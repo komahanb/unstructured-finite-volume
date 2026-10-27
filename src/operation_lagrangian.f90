@@ -1,31 +1,54 @@
 !=====================================================================!
-! Module that states the continuous and the discrete residual.
+! Module that states the residual and the Lagrangian, continuous and
+! discrete.
 !
-! Continuous. A continuous residual is a condition, a chain of
-! conditions, a Lagrangian: equations on a manifold, each condition
-! paired with its multiplier.
+! Residual. Equations on a manifold, one entry per equation: a vector.
+! The sum of two residuals is their conditions in the order summed.
 !
-! Discrete. Its discretization on the points of a discrete manifold
+! Lagrangian. A scalar: the objective J and each residual paired with
+! its multiplier, a field on the residual's manifold with one
+! component per equation, by the integral over that manifold. The
+! multiplier is an unknown of the Lagrangian, not of the residual.
+! Pairing and stationarity are inverse in the multiplier; stationarity
+! in the state is the adjoint residual, in the design the design
+! condition.
+!
+!                   lambda * r, the integral over r's manifold
+!    residual  ---------------------------------------->  Lagrangian
+!        ^                                                    |
+!        +-----------------------  grad  <--------------------+
+!      dL/dlambda = r,  dL/dq = the adjoint residual,
+!      dL/ds = the design condition
+!
+! A residual and a Lagrangian are not added: a vector and a scalar.
+!
+! Closure. Analysis closes on the cycle residual -> Lagrangian ->
+! residual. The stationarity of a Lagrangian is residuals again, whose
+! unknowns include its multipliers: the adjoint residual reads lambda,
+! and the reaction of a joint is an unknown of the Euler-Lagrange
+! residual of the bodies. These residuals pair again: a second-order
+! adjoint is eta * grad L. So a multiplier may be an unknown of
+! another residual, and a pairing requires dL/dlambda = r alone: the
+! residual does not read its own multiplier.
+!
+! Discrete. Either, discretized on the points of a discrete manifold
 ! (the families of a chain along time, the derivative approximations
-! along space) is the discrete residual: the rows of each block of the
-! chain (operation_residual_operator) and the sources of every order
-! of the expansion and of the adjoint, the data of its minimization, a
-! minimand (operation_minimization), whose march of the blocks and
-! whose minimizers of each block's rows solve them.
+! along space), is the discrete residual or the discrete Lagrangian:
+! the rows of each block of the chain (operation_residual_operator),
+! the sources of every order of the expansion and, for a Lagrangian,
+! of the adjoint, the data of its minimization, a minimand
+! (operation_minimization). The two are one discretization; neither
+! is the other.
 !
-!      continuous_lagrangian    L = J + lambda_r . r + lambda . g
-!                |
-!                |  discretize(points, time = a chain of families,
-!                |             space = a derivative approximation)
-!                v
-!      discrete_lagrangian      L_h, a minimand
-!                |
-!                |  minimize: the forward sweep over the blocks, then
-!                |            the reverse sweep where the equations
-!                |            are paired
-!                v
-!      discrete_field           the state and its jet, and the
-!                               multipliers under their names
+!      continuous_residual R            continuous_lagrangian L
+!            |  discretize                    |  discretize
+!            v                                v
+!      discrete_residual R_h            discrete_lagrangian L_h
+!            |  minimize                      |  minimize
+!            v                                v
+!      its unknowns and their jets      the states and their jets, the
+!                                       multipliers, the design and
+!                                       its jet
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -73,7 +96,8 @@ module operation_lagrangian
   implicit none
 
   private
-  public :: continuous_lagrangian, discrete_lagrangian, minimize_together
+  public :: continuous_residual, discrete_residual, continuous_lagrangian, discrete_lagrangian
+  public :: residual_term, minimize_together
   public :: equidistribution
   public :: operator(+), operator(*)
 
@@ -104,33 +128,49 @@ module operation_lagrangian
   integer, parameter :: MAX_DESIGN_ITERATIONS = 50
 
   !-------------------------------------------------------------------!
-  ! Type that models the continuous residual: a condition, a chain of
-  ! conditions, a Lagrangian, one type.
+  ! Type that models the continuous residual: one or more conditions,
+  ! each a list of equations, each a scalar field, on one manifold. A
+  ! vector, one entry per equation. The sum of two residuals is the
+  ! residual of their conditions in the order summed. The equations of
+  ! a condition on a part of a manifold (a face at an instant, the
+  ! time factor) read the unknowns of the parent. A condition declares
+  ! its multiplier, a field on its manifold with one component per
+  ! equation (multiplier), an unknown of the Lagrangian it is paired
+  ! in and not of the residual it multiplies; it may be an unknown of
+  ! another residual (closure, above). Minimizing a residual returns
+  ! its unknowns and their jets, whatever they denote, and no
+  ! multiplier.
+  !-------------------------------------------------------------------!
+
+  type :: continuous_residual
+
+     type(residual_term), allocatable :: term(:)
+
+   contains
+
+     procedure :: discretize => residual_discretize
+     procedure :: multiplier => residual_multiplier
+
+  end type continuous_residual
+
+  interface continuous_residual
+     module procedure create_continuous
+  end interface continuous_residual
+
+  !-------------------------------------------------------------------!
+  ! Type that models the continuous Lagrangian: a scalar, the objective
+  ! J and each residual of one condition paired with its multiplier by
+  ! the integral over the condition's manifold. Its stationarity in a
+  ! multiplier is that condition, in the state the adjoint equation,
+  ! and the multipliers are the sensitivities of J to their equalities.
   !
-  ! A condition is a list of equations, each a scalar field, on one
-  ! manifold; paired with a multiplier, an unknown of that manifold
-  ! with one component per equation, declared by the condition itself,
-  ! it contributes to the Lagrangian the product of the two. The sum
-  ! of two residuals is the residual of their conditions in the order
-  ! summed, so that a Lagrangian is a chain of residuals and needs no
-  ! type of its own. The equations of a condition on a part of a
-  ! manifold (a face at an instant, the time factor) read the unknowns
-  ! of the parent. The objective J, a scalar integral over the
-  ! manifold, enters the Lagrangian as a term of its own,
-  ! L = J + lambda_r . r + lambda . g: its stationarity in the state
-  ! is the adjoint equation, and the multipliers are the sensitivities
-  ! of J to their equalities.
+  !      L  =  J          +  lambda_r * r  +  lambda * g  +  ...
+  !            objective     paired           paired
   !
-  !      L  =  J          +  lambda_r . r  +  lambda . g  +  h
-  !            objective     paired           paired         summed bare
-  !
-  ! A condition needs no multiplier. The reverse sweep, which runs
-  ! when the equations are paired, solves the transposed system for
-  ! the multiplier of every row, whether or not its condition was
-  ! paired: the multipliers mirror the conditions. Pairing a condition
-  ! names its multiplier, and a named multiplier is returned with the
-  ! solution; a condition summed bare, L = J + lambda_r . r + h, is
-  ! satisfied the same way and its multiplier is not returned.
+  ! Every condition of a Lagrangian is paired, and a residual and a
+  ! Lagrangian are not added. Minimizing a Lagrangian returns the
+  ! states and their jets, each multiplier under its name, and the
+  ! design and its jet.
   !-------------------------------------------------------------------!
 
   type :: continuous_lagrangian
@@ -140,17 +180,13 @@ module operation_lagrangian
 
    contains
 
-     procedure :: discretize => residual_discretize
-     procedure :: multiplier => residual_multiplier
+     procedure :: discretize => lagrangian_discretize
 
   end type continuous_lagrangian
 
-  interface continuous_lagrangian
-     module procedure create_continuous
-  end interface continuous_lagrangian
-
   interface operator(+)
      module procedure residual_sum
+     module procedure lagrangian_sum
      module procedure objective_sum
   end interface operator(+)
 
@@ -238,14 +274,15 @@ module operation_lagrangian
   end type equidistribution
 
   !-------------------------------------------------------------------!
-  ! Type that models the discrete residual: the equations of the whole
-  ! manifold as one Lagrangian rule, the conditions on its parts, the
-  ! points, and the derivative approximations along time (a chain of
-  ! families) and along space (a derivative_approximation of an order:
-  ! finite differences or finite volumes). minimize assembles one
-  ! residual_operator per block of the chain over the block's
-  ! instants, its stages and the cells, and solves the blocks in
-  ! order.
+  ! Type that models the discretization of a residual or of a
+  ! Lagrangian, which the discrete residual and the discrete Lagrangian
+  ! both are: the equations of the whole manifold as one rule, the
+  ! conditions on its parts, the points, and the derivative
+  ! approximations along time (a chain of families) and along space (a
+  ! derivative_approximation of an order: finite differences or finite
+  ! volumes). minimize assembles one residual_operator per block of
+  ! the chain over the block's instants, its stages and the cells, and
+  ! solves the blocks in order.
   !
   ! Conditions on faces. A condition on a face at an instant is affine
   ! in the components of the parent unknowns' jets, with coefficient
@@ -263,7 +300,7 @@ module operation_lagrangian
   !      integral of u over the region   row of u at the first cell:
   !        = 0, on the time factor       V_1 u_1 + V_2 u_2 + ... = 0
   !
-  ! The adjoint. With the equations paired with a multiplier, minimize
+  ! The adjoint. Of a Lagrangian, its equations paired, minimize
   ! follows the forward sweep over the blocks by a reverse sweep: each
   ! block's jacobian at its solution, transposed, determines the
   ! multipliers of the block's rows from the differential of the
@@ -295,7 +332,7 @@ module operation_lagrangian
   ! to the datum there, the functional derivative.
   !-------------------------------------------------------------------!
 
-  type, extends(minimand) :: discrete_lagrangian
+  type, extends(minimand) :: discretization
 
      type(discrete_manifold)                      :: points
      type(continuous_manifold)                    :: manifold
@@ -371,7 +408,6 @@ module operation_lagrangian
      ! The minimization, the placement of the instants, the pool of
      ! families and the design
      procedure :: minimize
-     procedure :: disagreement
      procedure, private :: time_disagreement
      procedure, private :: chain_of_enrichment
      procedure, private :: placement_iteration
@@ -466,6 +502,26 @@ module operation_lagrangian
      procedure, private :: scheduled_march
      procedure, private :: wavefront_march
      procedure, private :: adjoint_right_side_of
+  end type discretization
+
+  !-------------------------------------------------------------------!
+  ! Type that models the discrete residual: a residual discretized,
+  ! whose minimization returns its unknowns and their jets
+  !-------------------------------------------------------------------!
+
+  type, extends(discretization) :: discrete_residual
+  end type discrete_residual
+
+  !-------------------------------------------------------------------!
+  ! Type that models the discrete Lagrangian: a Lagrangian discretized,
+  ! whose minimization returns the states and their jets, the
+  ! multipliers, and the design and its jet; its disagreement with
+  ! another discretization estimates the error of the objective
+  !-------------------------------------------------------------------!
+
+  type, extends(discretization) :: discrete_lagrangian
+   contains
+     procedure :: disagreement
   end type discrete_lagrangian
 
 contains
@@ -482,7 +538,7 @@ contains
     type(continuous_manifold), intent(in)           :: manifold
     type(continuous_field)   , intent(in)           :: equations(:)
     logical                  , intent(in), optional :: inequality
-    type(continuous_lagrangian)                     :: this
+    type(continuous_residual)                       :: this
 
     integer            :: k
     character(len=250) :: message
@@ -511,12 +567,26 @@ contains
   end function create_continuous
 
   !===================================================================!
-  ! Returns the sum of two residuals: the terms of both in the order
-  ! summed, and the objective of either; two objectives stop the
-  ! program
+  ! Returns the sum of two residuals: the conditions of both in the
+  ! order summed
   !===================================================================!
 
   function residual_sum(a, b) result(this)
+
+    type(continuous_residual), intent(in) :: a, b
+    type(continuous_residual)             :: this
+
+    this % term = [a % term, b % term]
+
+  end function residual_sum
+
+  !===================================================================!
+  ! Returns the sum of two Lagrangians: the pairings of both in the
+  ! order summed, and the objective of either; two objectives stop the
+  ! program
+  !===================================================================!
+
+  function lagrangian_sum(a, b) result(this)
 
     type(continuous_lagrangian), intent(in) :: a, b
     type(continuous_lagrangian)             :: this
@@ -528,19 +598,19 @@ contains
     if (allocated(a % objective)) this % objective = a % objective
     if (allocated(b % objective)) this % objective = b % objective
 
-  end function residual_sum
+  end function lagrangian_sum
 
   !===================================================================!
-  ! Returns the objective added to a residual, J + lambda . r: a
+  ! Returns the objective added to a Lagrangian, J + lambda * r: a
   ! scalar field, the integral of a function of the state over the
   ! manifold, or the smooth maximum of several. Invalid input: a field
-  ! that is neither, or a residual with an objective already.
+  ! that is neither, or a Lagrangian with an objective already.
   !===================================================================!
 
-  function objective_sum(objective, residual) result(this)
+  function objective_sum(objective, lagrangian) result(this)
 
     type(continuous_field)     , intent(in) :: objective
-    type(continuous_lagrangian), intent(in) :: residual
+    type(continuous_lagrangian), intent(in) :: lagrangian
     type(continuous_lagrangian)             :: this
 
     if (.not. objective % is_integral()) then
@@ -550,67 +620,102 @@ contains
     if (objective % num_components() /= 1 .and. .not. objective % weight > 0.0_dp) then
        error stop 'operation_lagrangian: the objective is the integral of a scalar field'
     end if
-    if (allocated(residual % objective)) then
+    if (allocated(lagrangian % objective)) then
        error stop 'operation_lagrangian: one objective enters the Lagrangian'
     end if
-    this = residual
+    this = lagrangian
     this % objective = objective
 
   end function objective_sum
 
   !===================================================================!
-  ! Returns the multiplier of a term: an unknown of the term's manifold
+  ! Returns the multiplier of a term: a field on the term's manifold
   ! with one component per equation, the count read from the term (the
   ! initial data of an equation of order n are n conditions, and their
   ! multiplier has n components), a function of the coordinates given
-  ! as its arguments. Invalid input: a residual of several terms.
+  ! as its arguments. It is an unknown of the Lagrangian the term is
+  ! paired in, numbered after the term's own unknowns, and not an
+  ! unknown of the residual: the residual is unchanged, and a residual
+  ! formed from it before or after counts the same unknowns.
+  !
+  !      lambda = r % multiplier('adjoint')    r: unknowns u
+  !      lambda * r                            L: unknowns u, adjoint
+  !      r + g                                 R: unknowns u
+  !
+  ! Invalid input: a residual of several terms, or the name of one of
+  ! the term's unknowns.
   !===================================================================!
 
   function residual_multiplier(this, name, arguments) result(lambda)
 
-    class(continuous_lagrangian), intent(inout)        :: this
-    character(len=*)            , intent(in)           :: name
-    type(continuous_field)      , intent(in), optional :: arguments(:)
-    type(continuous_field)                             :: lambda
+    class(continuous_residual), intent(in)           :: this
+    character(len=*)          , intent(in)           :: name
+    type(continuous_field)    , intent(in), optional :: arguments(:)
+    type(continuous_field)                           :: lambda
+
+    type(continuous_manifold) :: manifold
 
     if (size(this % term) /= 1) then
        error stop 'operation_lagrangian: a multiplier is declared by one term; declare it before summing'
     end if
-    lambda = this % term(1) % manifold % unknown(name, arguments, components=size(this % term(1) % equation))
+    ! numbered on a copy of the term's manifold: the residual's own
+    ! count is unchanged
+    manifold = this % term(1) % manifold
+    lambda   = manifold % unknown(name, arguments, components=size(this % term(1) % equation))
 
   end function residual_multiplier
 
   !===================================================================!
-  ! Returns the pairing lambda . g: the multiplier is an unknown of the
-  ! term's manifold with one component per equation. Invalid input: a
-  ! multiplier of another manifold, or one that is not an unknown, or
-  ! a residual of several terms, or a component count other than the
+  ! Returns the pairing lambda * g, a Lagrangian: the integral over the
+  ! residual's manifold of the multiplier, a field on that manifold
+  ! with one component per equation, times the equations. The
+  ! multiplier joins the unknowns of the Lagrangian; the residual's are
+  ! unchanged. It may be an unknown of another residual, as the adjoint
+  ! residual's lambda is. Invalid input: a multiplier on another
+  ! manifold, one that is not an unknown, or one the residual reads; a
+  ! residual of several terms; a component count other than the
   ! equation count.
   !===================================================================!
 
   function paired_term(lambda, g) result(this)
 
     type(continuous_field)     , intent(in) :: lambda
-    type(continuous_lagrangian), intent(in) :: g
+    type(continuous_residual)  , intent(in) :: g
     type(continuous_lagrangian)             :: this
 
+    type(expression)   :: form
+    integer            :: f, i
     character(len=250) :: message
 
     if (size(g % term) /= 1) then
        error stop 'operation_lagrangian: a multiplier pairs with one term; pair each term before summing'
     end if
     if (.not. lambda % is_unknown()) then
-       error stop 'operation_lagrangian: a multiplier is an unknown of the term''s manifold'
+       error stop 'operation_lagrangian: a multiplier is an unknown function on the term''s manifold'
     end if
     if (.not. g % term(1) % manifold % same_support(lambda % on)) then
-       error stop 'operation_lagrangian: the multiplier is an unknown of another manifold than the term''s'
+       error stop 'operation_lagrangian: the multiplier is a field on another manifold than the term''s'
     end if
+    ! dL/dlambda = r: the residual does not read its multiplier, which
+    ! may be an unknown of its manifold, and of another residual
+    associate (m => g % term(1) % manifold)
+      do f = 1, m % num_unknowns
+         if (m % unknown_name(f) /= lambda % name) cycle
+         do i = 1, size(g % term(1) % equation)
+            form = g % term(1) % equation(i) % graph(1)
+            if (form % highest_order_read(f) >= 0) then
+               error stop 'operation_lagrangian: the residual reads its multiplier; a pairing requires &
+                    &dL/dlambda = r, a residual that does not read it'
+            end if
+         end do
+      end do
+    end associate
     if (lambda % num_components() /= size(g % term(1) % equation)) then
        write(message,'(a,i0,a,i0)') 'operation_lagrangian: a multiplier has one component per equation; &
             &components = ', lambda % num_components(), ', equations = ', size(g % term(1) % equation)
        error stop trim(message)
     end if
-    this = g
+    this % term = g % term
     this % term(1) % multiplier = lambda
     this % term(1) % paired     = .true.
 
@@ -623,7 +728,7 @@ contains
 
   pure integer function num_represented(this)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
 
     integer :: r
 
@@ -653,7 +758,7 @@ contains
 
   subroutine check_representations(this, defined, with_chain, with_differences)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: defined(:,:)
     logical                   , intent(in) :: with_chain, with_differences
 
@@ -692,10 +797,11 @@ contains
   end subroutine check_representations
 
   !===================================================================!
-  ! Returns the discretization: exactly one term on the whole manifold
-  ! that is not a representation law gives the rule, one equation per
-  ! unknown in order; every other term is a condition on a part of
-  ! that manifold, paired or bare.
+  ! Sets the discretization of the terms of a residual or of a
+  ! Lagrangian: exactly one term on the whole manifold that is not a
+  ! representation law gives the rule, one equation per unknown in
+  ! order; every other term is a condition on a part of that manifold,
+  ! paired in a Lagrangian, bare in a residual.
   !
   !      term on           of the form          becomes
   !      the whole         the physics          the rule, one equation
@@ -712,14 +818,15 @@ contains
   ! absent, is invalid input.
   !===================================================================!
 
-  function residual_discretize(this, points, time, space, placement) result(image)
+  subroutine discretized(image, term, points, time, space, placement, objective)
 
-    class(continuous_lagrangian)   , intent(in)           :: this
+    class(discretization)          , intent(inout)        :: image
+    type(residual_term)            , intent(in)           :: term(:)
     type(discrete_manifold)        , intent(in)           :: points
     type(chain)                    , intent(in), optional :: time
     class(derivative_approximation), intent(in), optional :: space
     type(equidistribution)         , intent(in), optional :: placement
-    type(discrete_lagrangian)                             :: image
+    type(continuous_field)         , intent(in), optional :: objective
 
     integer               :: k, j, i, whole_term, num_conditions, nf, pin
     integer , allocatable :: defined(:,:)
@@ -733,13 +840,13 @@ contains
     ! the terms on the whole manifold: the representation laws, every
     ! equation of which defines a jet component, and the one term of the
     ! physics
-    allocate(representation(size(this % term)), source=.false.)
+    allocate(representation(size(term)), source=.false.)
     allocate(defined(3, 0))
     whole_term = 0
     num_conditions = 0
     pin = 0
-    do k = 1, size(this % term)
-       associate (t => this % term(k))
+    do k = 1, size(term)
+       associate (t => term(k))
          ! the pin of the instants, the one term that reads the time map
          if (any([(t % equation(i) % component(1) % reads_time_map(), i = 1, size(t % equation))])) then
             if (.not. t % manifold % is_time_factor() .or. size(t % equation) /= 1 .or. .not. t % paired) then
@@ -776,17 +883,27 @@ contains
        error stop 'operation_lagrangian: no term states the equations on the whole manifold'
     end if
 
-    associate (t => this % term(whole_term))
+    associate (t => term(whole_term))
       if (.not. points % identity % matches(t % manifold % identity)) then
          error stop 'operation_lagrangian: the points discretize another manifold than the equations'' own'
       end if
-      ! the unknowns of the state: every unknown of the manifold but
-      ! the multiplier of the equations, declared after them
+      ! the unknowns of the state: the unknowns of the residual, its
+      ! multiplier being the Lagrangian's. A multiplier declared on the
+      ! manifold, an unknown of another residual as well, is set aside,
+      ! numbered after the state
       nf = t % manifold % num_unknowns
-      if (t % paired) nf = nf - t % multiplier % num_components()
+      if (t % paired) then
+         if (any(t % manifold % unknown_name(1:nf) == t % multiplier % name)) then
+            nf = nf - t % multiplier % num_components()
+            if (any(t % manifold % unknown_name(1:nf) == t % multiplier % name)) then
+               error stop 'operation_lagrangian: a multiplier declared on the manifold is declared after the &
+                    &unknowns of the state, which the discrete state numbers first'
+            end if
+         end if
+      end if
       if (size(t % equation) /= nf) then
          write(message,'(a,i0,a,i0)') 'operation_lagrangian: one equation is required per unknown of the &
-              &manifold, its multiplier aside; equations = ', size(t % equation), ', unknowns = ', nf
+              &residual; equations = ', size(t % equation), ', unknowns = ', nf
          error stop trim(message)
       end if
       image % manifold = t % manifold
@@ -808,18 +925,18 @@ contains
       if (.not. projected) image % rule = paired([(jet_form(t % equation(j) % graph(1)), j = 1, size(t % equation))])
     end associate
 
-    if (projected) call projected_form(image, this % term(whole_term), space, points, defined)
+    if (projected) call projected_form(image, term(whole_term), space, points, defined)
     call image % check_representations(defined, present(time), present(space))
     if (any(image % manifold % of_time_alone(1:nf)) .and. .not. allocated(image % elements)) then
        error stop 'operation_lagrangian: an unknown of time alone on a manifold of space is stated under a &
             &projection on the cells, which tests its equation with the weight alone'
     end if
-    if (present(time) .and. .not. allocated(image % elements)) call initial_form(image, this % term(whole_term))
+    if (present(time) .and. .not. allocated(image % elements)) call initial_form(image, term(whole_term))
     ! a family that marches by stages with a law that initial_form
     ! differentiates: the explicit instants projected
     if (present(time) .and. .not. allocated(image % elements) .and. allocated(image % initial_rule)) then
        if (any([(marches_by_stages(time % scheme(k), top_degree(image % rule, image % manifold % num_unknowns) + 1), &
-            & k = 1, time % num_blocks())])) call projection_form(image, this % term(whole_term))
+            & k = 1, time % num_blocks())])) call projection_form(image, term(whole_term))
     end if
     if (allocated(image % elements)) then
        image % rule_laws = stationarities(image % flux)
@@ -829,14 +946,14 @@ contains
        if (allocated(image % initial_rule)) image % initial_rule_laws = stationarities(image % initial_rule)
        if (allocated(image % projection_rule)) image % projection_rule_laws = stationarities(image % projection_rule)
     end if
-    image % representation = pack(this % term, representation .and. [(this % term(k) % paired, k = 1, size(this % term))])
+    image % representation = pack(term, representation .and. [(term(k) % paired, k = 1, size(term))])
 
     allocate(image % condition(num_conditions))
     j = 0
-    do k = 1, size(this % term)
+    do k = 1, size(term)
        if (k == whole_term .or. k == pin .or. representation(k)) cycle
        j = j + 1
-       image % condition(j) = this % term(k)
+       image % condition(j) = term(k)
        do i = 1, size(image % condition(j) % equation)
           image % condition(j) % equation(i) = image % condition(j) % equation(i) % jet_form()
        end do
@@ -894,18 +1011,18 @@ contains
     ! the objective covers the points: the integral over the whole
     ! manifold, over the one factor of a manifold of time or of space
     ! alone, or over the face at an instant
-    if (allocated(this % objective)) then
+    if (present(objective)) then
        covering = .false.
-       select case (this % objective % integrated_part)
+       select case (objective % integrated_part)
        case (WHOLE)
-          covering = this % objective % integrated_over % matches(image % manifold % identity)
+          covering = objective % integrated_over % matches(image % manifold % identity)
        case (TIME_FACE)
-          covering = this % objective % integrated_parent % matches(image % manifold % identity)
+          covering = objective % integrated_parent % matches(image % manifold % identity)
        case (TIME_FACTOR)
-          covering = this % objective % integrated_parent % matches(image % manifold % identity) &
+          covering = objective % integrated_parent % matches(image % manifold % identity) &
                & .and. .not. image % manifold % with_space
        case (SPACE_FACTOR)
-          covering = this % objective % integrated_parent % matches(image % manifold % identity) &
+          covering = objective % integrated_parent % matches(image % manifold % identity) &
                & .and. .not. image % manifold % with_time
        end select
        if (.not. covering) then
@@ -917,11 +1034,11 @@ contains
           error stop 'operation_lagrangian: an objective requires the equations paired with a multiplier, &
                &the adjoint, whose equation is the stationarity of the Lagrangian in the state'
        end if
-       if (any([(this % objective % component(i) % reads_time_map(), i = 1, this % objective % num_components())])) then
+       if (any([(objective % component(i) % reads_time_map(), i = 1, objective % num_components())])) then
           error stop 'operation_lagrangian: the time map is read by the pin of the instants alone'
        end if
-       image % objective = this % objective % jet_form()
-       if (allocated(image % elements) .and. this % objective % integrated_part /= WHOLE) then
+       image % objective = objective % jet_form()
+       if (allocated(image % elements) .and. objective % integrated_part /= WHOLE) then
           error stop 'operation_lagrangian: under a projection on the cells the objective is integrated over the &
                &whole manifold, at the quadrature points of the cells'
        end if
@@ -966,13 +1083,54 @@ contains
        if (present(placement)) then
           error stop 'operation_lagrangian: a placement moves the instants, which the pin fixes'
        end if
-       if (.not. this % term(pin) % manifold % parent % matches(image % manifold % identity)) then
+       if (.not. term(pin) % manifold % parent % matches(image % manifold % identity)) then
           error stop 'operation_lagrangian: a condition is stated on a part of another manifold'
        end if
-       image % instant_multiplier = this % term(pin) % multiplier % name
+       image % instant_multiplier = term(pin) % multiplier % name
     end if
 
+  end subroutine discretized
+
+  !===================================================================!
+  ! Returns the discrete residual: the residual discretized on the
+  ! points, the derivatives along time by a chain of families and
+  ! along space by a derivative approximation
+  !===================================================================!
+
+  function residual_discretize(this, points, time, space) result(image)
+
+    class(continuous_residual)     , intent(in)           :: this
+    type(discrete_manifold)        , intent(in)           :: points
+    type(chain)                    , intent(in), optional :: time
+    class(derivative_approximation), intent(in), optional :: space
+    type(discrete_residual)                               :: image
+
+    call discretized(image, this % term, points, time, space)
+
   end function residual_discretize
+
+  !===================================================================!
+  ! Returns the discrete Lagrangian: the Lagrangian discretized on the
+  ! points as a residual is, its objective with it, and with placement
+  ! its instants placed by the error of the objective
+  !===================================================================!
+
+  function lagrangian_discretize(this, points, time, space, placement) result(image)
+
+    class(continuous_lagrangian)   , intent(in)           :: this
+    type(discrete_manifold)        , intent(in)           :: points
+    type(chain)                    , intent(in), optional :: time
+    class(derivative_approximation), intent(in), optional :: space
+    type(equidistribution)         , intent(in), optional :: placement
+    type(discrete_lagrangian)                             :: image
+
+    if (allocated(this % objective)) then
+       call discretized(image, this % term, points, time, space, placement, this % objective)
+    else
+       call discretized(image, this % term, points, time, space, placement)
+    end if
+
+  end function lagrangian_discretize
 
   !===================================================================!
   ! Minimizes the discrete residual: its zero at the design the image
@@ -1054,22 +1212,19 @@ contains
 
   recursive subroutine minimize(this, estimate, solution, checkpoint, snapshots, continued, by)
 
-    class(discrete_lagrangian), intent(in)           :: this
+    class(discretization)     , intent(in)           :: this
     type(discrete_field)      , intent(in)           :: estimate
     type(discrete_field)      , intent(out)          :: solution
     integer                   , intent(in), optional :: checkpoint, snapshots
     logical                   , intent(in), optional :: continued
     type(discrete_minimizer)  , intent(in), optional :: by
 
-    type(discrete_lagrangian) :: iterate(1)
+    type(discretization)      :: iterate(1)
     type(discrete_field)      :: estimates(1), solutions(1)
 
     if (present(continued)) then
        if (continued .neqv. this % continued) then
-          select type (this)
-          type is (discrete_lagrangian)
-             iterate(1) = this
-          end select
+          iterate(1) = this
           iterate(1) % continued = continued
           call iterate(1) % minimize(estimate, solution, checkpoint, snapshots, by=by)
           return
@@ -1091,10 +1246,7 @@ contains
        error stop 'operation_lagrangian: a design on which no condition is stated is free, and is found where &
             &dJ/ds = 0, which requires an objective and the equations paired with their multiplier'
     end if
-    select type (this)
-    type is (discrete_lagrangian)
-       iterate(1) = this
-    end select
+    iterate(1) = this
     ! the estimate in an array of its own: a constructor passed straight
     ! as an argument is a temporary the compiler in use mishandles
     estimates(1) = estimate
@@ -1150,12 +1302,12 @@ contains
   recursive subroutine placement_iteration(this, estimate, solution, checkpoint, snapshots, by)
     type(discrete_minimizer)  , intent(in), optional :: by
 
-    class(discrete_lagrangian), intent(in)           :: this
+    class(discretization)     , intent(in)           :: this
     type(discrete_field)      , intent(in)           :: estimate
     type(discrete_field)      , intent(out)          :: solution
     integer                   , intent(in), optional :: checkpoint, snapshots
 
-    type(discrete_lagrangian)      :: iterate, plus
+    type(discretization)           :: iterate, plus
     type(discrete_field)           :: start, trial, enriched, at_points, settled, objective_field
     type(equidistribution)         :: placement
     real(dp), allocatable          :: eta(:), goal(:), accepted_goal(:), position(:), total(:), total_plus(:)
@@ -1170,10 +1322,7 @@ contains
        error stop 'operation_lagrangian: an equidistribution reads the stages of every step, which a checkpoint or &
             &snapshot schedule does not retain'
     end if
-    select type (this)
-    type is (discrete_lagrangian)
-       iterate = this
-    end select
+    iterate = this
     placement = iterate % placement
     deallocate(iterate % placement)
     if (allocated(placement % pool)) then
@@ -1447,7 +1596,7 @@ contains
   subroutine pool_iteration(this, placement, estimate, solution, by)
     type(discrete_minimizer)  , intent(in), optional :: by
 
-    class(discrete_lagrangian), intent(in)           :: this
+    class(discretization)     , intent(in)           :: this
     type(equidistribution)    , intent(in)           :: placement
     type(discrete_field)      , intent(in)           :: estimate
     type(discrete_field)      , intent(out)          :: solution
@@ -1463,7 +1612,7 @@ contains
        real(dp)                 :: tolerance = 0.0_dp
     end type design_record
 
-    type(discrete_lagrangian)        :: iterate, base_residual
+    type(discretization)             :: iterate, base_residual
     type(discrete_field)             :: start, base_solution, objective_field, accepted_solution
     type(design_record), allocatable :: designs(:)
     type(expansion)                  :: original
@@ -1495,10 +1644,7 @@ contains
        error stop 'operation_lagrangian: a pool of families reads the multipliers of the pins of the instants; the &
             &equations are paired with their multiplier'
     end if
-    select type (this)
-    type is (discrete_lagrangian)
-       iterate = this
-    end select
+    iterate = this
     pool = placement % pool
     nf   = iterate % manifold % num_unknowns
     top  = top_degree(iterate % rule, nf)
@@ -2383,7 +2529,7 @@ contains
 
   function curvature_errors(this, solution, p, uncertainty) result(e)
 
-    class(discrete_lagrangian), intent(in)            :: this
+    class(discretization)     , intent(in)            :: this
     type(discrete_field)      , intent(in)            :: solution
     integer                   , intent(in)            :: p
     real(dp)                  , intent(out), optional :: uncertainty
@@ -2477,22 +2623,19 @@ contains
   subroutine design_disagreement(this, solution, slope, slope_plus, contribution, uncertainty, shift, by)
     type(discrete_minimizer)  , intent(in), optional :: by
 
-    class(discrete_lagrangian), intent(in)           :: this
+    class(discretization)     , intent(in)           :: this
     type(discrete_field)      , intent(in)           :: solution
     real(dp)                  , intent(in)           :: slope(:), slope_plus(:)
     real(dp), allocatable     , intent(out)          :: contribution(:), shift(:)
     real(dp)                  , intent(out)          :: uncertainty
 
-    type(discrete_lagrangian)      :: pinned
+    type(discretization)           :: pinned
     type(discrete_field)           :: start, side
     real(dp), allocatable          :: values(:), derivative(:,:), hessian(:,:), eta(:), kappa(:,:), eta_derivative(:,:)
     character(len=32), allocatable :: names(:)
     integer                        :: nd, nf, npts, i, p
 
-    select type (this)
-    type is (discrete_lagrangian)
-       pinned = this
-    end select
+    pinned = this
     select type (on => solution % on)
     type is (discrete_manifold)
        pinned % points = on
@@ -2553,7 +2696,7 @@ contains
 
   function placement_instants(this, solution, eta, count) result(position)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     type(discrete_field)      , intent(in) :: solution
     real(dp)                  , intent(in) :: eta(:)
     integer                   , intent(in) :: count
@@ -2626,55 +2769,55 @@ contains
   end function placement_instants
 
   !===================================================================!
-  ! Minimizes several Lagrangians on one design: residuals on manifolds
-  ! of the same design coordinates, each with its own estimate and
-  ! solution, the design free in every one, the scenarios of one
-  ! design. The design is found where the sum of the Lagrangians is
-  ! stationary in it: the sum of their objectives, any of which may
-  ! have none, least under the inequalities of all, by the iteration of
-  ! minimize, every residual's forward and reverse sweeps at each
-  ! iterate and its multipliers returned with its solution.
+  ! Minimizes several Lagrangians on one design, on manifolds of the
+  ! same design coordinates, each with its own estimate and solution,
+  ! the design free in every one: the scenarios of one design. The
+  ! design is found where the sum of the Lagrangians is stationary in
+  ! it: the sum of their objectives, any of which may have none, least
+  ! under the inequalities of all, by the iteration of minimize, every
+  ! Lagrangian's forward and reverse sweeps at each iterate and its
+  ! multipliers returned with its solution.
   !
   !      L = L_1 + L_2 + ... on one design s,    dL/ds = 0
   !
-  ! Invalid input: residuals of different design coordinates, a
-  ! residual with an equality on the design, or none with an objective.
+  ! Invalid input: Lagrangians of different design coordinates, one
+  ! with an equality on the design, or none with an objective.
   !===================================================================!
 
-  subroutine minimize_together(residuals, estimates, solutions, checkpoint, snapshots, continued, by)
+  subroutine minimize_together(lagrangians, estimates, solutions, checkpoint, snapshots, continued, by)
     type(discrete_minimizer) , intent(in), optional :: by
 
-    type(discrete_lagrangian), intent(in)           :: residuals(:)
+    type(discrete_lagrangian), intent(in)           :: lagrangians(:)
     type(discrete_field)     , intent(in)           :: estimates(:)
     type(discrete_field)     , intent(out)          :: solutions(:)
     integer                  , intent(in), optional :: checkpoint, snapshots
     logical                  , intent(in), optional :: continued
 
-    type(discrete_lagrangian), allocatable :: iterates(:)
+    type(discretization)     , allocatable :: iterates(:)
     integer                                :: k
 
-    if (size(estimates) /= size(residuals) .or. size(solutions) /= size(residuals)) then
+    if (size(estimates) /= size(lagrangians) .or. size(solutions) /= size(lagrangians)) then
        error stop 'operation_lagrangian: one estimate and one solution for each residual minimized together'
     end if
-    iterates = residuals
+    iterates = lagrangians % discretization
     do k = 1, size(iterates)
        if (present(continued)) iterates(k) % continued = continued
        if (.not. free_design(iterates(k))) then
-          error stop 'operation_lagrangian: residuals minimized together have a free design, no equality on it'
+          error stop 'operation_lagrangian: Lagrangians minimized together have a free design, no equality on it'
        end if
        if (.not. iterates(k) % with_adjoint) then
-          error stop 'operation_lagrangian: residuals minimized together have their equations paired with their &
+          error stop 'operation_lagrangian: Lagrangians minimized together have their equations paired with their &
                &multiplier'
        end if
        if (iterates(k) % points % expansion % num_designs() /= iterates(1) % points % expansion % num_designs()) then
-          error stop 'operation_lagrangian: residuals minimized together have the same design coordinates'
+          error stop 'operation_lagrangian: Lagrangians minimized together have the same design coordinates'
        end if
        if (any(iterates(k) % points % expansion % values() /= iterates(1) % points % expansion % values())) then
-          error stop 'operation_lagrangian: residuals minimized together begin at the same design'
+          error stop 'operation_lagrangian: Lagrangians minimized together begin at the same design'
        end if
     end do
     if (.not. any([(allocated(iterates(k) % objective), k = 1, size(iterates))])) then
-       error stop 'operation_lagrangian: residuals minimized together have an objective, one at least'
+       error stop 'operation_lagrangian: Lagrangians minimized together have an objective, one at least'
     end if
     call design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by=by)
 
@@ -2731,7 +2874,7 @@ contains
   subroutine design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by)
     type(discrete_minimizer) , intent(in), optional :: by
 
-    type(discrete_lagrangian), intent(inout)        :: iterates(:)
+    type(discretization)     , intent(inout)        :: iterates(:)
     type(discrete_field)     , intent(in)           :: estimates(:)
     type(discrete_field)     , intent(out)          :: solutions(:)
     integer                  , intent(in), optional :: checkpoint, snapshots
@@ -2937,7 +3080,7 @@ contains
 
   subroutine inequalities_at(this, solution, c, a, gradients)
 
-    class(discrete_lagrangian), intent(in)           :: this
+    class(discretization)     , intent(in)           :: this
     type(discrete_field)      , intent(in)           :: solution
     real(dp), allocatable     , intent(out)          :: c(:), a(:,:)
     real(dp)                  , intent(in), optional :: gradients(:,:)
@@ -2984,7 +3127,7 @@ contains
 
   function functional_inequalities(this) result(of_state)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     logical, allocatable                   :: of_state(:)
 
     integer :: j, i
@@ -3005,7 +3148,7 @@ contains
 
   subroutine place_inequality_multipliers(this, mu, solution)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     real(dp)                  , intent(in)    :: mu(:)
     type(discrete_field)      , intent(inout) :: solution
 
@@ -3270,7 +3413,7 @@ contains
 
   logical function free_design(this)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
 
     integer :: j
 
@@ -3386,7 +3529,7 @@ contains
   recursive subroutine zero_at_design(this, estimate, solution, checkpoint, snapshots, kappa, functional_kappa, &
        & converged, by)
 
-    class(discrete_lagrangian), intent(in)            :: this
+    class(discretization)     , intent(in)            :: this
     type(discrete_field)      , intent(in)            :: estimate
     type(discrete_field)      , intent(out)           :: solution
     integer                   , intent(in), optional  :: checkpoint, snapshots
@@ -3396,7 +3539,7 @@ contains
 
     type(discrete_minimizer)        :: M_h
     class(march_state), allocatable :: state
-    type(discrete_lagrangian)       :: halves
+    type(discretization)            :: halves
     integer                         :: ninst, segment, shots, nc, k
     logical                         :: wavefront, scheduled
     integer(8)                      :: tick, tock, rate
@@ -3425,7 +3568,7 @@ contains
             &schedule'
     end if
     if (scheduled .and. .not. this % with_chain) then
-       error stop 'operation_lagrangian: checkpoints and snapshots divide a chain of blocks; the residual has none'
+       error stop 'operation_lagrangian: checkpoints and snapshots divide a chain of blocks; the discretization has none'
     end if
     if (present(functional_kappa) .and. scheduled) then
        error stop 'operation_lagrangian: the derivatives of the functionals of the inequalities are formed &
@@ -3437,10 +3580,7 @@ contains
     ! forms the multipliers of the blocks after them
     wavefront = this % pipelined() .and. .not. scheduled
     if (scheduled .and. num_images() == 2 .and. .not. this % manifold % with_space .and. .not. this % overlapped) then
-       select type (this)
-       type is (discrete_lagrangian)
-          halves = this
-       end select
+       halves = this
        halves % overlapped = .true.
        call halves % zero_at_design(estimate, solution, checkpoint, snapshots, kappa, by=by)
        return
@@ -3489,13 +3629,10 @@ contains
     ! column m, the m-th inequality's, zero for one on the design alone
     if (present(functional_kappa)) then
        separate: block
-         type(discrete_lagrangian) :: alone
+         type(discretization)      :: alone
          logical , allocatable     :: of_state(:)
          integer                   :: m
-         select type (this)
-         type is (discrete_lagrangian)
-            alone = this
-         end select
+         alone = this
          if (allocated(alone % objective)) deallocate(alone % objective)
          of_state = this % functional_inequalities()
          allocate(functional_kappa(size(this % points % expansion % values()), size(of_state)), source=0.0_dp)
@@ -3523,7 +3660,7 @@ contains
   subroutine scheduled_march(this, estimate, segment, shots, solution, kappa, by)
     type(discrete_minimizer)  , intent(in), optional  :: by
 
-    class(discrete_lagrangian), intent(in)            :: this
+    class(discretization)     , intent(in)            :: this
     type(discrete_field)      , intent(in)            :: estimate
     integer                   , intent(in)            :: segment, shots
     type(discrete_field)      , intent(out)           :: solution
@@ -3592,7 +3729,7 @@ contains
   subroutine wavefront_march(this, estimate, solution, state, by)
     type(discrete_minimizer)       , intent(in), optional :: by
 
-    class(discrete_lagrangian)     , intent(in)           :: this
+    class(discretization)          , intent(in)           :: this
     type(discrete_field)           , intent(in)           :: estimate
     type(discrete_field)           , intent(out)          :: solution
     class(march_state), allocatable, intent(out)          :: state
@@ -3632,7 +3769,7 @@ contains
 
   integer function march_blocks(this)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
 
     march_blocks = 1
     if (this % with_chain) march_blocks = this % schemes % num_blocks()
@@ -3647,7 +3784,7 @@ contains
 
   function block_history(this, b) result(read)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: b
     integer, allocatable                   :: read(:)
 
@@ -3673,7 +3810,7 @@ contains
 
   function block_label(this, b) result(line)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: b
     character(len=:), allocatable          :: line
 
@@ -3696,7 +3833,7 @@ contains
 
   function blocks_facts(this) result(facts)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     type(block_facts)                      :: facts
 
     facts % with_space = this % manifold % with_space
@@ -3717,7 +3854,7 @@ contains
 
   subroutine blocks_checked(this)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
 
     integer            :: b, first, last, depth
     character(len=250) :: message
@@ -3740,7 +3877,7 @@ contains
 
   function rows_design(this, rows) result(design)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     type(residual_operator)   , intent(in) :: rows
     type(stored_field)                     :: design
 
@@ -3767,7 +3904,7 @@ contains
 
   subroutine march_begun(this, estimate, state)
 
-    class(discrete_lagrangian)     , intent(in)  :: this
+    class(discretization)          , intent(in)  :: this
     type(discrete_field)           , intent(in)  :: estimate
     class(march_state), allocatable, intent(out) :: state
 
@@ -3834,7 +3971,7 @@ contains
 
   subroutine march_block_system(this, b, state, reversed, blk)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     integer                   , intent(in)    :: b
     class(march_state)        , intent(inout) :: state
     logical                   , intent(in)    :: reversed
@@ -3889,7 +4026,7 @@ contains
 
   subroutine block_written(this, blk, x, column, state)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(in)    :: blk
     real(dp)                  , intent(in)    :: x(:)
     integer                   , intent(in)    :: column
@@ -3911,7 +4048,7 @@ contains
 
   function march_columns(this) result(columns)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer, allocatable                   :: columns(:,:)
 
     integer :: d, m
@@ -3933,7 +4070,7 @@ contains
 
   subroutine march_expansion_side(this, blk, d, m, state, rhs)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(in)    :: blk
     integer                   , intent(in)    :: d, m
     class(march_state)        , intent(inout) :: state
@@ -3955,7 +4092,7 @@ contains
 
   subroutine march_solved(this, state, solution)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     class(march_state)        , intent(inout) :: state
     type(discrete_field)      , intent(out)   :: solution
 
@@ -4001,7 +4138,7 @@ contains
 
   logical function pairing_of_equations(this)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
 
     pairing_of_equations = this % with_adjoint
 
@@ -4015,7 +4152,7 @@ contains
 
   subroutine march_adjoint_begun(this, solution, state)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(discrete_field)      , intent(in)    :: solution
     class(march_state)        , intent(inout) :: state
 
@@ -4040,7 +4177,7 @@ contains
 
   subroutine march_adjoint_side(this, blk, o, d, state, rhs)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(in)    :: blk
     integer                   , intent(in)    :: o, d
     class(march_state)        , intent(inout) :: state
@@ -4067,7 +4204,7 @@ contains
 
   subroutine march_adjoint_received(this, blk, o, d, x, state)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(in)    :: blk
     integer                   , intent(in)    :: o, d
     real(dp)                  , intent(in)    :: x(:)
@@ -4102,7 +4239,7 @@ contains
 
   subroutine march_adjoint_placed(this, blk, state)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(inout) :: blk
     class(march_state)        , intent(inout) :: state
 
@@ -4130,7 +4267,7 @@ contains
 
   subroutine march_adjoint_solution(this, state, solution)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     class(march_state)        , intent(inout) :: state
     type(discrete_field)      , intent(inout) :: solution
 
@@ -4163,7 +4300,7 @@ contains
 
   subroutine solution_columns(this, nrow, value, names, jet, slot, nm)
 
-    class(discrete_lagrangian)    , intent(in)  :: this
+    class(discretization)         , intent(in)  :: this
     integer                       , intent(in)  :: nrow
     real(dp), allocatable         , intent(out) :: value(:,:), jet(:,:,:)
     character(len=32), allocatable, intent(out) :: names(:)
@@ -4212,7 +4349,7 @@ contains
 
   subroutine multipliers_assembled(this, nrow, adjoint, reaction, gauge, design_multiplier, names, jet, value, slot)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     integer                   , intent(in)    :: nrow
     real(dp)                  , intent(in)    :: adjoint(:,:,:,0:), reaction(:,:,0:), gauge(:,:,0:)
     real(dp)                  , intent(in)    :: design_multiplier(:,0:)
@@ -4310,7 +4447,7 @@ contains
 
   subroutine solution_completed(this, value, names, jet, slot, solution)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     real(dp)                  , intent(in)    :: value(:,:), jet(:,:,:)
     character(len=32)         , intent(in)    :: names(:)
     integer                   , intent(in)    :: slot(:)
@@ -4365,7 +4502,7 @@ contains
 
   subroutine quadrature_nodes(this, lb, tuple, stages, solution, stage_node, blocks, density, step_term)
 
-    class(discrete_lagrangian), intent(in)            :: this
+    class(discretization)     , intent(in)            :: this
     type(lower_bounds)        , intent(in)            :: lb
     real(dp)                  , intent(in)            :: tuple(:,:,lb % instant:,0:), stages(:,:,:,lb % stage:,0:)
     type(discrete_field)      , intent(inout)         :: solution
@@ -4671,7 +4808,7 @@ contains
 
   subroutine block_extent(this, b, first, last, depth)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: b
     integer                   , intent(out) :: first, last, depth
 
@@ -4723,7 +4860,7 @@ contains
        & adjoint, reaction, gauge, design_multiplier, by)
     type(discrete_minimizer)  , intent(in), optional :: by
 
-    class(discrete_lagrangian), intent(in)           :: this
+    class(discretization)     , intent(in)           :: this
     type(discrete_field)      , intent(in)           :: estimate
     type(stencil)             , intent(in)           :: rows_along(:,:)
     integer                   , intent(in)           :: segment, shots
@@ -5248,7 +5385,7 @@ contains
 
   subroutine lagrangian_differential(this, solution, gradient, partial)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     type(discrete_field)      , intent(in)  :: solution
     real(dp), allocatable     , intent(out) :: gradient(:,:,:), partial(:,:)
 
@@ -5288,7 +5425,7 @@ contains
 
   function space_rows(this) result(rows_along)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     type(stencil), allocatable             :: rows_along(:,:)
 
     integer :: top, c, o
@@ -5339,7 +5476,7 @@ contains
 
   subroutine allocate_multipliers(this, partial, ninst, adjoint, incoming, reaction, gauge, design_multiplier)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     real(dp)                  , intent(in)  :: partial(:,0:)
     integer                   , intent(in)  :: ninst
     real(dp), allocatable     , intent(out) :: adjoint(:,:,:,:), incoming(:,:,:,:), reaction(:,:,:)
@@ -5381,7 +5518,7 @@ contains
 
   subroutine shared_expansions_summed(this, adjoint, reaction, gauge, design_multiplier)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     real(dp)                  , intent(inout) :: adjoint(:,:,:,0:), reaction(:,:,0:), gauge(:,:,0:)
     real(dp)                  , intent(inout) :: design_multiplier(:,0:)
 
@@ -5456,7 +5593,7 @@ contains
 
   function block_positions(this, scheme, first, n, instant_moment, stage_moment) result(positions)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     type(family)              , intent(in) :: scheme
     integer                   , intent(in) :: first, n, instant_moment(:), stage_moment(:,:)
     real(dp), allocatable                  :: positions(:,:)
@@ -5517,7 +5654,7 @@ contains
 
   subroutine block_rows(this, scheme, first, last, depth, rows_along, lb, tuple, stages, solved_stages, blk)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     type(family)              , intent(in)  :: scheme
     integer                   , intent(in)  :: first, last, depth
     type(stencil)             , intent(in)  :: rows_along(:,:)
@@ -6164,7 +6301,7 @@ contains
 
   subroutine block_inputs(this, blk)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(inout) :: blk
 
     real(dp), allocatable :: y(:)
@@ -6182,7 +6319,7 @@ contains
   subroutine solve_block(this, scheme, first, last, depth, rows_along, lb, tuple, stages, expand, converged, by)
     type(discrete_minimizer)  , intent(in), optional  :: by
 
-    class(discrete_lagrangian), intent(in)            :: this
+    class(discretization)     , intent(in)            :: this
     type(family)              , intent(in)            :: scheme
     integer                   , intent(in)            :: first, last, depth
     type(stencil)             , intent(in)            :: rows_along(:,:)
@@ -6236,7 +6373,7 @@ contains
   subroutine solve_rows(this, blk, lb, tuple, stages, expand, converged, by)
     type(discrete_minimizer)  , intent(in), optional  :: by
 
-    class(discrete_lagrangian), intent(in)            :: this
+    class(discretization)     , intent(in)            :: this
     type(chain_block)         , intent(inout)         :: blk
     type(lower_bounds)        , intent(in)            :: lb
     real(dp)                  , intent(inout)         :: tuple(:,:,lb % instant:,0:), stages(:,:,:,lb % stage:,0:)
@@ -6289,7 +6426,7 @@ contains
   subroutine expansion_order(this, blk, lb, d, m, tuple, stages, by)
     type(discrete_minimizer)  , intent(in), optional :: by
 
-    class(discrete_lagrangian), intent(in)           :: this
+    class(discretization)     , intent(in)           :: this
     type(chain_block)         , intent(in)           :: blk
     type(lower_bounds)        , intent(in)           :: lb
     integer                   , intent(in)           :: d, m
@@ -6327,7 +6464,7 @@ contains
 
   subroutine expansion_source(this, blk, lb, d, m, tuple, stages, rhs)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     type(chain_block)         , intent(in)  :: blk
     type(lower_bounds)        , intent(in)  :: lb
     integer                   , intent(in)  :: d, m
@@ -6403,7 +6540,7 @@ contains
   subroutine wavefront_expansion(this, rows_along, tuple, stages, by)
     type(discrete_minimizer)  , intent(in), optional :: by
 
-    class(discrete_lagrangian), intent(in)           :: this
+    class(discretization)     , intent(in)           :: this
     type(stencil)             , intent(in)           :: rows_along(:,:)
     real(dp)                  , intent(inout)        :: tuple(:,:,:,0:), stages(:,:,:,:,0:)
 
@@ -6466,7 +6603,7 @@ contains
 
   function pipelined(this)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     logical                                :: pipelined
 
     integer :: order
@@ -6497,7 +6634,7 @@ contains
        & adjoint, incoming, reaction, gauge, in_design, by)
     type(discrete_minimizer)  , intent(in), optional :: by
 
-    class(discrete_lagrangian), intent(in)           :: this
+    class(discretization)     , intent(in)           :: this
     type(stencil)             , intent(in)           :: rows_along(:,:)
     real(dp)                  , intent(in)           :: tuple(:,:,:,0:), stages(:,:,:,:,0:)
     real(dp)                  , intent(in)           :: gradient(:,:,0:)
@@ -6756,7 +6893,7 @@ contains
        & stage_node, adjoint, incoming, reaction, gauge, in_design, by)
     type(discrete_minimizer), intent(in), optional :: by
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(family)              , intent(in)    :: scheme
     integer                   , intent(in)    :: first, last, depth
     type(stencil)             , intent(in)    :: rows_along(:,:)
@@ -6795,7 +6932,7 @@ contains
        & in_design, by)
     type(discrete_minimizer), intent(in), optional :: by
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(inout) :: blk
     type(lower_bounds)        , intent(in)    :: lb
     real(dp)                  , intent(in)    :: tuple(:,:,lb % instant:,0:), stages(:,:,:,lb % stage:,0:)
@@ -6858,7 +6995,7 @@ contains
 
   function gauged_unknowns(this) result(gauged)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     logical, allocatable                   :: gauged(:)
 
     integer :: i, j
@@ -6891,7 +7028,7 @@ contains
 
   subroutine adjoint_right_side_of(this, lb, blk, o, d, jets, mu, gradient, stage_node, incoming, rhs)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(lower_bounds)        , intent(in)    :: lb
     type(chain_block)         , intent(in)    :: blk
     integer                   , intent(in)    :: o, d
@@ -6967,7 +7104,7 @@ contains
   subroutine adjoint_order(this, lb, blk, o, d, jets, mu, gradient, stage_node, incoming, x, by)
     type(discrete_minimizer), intent(in), optional :: by
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(lower_bounds)        , intent(in)    :: lb
     type(chain_block)         , intent(in)    :: blk
     integer                   , intent(in)    :: o, d
@@ -7029,7 +7166,7 @@ contains
 
   subroutine multipliers_of_order(this, blk, o, d, gauged, jets, mu, adjoint, gauge, reaction, in_design)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(in)    :: blk
     integer                   , intent(in)    :: o, d
     logical                   , intent(in)    :: gauged(:)
@@ -7771,7 +7908,7 @@ contains
 
   subroutine point_rows(this, tuple, blk)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     real(dp)                  , intent(in)  :: tuple(:,:,:)
     type(chain_block)         , intent(out) :: blk
 
@@ -7804,7 +7941,7 @@ contains
 
     type(discrete_minimizer)  , intent(in), optional  :: by
 
-    class(discrete_lagrangian), intent(in)            :: this
+    class(discretization)     , intent(in)            :: this
     type(residual_operator)   , intent(in)            :: rows
     integer                   , intent(in)            :: unknowns, stride, npts
     real(dp)                  , intent(inout)         :: q(:)
@@ -7927,7 +8064,7 @@ contains
 
   function cell_owners(this) result(cell_owner)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer, allocatable                   :: cell_owner(:)
 
     type(partitioner) :: cut
@@ -7958,7 +8095,7 @@ contains
 
   logical function expansion_owned(this, d)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: d
 
     expansion_owned = .true.
@@ -7974,7 +8111,7 @@ contains
 
   function point_owners(this, npts) result(owner)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: npts
     integer, allocatable                   :: owner(:)
 
@@ -8001,7 +8138,7 @@ contains
 
   function owners_of_unknowns(this, unknowns, stride, npts) result(owner)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: unknowns, stride, npts
     integer, allocatable                   :: owner(:)
 
@@ -8046,7 +8183,7 @@ contains
 
   subroutine projected_form(image, physics, space, points, defined)
 
-    type(discrete_lagrangian)      , intent(inout) :: image
+    class(discretization)          , intent(inout) :: image
     type(residual_term)            , intent(in)    :: physics
     class(derivative_approximation), intent(in)    :: space
     type(discrete_manifold)        , intent(in)    :: points
@@ -8182,7 +8319,7 @@ contains
 
   subroutine initial_form(image, physics)
 
-    type(discrete_lagrangian), intent(inout) :: image
+    class(discretization)    , intent(inout) :: image
     type(residual_term)      , intent(in)    :: physics
 
     type(expression), allocatable :: laws(:)
@@ -8233,7 +8370,7 @@ contains
 
   subroutine projection_form(image, physics)
 
-    type(discrete_lagrangian), intent(inout) :: image
+    class(discretization)    , intent(inout) :: image
     type(residual_term)      , intent(in)    :: physics
 
     type(expression), allocatable                                    :: laws(:), reduced(:), zeros(:), rows(:)
@@ -8363,7 +8500,7 @@ contains
 
   pure integer function coefficient_component(this, f, k, a) result(at)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: f, k, a
 
     integer :: first, axis, o
@@ -8391,7 +8528,7 @@ contains
 
   pure subroutine stored_order(this, component, field, order)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: component
     integer                   , intent(out) :: field, order
 
@@ -8427,7 +8564,7 @@ contains
 
   subroutine formed_components(this, formed)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     integer, allocatable      , intent(out) :: formed(:,:)
 
     integer :: f, a, c, cc, o, k, axis, first, top, nk
@@ -8491,7 +8628,7 @@ contains
 
   subroutine projected_nodes(this, tuple, stages, solution, stage_node, density, step_term)
 
-    class(discrete_lagrangian), intent(in)            :: this
+    class(discretization)     , intent(in)            :: this
     real(dp)                  , intent(in)            :: tuple(:,:,:,0:), stages(:,:,:,:,0:)
     type(discrete_field)      , intent(inout)         :: solution
     integer , allocatable     , intent(out)           :: stage_node(:,:,:)
@@ -8632,7 +8769,7 @@ contains
 
   pure function site_jet(this, formed, e, q, tuples) result(jet)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: formed(0:,:), e, q
     real(dp)                  , intent(in) :: tuples(:,:,0:)
     real(dp)                               :: jet(size(formed, 2), 0:ubound(tuples, 3))
@@ -8661,7 +8798,7 @@ contains
 
   subroutine site_gradient(this, formed, site, g, blk, m, rhs)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     integer                   , intent(in)    :: formed(0:,:), site, m
     real(dp)                  , intent(in)    :: g(:)
     type(chain_block)         , intent(in)    :: blk
@@ -8694,7 +8831,7 @@ contains
 
   integer function fixed_coefficient(this, j, i, field, equation_row) result(component)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: j, i, equation_row(:)
     integer                   , intent(out) :: field
 
@@ -8723,7 +8860,7 @@ contains
 
   subroutine projected_datum(this, equation, instant, m, values, seed, blk, rhs)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     type(continuous_field)    , intent(in)    :: equation
     integer                   , intent(in)    :: instant, m
     real(dp)                  , intent(in)    :: values(:), seed(:)
@@ -8768,7 +8905,7 @@ contains
 
   pure integer function coefficient_derivative(this, k) result(d)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: k
     integer                                :: axis, o
 
@@ -8788,7 +8925,7 @@ contains
 
   function points_on_face(this, j) result(on_face)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: j
     integer, allocatable                   :: on_face(:)
 
@@ -8823,7 +8960,7 @@ contains
 
   subroutine estimated_rates(this, tuple, first)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     real(dp)                  , intent(inout) :: tuple(:,:,:)
     integer                   , intent(in)    :: first
 
@@ -8876,7 +9013,7 @@ contains
 
   subroutine extrapolated(this, tuple, h)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     real(dp)                  , intent(inout) :: tuple(:,:)
     real(dp)                  , intent(in)    :: h
 
@@ -8945,7 +9082,7 @@ contains
   subroutine time_alone_rows_of(this, depth, nm, instant_moment, at, primary, fixed_rows, rows, columns, weights, &
        & constants, added)
 
-    class(discrete_lagrangian), intent(in)    :: this
+    class(discretization)     , intent(in)    :: this
     integer                   , intent(in)    :: depth, nm, instant_moment(:), at(:), primary(:), fixed_rows(:)
     integer , allocatable     , intent(inout) :: rows(:), columns(:)
     real(dp), allocatable     , intent(inout) :: weights(:), constants(:)
@@ -9068,7 +9205,7 @@ contains
 
   subroutine fixed_rows_of(this, first, last, depth, instant_moment, at, lb, tuple, fixed_rows, fixed)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: first, last, depth, instant_moment(:), at(:)
     type(lower_bounds)        , intent(in)  :: lb
     real(dp)                  , intent(in)  :: tuple(:,:,lb % instant:)
@@ -9136,7 +9273,7 @@ contains
   subroutine face_rows_of(this, first, last, depth, nm, instant_moment, at, primary, positions, rows_along, &
        & implicit_moment, rows, columns, weights, constants)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: first, last, depth, nm, instant_moment(:), at(:), primary(:)
     real(dp)                  , intent(in)  :: positions(:,:)
     type(stencil)             , intent(in)  :: rows_along(:,:)
@@ -9569,17 +9706,14 @@ contains
 
   function chain_of_enrichment(this) result(schemes)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     type(chain)                            :: schemes
 
-    type(discrete_lagrangian) :: enriched
+    type(discretization)      :: enriched
     integer                   :: b, first, last, depth
 
     schemes = enrichment(this % schemes)
-    select type (this)
-    type is (discrete_lagrangian)
-       enriched = this
-    end select
+    enriched = this
     enriched % schemes = schemes
     do b = 1, schemes % num_blocks()
        call enriched % block_extent(b, first, last, depth)
@@ -9635,13 +9769,13 @@ contains
 
     type(discrete_minimizer)  , intent(in), optional  :: by
 
-    class(discrete_lagrangian), intent(in)            :: this
+    class(discretization)     , intent(in)            :: this
     type(discrete_field)      , intent(in)            :: solution
     type(chain)               , intent(in), optional  :: schemes
     real(dp), allocatable     , intent(out), optional :: derivative(:,:)
     real(dp), allocatable                             :: contribution(:)
 
-    type(discrete_lagrangian) :: base, plus
+    type(discretization)      :: base, plus
     type(discrete_field) :: state, replay, value_field, value_plus
     type(chain_block) :: blk
     type(stencil), allocatable :: rows_along(:,:)
@@ -9691,10 +9825,7 @@ contains
 
     stride = this % rule % num_components()
     nf     = this % manifold % num_unknowns
-    select type (this)
-    type is (discrete_lagrangian)
-       base = this
-    end select
+    base = this
     ! the instants and the design are the solution's
     select type (on => solution % on)
     type is (discrete_manifold)
@@ -9899,7 +10030,7 @@ contains
 
   logical function open_line(this)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
 
     open_line = .false.
     if (.not. this % with_differences) return
@@ -9918,7 +10049,7 @@ contains
 
   logical function whole_line(this)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
 
     whole_line = this % open_line()
     if (allocated(this % elements)) whole_line = whole_line .or. this % points % dimension == 1
@@ -9934,7 +10065,7 @@ contains
 
   logical function instances_divided(this)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
 
     instances_divided = num_images() > 1 .and. this % manifold % with_space .and. this % whole_line()
 
@@ -9959,7 +10090,7 @@ contains
 
   subroutine segment_rows_of(this, nm, at, implicit_moment, rows, columns, weights)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: nm, at(:)
     logical                   , intent(in)  :: implicit_moment(:)
     integer , allocatable     , intent(out) :: rows(:), columns(:)
@@ -10026,7 +10157,7 @@ contains
 
   subroutine space_face_placement(this, j, primary, face_point, target, row_point, row_offset, field, determined)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: j, primary(:)
     integer                   , intent(out) :: face_point
     integer , allocatable     , intent(out) :: target(:), row_point(:), row_offset(:), field(:), determined(:,:)
@@ -10140,7 +10271,7 @@ contains
 
   subroutine condition_relation(this, equation, values, position, columns, slopes, given, leaves, explicit)
 
-    class(discrete_lagrangian), intent(in)           :: this
+    class(discretization)     , intent(in)           :: this
     type(continuous_field)    , intent(in)           :: equation
     real(dp)                  , intent(in)           :: values(:), position(:)
     integer , allocatable     , intent(out)          :: columns(:), leaves(:,:)
@@ -10198,7 +10329,7 @@ contains
 
   subroutine space_face_relation(this, equation, position, columns, slopes, given, field, determined, explicit)
 
-    class(discrete_lagrangian), intent(in)           :: this
+    class(discretization)     , intent(in)           :: this
     type(continuous_field)    , intent(in)           :: equation
     real(dp)                  , intent(in)           :: position(:)
     integer , allocatable     , intent(out)          :: columns(:)
@@ -10242,7 +10373,7 @@ contains
 
   integer function face_row_moment(this, instant, first, last, depth, instant_moment) result(m)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: instant, first, last, depth, instant_moment(:)
 
     if (instant == 1) then
@@ -10270,7 +10401,7 @@ contains
 
   subroutine face_relation(this, equation, values, position, columns, slopes, given, row)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     type(continuous_field)    , intent(in)  :: equation
     real(dp)                  , intent(in)  :: values(:), position(:)
     integer , allocatable     , intent(out) :: columns(:)
@@ -10314,7 +10445,7 @@ contains
 
   integer function face_instant(this, time)
 
-    class(discrete_lagrangian), intent(in) :: this
+    class(discretization)     , intent(in) :: this
     real(dp)                  , intent(in) :: time
     integer                                :: k
 
@@ -10343,7 +10474,7 @@ contains
 
   subroutine gauge_rows_of(this, nm, history_last, at, primary, rows, columns, weights)
 
-    class(discrete_lagrangian), intent(in)  :: this
+    class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: nm, history_last, at(:), primary(:)
     integer , allocatable     , intent(out) :: rows(:), columns(:)
     real(dp), allocatable     , intent(out) :: weights(:)

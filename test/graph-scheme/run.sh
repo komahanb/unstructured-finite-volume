@@ -4,13 +4,21 @@
 # are stated in physics/.
 #
 #   dirk_coefficients    the two-stage third-order SDIRK tableau as the
-#                        zero of a continuous_lagrangian on a point
+#                        zero of a continuous_residual on a point
 #                        manifold; W11 = h (3 + sqrt 3)/6 = 0.078867...
 #   van_der_pol_continuous_adjoint
 #                        the continuous adjoint of the oscillator,
 #                        formed as the stationarity of the Lagrangian
 #                        density and solved with the state as one
 #                        two-point block, against the discrete adjoint
+#   pairing_and_stationarity
+#                        the pairing lambda * r, the integral over the
+#                        residual's manifold, and the stationarity of a
+#                        Lagrangian as inverse arrows: the four laws on
+#                        the jets, the Green formula at order 2, and the
+#                        discrete multiplier against the field lambda,
+#                        mu_k = w_k lambda(t_k) at order 2 on graded
+#                        instants, w_k the weight of the measure
 #   van_der_pol_study    the Van der Pol case of the graph time
 #                        integrators paper: its Table 4 to degree four
 #                        at h = 0.02, and its three-window chain
@@ -21,12 +29,14 @@
 #                        J by the expansion of the state against the
 #                        adjoint's along nu, mu and nu + mu, the mixed
 #                        derivative read from both rows of the Hessian
-#                        and by polarization, and the conditions summed
-#                        bare; the design read back by name, and the
-#                        oscillator from u_t and u_tt read by name at
-#                        every instant, 4.7e-13, Newton's tolerance;
-#                        every other difference is rounding, 1.4e-14 at
-#                        most, and the program stops above 1e-10
+#                        and by polarization, and the same laws as one
+#                        residual, its state and energy the same and no
+#                        multiplier returned; the design read back by
+#                        name, and the oscillator from u_t and u_tt read
+#                        by name at every instant, 4.7e-13, Newton's
+#                        tolerance; every other difference is rounding,
+#                        1.4e-14 at most, and the program stops above
+#                        1e-10
 #   euler_bernoulli_beam_grid
 #                        the points of the beamline graded by one design
 #                        coordinate s, moved by Newton on the sum of the
@@ -57,6 +67,8 @@ echo "== dirk_coefficients"
 ./dirk_coefficients
 echo "== van_der_pol_continuous_adjoint"
 ./van_der_pol_continuous_adjoint
+echo "== pairing_and_stationarity"
+./pairing_and_stationarity
 echo "== van_der_pol_study"
 ./van_der_pol_study
 echo "== van_der_pol_design_audit"

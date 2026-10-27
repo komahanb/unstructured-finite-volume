@@ -23,10 +23,10 @@
 ! as dkappa_nu/dmu and as dkappa_mu/dnu, and against the polarization
 ! of the expansions, -(J_ww - J_nunu - J_mumu) / 2.
 !
-! A CONDITION NEEDS NO MULTIPLIER. The same Lagrangian with the
-! initial data and the design condition summed bare has the same
-! state, adjoint and energy, and its solution has no multiplier of
-! either among its fields.
+! A RESIDUAL RETURNS ITS UNKNOWNS. The oscillator, its initial data
+! and the design condition minimized as one residual, r + g + d, has
+! the state and the energy of the Lagrangian's solution, and no
+! multiplier among its fields.
 !
 ! THE DESIGN IS READ BY NAME: fields(['nu', 'mu']) of the solution
 ! is the design the manifold states, (1, 1).
@@ -46,7 +46,8 @@ program van_der_pol_design_audit
   use operation_expansion, only : expansion
   use operation_field    , only : continuous_field, discrete_field, integral, &
        &                          operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian , only : continuous_lagrangian, discrete_lagrangian, operator(+), operator(*)
+  use operation_lagrangian , only : continuous_residual, discrete_residual, continuous_lagrangian, &
+       &                            discrete_lagrangian, operator(+), operator(*)
   use operation_family     , only : dirk, bdf, adams, chain
 
   implicit none
@@ -59,9 +60,11 @@ program van_der_pol_design_audit
   type(continuous_manifold)   :: omega
   type(discrete_manifold)     :: omega_h
   type(continuous_field)      :: t, nu, mu, w, u, energy, lambda_r, lambda, kappa, rest
-  type(continuous_lagrangian) :: r, g, d, L
+  type(continuous_residual)   :: r, g, d, residual
+  type(continuous_lagrangian) :: L
+  type(discrete_residual)     :: R_h
   type(discrete_lagrangian)   :: L_h
-  type(discrete_field)        :: estimate, solution, bare, kappa_h, slope, energy_h, bare_energy, design_h
+  type(discrete_field)        :: estimate, solution, zero, kappa_h, slope, energy_h, zero_energy, design_h
   type(discrete_field)        :: u_h, u_t_h, u_tt_h
   type(continuous_field)      :: along(3)
   real(dp) :: J(1 + 3 * order), by_adjoint, mixed, apart, largest
@@ -77,9 +80,9 @@ program van_der_pol_design_audit
 
   ! THE RESIDUALS: the oscillator, the initial data whose velocity
   ! reads nu, the design fixed at (1, 1); THE OBJECTIVE, reading mu
-  r = continuous_lagrangian(omega, [u % derivative([t, t]) - nu*(1.0_dp - u*u)*u % derivative([t]) + mu*u])
-  g = continuous_lagrangian(omega % boundary(t, 0.0_dp), [u - 2.0_dp, u % derivative([t]) - 0.25_dp*nu])
-  d = continuous_lagrangian(omega % design(), [nu - 1.0_dp, mu - 1.0_dp])
+  r = continuous_residual(omega, [u % derivative([t, t]) - nu*(1.0_dp - u*u)*u % derivative([t]) + mu*u])
+  g = continuous_residual(omega % boundary(t, 0.0_dp), [u - 2.0_dp, u % derivative([t]) - 0.25_dp*nu])
+  d = continuous_residual(omega % design(), [nu - 1.0_dp, mu - 1.0_dp])
   energy = integral((u*u + mu*u % derivative([t])**2)/2.0_dp, over=omega % time())
 
   ! THE LAGRANGIAN, every condition paired
@@ -87,6 +90,11 @@ program van_der_pol_design_audit
   lambda   = g % multiplier('lambda', [nu, mu])
   kappa    = d % multiplier('kappa')
   L        = energy + lambda_r*r + lambda*g + kappa*d
+
+  ! the same laws as one residual, formed after the multipliers are
+  ! declared: a multiplier is an unknown of the Lagrangian, and r's
+  ! unknowns are u alone
+  residual = r + g + d
 
   ! THE DISCRETE IMAGE AND THE ZERO
   omega_h  = omega % discretize(time=points(num_instants), design=expansion(order, along=seed))
@@ -142,20 +150,19 @@ program van_der_pol_design_audit
   print '(a, es12.2)', 'the oscillator at every instant, from u_t and u_tt read by name: ', apart
   largest = max(largest, apart)
 
-  ! A CONDITION NEEDS NO MULTIPLIER: the initial data and the design
-  ! condition bare
-  L   = energy + lambda_r*r + g + d
-  L_h = L % discretize(omega_h, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
-       &                                    (adams(2), k = 8, num_instants)], from=[(k, k = 1, num_instants)]))
-  call L_h % minimize(estimate, bare)
-  bare_energy = energy % at(bare)
-  apart = maxval(abs(bare % value(:, 1:2) - solution % value(:, 1:2)))
-  print '(a, *(a, 1x))', 'the fields of the solution with the conditions bare: ', &
-       & (trim(bare % name(k)), k = 1, size(bare % name))
-  print '(a, es12.2, a, es12.2)', 'its state and adjoint apart by ', apart, ', its energy by ', &
-       & abs(bare_energy % value(1, 1) - J(1))
-  largest = max(largest, apart, abs(bare_energy % value(1, 1) - J(1)))
-  if (size(bare % name) /= 2) error stop 'van_der_pol_design_audit: a bare condition returned a multiplier'
+  ! A RESIDUAL RETURNS ITS UNKNOWNS: the oscillator, the initial data
+  ! and the design condition as one residual
+  R_h      = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
+       &                                               (adams(2), k = 8, num_instants)], &
+       &                                               from=[(k, k = 1, num_instants)]))
+  call R_h % minimize(estimate, zero)
+  zero_energy = energy % at(zero)
+  apart = maxval(abs(zero % value(:, 1) - solution % value(:, 1)))
+  print '(a, *(a, 1x))', 'the fields of the residual''s solution: ', (trim(zero % name(k)), k = 1, size(zero % name))
+  print '(a, es12.2, a, es12.2)', 'its state apart from the Lagrangian''s by ', apart, ', its energy by ', &
+       & abs(zero_energy % value(1, 1) - J(1))
+  largest = max(largest, apart, abs(zero_energy % value(1, 1) - J(1)))
+  if (size(zero % name) /= 1) error stop 'van_der_pol_design_audit: a residual returned a multiplier'
 
   print '(a, es12.2)', 'the largest difference of the audit = ', largest
   if (largest > tolerance) error stop 'van_der_pol_design_audit: a law of the expansion along the design fails'

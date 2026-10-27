@@ -15,12 +15,11 @@
 !      laplacian p + u_x^2 + v_y^2 + w_z^2
 !                  + 2 (u_y v_x + u_z w_x + v_z w_y) = 0,
 !
-! the initial data of (u, v, w) on the face t = 0 paired with a
-! multiplier of three components, the gauge on the time factor with
-! one, and the Lagrangian L = r + lambda . g + mu gauge minimised
-! block by block, one instant per block, by dirk(2).
+! the initial data of (u, v, w) on the face t = 0 and the gauge on
+! the time factor: one residual, R = (r, g, gauge), minimised block by
+! block, one instant per block, by dirk(2).
 !
-! THE MINIMIZER M_h, paired with L_h (operation_minimization), printed
+! THE MINIMIZER M_h, paired with R_h (operation_minimization), printed
 ! before the solve by tree(M_h).
 ! Newton's method solves the rows.
 ! A Newton step solves its linear system by GMRES, restarted every 60
@@ -38,7 +37,7 @@ program taylor_green_vortex_3d
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points, mesh
   use operation_field            , only : continuous_field, discrete_field, integral, sin, cos, exp, &
        &                                  operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian       , only : continuous_lagrangian, discrete_lagrangian, operator(+), operator(*)
+  use operation_lagrangian       , only : continuous_residual, discrete_residual, operator(+)
   use operation_family           , only : dirk, chain
   use operation_finite_volume    , only : finite_volume
   use view_paraview_writer       , only : paraview
@@ -56,10 +55,10 @@ program taylor_green_vortex_3d
   type(continuous_manifold)   :: omega, domega, tau
   type(discrete_manifold)     :: omega_h
   type(continuous_field)      :: t, x, y, z, u_exact, v_exact, w_exact, p_exact, exact
-  type(continuous_field)      :: u, v, w, p, lambda, mu, momentum_x, momentum_y, momentum_z, pressure
+  type(continuous_field)      :: u, v, w, p, momentum_x, momentum_y, momentum_z, pressure
   type(discrete_field)        :: estimate, solution, error
-  type(continuous_lagrangian) :: r, g, gauge, L
-  type(discrete_lagrangian)   :: L_h
+  type(continuous_residual)   :: r, g, gauge, residual
+  type(discrete_residual)     :: R_h
   type(discrete_minimizer)    :: M_h
   integer                     :: k
 
@@ -102,32 +101,28 @@ program taylor_green_vortex_3d
        &     + 2.0_dp*(u % derivative([y])*v % derivative([x]) + u % derivative([z])*w % derivative([x]) &
        &             + v % derivative([z])*w % derivative([y]))
 
-  ! r on Omega; g on dOmega with its multiplier lambda(x, y, z) : dOmega -> R^3,
-  ! one component per condition; the gauge on tau with its multiplier
-  ! mu(t) : [0, T] -> R; and the Lagrangian L = r + lambda . g + mu gauge
-  r      = continuous_lagrangian(omega,  [momentum_x, momentum_y, momentum_z, pressure])
-  g      = continuous_lagrangian(domega, [u - u_exact, v - v_exact, w - w_exact])
-  gauge  = continuous_lagrangian(tau,    [integral(p, over=omega % space())])
-  lambda = g % multiplier('lambda', [x, y, z])
-  mu     = gauge % multiplier('mu', [t])
-  L      = r + lambda*g + mu*gauge
+  ! r on Omega, g on dOmega and the gauge on tau: one residual
+  r      = continuous_residual(omega,  [momentum_x, momentum_y, momentum_z, pressure])
+  g      = continuous_residual(domega, [u - u_exact, v - v_exact, w - w_exact])
+  gauge  = continuous_residual(tau,    [integral(p, over=omega % space())])
+  residual = r + g + gauge
 
-  ! L_h on Omega_h and dOmega_h: d/dt by dirk(2), one block per
+  ! R_h on Omega_h and dOmega_h: d/dt by dirk(2), one block per
   ! instant, each block reading the instant before it; d/dx, d/dy,
   ! d/dz and their second derivatives by finite volumes of order 2
-  L_h = L % discretize(omega_h, time=chain([(dirk(2), k = 1, num_instants)], from=[(k, k = 1, num_instants)]), &
-       &                        space=finite_volume(order=2))
+  R_h = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, num_instants)], &
+       &                                          from=[(k, k = 1, num_instants)]), space=finite_volume(order=2))
 
-  ! (u, v, w, p, lambda, mu)_h = the zero of L_h, from the initial
-  ! estimate (u*, v*, w*, p*) restricted to Omega_h and lambda = mu = 0;
+  ! (u, v, w, p)_h = the zero of R_h, from the initial estimate
+  ! (u*, v*, w*, p*) restricted to Omega_h;
   ! the convergence of every Newton step and linear solve is printed
   ! by image 1
   estimate = exact % discretize(omega_h)
   if (this_image() == 1) call set_verbosity(1)
   ! THE MINIMIZER of every block's rows
-  M_h = discrete_minimizer(L_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
+  M_h = discrete_minimizer(R_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
   if (this_image() == 1) print '(a)', tree(M_h)
-  call L_h % minimize(estimate, solution, by=M_h)
+  call R_h % minimize(estimate, solution, by=M_h)
 
   ! || (u, v, w, p)_h - (u*, v*, w*, p*)|Omega_h ||
   error = solution % fields(['u', 'v', 'w', 'p']) - estimate

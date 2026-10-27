@@ -96,7 +96,7 @@ with beams, the tip of the first beam with its azimuth printed.
 | `yield` | the yield stress | 350e6 |
 | `meshes` | the directory of the bodies' surface meshes; none, no drawing | none |
 | `every` | the stride of the instants drawn | 10 |
-| `lagrangian` | L of each scenario written as a formula, one equation a line, to `rotor_lagrangian.txt` | `.false.` |
+| `lagrangian` | the statement of each scenario, its Lagrangian L or its residual R, written as a formula, one equation a line, to `rotor_lagrangian.txt` | `.false.` |
 
 With `strips`, we can vary the beam thicknesses together or separately.
 By default, `each_blade = .false.` gives every beam the same coordinates

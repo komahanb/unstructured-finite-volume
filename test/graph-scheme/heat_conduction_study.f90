@@ -65,7 +65,8 @@ program heat_conduction_study
   use operation_expansion     , only : expansion
   use operation_field         , only : continuous_field, discrete_field, integral
   use operation_field         , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian    , only : continuous_lagrangian, discrete_lagrangian, operator(+), operator(*)
+  use operation_lagrangian    , only : continuous_residual, discrete_residual, continuous_lagrangian, &
+       &                               discrete_lagrangian, operator(+), operator(*)
   use operation_family        , only : dirk, bdf, adams, chain
   use operation_finite_element, only : finite_element
 
@@ -79,10 +80,13 @@ program heat_conduction_study
   type(discrete_manifold)   :: omega_h
   type(continuous_field)    :: t, x, y, z, u, u_exact, exact, conductivity, flux_law, flux_exact, square
   type(continuous_field)    :: q(3), q_exact(3), coordinate(3), s, conductivity_exact, kappa
-  type(continuous_lagrangian) :: r, ic, Lagrangian, design
-  type(continuous_lagrangian), allocatable :: face(:)
+  type(continuous_residual)   :: r, ic, design, residual
+  type(continuous_residual), allocatable :: face(:)
+  type(continuous_lagrangian) :: Lagrangian
   type(discrete_field)      :: estimate, solution, error, functional, kappa_h
+  type(discrete_residual)     :: R_h
   type(discrete_lagrangian)   :: L_h
+  type(chain)                 :: schemes
   real(dp) :: J(2), s0
   logical  :: with_design
 
@@ -140,39 +144,45 @@ program heat_conduction_study
      flux_law   = flux_law   + q(3) % derivative([z])
      flux_exact = flux_exact + q_exact(3) % derivative([z])
   end if
-  r  = continuous_lagrangian(omega, [u % derivative([t]) - flux_law - (u_exact % derivative([t]) - flux_exact)])
-  ic = continuous_lagrangian(initial, [u - u_exact])
+  r  = continuous_residual(omega, [u % derivative([t]) - flux_law - (u_exact % derivative([t]) - flux_exact)])
+  ic = continuous_residual(initial, [u - u_exact])
 
   ! u = 0 on every face of the square or the cube
   allocate(face(2 * d))
-  face(1) = continuous_lagrangian(omega % boundary(x, 0.0_dp), [u])
-  face(2) = continuous_lagrangian(omega % boundary(x, 1.0_dp), [u])
-  face(3) = continuous_lagrangian(omega % boundary(y, 0.0_dp), [u])
-  face(4) = continuous_lagrangian(omega % boundary(y, 1.0_dp), [u])
+  face(1) = continuous_residual(omega % boundary(x, 0.0_dp), [u])
+  face(2) = continuous_residual(omega % boundary(x, 1.0_dp), [u])
+  face(3) = continuous_residual(omega % boundary(y, 0.0_dp), [u])
+  face(4) = continuous_residual(omega % boundary(y, 1.0_dp), [u])
   if (d == 3) then
-     face(5) = continuous_lagrangian(omega % boundary(z, 0.0_dp), [u])
-     face(6) = continuous_lagrangian(omega % boundary(z, 1.0_dp), [u])
+     face(5) = continuous_residual(omega % boundary(z, 0.0_dp), [u])
+     face(6) = continuous_residual(omega % boundary(z, 1.0_dp), [u])
   end if
   square = integral((u - u_exact)**2 / 2.0_dp, over=omega)
   if (with_design) then
-     design     = continuous_lagrangian(omega % design(), [s - s0])
+     design     = continuous_residual(omega % design(), [s - s0])
      kappa      = design % multiplier('kappa')
      Lagrangian = square + r % multiplier('adjoint') * r + ic % multiplier('lambda') * ic + kappa * design
      do k = 1, 2 * d
         Lagrangian = Lagrangian + face(k) % multiplier('mu_' // achar(iachar('0') + k)) * face(k)
      end do
   else
-     Lagrangian = r + ic
+     residual = r + ic
      do k = 1, 2 * d
-        Lagrangian = Lagrangian + face(k)
+        residual = residual + face(k)
      end do
   end if
 
-  L_h = Lagrangian % discretize(omega_h, &
-       & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
-       &            from=[(k, k = 1, num_instants)]), space=finite_element(degree=1))
+  ! the Lagrangian with the design, the residual without
+  schemes  = chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
+       &           from=[(k, k = 1, num_instants)])
   estimate = exact % discretize(omega_h)
-  call L_h % minimize(estimate, solution)
+  if (with_design) then
+     L_h = Lagrangian % discretize(omega_h, time=schemes, space=finite_element(degree=1))
+     call L_h % minimize(estimate, solution)
+  else
+     R_h = residual % discretize(omega_h, time=schemes, space=finite_element(degree=1))
+     call R_h % minimize(estimate, solution)
+  end if
 
   error      = solution % fields(['u']) - estimate
   functional = square % at(solution)

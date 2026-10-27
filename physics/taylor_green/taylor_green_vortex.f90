@@ -20,28 +20,25 @@
 ! p* = (cos 2x + cos 2y) e^(-4 nu t) / 4 is the solution.
 !
 ! With r the residual of the equations on Omega, g the residual of
-! the initial data on dOmega, gauge the residual of the mean pressure
-! on tau, and the multipliers lambda : dOmega -> R^2, mu : tau -> R,
-! the Lagrangian
+! the initial data on dOmega and gauge the residual of the mean
+! pressure on tau, the problem is one residual, the vector of their
+! equations,
 !
-!      L = r on Omega  +  lambda . g on dOmega  +  mu gauge on tau
+!      R = ( r on Omega,  g on dOmega,  gauge on tau ),
 !
-! has as its stationarities the equations on Omega, the two
-! conditions, and the reactions lambda and mu added to the equations
-! on each multiplier's manifold. The zero of L is the solution together
-! with lambda and mu.
+! whose zero is the solution.
 !
 ! Let Omega_h = {t_0, ..., t_n} x C, n = 10, C the cells of a mesh of
-! B, and dOmega_h = {t_0} x C. The discrete Lagrangian L_h is L
+! B, and dOmega_h = {t_0} x C. The discrete residual R_h is R
 ! evaluated at every point of Omega_h and dOmega_h with d/dt
 ! approximated by a chain of schemes over the instants, dirk(2) from
 ! the first, bdf(2) from the fifth, adams(2) from the eighth, and
 ! d/dx, d/dy, d^2/dx^2, ... by finite volumes, the face integrals
 ! over each cell divided by its volume, of order 2.
-! The discrete solution is the zero of L_h; the printed number is
+! The discrete solution is the zero of R_h; the printed number is
 ! || (u, v, p)_h - (u*, v*, p*)|Omega_h ||.
 !
-! THE MINIMIZER M_h, paired with L_h (operation_minimization), printed
+! THE MINIMIZER M_h, paired with R_h (operation_minimization), printed
 ! before the solve by tree(M_h).
 ! Newton's method solves the rows.
 ! A Newton step solves its linear system by GMRES, restarted every 60
@@ -56,7 +53,7 @@ program taylor_green_vortex
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points, mesh
   use operation_field            , only : continuous_field, discrete_field, integral
   use operation_field            , only : sin, cos, exp, operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian       , only : continuous_lagrangian, discrete_lagrangian, operator(+), operator(*)
+  use operation_lagrangian       , only : continuous_residual, discrete_residual, operator(+)
   use operation_family           , only : dirk, bdf, adams, chain
   use operation_finite_volume    , only : finite_volume
   use view_paraview_writer       , only : paraview
@@ -75,11 +72,11 @@ program taylor_green_vortex
   type(discrete_manifold)   :: omega_h
 
   type(continuous_field)    :: t, x, y, u_exact, v_exact, p_exact, exact
-  type(continuous_field)    :: u, v, p, lambda, mu, momentum_x, momentum_y, pressure
+  type(continuous_field)    :: u, v, p, momentum_x, momentum_y, pressure
   type(discrete_field)      :: estimate, solution, error
 
-  type(continuous_lagrangian) :: r, g, gauge, L
-  type(discrete_lagrangian)   :: L_h
+  type(continuous_residual)   :: r, g, gauge, residual
+  type(discrete_residual)     :: R_h
   type(discrete_minimizer)    :: M_h
   integer                     :: k
 
@@ -116,17 +113,13 @@ program taylor_green_vortex
   pressure   = p % derivative([x, x]) + p % derivative([y, y]) &
        &     + u % derivative([x])**2 + 2.0_dp*u % derivative([y])*v % derivative([x]) + v % derivative([y])**2
 
-  ! r on Omega; g on dOmega with its multiplier lambda(x, y) : dOmega -> R^2,
-  ! one component per condition; the gauge on tau with its multiplier
-  ! mu(t) : [0, T] -> R; and the Lagrangian L = r + lambda . g + mu gauge
-  r      = continuous_lagrangian(omega,  [momentum_x, momentum_y, pressure])
-  g      = continuous_lagrangian(domega, [u - u_exact, v - v_exact])
-  gauge  = continuous_lagrangian(tau,    [integral(p, over=omega % space())])
-  lambda = g % multiplier('lambda', [x, y])
-  mu     = gauge % multiplier('mu', [t])
-  L      = r + lambda*g + mu*gauge
+  ! r on Omega, g on dOmega and the gauge on tau: one residual
+  r      = continuous_residual(omega,  [momentum_x, momentum_y, pressure])
+  g      = continuous_residual(domega, [u - u_exact, v - v_exact])
+  gauge  = continuous_residual(tau,    [integral(p, over=omega % space())])
+  residual = r + g + gauge
 
-  ! L_h on Omega_h and dOmega_h: d/dt by a chain of schemes over the
+  ! R_h on Omega_h and dOmega_h: d/dt by a chain of schemes over the
   ! instants of Omega_h, one block per instant - dirk(2) at the first
   ! four, bdf(2) at the next three, adams(2) at the last three, each
   ! block reading the instants before it - so that Newton solves one
@@ -135,8 +128,8 @@ program taylor_green_vortex
   ! the cells, the face gradients fitted over their neighbourhoods,
   ! integrated over the faces of each cell - conservative, the fluxes
   ! of a face cancelling between its two cells
-  L_h = L % discretize(omega_h, time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, 10)], &
-       &                                   from=[(k, k = 1, 10)]), space=finite_volume(order=2))
+  R_h = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, 10)], &
+       &                                          from=[(k, k = 1, 10)]), space=finite_volume(order=2))
 
   ! THE SAME BY FINITE DIFFERENCES, the fit of degree p at each cell
   ! over its neighbourhood, of any order p from 2 (use
@@ -145,8 +138,9 @@ program taylor_green_vortex
   ! second order; an order above 2 is what finite differences alone
   ! provide on values at the cell centres.
   !
-  !   L_h = L % discretize(omega_h, time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, 10)], &
-  !        &                                   from=[(k, k = 1, 10)]), space=finite_difference(order=2))
+  !   R_h = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), &
+  !        &                                          (adams(2), k = 8, 10)], from=[(k, k = 1, 10)]), &
+  !        &                         space=finite_difference(order=2))
 
   ! THE SAME FAMILIES IN THREE BLOCKS, dirk(2) from the first instant,
   ! bdf(2) from the fifth, adams(2) from the eighth, each block one
@@ -157,19 +151,19 @@ program taylor_green_vortex
   ! derivatives over the whole interval need; it is not the faster
   ! forward solve.
   !
-  !   L_h = L % discretize(omega_h, time=chain([dirk(2), bdf(2), adams(2)], from=[1, 5, 8]), &
-  !        &                        space=finite_volume(order=2))
+  !   R_h = residual % discretize(omega_h, time=chain([dirk(2), bdf(2), adams(2)], from=[1, 5, 8]), &
+  !        &                         space=finite_volume(order=2))
   !
   ! One solve per DIRK stage is not a chain: a block is bounded by
   ! instants, and the stages of a step are solved with it.
 
-  ! the Lagrangian: every equation of every term of L, as a formula
-  ! and as a tree
-  print '(a)', formula(L)
-  print '(a)', tree(L)
+  ! the residual: every equation of every condition, as a formula and
+  ! as a tree
+  print '(a)', formula(residual)
+  print '(a)', tree(residual)
 
-  ! (u, v, p, lambda, mu)_h = the zero of L_h, from the initial
-  ! estimate (u*, v*, p*) restricted to Omega_h and lambda = mu = 0;
+  ! (u, v, p)_h = the zero of R_h, from the initial estimate
+  ! (u*, v*, p*) restricted to Omega_h;
   ! the convergence of every Newton step and linear solve is printed
   estimate = exact % discretize(omega_h)
 
@@ -178,10 +172,10 @@ program taylor_green_vortex
   end if
 
   ! THE MINIMIZER of every block's rows
-  M_h = discrete_minimizer(L_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
+  M_h = discrete_minimizer(R_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
   if (this_image() == 1) print '(a)', tree(M_h)
 
-  call L_h % minimize(estimate, solution, by=M_h)
+  call R_h % minimize(estimate, solution, by=M_h)
 
   ! || (u, v, p)_h - (u*, v*, p*)|Omega_h ||
   error = solution % fields(['u', 'v', 'p']) - estimate

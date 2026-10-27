@@ -18,12 +18,18 @@ endif
 F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
 LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
-all: dirk_coefficients taylor_green_study van_der_pol_continuous_adjoint van_der_pol_study van_der_pol_design_audit euler_bernoulli_beam_grid heat_conduction_study square_q8.msh square_t8.msh cube_h4.msh cube_t4.msh run
+all: dirk_coefficients taylor_green_study van_der_pol_continuous_adjoint pairing_and_stationarity van_der_pol_study van_der_pol_design_audit euler_bernoulli_beam_grid heat_conduction_study square_q8.msh square_t8.msh cube_h4.msh cube_t4.msh run
 
 dirk_coefficients: dirk_coefficients.o $(LIB)/libufvm.a
 	$(F90) $< -o $@ $(LDFLAGS)
 
 van_der_pol_continuous_adjoint: van_der_pol_continuous_adjoint.o $(LIB)/libufvm.a
+	$(F90) $< -o $@ $(LDFLAGS)
+
+# the pairing of a multiplier with a residual and the stationarity of
+# a Lagrangian as inverse arrows; the program stops when a law met
+# today fails
+pairing_and_stationarity: pairing_and_stationarity.o $(LIB)/libufvm.a
 	$(F90) $< -o $@ $(LDFLAGS)
 
 van_der_pol_study: van_der_pol_study.o $(LIB)/libufvm.a
@@ -67,7 +73,7 @@ box.msh: ../../physics/taylor_green/box.geo
 	gmsh -2 ../../physics/taylor_green/box.geo -o box.msh > gmsh.log
 
 clean:
-	@rm -f *.o *.mod *.so run dirk_coefficients taylor_green_study van_der_pol_continuous_adjoint van_der_pol_study van_der_pol_design_audit euler_bernoulli_beam_grid heat_conduction_study *.vtu gmsh.log variant.stamp
+	@rm -f *.o *.mod *.so run dirk_coefficients taylor_green_study van_der_pol_continuous_adjoint pairing_and_stationarity van_der_pol_study van_der_pol_design_audit euler_bernoulli_beam_grid heat_conduction_study *.vtu gmsh.log variant.stamp
 
 .SUFFIXES: .f90 .o
 .PHONY: all clean FORCE

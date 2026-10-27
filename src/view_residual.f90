@@ -1,25 +1,33 @@
 !=====================================================================!
-! Module that writes the printed forms of a Lagrangian. The objective
-! and every equation of every term of a continuous residual are the
-! summands of one expression_view, each paired with the component of
-! its multiplier, and that view is written in each of its forms: the
-! tree, the diagram, the brackets, the digraph and the formula, each
-! summand on a line of its own,
+! Module that writes the printed forms of a residual and of a
+! Lagrangian. Every equation of every condition, and the objective of a
+! Lagrangian, is a summand of one expression_view, and that view is
+! written in each of its forms: the tree, the diagram, the brackets,
+! the digraph and the formula, each summand on a line of its own. A
+! Lagrangian is the sum of its summands, each equation times the
+! component of its multiplier; a residual is the list of its
+! equations, a vector, joined by commas.
 !
 !      L = integral over the time factor of (u*u + dt(u)**2)/2.0
 !        + lambda_omega*(dt(dt(u)) - nu*(1.0 - u*u)*dt(u) + u)
 !        + lambda_ic(1)*(u - 2.0)
 !
-!   summand 1              the objective
-!   summand 2 ... n        each equation of each term, in the order of
-!                          the terms, times its multiplier's component
+!      R = [ dt(dt(u)) - nu*(1.0 - u*u)*dt(u) + u
+!          , u - 2.0
+!          , dt(u) ]
+!
+!   L: summand 1           the objective
+!      summand 2 ... n     each equation of each condition, in the
+!                          order of the conditions, times its
+!                          multiplier's component
+!   R: entry 1 ... n       each equation of each condition, in order
 !
 ! An unknown is written by the name its manifold declares, with the
 ! component's number for an unknown of several components; a design
 ! coordinate by its name; a multiplier by its name, with the number of
-! the equation it pairs for a term of several equations. An equation
-! summed without a multiplier is written alone, and an inequality as
-! its pairing, the sign of its multiplier not written.
+! the equation it pairs for a condition of several equations. An
+! inequality is written as its pairing, the sign of its multiplier not
+! written.
 !
 ! tree(M_h) prints the discrete minimizer M_h paired with a discrete
 ! Lagrangian: the march over the blocks, and the minimizer of a block
@@ -34,7 +42,7 @@ module view_residual
   use token_identity        , only : token
   use operation_field       , only : continuous_field
   use operation_field       , only : WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR
-  use operation_lagrangian  , only : continuous_lagrangian
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, residual_term
   use operation_minimization, only : discrete_minimizer
   use view_expression       , only : expression_view, operator(+), operator(*)
 
@@ -44,9 +52,25 @@ module view_residual
 
   public :: formula, tree, diagram, brackets, digraph
 
+  interface formula
+     module procedure residual_formula, lagrangian_formula
+  end interface formula
+
   interface tree
-     module procedure lagrangian_tree, minimizer_tree
+     module procedure residual_tree, lagrangian_tree, minimizer_tree
   end interface tree
+
+  interface diagram
+     module procedure residual_diagram, lagrangian_diagram
+  end interface diagram
+
+  interface brackets
+     module procedure residual_brackets, lagrangian_brackets
+  end interface brackets
+
+  interface digraph
+     module procedure residual_digraph, lagrangian_digraph
+  end interface digraph
 
   ! The length of a written name: a manifold's name of 32 characters
   ! and the number of its component
@@ -55,28 +79,65 @@ module view_residual
 contains
 
   !===================================================================!
+  ! Returns the formula of a residual, R = [ and then one equation a
+  ! line, each after the first preceded by a comma, and ]
+  !===================================================================!
+
+  function residual_formula(R) result(text)
+
+    type(continuous_residual), intent(in)  :: R
+    character(len=:)         , allocatable :: text
+
+    type(expression_view), allocatable :: s(:)
+    integer                            :: k
+
+    s    = summands(R % term)
+    text = 'R = [ '
+    do k = 1, size(s)
+       if (k > 1) text = text // new_line('a') // '    , '
+       text = text // s(k) % formula()
+    end do
+    text = text // ' ]'
+
+  end function residual_formula
+
+  !===================================================================!
   ! Returns the formula of a Lagrangian, L = and then one summand a
   ! line, each after the first preceded by +
   !===================================================================!
 
-  function formula(L) result(text)
+  function lagrangian_formula(L) result(text)
 
     type(continuous_lagrangian), intent(in)  :: L
     character(len=:)           , allocatable :: text
 
     type(expression_view), allocatable :: s(:)
-    character(len=:)     , allocatable :: line
     integer                            :: k
 
-    s    = summands(L)
+    s    = lagrangian_summands(L)
     text = 'L = '
     do k = 1, size(s)
-       line = s(k) % formula()
        if (k > 1) text = text // new_line('a') // '  + '
-       text = text // line
+       text = text // s(k) % formula()
     end do
 
-  end function formula
+  end function lagrangian_formula
+
+  !===================================================================!
+  ! Returns the tree of a residual's view
+  !===================================================================!
+
+  function residual_tree(R) result(text)
+
+    type(continuous_residual), intent(in)  :: R
+    character(len=:)         , allocatable :: text
+
+    type(expression_view) :: view
+
+    view = residual_view(R)
+    text = view % tree()
+
+  end function residual_tree
 
   !===================================================================!
   ! Returns the tree of a Lagrangian's view
@@ -108,10 +169,26 @@ contains
   end function minimizer_tree
 
   !===================================================================!
+  ! Returns the diagram of a residual's view
+  !===================================================================!
+
+  function residual_diagram(R) result(text)
+
+    type(continuous_residual), intent(in)  :: R
+    character(len=:)         , allocatable :: text
+
+    type(expression_view) :: view
+
+    view = residual_view(R)
+    text = view % diagram()
+
+  end function residual_diagram
+
+  !===================================================================!
   ! Returns the diagram of a Lagrangian's view
   !===================================================================!
 
-  function diagram(L) result(text)
+  function lagrangian_diagram(L) result(text)
 
     type(continuous_lagrangian), intent(in)  :: L
     character(len=:)           , allocatable :: text
@@ -121,13 +198,29 @@ contains
     view = lagrangian_view(L)
     text = view % diagram()
 
-  end function diagram
+  end function lagrangian_diagram
 
   !===================================================================!
-  ! Returns a Lagrangian's view written in brackets
+  ! Returns the brackets of a residual's view
   !===================================================================!
 
-  function brackets(L) result(text)
+  function residual_brackets(R) result(text)
+
+    type(continuous_residual), intent(in)  :: R
+    character(len=:)         , allocatable :: text
+
+    type(expression_view) :: view
+
+    view = residual_view(R)
+    text = view % brackets()
+
+  end function residual_brackets
+
+  !===================================================================!
+  ! Returns the brackets of a Lagrangian's view
+  !===================================================================!
+
+  function lagrangian_brackets(L) result(text)
 
     type(continuous_lagrangian), intent(in)  :: L
     character(len=:)           , allocatable :: text
@@ -137,13 +230,29 @@ contains
     view = lagrangian_view(L)
     text = view % brackets()
 
-  end function brackets
+  end function lagrangian_brackets
+
+  !===================================================================!
+  ! Returns the digraph of a residual's view
+  !===================================================================!
+
+  function residual_digraph(R) result(text)
+
+    type(continuous_residual), intent(in)  :: R
+    character(len=:)         , allocatable :: text
+
+    type(expression_view) :: view
+
+    view = residual_view(R)
+    text = view % digraph()
+
+  end function residual_digraph
 
   !===================================================================!
   ! Returns the digraph of a Lagrangian's view
   !===================================================================!
 
-  function digraph(L) result(text)
+  function lagrangian_digraph(L) result(text)
 
     type(continuous_lagrangian), intent(in)  :: L
     character(len=:)           , allocatable :: text
@@ -153,7 +262,28 @@ contains
     view = lagrangian_view(L)
     text = view % digraph()
 
-  end function digraph
+  end function lagrangian_digraph
+
+  !===================================================================!
+  ! Returns the view of a residual: its equations in their order, a
+  ! list joined by commas
+  !===================================================================!
+
+  function residual_view(R) result(view)
+
+    type(continuous_residual), intent(in) :: R
+    type(expression_view)                 :: view
+
+    type(expression_view), allocatable :: s(:)
+    integer                            :: k
+
+    s    = summands(R % term)
+    view = s(1)
+    do k = 2, size(s)
+       view = expression_view(',', view, s(k))
+    end do
+
+  end function residual_view
 
   !===================================================================!
   ! Returns the view of a Lagrangian: the sum of its summands, in their
@@ -168,7 +298,7 @@ contains
     type(expression_view), allocatable :: s(:)
     integer                            :: k
 
-    s    = summands(L)
+    s    = lagrangian_summands(L)
     view = s(1)
     do k = 2, size(s)
        view = view + s(k)
@@ -177,29 +307,46 @@ contains
   end function lagrangian_view
 
   !===================================================================!
-  ! Returns the summands: the objective, then each equation of each
-  ! term in the order of the terms, times the component of the term's
-  ! multiplier where the term is paired
+  ! Returns the summands of a Lagrangian: the objective, then each
+  ! equation of each condition times the component of its multiplier
   !===================================================================!
 
-  function summands(L) result(s)
+  function lagrangian_summands(L) result(s)
 
     type(continuous_lagrangian), intent(in)  :: L
     type(expression_view)      , allocatable :: s(:)
+
+    character(len=MAX_LABEL), allocatable :: unknowns(:), designs(:)
+
+    allocate(s(0))
+    if (allocated(L % objective)) then
+       call names_on(L % term, L % objective % on, unknowns, designs)
+       s = [s, field_view(L % objective, unknowns, designs)]
+    end if
+    s = [s, summands(L % term)]
+
+  end function lagrangian_summands
+
+  !===================================================================!
+  ! Returns each equation of each condition in the order of the
+  ! conditions, times the component of the condition's multiplier
+  ! where the condition is paired
+  !===================================================================!
+
+  function summands(term) result(s)
+
+    type(residual_term)  , intent(in)  :: term(:)
+    type(expression_view), allocatable :: s(:)
 
     character(len=MAX_LABEL), allocatable :: unknowns(:), designs(:)
     type(expression_view)                 :: summand
     integer                               :: k, i
 
     allocate(s(0))
-    if (allocated(L % objective)) then
-       call names_on(L, L % objective % on, unknowns, designs)
-       s = [s, field_view(L % objective, unknowns, designs)]
-    end if
-    do k = 1, size(L % term)
-       associate (t => L % term(k))
+    do k = 1, size(term)
+       associate (t => term(k))
          do i = 1, size(t % equation)
-            call names_on(L, t % equation(i) % on, unknowns, designs)
+            call names_on(term, t % equation(i) % on, unknowns, designs)
             summand = field_view(t % equation(i), unknowns, designs)
             if (t % paired) summand = expression_view(component_name(t % multiplier % name, i, &
                  & size(t % equation))) * summand
@@ -272,22 +419,22 @@ contains
 
   !===================================================================!
   ! Returns the names of the unknowns and of the design coordinates of
-  ! the manifold a field is on, read from the first term on that
-  ! manifold. Without such a term no names are returned, and the
+  ! the manifold a field is on, read from the first condition on that
+  ! manifold. Without such a condition no names are returned, and the
   ! leaves are written q<f> and nu.
   !===================================================================!
 
-  subroutine names_on(L, on, unknowns, designs)
+  subroutine names_on(term, on, unknowns, designs)
 
-    type(continuous_lagrangian)          , intent(in)  :: L
+    type(residual_term)                  , intent(in)  :: term(:)
     type(token)                          , intent(in)  :: on
     character(len=MAX_LABEL), allocatable, intent(out) :: unknowns(:), designs(:)
 
     integer :: k, f
 
     allocate(unknowns(0), designs(0))
-    do k = 1, size(L % term)
-       associate (m => L % term(k) % manifold)
+    do k = 1, size(term)
+       associate (m => term(k) % manifold)
          if (.not. m % same_support(on)) cycle
          deallocate(unknowns)
          allocate(unknowns(size(m % unknown_name)))

@@ -25,6 +25,14 @@
 !      L = J + <adjoint, r> + <mu_t, r_t> + <mu_x, r_x>
 !            + <lambda, ic> + <lambda_0, bc_0> + <lambda_L, bc_L>
 !
+! Cases 1 and 4 minimize this Lagrangian. Cases 2, 3 and 5 to 8 state
+! the physics alone, the residual
+!
+!      R = ( r, ic, bc_0, bc_L )
+!
+! whose minimization returns w, and theta in case 8, and no
+! multiplier.
+!
 ! Omega_h is n instants of [0, T] times np points of [0, L], ends
 ! included; no mesh file is read. d_t is discretized by the chain of
 ! families of the other examples, d_x by finite differences of order
@@ -169,7 +177,8 @@ program euler_bernoulli_beam
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points
   use operation_field            , only : continuous_field, discrete_field, integral, representation
   use operation_field            , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian       , only : continuous_lagrangian, discrete_lagrangian, operator(+), operator(*)
+  use operation_lagrangian       , only : continuous_residual, discrete_residual, continuous_lagrangian, &
+       &                                  discrete_lagrangian, operator(+), operator(*)
   use operation_family           , only : dirk, bdf, adams, chain
   use operation_finite_difference, only : finite_difference
   use operation_finite_element   , only : finite_element
@@ -227,7 +236,8 @@ contains
     type(continuous_field)      :: t, x, w, w_exact, exact, energy
     type(continuous_field)      :: adjoint, mu_t, mu_x, lambda, lambda_0, lambda_L
     type(discrete_field)        :: estimate, solution, error, functional, at_0, at_L
-    type(continuous_lagrangian) :: r, r_t, r_x, ic, bc_0, bc_L, Lagrangian
+    type(continuous_residual)   :: r, r_t, r_x, ic, bc_0, bc_L
+    type(continuous_lagrangian) :: Lagrangian
     type(discrete_lagrangian)   :: L_h
     type(discrete_minimizer)    :: M_h
     real(dp) :: frequency, J(1), J_exact
@@ -249,12 +259,12 @@ contains
     ! the physics, the representation laws, the initial data, and the
     ! conditions at the two ends
     w    = omega % unknown('w', [t, x])
-    r    = continuous_lagrangian(omega, [rhoA_0 * w % derivative([t, t]) + EI_0 * w % derivative([x, x, x, x])])
-    r_t  = continuous_lagrangian(omega, representation(w, t, 2))
-    r_x  = continuous_lagrangian(omega, representation(w, x, 4))
-    ic   = continuous_lagrangian(initial, [w - w_exact, w % derivative([t])])
-    bc_0 = continuous_lagrangian(left , [w, w % derivative([x, x])])
-    bc_L = continuous_lagrangian(right, [w, w % derivative([x, x])])
+    r    = continuous_residual(omega, [rhoA_0 * w % derivative([t, t]) + EI_0 * w % derivative([x, x, x, x])])
+    r_t  = continuous_residual(omega, representation(w, t, 2))
+    r_x  = continuous_residual(omega, representation(w, x, 4))
+    ic   = continuous_residual(initial, [w - w_exact, w % derivative([t])])
+    bc_0 = continuous_residual(left , [w, w % derivative([x, x])])
+    bc_L = continuous_residual(right, [w, w % derivative([x, x])])
 
     ! the energy, and the Lagrangian
     energy   = integral((rhoA_0 * w % derivative([t])**2 + EI_0 * w % derivative([x, x])**2) / 2.0_dp, over=omega)
@@ -324,10 +334,9 @@ contains
     type(continuous_manifold)   :: omega, initial, left, right
     type(discrete_manifold)     :: omega_h
     type(continuous_field)      :: t, x, w, w_exact, exact, EI, rhoA, damping, moment, moment_exact, load
-    type(continuous_field)      :: lambda, lambda_0, lambda_L
     type(discrete_field)        :: estimate, solution, error
-    type(continuous_lagrangian) :: r, ic, bc_0, bc_L, Lagrangian
-    type(discrete_lagrangian)   :: L_h
+    type(continuous_residual)   :: r, ic, bc_0, bc_L, residual
+    type(discrete_residual)     :: R_h
     type(discrete_minimizer)    :: M_h
     real(dp) :: frequency
     integer  :: k
@@ -364,26 +373,23 @@ contains
     ! the load the chosen solution needs, and the physics in flux form,
     ! d_xx of the bending moment
     load   = rhoA * w_exact % derivative([t, t]) + moment_exact % derivative([x, x])
-    r      = continuous_lagrangian(omega, [rhoA * w % derivative([t, t]) + moment % derivative([x, x]) - load])
-    ic     = continuous_lagrangian(initial, [w - w_exact, w % derivative([t])])
-    bc_0   = continuous_lagrangian(left , [w, w % derivative([x])])
-    bc_L   = continuous_lagrangian(right, [w, w % derivative([x])])
+    r      = continuous_residual(omega, [rhoA * w % derivative([t, t]) + moment % derivative([x, x]) - load])
+    ic     = continuous_residual(initial, [w - w_exact, w % derivative([t])])
+    bc_0   = continuous_residual(left , [w, w % derivative([x])])
+    bc_L   = continuous_residual(right, [w, w % derivative([x])])
 
-    lambda   = ic   % multiplier('lambda', [x])
-    lambda_0 = bc_0 % multiplier('lambda_0', [t])
-    lambda_L = bc_L % multiplier('lambda_L', [t])
-    Lagrangian = r + lambda*ic + lambda_0*bc_0 + lambda_L*bc_L
+    residual = r + ic + bc_0 + bc_L
 
     if (open_line) then
-       L_h = Lagrangian % discretize(omega_h, &
+       R_h = residual % discretize(omega_h, &
             & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
             &            from=[(k, k = 1, num_instants)]), space=segment_trapezoid())
     else if (by_elements) then
-       L_h = Lagrangian % discretize(omega_h, &
+       R_h = residual % discretize(omega_h, &
             & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
             &            from=[(k, k = 1, num_instants)]), space=finite_element(degree=3))
     else
-       L_h = Lagrangian % discretize(omega_h, &
+       R_h = residual % discretize(omega_h, &
             & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
             &            from=[(k, k = 1, num_instants)]), space=finite_difference(order=6))
     end if
@@ -401,9 +407,9 @@ contains
        if (this_image() == 1) print '(a)', 'clamped, EI(x) and rhoA(x) varying, manufactured load'
     end if
     estimate = exact % discretize(omega_h)
-    M_h = discrete_minimizer(L_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
+    M_h = discrete_minimizer(R_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
     if (this_image() == 1) print '(a)', tree(M_h)
-    call L_h % minimize(estimate, solution, by=M_h)
+    call R_h % minimize(estimate, solution, by=M_h)
 
     error = solution % fields(['w']) - estimate
     if (this_image() == 1) print '(a, es12.4)', '   error against the exact solution  ', error % norm()
@@ -424,10 +430,10 @@ contains
     type(discrete_manifold)     :: omega_h
     type(continuous_field)      :: t, x, w, theta, w_exact, theta_exact, exact, EI, rhoA, moment, moment_exact
     type(continuous_field)      :: across, across_exact, turning, turning_exact, load, torque
-    type(continuous_field)      :: lambda, lambda_0, lambda_L, w_only, theta_only
+    type(continuous_field)      :: w_only, theta_only
     type(discrete_field)        :: estimate, solution, error_w, error_theta
-    type(continuous_lagrangian) :: r, ic, bc_0, bc_L, Lagrangian
-    type(discrete_lagrangian)   :: L_h
+    type(continuous_residual)   :: r, ic, bc_0, bc_L, residual
+    type(discrete_residual)     :: R_h
     type(discrete_minimizer)    :: M_h
     real(dp) :: frequency
     integer  :: k
@@ -472,28 +478,25 @@ contains
     load   = rhoA * across_exact + moment_exact % derivative([x, x])
     torque = inertia * theta_exact % derivative([t, t]) + spring * theta_exact &
          & + integral(turning_exact, over=omega % space())
-    r      = continuous_lagrangian(omega, [rhoA * across + moment % derivative([x, x]) - load, &
-         &                                 inertia * theta % derivative([t, t]) + spring * theta &
-         &                                 + integral(turning, over=omega % space()) - torque])
-    ic     = continuous_lagrangian(initial, [w - w_exact, w % derivative([t]), theta - theta_exact, &
-         &                                   theta % derivative([t]) - theta_exact % derivative([t])])
-    bc_0   = continuous_lagrangian(left , [w, w % derivative([x])])
-    bc_L   = continuous_lagrangian(right, [w, w % derivative([x])])
+    r      = continuous_residual(omega, [rhoA * across + moment % derivative([x, x]) - load, &
+         &                               inertia * theta % derivative([t, t]) + spring * theta &
+         &                               + integral(turning, over=omega % space()) - torque])
+    ic     = continuous_residual(initial, [w - w_exact, w % derivative([t]), theta - theta_exact, &
+         &                                 theta % derivative([t]) - theta_exact % derivative([t])])
+    bc_0   = continuous_residual(left , [w, w % derivative([x])])
+    bc_L   = continuous_residual(right, [w, w % derivative([x])])
 
-    lambda   = ic   % multiplier('lambda')
-    lambda_0 = bc_0 % multiplier('lambda_0')
-    lambda_L = bc_L % multiplier('lambda_L')
-    Lagrangian = r + lambda*ic + lambda_0*bc_0 + lambda_L*bc_L
+    residual = r + ic + bc_0 + bc_L
 
-    L_h = Lagrangian % discretize(omega_h, &
+    R_h = residual % discretize(omega_h, &
          & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
          &            from=[(k, k = 1, num_instants)]), space=finite_element(degree=3))
 
     if (this_image() == 1) print '(a)', 'clamped, case 6 on a turning hub, the hub''s angle an unknown of time alone'
     estimate = exact % discretize(omega_h)
-    M_h = discrete_minimizer(L_h, newton(elimination(dense_direct(equilibrated=.true.)), tolerance=1.0e-13_dp))
+    M_h = discrete_minimizer(R_h, newton(elimination(dense_direct(equilibrated=.true.)), tolerance=1.0e-13_dp))
     if (this_image() == 1) print '(a)', tree(M_h)
-    call L_h % minimize(estimate, solution, continued=.true., by=M_h)
+    call R_h % minimize(estimate, solution, continued=.true., by=M_h)
 
     w_only      = continuous_field(omega, [w_exact])
     theta_only  = continuous_field(omega, [theta_exact])

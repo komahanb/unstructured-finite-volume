@@ -43,7 +43,8 @@ program taylor_green_study
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points, mesh
   use operation_field            , only : continuous_field, discrete_field, integral, sin, cos, exp, &
        &                                  operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian       , only : continuous_lagrangian, discrete_lagrangian, operator(+), operator(*)
+  use operation_lagrangian       , only : continuous_residual, discrete_residual, continuous_lagrangian, &
+       &                                  discrete_lagrangian, operator(+), operator(*)
   use operation_family           , only : family, dirk, bdf, adams, chain
   use operation_finite_difference, only : finite_difference
   use operation_finite_volume    , only : finite_volume
@@ -67,7 +68,9 @@ program taylor_green_study
   type(continuous_field)      :: u, v, p, lambda, mu, momentum_x, momentum_y, pressure, lambda_r, energy
   type(discrete_field)        :: estimate, solution, error, functional
   real(dp) :: J(1)
-  type(continuous_lagrangian) :: r, g, gauge, L
+  type(continuous_residual)   :: r, g, gauge, residual
+  type(continuous_lagrangian) :: L
+  type(discrete_residual)     :: R_h
   type(discrete_lagrangian)   :: L_h
   integer(int64) :: t0, t1, rate
 
@@ -126,13 +129,15 @@ program taylor_green_study
   pressure   = p % derivative([x, x]) + p % derivative([y, y]) &
        &     + u % derivative([x])**2 + 2.0_dp*u % derivative([y])*v % derivative([x]) + v % derivative([y])**2
 
-  r      = continuous_lagrangian(omega,  [momentum_x, momentum_y, pressure])
-  g      = continuous_lagrangian(domega, [u - u_exact, v - v_exact])
-  gauge  = continuous_lagrangian(tau,    [integral(p, over=omega % space())])
-  lambda = g % multiplier('lambda', [x, y])
-  mu     = gauge % multiplier('mu', [t])
-  L      = r + lambda*g + mu*gauge
+  r      = continuous_residual(omega,  [momentum_x, momentum_y, pressure])
+  g      = continuous_residual(domega, [u - u_exact, v - v_exact])
+  gauge  = continuous_residual(tau,    [integral(p, over=omega % space())])
+  ! the residual; with the adjoint, the Lagrangian of the energy, every
+  ! condition paired
+  residual = r + g + gauge
   if (with_adjoint == 1) then
+     lambda   = g % multiplier('lambda', [x, y])
+     mu       = gauge % multiplier('mu', [t])
      lambda_r = r % multiplier('adjoint', [t, x, y])
      energy   = integral((u*u + v*v)/2.0_dp, over=omega)
      L        = energy + lambda_r*r + lambda*g + mu*gauge
@@ -140,9 +145,17 @@ program taylor_green_study
 
   select case (trim(method))
   case ('difference')
-     L_h = L % discretize(omega_h, time=chain(schemes, from=from), space=finite_difference(order=order))
+     if (with_adjoint == 1) then
+        L_h = L % discretize(omega_h, time=chain(schemes, from=from), space=finite_difference(order=order))
+     else
+        R_h = residual % discretize(omega_h, time=chain(schemes, from=from), space=finite_difference(order=order))
+     end if
   case ('volume')
-     L_h = L % discretize(omega_h, time=chain(schemes, from=from), space=finite_volume(order=order))
+     if (with_adjoint == 1) then
+        L_h = L % discretize(omega_h, time=chain(schemes, from=from), space=finite_volume(order=order))
+     else
+        R_h = residual % discretize(omega_h, time=chain(schemes, from=from), space=finite_volume(order=order))
+     end if
   case default
      error stop 'taylor_green_study: the spatial method is difference or volume'
   end select
@@ -150,12 +163,22 @@ program taylor_green_study
   if (this_image() == 1) call set_verbosity(1)
   estimate = exact % discretize(omega_h)
   call system_clock(t0, rate)
-  if (checkpoint > 0) then
-     call L_h % minimize(estimate, solution, checkpoint=checkpoint)
-  else if (snapshots > 0) then
-     call L_h % minimize(estimate, solution, snapshots=snapshots)
+  if (with_adjoint == 1) then
+     if (checkpoint > 0) then
+        call L_h % minimize(estimate, solution, checkpoint=checkpoint)
+     else if (snapshots > 0) then
+        call L_h % minimize(estimate, solution, snapshots=snapshots)
+     else
+        call L_h % minimize(estimate, solution)
+     end if
   else
-     call L_h % minimize(estimate, solution)
+     if (checkpoint > 0) then
+        call R_h % minimize(estimate, solution, checkpoint=checkpoint)
+     else if (snapshots > 0) then
+        call R_h % minimize(estimate, solution, snapshots=snapshots)
+     else
+        call R_h % minimize(estimate, solution)
+     end if
   end if
   call system_clock(t1)
 

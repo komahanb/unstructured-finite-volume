@@ -452,7 +452,7 @@ differences.
    by an active-set Newton on the reduced space. Verified first on the
    beam's identification with a bound on the stiffness.
    Built 2026-10-03 for inequalities on the design factor,
-   `continuous_lagrangian(omega % design(), [c], inequality=.true.)`
+   `continuous_residual(omega % design(), [c], inequality=.true.)`
    paired with its multiplier: each Newton step on the design minimizes
    the quadratic model of J under the inequalities linearized at the
    iterate, its active set settled within the step, and the multipliers

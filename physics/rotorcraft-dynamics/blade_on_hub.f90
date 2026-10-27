@@ -30,7 +30,7 @@
 ! E = 70e9 the tip has moved by 7.55e-4 along the span, -4.15e-3 along
 ! the chord and -1.66e-4 along the thickness.
 !
-! THE MINIMIZER M_h, paired with L_h (operation_minimization).
+! THE MINIMIZER M_h, paired with R_h (operation_minimization).
 ! Each block of instants is solved by Newton's method to 1e-13.
 ! The chord method reuses the LU factors of the first jacobian of a
 ! block for every Newton step of that block.
@@ -53,7 +53,7 @@ program blade_on_hub
   use util_verbosity          , only : set_verbosity
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points
   use operation_field         , only : continuous_field, discrete_field
-  use operation_lagrangian    , only : continuous_lagrangian, discrete_lagrangian, operator(+)
+  use operation_lagrangian    , only : continuous_residual, discrete_residual, operator(+)
   use operation_family        , only : dirk, bdf, chain
   use operation_finite_element, only : finite_element
   use multibody_dynamics      , only : rigid_body, beam_blade, mechanism, revolute_driver, rigid_link
@@ -80,8 +80,8 @@ program blade_on_hub
   type(discrete_manifold)     :: omega_h
   type(continuous_field)      :: t, x, motion
   type(discrete_field)        :: estimate, solution, reactions, tip_h
-  type(continuous_lagrangian) :: L
-  type(discrete_lagrangian)   :: L_h
+  type(continuous_residual)   :: residual
+  type(discrete_residual)     :: R_h
   type(discrete_minimizer)    :: M_h
   type(mechanism)             :: spinner
   type(rigid_body)            :: hub, slab
@@ -140,17 +140,17 @@ program blade_on_hub
   call spinner % joint(omega, 'driver', revolute_driver(hub, ez, speed, t))
 
   ! the laws, the initial data, and for the beam its root fixed to the
-  ! hub
-  L = continuous_lagrangian(omega, spinner % laws()) + continuous_lagrangian(initial, spinner % initial)
+  ! hub: one residual
+  residual = continuous_residual(omega, spinner % laws()) + continuous_residual(initial, spinner % initial)
   if (trim(model) == 'beam') then
-     L = L + continuous_lagrangian(left, spinner % root)
-     omega_h = omega % discretize(time=points(num_instants), space=points(span_points))
-     L_h = L % discretize(omega_h, time=chain([dirk(2), (bdf(1), k = 2, num_instants)], &
-          &                                   from=[(k, k = 1, num_instants)]), space=finite_element(degree=3))
+     residual = residual + continuous_residual(left, spinner % root)
+     omega_h  = omega % discretize(time=points(num_instants), space=points(span_points))
+     R_h = residual % discretize(omega_h, time=chain([dirk(2), (bdf(1), k = 2, num_instants)], &
+          &                                          from=[(k, k = 1, num_instants)]), space=finite_element(degree=3))
   else
      omega_h = omega % discretize(time=points(num_instants))
-     L_h = L % discretize(omega_h, time=chain([dirk(2), (bdf(1), k = 2, num_instants)], &
-          &                                   from=[(k, k = 1, num_instants)]))
+     R_h = residual % discretize(omega_h, time=chain([dirk(2), (bdf(1), k = 2, num_instants)], &
+          &                                          from=[(k, k = 1, num_instants)]))
   end if
 
   ! the motion from the estimate, the convergence of every solve
@@ -158,10 +158,10 @@ program blade_on_hub
   motion   = spinner % estimate(omega)
   estimate = motion % discretize(omega_h)
   if (this_image() == 1) call set_verbosity(1)
-  M_h = discrete_minimizer(L_h, newton(elimination(dense_direct(equilibrated=trim(model) == 'beam')), &
+  M_h = discrete_minimizer(R_h, newton(elimination(dense_direct(equilibrated=trim(model) == 'beam')), &
        &                              tolerance=1.0e-13_dp, chord=.true.))
   if (this_image() == 1) print '(a)', tree(M_h)
-  call L_h % minimize(estimate, solution, continued=.true., by=M_h)
+  call R_h % minimize(estimate, solution, continued=.true., by=M_h)
 
   names = [character(len=32) :: 'driver_4', 'driver_5', 'driver_6']
   reactions = solution % fields(names)

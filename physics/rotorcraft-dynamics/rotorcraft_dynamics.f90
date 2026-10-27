@@ -126,9 +126,10 @@
 !                   same blade, 1e-3
 !      order        of the backward differences of the march, 1 or 2
 !                   (2), from one step of bdf(1)
-!      lagrangian   the Lagrangian of each scenario written as a
-!                   formula, one equation a line, to
-!                   rotor_lagrangian.txt (.true.), or not (.false.)
+!      lagrangian   the statement of each scenario, its Lagrangian
+!                   or its residual, written as a formula, one
+!                   equation a line, to rotor_lagrangian.txt
+!                   (.true.), or not (.false.)
 !
 ! We can check the motion first with all blades rigid. At 360 steps
 ! of bdf(2), from one step of bdf(1), the energy is 4.99432169e5 J
@@ -250,13 +251,14 @@
 ! drawings contain the rigid blade's box and each beam's box.
 ! README.md gives the run and drawing instructions.
 !
-! With lagrangian, L is written as a formula before its march, one
-! equation a line. The all-rigid rotor has 356 laws from stationarity
-! of the density and 364 initial data for its 26 bodies, without
-! multipliers: 720 lines of 876 kB. The four beams with eight shared
-! strips, ks and every law times its multiplier give 689 lines of
-! 2.0 MB. The tree of L is not written; the density's tree alone is
-! 13 921 lines of 10 MB.
+! With lagrangian, the statement is written as a formula before its
+! march, one equation a line: the residual R where no law is paired,
+! the Lagrangian L where the laws are paired with their multipliers.
+! The all-rigid rotor is a residual of 356 laws from stationarity of
+! the density and 364 initial data for its 26 bodies: 720 lines of
+! 876 kB. The four beams with eight shared strips are a Lagrangian, ks
+! and every law times its multiplier: 689 lines of 2.0 MB. The tree is
+! not written; the density's tree alone is 13 921 lines of 10 MB.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -269,8 +271,8 @@ program rotorcraft_dynamics
   use operation_expansion, only : expansion
   use operation_field   , only : continuous_field, discrete_field, integral, maximum, heaviside, &
        &                         operator(+), operator(-), operator(*)
-  use operation_lagrangian, only : continuous_lagrangian, discrete_lagrangian, operator(+), operator(*), &
-       &                           minimize_together
+  use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
+       &                           discrete_lagrangian, operator(+), operator(*), minimize_together
   use operation_family  , only : family, dirk, bdf, chain
   use operation_finite_element, only : finite_element
   use multibody_dynamics, only : rigid_body, beam_blade, mechanism, body_table, surface, spherical, revolute, &
@@ -301,6 +303,7 @@ program rotorcraft_dynamics
        & yield, ks_weight, sensitivities, optimize, ks_bound, bounds, smoothness, order, lagrangian, each_blade
 
   type(discrete_manifold) :: omega_h
+  type(discrete_residual)   :: R_h(size(scenario))
   type(discrete_lagrangian) :: L_h(size(scenario))
   type(discrete_field)    :: estimates(size(scenario)), solutions(size(scenario))
   type(mechanism)         :: rotors(size(scenario))
@@ -311,6 +314,8 @@ program rotorcraft_dynamics
   integer :: unit, j, ns, num_instants, np, sets, k
   logical :: optimizing
   type(discrete_minimizer) :: M_h
+  type(newton)             :: block_minimizer
+  logical                  :: lagrangian_stated
 
   open(newunit=unit, file='rotorcraft.nml', status='old', action='read')
   read(unit, nml=setup)
@@ -372,26 +377,31 @@ program rotorcraft_dynamics
 
   ! to optimize with the bodies drawn, the initial design marched,
   ! reported and drawn first, beside the design found
+  block_minimizer = newton(elimination(dense_direct(equilibrated=size(flexible) > 0)), tolerance=1.0e-13_dp, &
+       &                   chord=.true.)
   if (optimizing .and. len_trim(meshes) > 0) then
      do j = 1, ns
-        call stated(scenario(j), j == 1, L_h(j), estimates(j), rotors(j), masses(j), kss(j), blade_kss(:, j), omega_h, &
-             & initial=.true.)
+        call stated(scenario(j), j == 1, R_h(j), L_h(j), lagrangian_stated, estimates(j), rotors(j), masses(j), &
+             & kss(j), blade_kss(:, j), omega_h, initial=.true.)
         if (this_image() == 1) print '(a, a, a, a, a)', 'the march of the rotor, ', models, ' blades, ', &
              & trim(scenario(j)), ', the initial design'
-        M_h = discrete_minimizer(L_h(j), newton(elimination(dense_direct(equilibrated=size(flexible) > 0)), &
-             &                                  tolerance=1.0e-13_dp, chord=.true.))
-        call L_h(j) % minimize(estimates(j), solutions(j), continued=.true., by=M_h)
+        M_h = discrete_minimizer(R_h(j), block_minimizer)
+        call R_h(j) % minimize(estimates(j), solutions(j), continued=.true., by=M_h)
         call reported(scenario(j), ns == 1, rotors(j), masses(j), kss(j), blade_kss(:, j), solutions(j), 'initial')
      end do
   end if
   do j = 1, ns
-     call stated(scenario(j), j == 1, L_h(j), estimates(j), rotors(j), masses(j), kss(j), blade_kss(:, j), omega_h)
+     call stated(scenario(j), j == 1, R_h(j), L_h(j), lagrangian_stated, estimates(j), rotors(j), masses(j), &
+          & kss(j), blade_kss(:, j), omega_h)
   end do
 
   ! the minimizer of every block: the march over the blocks, and the
-  ! minimizer of a block
-  M_h = discrete_minimizer(L_h(1), newton(elimination(dense_direct(equilibrated=size(flexible) > 0)), &
-       &                               tolerance=1.0e-13_dp, chord=.true.))
+  ! minimizer of a block, of the Lagrangian or of the residual stated
+  if (lagrangian_stated) then
+     M_h = discrete_minimizer(L_h(1), block_minimizer)
+  else
+     M_h = discrete_minimizer(R_h(1), block_minimizer)
+  end if
   if (this_image() == 1) print '(a)', tree(M_h)
 
   ! each marched in turn; to optimize, the one design of them all
@@ -406,7 +416,11 @@ program rotorcraft_dynamics
      do j = 1, ns
         if (this_image() == 1) print '(a, a, a, a)', 'the march of the rotor, ', models, ' blades, ', &
              & trim(scenario(j))
-        call L_h(j) % minimize(estimates(j), solutions(j), continued=.true., by=M_h)
+        if (lagrangian_stated) then
+           call L_h(j) % minimize(estimates(j), solutions(j), continued=.true., by=M_h)
+        else
+           call R_h(j) % minimize(estimates(j), solutions(j), continued=.true., by=M_h)
+        end if
      end do
      do j = 1, ns
         call reported(scenario(j), ns == 1, rotors(j), masses(j), kss(j), blade_kss(:, j), solutions(j))
@@ -418,18 +432,24 @@ contains
   !===================================================================!
   ! ONE SCENARIO STATED on a manifold of its own: the revolutions, the
   ! bodies, the blades and the joints with the push rods' amplitudes of
-  ! the scenario, the functions, the Lagrangian discretized and the
-  ! estimate. To optimize, every scenario bounds ks, or with each_blade
-  ! each blade_ks; the first states mass and the inequalities on the
-  ! thicknesses alone. initial requests a march at the setup's
-  ! thicknesses so that its motion can be compared with the design found.
+  ! the scenario, the functions, the statement discretized and the
+  ! estimate. The statement is a Lagrangian, L_h, where the laws are
+  ! paired with their multipliers, for the sensitivities or the
+  ! optimization of strips of beams, and a residual, R_h, otherwise;
+  ! lagrangian_stated tells which. To optimize, every scenario bounds
+  ! ks, or with each_blade each blade_ks; the first states mass and the
+  ! inequalities on the thicknesses alone. initial requests a march at
+  ! the setup's thicknesses so that its motion can be compared with the
+  ! design found.
   !===================================================================!
 
-  subroutine stated(name, first, L_h, estimate, rotor, mass, ks, blade_ks, omega_h, initial)
+  subroutine stated(name, first, R_h, L_h, lagrangian_stated, estimate, rotor, mass, ks, blade_ks, omega_h, initial)
 
     character(len=*)       , intent(in)  :: name
     logical                , intent(in)  :: first
+    type(discrete_residual), intent(out) :: R_h
     type(discrete_lagrangian), intent(out) :: L_h
+    logical                , intent(out) :: lagrangian_stated
     type(discrete_field)   , intent(out) :: estimate
     type(mechanism)        , intent(out) :: rotor
     type(continuous_field) , intent(out) :: mass, ks, blade_ks(4)
@@ -439,7 +459,8 @@ contains
     type(continuous_manifold) :: omega, domega, left
     type(continuous_field)    :: t, x, motion, h(4), adjoint, lambda, nu, kappa, mu_ks, mu_bounds, mu_smooth, line_mass
     type(continuous_field), allocatable :: stresses(:), thicknesses(:), limits(:), bounded(:)
-    type(continuous_lagrangian) :: r, g, b, d, L, stressed, within, smooth
+    type(continuous_residual)   :: r, g, b, d, stressed, within, smooth, residual
+    type(continuous_lagrangian) :: L
     type(chain)               :: march
     type(body_table)          :: table
     type(rigid_body), allocatable :: part(:)
@@ -453,6 +474,7 @@ contains
 
     marched = .false.
     if (present(initial)) marched = initial
+    lagrangian_stated = .false.
 
     select case (trim(name))
     case ('collective');   amplitude = [0.05_dp, 0.05_dp, 0.05_dp]
@@ -654,17 +676,17 @@ contains
     ! their multipliers and taking ks as objective gives -kappa as its
     ! derivative along each design coordinate. To optimize, release d
     ! and minimize mass under stress, thickness and smoothness bounds.
-    r = continuous_lagrangian(omega,  rotor % laws())
-    g = continuous_lagrangian(domega, rotor % initial)
+    r = continuous_residual(omega,  rotor % laws())
+    g = continuous_residual(domega, rotor % initial)
     if (size(flexible) == 0) then
-       L   = r + g
-       L_h = L % discretize(omega_h, time=march)
+       residual = r + g
+       R_h      = residual % discretize(omega_h, time=march)
     else
-       b = continuous_lagrangian(left, rotor % root)
+       b = continuous_residual(left, rotor % root)
        if (strips > 0) then
           thicknesses = [(omega % coordinate(designs(k)), k = 1, size(designs))]
-          d = continuous_lagrangian(omega % design(), [(thicknesses(k) - thickness(1 + mod(k - 1, strips)), &
-               &                                        k = 1, size(designs))])
+          d = continuous_residual(omega % design(), [(thicknesses(k) - thickness(1 + mod(k - 1, strips)), &
+               &                                      k = 1, size(designs))])
        end if
        if (strips > 0 .and. optimize .and. .not. marched) then
           allocate(limits(size(stresses)))
@@ -679,23 +701,24 @@ contains
           else
              bounded = [maximum(continuous_field(omega, limits), over=omega, weight=ks_weight)]
           end if
-          stressed = continuous_lagrangian(omega % design(), bounded, inequality=.true.)
+          stressed = continuous_residual(omega % design(), bounded, inequality=.true.)
           adjoint  = r % multiplier('adjoint')
           lambda   = g % multiplier('lambda')
           nu       = b % multiplier('nu')
           mu_ks    = stressed % multiplier('mu_ks')
           L = adjoint*r + lambda*g + nu*b + mu_ks*stressed
+          lagrangian_stated = .true.
           if (first) then
              ! Bound every strip, but compare neighbours only within
              ! its own set. No smoothness condition joins two blades.
-             within    = continuous_lagrangian(omega % design(), [(bounds(1) - thicknesses(k), k = 1, size(designs)), &
-                  &                                             (thicknesses(k) - bounds(2), k = 1, size(designs))], &
-                  &                            inequality=.true.)
-             smooth    = continuous_lagrangian(omega % design(), &
+             within    = continuous_residual(omega % design(), [(bounds(1) - thicknesses(k), k = 1, size(designs)), &
+                  &                                           (thicknesses(k) - bounds(2), k = 1, size(designs))], &
+                  &                          inequality=.true.)
+             smooth    = continuous_residual(omega % design(), &
                   & [((thicknesses(o + k) - thicknesses(o + k + 1) - smoothness, k = 1, strips - 1), &
-                  &   o = 0, size(designs) - strips, strips), &
-                  &  ((thicknesses(o + k + 1) - thicknesses(o + k) - smoothness, k = 1, strips - 1), &
-                  &   o = 0, size(designs) - strips, strips)], inequality=.true.)
+                  & o = 0, size(designs) - strips, strips), &
+                  &((thicknesses(o + k + 1) - thicknesses(o + k) - smoothness, k = 1, strips - 1), &
+                  & o = 0, size(designs) - strips, strips)], inequality=.true.)
              mu_bounds = within % multiplier('mu_bounds')
              mu_smooth = smooth % multiplier('mu_smooth')
              L = mass + L + mu_bounds*within + mu_smooth*smooth
@@ -709,23 +732,32 @@ contains
           nu      = b % multiplier('nu')
           kappa   = d % multiplier('kappa')
           L = ks + adjoint*r + lambda*g + nu*b + kappa*d
+          lagrangian_stated = .true.
        else if (strips > 0) then
-          L = r + g + b + d
+          residual = r + g + b + d
        else
-          L = r + g + b
+          residual = r + g + b
        end if
-       L_h = L % discretize(omega_h, time=march, space=finite_element(degree=3))
+       if (lagrangian_stated) then
+          L_h = L % discretize(omega_h, time=march, space=finite_element(degree=3))
+       else
+          R_h = residual % discretize(omega_h, time=march, space=finite_element(degree=3))
+       end if
     end if
 
-    ! THE LAGRANGIAN, with lagrangian: the objective and every law with
-    ! its multiplier where it is paired, one equation a line, written
-    ! by image 1 to rotor_lagrangian.txt, the scenario's name between
-    ! where several are listed
+    ! THE STATEMENT, with lagrangian: the Lagrangian, the objective and
+    ! every law with its multiplier, or the residual, one equation a
+    ! line, written by image 1 to rotor_lagrangian.txt, the scenario's
+    ! name between where several are listed
     if (lagrangian .and. .not. marched .and. this_image() == 1) then
        file = 'rotor_lagrangian'
        if (ns > 1) file = file // '_' // trim(name)
        open(newunit=unit, file=file // '.txt', status='replace', action='write')
-       write(unit, '(a)') formula(L)
+       if (lagrangian_stated) then
+          write(unit, '(a)') formula(L)
+       else
+          write(unit, '(a)') formula(residual)
+       end if
        close(unit)
     end if
 

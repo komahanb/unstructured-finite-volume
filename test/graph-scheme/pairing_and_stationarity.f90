@@ -1,0 +1,350 @@
+!=====================================================================!
+! PAIRING AND STATIONARITY: the two arrows between a residual and a
+! Lagrangian, audited on the van der Pol oscillator.
+!
+! Pairing. A multiplier lambda, a field on the manifold M of a
+! residual r, pairs with it by the integral over M, a scalar:
+!
+!      lambda * r  =  integral over M of lambda . r
+!
+! Stationarity. The gradient of a Lagrangian in each of its variables
+! is a residual again. The two arrows are inverse in the multiplier:
+!
+!                      lambda * r  (the integral over M)
+!      residual  ---------------------------------------->  Lagrangian
+!          ^                                                    |
+!          +-----------------------  grad  <--------------------+
+!      dL/dlambda = r,  dL/du = the adjoint residual,  dL/dnu = the
+!      design condition
+!
+! For L = J + lambda * r, every law below is read from the one
+! pairing:
+!
+!      law 1   d/dlambda (lambda * r) = r         stationarity undoes
+!                                                 the pairing
+!      law 2   lambda * (dL/dlambda) = L - J      the pairing undoes
+!                                                 stationarity, up to
+!                                                 J (Euler: L - J is
+!                                                 of degree one in
+!                                                 lambda)
+!      law 3   d/du (lambda * r) = (dr/du)^T lambda, the adjoint, with
+!              the boundary terms of the integration by parts
+!      law 4   d/dnu (lambda * r) = (dr/dnu)^T lambda, the sensitivity
+!
+! THE CONTINUOUS ARROWS. On the oscillator r = u_tt - nu (1 - u^2)
+! u_t + u, the energy j = (u^2 + u_t^2)/2 and its continuous adjoint,
+! stated as one two-point residual on [0, T] (the adjoint is a
+! residual as any other, its unknown lambda), the arrows are the
+! library's own: integral(...) the pairing, stationarity and
+! boundary_terms the gradient. Laws 1 and 2 are read on r + u/3,
+! which does not vanish at the solution; law 3 pointwise is the
+! Lagrange identity, exact on the jets,
+!
+!      lambda r'(u) z - z E_u(lambda r)  =  D(b_1 z + b_2 z_t),
+!
+! z = sin(3t) + t^2, b_1 and b_2 the boundary terms, and integrated
+! it is the Green formula, the integral of the left side against
+! b_1 z + b_2 z_t at T less at 0, met to the order of the quadrature.
+!
+! THE DISCRETE ARROWS. The discrete pairing is the quadrature of the
+! integral, with the weights w_k of the manifold's measure, and the
+! gradient is taken in that measure:
+!
+!      lambda_h * R_h  =  w_1 lambda_1 R_1 + w_2 lambda_2 R_2 + ...
+!      grad_lambda     =  W^-1 d/dlambda,      W = diag(w_1, w_2, ...)
+!
+! so that lambda_k is the field's value. The library pairs the rows
+! without the weights, mu_1 R_1 + mu_2 R_2 + ..., and returns mu, the
+! field times the weight: mu_k = w_k lambda(t_k). The audit reads w_k
+! as the gradient of the integral of u in u at node k (% differential)
+! and compares the multiplier against the continuous lambda on graded
+! instants t_k = T ((k - 1)/(N - 1))^1.5 over the chain dirk(2) at
+! k = 1, 2, 3, bdf(2) at k = 4, ..., 7 and adams(2) after: at the
+! interior instants t_k >= T/8 short of the last, at k = 8, the first
+! instant of adams(2), and at the last instant, where lambda(T) = 0:
+!
+!      N     mu - lam   mu/h - lam   mu/w - lam   k = 8      k = N
+!      21    8.72e-01   3.93e-02     1.96e-02     1.85e-02   1.63e-01
+!      81    9.69e-01   5.89e-03     1.14e-03     1.18e-03   3.91e-02
+!      321   9.92e-01   1.25e-03     7.15e-05     1.04e-04   9.70e-03
+!
+! relative to the largest |lambda|. The multiplier returned is not the
+! field; divided by the step it converges at the first order alone,
+! step and weight differing at the first order on unequal steps;
+! divided by the weight of the measure it is the field at order 2.00 in
+! the interior. Where the family changes, at k = 8, its order falls to
+! 1.73 at N = 321, that instant moving toward t = 0 as the instants are
+! graded; at the last instant it is 1.00. The reference lambda, the
+! two-point residual at the same instants, differs from its own
+! solution at 641 instants by 1.2e-5 at N = 321, at order 2: the orders
+! are the multiplier's. The program stops where a law met today fails:
+! laws 1 to 3, the Green formula at order 1.8, mu/w in the interior at
+! order 1.8, at k = 8 at order 1.5, at the last instant at order 0.8,
+! and law 4 discretely, -kappa against the expansion along nu to 1e-10.
+! The first column is printed, not audited: when the pairing carries
+! the measure, mu is the field itself and the audit of the third column
+! moves to the first; the program stops with that message once the
+! first column converges.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+program pairing_and_stationarity
+
+  use util_precision      , only : dp
+  use util_verbosity      , only : set_verbosity
+  use operation_manifold  , only : continuous_manifold, discrete_manifold, interval, points, parameter
+  use operation_expansion , only : expansion
+  use operation_field     , only : continuous_field, discrete_field, integral, sin, &
+       &                           operator(+), operator(-), operator(*), operator(/), operator(**)
+  use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
+       &                           discrete_lagrangian, operator(+), operator(*)
+  use operation_family    , only : dirk, bdf, adams, chain
+
+  implicit none
+
+  real(dp), parameter :: T_final = 2.0_dp, nu_design = 1.0_dp, u_initial = 2.0_dp, v_initial = 0.0_dp
+  real(dp), parameter :: exact = 1.0e-12_dp
+  integer , parameter :: counts(5) = [21, 41, 81, 161, 321]
+
+  ! the measures at each count: the exact laws, the Green formula, the
+  ! multiplier against the field, and the sensitivities
+  real(dp) :: law_1(5), law_2(5), lagrange(5), green(5), boundary(5)
+  real(dp) :: raw(5), stepped(5), weighted(5), switch(5), last(5)
+  real(dp) :: kappa_nu(5), expanded(5), continuous(5)
+  real(dp) :: largest
+  integer  :: i
+
+  call set_verbosity(0)
+  do i = 1, size(counts)
+     call measured(counts(i), law_1(i), law_2(i), lagrange(i), green(i), boundary(i), raw(i), stepped(i), &
+          & weighted(i), switch(i), last(i), kappa_nu(i), expanded(i), continuous(i))
+  end do
+
+  print '(a)', 'the continuous arrows on the two-point residual, relative to the terms, and the Green formula:'
+  print '(a)', '     N       law 1       law 2    Lagrange       Green    boundary'
+  do i = 1, size(counts)
+     print '(i6, 5es12.3)', counts(i), law_1(i), law_2(i), lagrange(i), green(i), boundary(i)
+  end do
+  print '(a)', 'the multiplier against the field lambda, relative to max |lambda|: in the interior t_k >= T/8,'
+  print '(a)', 'and mu/w at k = 8, the first instant of adams(2), and at the last instant:'
+  print '(a)', '     N  mu - lambda  mu/h - lambda  mu/w - lambda       k = 8       k = N'
+  do i = 1, size(counts)
+     print '(i6, es13.3, 2es15.3, 2es12.3)', counts(i), raw(i), stepped(i), weighted(i), switch(i), last(i)
+  end do
+  print '(a)', 'dJ/dnu: -kappa, the expansion along nu, and the continuous integral of lambda dr/dnu:'
+  do i = 1, size(counts)
+     print '(i6, 3es24.15)', counts(i), kappa_nu(i), expanded(i), continuous(i)
+  end do
+
+  ! issue 1: the multiplier returned is the field times the weight of
+  ! the measure. Once the pairing carries the measure, mu is the field
+  ! itself, the division by the weight below is wrong, and the audit of
+  ! mu/w moves to mu
+  if (raw(size(counts)) < 1.0e-2_dp) then
+     error stop 'pairing_and_stationarity: the multiplier returned is the field (issue 1 closed); audit mu - lambda &
+          &in place of mu/w'
+  end if
+
+  ! the exact laws, at rounding
+  largest = max(maxval(law_1), maxval(law_2), maxval(lagrange))
+  print '(a, es12.2)', 'the largest difference of laws 1 to 3 on the jets = ', largest
+  if (largest > exact) error stop 'pairing_and_stationarity: a law of the continuous arrows fails'
+
+  ! law 4 discretely: the pairing read in the design by the reverse
+  ! sweep against the expansion
+  largest = maxval(abs(kappa_nu - expanded) / abs(expanded))
+  print '(a, es12.2)', 'the largest difference of -kappa and the expansion = ', largest
+  if (largest > 1.0e-10_dp) error stop 'pairing_and_stationarity: -kappa is not the derivative along nu'
+
+  ! the orders at each refinement
+  do i = 2, size(counts)
+     associate (scale => log(real(counts(i) - 1, dp) / real(counts(i - 1) - 1, dp)))
+       print '(a, i0, a, 4f7.2)', 'orders to ', counts(i), ' of the Green formula, mu/w, at k = 8, at k = N: ', &
+            & log(abs(green(i - 1) / green(i))) / scale, log(weighted(i - 1) / weighted(i)) / scale, &
+            & log(switch(i - 1) / switch(i)) / scale, log(last(i - 1) / last(i)) / scale
+       if (log(abs(green(i - 1) / green(i))) / scale < 1.8_dp) then
+          error stop 'pairing_and_stationarity: the Green formula is not met to the order of the quadrature'
+       end if
+       if (log(weighted(i - 1) / weighted(i)) / scale < 1.8_dp) then
+          error stop 'pairing_and_stationarity: the multiplier over the weight of the measure is not the field'
+       end if
+       if (log(switch(i - 1) / switch(i)) / scale < 1.5_dp) then
+          error stop 'pairing_and_stationarity: the multiplier where the family changes does not converge'
+       end if
+       if (log(last(i - 1) / last(i)) / scale < 0.8_dp) then
+          error stop 'pairing_and_stationarity: the multiplier at the last instant does not converge'
+       end if
+     end associate
+  end do
+
+contains
+
+  !===================================================================!
+  ! Returns the measures of the audit at n graded instants: the exact
+  ! laws on the jets of the two-point solution, the Green formula and
+  ! its boundary terms, the multiplier of the discrete Lagrangian over
+  ! the chain of families against the field lambda, and dJ/dnu three
+  ! ways
+  !===================================================================!
+
+  subroutine measured(n, law_1, law_2, lagrange, green, boundary, raw, stepped, weighted, switch, last, &
+       & kappa_nu, expanded, continuous)
+
+    integer , intent(in)  :: n
+    real(dp), intent(out) :: law_1, law_2, lagrange, green, boundary
+    real(dp), intent(out) :: raw, stepped, weighted, switch, last, kappa_nu, expanded, continuous
+
+    ! the two-point residual of the state and its adjoint
+    type(continuous_manifold)   :: omega, domega_0, domega_T
+    type(discrete_manifold)     :: omega_h
+    type(continuous_field)      :: t, nu, u, u_t, u_tt, lambda, r, j, density, adjoint, rest
+    type(continuous_field)      :: r_off, paired, unpaired, z, z_t, z_tt, left, right, flux, area, sensitivity
+    type(continuous_field), allocatable :: terminal(:), ends(:)
+    type(continuous_residual)   :: system, g_0, g_T, g_nu, two_point
+    type(discrete_residual)     :: two_point_h
+    type(discrete_field)        :: estimate, solution, lambda_h, a, b
+
+    ! the discrete Lagrangian of the energy
+    type(continuous_manifold)   :: omega_d, domega_d
+    type(discrete_manifold)     :: omega_dh
+    type(continuous_field)      :: t_d, nu_d, u_d, r_d, energy, mu_r, mu_g, kappa, rest_d, mean
+    type(continuous_residual)   :: r_term, g_term, d_term
+    type(continuous_lagrangian) :: L_d
+    type(discrete_lagrangian)   :: L_dh
+    type(discrete_field)        :: estimate_d, solution_d, mu_h, kappa_h, energy_h
+
+    real(dp), allocatable :: instants(:), gradient(:,:,:), partial(:,:)
+    real(dp) :: total(2), scale, w, h
+    integer  :: k
+
+    instants = [(T_final * (real(k - 1, dp) / real(n - 1, dp))**1.5_dp, k = 1, n)]
+
+    ! THE CONTINUOUS ARROWS. The oscillator and its continuous adjoint,
+    ! the stationarity of j + lambda r in u, with the initial data at 0
+    ! and the natural conditions at T: one two-point residual, the
+    ! design pinned
+    omega    = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', nu_design))
+    domega_0 = omega % boundary(omega % coordinate('t'), 0.0_dp)
+    domega_T = omega % boundary(omega % coordinate('t'), T_final)
+    omega_h  = omega % discretize(time=points(instants), design=expansion(order=0))
+    t      = omega % coordinate('t')
+    nu     = omega % coordinate('nu')
+    u      = omega % unknown('u', [t, nu])
+    lambda = omega % unknown('lambda', [t, nu])
+    u_t    = u % derivative([t])
+    u_tt   = u % derivative([t, t])
+    r        = u_tt - nu*(1.0_dp - u*u)*u_t + u
+    j        = (u*u + u_t**2)/2.0_dp
+    density  = j + lambda*r
+    adjoint  = density % stationarity(u, t)
+    terminal = density % boundary_terms(u, t)
+    system = continuous_residual(omega,    [r, adjoint])
+    g_0    = continuous_residual(domega_0, [u - u_initial, u_t - v_initial])
+    g_T    = continuous_residual(domega_T, terminal)
+    g_nu   = continuous_residual(omega % design(), [nu - nu_design])
+    two_point   = system + g_0 + g_T + g_nu
+    two_point_h = two_point % discretize(omega_h, time=chain([dirk(2)], from=[1]))
+    rest     = continuous_field(omega, [u_initial, 0.0_dp])
+    estimate = rest % discretize(omega_h)
+    call two_point_h % minimize(estimate, solution)
+    lambda_h = solution % fields(['lambda'])
+
+    ! law 1, on a residual that does not vanish at the solution
+    r_off = r + u/3.0_dp
+    paired = lambda*r_off
+    left   = paired % stationarity(lambda, t)
+    a = left % at(solution)
+    b = r_off % at(solution)
+    law_1 = maxval(abs(a % value - b % value)) / maxval(abs(b % value))
+
+    ! law 2: the pairing of lambda with the stationarity in lambda is
+    ! L less the part without a multiplier
+    unpaired = j + lambda*r_off
+    left  = unpaired % stationarity(lambda, t)
+    left  = lambda*left
+    right = unpaired - j
+    a = left % at(solution)
+    b = right % at(solution)
+    law_2 = maxval(abs(a % value - b % value)) / maxval(abs(b % value))
+
+    ! law 3: the Lagrange identity on the jets, and integrated, the
+    ! Green formula
+    z    = sin(3.0_dp*t) + t*t
+    z_t  = z % derivative([t])
+    z_tt = z % derivative([t, t])
+    paired = lambda*r
+    ends   = paired % boundary_terms(u, t)
+    left   = paired % stationarity(u, t)
+    left   = lambda*(r % partial(u)*z + r % partial(u_t)*z_t + r % partial(u_tt)*z_tt) - z*left
+    flux   = ends(1)*z + ends(2)*z_t
+    right  = flux % derivative([t])
+    a = left % at(solution)
+    b = right % at(solution)
+    lagrange = maxval(abs(a % value - b % value)) / maxval(abs(a % value))
+    area = integral(left, over=omega % time())
+    a = area % at(solution)
+    call a % values(total(1:1))
+    b = flux % at(solution)
+    boundary = b % value(n, 1) - b % value(1, 1)
+    green    = total(1) - boundary
+
+    ! dJ/dnu by the continuous adjoint, the integral of lambda dr/dnu
+    sensitivity = integral(lambda * r % partial(nu), over=omega % time())
+    a = sensitivity % at(solution)
+    call a % values(total(1:1))
+    continuous = total(1)
+
+    ! THE DISCRETE ARROWS. The Lagrangian of the energy over the chain
+    ! dirk(2), bdf(2), adams(2) on the same instants, the expansion of
+    ! order one along nu
+    omega_d  = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', nu_design))
+    domega_d = omega_d % boundary(omega_d % coordinate('t'), 0.0_dp)
+    omega_dh = omega_d % discretize(time=points(instants), design=expansion(order=1))
+    t_d  = omega_d % coordinate('t')
+    nu_d = omega_d % coordinate('nu')
+    u_d  = omega_d % unknown('u', [t_d, nu_d])
+    r_d  = u_d % derivative([t_d, t_d]) - nu_d*(1.0_dp - u_d*u_d)*u_d % derivative([t_d]) + u_d
+    energy = integral((u_d*u_d + u_d % derivative([t_d])**2)/2.0_dp, over=omega_d % time())
+    r_term = continuous_residual(omega_d,  [r_d])
+    g_term = continuous_residual(domega_d, [u_d - u_initial, u_d % derivative([t_d]) - v_initial])
+    d_term = continuous_residual(omega_d % design(), [nu_d - nu_design])
+    mu_r   = r_term % multiplier('adjoint', [t_d, nu_d])
+    mu_g   = g_term % multiplier('mu_g', [nu_d])
+    kappa  = d_term % multiplier('kappa')
+    L_d    = energy + mu_r*r_term + mu_g*g_term + kappa*d_term
+    L_dh   = L_d % discretize(omega_dh, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
+         &                                          (adams(2), k = 8, n)], from=[(k, k = 1, n)]))
+    rest_d     = continuous_field(omega_d, [u_initial])
+    estimate_d = rest_d % discretize(omega_dh)
+    call L_dh % minimize(estimate_d, solution_d)
+    mu_h     = solution_d % fields(['adjoint'])
+    kappa_h  = solution_d % fields(['kappa'])
+    energy_h = energy % at(solution_d)
+    call energy_h % values(total)
+    kappa_nu = -kappa_h % value(1, 1)
+    expanded = total(2)
+
+    ! the weight of node k in the manifold's measure: the gradient of
+    ! the integral of u in u there; the first nodes are the instants
+    mean = integral(u_d, over=omega_d % time())
+    call mean % differential(solution_d, gradient, partial)
+
+    scale = maxval(abs(lambda_h % value(:, 1)))
+    raw = 0.0_dp
+    stepped = 0.0_dp
+    weighted = 0.0_dp
+    do k = 8, n - 1
+       if (instants(k) < T_final/8.0_dp) cycle
+       w = gradient(solution_d % slot(1), k, 0)
+       h = instants(k) - instants(k - 1)
+       raw      = max(raw,      abs(mu_h % value(k, 1)     - lambda_h % value(k, 1)) / scale)
+       stepped  = max(stepped,  abs(mu_h % value(k, 1) / h - lambda_h % value(k, 1)) / scale)
+       weighted = max(weighted, abs(mu_h % value(k, 1) / w - lambda_h % value(k, 1)) / scale)
+    end do
+    switch = abs(mu_h % value(8, 1) / gradient(solution_d % slot(1), 8, 0) - lambda_h % value(8, 1)) / scale
+    last   = abs(mu_h % value(n, 1) / gradient(solution_d % slot(1), n, 0) - lambda_h % value(n, 1)) / scale
+
+  end subroutine measured
+
+end program pairing_and_stationarity

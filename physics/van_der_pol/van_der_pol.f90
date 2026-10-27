@@ -356,8 +356,8 @@ program van_der_pol
   use operation_expansion   , only : expansion
   use operation_field       , only : continuous_field, discrete_field, integral, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian  , only : continuous_lagrangian, discrete_lagrangian, operator(+), operator(*), &
-       &                             equidistribution
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
+       &                             operator(*), equidistribution
   use operation_family      , only : family, dirk, bdf, adams, chain
   use view_residual         , only : formula, tree
   use operation_newton      , only : newton
@@ -374,7 +374,8 @@ program van_der_pol
   type(continuous_manifold)   :: manifold
   type(discrete_manifold)     :: manifold_bar
   type(continuous_field)      :: t, t_map, nu, u, J, lambda_omega, lambda_ic, lambda_s, lambda_t, rest
-  type(continuous_lagrangian) :: r_omega, r_ic, r_s, r_t, L
+  type(continuous_residual)   :: r_omega, r_ic, r_s, r_t
+  type(continuous_lagrangian) :: L
   type(discrete_lagrangian)   :: L_bar
   type(family), allocatable   :: pool(:)
   type(discrete_field)        :: estimate, solution, u_bar, lambda_omega_bar, lambda_ic_bar, lambda_s_bar, lambda_t_bar, &
@@ -399,10 +400,10 @@ program van_der_pol
   ! The conditions on nu and t_map hold the design and instants fixed
   ! until we choose to release them.
   t_map   = manifold % time_map()
-  r_omega = continuous_lagrangian(manifold, [u % derivative([t, t]) - nu*(1.0_dp - u*u)*u % derivative([t]) + u])
-  r_ic    = continuous_lagrangian(manifold % boundary(t, 0.0_dp), [u - u_0, u % derivative([t]) - u_t_0])
-  r_s     = continuous_lagrangian(manifold % design(), [nu - nu_0])
-  r_t     = continuous_lagrangian(manifold % time(), [t_map - t])
+  r_omega = continuous_residual(manifold, [u % derivative([t, t]) - nu*(1.0_dp - u*u)*u % derivative([t]) + u])
+  r_ic    = continuous_residual(manifold % boundary(t, 0.0_dp), [u - u_0, u % derivative([t]) - u_t_0])
+  r_s     = continuous_residual(manifold % design(), [nu - nu_0])
+  r_t     = continuous_residual(manifold % time(), [t_map - t])
 
   ! Integrate the energy over time to compare the motions through J.
   J = integral((u*u + u % derivative([t])**2)/2.0_dp, over=manifold % time())

@@ -45,6 +45,13 @@
 ! z = sin(3t) + t^2, b_1 and b_2 the boundary terms, and integrated
 ! it is the Green formula, the integral of the left side against
 ! b_1 z + b_2 z_t at T less at 0, met to the order of the quadrature.
+! The pointwise pairing of lambda with the oscillator states the same
+! identity as virtual work (operation_pairing), its virtual work on z
+!
+!      z . C^T lambda  -  lambda . C z  +  D(b . z)  =  0,
+!
+! printed relative to the terms, and required to agree with the
+! identity written out to 1e-12.
 !
 ! THE DISCRETE ARROWS. The discrete pairing is the quadrature of the
 ! integral, with the weights w_k of the manifold's measure, and the
@@ -99,6 +106,7 @@ program pairing_and_stationarity
        &                           operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
        &                           discrete_lagrangian, operator(+), operator(*)
+  use operation_pairing   , only : pointwise_pairing
   use operation_family    , only : dirk, bdf, adams, chain
 
   implicit none
@@ -109,7 +117,7 @@ program pairing_and_stationarity
 
   ! the measures at each count: the exact laws, the Green formula, the
   ! multiplier against the field, and the sensitivities
-  real(dp) :: law_1(5), law_2(5), lagrange(5), green(5), boundary(5)
+  real(dp) :: law_1(5), law_2(5), lagrange(5), virtual(5), green(5), boundary(5)
   real(dp) :: raw(5), stepped(5), weighted(5), switch(5), last(5)
   real(dp) :: kappa_nu(5), expanded(5), continuous(5)
   real(dp) :: largest
@@ -117,14 +125,14 @@ program pairing_and_stationarity
 
   call set_verbosity(0)
   do i = 1, size(counts)
-     call measured(counts(i), law_1(i), law_2(i), lagrange(i), green(i), boundary(i), raw(i), stepped(i), &
+     call measured(counts(i), law_1(i), law_2(i), lagrange(i), virtual(i), green(i), boundary(i), raw(i), stepped(i), &
           & weighted(i), switch(i), last(i), kappa_nu(i), expanded(i), continuous(i))
   end do
 
   print '(a)', 'the continuous arrows on the two-point residual, relative to the terms, and the Green formula:'
-  print '(a)', '     N       law 1       law 2    Lagrange       Green    boundary'
+  print '(a)', '     N       law 1       law 2    Lagrange     virtual       Green    boundary'
   do i = 1, size(counts)
-     print '(i6, 5es12.3)', counts(i), law_1(i), law_2(i), lagrange(i), green(i), boundary(i)
+     print '(i6, 6es12.3)', counts(i), law_1(i), law_2(i), lagrange(i), virtual(i), green(i), boundary(i)
   end do
   print '(a)', 'the multiplier against the field lambda, relative to max |lambda|: in the interior t_k >= T/8,'
   print '(a)', 'and mu/w at k = 8, the first instant of adams(2), and at the last instant:'
@@ -147,7 +155,7 @@ program pairing_and_stationarity
   end if
 
   ! the exact laws, at rounding
-  largest = max(maxval(law_1), maxval(law_2), maxval(lagrange))
+  largest = max(maxval(law_1), maxval(law_2), maxval(lagrange), maxval(virtual))
   print '(a, es12.2)', 'the largest difference of laws 1 to 3 on the jets = ', largest
   if (largest > exact) error stop 'pairing_and_stationarity: a law of the continuous arrows fails'
 
@@ -188,11 +196,11 @@ contains
   ! ways
   !===================================================================!
 
-  subroutine measured(n, law_1, law_2, lagrange, green, boundary, raw, stepped, weighted, switch, last, &
+  subroutine measured(n, law_1, law_2, lagrange, virtual, green, boundary, raw, stepped, weighted, switch, last, &
        & kappa_nu, expanded, continuous)
 
     integer , intent(in)  :: n
-    real(dp), intent(out) :: law_1, law_2, lagrange, green, boundary
+    real(dp), intent(out) :: law_1, law_2, lagrange, virtual, green, boundary
     real(dp), intent(out) :: raw, stepped, weighted, switch, last, kappa_nu, expanded, continuous
 
     ! the two-point residual of the state and its adjoint
@@ -203,7 +211,10 @@ contains
     type(continuous_field), allocatable :: terminal(:), ends(:)
     type(continuous_residual)   :: system, g_0, g_T, g_nu, two_point
     type(discrete_residual)     :: two_point_h
-    type(discrete_field)        :: estimate, solution, lambda_h, a, b
+    type(discrete_field)        :: estimate, solution, lambda_h, a, b, c
+    type(continuous_residual)   :: oscillator
+    type(pointwise_pairing)     :: work
+    type(continuous_field)      :: defect
 
     ! the discrete Lagrangian of the energy
     type(continuous_manifold)   :: omega_d, domega_d
@@ -282,6 +293,18 @@ contains
     a = left % at(solution)
     b = right % at(solution)
     lagrange = maxval(abs(a % value - b % value)) / maxval(abs(a % value))
+
+    ! law 3 as virtual work: the pointwise pairing of lambda with the
+    ! oscillator, a law that does not read lambda, its virtual work on
+    ! z the identity above with the sign of each side reversed
+    oscillator = continuous_residual(omega, [r])
+    work       = pointwise_pairing(lambda, oscillator % term(1))
+    defect     = work % virtual_work(u, z, t)
+    c          = defect % at(solution)
+    virtual    = maxval(abs(c % value)) / maxval(abs(a % value))
+    if (maxval(abs(c % value + a % value - b % value)) > exact * maxval(abs(a % value))) then
+       error stop 'pairing_and_stationarity: the virtual work of the pairing is not the Lagrange identity'
+    end if
     area = integral(left, over=omega % time())
     a = area % at(solution)
     call a % values(total(1:1))

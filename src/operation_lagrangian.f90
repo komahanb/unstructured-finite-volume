@@ -7,8 +7,9 @@
 !
 ! Lagrangian. A scalar: the objective J and each residual paired with
 ! its multiplier, a field on the residual's manifold with one
-! component per equation, by the integral over that manifold. The
-! multiplier is an unknown of the Lagrangian, not of the residual.
+! component per equation, by the integral over that manifold, an
+! integrated pairing (operation_pairing). The multiplier is an
+! unknown of the Lagrangian, not of the residual.
 ! Pairing and stationarity are inverse in the multiplier; stationarity
 ! in the state is the adjoint residual, in the design the design
 ! condition.
@@ -76,6 +77,7 @@ module operation_lagrangian
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR
   use view_expression                   , only : expression_view
   use operation_manifold                , only : continuous_manifold, discrete_manifold
+  use operation_pairing                 , only : residual_term, integrated_pairing
   use operation_expansion               , only : expansion
   use operation_family                  , only : family, chain, enrichment
   use operation_weight                  , only : scheme_weight
@@ -97,29 +99,29 @@ module operation_lagrangian
 
   private
   public :: continuous_residual, discrete_residual, continuous_lagrangian, discrete_lagrangian
-  public :: residual_term, minimize_together
+  public :: minimize_together
   public :: equidistribution
   public :: operator(+), operator(*)
 
   !-------------------------------------------------------------------!
-  ! Type that models one term of a continuous residual: the equations
-  ! of a condition on a manifold, each a scalar field, the multiplier
-  ! the condition declares, whether the two are paired, and whether
-  ! the condition is an inequality
+  ! Type that models a condition as the discretization reads it: the
+  ! equations of a law on a manifold, each a scalar field, its
+  ! multiplier and whether it is paired, a law of a Lagrangian, and
+  ! whether it is an inequality, each equation on the design factor at
+  ! most zero, its multiplier nonnegative and zero where the equation
+  ! is below zero. Formed from the laws of a residual, unpaired, or
+  ! from the pairings of a Lagrangian.
   !-------------------------------------------------------------------!
 
-  type :: residual_term
+  type :: stated_term
 
      type(continuous_manifold)              :: manifold
      type(continuous_field)   , allocatable :: equation(:)
      type(continuous_field)                 :: multiplier
      logical                                :: paired = .false.
-     ! an inequality on the design factor: each equation at most zero,
-     ! its multiplier nonnegative and zero where the equation is below
-     ! zero
      logical                                :: inequality = .false.
 
-  end type residual_term
+  end type stated_term
 
   ! The actions of a scheduled reverse sweep
   integer, parameter :: ACTION_RESTORE = 1, ACTION_ADVANCE = 2, ACTION_STORE = 3, ACTION_REVERSE = 4
@@ -159,13 +161,14 @@ module operation_lagrangian
 
   !-------------------------------------------------------------------!
   ! Type that models the continuous Lagrangian: a scalar, the objective
-  ! J and each residual of one condition paired with its multiplier by
-  ! the integral over the condition's manifold. Its stationarity in a
-  ! multiplier is that condition, in the state the adjoint equation,
-  ! and the multipliers are the sensitivities of J to their equalities.
+  ! J and the integrated pairings, each a residual of one condition
+  ! paired with its multiplier by the integral over the condition's
+  ! manifold: the total virtual work. Its stationarity in a multiplier
+  ! is that condition, in the state the adjoint equation, and the
+  ! multipliers are the sensitivities of J to their equalities.
   !
   !      L  =  J          +  lambda_r * r  +  lambda * g  +  ...
-  !            objective     paired           paired
+  !            objective     pairing          pairing
   !
   ! Every condition of a Lagrangian is paired, and a residual and a
   ! Lagrangian are not added. Minimizing a Lagrangian returns the
@@ -175,8 +178,8 @@ module operation_lagrangian
 
   type :: continuous_lagrangian
 
-     type(residual_term)   , allocatable :: term(:)
-     type(continuous_field), allocatable :: objective
+     type(integrated_pairing), allocatable :: pair(:)
+     type(continuous_field)  , allocatable :: objective
 
    contains
 
@@ -341,10 +344,10 @@ module operation_lagrangian
      logical                                      :: with_chain = .false.
      class(derivative_approximation), allocatable :: differences
      logical                                      :: with_differences = .false.
-     type(residual_term)            , allocatable :: condition(:)
+     type(stated_term)              , allocatable :: condition(:)
      ! the representation laws paired with a multiplier, whose
      ! multipliers the reverse sweep returns under their names
-     type(residual_term)            , allocatable :: representation(:)
+     type(stated_term)              , allocatable :: representation(:)
      type(continuous_field)         , allocatable :: objective
      logical                                      :: with_adjoint = .false.
      ! two images divide a checkpointed reverse sweep: image 2 solves
@@ -591,7 +594,7 @@ contains
     type(continuous_lagrangian), intent(in) :: a, b
     type(continuous_lagrangian)             :: this
 
-    this % term = [a % term, b % term]
+    this % pair = [a % pair, b % pair]
     if (allocated(a % objective) .and. allocated(b % objective)) then
        error stop 'operation_lagrangian: one objective enters the Lagrangian'
     end if
@@ -629,21 +632,12 @@ contains
   end function objective_sum
 
   !===================================================================!
-  ! Returns the multiplier of a term: a field on the term's manifold
-  ! with one component per equation, the count read from the term (the
-  ! initial data of an equation of order n are n conditions, and their
-  ! multiplier has n components), a function of the coordinates given
-  ! as its arguments. It is an unknown of the Lagrangian the term is
-  ! paired in, numbered after the term's own unknowns, and not an
-  ! unknown of the residual: the residual is unchanged, and a residual
-  ! formed from it before or after counts the same unknowns.
-  !
-  !      lambda = r % multiplier('adjoint')    r: unknowns u
-  !      lambda * r                            L: unknowns u, adjoint
-  !      r + g                                 R: unknowns u
-  !
-  ! Invalid input: a residual of several terms, or the name of one of
-  ! the term's unknowns.
+  ! Returns the multiplier of a residual of one condition, declared by
+  ! its law (operation_pairing): a field on the law's manifold with one
+  ! component per equation, an unknown of the Lagrangian it is paired
+  ! in, not of the residual, which is unchanged. Invalid input: a
+  ! residual of several terms, or the name of one of the law's
+  ! unknowns.
   !===================================================================!
 
   function residual_multiplier(this, name, arguments) result(lambda)
@@ -653,28 +647,21 @@ contains
     type(continuous_field)    , intent(in), optional :: arguments(:)
     type(continuous_field)                           :: lambda
 
-    type(continuous_manifold) :: manifold
-
     if (size(this % term) /= 1) then
        error stop 'operation_lagrangian: a multiplier is declared by one term; declare it before summing'
     end if
-    ! numbered on a copy of the term's manifold: the residual's own
-    ! count is unchanged
-    manifold = this % term(1) % manifold
-    lambda   = manifold % unknown(name, arguments, components=size(this % term(1) % equation))
+    lambda = this % term(1) % multiplier(name, arguments)
 
   end function residual_multiplier
 
   !===================================================================!
-  ! Returns the pairing lambda * g, a Lagrangian: the integral over the
-  ! residual's manifold of the multiplier, a field on that manifold
-  ! with one component per equation, times the equations. The
-  ! multiplier joins the unknowns of the Lagrangian; the residual's are
-  ! unchanged. It may be an unknown of another residual, as the adjoint
-  ! residual's lambda is. Invalid input: a multiplier on another
-  ! manifold, one that is not an unknown, or one the residual reads; a
-  ! residual of several terms; a component count other than the
-  ! equation count.
+  ! Returns the pairing lambda * g, a Lagrangian of one integrated
+  ! pairing (operation_pairing): the integral over the residual's
+  ! manifold of the multiplier times the equations. The multiplier
+  ! joins the unknowns of the Lagrangian; the residual's are unchanged,
+  ! and it may be an unknown of another residual, as the adjoint
+  ! residual's lambda is. Invalid input: a residual of several terms,
+  ! or a pair the integrated pairing refuses.
   !===================================================================!
 
   function paired_term(lambda, g) result(this)
@@ -683,43 +670,56 @@ contains
     type(continuous_residual)  , intent(in) :: g
     type(continuous_lagrangian)             :: this
 
-    type(expression)   :: form
-    integer            :: f, i
-    character(len=250) :: message
-
     if (size(g % term) /= 1) then
        error stop 'operation_lagrangian: a multiplier pairs with one term; pair each term before summing'
     end if
-    if (.not. lambda % is_unknown()) then
-       error stop 'operation_lagrangian: a multiplier is an unknown function on the term''s manifold'
-    end if
-    if (.not. g % term(1) % manifold % same_support(lambda % on)) then
-       error stop 'operation_lagrangian: the multiplier is a field on another manifold than the term''s'
-    end if
-    ! dL/dlambda = r: the residual does not read its multiplier, which
-    ! may be an unknown of its manifold, and of another residual
-    associate (m => g % term(1) % manifold)
-      do f = 1, m % num_unknowns
-         if (m % unknown_name(f) /= lambda % name) cycle
-         do i = 1, size(g % term(1) % equation)
-            form = g % term(1) % equation(i) % graph(1)
-            if (form % highest_order_read(f) >= 0) then
-               error stop 'operation_lagrangian: the residual reads its multiplier; a pairing requires &
-                    &dL/dlambda = r, a residual that does not read it'
-            end if
-         end do
-      end do
-    end associate
-    if (lambda % num_components() /= size(g % term(1) % equation)) then
-       write(message,'(a,i0,a,i0)') 'operation_lagrangian: a multiplier has one component per equation; &
-            &components = ', lambda % num_components(), ', equations = ', size(g % term(1) % equation)
-       error stop trim(message)
-    end if
-    this % term = g % term
-    this % term(1) % multiplier = lambda
-    this % term(1) % paired     = .true.
+    this % pair = [integrated_pairing(lambda, g % term(1))]
 
   end function paired_term
+
+  !===================================================================!
+  ! Returns the laws of a residual as the discretization reads them,
+  ! unpaired
+  !===================================================================!
+
+  function stated_laws(term) result(stated)
+
+    type(residual_term), intent(in) :: term(:)
+    type(stated_term)               :: stated(size(term))
+
+    integer :: k
+
+    do k = 1, size(term)
+       stated(k) % manifold   = term(k) % manifold
+       stated(k) % equation   = term(k) % equation
+       stated(k) % inequality = term(k) % inequality
+    end do
+
+  end function stated_laws
+
+  !===================================================================!
+  ! Returns the pairings of a Lagrangian as the discretization reads
+  ! them: each law with its multiplier, paired
+  !===================================================================!
+
+  function stated_pairs(pair) result(stated)
+
+    type(integrated_pairing), intent(in) :: pair(:)
+    type(stated_term)                    :: stated(size(pair))
+
+    integer :: k
+
+    do k = 1, size(pair)
+       associate (p => pair(k) % integrand)
+         stated(k) % manifold   = p % law % manifold
+         stated(k) % equation   = p % law % equation
+         stated(k) % inequality = p % law % inequality
+         stated(k) % multiplier = p % multiplier
+         stated(k) % paired     = .true.
+       end associate
+    end do
+
+  end function stated_pairs
 
   !===================================================================!
   ! Returns the count of the equations of the representation laws
@@ -821,7 +821,7 @@ contains
   subroutine discretized(image, term, points, time, space, placement, objective)
 
     class(discretization)          , intent(inout)        :: image
-    type(residual_term)            , intent(in)           :: term(:)
+    type(stated_term)              , intent(in)           :: term(:)
     type(discrete_manifold)        , intent(in)           :: points
     type(chain)                    , intent(in), optional :: time
     class(derivative_approximation), intent(in), optional :: space
@@ -1105,7 +1105,7 @@ contains
     class(derivative_approximation), intent(in), optional :: space
     type(discrete_residual)                               :: image
 
-    call discretized(image, this % term, points, time, space)
+    call discretized(image, stated_laws(this % term), points, time, space)
 
   end function residual_discretize
 
@@ -1125,9 +1125,9 @@ contains
     type(discrete_lagrangian)                             :: image
 
     if (allocated(this % objective)) then
-       call discretized(image, this % term, points, time, space, placement, this % objective)
+       call discretized(image, stated_pairs(this % pair), points, time, space, placement, this % objective)
     else
-       call discretized(image, this % term, points, time, space, placement)
+       call discretized(image, stated_pairs(this % pair), points, time, space, placement)
     end if
 
   end function lagrangian_discretize
@@ -8184,7 +8184,7 @@ contains
   subroutine projected_form(image, physics, space, points, defined)
 
     class(discretization)          , intent(inout) :: image
-    type(residual_term)            , intent(in)    :: physics
+    type(stated_term)              , intent(in)    :: physics
     class(derivative_approximation), intent(in)    :: space
     type(discrete_manifold)        , intent(in)    :: points
     integer                        , intent(in)    :: defined(:,:)
@@ -8320,7 +8320,7 @@ contains
   subroutine initial_form(image, physics)
 
     class(discretization)    , intent(inout) :: image
-    type(residual_term)      , intent(in)    :: physics
+    type(stated_term)        , intent(in)    :: physics
 
     type(expression), allocatable :: laws(:)
     integer                       :: j, o, nf
@@ -8371,7 +8371,7 @@ contains
   subroutine projection_form(image, physics)
 
     class(discretization)    , intent(inout) :: image
-    type(residual_term)      , intent(in)    :: physics
+    type(stated_term)        , intent(in)    :: physics
 
     type(expression), allocatable                                    :: laws(:), reduced(:), zeros(:), rows(:)
     type(expression)                                                 :: row

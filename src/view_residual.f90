@@ -42,7 +42,8 @@ module view_residual
   use token_identity        , only : token
   use operation_field       , only : continuous_field
   use operation_field       , only : WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR
-  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, residual_term
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian
+  use operation_pairing     , only : residual_term
   use operation_minimization, only : discrete_minimizer
   use view_expression       , only : expression_view, operator(+), operator(*)
 
@@ -317,26 +318,33 @@ contains
     type(expression_view)      , allocatable :: s(:)
 
     character(len=MAX_LABEL), allocatable :: unknowns(:), designs(:)
+    type(residual_term)     , allocatable :: laws(:)
+    type(continuous_field)  , allocatable :: multipliers(:)
+    integer                               :: k
 
+    laws        = [(L % pair(k) % integrand % law, k = 1, size(L % pair))]
+    multipliers = [(L % pair(k) % integrand % multiplier, k = 1, size(L % pair))]
     allocate(s(0))
     if (allocated(L % objective)) then
-       call names_on(L % term, L % objective % on, unknowns, designs)
+       call names_on(laws, L % objective % on, unknowns, designs)
        s = [s, field_view(L % objective, unknowns, designs)]
     end if
-    s = [s, summands(L % term)]
+    s = [s, summands(laws, multipliers)]
 
   end function lagrangian_summands
 
   !===================================================================!
   ! Returns each equation of each condition in the order of the
   ! conditions, times the component of the condition's multiplier
-  ! where the condition is paired
+  ! where multipliers are given, one per condition: the pairings of a
+  ! Lagrangian
   !===================================================================!
 
-  function summands(term) result(s)
+  function summands(term, multiplier) result(s)
 
-    type(residual_term)  , intent(in)  :: term(:)
-    type(expression_view), allocatable :: s(:)
+    type(residual_term)   , intent(in)           :: term(:)
+    type(continuous_field), intent(in), optional :: multiplier(:)
+    type(expression_view) , allocatable          :: s(:)
 
     character(len=MAX_LABEL), allocatable :: unknowns(:), designs(:)
     type(expression_view)                 :: summand
@@ -348,7 +356,7 @@ contains
          do i = 1, size(t % equation)
             call names_on(term, t % equation(i) % on, unknowns, designs)
             summand = field_view(t % equation(i), unknowns, designs)
-            if (t % paired) summand = expression_view(component_name(t % multiplier % name, i, &
+            if (present(multiplier)) summand = expression_view(component_name(multiplier(k) % name, i, &
                  & size(t % equation))) * summand
             s = [s, summand]
          end do

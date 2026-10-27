@@ -139,9 +139,11 @@ module operation_lagrangian
   ! its multiplier, a field on its manifold with one component per
   ! equation (multiplier), an unknown of the Lagrangian it is paired
   ! in and not of the residual it multiplies; it may be an unknown of
-  ! another residual (closure, above). Minimizing a residual returns
-  ! its unknowns and their jets, whatever they denote, and no
-  ! multiplier.
+  ! another residual (closure, above). The unknowns of a residual are
+  ! those its laws read, numbered as its manifold declares them; an
+  ! unknown declared after them that no law reads is not its own.
+  ! Minimizing a residual returns its unknowns and their jets, whatever
+  ! they denote, and no multiplier.
   !-------------------------------------------------------------------!
 
   type :: continuous_residual
@@ -698,6 +700,49 @@ contains
   end function stated_laws
 
   !===================================================================!
+  ! Marks the unknowns a field reads, numbered as its manifold declares
+  ! them: reads(f) where the f-th is read and f is within reads, and
+  ! highest raised to the highest read, within reads or past it. Its
+  ! components are read, and of an integral or a smooth maximum the
+  ! integrand.
+  !===================================================================!
+
+  subroutine mark_reads(field, reads, highest)
+
+    type(continuous_field), intent(in)    :: field
+    logical               , intent(inout) :: reads(:)
+    integer               , intent(inout) :: highest
+
+    integer :: c
+
+    do c = 1, size(field % component)
+       call marked(field % component(c))
+    end do
+    if (allocated(field % integrand)) then
+       do c = 1, size(field % integrand)
+          call marked(field % integrand(c))
+       end do
+    end if
+
+  contains
+
+    subroutine marked(form)
+
+      type(expression), intent(in) :: form
+
+      integer :: f
+
+      do f = 1, form % num_fields()
+         if (form % highest_order_read(f) < 0) cycle
+         highest = max(highest, f)
+         if (f <= size(reads)) reads(f) = .true.
+      end do
+
+    end subroutine marked
+
+  end subroutine mark_reads
+
+  !===================================================================!
   ! Returns the pairings of a Lagrangian as the discretization reads
   ! them: each law with its multiplier, paired
   !===================================================================!
@@ -828,9 +873,9 @@ contains
     type(equidistribution)         , intent(in), optional :: placement
     type(continuous_field)         , intent(in), optional :: objective
 
-    integer               :: k, j, i, whole_term, num_conditions, nf, pin
+    integer               :: k, j, i, f, whole_term, num_conditions, nf, pin
     integer , allocatable :: defined(:,:)
-    logical , allocatable :: representation(:)
+    logical , allocatable :: representation(:), reads(:)
     logical               :: covering, projected
     type(expression)      :: form
     real(dp)              :: given
@@ -887,18 +932,43 @@ contains
       if (.not. points % identity % matches(t % manifold % identity)) then
          error stop 'operation_lagrangian: the points discretize another manifold than the equations'' own'
       end if
-      ! the unknowns of the state: the unknowns of the residual, its
-      ! multiplier being the Lagrangian's. A multiplier declared on the
-      ! manifold, an unknown of another residual as well, is set aside,
-      ! numbered after the state
-      nf = t % manifold % num_unknowns
+      ! the unknowns of the state: those the laws read, numbered as the
+      ! manifold declares them, the highest read the last. An unknown
+      ! that no law reads, declared after them, is not the residual's:
+      ! the Lagrangian's multiplier, or an unknown of another residual
+      !
+      !      declared   u  theta  lambda      read  u  theta  .
+      !      state      u  theta              nf = 2
+      !
+      allocate(reads(t % manifold % num_unknowns), source=.false.)
+      nf = 0
+      do k = 1, size(term)
+         do i = 1, size(term(k) % equation)
+            call mark_reads(term(k) % equation(i), reads, nf)
+         end do
+      end do
+      if (present(objective)) call mark_reads(objective, reads, nf)
+      if (nf > size(reads)) then
+         error stop 'operation_lagrangian: a law reads an unknown declared after the physics was formed; form &
+              &the physics after every unknown the laws read'
+      end if
+      do f = 1, nf
+         if (.not. reads(f)) then
+            write(message,'(a)') 'operation_lagrangian: no law reads the unknown ' // &
+                 & trim(t % manifold % unknown_name(f)) // ', declared before unknowns the laws read; declare it &
+                 &after them'
+            error stop trim(message)
+         end if
+      end do
+      if (nf > 0 .and. nf < size(reads)) then
+         if (t % manifold % unknown_name(nf) == t % manifold % unknown_name(nf + 1)) then
+            error stop 'operation_lagrangian: the laws read some components of an unknown and not the others'
+         end if
+      end if
       if (t % paired) then
          if (any(t % manifold % unknown_name(1:nf) == t % multiplier % name)) then
-            nf = nf - t % multiplier % num_components()
-            if (any(t % manifold % unknown_name(1:nf) == t % multiplier % name)) then
-               error stop 'operation_lagrangian: a multiplier declared on the manifold is declared after the &
-                    &unknowns of the state, which the discrete state numbers first'
-            end if
+            error stop 'operation_lagrangian: a law reads the multiplier of the physics, an unknown of the &
+                 &Lagrangian alone'
          end if
       end if
       if (size(t % equation) /= nf) then

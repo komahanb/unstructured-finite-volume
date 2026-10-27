@@ -53,6 +53,13 @@
 ! printed relative to the terms, and required to agree with the
 ! identity written out to 1e-12.
 !
+! The manifold of the two-point residual declares lambda after u. The
+! forward residual r + g_0 + g_nu, stated on the same manifold, reads
+! u alone, so its unknowns are u alone: the unknowns of a residual
+! are those its laws read. Its state is the two-point residual's to
+! the tolerance of Newton's iteration, printed as the column u alone
+! and required below 1e-10.
+!
 ! THE DISCRETE ARROWS. The discrete pairing is the quadrature of the
 ! integral, with the weights w_k of the manifold's measure, and the
 ! gradient is taken in that measure:
@@ -117,7 +124,7 @@ program pairing_and_stationarity
 
   ! the measures at each count: the exact laws, the Green formula, the
   ! multiplier against the field, and the sensitivities
-  real(dp) :: law_1(5), law_2(5), lagrange(5), virtual(5), green(5), boundary(5)
+  real(dp) :: law_1(5), law_2(5), lagrange(5), virtual(5), green(5), boundary(5), alone(5)
   real(dp) :: raw(5), stepped(5), weighted(5), switch(5), last(5)
   real(dp) :: kappa_nu(5), expanded(5), continuous(5)
   real(dp) :: largest
@@ -125,14 +132,14 @@ program pairing_and_stationarity
 
   call set_verbosity(0)
   do i = 1, size(counts)
-     call measured(counts(i), law_1(i), law_2(i), lagrange(i), virtual(i), green(i), boundary(i), raw(i), stepped(i), &
-          & weighted(i), switch(i), last(i), kappa_nu(i), expanded(i), continuous(i))
+     call measured(counts(i), law_1(i), law_2(i), lagrange(i), virtual(i), green(i), boundary(i), alone(i), &
+          & raw(i), stepped(i), weighted(i), switch(i), last(i), kappa_nu(i), expanded(i), continuous(i))
   end do
 
   print '(a)', 'the continuous arrows on the two-point residual, relative to the terms, and the Green formula:'
-  print '(a)', '     N       law 1       law 2    Lagrange     virtual       Green    boundary'
+  print '(a)', '     N       law 1       law 2    Lagrange     virtual       Green    boundary     u alone'
   do i = 1, size(counts)
-     print '(i6, 6es12.3)', counts(i), law_1(i), law_2(i), lagrange(i), virtual(i), green(i), boundary(i)
+     print '(i6, 7es12.3)', counts(i), law_1(i), law_2(i), lagrange(i), virtual(i), green(i), boundary(i), alone(i)
   end do
   print '(a)', 'the multiplier against the field lambda, relative to max |lambda|: in the interior t_k >= T/8,'
   print '(a)', 'and mu/w at k = 8, the first instant of adams(2), and at the last instant:'
@@ -158,6 +165,12 @@ program pairing_and_stationarity
   largest = max(maxval(law_1), maxval(law_2), maxval(lagrange), maxval(virtual))
   print '(a, es12.2)', 'the largest difference of laws 1 to 3 on the jets = ', largest
   if (largest > exact) error stop 'pairing_and_stationarity: a law of the continuous arrows fails'
+
+  ! the forward residual on the manifold of lambda: u alone, the
+  ! two-point residual's state
+  if (maxval(alone) > 1.0e-10_dp) then
+     error stop 'pairing_and_stationarity: the forward residual is not the state of the two-point residual'
+  end if
 
   ! law 4 discretely: the pairing read in the design by the reverse
   ! sweep against the expansion
@@ -196,11 +209,11 @@ contains
   ! ways
   !===================================================================!
 
-  subroutine measured(n, law_1, law_2, lagrange, virtual, green, boundary, raw, stepped, weighted, switch, last, &
-       & kappa_nu, expanded, continuous)
+  subroutine measured(n, law_1, law_2, lagrange, virtual, green, boundary, alone, raw, stepped, weighted, switch, &
+       & last, kappa_nu, expanded, continuous)
 
     integer , intent(in)  :: n
-    real(dp), intent(out) :: law_1, law_2, lagrange, virtual, green, boundary
+    real(dp), intent(out) :: law_1, law_2, lagrange, virtual, green, boundary, alone
     real(dp), intent(out) :: raw, stepped, weighted, switch, last, kappa_nu, expanded, continuous
 
     ! the two-point residual of the state and its adjoint
@@ -214,7 +227,10 @@ contains
     type(discrete_field)        :: estimate, solution, lambda_h, a, b, c
     type(continuous_residual)   :: oscillator
     type(pointwise_pairing)     :: work
-    type(continuous_field)      :: defect
+    type(continuous_field)      :: defect, rest_u
+    type(continuous_residual)   :: forward
+    type(discrete_residual)     :: forward_h
+    type(discrete_field)        :: estimate_u, solution_u, u_one, u_two
 
     ! the discrete Lagrangian of the energy
     type(continuous_manifold)   :: omega_d, domega_d
@@ -260,6 +276,20 @@ contains
     estimate = rest % discretize(omega_h)
     call two_point_h % minimize(estimate, solution)
     lambda_h = solution % fields(['lambda'])
+
+    ! the forward residual alone on the same manifold, lambda declared
+    ! after u: its unknowns are those its laws read, u alone
+    forward    = continuous_residual(omega, [r]) + g_0 + g_nu
+    forward_h  = forward % discretize(omega_h, time=chain([dirk(2)], from=[1]))
+    rest_u     = continuous_field(omega, [u_initial])
+    estimate_u = rest_u % discretize(omega_h)
+    call forward_h % minimize(estimate_u, solution_u)
+    if (size(solution_u % name) /= 1) then
+       error stop 'pairing_and_stationarity: the forward residual returned an unknown its laws do not read'
+    end if
+    u_one = solution_u % fields(['u'])
+    u_two = solution % fields(['u'])
+    alone = maxval(abs(u_one % value(:, 1) - u_two % value(:, 1))) / maxval(abs(u_two % value(:, 1)))
 
     ! law 1, on a residual that does not vanish at the solution
     r_off = r + u/3.0_dp

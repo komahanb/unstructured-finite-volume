@@ -111,6 +111,32 @@
 ! the joints' forces cancelling between the bodies, as the fluxes of
 ! a mesh's interior faces cancel between its cells.
 !
+! Each joint is stored with its name, its conditions, their reactions
+! and its bodies, so that what it carries can be monitored: its force
+! on one of its bodies (force), lambda dc/du summed over its
+! conditions, and the work per unit time it does on the motion
+! (rate_of_work), -lambda dc/dt summed, a driver's alone not zero.
+! The mechanism's power is the sum of its joints' rates of work.
+!
+! The principle of virtual work certifies these loads (defect). A
+! compatible motion meets every condition's total rates, Dc/Dt = 0
+! and D^2c/Dt^2 = 0, so that the reactions do no work on the motion's
+! rate but the drivers' power, Jourdain's form of the principle, and
+! none on its acceleration, Gauss's. What is left is the defect of
+! each,
+!
+!      lambda_1 Dc_1/Dt     + lambda_2 Dc_2/Dt     + ...   (W)
+!      lambda_1 D^2c_1/Dt^2 + lambda_2 D^2c_2/Dt^2 + ...   (W/s)
+!
+! summed over the joints' conditions and each body's norm: the
+! reactions' work on the part of the computed rate, or acceleration,
+! that the conditions forbid, zero for an exact motion. The march
+! meets the conditions at the instants and their rates only to its
+! order; where a defect is not small the reactions there are not to be
+! trusted. The reactions are the accelerations' multipliers, so that a
+! reaction may be wrong where the rates are compatible and the
+! accelerations are not: the first defect alone does not certify it.
+!
 ! A BLADE AS A BEAM (beam) is a field of time and of its span x, in
 ! the axes of the body it is fixed to: on a manifold of time and of
 ! the span, the bodies' coordinates and the reactions are unknowns of
@@ -206,6 +232,15 @@ module multibody_dynamics
      real(dp), allocatable :: rate(:,:), explicit(:)
   end type joint_conditions
 
+  ! a joint of a mechanism as stated: its name, its conditions, the
+  ! reaction paired with each and the numbers of its bodies, that of an
+  ! absent second body zero
+  type :: stated_joint
+     character(len=:), allocatable :: name
+     type(continuous_field), allocatable :: condition(:), reaction(:)
+     integer :: body(2) = 0
+  end type stated_joint
+
   type :: mechanism
      type(continuous_field) :: t
      real(dp) :: gravity(3) = [0.0_dp, 0.0_dp, -9.81_dp]
@@ -228,6 +263,8 @@ module multibody_dynamics
      logical , allocatable :: corrected(:)
      real(dp), allocatable :: rate(:,:), explicit(:)
      integer , allocatable :: rate_bodies(:,:)
+     ! the joints, in the order stated
+     type(stated_joint), allocatable :: joints(:)
      ! the density over the span of the blades as beams, the span
      ! coordinate and the space factor, the unknowns of time and span,
      ! and the conditions at the root
@@ -247,6 +284,9 @@ module multibody_dynamics
      procedure :: body
      procedure :: beam
      procedure :: joint
+     procedure :: force
+     procedure :: rate_of_work
+     procedure :: defect
      procedure :: laws
      procedure :: estimate
      procedure, private :: time_unknown
@@ -289,7 +329,7 @@ contains
     allocate(this % unknowns(0), this % initial(0), this % guess(0), this % drawn(0), this % surfaces(0))
     allocate(this % of_space(0), this % root(0), this % drawn_beams(0), this % beam_bodies(0), this % beam_surfaces(0))
     allocate(this % bodies(0), this % stated_velocity(6, 0), this % velocity_row(0), this % corrected(0), &
-         & this % rate(12, 0), this % explicit(0), this % rate_bodies(2, 0))
+         & this % rate(12, 0), this % explicit(0), this % rate_bodies(2, 0), this % joints(0))
 
   end function create_mechanism
 
@@ -333,9 +373,7 @@ contains
     this % unknowns = [this % unknowns, b % u, b % eta, b % eps, b % norm]
     this % of_space = [this % of_space, (.false., k = 1, 8)]
 
-    action = b % kinetic_energy(this % t) - b % potential_energy(this % gravity) &
-         & + b % norm * (b % eta * b % eta + b % eps(1) * b % eps(1) + b % eps(2) * b % eps(2) &
-         & + b % eps(3) * b % eps(3) - 1.0_dp)
+    action = b % kinetic_energy(this % t) - b % potential_energy(this % gravity) + b % norm * normalized(b)
     call add(this, action)
     if (this % stated .and. allocated(this % energy % component)) then
        this % energy = this % energy + b % kinetic_energy(this % t) + b % potential_energy(this % gravity)
@@ -394,6 +432,7 @@ contains
     type(joint_conditions)   , intent(in)    :: conditions
 
     type(continuous_field) :: reaction, force
+    type(stated_joint) :: added
     character(len=8) :: label
     integer :: k, n, d
 
@@ -403,9 +442,14 @@ contains
           error stop 'multibody_dynamics: a joint is of bodies of its mechanism'
        end if
     end do
+    added % name      = name
+    added % condition = conditions % field
+    added % body      = conditions % body
+    allocate(added % reaction(0))
     do k = 1, size(conditions % field)
        write(label, '(i0)') k
        reaction = this % time_unknown(omega, name // '_' // trim(label))
+       added % reaction = [added % reaction, reaction]
        this % unknowns = [this % unknowns, reaction]
        this % of_space = [this % of_space, .false.]
        this % guess    = [this % guess, continuous_field(omega, [0.0_dp])]
@@ -427,6 +471,7 @@ contains
        if (conditions % field(k) % component(1) % num_position_coordinates() == 0) cycle
        this % power = this % power - reaction * conditions % field(k) % partial(this % t)
     end do
+    this % joints = [this % joints, added]
     n = size(this % explicit) + size(conditions % explicit)
     this % rate        = reshape([this % rate, conditions % rate], [12, n])
     this % explicit    = [this % explicit, conditions % explicit]
@@ -434,6 +479,117 @@ contains
     call restate_velocities(this)
 
   end subroutine joint
+
+  !===================================================================!
+  ! THE FORCE OF A JOINT on one of its bodies along each direction,
+  ! lambda dc/du summed over its conditions, u the body's displacement:
+  ! a field of time. Invalid input: a joint not of the mechanism, or a
+  ! body the joint does not join.
+  !===================================================================!
+
+  function force(this, joint, body) result(f)
+
+    class(mechanism), intent(in) :: this
+    character(len=*), intent(in) :: joint, body
+    type(continuous_field) :: f(3)
+
+    integer :: j, b, k, d
+
+    j = joint_number(this, joint)
+    b = 0
+    do k = 1, 2
+       if (this % joints(j) % body(k) == 0) cycle
+       if (this % bodies(this % joints(j) % body(k)) % name == body) b = this % joints(j) % body(k)
+    end do
+    if (b == 0) error stop 'multibody_dynamics: a joint''s force is on a body it joins'
+    associate (g => this % joints(j))
+      do d = 1, 3
+         f(d) = g % reaction(1) * g % condition(1) % partial(this % bodies(b) % u(d))
+         do k = 2, size(g % condition)
+            f(d) = f(d) + g % reaction(k) * g % condition(k) % partial(this % bodies(b) % u(d))
+         end do
+      end do
+    end associate
+
+  end function force
+
+  !===================================================================!
+  ! THE RATE OF WORK OF A JOINT on the motion, -lambda dc/dt summed
+  ! over its conditions that read time explicitly, zero where none
+  ! does: a driver's power. Invalid input: a joint not of the
+  ! mechanism.
+  !===================================================================!
+
+  function rate_of_work(this, joint) result(p)
+
+    class(mechanism), intent(in) :: this
+    character(len=*), intent(in) :: joint
+    type(continuous_field) :: p
+
+    integer :: j, k
+
+    j = joint_number(this, joint)
+    p = 0.0_dp * this % t
+    associate (g => this % joints(j))
+      do k = 1, size(g % condition)
+         if (g % condition(k) % component(1) % num_position_coordinates() == 0) cycle
+         p = p - g % reaction(k) * g % condition(k) % partial(this % t)
+      end do
+    end associate
+
+  end function rate_of_work
+
+  !===================================================================!
+  ! THE DEFECT OF THE PRINCIPLE OF VIRTUAL WORK, of order 1 or 2: the
+  ! reactions' work on the conditions' total rate of that order,
+  ! lambda D^o c/Dt^o summed over the joints' conditions and each
+  ! body's norm, zero for an exact motion; of order 1 a power, of
+  ! order 2 a power per unit time.
+  !===================================================================!
+
+  function defect(this, order) result(f)
+
+    class(mechanism), intent(in) :: this
+    integer         , intent(in) :: order
+    type(continuous_field) :: f
+
+    type(continuous_field), allocatable :: along(:)
+    type(continuous_field) :: condition
+    integer :: j, k, b
+
+    if (order < 1 .or. order > 2) error stop 'multibody_dynamics: a defect is of order 1 or 2'
+    along = [(this % t, k = 1, order)]
+    f = 0.0_dp * this % t
+    do b = 1, size(this % bodies)
+       condition = normalized(this % bodies(b))
+       f = f + this % bodies(b) % norm * condition % derivative(along)
+    end do
+    do j = 1, size(this % joints)
+       do k = 1, size(this % joints(j) % condition)
+          f = f + this % joints(j) % reaction(k) * this % joints(j) % condition(k) % derivative(along)
+       end do
+    end do
+
+  end function defect
+
+  ! the norm of a body's Euler parameters less one, its condition
+  function normalized(b) result(c)
+    type(rigid_body), intent(in) :: b
+    type(continuous_field) :: c
+    c = b % eta * b % eta + b % eps(1) * b % eps(1) + b % eps(2) * b % eps(2) + b % eps(3) * b % eps(3) - 1.0_dp
+  end function normalized
+
+  ! the number of a joint among the mechanism's, by its name
+  integer function joint_number(this, joint)
+    class(mechanism), intent(in) :: this
+    character(len=*), intent(in) :: joint
+    integer :: j
+    joint_number = 0
+    do j = 1, size(this % joints)
+       if (this % joints(j) % name == joint) joint_number = j
+    end do
+    if (joint_number == 0) error stop 'multibody_dynamics: no joint of the mechanism is named ' // joint
+  end function joint_number
 
   !===================================================================!
   ! THE INITIAL VELOCITIES restated: of every body, the velocity v of

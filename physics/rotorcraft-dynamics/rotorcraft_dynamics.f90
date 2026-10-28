@@ -130,6 +130,14 @@
 !                   or its residual, written as a formula, one
 !                   equation a line, to rotor_lagrangian.txt
 !                   (.true.), or not (.false.)
+!      monitors     the monitored quantities of each scenario
+!                   (rotorcraft_monitors): the shaft's torque, power
+!                   and force, the airframe's force, the drivers'
+!                   power, the defects of the principle of virtual
+!                   work, each pitch link's and each servo's force,
+!                   the least and the greatest over the instants with
+!                   the hub's angle at each, and the mean (.true.), or
+!                   not (.false.)
 !
 ! We can check the motion first with all blades rigid. At 360 steps
 ! of bdf(2), from one step of bdf(1), the energy is 4.99432169e5 J
@@ -173,6 +181,34 @@
 ! revolution is the march's error in its rate: 64.4 degrees at 36
 ! steps of bdf(1), 10.1 at 360, 8.60 at 36 steps of bdf(2) and 2.14
 ! at 72, with pitch-link tilts of 43.3, 6.1, 5.09 and 0.77 degrees.
+!
+! What the assembly carries is monitored (rotorcraft_monitors), each
+! quantity a field of time read from the reactions of the joints: the
+! shaft's torque, power and force, the airframe's force, each pitch
+! link's force along its axis and each servo's. The principle of
+! virtual work certifies them at each instant (multibody_dynamics,
+! defect): the reactions' work on the part of the computed rate, and of
+! the computed acceleration, that the conditions forbid, zero for an
+! exact motion. With all blades rigid at 360 steps of bdf(2), the shaft
+! torque is -41.6 N m at the first instant and runs from -95 to 46 N m
+! from the fifth on, its mean 4.3; between them it reaches 2.54e4 N m
+! at 2 degrees and -1.05e4 at 3. The defects find the cause: zero at
+! the first instant (1e-10 W and 1e-7 W/s), the defect on the rates
+! is -4.75e5 W at the second instant and that on the accelerations
+! 1.93e10 W/s at the third and -2.0e9 at the fourth, against -111 W
+! and 1.3e6 W/s from the fifth on. The initial data are coherent and
+! the march's first steps are not: the reactions there are not loads.
+! At 36 and 72 steps the torque from the fifth instant is 1985 and 199
+! N m, its defect on the rates -1.1e5 and -1.4e4 W, half the shaft's
+! power, and at 360 -111 W, 2.4 per cent of it: the defect falls at
+! the third order, 126 from 72 to 360 steps, and that on the
+! accelerations at the second, 1.36e8 W/s at 36 steps. Under bdf(1)
+! at 36 steps the torque stays at 1.47e5 N m and the defect at -8.2e6
+! W throughout. The pitch links are in compression, -1045 N on the
+! mean and -1615 N at the end of the revolution; the servos at 90 and
+! 270 degrees carry 1632 N at 2 degrees and -808 N at the end, that at
+! 180 degrees less than 12 N. The translation of every body balances
+! to 1e-10 N. The report costs 0.5 s of 26.3 s.
 !
 ! With all four blades as beams, the solve eliminates the rows that
 ! tie copies of unknowns of time alone, then solves the remaining
@@ -308,6 +344,7 @@ program rotorcraft_dynamics
   use operation_finite_element, only : finite_element
   use multibody_dynamics, only : rigid_body, beam_blade, mechanism, body_table, surface, spherical, revolute, &
        &                         cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors
+  use rotorcraft_monitors, only : monitored, rotor_monitors
   use view_bdf_loader   , only : bdf_surface
   use view_residual     , only : formula, tree
   use operation_newton      , only : newton
@@ -330,8 +367,10 @@ program rotorcraft_dynamics
   real(dp)           :: ks_bound = 0.25_dp, bounds(2) = [0.01_dp, 0.02_dp], smoothness = 1.0e-3_dp
   integer            :: revolutions = 1, steps = 360, every = 10, span_points = 9, strips = 0, order = 2
   logical            :: sensitivities = .true., optimize = .false., lagrangian = .false., each_blade = .false.
+  logical            :: monitors = .true.
   namelist /setup/ blade, blades, scenario, thickness, revolutions, steps, meshes, every, span_points, strips, &
-       & yield, ks_weight, sensitivities, optimize, ks_bound, bounds, smoothness, order, lagrangian, each_blade
+       & yield, ks_weight, sensitivities, optimize, ks_bound, bounds, smoothness, order, lagrangian, each_blade, &
+       & monitors
 
   type(discrete_manifold) :: omega_h
   type(discrete_residual)   :: R_h(size(scenario))
@@ -819,7 +858,8 @@ contains
     type(discrete_field)   :: energy_h, power_h, sampled, hub_h, tip_h, mass_h, ks_h, kappa_h, found
     type(discrete_field), allocatable :: blade_ks_h(:)
     type(mechanism)        :: drawn
-    real(dp), allocatable  :: e(:), p(:), work(:), a(:), b(:), c(:), hub_eps(:), found_thickness(:)
+    type(monitored)        :: watched
+    real(dp), allocatable  :: e(:), p(:), work(:), a(:), b(:), c(:), hub_eps(:), found_thickness(:), v(:), w(:)
     real(dp)               :: pairs, balance, frame
     character(len=32), allocatable :: names(:)
     character(len=:), allocatable :: drawing, tip
@@ -939,6 +979,25 @@ contains
              end if
           end do
        end if
+    end if
+
+    ! The monitored quantities (rotorcraft_monitors), fields of time
+    ! read at the first span point of each instant: the least and the
+    ! hub's angle in degrees where it is, the mean, and the greatest
+    ! and its angle, over the instants
+    if (monitors) then
+       watched = rotor_monitors(rotor, speed)
+       allocate(v(num_instants * np))
+       print '(a)', '   the monitored quantities over the instants: the least and its angle, the mean, the greatest &
+            &and its angle'
+       do k = 1, size(watched % field)
+          sampled = watched % field(k) % at(solution)
+          call sampled % values(v)
+          w = v(1::np)
+          print '(3x, a30, a5, es15.6, f8.1, es15.6, es15.6, f8.1)', watched % name(k), watched % unit(k), &
+               & minval(w), speed * omega_h % instant(minloc(w, 1)) * 180.0_dp / pi, sum(w) / size(w), &
+               & maxval(w), speed * omega_h % instant(maxloc(w, 1)) * 180.0_dp / pi
+       end do
     end if
 
     ! Draw each beam with its own strips at the design found. flexible

@@ -26,32 +26,28 @@
 ! The motion equation gives r_omega on manifold, including its initial
 ! face. The two conditions fixing the initial data give r_ic on t = 0.
 ! To examine a prescribed nu before choosing it, we also require
-! r_s = nu - nu_0 = 0 on the design factor {nu}. To hold the positions
-! of the instants fixed, we require r_t = t_map - t = 0 on the time
-! factor. Here t_map gives those positions. We call these conditions
-! fixing the data, the design and the time map pins; removing one
-! allows us to ask what determines the quantity it held fixed.
+! r_s = nu - nu_0 = 0 on the design factor {nu}. We call these
+! conditions fixing the data and the design pins; removing one allows
+! us to ask what determines the quantity it held fixed.
 !
 ! To obtain the required relations by stationarity, we pair each
 ! residual with a multiplier of the same index. Once J is included,
 ! these multipliers will also let us determine how the energy responds
 ! to changes in the relations and their data. Each multiplier has one
 ! component per equation and depends on its domain's coordinates:
-! lambda_omega(t, nu), lambda_ic(nu), lambda_s and lambda_t(t).
-! Thus lambda_ic has one component per pinned field, lambda_s is one
-! number, and lambda_t has one value per instant after discretization.
+! lambda_omega(t, nu), lambda_ic(nu) and lambda_s. Thus lambda_ic has
+! one component per pinned field and lambda_s is one number.
 !
 ! (a) We begin by asking for the motion at the prescribed data and nu.
 ! For this question the pairings alone form the Lagrangian:
 !
-!      L = lambda_omega . r_omega + lambda_ic . r_ic
-!        + lambda_s . r_s + lambda_t . r_t.
+!      L = lambda_omega . r_omega + lambda_ic . r_ic + lambda_s . r_s.
 !
 ! Stationarity in the multipliers recovers the oscillator and its
 ! conditions. We can now choose how to represent this same statement
-! numerically. Along t we use equally spaced instants, fixed by r_t,
-! and a chain: dirk(2) over the first three instants, bdf(2) over the
-! next four, and adams(2) to the end. Along nu we use an expansion at
+! numerically. Along t we use equally spaced instants and a chain:
+! dirk(2) over the first three instants, bdf(2) over the next four,
+! and adams(2) to the end. Along nu we use an expansion at
 ! nu_0 of the requested order. These choices form manifold_bar and
 ! the discrete image L_bar without changing the continuous statement.
 ! The initial estimate is u = u_0 at every instant for every problem.
@@ -137,24 +133,6 @@
 ! this comparison to two design coordinates, the mixed derivative of
 ! J and the symmetry of its Hessian.
 !
-! The same argument applies to the positions at which we compute the
-! motion. Stationarity in the pinned time map gives lambda_t =
-! -dJ_bar/dt_k. Moving an interior instant changes J_bar whilst the
-! continuous J remains fixed, so dJ_bar/dt_k is minus the derivative
-! of the error J - J_bar. Moving an endpoint changes the interval and
-! hence J as well. These multipliers will let us examine the error
-! through changes of the instants in (g).
-!
-! We can check this interpretation because the oscillator has no
-! explicit dependence on t. Shifting all instants together leaves
-! J_bar unchanged, so the sum of lambda_t should vanish. At order
-! three its recorded sum is -1.1e-15 at eleven instants and -4.9e-15
-! at 21. At 21 instants the interior values agree with -dJ_bar/dt_k
-! from the state expansion to 4e-12 on dirk(2) and 1.7e-11 on the
-! program's chain. At the two endpoints of the chain, with the
-! interval moving, central differences give agreement to 6e-12
-! and 6e-11.
-!
 ! (d) Knowing the energy derivative allows us to choose nu. Remove
 ! lambda_s . r_s from L of (b)-(c), keeping the initial data and the
 ! instants fixed. The stationarity condition in nu now determines nu
@@ -181,12 +159,12 @@
 ! 21, 41, 81 and 161 instants.
 !
 ! (e) Let us now improve the accuracy of the chosen nu by moving the
-! instants whilst keeping their count. We remove lambda_t . r_t from
-! L of (d), leaving J + lambda_omega . r_omega + lambda_ic . r_ic.
-! The required motion and initial data remain the same. The new
-! freedom belongs to the numerical representation: the instants of
-! manifold_bar are placed by equidistribution in the discrete image
-! of L. They are not coordinates of L's physical design factor; see
+! instants whilst keeping their count. L of (d) remains, J +
+! lambda_omega . r_omega + lambda_ic . r_ic, with the same motion and
+! initial data. The new freedom belongs to the numerical
+! representation: the instants of manifold_bar are placed by
+! equidistribution in the discrete image of L. They are not
+! coordinates of L's physical design factor; see
 ! doc/unified-residuals.md, section 16. Their own design problem will
 ! become explicit in (g).
 !
@@ -253,10 +231,9 @@
 !
 ! (g) The energy tolerance can also guide the choice of time scheme.
 ! Return to nu_0 by adding lambda_s . r_s to L of (f); this is L of
-! (b) without lambda_t . r_t. Now choose each step's family together
-! with the instants to obtain J within 1e-6 of sum |w f|. The choices
-! form pool: dirk(2), dirk(3), dirk(4), adams(2), adams(3), adams(4),
-! bdf(2) and bdf(3).
+! (b). Now choose each step's family together with the instants to
+! obtain J within 1e-6 of sum |w f|. The choices form pool: dirk(2),
+! dirk(3), dirk(4), adams(2), adams(3), adams(4), bdf(2) and bdf(3).
 !
 ! We have another design problem of the same kind. Its variables s
 ! are the instants and each step's weights on the families in pool.
@@ -269,15 +246,17 @@
 ! preceding step. These conditions specify which choices are allowed.
 !
 ! To compare those choices, we need the error of each family at each
-! step. Recall from (c) that J is independent of interior instant
-! positions. More generally J does not depend on s, so a derivative
-! of J_h along s is minus that of J - J_h; here J_h denotes the
-! discrete energy. We first solve dirk(4), the one-step family of
-! highest order in pool, with r_t restored to pin the instants.
-! Its multipliers give -dJ_h/dt_k. Differentiating them along three
-! directions, each moving every third interior instant, recovers the
-! band of the Hessian of J_h. At leading order the error of an
-! interior step of length h_k and family order p is
+! step. The continuous J does not depend on s: the instants and the
+! families belong to the representation, not to the oscillator. A
+! derivative of J_h along s is therefore minus that of J - J_h; here
+! J_h denotes the discrete energy. We first solve dirk(4), the
+! one-step family of highest order in pool, with the instants pinned
+! at their positions, the conditions of this design problem. As
+! lambda_s gives -dJ/dnu, the multipliers of those pins give
+! -dJ_h/dt_k. Differentiating them along three directions, each moving
+! every third interior instant, recovers the band of the Hessian of
+! J_h. At leading order the error of an interior step of length h_k
+! and family order p is
 !
 !      h_k^2 (d^2 J_h / dt_(k-1) dt_k) / (p (p + 1)).
 !
@@ -373,12 +352,12 @@ program van_der_pol
 
   type(continuous_manifold)   :: manifold
   type(discrete_manifold)     :: manifold_bar
-  type(continuous_field)      :: t, t_map, nu, u, J, lambda_omega, lambda_ic, lambda_s, lambda_t, rest
-  type(continuous_residual)   :: r_omega, r_ic, r_s, r_t
+  type(continuous_field)      :: t, nu, u, J, lambda_omega, lambda_ic, lambda_s, rest
+  type(continuous_residual)   :: r_omega, r_ic, r_s
   type(continuous_lagrangian) :: L
   type(discrete_lagrangian)   :: L_bar
   type(family), allocatable   :: pool(:)
-  type(discrete_field)        :: estimate, solution, u_bar, lambda_omega_bar, lambda_ic_bar, lambda_s_bar, lambda_t_bar, &
+  type(discrete_field)        :: estimate, solution, u_bar, lambda_omega_bar, lambda_ic_bar, lambda_s_bar, &
        &                         J_bar, nu_bar
   real(dp), allocatable       :: eta(:)
   type(discrete_minimizer)    :: M_bar
@@ -397,13 +376,11 @@ program van_der_pol
   u        = manifold % unknown('u', [t, nu])
 
   ! Require the motion equation and the prescribed initial data.
-  ! The conditions on nu and t_map hold the design and instants fixed
-  ! until we choose to release them.
-  t_map   = manifold % time_map()
+  ! The condition on nu holds the design fixed until we choose to
+  ! release it.
   r_omega = continuous_residual(manifold, [u % derivative([t, t]) - nu*(1.0_dp - u*u)*u % derivative([t]) + u])
   r_ic    = continuous_residual(manifold % boundary(t, 0.0_dp), [u - u_0, u % derivative([t]) - u_t_0])
   r_s     = continuous_residual(manifold % design(), [nu - nu_0])
-  r_t     = continuous_residual(manifold % time(), [t_map - t])
 
   ! Integrate the energy over time to compare the motions through J.
   J = integral((u*u + u % derivative([t])**2)/2.0_dp, over=manifold % time())
@@ -413,7 +390,6 @@ program van_der_pol
   lambda_omega = r_omega % multiplier('lambda_omega', [t, nu])
   lambda_ic    = r_ic % multiplier('lambda_ic', [nu])
   lambda_s     = r_s % multiplier('lambda_s')
-  lambda_t     = r_t % multiplier('lambda_t', [t])
 
   ! Represent time by instants and dependence on nu by an expansion.
   ! Start every problem from the constant estimate u = u_0.
@@ -429,7 +405,7 @@ program van_der_pol
   ! Without J, the multiplier equations have no source.
   !===================================================================!
 
-  L     = lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s + lambda_t*r_t
+  L     = lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
   L_bar = discrete_image(L)
 
   ! Use Newton with elimination and a dense solve for every block.
@@ -441,7 +417,7 @@ program van_der_pol
   lambda_omega_bar = solution % fields(['lambda_omega'])
   lambda_ic_bar    = solution % fields(['lambda_ic'])
   lambda_s_bar     = solution % fields(['lambda_s'])
-  print '(a)', '(a) physics: L = lambda_omega . r_omega + lambda_ic . r_ic + lambda_s . r_s + lambda_t . r_t'
+  print '(a)', '(a) physics: L = lambda_omega . r_omega + lambda_ic . r_ic + lambda_s . r_s'
   print '(a, es24.16)', 'u(T)                    = ', u_bar % value(num_instants, 1)
   print '(a, es24.16)', 'max |lambda_omega|      = ', &
        & maxval([(abs(lambda_omega_bar % value(k, 1)), k = 1, num_instants)])
@@ -450,7 +426,7 @@ program van_der_pol
 
   !===================================================================!
   ! (b) ADJOINT and (c) SENSITIVITY. Add J to ask how energy responds
-  ! to the motion equation, initial data, nu and instant positions.
+  ! to the motion equation, initial data and nu.
   !===================================================================!
 
   L     = J + L
@@ -473,7 +449,7 @@ program van_der_pol
   u_bar            = solution % fields(['u'])
   lambda_omega_bar = solution % fields(['lambda_omega'])
   lambda_ic_bar    = solution % fields(['lambda_ic'])
-  print '(a)', '(b) adjoint: L = J + lambda_omega . r_omega + lambda_ic . r_ic + lambda_s . r_s + lambda_t . r_t'
+  print '(a)', '(b) adjoint: L = J + lambda_omega . r_omega + lambda_ic . r_ic + lambda_s . r_s'
   do k = 1, num_instants
      if (mod(k - 1, max(1, (num_instants - 1) / 10)) == 0) then
         print '(a, f8.4, a, es16.8, a, es16.8)', 't = ', manifold_bar % instant(k), '   u = ', u_bar % value(k, 1), &
@@ -509,30 +485,18 @@ program van_der_pol
      print '(a, i0, a, i0, a, es24.16)', 'd^', k, ' u(T) / dnu^', k, '        = ', u_bar % value(num_instants, 1)
   end do
 
-  ! (c) Sample -dJ_bar/dt_k across tenths of the interval. Check its
-  ! sum: shifting every instant together leaves J_bar unchanged, so
-  ! the time-map multipliers should sum to zero.
-  lambda_t_bar = solution % fields(['lambda_t'])
-  do k = 1, num_instants
-     if (mod(k - 1, max(1, (num_instants - 1) / 10)) == 0) then
-        print '(a, f8.4, a, es16.8)', 't = ', manifold_bar % instant(k), '   lambda_t = -dJ_bar / dt_k = ', &
-             & lambda_t_bar % value(k, 1)
-     end if
-  end do
-  print '(a, es24.16)', 'sum of lambda_t         = ', sum([(lambda_t_bar % value(k, 1), k = 1, num_instants)])
-
   !===================================================================!
   ! (d) DESIGN. Remove r_s so the energy derivative determines nu
   ! through dJ/dnu = 0, with the data and instants still fixed.
   !===================================================================!
 
-  L     = J + lambda_omega*r_omega + lambda_ic*r_ic + lambda_t*r_t
+  L     = J + lambda_omega*r_omega + lambda_ic*r_ic
   L_bar = discrete_image(L)
   call L_bar % minimize(estimate, solution, by=M_bar)
 
   nu_bar = solution % fields(['nu'])
   J_bar  = J % at(solution)
-  print '(a)', '(d) design: L = J + lambda_omega . r_omega + lambda_ic . r_ic + lambda_t . r_t'
+  print '(a)', '(d) design: L = J + lambda_omega . r_omega + lambda_ic . r_ic'
   print '(a, es24.16)', 'nu found                = ', nu_bar % value(1, 1)
   print '(a, es24.16)', 'J                       = ', J_bar % value(1, 1)
   if (order >= 1) print '(a, es24.16)', 'dJ / dnu                = ', J_bar % value(1, 2)
@@ -540,12 +504,11 @@ program van_der_pol
   print '(a, es24.16)', 'estimate of J - J_bar   = ', sum(eta)
 
   !===================================================================!
-  ! (e) DESIGN ON THE EQUIDISTRIBUTION. Remove r_t to place the same
-  ! number of instants by the estimated design error, seeking equal
-  ! contributions across the steps.
+  ! (e) DESIGN ON THE EQUIDISTRIBUTION. Keep L of (d), and place the
+  ! same number of instants by the estimated design error, seeking
+  ! equal contributions across the steps.
   !===================================================================!
 
-  L     = J + lambda_omega*r_omega + lambda_ic*r_ic
   L_bar = discrete_image(L, placement=equidistribution())
   call L_bar % minimize(estimate, solution, by=M_bar)
 

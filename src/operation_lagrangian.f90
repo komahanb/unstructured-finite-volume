@@ -401,10 +401,12 @@ module operation_lagrangian
      ! moving them; unallocated, the instants are the image's
      type(equidistribution)         , allocatable :: placement
      ! The pin of the instants, t_k - t_k0 = 0, a condition on the
-     ! design of the discrete image, its multiplier named here:
-     ! -(dJ/dt_k + mu . dR/dt_k) = -dJ_h/dt_k at each instant, and along
-     ! an expansion its derivatives, as the multiplier of a condition
-     ! on the design factor is -dJ/dnu; unallocated, no pin is stated
+     ! design of the discrete image, the instants, which the rounds of
+     ! a pool of families state on the solve of their base family; its
+     ! multiplier named here: -(dJ/dt_k + mu . dR/dt_k) = -dJ_h/dt_k at
+     ! each instant, and along an expansion its derivatives, as the
+     ! multiplier of a condition on the design factor is -dJ/dnu;
+     ! unallocated, no pin is stated
      character(len=32)              , allocatable :: instant_multiplier
 
    contains
@@ -855,7 +857,6 @@ contains
   !      the whole         the physics          the rule, one equation
   !                                             per unknown
   !      the whole         D^b u - u_(b)        a representation law
-  !      the time factor   t_map - t, paired    the pin of the instants
   !      a part            any other            a condition, paired or
   !                                             bare
   !
@@ -876,7 +877,7 @@ contains
     type(equidistribution)         , intent(in), optional :: placement
     type(continuous_field)         , intent(in), optional :: objective
 
-    integer               :: k, j, i, f, whole_term, num_conditions, nf, pin
+    integer               :: k, j, i, f, whole_term, num_conditions, nf
     integer , allocatable :: defined(:,:)
     logical , allocatable :: representation(:), reads(:)
     logical               :: covering, projected
@@ -892,22 +893,8 @@ contains
     allocate(defined(3, 0))
     whole_term = 0
     num_conditions = 0
-    pin = 0
     do k = 1, size(term)
        associate (t => term(k))
-         ! the pin of the instants, the one term that reads the time map
-         if (any([(t % equation(i) % component(1) % reads_time_map(), i = 1, size(t % equation))])) then
-            if (.not. t % manifold % is_time_factor() .or. size(t % equation) /= 1 .or. .not. t % paired) then
-               error stop 'operation_lagrangian: the time map is read by the pin of the instants alone, the &
-                    &one equation t_map - t on the time factor, paired with its multiplier'
-            end if
-            if (.not. t % equation(1) % component(1) % pins_instants()) then
-               error stop 'operation_lagrangian: the pin of the instants is t_map - t'
-            end if
-            if (pin /= 0) error stop 'operation_lagrangian: one term pins the instants'
-            pin = k
-            cycle
-         end if
          if (t % manifold % part == WHOLE) then
             representation(k) = all([(represented_component(t % equation(i) % graph(1)) /= 0, &
                  & i = 1, size(t % equation))])
@@ -1024,7 +1011,7 @@ contains
     allocate(image % condition(num_conditions))
     j = 0
     do k = 1, size(term)
-       if (k == whole_term .or. k == pin .or. representation(k)) cycle
+       if (k == whole_term .or. representation(k)) cycle
        j = j + 1
        image % condition(j) = term(k)
        do i = 1, size(image % condition(j) % equation)
@@ -1107,9 +1094,6 @@ contains
           error stop 'operation_lagrangian: an objective requires the equations paired with a multiplier, &
                &the adjoint, whose equation is the stationarity of the Lagrangian in the state'
        end if
-       if (any([(objective % component(i) % reads_time_map(), i = 1, objective % num_components())])) then
-          error stop 'operation_lagrangian: the time map is read by the pin of the instants alone'
-       end if
        image % objective = objective % jet_form()
        if (allocated(image % elements) .and. objective % integrated_part /= WHOLE) then
           error stop 'operation_lagrangian: under a projection on the cells the objective is integrated over the &
@@ -1146,20 +1130,6 @@ contains
                &the Lagrangian has none'
        end if
        image % placement = placement
-    end if
-    ! the pin of the instants, its multiplier under the name of the
-    ! term's
-    if (pin /= 0) then
-       if (.not. present(time) .or. present(space)) then
-          error stop 'operation_lagrangian: the instants of a manifold of time alone are pinned'
-       end if
-       if (present(placement)) then
-          error stop 'operation_lagrangian: a placement moves the instants, which the pin fixes'
-       end if
-       if (.not. term(pin) % manifold % parent % matches(image % manifold % identity)) then
-          error stop 'operation_lagrangian: a condition is stated on a part of another manifold'
-       end if
-       image % instant_multiplier = term(pin) % multiplier % name
     end if
 
   end subroutine discretized

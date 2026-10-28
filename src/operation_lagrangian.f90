@@ -318,20 +318,19 @@ module operation_lagrangian
   !                what the later blocks pass back
   !
   ! The multiplier of each equation at each instant is returned under
-  ! the name the term declared (for a family marching by stages, the
-  ! sum over the stages of the step into the instant of their
-  ! multipliers, the sensitivity of the objective to a forcing of the
-  ! equation over the step); the multiplier of each face condition,
+  ! the name the term declared; the multiplier of each face condition,
   ! the reaction, under its own name at the face's points; the
   ! multiplier of each condition on the time factor under its name at
   ! every cell of the instant; and the multiplier of the design
-  ! condition under its name at every point. Every multiplier returned
-  ! is that of a discrete row: the sensitivity of the objective to a
-  ! unit perturbation of that row. The row of an equation at an
-  ! instant is the equation times the instant's step, so the
-  ! multiplier is the continuous adjoint at the instant times the
-  ! step; the multiplier of a datum's row is the sensitivity to the
-  ! datum itself. A design field is an unknown with a paired equation
+  ! condition under its name at every point. The reverse sweep forms
+  ! the multiplier of each discrete row, the sensitivity of the
+  ! objective to a unit perturbation of that row, its work; returned,
+  ! it is over the measure of its law's manifold at the row
+  ! (multipliers_assembled), the field of the pairing: the multiplier
+  ! of an equation is the continuous adjoint at the instant, for a
+  ! family marching by stages at the stages of the step into the
+  ! instant, and the multiplier of a datum's row is the sensitivity to
+  ! the datum itself. A design field is an unknown with a paired equation
   ! f - f_0 = 0 among the equations of the manifold: the multiplier of
   ! that equation at each instant is the sensitivity of the objective
   ! to the datum there, the functional derivative.
@@ -465,6 +464,10 @@ module operation_lagrangian
      procedure, private :: point_owners
      procedure, private :: point_rows
      procedure, private :: quadrature_nodes
+     procedure, private :: instant_measure
+     procedure, private :: row_measure
+     procedure, private :: represented_measure
+     procedure :: measure => multiplier_measure
      procedure, private :: scheduled_sweeps
      procedure, private :: shared_expansions_summed
      procedure, private :: solve_block
@@ -4424,6 +4427,20 @@ contains
   !      the design factor       its one value, at every point; an
   !                              inequality's the design iteration's
   !      the instants, the pin   -dJ_h/dt_k at every cell
+  !
+  ! The reverse sweep returns the work of each row, mu = m lambda, the
+  ! field lambda of the law times the measure m of its manifold at the
+  ! row (row_measure); placed, a multiplier is the field, mu over m,
+  ! the pairing the quadrature of the integral over the law's manifold:
+  !
+  !      lambda * r  =  m_1 lambda_1 R_1 + m_2 lambda_2 R_2 + ...
+  !
+  ! A representation law's rows along its own coordinate are relations
+  ! over a step of the family or a segment of the open line, its work
+  ! there already the integral over it: along that coordinate its
+  ! multiplier is not divided. The multipliers of the design factor
+  ! and of the pin are derivatives in a coordinate, -dJ/dnu and
+  ! -dJ_h/dt_k, of no measure.
   !===================================================================!
 
   subroutine multipliers_assembled(this, nrow, adjoint, reaction, gauge, design_multiplier, names, jet, value, slot)
@@ -4436,21 +4453,26 @@ contains
     real(dp)                  , intent(inout) :: jet(:,:,:), value(:,:)
     integer                   , intent(inout) :: slot(:)
 
-    real(dp), allocatable :: at(:,:,:)
-    integer               :: nf, ninst, ncells, nm, e, g, j, f, k, c, col
+    real(dp), allocatable :: at(:,:,:), whole(:,:,:), in_time(:,:,:), on_face(:,:,:), unit(:,:,:)
+    integer               :: nf, ninst, ncells, nm, e, g, j, f, k, c, col, law(3)
 
     nf     = this % manifold % num_unknowns
     ninst  = this % points % num_instants()
     ncells = this % points % num_cells()
     nm     = size(value, 2) - nf
     allocate(at(ninst, ncells, 0:ubound(adjoint, 4)))
+    ! the measures of the laws' manifolds at each row
+    whole   = this % row_measure(.true., .true.)
+    in_time = this % row_measure(.true., .false.)
+    on_face = this % row_measure(.false., .true.)
+    unit    = this % row_measure(.false., .false.)
     col = 0
     ! the equations', on the whole manifold
     do f = 1, nf
        do k = 1, ninst
           at(k, :, :) = adjoint(f, :, k, :)
        end do
-       call placed(this % adjoint_name)
+       call placed(this % adjoint_name, whole)
     end do
     ! the conditions', each equation its column where it is paired;
     ! g counts the equations on the time factor and the faces of the
@@ -4470,26 +4492,26 @@ contains
                      end do
                   end do
                end if
+               call placed(term % multiplier % name, unit)
             else if (term % manifold % is_time_factor() .or. term % manifold % is_space_face()) then
                g = g + 1
                if (.not. term % paired) cycle
                do c = 1, ncells
                   at(:, c, :) = gauge(:, g, :)
                end do
+               call placed(term % multiplier % name, in_time)
             else if (term % manifold % is_time_face()) then
                e = e + 1
                if (.not. term % paired) cycle
                at = 0.0_dp
                at(this % face_instant(term % manifold % face_value), :, :) = reaction(:, e, :)
-            else
-               cycle
+               call placed(term % multiplier % name, on_face)
             end if
-            call placed(term % multiplier % name)
          end do
        end associate
     end do
     ! the representation laws', on the whole manifold: equation e is
-    ! entry nf + e of the adjoint
+    ! entry nf + e of the adjoint (represented_measure)
     e = 0
     do j = 1, size(this % representation)
        do f = 1, size(this % representation(j) % equation)
@@ -4497,7 +4519,8 @@ contains
           do k = 1, ninst
              at(k, :, :) = adjoint(nf + e, :, k, :)
           end do
-          call placed(this % representation(j) % multiplier % name)
+          law = represented_component(this % representation(j) % equation(f) % graph(1))
+          call placed(this % representation(j) % multiplier % name, this % represented_measure(law))
        end do
     end do
     ! the pin's, on the instants
@@ -4507,7 +4530,7 @@ contains
              at(k, c, :) = design_multiplier(size(design_multiplier, 1) - ninst + k, :)
           end do
        end do
-       call placed(this % instant_multiplier)
+       call placed(this % instant_multiplier, unit)
     end if
     do col = 1, nm
        slot(nf + col)     = nrow + col
@@ -4517,25 +4540,61 @@ contains
   contains
 
     !-----------------------------------------------------------------!
-    ! Places at(k, c) at the point (k, c), as the next column, under
-    ! the name of its multiplier
+    ! Places at(k, c) over its measure m(k, c) at the point (k, c), as
+    ! the next column, under the name of its multiplier: along each
+    ! expansion, the derivatives of the quotient by Leibniz's rule,
+    !
+    !      lambda^(o) = (mu^(o) - C(o, 1) m^(1) lambda^(o-1) - ...
+    !                           - C(o, o) m^(o) lambda) / m
     !-----------------------------------------------------------------!
 
-    subroutine placed(name)
+    subroutine placed(name, m)
 
       character(len=*), intent(in) :: name
+      real(dp)        , intent(in) :: m(:,:,0:)
 
-      integer :: instant, cell
+      real(dp) :: q(0:size(m, 3) - 1)
+      integer  :: instant, cell, d, o, i
 
       col = col + 1
       names(nf + col) = name
-      do instant = 1, ninst
-         do cell = 1, ncells
-            jet(nrow + col, this % points % point_of(instant, cell), :) = at(instant, cell, :)
-         end do
-      end do
+      associate (expanded => this % points % expansion)
+        do instant = 1, ninst
+           do cell = 1, ncells
+              q(0) = at(instant, cell, 0) / m(instant, cell, 0)
+              do d = 1, expanded % num_expansions()
+                 do o = 1, expanded % order
+                    q(expanded % column(d, o)) = at(instant, cell, expanded % column(d, o))
+                    do i = 1, o
+                       q(expanded % column(d, o)) = q(expanded % column(d, o)) - binomial(o, i) &
+                            & * m(instant, cell, expanded % column(d, i)) * q(expanded % column(d, o - i))
+                    end do
+                    q(expanded % column(d, o)) = q(expanded % column(d, o)) / m(instant, cell, 0)
+                 end do
+              end do
+              jet(nrow + col, this % points % point_of(instant, cell), :) = q
+           end do
+        end do
+      end associate
 
     end subroutine placed
+
+    !-----------------------------------------------------------------!
+    ! Returns the binomial coefficient C(o, i)
+    !-----------------------------------------------------------------!
+
+    pure real(dp) function binomial(o, i)
+
+      integer, intent(in) :: o, i
+
+      integer :: l
+
+      binomial = 1.0_dp
+      do l = 1, i
+         binomial = binomial * real(o - i + l, dp) / real(l, dp)
+      end do
+
+    end function binomial
 
   end subroutine multipliers_assembled
 
@@ -4896,6 +4955,271 @@ contains
     end subroutine pin
 
   end subroutine quadrature_nodes
+
+  !===================================================================!
+  ! Returns the measure of the time factor at each instant, m(k, :) in
+  ! every column of the expansion: the weight the families' rules give
+  ! the rows of instant k. A multistep family's rule weighs the instant
+  ! itself, summed over the steps whose rule reads it; a family that
+  ! marches by stages weighs the stages of its step into the instant,
+  ! which the instant's rows stand for. Without a chain an instant has
+  ! weight one. Where an expansion moves the instants, the derivatives
+  ! of each weight along it.
+  !
+  !      m(k) = h_k (b_1 + b_2 + ...)       the staged step into k
+  !           + h_j w_j(k) + ...            each multistep step j whose
+  !                                         rule reads k
+  !===================================================================!
+
+  function instant_measure(this) result(m)
+
+    class(discretization), intent(in) :: this
+    real(dp), allocatable             :: m(:,:)
+
+    type(derivative_terms), allocatable :: dt(:), weight(:), moved(:), moved_weight(:)
+    real(dp), allocatable               :: motion(:,:)
+    integer , allocatable               :: instant(:)
+    integer                             :: nf, ninst, order, b, first, last, depth, n, k, i, j, d, o
+    logical                             :: moving
+    real(dp)                            :: h
+
+    nf     = this % manifold % num_unknowns
+    ninst  = this % points % num_instants()
+    order  = this % points % expansion % order
+    moving = allocated(this % points % expansion % instants) .and. order > 0
+    allocate(m(ninst, 0:this % points % expansion % num_columns() - 1), source=0.0_dp)
+    if (.not. this % with_chain) then
+       m(:, 0) = 1.0_dp
+       return
+    end if
+    if (moving) then
+       allocate(motion(ninst, this % points % expansion % num_expansions()))
+       do d = 1, size(motion, 2)
+          motion(:, d) = step_seeds(this % points, d)
+       end do
+    end if
+    do b = 1, this % schemes % num_blocks()
+       call this % block_extent(b, first, last, depth)
+       n = last - first + 1
+       associate (scheme => this % schemes % scheme(b), expanded => this % points % expansion)
+         if (marches_by_stages(scheme, top_degree(this % rule, nf) + 1)) then
+            ! the stages of the step into first + k, linear in the step
+            do k = 1, n - 1
+               h = this % points % step(first + k)
+               do i = 1, scheme % num_stages()
+                  m(first + k, 0) = m(first + k, 0) + h * scheme % stage_weight(i)
+                  if (.not. moving) cycle
+                  do d = 1, size(motion, 2)
+                     m(first + k, expanded % column(d, 1)) = m(first + k, expanded % column(d, 1)) &
+                          & + motion(first + k, d) * scheme % stage_weight(i)
+                  end do
+               end do
+            end do
+         else
+            ! the instants the rule of each step reads
+            allocate(dt(n))
+            do j = 1, n
+               dt(j) = derivative_terms(this % points % step(first + j - 1), 0)
+            end do
+            do k = depth + 1, n
+               call scheme % step_quadrature(dt, k, weight, instant=instant)
+               h = this % points % step(first + k - 1)
+               do j = 1, size(weight)
+                  m(first + instant(j) - 1, 0) = m(first + instant(j) - 1, 0) + h * value(weight(j))
+               end do
+               if (.not. moving) cycle
+               allocate(moved(n))
+               do d = 1, size(motion, 2)
+                  do j = 1, n
+                     moved(j) = symmetric_terms(this % points % step(first + j - 1), &
+                          & [motion(first + j - 1, d), spread(0.0_dp, 1, order - 1)], order)
+                  end do
+                  call scheme % step_quadrature(moved, k, moved_weight, instant=instant)
+                  do j = 1, size(moved_weight)
+                     do o = 1, order
+                        m(first + instant(j) - 1, expanded % column(d, o)) = &
+                             & m(first + instant(j) - 1, expanded % column(d, o)) &
+                             & + coefficient(moved(k) * moved_weight(j), 2**o - 1)
+                     end do
+                  end do
+               end do
+               deallocate(moved)
+            end do
+            deallocate(dt)
+         end if
+       end associate
+    end do
+
+  end function instant_measure
+
+  !===================================================================!
+  ! Returns the measure of the rows of a law at instant k and cell c,
+  ! m(k, c, :) in every column of the expansion: the product of the
+  ! measure of the instant (instant_measure) where the law extends
+  ! along time and of the cell's volume where it extends over the
+  ! region, one along a factor it does not extend along. An instant the
+  ! families' rules do not weigh is a point of time, its measure there
+  ! a unit mass: a row there is a point evaluation, its multiplier a
+  ! force concentrated at the instant.
+  !
+  !      the law on                 along_time   over_region
+  !      the whole manifold         yes          yes
+  !      the time factor, a face    yes          no
+  !      of the region
+  !      a face of time             no           yes
+  !===================================================================!
+
+  function row_measure(this, along_time, over_region) result(m)
+
+    class(discretization), intent(in) :: this
+    logical              , intent(in) :: along_time, over_region
+    real(dp), allocatable             :: m(:,:,:)
+
+    real(dp), allocatable :: instants(:,:)
+    integer               :: ninst, ncells, k, c
+
+    ninst  = this % points % num_instants()
+    ncells = this % points % num_cells()
+    allocate(m(ninst, ncells, 0:this % points % expansion % num_columns() - 1), source=0.0_dp)
+    m(:, :, 0) = 1.0_dp
+    if (along_time) then
+       allocate(instants(ninst, 0:this % points % expansion % num_columns() - 1))
+       instants = this % instant_measure()
+       do k = 1, ninst
+          if (instants(k, 0) == 0.0_dp) cycle
+          do c = 1, ncells
+             m(k, c, :) = instants(k, :)
+          end do
+       end do
+    end if
+    if (over_region .and. this % manifold % with_space) then
+       do c = 1, ncells
+          m(:, c, :) = m(:, c, :) * this % points % volume(c)
+       end do
+    end if
+
+  end function row_measure
+
+  !===================================================================!
+  ! Returns the measure of the rows of a representation law, m(k, c, :)
+  ! as row_measure's: along its own coordinate its rows are relations
+  ! over a step of the family or a segment of the open line, the
+  ! integral over it, so that the coordinate adds no measure; on the
+  ! open line the rows of the first instant are the closed ones.
+  !
+  !      along time                     the cell's volume
+  !      along space, the open line     the instant's measure; at the
+  !                                     first instant, times the cell's
+  !      along space, otherwise         the instant's times the cell's
+  !===================================================================!
+
+  function represented_measure(this, law) result(m)
+
+    class(discretization), intent(in) :: this
+    integer              , intent(in) :: law(3)
+    real(dp), allocatable             :: m(:,:,:)
+
+    real(dp), allocatable :: closed(:,:,:)
+
+    if (this % manifold % with_time .and. law(3) == FIRST_COORDINATE) then
+       m = this % row_measure(.false., .true.)
+    else if (this % open_line()) then
+       m      = this % row_measure(.true., .false.)
+       closed = this % row_measure(.true., .true.)
+       m(1, :, :) = closed(1, :, :)
+    else
+       m = this % row_measure(.true., .true.)
+    end if
+
+  end function represented_measure
+
+  !===================================================================!
+  ! Returns the measure of the rows of the law whose multiplier is
+  ! named, at every point, one component per equation: the weights of
+  ! the discrete pairing, so that the integral of the multiplier over
+  ! its law's manifold is the sum over the points of its measure times
+  ! the multiplier, the work of the law's rows (multipliers_assembled).
+  ! A law on the time factor or a face of the region, and its
+  ! multiplier, are the same at every cell of an instant: its integral
+  ! is the sum over the instants at one cell.
+  !
+  !      integral of lambda over M  =  m_1 lambda_1 + m_2 lambda_2 + ...
+  !
+  ! Invalid input: a name no multiplier of the discretization has.
+  !===================================================================!
+
+  function multiplier_measure(this, name) result(measured)
+
+    class(discretization), intent(in) :: this
+    character(len=*)     , intent(in) :: name
+    type(discrete_field)              :: measured
+
+    real(dp)         , allocatable :: m(:,:,:), value(:,:)
+    character(len=32), allocatable :: names(:)
+    integer :: ninst, ncells, j, f, k, c, law(3)
+
+    ninst  = this % points % num_instants()
+    ncells = this % points % num_cells()
+    allocate(value(this % points % num_points(), 0))
+    if (trim(name) == trim(this % adjoint_name)) then
+       m = this % row_measure(.true., .true.)
+       do f = 1, this % manifold % num_unknowns
+          call appended()
+       end do
+    end if
+    do j = 1, size(this % condition)
+       associate (term => this % condition(j))
+         if (.not. term % paired .or. trim(term % multiplier % name) /= trim(name)) cycle
+         if (term % manifold % is_time_factor() .or. term % manifold % is_space_face()) then
+            m = this % row_measure(.true., .false.)
+         else if (term % manifold % is_time_face()) then
+            m = this % row_measure(.false., .true.)
+         else
+            m = this % row_measure(.false., .false.)
+         end if
+         do f = 1, size(term % equation)
+            call appended()
+         end do
+       end associate
+    end do
+    do j = 1, size(this % representation)
+       if (trim(this % representation(j) % multiplier % name) /= trim(name)) cycle
+       do f = 1, size(this % representation(j) % equation)
+          law = represented_component(this % representation(j) % equation(f) % graph(1))
+          m   = this % represented_measure(law)
+          call appended()
+       end do
+    end do
+    if (allocated(this % instant_multiplier)) then
+       if (trim(this % instant_multiplier) == trim(name)) then
+          m = this % row_measure(.false., .false.)
+          call appended()
+       end if
+    end if
+    if (size(value, 2) == 0) error stop 'operation_lagrangian: the measure is of a multiplier the discretization names'
+    allocate(names(size(value, 2)), source=name)
+    measured = discrete_field(this % points, value, names)
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Appends the measure m(k, c) of one equation as a component
+    !-----------------------------------------------------------------!
+
+    subroutine appended()
+
+      real(dp) :: column(this % points % num_points())
+
+      do k = 1, ninst
+         do c = 1, ncells
+            column(this % points % point_of(k, c)) = m(k, c, lbound(m, 3))
+         end do
+      end do
+      value = reshape([value, column], [size(column), size(value, 2) + 1])
+
+    end subroutine appended
+
+  end function multiplier_measure
 
   !===================================================================!
   ! Returns the instants of block b, its history among them: the
@@ -9699,11 +10023,11 @@ contains
   ! at every point of every instant, times the law's multiplier there,
   ! negated. The solution satisfies its own representation; were the
   ! other one exact, the solution's rows would be perturbed by these
-  ! mismatches, and the multiplier of a row is -dJ/d(its datum), so the
-  ! contributions, one per point, sum to an estimate of J(other) -
-  ! J(solution).
+  ! mismatches, and the work of a row, its multiplier times its measure
+  ! m (represented_measure), is -dJ/d(its datum), so the contributions,
+  ! one per point, sum to an estimate of J(other) - J(solution).
   !
-  !      contribution(p) = -mu(p) (D^k w(p) - w_(k)(p))
+  !      contribution(p) = -m(p) lambda(p) (D^k w(p) - w_(k)(p))
   !      contribution(1) + contribution(2) + ...
   !                      ~ J(other) - J(solution)
   !
@@ -9732,7 +10056,7 @@ contains
 
     type(stencil)         :: rows, lower_rows
     type(discrete_field)  :: multipliers
-    real(dp), allocatable :: values(:), derivative(:), lower(:)
+    real(dp), allocatable :: values(:), derivative(:), lower(:), measure(:,:,:)
     real(dp)              :: h
     integer               :: ncells, ninst, j, i, k, c, f, law(3), point, axis
     logical               :: stated, open_line
@@ -9757,6 +10081,10 @@ contains
              law  = represented_component(this % representation(j) % equation(i) % graph(1))
              f    = law(1)
              axis = law(3) - merge(1, 0, this % manifold % with_time)
+             ! the multiplier is the field: its row's work, mu, is the
+             ! field times the row's measure
+             if (.not. allocated(measure)) allocate(measure(ninst, ncells, 0:this % points % expansion % num_columns() - 1))
+             measure = this % represented_measure(law)
              rows = other % derivative_rows(this % points % cells, axis, law(2))
              if (law(2) > 1) lower_rows = other % derivative_rows(this % points % cells, axis, law(2) - 1)
              allocate(values(ncells), derivative(ncells), lower(ncells))
@@ -9770,14 +10098,14 @@ contains
                    do c = 1, ncells - 1
                       point = (k - 1) * ncells + c + 1
                       h = this % points % centre(c + 1) - this % points % centre(c)
-                      contribution(point) = contribution(point) - multipliers % value(point, i) &
+                      contribution(point) = contribution(point) - multipliers % value(point, i) * measure(k, c + 1, 0) &
                            & * (lower(c + 1) - lower(c) - h / 2.0_dp * (derivative(c + 1) + derivative(c)))
                    end do
                    cycle
                 end if
                 do c = 1, ncells
                    point = (k - 1) * ncells + c
-                   contribution(point) = contribution(point) - multipliers % value(point, i) &
+                   contribution(point) = contribution(point) - multipliers % value(point, i) * measure(k, c, 0) &
                         & * (derivative(c) - solution % jet(this % rule % component_at(law(3), law(2), f) + 1, point, 1))
                 end do
              end do

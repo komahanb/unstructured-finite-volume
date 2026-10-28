@@ -181,12 +181,11 @@ program van_der_pol_continuous_adjoint
   sensitivities(1) = J(1)
 
   ! the adjoint at the instants: the continuous lambda(t_k), and the
-  ! discrete multiplier of the equation's row at t_k over the step,
-  ! at the instants of the multistep families
-  print '(a)', ' t        lambda continuous     mu discrete / h'
+  ! discrete multiplier, the field at t_k, at the instants of the
+  ! multistep families
+  print '(a)', ' t        lambda continuous     lambda discrete'
   do k = 8, num_instants, max(1, (num_instants - 8) / 6)
-     print '(f6.2, 2es22.10)', omega_h % instant(k), lambda_h % value(k, 1), &
-          & adjoint_h % value(k, 1) / omega_dh % step(k)
+     print '(f6.2, 2es22.10)', omega_h % instant(k), lambda_h % value(k, 1), adjoint_h % value(k, 1)
   end do
   print '(a, i0, a)', 'dJ/dnu at ', num_instants, ' instants:'
   print '(a, es24.16)', '   continuous adjoint, integral of lambda dr/dnu = ', sensitivities(1)

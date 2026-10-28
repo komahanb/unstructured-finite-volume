@@ -139,10 +139,13 @@
 ! has no multiplier (at 801 x 17 the points beside the ends contribute
 ! 1.7e-6 and the next ones -3.8e-4).
 !
-! The multipliers of the conditions are returned under their names;
-! the sum over the instants of the multiplier of w = 0 at an end is
-! -dJ/de for the datum e of w there at every instant (measured against
-! the central difference of J on 21 x 17: 7.9479677 and 7.9479451).
+! The multipliers of the conditions are returned under their names,
+! each a field on its condition's manifold: the multiplier of w = 0 at
+! an end is the reaction there, a function of time, and its integral
+! over time by the measure of the rows of its law (measure), the sum
+! over the instants of the measure times the reaction, is -dJ/de for
+! the datum e of w there at every instant (measured against the
+! central difference of J on 21 x 17: 7.9479677 and 7.9479451).
 !
 ! The instant count and the point count are read from the command
 ! line (default 41 and 17). Measured at 801 instants from 9 to 33
@@ -235,13 +238,13 @@ contains
     type(discrete_manifold)     :: omega_h
     type(continuous_field)      :: t, x, w, w_exact, exact, energy
     type(continuous_field)      :: adjoint, mu_t, mu_x, lambda, lambda_0, lambda_L
-    type(discrete_field)        :: estimate, solution, error, functional, at_0, at_L
+    type(discrete_field)        :: estimate, solution, error, functional, at_0, at_L, m_0, m_L
     type(continuous_residual)   :: r, r_t, r_x, ic, bc_0, bc_L
     type(continuous_lagrangian) :: Lagrangian
     type(discrete_lagrangian)   :: L_h
     type(discrete_minimizer)    :: M_h
-    real(dp) :: frequency, J(1), J_exact
-    integer  :: k
+    real(dp) :: frequency, J(1), J_exact, ends(2)
+    integer  :: k, p
 
     ! Omega = [0, L] x [0, T]; its faces at t = 0, x = 0 and x = L
     omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region(interval(0.0_dp, L)))
@@ -306,13 +309,20 @@ contains
          & '   estimate by mu_x and differences of order 8 ', &
          & sum(L_h % disagreement(solution, finite_difference(order=8)))
 
-    ! the multipliers of w = 0 at the two ends, summed over the
-    ! instants: -dJ/de for the datum e of w at that end at every instant
+    ! the multipliers of w = 0 at the two ends, the reactions there,
+    ! fields of time: their integral over time, by the measure of the
+    ! rows of their laws, is -dJ/de for the datum e of w at that end at
+    ! every instant
     at_0 = solution % fields(['lambda_0'])
     at_L = solution % fields(['lambda_L'])
-    if (this_image() == 1) print '(a, 2es24.16)', '   -dJ/de at x = 0 and at x = L ', &
-         & sum([(at_0 % value((k - 1) * num_points + 1, 1), k = 1, num_instants)]), &
-         & sum([(at_L % value((k - 1) * num_points + 1, 1), k = 1, num_instants)])
+    m_0  = L_h % measure('lambda_0')
+    m_L  = L_h % measure('lambda_L')
+    ends = 0.0_dp
+    do k = 1, num_instants
+       p    = (k - 1) * num_points + 1
+       ends = ends + [m_0 % value(p, 1) * at_0 % value(p, 1), m_L % value(p, 1) * at_L % value(p, 1)]
+    end do
+    if (this_image() == 1) print '(a, 2es24.16)', '   -dJ/de at x = 0 and at x = L ', ends
 
   end subroutine simply_supported
 

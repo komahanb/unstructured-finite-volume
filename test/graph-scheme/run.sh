@@ -16,9 +16,9 @@
 #                        residual's manifold, and the stationarity of a
 #                        Lagrangian as inverse arrows: the four laws on
 #                        the jets, the Green formula at order 2, and the
-#                        discrete multiplier against the field lambda,
-#                        mu_k = w_k lambda(t_k) at order 2 on graded
-#                        instants, w_k the weight of the measure
+#                        discrete multiplier, returned over the measure
+#                        of its row, the field lambda at order 2 on
+#                        graded instants
 #   van_der_pol_study    the Van der Pol case of the graph time
 #                        integrators paper: its Table 4 to degree four
 #                        at h = 0.02, and its three-window chain

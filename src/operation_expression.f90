@@ -110,7 +110,7 @@ module operation_expression
   public :: unknown, design, constant, multiplier, coordinate, time_map, component, component_along
   public :: derivative, jet_form, represented_component, on_domain, paired
   public :: euler_lagrange, at_zero
-  public :: partial_derivative, partial_in_design, total_derivative, stationarity, boundary_terms
+  public :: partial_derivative, partial_in_design, partial_in_coordinate, total_derivative, stationarity, boundary_terms
   public :: flux_form, coefficient_form
   public :: operator(+), operator(-), operator(*), operator(/), operator(**)
   public :: sin, cos, exp, log, sqrt, heaviside
@@ -1038,6 +1038,8 @@ contains
   !             along)
   !      2      the partial in the design field
   !      3      the total derivative along the coordinate along
+  !      4      the partial in the coordinate along, its explicit
+  !             occurrence: every state component's leaf zero
   !
   ! A subtree that reads no leaf the mode differentiates, reads(i)
   ! false, has the derivative zero, and an operand is copied only into
@@ -1098,6 +1100,8 @@ contains
           else if (x % position(i) == ARGUMENT_COORDINATE) then
              if (x % field(i) == along) this = constant(1.0_dp)
           end if
+       case (4)
+          if (x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along) this = constant(1.0_dp)
        end select
     case (VERTEX_CONSTANT)
        this = constant(0.0_dp)
@@ -1230,6 +1234,24 @@ contains
   end function partial_in_design
 
   !===================================================================!
+  ! Returns the partial in the coordinate along, its explicit
+  ! occurrence, every state component unchanged: of u - d sin(w t) in
+  ! t, -d w cos(w t). With the total derivative, the chain rule,
+  !
+  !      D_t x  =  dx/dt  +  dx/du u_(1)  +  dx/du_(1) u_(2)  +  ...
+  !===================================================================!
+
+  function partial_in_coordinate(x, along) result(this)
+
+    type(expression), intent(in) :: x
+    integer         , intent(in) :: along
+    type(expression)             :: this
+
+    this = differentiated(x, x % root(), 4, 0, 0, along, leaves_read(x, 4, 0, 0, along))
+
+  end function partial_in_coordinate
+
+  !===================================================================!
   ! Returns the total derivative along a coordinate c by the chain
   ! rule over every leaf
   !
@@ -1279,6 +1301,8 @@ contains
                   & x % order(i) == order .and. x % mixed_order(i) == 0 .and. (x % along(i) == along .or. order == 0)
           case (2)
              reads(i) = x % position(i) == ARGUMENT_DESIGN .and. x % field(i) == field
+          case (4)
+             reads(i) = x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along
           case default
              reads(i) = x % position(i) == ARGUMENT_STATE .or. &
                   & (x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along)

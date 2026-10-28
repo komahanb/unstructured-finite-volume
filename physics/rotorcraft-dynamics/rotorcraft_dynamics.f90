@@ -135,8 +135,27 @@
 ! of bdf(2), from one step of bdf(1), the energy is 4.99432169e5 J
 ! initially, 287.675 J above that of the table's rates because of the
 ! motion the push rods' rates require. At the end of a revolution it
-! is 4.99195025e5, the drivers' work and the march's error between;
-! the hub's angle holds to 2.4e-18 at every instant printed. Without
+! is 4.99195025e5; the hub's angle holds to 2.4e-18 at every instant
+! printed. Only the drivers change the energy: the power of the
+! reactions is -lambda dc/dt, other than zero for the drivers' alone
+! (multibody_dynamics, mechanism), and the report gives their work to
+! each instant by the trapezoid rule. The energy less its first value
+! and that work differ by the error of the march and of the rule,
+!
+!      steps   E(T) - E(0)   the drivers' work   the difference
+!       36      6.827e+03       4.829e+04          -4.146e+04
+!       72      1.480e+03       1.028e+04          -8.803e+03
+!      144      1.394e+02       2.141e+03          -2.002e+03
+!      288     -1.967e+02       2.785e+02          -4.752e+02
+!      360     -2.371e+02       6.375e+01          -3.009e+02
+!
+! in J, falling at the second order, ratios 4.71, 4.40 and 4.21 on
+! halving the step; extrapolated in its square from 288 and 360
+! steps, the energy falls by 309 J over the revolution and the drivers
+! do -318 J of work. At coarse steps the error is mostly the drivers'
+! work's: the reactions are largest at the first steps, the march
+! meeting the joints' conditions exactly and their rates only to its
+! order, the power there 2.8e7 W at 36 steps and 1.4e7 W at 72. Without
 ! the scissors, as in TACS, the upper swashplate's turn is free, held
 ! to the hub by the pitch links alone as they tilt. Its lag after a
 ! revolution is the march's error in its rate: 64.4 degrees at 36
@@ -784,11 +803,11 @@ contains
     type(discrete_field)  , intent(in) :: solution
     character(len=*)      , intent(in), optional :: design
 
-    type(continuous_field) :: energy
-    type(discrete_field)   :: energy_h, hub_h, tip_h, mass_h, ks_h, kappa_h, found
+    type(continuous_field) :: energy, power
+    type(discrete_field)   :: energy_h, power_h, hub_h, tip_h, mass_h, ks_h, kappa_h, found
     type(discrete_field), allocatable :: blade_ks_h(:)
     type(mechanism)        :: drawn
-    real(dp), allocatable  :: e(:), hub_eps(:), found_thickness(:)
+    real(dp), allocatable  :: e(:), p(:), work(:), hub_eps(:), found_thickness(:)
     character(len=32), allocatable :: names(:)
     character(len=:), allocatable :: drawing, tip
     integer :: k, n, s, o
@@ -812,11 +831,25 @@ contains
     end if
     n = max(1, (num_instants - 1) / (12 * revolutions))
     if (size(flexible) == 0) then
-       print '(a)', '   angle         energy   hub eps3 - sin(w t/2)'
-       do k = 1, num_instants, n
-          print '(f8.1, es16.8, es14.3)', speed * omega_h % instant(k) * 180.0_dp / pi, e(k), &
-               & hub_eps(k) - sin(speed * omega_h % instant(k) / 2.0_dp)
+       ! The drivers' work to each instant, the trapezoid rule on their
+       ! power (multibody_dynamics, mechanism): the energy less its
+       ! value at the first instant less that work is the error of the
+       ! march and of the rule, zero as the steps refine.
+       power   = rotor % power
+       power_h = power % at(solution)
+       allocate(p(num_instants), work(num_instants))
+       call power_h % values(p)
+       work(1) = 0.0_dp
+       do k = 2, num_instants
+          work(k) = work(k - 1) + (omega_h % instant(k) - omega_h % instant(k - 1)) * (p(k) + p(k - 1)) / 2.0_dp
        end do
+       print '(a)', '   angle         energy   hub eps3 - sin(w t/2)   drivers'' work   energy - E(0) - work'
+       do k = 1, num_instants, n
+          print '(f8.1, es16.8, es14.3, es16.8, es14.3)', speed * omega_h % instant(k) * 180.0_dp / pi, e(k), &
+               & hub_eps(k) - sin(speed * omega_h % instant(k) / 2.0_dp), work(k), e(k) - e(1) - work(k)
+       end do
+       print '(a, 3es16.8)', '   at the end: the energy less its first value, the drivers'' work, their difference ', &
+            & e(num_instants) - e(1), work(num_instants), e(num_instants) - e(1) - work(num_instants)
     else
        tip   = 'blade_' // trim(degrees(flexible(1) - 1))
        names = [character(len=32) :: tip // '_u', tip // '_v', tip // '_w', tip // '_phi']

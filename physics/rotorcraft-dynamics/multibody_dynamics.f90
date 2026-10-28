@@ -80,7 +80,17 @@
 ! equation of motion of each coordinate, and the condition paired
 ! with each reaction. Its estimate is each body continuing its initial
 ! motion, every reaction zero; its energy the bodies' kinetic and
-! potential energies summed.
+! potential energies summed. Its power is the work per unit time of
+! the reactions on the motion: the principle of virtual work, its
+! virtual motion the motion's own rate q_t, gives each condition c
+! the power lambda (dc/dq) q_t = -lambda dc/dt, dc/dt the partial in
+! t, its explicit occurrence: zero but for a condition that reads time
+! explicitly, a driver's. With the equations of motion it is the rate
+! of the bodies' energy,
+!
+!      dE/dt  =  -lambda_1 dc_1/dt - lambda_2 dc_2/dt - ...,
+!
+! so that the energy changes by the drivers' work alone.
 !
 ! A BLADE AS A BEAM (beam) is a field of time and of its span x, in
 ! the axes of the body it is fixed to: on a manifold of time and of
@@ -180,7 +190,7 @@ module multibody_dynamics
   type :: mechanism
      type(continuous_field) :: t
      real(dp) :: gravity(3) = [0.0_dp, 0.0_dp, -9.81_dp]
-     type(continuous_field) :: density, energy
+     type(continuous_field) :: density, energy, power
      logical :: stated = .false.
      type(continuous_field), allocatable :: unknowns(:)
      type(continuous_field), allocatable :: initial(:)
@@ -337,10 +347,11 @@ contains
   !===================================================================!
   ! A JOINT of the mechanism: a reaction declared for each condition
   ! under the joint's name, the products of the conditions with their
-  ! reactions added to the density; the rates of its conditions at the
-  ! first instant added to those of the joints before it, and the
-  ! initial velocities restated to meet them all. Invalid input: a
-  ! joint of a body not of this mechanism.
+  ! reactions added to the density and, of a condition that reads time
+  ! explicitly, the reaction's power -reaction dc/dt to the power; the
+  ! rates of its conditions at the first instant added to those of the
+  ! joints before it, and the initial velocities restated to meet them
+  ! all. Invalid input: a joint of a body not of this mechanism.
   !===================================================================!
 
   subroutine joint(this, omega, name, conditions)
@@ -367,6 +378,10 @@ contains
        this % of_space = [this % of_space, .false.]
        this % guess    = [this % guess, continuous_field(omega, [0.0_dp])]
        call add(this, reaction * conditions % field(k))
+       ! the power of the reaction, -reaction dc/dt, of a condition
+       ! that reads time explicitly
+       if (conditions % field(k) % component(1) % num_position_coordinates() == 0) cycle
+       call summed(this % power, (-1.0_dp) * (reaction * conditions % field(k) % partial(this % t)))
     end do
     n = size(this % explicit) + size(conditions % explicit)
     this % rate        = reshape([this % rate, conditions % rate], [12, n])
@@ -375,6 +390,23 @@ contains
     call restate_velocities(this)
 
   end subroutine joint
+
+  !===================================================================!
+  ! Adds a term to a sum, the term itself where the sum is empty
+  !===================================================================!
+
+  subroutine summed(sum, term)
+
+    type(continuous_field), intent(inout) :: sum
+    type(continuous_field), intent(in)    :: term
+
+    if (allocated(sum % component)) then
+       sum = sum + term
+    else
+       sum = term
+    end if
+
+  end subroutine summed
 
   !===================================================================!
   ! THE INITIAL VELOCITIES restated: of every body, the velocity v of

@@ -34,7 +34,7 @@ module operation_field
   use operation_expansion  , only : expansion
   use operation_expression , only : expression, unknown, constant, coordinate, time_map, component, component_along, design
   use operation_expression , only : derivative, jet_form
-  use operation_expression , only : partial_derivative, partial_in_design, total_derivative, stationarity
+  use operation_expression , only : partial_derivative, partial_in_design, partial_in_coordinate, total_derivative, stationarity
   use operation_expression , only : boundary_terms
   use operation_expression , only : FIRST_COORDINATE
   use operation_expression , only : operator(+), operator(-), operator(*), operator(/), operator(**)
@@ -1907,11 +1907,12 @@ contains
 
   !===================================================================!
   ! Returns the partial derivative of a scalar field in a component of
-  ! the jet of an unknown (u, or u % derivative([t])) or in a design
-  ! coordinate, every other leaf unchanged: the symbolic derivative as
-  ! a field on the same manifold. Invalid input: a field of several
-  ! components, or an argument that is neither a jet component of an
-  ! unknown nor a design coordinate.
+  ! the jet of an unknown (u, or u % derivative([t])), in a design
+  ! coordinate, or in a coordinate of position, its explicit occurrence
+  ! (of u - d sin(w t) in t, -d w cos(w t)), every other leaf
+  ! unchanged: the symbolic derivative as a field on the same manifold.
+  ! Invalid input: a field of several components, or an argument that
+  ! is none of these.
   !===================================================================!
 
   function field_partial(this, in) result(d)
@@ -1934,11 +1935,15 @@ contains
        d % component = [partial_in_design(jet_form(this % component(1)), in % coordinate)]
        return
     end if
+    if (in % coordinate >= 1) then
+       d % component = [partial_in_coordinate(jet_form(this % component(1)), in % coordinate)]
+       return
+    end if
     ! a derivative of an unknown is the component of its jet it denotes
     leaf = jet_form(in % component(1))
     if (leaf % num_vertices() /= 1 .or. .not. leaf % reads_state()) then
        error stop 'operation_field: the partial derivative is in an unknown or a derivative of one, &
-            &u or u % derivative([t]), or in a design coordinate'
+            &u or u % derivative([t]), or in a coordinate'
     end if
     if (leaf % mixed_degree(leaf % leaf_field()) > 0) then
        error stop 'operation_field: the partial derivative in a mixed component is not taken'

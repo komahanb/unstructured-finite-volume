@@ -4409,12 +4409,21 @@ contains
   !===================================================================!
   ! Places every multiplier, in every column of the expansion, as a
   ! component with a row of the jet of its own after the nrow rows of
-  ! the state: the equations'; the design conditions', one value each
-  ! at every point, an inequality's the design iteration's; those of
-  ! the conditions on the time factor or a face of the region at every
-  ! cell of the instant; the reactions of the face conditions at their
-  ! instant; the representation laws'; and the pin's, -dJ_h/dt_k at the
-  ! points of instant k.
+  ! the state, in the order of the columns (solution_columns). Each is
+  ! read back by the manifold of its law: its rows, at(k, c) at
+  ! instant k and cell c, then placed at the point (k, c).
+  !
+  !      the law on              at(k, c)
+  !      the whole manifold      its row at instant k and cell c: the
+  !                              equations' and the representation
+  !                              laws'
+  !      the time factor or a    its row at instant k, at every cell
+  !      face of the region
+  !      a face of time          its row at cell c at the face's
+  !                              instant, zero at the others
+  !      the design factor       its one value, at every point; an
+  !                              inequality's the design iteration's
+  !      the instants, the pin   -dJ_h/dt_k at every cell
   !===================================================================!
 
   subroutine multipliers_assembled(this, nrow, adjoint, reaction, gauge, design_multiplier, names, jet, value, slot)
@@ -4427,86 +4436,106 @@ contains
     real(dp)                  , intent(inout) :: jet(:,:,:), value(:,:)
     integer                   , intent(inout) :: slot(:)
 
-    integer :: nf, ninst, ncells, npts, nc, e, g, j, f, k, c, col, nm
+    real(dp), allocatable :: at(:,:,:)
+    integer               :: nf, ninst, ncells, nm, e, g, j, f, k, c, col
 
     nf     = this % manifold % num_unknowns
     ninst  = this % points % num_instants()
     ncells = this % points % num_cells()
-    npts   = this % points % num_points()
     nm     = size(value, 2) - nf
-    names(nf + 1:2 * nf) = this % adjoint_name
-    do k = 1, ninst
-       do c = 1, ncells
-          jet(nrow + 1:nrow + nf, this % points % point_of(k, c), :) = adjoint(1:nf, c, k, :)
+    allocate(at(ninst, ncells, 0:ubound(adjoint, 4)))
+    col = 0
+    ! the equations', on the whole manifold
+    do f = 1, nf
+       do k = 1, ninst
+          at(k, :, :) = adjoint(f, :, k, :)
        end do
+       call placed(this % adjoint_name)
     end do
-    nc = 0
-    e  = 0
-    g  = 0
+    ! the conditions', each equation its column where it is paired;
+    ! g counts the equations on the time factor and the faces of the
+    ! region, e those on the faces of time
+    g = 0
+    e = 0
     do j = 1, size(this % condition)
-       if (this % condition(j) % manifold % is_design_factor()) then
-          do f = 1, size(this % condition(j) % equation)
-             if (.not. this % condition(j) % paired) cycle
-             nc = nc + 1
-             names(2 * nf + nc) = this % condition(j) % multiplier % name
-             if (this % condition(j) % inequality) cycle
-             jet(nrow + nf + nc, :, :) = spread(design_multiplier(f, :), 1, npts)
-          end do
-       end if
-       if (this % condition(j) % manifold % is_time_factor() .or. this % condition(j) % manifold % is_space_face()) then
-          do f = 1, size(this % condition(j) % equation)
-             g  = g + 1
-             if (.not. this % condition(j) % paired) cycle
-             nc = nc + 1
-             names(2 * nf + nc) = this % condition(j) % multiplier % name
-             do k = 1, ninst
-                do c = 1, ncells
-                   jet(nrow + nf + nc, this % points % point_of(k, c), :) = gauge(k, g, :)
-                end do
-             end do
-          end do
-       end if
-       if (.not. this % condition(j) % manifold % is_time_face()) cycle
-       k = this % face_instant(this % condition(j) % manifold % face_value)
-       do f = 1, size(this % condition(j) % equation)
-          e  = e + 1
-          if (.not. this % condition(j) % paired) cycle
-          nc = nc + 1
-          names(2 * nf + nc) = this % condition(j) % multiplier % name
-          do c = 1, ncells
-             jet(nrow + nf + nc, this % points % point_of(k, c), :) = reaction(c, e, :)
-          end do
-       end do
+       associate (term => this % condition(j))
+         do f = 1, size(term % equation)
+            if (term % manifold % is_design_factor()) then
+               if (.not. term % paired) cycle
+               at = 0.0_dp
+               if (.not. term % inequality) then
+                  do k = 1, ninst
+                     do c = 1, ncells
+                        at(k, c, :) = design_multiplier(f, :)
+                     end do
+                  end do
+               end if
+            else if (term % manifold % is_time_factor() .or. term % manifold % is_space_face()) then
+               g = g + 1
+               if (.not. term % paired) cycle
+               do c = 1, ncells
+                  at(:, c, :) = gauge(:, g, :)
+               end do
+            else if (term % manifold % is_time_face()) then
+               e = e + 1
+               if (.not. term % paired) cycle
+               at = 0.0_dp
+               at(this % face_instant(term % manifold % face_value), :, :) = reaction(:, e, :)
+            else
+               cycle
+            end if
+            call placed(term % multiplier % name)
+         end do
+       end associate
     end do
-    ! equation e of the representation laws is entry nf + e of the
-    ! adjoint
+    ! the representation laws', on the whole manifold: equation e is
+    ! entry nf + e of the adjoint
     e = 0
     do j = 1, size(this % representation)
        do f = 1, size(this % representation(j) % equation)
-          nc = nc + 1
-          e  = e + 1
-          names(2 * nf + nc) = this % representation(j) % multiplier % name
+          e = e + 1
           do k = 1, ninst
-             do c = 1, ncells
-                jet(nrow + nf + nc, this % points % point_of(k, c), :) = adjoint(nf + e, c, k, :)
-             end do
+             at(k, :, :) = adjoint(nf + e, :, k, :)
           end do
+          call placed(this % representation(j) % multiplier % name)
        end do
     end do
+    ! the pin's, on the instants
     if (allocated(this % instant_multiplier)) then
-       nc = nc + 1
-       names(2 * nf + nc) = this % instant_multiplier
        do k = 1, ninst
           do c = 1, ncells
-             jet(nrow + nf + nc, this % points % point_of(k, c), :) = &
-                  & design_multiplier(size(design_multiplier, 1) - ninst + k, :)
+             at(k, c, :) = design_multiplier(size(design_multiplier, 1) - ninst + k, :)
           end do
        end do
+       call placed(this % instant_multiplier)
     end if
     do col = 1, nm
        slot(nf + col)     = nrow + col
        value(:, nf + col) = jet(nrow + col, :, 1)
     end do
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Places at(k, c) at the point (k, c), as the next column, under
+    ! the name of its multiplier
+    !-----------------------------------------------------------------!
+
+    subroutine placed(name)
+
+      character(len=*), intent(in) :: name
+
+      integer :: instant, cell
+
+      col = col + 1
+      names(nf + col) = name
+      do instant = 1, ninst
+         do cell = 1, ncells
+            jet(nrow + col, this % points % point_of(instant, cell), :) = at(instant, cell, :)
+         end do
+      end do
+
+    end subroutine placed
 
   end subroutine multipliers_assembled
 

@@ -153,9 +153,13 @@
 ! halving the step; extrapolated in its square from 288 and 360
 ! steps, the energy falls by 309 J over the revolution and the drivers
 ! do -318 J of work. At coarse steps the error is mostly the drivers'
-! work's: the reactions are largest at the first steps, the march
-! meeting the joints' conditions exactly and their rates only to its
-! order, the power there 2.8e7 W at 36 steps and 1.4e7 W at 72.
+! work's: the reactions are largest at the first steps, the power
+! there 2.8e7 W at 36 steps and 1.4e7 W at 72. The march meets each
+! condition at the instants, and its total rate Dc/Dt only to its
+! order: the energy's rate from the jets less the drivers' power is
+! the reactions' work on those rates, lambda Dc/Dt summed over the
+! joints' conditions and each body's norm, to 5e-14 of it at 36 steps
+! and 6e-13 at 360, where it is at most 4.7e6 and 4.8e5 W.
 !
 ! The joints are an incidence of the bodies, as the faces of a mesh
 ! are of its cells (multibody_dynamics, mechanism): a joint of two

@@ -11,16 +11,24 @@
 !      L = integral over the time factor of (u*u + dt(u)**2)/2.0
 !        + lambda_omega*(dt(dt(u)) - nu*(1.0 - u*u)*dt(u) + u)
 !        + lambda_ic(1)*(u - 2.0)
+!      the state: u
 !
 !      R = [ dt(dt(u)) - nu*(1.0 - u*u)*dt(u) + u
 !          , u - 2.0
 !          , dt(u) ]
+!      the state: u
+!      read by no law: lambda
 !
 !   L: summand 1           the objective
 !      summand 2 ... n     each equation of each condition, in the
 !                          order of the conditions, times its
 !                          multiplier's component
 !   R: entry 1 ... n       each equation of each condition, in order
+!
+! The formula ends with the state, the unknowns the laws read, which
+! minimizing returns (unknowns in operation_lagrangian), and, where its
+! manifold declares any that no law reads, those: an unknown of
+! another residual, as lambda above, or a state whose law is missing.
 !
 ! An unknown is written by the name its manifold declares, with the
 ! component's number for an unknown of several components; a design
@@ -81,7 +89,8 @@ contains
 
   !===================================================================!
   ! Returns the formula of a residual, R = [ and then one equation a
-  ! line, each after the first preceded by a comma, and ]
+  ! line, each after the first preceded by a comma, and ], then its
+  ! state (state_lines)
   !===================================================================!
 
   function residual_formula(R) result(text)
@@ -98,13 +107,14 @@ contains
        if (k > 1) text = text // new_line('a') // '    , '
        text = text // s(k) % formula()
     end do
-    text = text // ' ]'
+    text = text // ' ]' // state_lines(R % unknowns(read=.true.), R % unknowns(read=.false.))
 
   end function residual_formula
 
   !===================================================================!
   ! Returns the formula of a Lagrangian, L = and then one summand a
-  ! line, each after the first preceded by +
+  ! line, each after the first preceded by +, then its state
+  ! (state_lines)
   !===================================================================!
 
   function lagrangian_formula(L) result(text)
@@ -121,8 +131,41 @@ contains
        if (k > 1) text = text // new_line('a') // '  + '
        text = text // s(k) % formula()
     end do
+    text = text // state_lines(L % unknowns(read=.true.), L % unknowns(read=.false.))
 
   end function lagrangian_formula
+
+  !===================================================================!
+  ! Returns the lines that end a formula: the state, and, where any,
+  ! the unknowns no law reads, each a list joined by commas
+  !===================================================================!
+
+  function state_lines(read, unread) result(text)
+
+    character(len=*), intent(in)  :: read(:), unread(:)
+    character(len=:), allocatable :: text
+
+    text = new_line('a') // 'the state: ' // listed(read)
+    if (size(unread) > 0) text = text // new_line('a') // 'read by no law: ' // listed(unread)
+
+  contains
+
+    function listed(names) result(list)
+
+      character(len=*), intent(in)  :: names(:)
+      character(len=:), allocatable :: list
+
+      integer :: k
+
+      list = 'none'
+      if (size(names) > 0) list = trim(names(1))
+      do k = 2, size(names)
+         list = list // ', ' // trim(names(k))
+      end do
+
+    end function listed
+
+  end function state_lines
 
   !===================================================================!
   ! Returns the tree of a residual's view

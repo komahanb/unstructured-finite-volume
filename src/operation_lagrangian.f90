@@ -142,8 +142,10 @@ module operation_lagrangian
   ! another residual (closure, above). The unknowns of a residual are
   ! those its laws read, numbered as its manifold declares them; an
   ! unknown declared after them that no law reads is not its own.
-  ! Minimizing a residual returns its unknowns and their jets, whatever
-  ! they denote, and no multiplier.
+  ! unknowns(read) names them, and those no law reads (not read), so
+  ! that its printed formula shows the state it solves for and a state
+  ! whose law is missing. Minimizing a residual returns its unknowns
+  ! and their jets, whatever they denote, and no multiplier.
   !-------------------------------------------------------------------!
 
   type :: continuous_residual
@@ -154,6 +156,7 @@ module operation_lagrangian
 
      procedure :: discretize => residual_discretize
      procedure :: multiplier => residual_multiplier
+     procedure :: unknowns   => residual_unknowns
 
   end type continuous_residual
 
@@ -186,6 +189,7 @@ module operation_lagrangian
    contains
 
      procedure :: discretize => lagrangian_discretize
+     procedure :: unknowns   => lagrangian_unknowns
 
   end type continuous_lagrangian
 
@@ -748,6 +752,90 @@ contains
   end subroutine mark_reads
 
   !===================================================================!
+  ! Marks the unknowns the laws read, and the objective where present,
+  ! among those the manifold of the physics, term physics, declares:
+  ! reads(f) where the f-th is read, nf the highest read, within reads
+  ! or past it
+  !===================================================================!
+
+  subroutine read_unknowns(term, physics, reads, nf, objective)
+
+    type(stated_term)     , intent(in)              :: term(:)
+    integer               , intent(in)              :: physics
+    logical, allocatable  , intent(out)             :: reads(:)
+    integer               , intent(out)             :: nf
+    type(continuous_field), intent(in)   , optional :: objective
+
+    integer :: k, i
+
+    allocate(reads(term(physics) % manifold % num_unknowns), source=.false.)
+    nf = 0
+    do k = 1, size(term)
+       do i = 1, size(term(k) % equation)
+          call mark_reads(term(k) % equation(i), reads, nf)
+       end do
+    end do
+    if (present(objective)) call mark_reads(objective, reads, nf)
+
+  end subroutine read_unknowns
+
+  !===================================================================!
+  ! Returns whether a term is a representation law: on the whole
+  ! manifold, every equation of the form D^b u - u_(b)
+  !===================================================================!
+
+  logical function represents(t)
+
+    type(stated_term), intent(in) :: t
+
+    integer :: i
+
+    represents = .false.
+    if (t % manifold % part /= WHOLE) return
+    represents = all([(represented_component(t % equation(i) % graph(1)) /= 0, i = 1, size(t % equation))])
+
+  end function represents
+
+  !===================================================================!
+  ! Returns the unknowns the manifold of the physics declares, each
+  ! name once, in the order declared: read, those the laws read, the
+  ! state minimizing returns; not read, those no law reads, an unknown
+  ! of another residual or of the Lagrangian alone, or a state whose
+  ! law is missing. The physics is the first term on the whole
+  ! manifold that is not a representation law; without one, none.
+  !
+  !      declared   u  theta  lambda      laws read  u  theta
+  !      read       u  theta              not read   lambda
+  !===================================================================!
+
+  function declared_unknowns(term, read, objective) result(names)
+
+    type(stated_term)     , intent(in)           :: term(:)
+    logical               , intent(in)           :: read
+    type(continuous_field), intent(in), optional :: objective
+    character(len=32)     , allocatable          :: names(:)
+
+    logical, allocatable :: reads(:)
+    integer              :: physics, nf, k, f
+
+    allocate(names(0))
+    physics = 0
+    do k = size(term), 1, -1
+       if (term(k) % manifold % part == WHOLE .and. .not. represents(term(k))) physics = k
+    end do
+    if (physics == 0) return
+    call read_unknowns(term, physics, reads, nf, objective)
+    associate (declared => term(physics) % manifold % unknown_name)
+      do f = 1, size(reads)
+         if (reads(f) .neqv. read) cycle
+         if (any(names == declared(f))) cycle
+         names = [names, declared(f)]
+      end do
+    end associate
+
+  end function declared_unknowns
+
+  !===================================================================!
   ! Returns the pairings of a Lagrangian as the discretization reads
   ! them: each law with its multiplier, paired
   !===================================================================!
@@ -896,8 +984,7 @@ contains
     do k = 1, size(term)
        associate (t => term(k))
          if (t % manifold % part == WHOLE) then
-            representation(k) = all([(represented_component(t % equation(i) % graph(1)) /= 0, &
-                 & i = 1, size(t % equation))])
+            representation(k) = represents(t)
             if (representation(k)) then
                do i = 1, size(t % equation)
                   defined = reshape([defined, represented_component(t % equation(i) % graph(1))], &
@@ -930,14 +1017,7 @@ contains
       !      declared   u  theta  lambda      read  u  theta  .
       !      state      u  theta              nf = 2
       !
-      allocate(reads(t % manifold % num_unknowns), source=.false.)
-      nf = 0
-      do k = 1, size(term)
-         do i = 1, size(term(k) % equation)
-            call mark_reads(term(k) % equation(i), reads, nf)
-         end do
-      end do
-      if (present(objective)) call mark_reads(objective, reads, nf)
+      call read_unknowns(term, whole_term, reads, nf, objective)
       if (nf > size(reads)) then
          error stop 'operation_lagrangian: a law reads an unknown declared after the physics was formed; form &
               &the physics after every unknown the laws read'
@@ -1153,6 +1233,22 @@ contains
   end function residual_discretize
 
   !===================================================================!
+  ! Returns the unknowns of the residual, read, the state it solves
+  ! for, or those its manifold declares that no law reads, not read
+  ! (declared_unknowns)
+  !===================================================================!
+
+  function residual_unknowns(this, read) result(names)
+
+    class(continuous_residual), intent(in)  :: this
+    logical                   , intent(in)  :: read
+    character(len=32)         , allocatable :: names(:)
+
+    names = declared_unknowns(stated_laws(this % term), read)
+
+  end function residual_unknowns
+
+  !===================================================================!
   ! Returns the discrete Lagrangian: the Lagrangian discretized on the
   ! points as a residual is, its objective with it, and with placement
   ! its instants placed by the error of the objective
@@ -1174,6 +1270,27 @@ contains
     end if
 
   end function lagrangian_discretize
+
+  !===================================================================!
+  ! Returns the unknowns of the state of the Lagrangian, read, those
+  ! its laws and its objective read, or those its manifold declares
+  ! that none reads, not read (declared_unknowns); its multipliers and
+  ! its design are its unknowns as well, written in its formula
+  !===================================================================!
+
+  function lagrangian_unknowns(this, read) result(names)
+
+    class(continuous_lagrangian), intent(in)  :: this
+    logical                     , intent(in)  :: read
+    character(len=32)           , allocatable :: names(:)
+
+    if (allocated(this % objective)) then
+       names = declared_unknowns(stated_pairs(this % pair), read, this % objective)
+    else
+       names = declared_unknowns(stated_pairs(this % pair), read)
+    end if
+
+  end function lagrangian_unknowns
 
   !===================================================================!
   ! Minimizes the discrete residual: its zero at the design the image

@@ -55,10 +55,11 @@
 !
 ! The manifold of the two-point residual declares lambda after u. The
 ! forward residual r + g_0 + g_nu, stated on the same manifold, reads
-! u alone, so its unknowns are u alone: the unknowns of a residual
-! are those its laws read. Its state is the two-point residual's to
-! the tolerance of Newton's iteration, printed as the column u alone
-! and required below 1e-10.
+! u alone, so its unknowns are u alone: the unknowns of a residual are
+! those its laws read, and unknowns names them, u read and lambda read
+! by no law, as its printed formula ends. Its state is the two-point
+! residual's to the tolerance of Newton's iteration, printed as the
+! column u alone and required below 1e-10.
 !
 ! THE DISCRETE ARROWS. The discrete pairing is the quadrature of the
 ! integral. The reverse sweep forms the multiplier of each row, its
@@ -275,8 +276,12 @@ contains
     lambda_h = solution % fields(['lambda'])
 
     ! the forward residual alone on the same manifold, lambda declared
-    ! after u: its unknowns are those its laws read, u alone
+    ! after u: its unknowns are those its laws read, u alone, and its
+    ! printed formula names lambda as read by no law
     forward    = continuous_residual(omega, [r]) + g_0 + g_nu
+    if (any(forward % unknowns(read=.true.) /= ['u']) .or. any(forward % unknowns(read=.false.) /= ['lambda'])) then
+       error stop 'pairing_and_stationarity: the forward residual names another state than u, or lambda as read'
+    end if
     forward_h  = forward % discretize(omega_h, time=chain([dirk(2)], from=[1]))
     rest_u     = continuous_field(omega, [u_initial])
     estimate_u = rest_u % discretize(omega_h)

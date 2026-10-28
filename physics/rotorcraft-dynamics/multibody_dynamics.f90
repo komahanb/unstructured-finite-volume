@@ -92,6 +92,25 @@
 !
 ! so that the energy changes by the drivers' work alone.
 !
+! The joints are an incidence of the bodies, as the faces of a mesh
+! are of its cells: a joint of two bodies is an interior face, a
+! joint to the frame a boundary face. A joint's force on a body is
+! lambda dc/du, the reaction through the rate of its conditions in
+! that body's displacement. Taken with the translation of every body
+! by the same vector as the virtual motion, a joint of two bodies does
+! no work, its conditions unchanged by it: its forces on its two
+! bodies are equal and opposite (pairs, zero). The bodies' equations
+! of motion along a direction, summed, are then the frame's force,
+!
+!      momentum  =  m_1 (u_1,tt - g) + m_2 (u_2,tt - g) + ...
+!                =  frame + pairs,   pairs = 0,
+!
+!      body 1 --- joint --- body 2 --- joint --- frame
+!             +F       -F        +G       (-G, the frame's)
+!
+! the joints' forces cancelling between the bodies, as the fluxes of
+! a mesh's interior faces cancel between its cells.
+!
 ! A BLADE AS A BEAM (beam) is a field of time and of its span x, in
 ! the axes of the body it is fixed to: on a manifold of time and of
 ! the span, the bodies' coordinates and the reactions are unknowns of
@@ -191,6 +210,10 @@ module multibody_dynamics
      type(continuous_field) :: t
      real(dp) :: gravity(3) = [0.0_dp, 0.0_dp, -9.81_dp]
      type(continuous_field) :: density, energy, power
+     ! along each direction: the bodies' momentum's rate less gravity,
+     ! the forces of the joints of two bodies, summed, and of the
+     ! joints to the frame
+     type(continuous_field) :: momentum(3), pairs(3), frame(3)
      logical :: stated = .false.
      type(continuous_field), allocatable :: unknowns(:)
      type(continuous_field), allocatable :: initial(:)
@@ -257,6 +280,12 @@ contains
 
     this % t = t
     if (present(gravity)) this % gravity = gravity
+    ! the power and the forces, zero before a body or a joint adds to
+    ! them
+    this % power    = 0.0_dp * t
+    this % momentum = 0.0_dp * t
+    this % pairs    = 0.0_dp * t
+    this % frame    = 0.0_dp * t
     allocate(this % unknowns(0), this % initial(0), this % guess(0), this % drawn(0), this % surfaces(0))
     allocate(this % of_space(0), this % root(0), this % drawn_beams(0), this % beam_bodies(0), this % beam_surfaces(0))
     allocate(this % bodies(0), this % stated_velocity(6, 0), this % velocity_row(0), this % corrected(0), &
@@ -313,6 +342,9 @@ contains
     else
        this % energy = b % kinetic_energy(this % t) + b % potential_energy(this % gravity)
     end if
+    do k = 1, 3
+       this % momentum(k) = this % momentum(k) + b % mass * (b % u(k) % derivative([this % t, this % t]) - this % gravity(k))
+    end do
 
     ! the initial data: at rest in the reference configuration but for
     ! the velocity of the centre and the rate of the rotation, stated
@@ -361,9 +393,9 @@ contains
     character(len=*)         , intent(in)    :: name
     type(joint_conditions)   , intent(in)    :: conditions
 
-    type(continuous_field) :: reaction
+    type(continuous_field) :: reaction, force
     character(len=8) :: label
-    integer :: k, n
+    integer :: k, n, d
 
     do k = 1, 2
        if (conditions % body(k) < 0 .or. conditions % body(k) > size(this % bodies) .or. &
@@ -378,10 +410,22 @@ contains
        this % of_space = [this % of_space, .false.]
        this % guess    = [this % guess, continuous_field(omega, [0.0_dp])]
        call add(this, reaction * conditions % field(k))
+       ! the forces of the reaction on the bodies along each direction,
+       ! reaction dc/du: a joint of two bodies' to pairs, a joint to the
+       ! frame's to frame
+       do d = 1, 3
+          force = reaction * conditions % field(k) % partial(this % bodies(conditions % body(1)) % u(d))
+          if (conditions % body(2) > 0) then
+             this % pairs(d) = this % pairs(d) + force &
+                  & + reaction * conditions % field(k) % partial(this % bodies(conditions % body(2)) % u(d))
+          else
+             this % frame(d) = this % frame(d) + force
+          end if
+       end do
        ! the power of the reaction, -reaction dc/dt, of a condition
        ! that reads time explicitly
        if (conditions % field(k) % component(1) % num_position_coordinates() == 0) cycle
-       call summed(this % power, (-1.0_dp) * (reaction * conditions % field(k) % partial(this % t)))
+       this % power = this % power - reaction * conditions % field(k) % partial(this % t)
     end do
     n = size(this % explicit) + size(conditions % explicit)
     this % rate        = reshape([this % rate, conditions % rate], [12, n])
@@ -390,23 +434,6 @@ contains
     call restate_velocities(this)
 
   end subroutine joint
-
-  !===================================================================!
-  ! Adds a term to a sum, the term itself where the sum is empty
-  !===================================================================!
-
-  subroutine summed(sum, term)
-
-    type(continuous_field), intent(inout) :: sum
-    type(continuous_field), intent(in)    :: term
-
-    if (allocated(sum % component)) then
-       sum = sum + term
-    else
-       sum = term
-    end if
-
-  end subroutine summed
 
   !===================================================================!
   ! THE INITIAL VELOCITIES restated: of every body, the velocity v of

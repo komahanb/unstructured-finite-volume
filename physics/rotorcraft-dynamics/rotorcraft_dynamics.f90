@@ -155,7 +155,15 @@
 ! do -318 J of work. At coarse steps the error is mostly the drivers'
 ! work's: the reactions are largest at the first steps, the march
 ! meeting the joints' conditions exactly and their rates only to its
-! order, the power there 2.8e7 W at 36 steps and 1.4e7 W at 72. Without
+! order, the power there 2.8e7 W at 36 steps and 1.4e7 W at 72.
+!
+! The joints are an incidence of the bodies, as the faces of a mesh
+! are of its cells (multibody_dynamics, mechanism): a joint of two
+! bodies gives them equal and opposite forces, and the joints to the
+! frame alone carry the external force. At every instant the forces of
+! each joint of two bodies sum to zero exactly, and the bodies'
+! momentum's rate less gravity is the frame's force, at most 1.095e4
+! N, to 5.1e-15 of it at 36 steps, 6.3e-15 at 72 and 8.4e-15 at 360. Without
 ! the scissors, as in TACS, the upper swashplate's turn is free, held
 ! to the hub by the pitch links alone as they tilt. Its lag after a
 ! revolution is the march's error in its rate: 64.4 degrees at 36
@@ -804,10 +812,11 @@ contains
     character(len=*)      , intent(in), optional :: design
 
     type(continuous_field) :: energy, power
-    type(discrete_field)   :: energy_h, power_h, hub_h, tip_h, mass_h, ks_h, kappa_h, found
+    type(discrete_field)   :: energy_h, power_h, sampled, hub_h, tip_h, mass_h, ks_h, kappa_h, found
     type(discrete_field), allocatable :: blade_ks_h(:)
     type(mechanism)        :: drawn
-    real(dp), allocatable  :: e(:), p(:), work(:), hub_eps(:), found_thickness(:)
+    real(dp), allocatable  :: e(:), p(:), work(:), a(:), b(:), c(:), hub_eps(:), found_thickness(:)
+    real(dp)               :: pairs, balance, frame
     character(len=32), allocatable :: names(:)
     character(len=:), allocatable :: drawing, tip
     integer :: k, n, s, o
@@ -850,6 +859,28 @@ contains
        end do
        print '(a, 3es16.8)', '   at the end: the energy less its first value, the drivers'' work, their difference ', &
             & e(num_instants) - e(1), work(num_instants), e(num_instants) - e(1) - work(num_instants)
+       ! The joints' forces along each direction (multibody_dynamics,
+       ! mechanism): those of each joint of two bodies cancel, and the
+       ! bodies' momentum's rate less gravity is the frame's force, at
+       ! every instant.
+       pairs = 0.0_dp
+       balance = 0.0_dp
+       frame = 0.0_dp
+       allocate(a(num_instants), b(num_instants), c(num_instants))
+       do o = 1, 3
+          sampled = rotor % pairs(o) % at(solution)
+          call sampled % values(a)
+          sampled = rotor % momentum(o) % at(solution)
+          call sampled % values(b)
+          sampled = rotor % frame(o) % at(solution)
+          call sampled % values(c)
+          pairs   = max(pairs, maxval(abs(a)))
+          balance = max(balance, maxval(abs(b - c)))
+          frame   = max(frame, maxval(abs(c)))
+       end do
+       print '(a, es12.3, a)', '   the joints'' forces: the frame''s at most ', frame, ' N, and relative to it at most'
+       print '(a, 2es12.3)', '   the forces of each joint of two bodies summed, the momentum''s rate less gravity &
+            &less the frame''s force ', pairs / frame, balance / frame
     else
        tip   = 'blade_' // trim(degrees(flexible(1) - 1))
        names = [character(len=32) :: tip // '_u', tip // '_v', tip // '_w', tip // '_phi']

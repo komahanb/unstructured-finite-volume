@@ -1,27 +1,30 @@
 !=====================================================================!
 ! RIGID BODIES AND THEIR JOINTS, stated as fields of time, from which
-! a program forms the Lagrangian of a mechanism (dissertation, section
-! 4.1.4): the action of the bodies, and the conditions of the joints
-! paired with their reactions.
+! a program forms the laws of a mechanism (dissertation, section
+! 4.1.4): the motion of the bodies, and every condition of the joints
+! stated at each of its three levels, each level paired with a
+! multiplier of its own.
 !
 ! A BODY is its centre of mass r0 in the reference configuration, its
 ! mass m and its inertia J about the centre of mass in the reference
-! axes. Its coordinates, unknowns of time, are the displacement u of
+! axes. Its coordinates q, unknowns of time, are the displacement u of
 ! the centre of mass and the Euler parameters (eta, eps) of its
 ! rotation; C = I - 2 eta eps^x + 2 eps^x eps^x takes the reference
 ! axes to the body's, so that the point x of the reference
 ! configuration is at r0 + u + C^T (x - r0) and a direction e of the
-! body is C^T e. The angular velocity in the body's axes is
+! body is C^T e. The velocity v and the acceleration w of each
+! coordinate are unknowns of time too, equal to q_t and v_t on every
+! compatible motion. The angular velocity in the body's axes is
 !
-!      omega = 2 (eta eps' - eta' eps - eps x eps'),
+!      omega = 2 (eta v_eps - v_eta eps - eps x v_eps),
 !
-! and the action is the kinetic energy m u'.u'/2 + omega.J omega/2
-! less the potential energy - m g.u in the gravity g, with the
-! condition eta^2 + eps.eps - 1 = 0 paired with a multiplier of its
-! own, an unknown of time.
+! and the action is the kinetic energy m v_u.v_u/2 + omega.J omega/2
+! less the potential energy - m g.u in the gravity g. The norm of the
+! Euler parameters, eta^2 + eps.eps - 1 = 0, is a condition.
 !
 ! A JOINT is a list of conditions on the coordinates of the bodies it
-! joins, each paired with its reaction, an unknown of time:
+! joins, each stated at its three levels with three multipliers,
+! unknowns of time (THE MECHANISM, below):
 !
 !      spherical(a, x, b)          the point x of a and of b coincide;
 !                                  of a and the fixed point x when b
@@ -59,14 +62,15 @@
 ! velocity v of its centre and its angular velocity w; a driver adds
 ! the rate of its explicit dependence on time.
 !
-! THE MECHANISM collects the bodies and the joints: the Lagrangian
-! density, the sum of the bodies' actions and of the products of the
-! conditions with their reactions; the unknowns in the order
-! declared; and the initial data, each body in the reference
-! configuration moving at the velocity v and turning at the angular
-! velocity w,
+! THE MECHANISM collects the bodies and the joints: the density, the
+! sum of the bodies' actions; every condition, the bodies' norms and
+! the joints' conditions; the unknowns in the order declared; and the
+! initial data, each body in the reference configuration moving at the
+! velocity v and turning at the angular velocity w, and every
+! condition's mu and nu zero, as on every compatible motion,
 !
-!      u = 0,  eta = 1,  eps = 0,  u' = v,  eta' = 0,  eps' = w/2,
+!      u = 0,  eta = 1,  eps = 0,  v_u = v,  v_eta = 0,  v_eps = w/2,
+!      mu = 0,  nu = 0,
 !
 ! the velocities nearest those stated - v + w x r0 and w, of a body
 ! turning at w about the origin - in the kinetic energy, sum over the
@@ -76,17 +80,31 @@
 ! are kept, to every digit; the drivers' rates at the first instant
 ! are met where none is stated.
 !
-! Its laws are the stationarities of the density in each unknown: the
-! equation of motion of each coordinate, and the condition paired
-! with each reaction. Its estimate is each body continuing its initial
-! motion, every reaction zero; its energy the bodies' kinetic and
-! potential energies summed. Its power is the work per unit time of
-! the reactions on the motion: the principle of virtual work, its
-! virtual motion the motion's own rate q_t, gives each condition c
-! the power lambda (dc/dq) q_t = -lambda dc/dt, dc/dt the partial in
-! t, its explicit occurrence: zero but for a condition that reads time
-! explicitly, a driver's. With the equations of motion it is the rate
-! of the bodies' energy,
+! Its laws (laws), each the row of its unknown, state every condition
+! c at each of its levels, with G = dc/dq and W the weight of a body's
+! kinematic laws (body):
+!
+!      q        W (q_t - v) + G^T mu = 0                  kinematics
+!      v        W (v_t - w) + G^T nu = 0
+!      w        dL/dq - D(dL/dv) + G^T lambda = 0         motion
+!      mu       c = 0                                     positions
+!      nu       Dc = G v + dc/dt = 0                      velocities
+!      lambda   D^2 c = 0                                 accelerations
+!
+! L the density and D the rate along the motion, q_t and v_t read as
+! v and w (rate_of). Every level holds at every moment of every
+! family, the first instant aside, where the initial data hold c and
+! Dc and take the rows of mu and nu: a family algebraizes the
+! derivatives and changes no row. On a compatible motion mu and nu
+! vanish; the reaction lambda, of the accelerations, is the load.
+! Its estimate is each body continuing its initial motion, every
+! multiplier zero; its energy the bodies' kinetic and potential
+! energies summed. Its power is the work per unit time of the
+! reactions on the motion: the principle of virtual work, its virtual
+! motion the velocity v, gives each condition c the power lambda G v
+! = -lambda dc/dt, dc/dt the partial in t, its explicit occurrence:
+! zero but for a condition that reads time explicitly, a driver's.
+! With the equations of motion it is the rate of the bodies' energy,
 !
 !      dE/dt  =  -lambda_1 dc_1/dt - lambda_2 dc_2/dt - ...,
 !
@@ -102,7 +120,7 @@
 ! bodies are equal and opposite (pairs, zero). The bodies' equations
 ! of motion along a direction, summed, are then the frame's force,
 !
-!      momentum  =  m_1 (u_1,tt - g) + m_2 (u_2,tt - g) + ...
+!      momentum  =  m_1 (w_1 - g) + m_2 (w_2 - g) + ...
 !                =  frame + pairs,   pairs = 0,
 !
 !      body 1 --- joint --- body 2 --- joint --- frame
@@ -118,33 +136,29 @@
 ! (rate_of_work), -lambda dc/dt summed, a driver's alone not zero.
 ! The mechanism's power is the sum of its joints' rates of work.
 !
-! The principle of virtual work certifies these loads (defect). A
-! compatible motion meets every condition's total rates, Dc/Dt = 0
-! and D^2c/Dt^2 = 0, so that the reactions do no work on the motion's
-! rate but the drivers' power, Jourdain's form of the principle, and
-! none on its acceleration, Gauss's. What is left is the defect of
-! each,
+! The principle of virtual work certifies these loads (defect). The
+! laws hold every level at every moment, so that the reactions do no
+! work on the velocities but the drivers' power, Jourdain's form of
+! the principle, and none on the accelerations, Gauss's. What a family
+! leaves is the difference between the computed rates q_t and v_t and
+! the velocities and accelerations, which mu and nu correct; the
+! defect of each is the reactions' work on it,
 !
-!      lambda_1 Dc_1/Dt     + lambda_2 Dc_2/Dt     + ...   (W)
-!      lambda_1 D^2c_1/Dt^2 + lambda_2 D^2c_2/Dt^2 + ...   (W/s)
+!      lambda_1 G_1 (q_t - v) + lambda_2 G_2 (q_t - v) + ...   (W)
+!      lambda_1 G_1 (v_t - w) + lambda_2 G_2 (v_t - w) + ...   (W/s)
 !
-! summed over the joints' conditions and each body's norm: the
-! reactions' work on the part of the computed rate, or acceleration,
-! that the conditions forbid, zero for an exact motion. The march
-! meets the conditions at the instants and their rates only to its
-! order; where a defect is not small the reactions there are not to be
-! trusted. The reactions are the accelerations' multipliers, so that a
-! reaction may be wrong where the rates are compatible and the
-! accelerations are not: the first defect alone does not certify it.
+! summed over the joints' conditions and each body's norm, zero for
+! an exact motion and of the family's order for a computed one.
 !
 ! A BLADE AS A BEAM (beam) is a field of time and of its span x, in
 ! the axes of the body it is fixed to: on a manifold of time and of
-! the span, the bodies' coordinates and the reactions are unknowns of
-! time alone. The blade's density is a density over the span, and the
-! law of an unknown of time alone it reads gains the integral over the
-! span of its stationarity there; the laws of the blade's fields are
-! the stationarity of that density along t and x, the outer
-! derivatives along x read by the elements as fluxes. Its thickness
+! the span, the bodies' coordinates and the multipliers are unknowns
+! of time alone. The blade's density is a density over the span, in
+! the body's velocities, and the law of a coordinate's acceleration it
+! reads gains the integral over the span of dL/dq - D(dL/dv) there;
+! the laws of the blade's fields are the stationarity of that density
+! along x less D(dL/df_t), the outer derivatives along x read by the
+! elements as fluxes. Its thickness
 ! is a field of the span and of the design; its stress (stress) the
 ! von Mises function at the corners of its section and at the middles
 ! of its long sides.
@@ -175,7 +189,7 @@ module multibody_dynamics
   use operation_manifold  , only : continuous_manifold, discrete_manifold
   use operation_field     , only : continuous_field, discrete_field, integral, sin, cos, &
        &                           operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_expression, only : expression
+  use operation_expression, only : expression, jet_form
   use view_paraview_writer, only : paraview_writer, time_series
   use util_factorisation  , only : dense_factorisation
 
@@ -185,14 +199,17 @@ module multibody_dynamics
   public :: rigid_body, beam_blade, mechanism, body_table, surface, joint_conditions
   public :: spherical, revolute, cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors
 
-  ! a body, and its number among the bodies of its mechanism
+  ! a body, and its number among the bodies of its mechanism: its
+  ! coordinates, their velocities and accelerations in the order u1 u2
+  ! u3 eta eps1 eps2 eps3, and the multipliers of its norm's three
+  ! levels, the reaction and mu and nu
   type :: rigid_body
      character(len=:), allocatable :: name
      integer  :: number       = 0
      real(dp) :: centre(3)    = 0.0_dp
      real(dp) :: mass         = 0.0_dp
      real(dp) :: inertia(3,3) = 0.0_dp
-     type(continuous_field) :: u(3), eta, eps(3), norm
+     type(continuous_field) :: u(3), eta, eps(3), velocity(7), acceleration(7), norm, norm_mu, norm_nu
    contains
      procedure :: position
      procedure :: moved
@@ -241,6 +258,12 @@ module multibody_dynamics
      integer :: body(2) = 0
   end type stated_joint
 
+  ! the roles of an unknown's law: of a coordinate, its velocity and
+  ! its acceleration; of a condition's three multipliers, the condition
+  ! c, its rate Dc and its second rate D^2 c; of a field of the span
+  integer, parameter :: ROLE_COORDINATE = 1, ROLE_VELOCITY = 2, ROLE_ACCELERATION = 3
+  integer, parameter :: ROLE_CONDITION = 4, ROLE_RATE = 5, ROLE_SECOND_RATE = 6, ROLE_SPAN = 7
+
   type :: mechanism
      type(continuous_field) :: t
      real(dp) :: gravity(3) = [0.0_dp, 0.0_dp, -9.81_dp]
@@ -265,6 +288,17 @@ module multibody_dynamics
      integer , allocatable :: rate_bodies(:,:)
      ! the joints, in the order stated
      type(stated_joint), allocatable :: joints(:)
+     ! every coordinate of the bodies, its velocity, its acceleration
+     ! and the weight of its kinematic laws; every condition, of the
+     ! bodies' norms and of the joints, with the multipliers of its
+     ! three levels, mu of c, nu of Dc and the reaction of D^2 c; the
+     ! fields of the span; and the role of each unknown's law with its
+     ! place among those of its role
+     type(continuous_field), allocatable :: coordinate(:), velocity(:), acceleration(:)
+     real(dp)              , allocatable :: weight(:)
+     type(continuous_field), allocatable :: condition(:), condition_mu(:), condition_nu(:), reaction(:)
+     type(continuous_field), allocatable :: span_field(:)
+     integer               , allocatable :: role(:), place(:)
      ! the density over the span of the blades as beams, the span
      ! coordinate and the space factor, the unknowns of time and span,
      ! and the conditions at the root
@@ -288,6 +322,7 @@ module multibody_dynamics
      procedure :: rate_of_work
      procedure :: defect
      procedure :: laws
+     procedure :: rate_of
      procedure :: estimate
      procedure, private :: time_unknown
      procedure :: draw_with
@@ -330,13 +365,22 @@ contains
     allocate(this % of_space(0), this % root(0), this % drawn_beams(0), this % beam_bodies(0), this % beam_surfaces(0))
     allocate(this % bodies(0), this % stated_velocity(6, 0), this % velocity_row(0), this % corrected(0), &
          & this % rate(12, 0), this % explicit(0), this % rate_bodies(2, 0), this % joints(0))
+    allocate(this % coordinate(0), this % velocity(0), this % acceleration(0), this % weight(0), &
+         & this % condition(0), this % condition_mu(0), this % condition_nu(0), this % reaction(0), &
+         & this % span_field(0), this % role(0), this % place(0))
 
   end function create_mechanism
 
   !===================================================================!
-  ! A BODY of the mechanism: its coordinates and the multiplier of
-  ! their norm declared on the manifold under the body's name, its
-  ! action added to the density, its initial data and its estimate.
+  ! A BODY of the mechanism: its coordinates, their velocities and
+  ! accelerations, and the multipliers of their norm's three levels
+  ! declared on the manifold under the body's name; its action, in the
+  ! velocities, added to the density, its norm to the conditions, its
+  ! initial data and its estimate. The weight of its kinematic laws is
+  ! its mass for the displacement and 4 J for the Euler parameters, J
+  ! the mean of its principal moments, so that the multipliers of the
+  ! rates pair with them as work: nu Dc a power, the reaction's D^2 c a
+  ! power per unit time.
   !===================================================================!
 
   subroutine body(this, omega, b, name, centre, mass, inertia, velocity, angular_velocity)
@@ -348,10 +392,11 @@ contains
     real(dp)                 , intent(in)    :: centre(3), mass, inertia(3,3)
     real(dp)                 , intent(in), optional :: velocity(3), angular_velocity(3)
 
-    type(continuous_field) :: action, zero, unit, theta
-    real(dp) :: v(3), w(3), rate, axis(3), start(3), turned(3)
+    type(continuous_field) :: zero, unit, theta, coordinates(7), guessed(21)
+    real(dp) :: v(3), w(3), rate, axis(3), start(3), turned(3), radial(3)
+    character(len=32) :: names(7)
     character(len=1), parameter :: digit(3) = ['1', '2', '3']
-    integer :: k
+    integer :: k, n0, c0
 
     v = 0.0_dp
     w = 0.0_dp
@@ -369,59 +414,102 @@ contains
     do k = 1, 3
        b % eps(k) = this % time_unknown(omega, name // '_eps' // digit(k))
     end do
-    b % norm = this % time_unknown(omega, name // '_norm')
-    this % unknowns = [this % unknowns, b % u, b % eta, b % eps, b % norm]
-    this % of_space = [this % of_space, (.false., k = 1, 8)]
+    names = coordinate_names(name)
+    do k = 1, 7
+       b % velocity(k) = this % time_unknown(omega, trim(names(k)) // '_velocity')
+    end do
+    do k = 1, 7
+       b % acceleration(k) = this % time_unknown(omega, trim(names(k)) // '_acceleration')
+    end do
+    b % norm    = this % time_unknown(omega, name // '_norm')
+    b % norm_mu = this % time_unknown(omega, name // '_norm_mu')
+    b % norm_nu = this % time_unknown(omega, name // '_norm_nu')
+    coordinates = [b % u, b % eta, b % eps]
+    this % unknowns = [this % unknowns, coordinates, b % velocity, b % acceleration, b % norm, b % norm_mu, b % norm_nu]
+    this % of_space = [this % of_space, (.false., k = 1, 24)]
+    n0 = size(this % coordinate)
+    c0 = size(this % condition)
+    this % coordinate   = [this % coordinate, coordinates]
+    this % velocity     = [this % velocity, b % velocity]
+    this % acceleration = [this % acceleration, b % acceleration]
+    this % weight       = [this % weight, (mass, k = 1, 3), &
+         & (4.0_dp * (inertia(1, 1) + inertia(2, 2) + inertia(3, 3)) / 3.0_dp, k = 1, 4)]
+    this % role  = [this % role, (ROLE_COORDINATE, k = 1, 7), (ROLE_VELOCITY, k = 1, 7), &
+         & (ROLE_ACCELERATION, k = 1, 7), ROLE_SECOND_RATE, ROLE_CONDITION, ROLE_RATE]
+    this % place = [this % place, (n0 + k, k = 1, 7), (n0 + k, k = 1, 7), (n0 + k, k = 1, 7), &
+         & c0 + 1, c0 + 1, c0 + 1]
+    this % condition    = [this % condition, normalized(b)]
+    this % reaction     = [this % reaction, b % norm]
+    this % condition_mu = [this % condition_mu, b % norm_mu]
+    this % condition_nu = [this % condition_nu, b % norm_nu]
 
-    action = b % kinetic_energy(this % t) - b % potential_energy(this % gravity) + b % norm * normalized(b)
-    call add(this, action)
-    if (this % stated .and. allocated(this % energy % component)) then
-       this % energy = this % energy + b % kinetic_energy(this % t) + b % potential_energy(this % gravity)
+    call add(this, b % kinetic_energy() - b % potential_energy(this % gravity))
+    if (allocated(this % energy % component)) then
+       this % energy = this % energy + b % kinetic_energy() + b % potential_energy(this % gravity)
     else
-       this % energy = b % kinetic_energy(this % t) + b % potential_energy(this % gravity)
+       this % energy = b % kinetic_energy() + b % potential_energy(this % gravity)
     end if
     do k = 1, 3
-       this % momentum(k) = this % momentum(k) + b % mass * (b % u(k) % derivative([this % t, this % t]) - this % gravity(k))
+       this % momentum(k) = this % momentum(k) + b % mass * (b % acceleration(k) - this % gravity(k))
     end do
 
     ! the initial data: at rest in the reference configuration but for
     ! the velocity of the centre and the rate of the rotation, stated
-    ! until the joints' conditions restate them
+    ! until the joints' conditions restate them; the norm's mu and nu
+    ! zero, as on every compatible motion
     start = v + cross_product(w, centre)
     this % velocity_row    = [this % velocity_row, size(this % initial) + 8]
     this % corrected       = [this % corrected, .false.]
     this % stated_velocity = reshape([this % stated_velocity, start, w], [6, b % number])
     this % initial = [this % initial, (b % u(k), k = 1, 3), b % eta - 1.0_dp, (b % eps(k), k = 1, 3), &
-         & (b % u(k) % derivative([this % t]) - start(k), k = 1, 3), b % eta % derivative([this % t]), &
-         & (b % eps(k) % derivative([this % t]) - w(k) / 2.0_dp, k = 1, 3)]
+         & (b % velocity(k) - start(k), k = 1, 3), b % velocity(4), &
+         & (b % velocity(4 + k) - w(k) / 2.0_dp, k = 1, 3), b % norm_mu, b % norm_nu]
 
     ! the estimate: the initial motion continued, the rotation by the
-    ! angle |w| t about w and the translation v t
+    ! angle |w| t about w and the translation v t, with its velocities
+    ! and accelerations
     zero = continuous_field(omega, [0.0_dp])
     unit = continuous_field(omega, [1.0_dp])
     rate = norm2(w)
     if (rate > 0.0_dp) then
        axis   = w / rate
        turned = cross_product(axis, centre)
+       radial = centre - axis * dot_product(axis, centre)
        theta  = rate * this % t
-       this % guess = [this % guess, (v(k) * this % t + (cos(theta) - 1.0_dp) * (centre(k) - axis(k) &
-            & * dot_product(axis, centre)) + turned(k) * sin(theta), k = 1, 3), &
-            & cos(theta / 2.0_dp), (axis(k) * sin(theta / 2.0_dp), k = 1, 3), zero]
+       do k = 1, 3
+          guessed(k)      = v(k) * this % t + (cos(theta) - 1.0_dp) * radial(k) + turned(k) * sin(theta)
+          guessed(7 + k)  = v(k) + rate * (turned(k) * cos(theta) - radial(k) * sin(theta))
+          guessed(14 + k) = -rate**2 * (radial(k) * cos(theta) + turned(k) * sin(theta))
+          guessed(4 + k)  = axis(k) * sin(theta / 2.0_dp)
+          guessed(11 + k) = (rate / 2.0_dp) * axis(k) * cos(theta / 2.0_dp)
+          guessed(18 + k) = -(rate**2 / 4.0_dp) * axis(k) * sin(theta / 2.0_dp)
+       end do
+       guessed(4)  = cos(theta / 2.0_dp)
+       guessed(11) = -(rate / 2.0_dp) * sin(theta / 2.0_dp)
+       guessed(18) = -(rate**2 / 4.0_dp) * cos(theta / 2.0_dp)
     else
-       this % guess = [this % guess, (v(k) * this % t, k = 1, 3), unit, zero, zero, zero, zero]
+       guessed = zero
+       do k = 1, 3
+          guessed(k)     = v(k) * this % t
+          guessed(7 + k) = v(k) * unit
+       end do
+       guessed(4) = unit
     end if
+    this % guess = [this % guess, guessed, zero, zero, zero]
     this % bodies = [this % bodies, b]
 
   end subroutine body
 
   !===================================================================!
-  ! A JOINT of the mechanism: a reaction declared for each condition
-  ! under the joint's name, the products of the conditions with their
-  ! reactions added to the density and, of a condition that reads time
-  ! explicitly, the reaction's power -reaction dc/dt to the power; the
-  ! rates of its conditions at the first instant added to those of the
-  ! joints before it, and the initial velocities restated to meet them
-  ! all. Invalid input: a joint of a body not of this mechanism.
+  ! A JOINT of the mechanism: for each condition the multipliers of its
+  ! three levels declared under the joint's name, the reaction of D^2 c
+  ! by the condition's number and mu of c and nu of Dc after it, the
+  ! condition added to the conditions with them and mu and nu zero at
+  ! the first instant; of a condition that reads time explicitly, the
+  ! reaction's power -reaction dc/dt to the power; the rates of its
+  ! conditions at the first instant added to those of the joints before
+  ! it, and the initial velocities restated to meet them all. Invalid
+  ! input: a joint of a body not of this mechanism.
   !===================================================================!
 
   subroutine joint(this, omega, name, conditions)
@@ -431,7 +519,7 @@ contains
     character(len=*)         , intent(in)    :: name
     type(joint_conditions)   , intent(in)    :: conditions
 
-    type(continuous_field) :: reaction, force
+    type(continuous_field) :: reaction, mu, nu, force
     type(stated_joint) :: added
     character(len=8) :: label
     integer :: k, n, d
@@ -449,11 +537,19 @@ contains
     do k = 1, size(conditions % field)
        write(label, '(i0)') k
        reaction = this % time_unknown(omega, name // '_' // trim(label))
+       mu       = this % time_unknown(omega, name // '_' // trim(label) // '_mu')
+       nu       = this % time_unknown(omega, name // '_' // trim(label) // '_nu')
        added % reaction = [added % reaction, reaction]
-       this % unknowns = [this % unknowns, reaction]
-       this % of_space = [this % of_space, .false.]
-       this % guess    = [this % guess, continuous_field(omega, [0.0_dp])]
-       call add(this, reaction * conditions % field(k))
+       this % unknowns = [this % unknowns, reaction, mu, nu]
+       this % of_space = [this % of_space, .false., .false., .false.]
+       this % guess    = [this % guess, (continuous_field(omega, [0.0_dp]), d = 1, 3)]
+       this % role     = [this % role, ROLE_SECOND_RATE, ROLE_CONDITION, ROLE_RATE]
+       this % place    = [this % place, (size(this % condition) + 1, d = 1, 3)]
+       this % condition    = [this % condition, conditions % field(k)]
+       this % reaction     = [this % reaction, reaction]
+       this % condition_mu = [this % condition_mu, mu]
+       this % condition_nu = [this % condition_nu, nu]
+       this % initial      = [this % initial, mu, nu]
        ! the forces of the reaction on the bodies along each direction,
        ! reaction dc/du: a joint of two bodies' to pairs, a joint to the
        ! frame's to frame
@@ -541,10 +637,17 @@ contains
 
   !===================================================================!
   ! THE DEFECT OF THE PRINCIPLE OF VIRTUAL WORK, of order 1 or 2: the
-  ! reactions' work on the conditions' total rate of that order,
-  ! lambda D^o c/Dt^o summed over the joints' conditions and each
-  ! body's norm, zero for an exact motion; of order 1 a power, of
-  ! order 2 a power per unit time.
+  ! reactions' work on the part of the computed rate of the coordinates,
+  ! or of the velocities, that differs from the velocities, or the
+  ! accelerations, the motion's laws state,
+  !
+  !      order 1   lambda dc/dq (q_t - v)   a power
+  !      order 2   lambda dc/dq (v_t - w)   a power per unit time
+  !
+  ! summed over the joints' conditions and each body's norm: zero for
+  ! an exact motion, on which mu and nu vanish, and for a computed one
+  ! the reactions' work on what the conditions' multipliers mu and nu
+  ! correct, W (q_t - v) = -dc/dq mu and W (v_t - w) = -dc/dq nu.
   !===================================================================!
 
   function defect(this, order) result(f)
@@ -553,22 +656,27 @@ contains
     integer         , intent(in) :: order
     type(continuous_field) :: f
 
-    type(continuous_field), allocatable :: along(:)
-    type(continuous_field) :: condition
-    integer :: j, k, b
+    type(continuous_field) :: slope, part
+    type(expression) :: form
+    logical :: begun
+    integer :: i, j
 
     if (order < 1 .or. order > 2) error stop 'multibody_dynamics: a defect is of order 1 or 2'
-    along = [(this % t, k = 1, order)]
-    f = 0.0_dp * this % t
-    do b = 1, size(this % bodies)
-       condition = normalized(this % bodies(b))
-       f = f + this % bodies(b) % norm * condition % derivative(along)
-    end do
-    do j = 1, size(this % joints)
-       do k = 1, size(this % joints(j) % condition)
-          f = f + this % joints(j) % reaction(k) * this % joints(j) % condition(k) % derivative(along)
+    begun = .false.
+    do i = 1, size(this % condition)
+       form = jet_form(this % condition(i) % component(1))
+       do j = 1, size(this % coordinate)
+          if (form % highest_order_read(this % coordinate(j) % index(1)) < 0) cycle
+          slope = this % condition(i) % partial(this % coordinate(j))
+          if (order == 1) then
+             part = this % reaction(i) * slope * (this % coordinate(j) % derivative([this % t]) - this % velocity(j))
+          else
+             part = this % reaction(i) * slope * (this % velocity(j) % derivative([this % t]) - this % acceleration(j))
+          end if
+          call accumulate(f, part, begun)
        end do
     end do
+    if (.not. begun) f = 0.0_dp * this % t
 
   end function defect
 
@@ -657,8 +765,8 @@ contains
        x = this % stated_velocity(:, b) + solution(6 * b - 5:6 * b)
        associate (body => this % bodies(b), first => this % velocity_row(b))
          do i = 1, 3
-            this % initial(first + i - 1) = body % u(i) % derivative([this % t]) - x(i)
-            this % initial(first + 3 + i) = body % eps(i) % derivative([this % t]) - x(3 + i) / 2.0_dp
+            this % initial(first + i - 1) = body % velocity(i) - x(i)
+            this % initial(first + 3 + i) = body % velocity(4 + i) - x(3 + i) / 2.0_dp
          end do
        end associate
     end do
@@ -674,11 +782,12 @@ contains
   ! in the body's reference axes, which the body moves; the section, of
   ! chord c and thickness h, is of the density rho and the moduli E and
   ! nu. The blade's density over the span is the kinetic energy of the
-  ! section - of its centre, and of its turning at the body's angular
-  ! velocity and the twist's rate about e_s with the section's moments
-  ! of inertia - less its strain energy and its potential energy:
+  ! section - of its centre, at the rate Dp along the motion (rate_of),
+  ! and of its turning at the body's angular velocity and the twist's
+  ! rate about e_s with the section's moments of inertia - less its
+  ! strain energy and its potential energy:
   !
-  !      rho A |p_t|^2/2 + w.J w/2 - EA eps^2/2 - EI_f w_xx^2/2
+  !      rho A |Dp|^2/2 + w.J w/2 - EA eps^2/2 - EI_f w_xx^2/2
   !        - EI_c v_xx^2/2 - GJ phi_x^2/2 + rho A g.p,
   !
   ! the axial strain to second order in the slopes, eps = u_x + (v_x^2
@@ -720,6 +829,9 @@ contains
     blade % phi = omega % unknown(name // '_phi')
     this % unknowns = [this % unknowns, blade % u, blade % v, blade % w, blade % phi]
     this % of_space = [this % of_space, .true., .true., .true., .true.]
+    this % role     = [this % role, (ROLE_SPAN, k = 1, 4)]
+    this % place    = [this % place, (size(this % span_field) + k, k = 1, 4)]
+    this % span_field = [this % span_field, blade % u, blade % v, blade % w, blade % phi]
     this % x     = x
     this % space = omega % space()
 
@@ -737,14 +849,14 @@ contains
        centre(k) = root(k) + axes(k, 1) * (x + blade % u) + axes(k, 2) * blade % v + axes(k, 3) * blade % w
     end do
     p = b % moved(centre)
-    rate   = p(1) % derivative([this % t])
+    rate   = this % rate_of(p(1))
     energy = rate * rate
     do k = 2, 3
-       rate   = p(k) % derivative([this % t])
+       rate   = this % rate_of(p(k))
        energy = energy + rate * rate
     end do
     energy    = (density * area / 2.0_dp) * energy
-    body_rate = b % angular_velocity(this % t)
+    body_rate = b % angular_velocity()
     rate      = blade % phi % derivative([this % t])
     do k = 1, 3
        turning(k) = body_rate(k)
@@ -844,33 +956,164 @@ contains
     end if
   end subroutine add
 
-  ! the laws: the stationarity of the density in each unknown, in the
-  ! order declared, the density's derivatives along time read once as
-  ! the components of the jet. Of a field of time and span, the
-  ! stationarity of the density over the span along t and x; of an
-  ! unknown of time alone the density over the span reads, the
-  ! integral over the span of its stationarity is added
+  !===================================================================!
+  ! THE LAWS, in the order the unknowns are declared, each the row of
+  ! its unknown. Of a coordinate q, its velocity v and its acceleration
+  ! w, with the weight W, and of a condition c with the multipliers mu,
+  ! nu and the reaction lambda of its levels, G = dc/dq:
+  !
+  !      q     W (q_t - v) + G^T mu = 0                     kinematics
+  !      v     W (v_t - w) + G^T nu = 0
+  !      w     dL/dq - D(dL/dv) + G^T lambda = 0            motion
+  !      mu    c = 0
+  !      nu    Dc = G v + dc/dt = 0
+  !      lambda  D^2 c = D(Dc) = 0
+  !
+  ! summed over the conditions, L the density, the bodies' kinetic
+  ! energy in the velocities less their potential energy, and D the
+  ! rate along the motion the laws state (rate_of). Of an unknown of
+  ! time alone the density over the span reads, the integral over the
+  ! span of dL/dq - D(dL/dv) of that density is added; of a field f of
+  ! time and span, the stationarity of the density over the span along
+  ! x less D(dL/df_t), the outer derivatives along x read by the
+  ! elements as fluxes.
+  !===================================================================!
+
   function laws(this) result(equations)
+
     class(mechanism), intent(in) :: this
     type(continuous_field), allocatable :: equations(:)
-    type(continuous_field) :: density
-    type(expression) :: spread_form
-    integer :: k
-    density = this % density % jet_form()
-    if (this % spread) spread_form = this % distributed % graph(1)
+
+    type(continuous_field), allocatable :: slope(:,:), rate(:)
+    type(continuous_field) :: law, term, f
+    type(expression) :: form, spread_form
+    logical, allocatable :: reads(:,:)
+    logical :: begun
+    integer :: i, j, k, nc, nq
+
+    ! the rows G of the conditions, and their rates Dc
+    nc = size(this % condition)
+    nq = size(this % coordinate)
+    allocate(slope(nc, nq), reads(nc, nq), rate(nc))
+    do i = 1, nc
+       form  = jet_form(this % condition(i) % component(1))
+       begun = .false.
+       do j = 1, nq
+          reads(i, j) = form % highest_order_read(this % coordinate(j) % index(1)) >= 0
+          if (.not. reads(i, j)) cycle
+          slope(i, j) = this % condition(i) % partial(this % coordinate(j))
+          call accumulate(rate(i), slope(i, j) * this % velocity(j), begun)
+       end do
+       if (this % condition(i) % component(1) % num_position_coordinates() > 0) then
+          call accumulate(rate(i), this % condition(i) % partial(this % t), begun)
+       end if
+    end do
+    if (this % spread) spread_form = jet_form(this % distributed % component(1))
+
     allocate(equations(size(this % unknowns)))
     do k = 1, size(this % unknowns)
-       if (this % of_space(k)) then
-          equations(k) = this % distributed % stationarity(this % unknowns(k), [this % t, this % x])
-          cycle
-       end if
-       equations(k) = density % stationarity(this % unknowns(k), this % t)
-       if (.not. this % spread) cycle
-       if (spread_form % highest_order_read(this % unknowns(k) % index(1)) < 0) cycle
-       equations(k) = equations(k) + integral(this % distributed % stationarity(this % unknowns(k), this % t), &
-            & over=this % space)
+       i = this % place(k)
+       select case (this % role(k))
+       case (ROLE_CONDITION)
+          equations(k) = this % condition(i)
+       case (ROLE_RATE)
+          equations(k) = rate(i)
+       case (ROLE_SECOND_RATE)
+          equations(k) = this % rate_of(rate(i))
+       case (ROLE_COORDINATE)
+          law = this % weight(i) * (this % coordinate(i) % derivative([this % t]) - this % velocity(i))
+          do j = 1, nc
+             if (reads(j, i)) law = law + slope(j, i) * this % condition_mu(j)
+          end do
+          equations(k) = law
+       case (ROLE_VELOCITY)
+          law = this % weight(i) * (this % velocity(i) % derivative([this % t]) - this % acceleration(i))
+          do j = 1, nc
+             if (reads(j, i)) law = law + slope(j, i) * this % condition_nu(j)
+          end do
+          equations(k) = law
+       case (ROLE_ACCELERATION)
+          law = this % density % partial(this % coordinate(i)) &
+               & - this % rate_of(this % density % partial(this % velocity(i)))
+          do j = 1, nc
+             if (reads(j, i)) law = law + this % reaction(j) * slope(j, i)
+          end do
+          if (this % spread) then
+             if (spread_form % highest_order_read(this % coordinate(i) % index(1)) >= 0 .or. &
+                  & spread_form % highest_order_read(this % velocity(i) % index(1)) >= 0) then
+                term = this % distributed % partial(this % coordinate(i)) &
+                     & - this % rate_of(this % distributed % partial(this % velocity(i)))
+                law  = law + integral(term, over=this % space)
+             end if
+          end if
+          equations(k) = law
+       case (ROLE_SPAN)
+          f = this % span_field(i)
+          equations(k) = this % distributed % stationarity(f, [this % x]) &
+               & - this % rate_of(this % distributed % partial(f % derivative([this % t])))
+       end select
     end do
+
   end function laws
+
+  !===================================================================!
+  ! THE RATE OF A FIELD along the motion the laws state: its partial in
+  ! time, and its partials in the coordinates times their velocities,
+  ! in the velocities times their accelerations, and in the fields of
+  ! the span and their rates times the rates of those,
+  !
+  !      De = de/dt + de/dq v + de/dv w + de/df f_t + de/df_t f_tt,
+  !
+  ! the total derivative along time with q_t and v_t read as v and w,
+  ! which they equal on every compatible motion. Each partial is formed
+  ! only in an unknown the field reads.
+  !===================================================================!
+
+  function rate_of(this, e) result(d)
+
+    class(mechanism)      , intent(in) :: this
+    type(continuous_field), intent(in) :: e
+    type(continuous_field) :: d
+
+    type(expression) :: form
+    logical :: begun
+    integer :: j, o
+
+    form  = jet_form(e % component(1))
+    begun = .false.
+    if (e % component(1) % num_position_coordinates() > 0) call accumulate(d, e % partial(this % t), begun)
+    do j = 1, size(this % coordinate)
+       if (form % highest_order_read(this % coordinate(j) % index(1)) >= 0) then
+          call accumulate(d, e % partial(this % coordinate(j)) * this % velocity(j), begun)
+       end if
+       if (form % highest_order_read(this % velocity(j) % index(1)) >= 0) then
+          call accumulate(d, e % partial(this % velocity(j)) * this % acceleration(j), begun)
+       end if
+    end do
+    do j = 1, size(this % span_field)
+       o = form % highest_order_read(this % span_field(j) % index(1))
+       associate (f => this % span_field(j))
+         if (o >= 0) call accumulate(d, e % partial(f) * f % derivative([this % t]), begun)
+         if (o >= 1) call accumulate(d, e % partial(f % derivative([this % t])) * f % derivative([this % t, this % t]), &
+              & begun)
+       end associate
+    end do
+    if (.not. begun) d = 0.0_dp * this % t
+
+  end function rate_of
+
+  ! adds a term to a sum, the first term its start
+  subroutine accumulate(sum, term, begun)
+    type(continuous_field), intent(inout) :: sum
+    type(continuous_field), intent(in)    :: term
+    logical               , intent(inout) :: begun
+    if (begun) then
+       sum = sum + term
+    else
+       sum   = term
+       begun = .true.
+    end if
+  end subroutine accumulate
 
   ! an unknown of the bodies and the joints: of time alone on a
   ! manifold of time and space, and of the design when the manifold
@@ -1227,36 +1470,31 @@ contains
     end do
   end function direction
 
-  function angular_velocity(b, t) result(w)
-    class(rigid_body)     , intent(in) :: b
-    type(continuous_field), intent(in) :: t
+  ! in the velocities of the Euler parameters
+  function angular_velocity(b) result(w)
+    class(rigid_body), intent(in) :: b
     type(continuous_field) :: w(3)
     type(continuous_field) :: rate(3), c(3)
     integer :: k
-    do k = 1, 3
-       rate(k) = b % eps(k) % derivative([t])
-    end do
+    rate = b % velocity(5:7)
     c = cross(b % eps, rate)
     do k = 1, 3
-       w(k) = 2.0_dp * (b % eta * rate(k) - b % eta % derivative([t]) * b % eps(k) - c(k))
+       w(k) = 2.0_dp * (b % eta * rate(k) - b % velocity(4) * b % eps(k) - c(k))
     end do
   end function angular_velocity
 
-  ! m u'.u'/2 + omega.J omega/2
-  function kinetic_energy(b, t) result(energy)
-    class(rigid_body)     , intent(in) :: b
-    type(continuous_field), intent(in) :: t
+  ! m v.v/2 + omega.J omega/2, in the velocities
+  function kinetic_energy(b) result(energy)
+    class(rigid_body), intent(in) :: b
     type(continuous_field) :: energy
-    type(continuous_field) :: w(3), v
+    type(continuous_field) :: w(3)
     integer :: i, j
-    v = b % u(1) % derivative([t])
-    energy = v * v
+    energy = b % velocity(1) * b % velocity(1)
     do i = 2, 3
-       v = b % u(i) % derivative([t])
-       energy = energy + v * v
+       energy = energy + b % velocity(i) * b % velocity(i)
     end do
     energy = (b % mass / 2.0_dp) * energy
-    w = b % angular_velocity(t)
+    w = b % angular_velocity()
     do i = 1, 3
        if (b % inertia(i, i) /= 0.0_dp) energy = energy + (b % inertia(i, i) / 2.0_dp) * w(i) * w(i)
        do j = i + 1, 3

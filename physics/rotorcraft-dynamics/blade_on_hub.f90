@@ -20,15 +20,21 @@
 ! for the beam the displacements and twist at the tip.
 !
 ! Measured: as E grows the beam's reactions approach the plate's. The
-! two about x and y, the moment of the blade's weight, are -225.9008
-! and -225.91163 at E = 7e15 and 7e17 against the plate's -225.91174,
-! the remainder falling as 1/E: the axial force of the turning on the
-! sag. The one about z falls with the step for both, 3531.5, 1764.7,
-! 882.1 at 36, 72 and 144 steps for the beam at E = 7e15, 6446.2,
-! 3223.3, 1611.7 for the plate: the dissipation of bdf(1), which the
-! driver makes up, of the first order, each formulation its own. At
-! E = 70e9 the tip has moved by 7.55e-4 along the span, -4.15e-3 along
-! the chord and -1.66e-4 along the thickness.
+! two about x and y, the moment of the blade's weight, are -225.900786
+! and -225.911634 at E = 7e15 and 7e17 against the plate's
+! -225.911743, at 36, 72 and 144 steps alike, the remainder falling as
+! 1/E: the axial force of the turning on the sag. The one about z is
+! zero to 4e-11 for both: the driver's conditions, stated at each of
+! their levels, give the hub its position, velocity and acceleration
+! at every instant, and nothing of the turning is left for bdf(1) to
+! dissipate, where with the conditions' accelerations alone stated
+! (c88e810) it fell with the step, 3531.5, 1764.7 and 882.1 for the
+! beam and 6446.2, 3223.3 and 1611.7 for the plate. At E = 70e9 the
+! tip has moved by 7.66e-4 along the span, -7.78e-4 along the chord
+! and -1.66e-4 along the thickness; along the chord -7.78e-4, -7.98e-4,
+! -8.11e-4 and -8.25e-4 at 36, 72, 144 and 288 steps against -4.15e-3,
+! -2.48e-3, -1.65e-3 and -1.24e-3 at c88e810, both near -8.3e-4 in the
+! limit, and the reaction about z is 699, 670, 694 and 815.
 !
 ! THE MINIMIZER M_h, paired with R_h (operation_minimization).
 ! Each block of instants is solved by Newton's method to 1e-13.

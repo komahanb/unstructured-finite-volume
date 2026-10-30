@@ -43,12 +43,13 @@
 ! alone, and rigid_link joins it to its cap through cap_blade_<deg>,
 ! just as when all four blades are rigid. Only beams contribute
 ! span fields and root conditions. With all blades rigid, omega is
-! time alone. The bodies' kinetic energy less their potential energy,
-! with each joint condition paired with its reaction, supplies their
-! Lagrangian density; the beams add kinetic energy less strain and
-! potential energies over the span.
-! Stationarity gives the motion laws, with initial data and the
-! beams' root conditions completing the problem.
+! time alone. The bodies' kinetic energy in their velocities less
+! their potential energy gives their equations of motion, and every
+! joint condition is stated at its three levels, the positions, the
+! velocities and the accelerations, each with a multiplier of its own
+! (multibody_dynamics, laws); the beams add kinetic energy less strain
+! and potential energies over the span. The initial data and the
+! beams' root conditions complete the problem.
 !
 ! Now let the beam thickness vary from one strip of the span to the
 ! next. With each_blade = .false., the design coordinates h1 through
@@ -143,7 +144,7 @@
 ! of bdf(2), from one step of bdf(1), the energy is 4.99432169e5 J
 ! initially, 287.675 J above that of the table's rates because of the
 ! motion the push rods' rates require. At the end of a revolution it
-! is 4.99195025e5; the hub's angle holds to 2.4e-18 at every instant
+! is 4.99120676e5; the hub's angle holds to 5.6e-17 at every instant
 ! printed. Only the drivers change the energy: the power of the
 ! reactions is -lambda dc/dt, other than zero for the drivers' alone
 ! (multibody_dynamics, mechanism), and the report gives their work to
@@ -151,23 +152,23 @@
 ! and that work differ by the error of the march and of the rule,
 !
 !      steps   E(T) - E(0)   the drivers' work   the difference
-!       36      6.827e+03       4.829e+04          -4.146e+04
-!       72      1.480e+03       1.028e+04          -8.803e+03
-!      144      1.394e+02       2.141e+03          -2.002e+03
-!      288     -1.967e+02       2.785e+02          -4.752e+02
-!      360     -2.371e+02       6.375e+01          -3.009e+02
+!       36     -5.690e+02      -3.0875e+02         -2.603e+02
+!       72     -3.727e+02      -3.0895e+02         -6.376e+01
+!      144     -3.247e+02      -3.0900e+02         -1.568e+01
+!      288     -3.129e+02      -3.0901e+02         -3.881e+00
+!      360     -3.115e+02      -3.0902e+02         -2.479e+00
 !
-! in J, falling at the second order, ratios 4.71, 4.40 and 4.21 on
+! in J, falling at the second order, ratios 4.08, 4.07 and 4.04 on
 ! halving the step; extrapolated in its square from 288 and 360
-! steps, the energy falls by 309 J over the revolution and the drivers
-! do -318 J of work. At coarse steps the error is mostly the drivers'
-! work's: the reactions are largest at the first steps, the power
-! there 2.8e7 W at 36 steps and 1.4e7 W at 72. The march meets each
-! condition at the instants, and its total rate Dc/Dt only to its
-! order: the energy's rate from the jets less the drivers' power is
-! the reactions' work on those rates, lambda Dc/Dt summed over the
-! joints' conditions and each body's norm, to 5e-14 of it at 36 steps
-! and 6e-13 at 360, where it is at most 4.7e6 and 4.8e5 W.
+! steps, the energy falls by 309.00 J over the revolution and the
+! drivers do -309.02 J of work. The drivers' work is that to 0.09
+! per cent at 36 steps: every level of the conditions is met at every
+! instant, the drivers' reactions are loads from the first step on,
+! and the difference is the march's dissipation of the energy. At 360
+! steps it is -2.455 J at 30 degrees and -2.479 J at the end: the step
+! of bdf(1) that begins the march makes nearly all of it. Under bdf(1)
+! throughout the difference is -4.623e3 J at 36 steps and -573.3 J at
+! 360, of the first order.
 !
 ! The joints are an incidence of the bodies, as the faces of a mesh
 ! are of its cells (multibody_dynamics, mechanism): a joint of two
@@ -175,78 +176,90 @@
 ! frame alone carry the external force. At every instant the forces of
 ! each joint of two bodies sum to zero exactly, and the bodies'
 ! momentum's rate less gravity is the frame's force, at most 1.095e4
-! N, to 5.1e-15 of it at 36 steps, 6.3e-15 at 72 and 8.4e-15 at 360. Without
-! the scissors, as in TACS, the upper swashplate's turn is free, held
-! to the hub by the pitch links alone as they tilt. Its lag after a
-! revolution is the march's error in its rate: 64.4 degrees at 36
-! steps of bdf(1), 10.1 at 360, 8.60 at 36 steps of bdf(2) and 2.14
-! at 72, with pitch-link tilts of 43.3, 6.1, 5.09 and 0.77 degrees.
+! N, to 6.1e-15 of it at 36 steps, 5.9e-15 at 72 and 8.4e-15 at 360,
+! the momentum's rate that of the bodies' accelerations. Without the
+! scissors, as in TACS, the upper swashplate's turn is free, held to
+! the hub by the pitch links alone as they tilt. Its lag after a
+! revolution was the march's error in its rate, measured before the
+! scissors and with the conditions' accelerations alone stated: 64.4
+! degrees at 36 steps of bdf(1), 10.1 at 360, 8.60 at 36 steps of
+! bdf(2) and 2.14 at 72, with pitch-link tilts of 43.3, 6.1, 5.09 and
+! 0.77 degrees.
 !
 ! What the assembly carries is monitored (rotorcraft_monitors), each
 ! quantity a field of time read from the reactions of the joints: the
 ! shaft's torque, power and force, the airframe's force, each pitch
 ! link's force along its axis and each servo's. The principle of
 ! virtual work certifies them at each instant (multibody_dynamics,
-! defect): the reactions' work on the part of the computed rate, and of
-! the computed acceleration, that the conditions forbid, zero for an
-! exact motion. With all blades rigid at 360 steps of bdf(2), the shaft
-! torque is -41.6 N m at the first instant and runs from -95 to 46 N m
-! from the fifth on, its mean 4.3; between them it reaches 2.54e4 N m
-! at 2 degrees and -1.05e4 at 3. The defects find the cause: zero at
-! the first instant (1e-10 W and 1e-7 W/s), the defect on the rates
-! is -4.75e5 W at the second instant and that on the accelerations
-! 1.93e10 W/s at the third and -2.0e9 at the fourth, against -111 W
-! and 1.3e6 W/s from the fifth on. The initial data are coherent and
-! the march's first steps are not: the reactions there are not loads.
-! At 36 and 72 steps the torque from the fifth instant is 1985 and 199
-! N m, its defect on the rates -1.1e5 and -1.4e4 W, half the shaft's
-! power, and at 360 -111 W, 2.4 per cent of it: the defect falls at
-! the third order, 126 from 72 to 360 steps, and that on the
-! accelerations at the second, 1.36e8 W/s at 36 steps. Under bdf(1)
-! at 36 steps the torque stays at 1.47e5 N m and the defect at -8.2e6
-! W throughout. The pitch links are in compression, -1045 N on the
-! mean and -1615 N at the end of the revolution; the servos at 90 and
-! 270 degrees carry 1632 N at 2 degrees and -808 N at the end, that at
-! 180 degrees less than 12 N. The translation of every body balances
-! to 1e-10 N. The report costs 0.5 s of 26.3 s.
+! defect): every level of the conditions is met there, and what the
+! march leaves is the departure of the computed rates q_t and v_t
+! from the velocities and accelerations the laws state, which the
+! conditions' multipliers mu and nu correct; the defects are the
+! reactions' work on it, zero for an exact motion. With all blades
+! rigid at 360 steps of bdf(2), the shaft torque runs from -96.94 N m
+! at 129 degrees to 43.51 N m at the end, its mean -54.84; at 36, 72,
+! 144 and 288 steps its least and greatest are those to 2e-5 and its
+! mean -53.45, -54.22, -54.60 and -54.80, and under bdf(1) at 36 steps
+! its least and greatest are those to 1e-4. The defect on the rates
+! is largest at the second instant, after the step of bdf(1): -8.28e6,
+! -4.15e6, -2.08e6, -1.04e6 and -8.30e5 W at 36, 72, 144, 288 and 360
+! steps, falling at the first order, and its mean -3.30e5, -7.05e4,
+! -1.60e4, -3.81e3 and -2.41e3 W at the second; that on the
+! accelerations is at most 9.23e7, 2.33e7, 5.83e6, 1.46e6 and 9.33e5
+! W/s, at the second. Under bdf(1) the mean defect on the rates is
+! -8.01e6 W at 36 steps and -8.27e5 at 360, of the first order. The
+! pitch links are in compression, -1045 N on the mean and -1615 N at
+! the end of the revolution; the servos at 90 and 270 degrees carry
+! 1514 N at the first instant and -809 N at the end, that at 180
+! degrees less than 12 N. The translation of every body balances to
+! 1e-10 N.
 !
 ! With all four blades as beams, the solve eliminates the rows that
 ! tie copies of unknowns of time alone, then solves the remaining
 ! rows directly. At 30 degrees of 144 steps, the tip of the blade at
-! zero degrees has moved by 7.82649e-4 along the span. The static
+! zero degrees has moved by 7.78121e-4 along the span. The static
 ! stretch, the span integral of centrifugal stress
 ! rho w^2 (R^2 - r^2)/2 over modulus, is 7.6583e-4. Along the chord, the
-! displacements are -2.13686e-3, -2.13816e-3, -2.13845e-3 and
-! -2.13847e-3 at 3, 5, 9 and 17 span points; the differences fall by
-! 4.5 and 15.
+! displacements are -7.64412e-4, -7.64522e-4 and -7.64582e-4 at 3, 5
+! and 9 span points, where with the conditions' accelerations alone
+! stated (c88e810) they were -2.137e-3, the drift of the root's
+! conditions. Along the span the tip's displacement at
+! 30 degrees is 7.71539e-4, 7.78121e-4 and 7.93722e-4 at 72, 144 and
+! 288 steps: the blades begin unstretched while turning, and their
+! stretch rings at the blade's first axial frequency,
+! sqrt(E/rho)/(4 L) = 848 Hz, 49 periods a revolution, which bdf(2)
+! damps less as the step falls. No start from the turning blade's
+! equilibrium is stated yet.
 !
 ! For these four beams with shared strips, at 144 steps, 5 span
 ! points and eight strips at 2 cm, mass is 2.1737794328870783 kg s,
 ! TACS's 2.173779432887122. At ks_weight = 100, ks is
-! 2.5151758681472021e-2, the same on 1 and 2 images. The stress is
-! the centrifugal stress of the turning blade, 0.162 of the yield
-! at the root at every uniform thickness, its square there 0.0262.
-! The smooth maximum is 2.51151e-2, 2.51518e-2, 2.51569e-2 and
-! 2.51574e-2 at 3, 5, 9 and 17 span points, and 3.961e-2, 2.515e-2
-! and 2.504e-2 at 72, 144 and 288 steps. Its derivative along the
-! root strip is -1.2065199020683000 by the expansion: thinning that
-! strip leaves it carrying the outer strips' load. The reverse
-! sweep agrees to 2.2e-15 along the root strip and 5.0e-15 along the
-! eight strips. The derivatives sum to 1.13e-3, a uniform thickness
-! leaving the stress as it is. Central differences with steps 5e-6,
-! 1e-5 and 2e-5 miss it by their own error, 7.681e-7, 3.073e-6 and
-! 1.229e-5, extrapolated in the step's second and fourth powers to
-! within 2.0e-10.
+! 2.3451815942831251e-2, measured on one image. The stress is the
+! centrifugal stress of the turning blade, 0.162 of the yield at the
+! root at every uniform thickness, its square there 0.0262. The
+! smooth maximum is 2.34425e-2, 2.34518e-2 and 2.34536e-2 at 3, 5 and
+! 9 span points, and 2.33140e-2, 2.34518e-2 and 2.41787e-2 at 72, 144
+! and 288 steps, rising with the axial vibration the finer steps
+! resolve. Its derivative along the root strip is
+! -0.85875488107166897 by the expansion: thinning that strip leaves it
+! carrying the outer strips' load. The reverse sweep agrees to 5.9e-15
+! along the root strip and 7.3e-15 along the eight strips. The
+! derivatives sum to 1.21e-3, a uniform thickness leaving the stress
+! nearly as it is. Central differences with steps 5e-6, 1e-5 and 2e-5
+! miss it by their own error, 4.127e-7, 1.651e-6 and 6.603e-6,
+! extrapolated in the step's second and fourth powers to within
+! 3.0e-12.
 !
 ! At 144 steps and 5 span points, the design question has a simple
 ! answer. From eight shared strips at 2 cm, with ks_bound = 0.25,
-! ks is below the bound's 0.0625 at every uniform thickness from 1 to 2 cm.
-! optimize finds every strip at its bound of 1 cm in two iterations:
-! mass is 1.0868897164435392 kg s, mu_ks is zero and each strip's
-! bound has multiplier 13.586121455544628, its mass derivative,
-! 4 rho c (L/8) 2 pi/w = 13.5861. The three scenarios together give
-! the same design in two iterations, with smooth maxima at 1 cm of
-! 2.51338e-2, 2.51312e-2 and 2.51287e-2. At 36 steps of bdf(1)
+! ks is below the bound's 0.0625 at the uniform thicknesses of 1 and 2
+! cm, 2.34340e-2 and 2.34518e-2. optimize finds every strip at its
+! bound of 1 cm in two iterations: mass is 1.0868897164435392 kg s,
+! mu_ks is zero and each strip's bound has multiplier
+! 13.586121455544628, its mass derivative, 4 rho c (L/8) 2 pi/w =
+! 13.5861. The three scenarios together give the same design in two
+! iterations, with smooth maxima at 1 cm of 2.34340e-2, 2.34414e-2 and
+! 2.34483e-2. At 36 steps of bdf(1)
 ! without the scissors, the smooth maximum was 1.676 at 2 cm, from
 ! the upper swashplate's lag; the least mass under the bound 1.25
 ! in its place left the root strip at 1.02 cm.
@@ -255,12 +268,9 @@
 ! other three are beams, each with its own strips. The following
 ! measurements use 12 steps of bdf(2), from one step of bdf(1),
 ! 5 span points and 8 strips initially at 2 cm. At 12 steps the
-! march is coarse: ks is near 5 where 144 steps give 2.5e-2. These
-! runs verify the statement and its derivatives, not the physics.
-! At the same 12-step resolution, blade = 'beam' with blades and
-! each_blade omitted prints every line as before, both with
-! sensitivities and with optimize at ks_bound = 2.24; only the
-! times differ.
+! march is coarse, and its loads are those of the motion: every level
+! of the conditions is met from the first step, where with their
+! accelerations alone stated (c88e810) ks was near 5.
 !
 ! With blades = 'rigid', 'beam', 'beam', 'beam' and
 ! each_blade = .true., there are 24 design coordinates. The beams'
@@ -268,30 +278,30 @@
 ! 2.1737794328871334 at 12 steps. Its derivative along each strip
 ! is 3.3965303638861 kg s/m, a quarter of the four beams' shared-strip
 ! derivative 13.586121455544571. Over the three beams, ks is
-! 4.9951328594446212; blade_ks at 90, 180 and 270 degrees is
-! 4.9841664260969605, 4.9837199257344640 and 4.9845371374955736.
-! The derivatives of ks by the expansion and the reverse sweep
-! agree to 1.4e-13 relative along all 24 strips. Each blade_ks has
-! derivative at most 1.1e-14 in magnitude along another blade's
-! strip: the hub and swashplates are driven, so one blade's thickness
-! does not change another blade's motion. Along their own root
-! strips the derivatives are -513.08, -513.03 and -513.11, compared
-! with -513.09 for the four beams' shared root strip. The march
-! with its 24 expansions and its adjoint took 4077 s and 633 MB.
+! 2.0273287769388516e-2; blade_ks at 90, 180 and 270 degrees is
+! 9.2865525789572675e-3, 9.2871442618353631e-3 and
+! 9.2877977685353365e-3, ks exceeding each by log(3)/100, its sum of
+! exponentials taken over three beams. The derivatives of ks by the
+! expansion and the reverse sweep agree to 8.6e-14 relative along all
+! 24 strips. Each blade_ks has derivative at most 7.4e-15 in magnitude
+! along another blade's strip: the hub and swashplates are driven, so
+! one blade's thickness does not change another blade's motion. Along
+! their own root strips the derivatives are -0.80422, -0.80428 and
+! -0.80432. The march with its 24 expansions and its adjoint took
+! 1487 MB.
 !
-! With optimize and ks_bound = 2.24, the same mixed rotor reaches
+! With optimize and ks_bound = 0.14, the same mixed rotor reaches
 ! every strip's bound of 1 cm in two iterations. The beams' mass is
-! 8.1516728733267363e-1 kg s, each stress bound is inactive, and
-! every component of mu_ks is zero. Tightening ks_bound to 2.2
-! makes each stress bound active at 4.84. At the five design iterates,
-! the three blade_ks values are above the bound by up to roughly
-! 1.45e-1, below it by up to 8.8e-2, then above it by up to
-! 1.1e-3, 1.8e-7 and 1.3e-14. Each blade_ks reaches 4.84 to
-! 1.4e-14. In azimuth order, the root strips are 1.00420219e-2,
-! 1.00415906e-2 and 1.00423813e-2 m; every other strip is at 1 cm.
-! The components of mu_ks are 3.4085047050319067e-3,
-! 3.4083674569569708e-3 and 3.4086315756461419e-3. The beams' mass
-! is 8.1559522908988735e-1 kg s; this design took 4 min 26 s.
+! 8.1516728733267363e-1 kg s, each stress bound is inactive, blade_ks
+! 9.27e-3 against 0.0196, and every component of mu_ks is zero.
+! Tightening ks_bound to 0.0962 makes each stress bound active at
+! 9.25444e-3. At the five design iterates, the three blade_ks values
+! are above the bound by up to 3.34e-5, below it by up to 2.51e-5,
+! then above it by up to 1.13e-7, 2.26e-12 and 1.4e-17. In azimuth
+! order, the root strips are 1.00100059e-2, 1.00102693e-2 and
+! 1.00107575e-2 m; every other strip is at 1 cm. The components of
+! mu_ks are 2.1355163707704619, 2.1357918795946365 and
+! 2.1361753740251794. The beams' mass is 8.1527269074451469e-1 kg s.
 !
 ! To read these results, the title names the models in azimuth order
 ! when they differ, for example 'rigid, beam, beam, beam blades'.
@@ -321,11 +331,12 @@
 ! With lagrangian, the statement is written as a formula before its
 ! march, one equation a line: the residual R where no law is paired,
 ! the Lagrangian L where the laws are paired with their multipliers.
-! The all-rigid rotor is a residual of 356 laws from stationarity of
-! the density and 364 initial data for its 26 bodies: 720 lines of
-! 876 kB. The four beams with eight shared strips are a Lagrangian, ks
-! and every law times its multiplier: 689 lines of 2.0 MB. The tree is
-! not written; the density's tree alone is 13 921 lines of 10 MB.
+! The all-rigid rotor is a residual of 1068 laws, the rows of its 182
+! coordinates, of their velocities and of their accelerations, and
+! its 174 conditions at their three levels, and 712 initial data for
+! its 26 bodies: 1781 lines of 1.99 MB. The four beams with eight
+! shared strips are a Lagrangian, ks and every law times its
+! multiplier: 1582 lines of 5.2 MB. The tree is not written.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!

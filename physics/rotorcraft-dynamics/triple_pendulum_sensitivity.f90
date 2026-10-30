@@ -4,17 +4,16 @@
 ! one second, 101 instants, with two design coordinates. s1 scales the
 ! mass of A's translation, (s1 - 1) times A's kinetic energy of
 ! translation added to the action; s2 moves the fixed point of joint 1
-! along z by (s2 - 1) 0.01 (1 - cos 2t), a condition stated at the
-! first instant by its second derivative along time, where s2 enters.
+! along z by (s2 - 1) 0.01 (1 - cos 2t), a condition that reads time,
+! s2 entering its rates through their partial in t.
 ! The objective is J, the integral over time of the square of C's fall,
 ! and the design conditions s - s_0 pair with kappa = -dJ/ds.
 !
-! At s = (1, 1), J = 3.8528427173363906: dJ/ds by the adjoint
-! -2.6054981030793269e-2 and -8.7722777922432382e-3, by the expansion
-! the same to 2.9e-13 and 2.3e-14, 7.6e-15 and 2e-16, where J itself
-! varies by 6e-15 between designs 1e-9 apart; by central differences
-! of step 1e-4 the same to 1.5e-9 and 8.3e-10, their own error. The
-! same digits on 1, 2 and 4 images.
+! At s = (1, 1), J = 3.8529588019912211: dJ/ds by the adjoint
+! -2.6035124475266319e-2 and -8.7719323555169124e-3, by the expansion
+! the same to 1.3e-15 and 1.2e-17; by central differences of step
+! 1e-4 the same to 3.0e-11 and 3.1e-11, their own error. Measured on
+! one image.
 ! The design values and the order of the expansion are read from the
 ! command line (default 1, 1, 1).
 !
@@ -96,8 +95,8 @@ program triple_pendulum_sensitivity
   call pendulum % body(omega, c, 'c', [4.5_dp, 0.0_dp, 0.0_dp], 3.0_dp, bar(3.0_dp, 3.0_dp), angular_velocity=turning)
 
   ! the design s1 in the mass of A: (s1 - 1) times A's kinetic energy of translation added
-  pendulum % density = pendulum % density + (s1 - 1.0_dp) * (1.0_dp / 2.0_dp) * (a % u(1) % derivative([t])**2 &
-       & + a % u(2) % derivative([t])**2 + a % u(3) % derivative([t])**2)
+  pendulum % density = pendulum % density + (s1 - 1.0_dp) * (1.0_dp / 2.0_dp) * (a % velocity(1)**2 &
+       & + a % velocity(2)**2 + a % velocity(3)**2)
 
   ! the design s2 in joint 1: its point moved along z by (s2 - 1) 0.01 (1 - cos 2t),
   ! whose rate at the first instant is zero

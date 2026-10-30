@@ -6,15 +6,16 @@
 ! and turn together about the vertical at 1 rad/s under gravity.
 !
 ! Each bar is a rigid body, its coordinates the displacement of its
-! centre of mass and the Euler parameters of its rotation; each joint
-! is a list of conditions paired with their reactions. The Lagrangian
-! density is the bodies' kinetic energy less their potential energy,
-! with the conditions times their reactions, and its stationarity in
-! each unknown is that unknown's law: the equations of motion and the
-! conditions of the joints, an index-three system marched by bdf(2).
-! At the first instant the initial data fix the positions and the
-! velocities, and each condition is stated by its second derivative
-! along time, which determines the reactions there.
+! centre of mass and the Euler parameters of its rotation, each with a
+! velocity and an acceleration of its own; each joint is a list of
+! conditions. The laws (multibody_dynamics, laws) are the kinematics,
+! the equations of motion from the bodies' kinetic energy less their
+! potential energy, and every condition of the joints and of the
+! bodies' norms at its three levels, c, Dc and D^2 c, each with a
+! multiplier of its own, the reaction that of D^2 c: every level holds
+! at every instant, marched by bdf(2). At the first instant the
+! initial data fix the positions and the velocities, and the
+! multipliers mu and nu of c and Dc are zero.
 !
 ! The energy is conserved by the motion and dissipated by the
 ! scheme at its order; the conditions hold at every instant. The
@@ -108,7 +109,7 @@ program triple_pendulum
   call R_h % minimize(estimate, solution, continued=.true., by=M_h)
 
   ! the energy at every instant, and the conditions of the joints
-  energy = a % kinetic_energy(t) + b % kinetic_energy(t) + c % kinetic_energy(t) &
+  energy = a % kinetic_energy() + b % kinetic_energy() + c % kinetic_energy() &
        & + a % potential_energy(pendulum % gravity) + b % potential_energy(pendulum % gravity) &
        & + c % potential_energy(pendulum % gravity)
   energy_h = energy % at(solution)

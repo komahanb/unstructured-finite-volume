@@ -89,8 +89,8 @@ with beams, the tip of the first beam with its azimuth printed.
 | `each_blade` | with strips: `.false.`, shared thicknesses; `.true.`, each beam's own thicknesses and reported `blade_ks`, with `optimize` bounding each `blade_ks` separately | `.false.` |
 | `sensitivities` | with strips: the derivatives along each thickness | `.true.` |
 | `optimize` | with strips: the least mass whose stress is bounded | `.false.` |
-| `ks_bound` | the bound of the von Mises ratio, its square bounding the smooth maximum | 0.25 |
-| `ks_weight` | the weight of the smooth maximum | 100 |
+| `ks_bound` | the bound of the von Mises ratio: the failure index, the ratio's square over its square, has its smooth maximum at most one | 0.25 |
+| `ks_weight` | the weight of the smooth maximum of the failure index | 100 |
 | `bounds` | the least and the greatest thickness | 1 cm, 2 cm |
 | `smoothness` | the largest difference of adjacent strips of the same blade | 1 mm |
 | `yield` | the yield stress | 350e6 |
@@ -100,17 +100,21 @@ with beams, the tip of the first beam with its azimuth printed.
 
 With `strips`, we can vary the beam thicknesses together or separately.
 By default, `each_blade = .false.` gives every beam the same coordinates
-`h1` through `h<strips>`. The smooth maximum `ks` of the von Mises
-function is taken over all the beams, their section corners and the
-middles of the long sides, and the span and revolutions. With
-`optimize`, this one maximum must satisfy `ks <= ks_bound^2`.
+`h1` through `h<strips>`. The smooth maximum `ks` of the failure
+index, the von Mises function over `ks_bound^2` as TACS states it, is
+taken over all the beams, their section corners and the middles of the
+long sides, and the span and revolutions, as a mean of the
+exponentials over them: it is at most the largest index, tends to it
+as `ks_weight` grows, and is the same in any unit of time and length
+and for any count of beams. The report prints the largest index at the
+nodes beside it. With `optimize`, `ks <= 1`.
 
 Set `each_blade = .true.` to give each beam its own strips. The
 function `strip` names the coordinates `h<deg>_<k>`: for example,
 `h90_1` through `h270_8` for eight strips on the beams at 90, 180 and
 270 degrees. Each beam's strip k begins at `thickness(k)`. Its own
 smooth maximum, `blade_ks`, is reported; with `optimize`, each
-`blade_ks <= ks_bound^2` has a component of `mu_ks`. The thickness
+`blade_ks <= 1` has a component of `mu_ks`. The thickness
 `bounds` apply to every strip, and `smoothness` compares adjacent
 strips within the same blade. The optimized report prints every
 thickness and every component of `mu_ks`, ordered by beam azimuth.
@@ -134,8 +138,8 @@ on one image of this workstation, four setups running at once:
   angle every 30 degrees.
 - **The blades as beams**, `blade = 'beam', steps = 144, span_points =
   5`: about 3.5 min. Printed also: the motion of the tip of the blade
-  at zero degrees, the blades' mass and the smooth maximum of their
-  stress.
+  at zero degrees, the blades' mass, and the smooth maximum of their
+  failure index beside its largest.
 - **The derivatives along the thickness of 8 strips**, adding
   `strips = 8, thickness = 8*0.02`: about 3.7 hours, the expansion
   along every strip. Printed for each strip: the mass's derivative, and the
@@ -150,18 +154,19 @@ on one image of this workstation, four setups running at once:
 
 At 144 steps of bdf(2) the blades' stress is the centrifugal stress of
 the turning blade, rho w^2 (R^2 - r^2)/2, 0.162 of the yield at the
-root at uniform thickness: the smooth maximum is 2.515e-2 at 2 cm and
-2.513e-2 at 1 cm, under the 0.0625 of `ks_bound = 0.25`, so that the
-least mass is every strip at its least thickness. A thinner root strip
-under the outer strips' load raises it: its derivative along the root
-strip's thickness is -1.2065, and the derivatives along the eight
-strips sum to 1.1e-3. Five points of the span resolve the smooth maximum
-to 2.2e-4 of its value at 17; 72 steps overstate it by 58 per cent,
-144 and 288 agree to 0.46 per cent. At 36 steps of bdf(1) without the
-rotating scissors the upper swashplate lagged the hub by 64 degrees
-and the stress was 1.29 times the yield; the costs of the case as TACS
-states it in `doc/rotorcraft-optimization.md` were measured on that
-march.
+root at uniform thickness, a failure index of 0.42 at `ks_bound =
+0.25`. The march reports a largest index of 0.700 and `ks` 0.607 at 2
+cm: the blades are let go unstretched and their axial vibration adds
+to it. At 2 and 1 cm `ks` is 0.607, below one, so that the least
+mass is every strip at its least thickness, 1.0868897164435392 kg s,
+found in two iterations. A thinner root strip under the outer
+strips' load raises the stress: on 6 steps, 3 span points and two
+strips, the derivative of `ks` along the root strip is -26.349, the
+expansion, the reverse sweep and central differences agreeing to
+1.9e-10. At 36 steps of bdf(1) without the rotating scissors the upper
+swashplate lagged the hub by 64 degrees and the stress was 1.29 times
+the yield; the costs of the case as TACS states it in
+`doc/rotorcraft-optimization.md` were measured on that march.
 
 To check the model and thickness choices together, consider a rigid
 blade at zero degrees and beams at the other three azimuths, each with
@@ -173,28 +178,25 @@ its own strips:
       strips = 8, thickness = 8*0.02, sensitivities = .true.
     /
 
-These measurements use 12 steps of bdf(2) from one step of bdf(1).
-The march is coarse: the smooth maximum is near 5 where 144 steps
-give 2.5e-2. They verify the statement and its derivatives, not the
-physics. At this same resolution, `blade = 'beam'` with `blades` and
-`each_blade` omitted prints every line as before, with sensitivities
-and with `optimize` at `ks_bound = 2.24`; only the times differ.
+These measurements use coarse marches of bdf(2) from one step of
+bdf(1). Their loads are those of the motion: every level of the joints'
+conditions is met from the first step.
 
-- **Three beams with separate strips:** 24 design coordinates, with
-  the tip at 90 degrees reported. The march, its 24 expansions and
-  its adjoint took 4077 s and 633 MB. The beams' mass is
-  1.6303345746653470 kg s, three quarters of the four beams'
-  2.1737794328871334 at 12 steps. The derivatives of `ks` by expansion
-  and reverse sweep agree to 1.4e-13 relative along all 24 strips.
-- **The same rotor with `optimize = .true.`:** at `ks_bound = 2.24`,
-  two iterations put every strip at its bound of 1 cm. The beams'
-  mass is 8.1516728733267363e-1 kg s; each stress bound is inactive
-  and every component of `mu_ks` is zero. At `ks_bound = 2.2`, all
-  three stress bounds are active. Five iterations take 4 min 26 s,
-  giving each `blade_ks` at 4.84 to 1.4e-14 and mass
-  8.1559522908988735e-1 kg s. Only the root strips remain above
-  1 cm; the program's header records their thicknesses and multipliers.
-
+- **Three beams with separate strips**, at 6 steps, 3 span points and
+  two strips: six design coordinates. The beams' mass is
+  1.6303345746653486 kg s, three quarters of the four beams'. `ks` over
+  the three beams is 0.40138 and each `blade_ks` 0.40136 to 0.40139:
+  the smooth maximum of three like blades is that of one. The
+  derivatives of `ks` by expansion and reverse sweep agree to 2.5e-13
+  relative along all six strips, and each `blade_ks` moves by at most
+  9.2e-12 along another blade's strips: the driven hub decouples them.
+- **The same rotor with `optimize = .true.`**, at 12 steps, 5 span
+  points and eight strips: at `ks_bound = 0.25` two iterations put every
+  strip at its bound of 1 cm, mass 8.1516728733267363e-1 kg s, each
+  stress bound inactive. At `ks_bound = 0.16` all three are active: six
+  iterations bring each `blade_ks` to one within 5.1e-14, the root
+  strips to 1.032 cm and the mass to 8.1847169919702012e-1 kg s; the
+  largest index is 1.067, the gap of the mean at `ks_weight = 100`.
 ## Drawing the motion in ParaView
 
 Set `meshes` to the TACS case's surface meshes,

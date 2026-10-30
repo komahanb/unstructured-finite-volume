@@ -64,10 +64,16 @@
 ! To measure the cost of these thicknesses, mass integrates the
 ! beams' mass over the revolutions, in kg s; the rigid blades' mass
 ! is not counted. To measure their stress, ks is the smooth maximum
-! (operation_field, maximum) of the von Mises function over all the
-! beams, the corners and the middles of the long sides of their
-! sections, and the revolutions. With each_blade, blade_ks also gives
-! each beam's own smooth maximum, in the order of flexible.
+! (operation_field, maximum) of the failure index, the von Mises
+! function, the square of the von Mises stress over the yield, over
+! ks_bound^2, as TACS states it: at most one where the stress is
+! within its bound. It is taken over all the beams, the corners and
+! the middles of the long sides of their sections, and the
+! revolutions, as a mean of the exponentials over them, so that it is
+! at most the largest index and tends to it as ks_weight grows; the
+! report prints that largest, at the nodes, beside it. With
+! each_blade, blade_ks also gives each beam's own smooth maximum, in
+! the order of flexible.
 !
 ! We can first hold the thicknesses at their setup values and ask
 ! how these quantities change with each design coordinate. The
@@ -81,8 +87,8 @@
 !
 ! To find thicknesses of least mass, optimize releases those fixed
 ! values and makes mass the objective. With shared strips, ks must
-! be at most ks_bound^2. With each_blade, each beam's blade_ks must
-! be at most ks_bound^2, and mu_ks has one component per beam. Every
+! be at most one. With each_blade, each beam's blade_ks must be at
+! most one, and mu_ks has one component per beam. Every
 ! strip lies within bounds; smoothness limits the difference
 ! between adjacent strips of the same blade. Several scenarios
 ! retain one set of design coordinates: each scenario has its own
@@ -115,13 +121,15 @@
 !                   beam's own strips and reported blade_ks, with
 !                   optimize bounding each blade_ks separately
 !      yield        the yield stress, 350e6
-!      ks_weight    the weight of the smooth maximum of the stress
+!      ks_weight    the weight of the smooth maximum of the failure
+!                   index, 100
 !      sensitivities with strips, the functions' derivatives along each
 !                   thickness (.true.), or the functions alone
 !      optimize     with strips, find the least mass under the stress,
 !                   thickness and smoothness bounds (.false. by default)
-!      ks_bound     the bound of the von Mises ratio, 0.25; its square
-!                   bounds the smooth maximum in each scenario
+!      ks_bound     the bound of the von Mises ratio, 0.25: the failure
+!                   index is the ratio's square over its square, and
+!                   its smooth maximum is at most one in each scenario
 !      bounds       the least and the greatest thickness, 0.01 and 0.02
 !      smoothness   the largest difference of adjacent strips of the
 !                   same blade, 1e-3
@@ -234,74 +242,69 @@
 ! For these four beams with shared strips, at 144 steps, 5 span
 ! points and eight strips at 2 cm, mass is 2.1737794328870783 kg s,
 ! TACS's 2.173779432887122. At ks_weight = 100, ks is
-! 2.3451815942831251e-2, measured on one image. The stress is the
-! centrifugal stress of the turning blade, 0.162 of the yield at the
-! root at every uniform thickness, its square there 0.0262. The
-! smooth maximum is 2.34425e-2, 2.34518e-2 and 2.34536e-2 at 3, 5 and
-! 9 span points, and 2.33140e-2, 2.34518e-2 and 2.41787e-2 at 72, 144
-! and 288 steps, rising with the axial vibration the finer steps
-! resolve. Its derivative along the root strip is
-! -0.85875488107166897 by the expansion: thinning that strip leaves it
-! carrying the outer strips' load. The reverse sweep agrees to 5.9e-15
-! along the root strip and 7.3e-15 along the eight strips. The
-! derivatives sum to 1.21e-3, a uniform thickness leaving the stress
-! nearly as it is. Central differences with steps 5e-6, 1e-5 and 2e-5
-! miss it by their own error, 4.127e-7, 1.651e-6 and 6.603e-6,
-! extrapolated in the step's second and fourth powers to within
-! 3.0e-12.
+! 0.60724238595424351, measured on one image, and the largest failure
+! index at the nodes 0.70034553957483681. The stress of the turning
+! blade is its centrifugal stress, 0.162 of the yield at the root at
+! every uniform thickness, its square there 0.0262 and its failure
+! index 0.42; the excess of the largest is the axial vibration of the
+! blades let go unstretched (above). On a coarser march, 6 steps, 3
+! span points and two strips at 2 cm, ks is 0.40137971192185540 and
+! its largest 0.44520238398743467; its derivative along the root strip
+! is -26.349053321773173 by the expansion: thinning that strip leaves
+! it carrying the outer strip's load. The reverse sweep agrees to
+! 3.5e-13 along the root strip and 1.7e-12 along the other. Central
+! differences with steps 5e-6, 1e-5 and 2e-5 miss it by their own
+! error, 2.708e-6, 1.083e-5 and 4.334e-5, extrapolated in the step's
+! second and fourth powers to within 1.9e-10.
 !
 ! At 144 steps and 5 span points, the design question has a simple
-! answer. From eight shared strips at 2 cm, with ks_bound = 0.25,
-! ks is below the bound's 0.0625 at the uniform thicknesses of 1 and 2
-! cm, 2.34340e-2 and 2.34518e-2. optimize finds every strip at its
-! bound of 1 cm in two iterations: mass is 1.0868897164435392 kg s,
-! mu_ks is zero and each strip's bound has multiplier
-! 13.586121455544628, its mass derivative, 4 rho c (L/8) 2 pi/w =
-! 13.5861. The three scenarios together give the same design in two
-! iterations, with smooth maxima at 1 cm of 2.34340e-2, 2.34414e-2 and
-! 2.34483e-2. At 36 steps of bdf(1)
-! without the scissors, the smooth maximum was 1.676 at 2 cm, from
-! the upper swashplate's lag; the least mass under the bound 1.25
-! in its place left the root strip at 1.02 cm.
+! answer. From eight shared strips at 2 cm, with ks_bound = 0.25, ks
+! is below one at the uniform thicknesses of 2 and 1 cm, 0.60724 and
+! 0.60718. optimize finds every strip at its bound of 1 cm in two
+! iterations: mass is 1.0868897164435392 kg s, mu_ks is zero and each
+! strip's bound has multiplier 13.586121455544628, its mass
+! derivative, 4 rho c (L/8) 2 pi/w = 13.5861.
+! At 36 steps of bdf(1) without the scissors, the smooth maximum was
+! 1.676 at 2 cm, from the upper swashplate's lag; the least mass under
+! the bound 1.25 in its place left the root strip at 1.02 cm.
 !
 ! Suppose instead that the blade at zero degrees is rigid and the
 ! other three are beams, each with its own strips. The following
-! measurements use 12 steps of bdf(2), from one step of bdf(1),
-! 5 span points and 8 strips initially at 2 cm. At 12 steps the
-! march is coarse, and its loads are those of the motion: every level
-! of the conditions is met from the first step, where with their
-! accelerations alone stated (c88e810) ks was near 5.
+! measurements use coarse marches of bdf(2), from one step of
+! bdf(1), with strips initially at 2 cm. Their loads are those of the
+! motion: every level of the conditions is met from the first step,
+! where with their accelerations alone stated (c88e810) the stress at
+! 12 steps was near 200 times its value.
 !
 ! With blades = 'rigid', 'beam', 'beam', 'beam' and
-! each_blade = .true., there are 24 design coordinates. The beams'
-! mass is 1.6303345746653470 kg s, three quarters of the four beams'
-! 2.1737794328871334 at 12 steps. Its derivative along each strip
-! is 3.3965303638861 kg s/m, a quarter of the four beams' shared-strip
-! derivative 13.586121455544571. Over the three beams, ks is
-! 2.0273287769388516e-2; blade_ks at 90, 180 and 270 degrees is
-! 9.2865525789572675e-3, 9.2871442618353631e-3 and
-! 9.2877977685353365e-3, ks exceeding each by log(3)/100, its sum of
-! exponentials taken over three beams. The derivatives of ks by the
-! expansion and the reverse sweep agree to 8.6e-14 relative along all
-! 24 strips. Each blade_ks has derivative at most 7.4e-15 in magnitude
-! along another blade's strip: the hub and swashplates are driven, so
-! one blade's thickness does not change another blade's motion. Along
-! their own root strips the derivatives are -0.80422, -0.80428 and
-! -0.80432. The march with its 24 expansions and its adjoint took
-! 1487 MB.
+! each_blade = .true., at 6 steps, 3 span points and two strips, there
+! are six design coordinates. The beams' mass is 1.6303345746653486
+! kg s, three quarters of the four beams' 2.1737794328871329. Over the
+! three beams ks is 0.40137903097150646; blade_ks at 90, 180 and 270
+! degrees is 0.40135841413147599, 0.40138833971284671 and
+! 0.40139030713812501, beside their largest indices 0.44483, 0.44453
+! and 0.44473: a mean over the components and the measure, the smooth
+! maximum of three like blades is that of one. The derivatives of ks
+! by the expansion and the reverse sweep agree to 2.5e-13 relative
+! along all six strips. Each blade_ks has derivative at most 9.2e-12
+! in magnitude along another blade's strip, 3.5e-13 of its own: the
+! hub and swashplates are driven, so one blade's thickness does not
+! change another blade's motion.
 !
-! With optimize and ks_bound = 0.14, the same mixed rotor reaches
-! every strip's bound of 1 cm in two iterations. The beams' mass is
-! 8.1516728733267363e-1 kg s, each stress bound is inactive, blade_ks
-! 9.27e-3 against 0.0196, and every component of mu_ks is zero.
-! Tightening ks_bound to 0.0962 makes each stress bound active at
-! 9.25444e-3. At the five design iterates, the three blade_ks values
-! are above the bound by up to 3.34e-5, below it by up to 2.51e-5,
-! then above it by up to 1.13e-7, 2.26e-12 and 1.4e-17. In azimuth
-! order, the root strips are 1.00100059e-2, 1.00102693e-2 and
-! 1.00107575e-2 m; every other strip is at 1 cm. The components of
-! mu_ks are 2.1355163707704619, 2.1357918795946365 and
-! 2.1361753740251794. The beams' mass is 8.1527269074451469e-1 kg s.
+! With optimize and ks_bound = 0.25, at 12 steps, 5 span points and
+! eight strips, the same mixed rotor reaches every strip's bound of 1
+! cm in two iterations: the beams' mass is 8.1516728733267363e-1 kg s,
+! each blade_ks 0.41 against one and every component of mu_ks zero. At
+! ks_bound = 0.16 each stress bound is active. At the six design
+! iterates the three blade_ks values are above one by up to 9.73e-2,
+! below it by up to 7.21e-2, then above it by up to 6.33e-3, 2.94e-5,
+! 6.48e-10 and 5.1e-14. In azimuth order the root strips are
+! 1.03228387e-2, 1.03261217e-2 and 1.03239182e-2 m; every other strip
+! is at 1 cm. The components of mu_ks are 1.4982058516180848e-2,
+! 1.4999420367153604e-2 and 1.4987626815541213e-2, and the beams' mass
+! is 8.1847169919702012e-1 kg s. The largest indices are 1.0659,
+! 1.0668 and 1.0662: the peak exceeds the bound by 6.7 per cent at
+! this weight, the gap of the mean that a larger ks_weight closes.
 !
 ! To read these results, the title names the models in azimuth order
 ! when they differ, for example 'rigid, beam, beam, beam blades'.
@@ -721,10 +724,13 @@ contains
 
     ! To compare thickness distributions, mass integrates the beams'
     ! mass over the revolutions. A rigid blade's constant mass is excluded.
-    ! ks measures the smooth maximum of the beams' von Mises function
-    ! over their sections, span and revolutions. Each beam contributes
-    ! six stress fields, at the corners and middles of the long sides;
-    ! with each_blade, blade_ks(s) reduces those of flexible(s) alone.
+    ! ks measures the smooth maximum of the beams' failure index, the
+    ! von Mises function over ks_bound^2, at most one where the stress
+    ! is within its bound, over their sections, span and revolutions.
+    ! Each beam contributes six indices, at the corners and middles of
+    ! the long sides; with each_blade, blade_ks(s) reduces those of
+    ! flexible(s) alone. The report prints each beside its peak, the
+    ! largest index at the nodes.
     if (size(flexible) > 0) then
        if (each_blade .and. strips > 0) then
           line_mass = density * chord * h(1)
@@ -736,6 +742,9 @@ contains
           mass = integral(real(size(flexible), dp) * density * chord * h(1), over=omega)
        end if
        stresses = [(beams(flexible(s)) % stress(yield), s = 1, size(flexible))]
+       do k = 1, size(stresses)
+          stresses(k) = (1.0_dp / ks_bound**2) * stresses(k)
+       end do
        ks       = maximum(continuous_field(omega, stresses), over=omega, weight=ks_weight)
        if (each_blade) then
           do s = 1, size(flexible)
@@ -772,10 +781,10 @@ contains
        if (strips > 0 .and. optimize .and. .not. marched) then
           allocate(limits(size(stresses)))
           do k = 1, size(stresses)
-             limits(k) = stresses(k) - ks_bound**2
+             limits(k) = stresses(k) - 1.0_dp
           end do
           if (each_blade) then
-             ! One stress inequality per beam: blade_ks(s) <= ks_bound^2.
+             ! One stress inequality per beam: blade_ks(s) <= 1.
              ! mu_ks consequently has one component for each flexible(s).
              bounded = [(maximum(continuous_field(omega, limits(6 * s - 5:6 * s)), over=omega, weight=ks_weight), &
                   &      s = 1, size(flexible))]
@@ -947,20 +956,22 @@ contains
                & hub_eps((k - 1) * np + 1) - sin(speed * omega_h % instant(k) / 2.0_dp), tip_h % value(k * np, :)
        end do
 
-       ! Report mass and ks over the beams, then with each_blade the
+       ! Report mass and ks over the beams, each beside the largest
+       ! failure index at the nodes, then with each_blade the
        ! individual blade_ks values in flexible order. Their expansion
        ! derivatives follow the mass and the two ks derivatives in each
        ! row of the table; designs supplies every coordinate's name.
        mass_h = mass % at(solution)
        ks_h   = ks % at(solution)
        print '(a, es24.16)', '   the blades'' mass over the revolutions, kg s     ', mass_h % value(1, 1)
-       print '(a, es24.16)', '   the smooth maximum of their von Mises function   ', ks_h % value(1, 1)
+       print '(a, es24.16)', '   the smooth maximum of their failure index      ', ks_h % value(1, 1)
+       print '(a, es24.16)', '   the largest failure index at the nodes         ', ks % peak(solution)
        if (each_blade) then
           allocate(blade_ks_h(size(flexible)))
           do s = 1, size(flexible)
              blade_ks_h(s) = blade_ks(s) % at(solution)
-             print '(a, a, a, es24.16)', '   the smooth maximum of the blade at ', degrees(flexible(s) - 1), '  ', &
-                  & blade_ks_h(s) % value(1, 1)
+             print '(a, a, a, 2es24.16)', '   the smooth maximum and the largest of the blade at ', &
+                  & degrees(flexible(s) - 1), '  ', blade_ks_h(s) % value(1, 1), blade_ks(s) % peak(solution)
           end do
        end if
        if (strips > 0 .and. optimize) then

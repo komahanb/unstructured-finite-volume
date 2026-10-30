@@ -232,6 +232,7 @@ module operation_field
      procedure :: at             => field_at
      procedure :: differential   => field_differential
      procedure :: functional     => functional_over
+     procedure :: peak           => maximum_peak
 
      ! The queries
      procedure :: num_components => field_num_components
@@ -543,20 +544,23 @@ contains
   end function integral
 
   !===================================================================!
-  ! Returns the smooth maximum of the components of a field over a
-  ! factor of its manifold, of the weight rho > 0, the aggregate of
-  ! Kreisselmeier and Steinhauser:
+  ! Returns the smooth maximum of the n components of a field over a
+  ! factor of its manifold of measure V, of the weight rho > 0, the
+  ! aggregate of Kreisselmeier and Steinhauser as a mean:
   !
-  !      log( integral of the sum over i of exp(rho f_i) ) / rho,
-  !
-  ! which tends to the largest f_i over the factor as rho grows. On a
-  ! solution it is
-  !
-  !      m + log( integral of the sum over i of exp(rho (f_i - m)) )
+  !      log( integral of (exp(rho f_1) + ... + exp(rho f_n)) / (n V) )
   !        / rho,
   !
-  ! m the largest f_i at the nodes, so that no exponential exceeds one;
-  ! along the design, the derivative of the logarithm.
+  ! at most the largest f_i over the factor and tending to it as rho
+  ! grows, the same in any unit of the factor's measure and for any
+  ! count of components. On a solution it is
+  !
+  !      m + log( integral of (exp(rho (f_1 - m)) + ...
+  !        + exp(rho (f_n - m))) / (n V) ) / rho,
+  !
+  ! m the largest f_i at the nodes, so that no exponential exceeds one,
+  ! V the integral of one by the same rule; along the design, the
+  ! derivative of the logarithm, V fixed.
   !===================================================================!
 
   function maximum(f, over, weight) result(this)
@@ -1075,6 +1079,25 @@ contains
   end function maximum_over
 
   !===================================================================!
+  ! Returns the peak of a smooth maximum on a solution: the largest of
+  ! its components at the nodes, or at the points, of nonzero measure,
+  ! which the smooth maximum approaches from below as its weight grows
+  !===================================================================!
+
+  function maximum_peak(this, solution) result(m)
+
+    class(continuous_field), intent(in) :: this
+    type(discrete_field)   , intent(in) :: solution
+    real(dp)                            :: m
+
+    real(dp), allocatable :: total(:), gradient(:,:,:), partial(:,:)
+
+    if (.not. this % weight > 0.0_dp) error stop 'operation_field: a peak is of a smooth maximum'
+    call maximum_parts(this, solution, m, total, gradient, partial)
+
+  end function maximum_peak
+
+  !===================================================================!
   ! Returns the largest component m, and the integral I of the shifted
   ! exponentials with its differential, in every column; density, the
   ! shifted exponentials at the nodes. The largest is taken over the
@@ -1093,7 +1116,7 @@ contains
     type(expression)       :: summed, g
     real(dp), allocatable  :: q(:), w(:), values(:), gd(:), position(:)
     integer , allocatable  :: slot(:)
-    real(dp)               :: value, measure
+    real(dp)               :: value, measure, volume
     integer                :: i, p, k, nnodes
     logical                :: over_nodes
 
@@ -1116,7 +1139,8 @@ contains
        nnodes = size(solution % jet, 2)
     end if
     values = solution % on % expansion % values()
-    m = -huge(1.0_dp)
+    m      = -huge(1.0_dp)
+    volume = 0.0_dp
     do i = 1, size(this % component)
        g = jet_form(this % component(i))
        if (over_nodes .and. allocated(solution % node_rule)) then
@@ -1144,12 +1168,16 @@ contains
              end do
           end if
           if (measure == 0.0_dp) cycle
+          if (i == 1) volume = volume + measure
           call g % gradient_at(q, values, value, w, position, gd)
           m = max(m, value)
        end do
     end do
     if (over_nodes) then
-       if (any(solution % node_image /= this_image())) call co_max(m)
+       if (any(solution % node_image /= this_image())) then
+          call co_max(m)
+          call co_sum(volume)
+       end if
     end if
 
     ! the integral of the shifted exponentials, and the logarithm
@@ -1157,6 +1185,7 @@ contains
     do i = 2, size(this % component)
        summed = summed + exp(this % weight * (this % component(i) - m))
     end do
+    summed  = summed / (size(this % component) * volume)
     shifted = this
     shifted % weight    = 0.0_dp
     shifted % component = [summed]

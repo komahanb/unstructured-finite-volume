@@ -138,6 +138,7 @@ module operation_family
      procedure :: accuracy           => family_accuracy
      procedure :: step_ratio_bound   => family_step_ratio_bound
      procedure :: num_stages         => family_num_stages
+     procedure :: ends_on_stage      => family_ends_on_stage
      procedure :: stage_weight       => family_stage_weight
      procedure :: stage_abscissa     => family_stage_abscissa
      procedure :: step_quadrature    => family_step_quadrature
@@ -381,6 +382,22 @@ contains
     family_num_stages = size(this % b)
 
   end function family_num_stages
+
+  !===================================================================!
+  ! Returns whether a tableau ends its step on its last stage: a DIRK
+  ! tableau whose weights are its last row, b_j = a_sj (stiffly
+  ! accurate), so that q_k = Q_s and the instant ahead is that stage
+  !===================================================================!
+
+  pure logical function family_ends_on_stage(this)
+
+    class(family), intent(in) :: this
+
+    family_ends_on_stage = .false.
+    if (this % geometry /= FAMILY_DIRK) return
+    family_ends_on_stage = all(this % b == this % a(size(this % b), :))
+
+  end function family_ends_on_stage
 
   !===================================================================!
   ! Returns the weight b_i of a stage

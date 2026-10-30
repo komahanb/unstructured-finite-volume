@@ -313,6 +313,9 @@ module operation_residual_operator
   !
   !      where m_k = instant_moment(k)
   !
+  ! Of a family that ends on its last stage the instant k + 1 is that
+  ! stage, m_(k+1) = m_k + num_stages.
+  !
   ! The point manifold is the block of one moment, without a history.
   ! Where the block is linearized, inputs are the rows' inputs at q, by
   ! which their jacobian is formed there, and owner the image of every

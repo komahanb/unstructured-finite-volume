@@ -6099,6 +6099,9 @@ contains
   !      the moment of instant k         the instant's own position
   !      the moment of stage i of the    t_(k-1) + c_i h_k, at the
   !        step into instant k           cell's centre
+  !
+  ! The last stage of a family that ends on it is the instant k, at
+  ! the instant's own position.
   !===================================================================!
 
   function block_positions(this, scheme, first, n, instant_moment, stage_moment) result(positions)
@@ -6120,7 +6123,7 @@ contains
        if (k == 1) cycle
        do i = 1, size(stage_moment, 2)
           m = stage_moment(k - 1, i)
-          if (m == 0) cycle
+          if (m == 0 .or. m == instant_moment(k)) cycle
           do c = 1, ncells
              positions(:, (m - 1) * ncells + c) = this % points % position(this % points % point_of(first + k - 2, c))
              positions(1, (m - 1) * ncells + c) = this % points % instant(first + k - 2) &
@@ -6210,18 +6213,25 @@ contains
     if (staged) s = scheme % num_stages()
 
     ! the moments: instant k of the block at instant_moment(k), and
-    ! when staged, stage i of the step into instant k+1 at stage_moment(k, i)
+    ! when staged, stage i of the step into instant k+1 at stage_moment(k, i);
+    ! of a family that ends on its last stage, the instant k+1 is that
+    ! stage, one moment
+    !
+    !      moment    m_k | m_k + 1 ... m_k + s - 1 | m_k + s
+    !                q_k   Q_1  ...  Q_(s-1)         Q_s = q_(k+1)
     allocate(instant_moment(n), stage_moment(max(n - 1, 1), max(s, 1)), source=0)
     nm = 0
     do k = 1, n
        if (k > 1 .and. staged) then
           do i = 1, s
+             if (i == s .and. scheme % ends_on_stage()) exit
              nm = nm + 1
              stage_moment(k - 1, i) = nm
           end do
        end if
        nm = nm + 1
        instant_moment(k) = nm
+       if (k > 1 .and. staged .and. scheme % ends_on_stage()) stage_moment(k - 1, s) = nm
     end do
 
     width    = stride * ncells
@@ -6300,6 +6310,10 @@ contains
                 if (moving) call weight_table(steps, spread(first + k, 1, s + 2), table)
                 if (pinned) call instant_table(steps, spread(first + k, 1, s + 2), itable)
                 do j = 1, connectivity % num_edges()
+                   ! the instant ahead of a family that ends on its last
+                   ! stage is that stage: its quadrature, b_j = a_sj, is
+                   ! the stage's own relation
+                   if (scheme % ends_on_stage() .and. connectivity % edge_head(j) == s + 2) cycle
                    do c = 1, ncells
                       e = e + 1
                       determined(e) = at_of(moment_of(connectivity % edge_head(j), k), c) &
@@ -6632,7 +6646,8 @@ contains
 
     ! the estimate: the tuple at each instant; at a stage of the step
     ! into instant k + 1, the stage solved before when solved_stages,
-    ! the tuple of instant k otherwise
+    ! the tuple of instant k otherwise, the last stage of a family that
+    ! ends on it being the instant k + 1
     allocate(blk % q(unknowns))
     if (solved_stages) then
        call blk % from_points(EVERY_MOMENT, lb, tuple, blk % q, stages)
@@ -6640,6 +6655,7 @@ contains
        call blk % from_points(EVERY_MOMENT, lb, tuple, blk % q)
        do k = 1, n - 1
           do i = 1, s
+             if (stage_moment(k, i) == blk % instant_moment(k + 1)) cycle
              do c = 1, ncells
                 blk % q(at_of(stage_moment(k, i), c) + 1:at_of(stage_moment(k, i), c) + stride) = &
                      & tuple(:, c, first + k - 1)
@@ -7587,12 +7603,14 @@ contains
           end do
        end do
        ! the objective's differential at the stages, the seeds of the
-       ! stage quadrature
+       ! stage quadrature, added to the instant's where the last stage
+       ! is the instant ahead
        do k = 1, n - 1
           do i = 1, blk % num_stages
              do c = 1, blk % num_cells
                 base = blk % tuple_at(blk % instant_moment(k) + i, c)
-                rhs(base + 1:base + stride) = -gradient(1:stride, stage_node(blk % first + k, i, c), column)
+                rhs(base + 1:base + stride) = rhs(base + 1:base + stride) &
+                     & - gradient(1:stride, stage_node(blk % first + k, i, c), column)
              end do
           end do
        end do

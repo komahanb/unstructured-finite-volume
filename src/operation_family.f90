@@ -623,11 +623,11 @@ contains
   !      q_k   <--   q_(k-1), Q'_1, Q'_2
   !
   ! The top degree has no row of the family: at every stage and at the
-  ! instant ahead it is the law's own row; at the instant ahead, whose
-  ! lower degrees the family fixes, a law that reads no component of
-  ! top degree in its form at the first instant (operation_lagrangian,
-  ! initial_form). Degree outer, stage inner; within a row the instant
-  ! behind precedes the stages. Each degree below the top has
+  ! instant ahead it is the law's own row, the law as stated; at the
+  ! instant ahead, whose lower degrees the family fixes, with the rows
+  ! of the projection's corrections (operation_lagrangian,
+  ! projection_form). Degree outer, stage inner; within a row the
+  ! instant behind precedes the stages. Each degree below the top has
   ! s (s + 1) / 2 + 2 s + 1 edges.
   !===================================================================!
 

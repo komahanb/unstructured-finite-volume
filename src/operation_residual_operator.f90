@@ -182,13 +182,12 @@ module operation_residual_operator
      ! copies and zero coefficients of the unknowns of time alone,
      ! eliminated before a direct solve of the rest
      logical                    , allocatable           :: tying(:)
-     ! At a reduced point, a moment at which the law is stated in its
-     ! form at the first instant (block_rows), rule j is
-     ! rules(variant(j)): the reduced rule's, a law that reads no
-     ! component of top degree stated by its derivative along time
-     ! (initial_form), appended to the rules, and rule j itself where
-     ! the law reads one. Under a projection on the cells the flags are
-     ! of the sites, a site reduced where its instance's moment is.
+     ! At a reduced point, a corrected instant (block_rows), rule j is
+     ! rules(variant(j)): the row of a correction of the projection
+     ! (projection_form), appended to the rules, and rule j itself
+     ! where the law is the same there. Under a projection on the cells
+     ! the flags are of the sites, a site reduced where its instance's
+     ! moment is.
      integer                    , allocatable           :: variant(:)
      logical                    , allocatable , private :: reduced_point(:)
      ! The count of the rules, one per multiplier, their variants after

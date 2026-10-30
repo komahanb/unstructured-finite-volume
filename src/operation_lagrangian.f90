@@ -368,19 +368,13 @@ module operation_lagrangian
      type(expression)               , allocatable :: flux
      integer                        , allocatable :: tested(:,:)
      type(element_quadrature)       , allocatable :: elements
-     ! The rule at the manifold's first instant, where a law the initial
-     ! data satisfy is stated by its derivative along time; unallocated
-     ! when no law is. Projected, the flux form there
-     type(expression)               , allocatable :: initial_rule
-     type(expression)               , allocatable :: initial_flux
-     ! the derivatives along time initial_form takes of each law, zero
-     ! for a law it states as it is, and the laws it differentiates
-     integer                        , allocatable :: initial_order(:)
-     logical                        , allocatable :: initial_varying(:)
+     ! The laws that read no component of top degree along time, whose
+     ! rows the initial data take at the manifold's first instant
+     logical                        , allocatable :: data_rows(:)
      ! The projection of the explicit instants (projection_form): the
-     ! rule at an explicit instant ending a step of a family that
-     ! marches by stages, the laws that differ there from the rule at
-     ! its stages, the count of the unknowns it adds, and the unknown z
+     ! rule at an explicit instant ending a step of a family whose end
+     ! is a quadrature of its stages, the laws that differ there from
+     ! the rule, the count of the unknowns it adds, and the correction z
      ! of each order along time and field, zero where there is none
      type(expression)               , allocatable :: projection_rule
      logical                        , allocatable :: projection_varying(:)
@@ -388,9 +382,9 @@ module operation_lagrangian
      integer                        , allocatable :: projection_field(:,:)
      ! The laws of the rules, the stationarities of each rule's
      ! Lagrangian in its multipliers, formed once for every block: of
-     ! the rule (projected, the flux), of the rule at the first instant
-     ! and of the rule at the corrected instants
-     type(expression)               , allocatable :: rule_laws(:), initial_rule_laws(:), projection_rule_laws(:)
+     ! the rule (projected, the flux) and of the rule at the corrected
+     ! instants
+     type(expression)               , allocatable :: rule_laws(:), projection_rule_laws(:)
      ! each block after the first starts from the solution at the last
      ! instant before it (minimize, continued)
      logical                                      :: continued = .false.
@@ -1071,19 +1065,19 @@ contains
        error stop 'operation_lagrangian: an unknown of time alone on a manifold of space is stated under a &
             &projection on the cells, which tests its equation with the weight alone'
     end if
-    if (present(time) .and. .not. allocated(image % elements)) call initial_form(image, term(whole_term))
-    ! a family that marches by stages with a law that initial_form
-    ! differentiates: the explicit instants projected
-    if (present(time) .and. .not. allocated(image % elements) .and. allocated(image % initial_rule)) then
-       if (any([(marches_by_stages(time % scheme(k), top_degree(image % rule, image % manifold % num_unknowns) + 1), &
-            & k = 1, time % num_blocks())])) call projection_form(image, term(whole_term))
+    if (present(time) .and. .not. allocated(image % elements)) call data_form(image, term(whole_term))
+    ! a block that steps by a family whose step ends on a quadrature of
+    ! its stages, with a law that reads no component of top degree: the
+    ! explicit instants projected
+    if (present(time) .and. .not. allocated(image % elements)) then
+       if (steps_on_quadrature(time, points, top_degree(image % rule, image % manifold % num_unknowns) + 1)) then
+          call projection_form(image, term(whole_term))
+       end if
     end if
     if (allocated(image % elements)) then
        image % rule_laws = stationarities(image % flux)
-       if (allocated(image % initial_flux)) image % initial_rule_laws = stationarities(image % initial_flux)
     else
        image % rule_laws = stationarities(image % rule)
-       if (allocated(image % initial_rule)) image % initial_rule_laws = stationarities(image % initial_rule)
        if (allocated(image % projection_rule)) image % projection_rule_laws = stationarities(image % projection_rule)
     end if
     image % representation = pack(term, representation .and. [(term(k) % paired, k = 1, size(term))])
@@ -6160,8 +6154,8 @@ contains
   !      prescribed             the gauge rows and the face rows
   !      tying                  the rows eliminated before a direct
   !                             solve
-  !      reduced points         the law in its form at the first
-  !                             instant
+  !      reduced points         the corrected instants, the laws with
+  !                             the rows of the projection
   !      projected              the law tested against the basis
   !===================================================================!
 
@@ -6497,28 +6491,9 @@ contains
     do e = 1, size(face_rows)
        zeros(face_rows(e)) = face_constants(e)
     end do
-    ! the reduced points, after the history, the manifold's first
-    ! instant aside, where a law that reads no component of top degree
-    ! is stated in its form at the first instant (initial_form, and
-    ! projected_form for a law projected on the cells): at an explicit
-    ! moment, whose components below each field's top degree the family
-    ! determines from other moments, as the initial data determine them
-    ! at the first instant, it would restate a condition on values the
-    ! family fixes and leave its multiplier no row; and at every stage
-    ! of a family that marches by stages, where a condition on the
-    ! stage's values reaches its multiplier only through h^2 a_ii^2 and
-    ! the tableau's order is lost
+    ! the reduced points, the corrected instants, where the laws are
+    ! stated with the rows of the projection's corrections
     allocate(reduced_points(npts), source=.false.)
-    if (allocated(this % initial_rule_laws)) then
-       variant_laws = this % initial_rule_laws
-       varying      = this % initial_varying
-       do m = 1, nm
-          if (implicit_moment(m) .and. .not. staged) cycle
-          if (any(instant_moment(1:depth) == m)) cycle
-          if (first == 1 .and. instant_moment(1) == m) cycle
-          reduced_points((m - 1) * ncells + 1:m * ncells) = .true.
-       end do
-    end if
     ! projected on the cells: each element at each moment an instance,
     ! the law in flux form tested at its quadrature points against the
     ! basis, its rules each in the row of the value's coefficient of
@@ -6552,17 +6527,8 @@ contains
        end do
        call this % formed_components(projected % formed)
        rule_primary = [(primary(this % tested(1, j)), j = 1, size(this % tested, 2))]
-       ! the block of the manifold's first instant states the laws there
        rule = this % flux
        laws = this % rule_laws
-       if (allocated(this % initial_flux) .and. first == 1 .and. depth == 0) then
-          if (n > 1) then
-             error stop 'operation_lagrangian: a law the initial data satisfy is stated at the first instant by its &
-                  &derivative along time, in a block of that instant alone'
-          end if
-          rule = this % initial_flux
-          laws = this % initial_rule_laws
-       end if
        if (size(face_rows) > 0) then
           gauge = stencil(face_rows, face_columns, face_weights, zeros, 'prescribed')
           if (factor > 0) then
@@ -6580,23 +6546,25 @@ contains
                & reduced_laws=variant_laws, varying=varying, laws=laws)
        end if
     else
-       ! the block of the manifold's first instant states the laws there
        rule = this % rule
        laws = this % rule_laws
-       if (allocated(this % initial_rule) .and. first == 1 .and. depth == 0) then
-          if (n > 1) then
-             error stop 'operation_lagrangian: a law the initial data satisfy is stated at the first instant by its &
-                  &derivative along time, in a block of that instant alone'
-          end if
-          rule = this % initial_rule
-          laws = this % initial_rule_laws
+       ! at the manifold's first instant a law that reads no component
+       ! of top degree reads only components the initial data fix: a
+       ! datum on its unknown takes its row
+       if (first == 1 .and. depth == 0 .and. allocated(this % data_rows)) then
+          do f = 1, nf
+             if (.not. this % data_rows(f)) cycle
+             do c = 1, ncells
+                if (any(face_rows == at((instant_moment(1) - 1) * ncells + c) + primary(f) + 1)) cycle
+                error stop 'operation_lagrangian: at the first instant the law in the row of ' &
+                     & // trim(this % manifold % unknown_name(f)) // ' reads only components the initial data &
+                     &fix; a datum on ' // trim(this % manifold % unknown_name(f)) // ' takes its row'
+             end do
+          end do
        end if
-       ! with corrected instants, the laws of initial_form at every
-       ! moment, and at the corrected instants the rows of the projection
-       ! in place of the zero rows of its unknowns
+       ! at the corrected instants the rows of the projection in place
+       ! of the zero rows of its unknowns
        if (any(corrected_moment)) then
-          rule         = this % initial_rule
-          laws         = this % initial_rule_laws
           variant_laws = this % projection_rule_laws
           varying      = this % projection_varying
           do m = 1, nm
@@ -8721,9 +8689,9 @@ contains
     type(expression)              :: law, region_part
     integer, allocatable          :: coordinate(:), order(:), group(:,:)
     logical, allocatable          :: with_region(:)
-    integer                       :: first, last, j, g, m, c, top, o
+    integer                       :: first, last, j, g, m, c, top
     real(dp)                      :: volume
-    logical                       :: differentiated, reads_region
+    logical                       :: reads_region
 
     first = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, image % manifold % with_time)
     last  = first + points % dimension - 1
@@ -8801,99 +8769,58 @@ contains
     image % flux = law
     image % rule = coefficient_form(law, first, last, max(top - 1, 0))
 
-    ! at the first instant an equation of time alone that reads no
-    ! component of top degree - a joint's condition - is stated by its
-    ! derivative along time of the least order that reads one, as on
-    ! a manifold of time alone (initial_form)
-    if (.not. image % manifold % with_time) return
-    differentiated = .false.
-    law = constant(0.0_dp)
-    image % initial_varying = spread(.false., 1, m)
-    do g = 1, m
-       if (image % manifold % of_time_alone(group(1, g))) then
-          do o = 1, top_degree(image % rule, image % manifold % num_unknowns)
-             if (reads_top_degree(groups(g), image % rule, image % manifold % num_unknowns)) exit
-             groups(g) = total_derivative(groups(g), FIRST_COORDINATE)
-             differentiated = .true.
-             image % initial_varying(g) = .true.
-          end do
-       end if
-       law = law + multiplier(g) * groups(g)
-    end do
-    if (differentiated) image % initial_flux = law
-
   end subroutine projected_form
 
   !===================================================================!
-  ! Sets the laws at the first instant. There the initial data fix
-  ! every component of a field below its top degree along time, so a
-  ! law that reads no component of top degree (a joint's condition on
-  ! the positions) is satisfied by the data and determines nothing: the
-  ! reaction paired with it has no row. Such a law is stated at the
-  ! first instant by its derivative along time of the least order that
-  ! reads a component of top degree, the condition hidden in its
-  ! holding at every instant, which determines the reaction there.
-  !
-  !      c(q) = 0, reading q alone,   -->   at the first instant,
-  !      q'' the top degree                 c'' = 0, which reads q''
-  !
-  ! The rule at the first instant is the rule with those laws
-  ! differentiated, on the rule's domain; it is not formed when no law
-  ! is differentiated. It is the rule at every explicit moment too, an
-  ! instant whose components below the top degree the family's
-  ! quadrature of other moments fixes, as the instant ending a step of
-  ! a DIRK family (block_rows).
+  ! Marks the laws whose rows the initial data take. At the manifold's
+  ! first instant the initial data fix every component of a field below
+  ! its top degree along time, so that a law that reads no component of
+  ! top degree (a mechanism's condition on its positions, c, and on its
+  ! velocities, Dc) reads only what the data fix: a datum on its own
+  ! unknown takes its row there (block_rows), as the zero of the
+  ! multipliers mu and nu that vanish on every compatible motion.
   !===================================================================!
 
-  subroutine initial_form(image, physics)
+  subroutine data_form(image, physics)
 
     class(discretization)    , intent(inout) :: image
     type(stated_term)        , intent(in)    :: physics
 
-    type(expression), allocatable :: laws(:)
-    integer                       :: j, o, nf
-    logical                       :: differentiated
+    integer :: j, nf
 
     nf = image % manifold % num_unknowns
-    differentiated = .false.
-    allocate(laws(size(physics % equation)))
-    allocate(image % initial_order(size(physics % equation)), source=0)
+    allocate(image % data_rows(size(physics % equation)))
     do j = 1, size(physics % equation)
-       laws(j) = jet_form(physics % equation(j) % graph(1))
-       do o = 1, top_degree(image % rule, nf)
-          if (reads_top_degree(laws(j), image % rule, nf)) exit
-          laws(j) = total_derivative(laws(j), FIRST_COORDINATE)
-          image % initial_order(j) = o
-          differentiated = .true.
-       end do
+       image % data_rows(j) = .not. reads_top_degree(jet_form(physics % equation(j) % graph(1)), image % rule, nf)
     end do
-    image % initial_varying = image % initial_order > 0
-    if (differentiated) image % initial_rule = on_domain(paired(laws), image % rule)
 
-  end subroutine initial_form
+  end subroutine data_form
 
   !===================================================================!
-  ! Sets the projection of the explicit instants of a family that
-  ! marches by stages. At its stages a condition c_j that reads no
-  ! component of top degree is stated by c_j^(nu_j), nu_j its order in
-  ! initial_form; at the instant ending a step the update fixes the
-  ! components below the top degree, q~^(o), and the levels c_j, c_j',
-  ! .., c_j^(nu_j - 1) are off zero there by the error of the step. The
-  ! instant is projected onto them: each component a level reads at its
-  ! highest order is corrected, q^(o) = q~^(o) - z_o, by the correction
+  ! Sets the projection of the explicit instants of a family whose step
+  ! ends on a quadrature of its stages (ends_on_quadrature: the
+  ! implicit midpoint, Crouzeix). There the update fixes every component
+  ! below each field's top degree, q~^(o), and a law that reads no
+  ! component of top degree, a condition c_j on those components, has
+  ! none to determine. The family corrects each component such a law
+  ! reads at its highest order, q^(o) = q~^(o) - z_o, by the correction
   ! of least norm in the metric W = dR/dq^(d) of the laws' derivatives
-  ! in the components of top degree,
+  ! in the components of top degree, so that every law is met at the
+  ! instant as the physics states it:
   !
-  !     W z_o - sum_j C_j^T eta_(j, o - r_j) = 0,   c_j^(l)(q) = 0,
+  !     W z_o - (C_1^T u_1 + ... + C_m^T u_m) = 0,   c_j(q) = 0,
   !
-  ! C_j = dc_j/dq^(r_j), r_j the highest order of each field c_j reads,
-  ! eta_(j, l) the multiplier of the level l of condition j. The
-  ! unknowns eta and z are fields after the laws' own, zero at every
-  ! point but the explicit instants, where the update's relation reads
-  ! -z (block_rows). The rule is the laws with z = 0 and eta = 0; the
-  ! rule at the first instant and at the stages the laws of
-  ! initial_form with them; the rule at the explicit instants the laws
-  ! of initial_form with the rows of the projection.
+  ! C_j = dc_j/dq^(o), and u_j the unknown whose row is c_j's, its
+  ! multiplier there (of a mechanism's condition, mu or nu). The
+  ! corrections are fields after the laws' own, zero at every point but
+  ! the explicit instants, where the update's relation reads -z
+  ! (block_rows). The rule is the laws with z = 0; the rule at the
+  ! explicit instants the laws with the rows of the corrections. Such a
+  ! family is then of the first order on the components the
+  ! corrections move, measured on a driven pendulum under the implicit
+  ! midpoint rule and Crouzeix's tableau. A family whose weights are its
+  ! last row (ends_on_stage) needs no correction, and is of the second
+  ! order there (Alexander's tableau, Hairer and Wanner's five stages).
   !===================================================================!
 
   subroutine projection_form(image, physics)
@@ -8901,49 +8828,40 @@ contains
     class(discretization)    , intent(inout) :: image
     type(stated_term)        , intent(in)    :: physics
 
-    type(expression), allocatable                                    :: laws(:), reduced(:), zeros(:), rows(:)
+    type(expression), allocatable                                    :: laws(:), zeros(:), rows(:)
     type(expression)                                                 :: row
     character(len=len(image % manifold % unknown_name)), allocatable :: names(:)
-    integer , allocatable                                            :: level_field(:,:), read_order(:,:), degree(:)
+    integer , allocatable                                            :: read_order(:,:), degree(:)
     logical , allocatable                                            :: corrected(:)
-    integer                                                          :: nf, ns, j, l, o, f, g, top
+    integer                                                          :: nf, ns, j, o, f, g, top
     character(len=12)                                                :: number
 
     nf  = image % manifold % num_unknowns
     top = top_degree(image % rule, nf)
-    allocate(laws(nf), reduced(nf), read_order(nf, nf), degree(nf))
+    allocate(laws(nf), read_order(nf, nf), degree(nf))
     do f = 1, nf
        degree(f) = image % rule % degree_of_field(f)
     end do
     do j = 1, nf
-       laws(j)    = jet_form(physics % equation(j) % graph(1))
-       reduced(j) = laws(j)
-       do l = 1, image % initial_order(j)
-          reduced(j) = total_derivative(reduced(j), FIRST_COORDINATE)
-       end do
+       laws(j) = jet_form(physics % equation(j) % graph(1))
        do f = 1, nf
           read_order(j, f) = laws(j) % highest_order_read(f)
        end do
     end do
+    if (.not. any(image % data_rows)) return
 
-    ! the unknowns: eta of each level of each condition, then z of each
-    ! order a level corrects, for every field of a higher degree
-    allocate(level_field(0:top - 1, nf), image % projection_field(0:top - 1, nf), source=0)
+    ! the corrections: z of each order a fixed law reads a field at, as
+    ! its highest, for every field of a higher degree
+    allocate(image % projection_field(0:top - 1, nf), source=0)
     allocate(corrected(0:top - 1), source=.false.)
     allocate(names(0))
-    ns = 0
     do j = 1, nf
-       do l = 0, image % initial_order(j) - 1
-          ns = ns + 1
-          level_field(l, j) = nf + ns
-          write(number, '(i0)') l
-          names = [character(len=len(names)) :: names, &
-               & 'projection_' // trim(image % manifold % unknown_name(j)) // '_' // trim(number)]
-          do f = 1, nf
-             if (read_order(j, f) >= 0) corrected(read_order(j, f) + l) = .true.
-          end do
+       if (.not. image % data_rows(j)) cycle
+       do f = 1, nf
+          if (read_order(j, f) >= 0) corrected(read_order(j, f)) = .true.
        end do
     end do
+    ns = 0
     do o = 0, top - 1
        if (.not. corrected(o)) cycle
        do f = 1, nf
@@ -8956,18 +8874,11 @@ contains
        end do
     end do
 
-    ! the rows: c_j^(l) = 0 for eta; for z the metric's product less
-    ! the conditions' derivatives in the components it corrects
+    ! the rows: for z the metric's product less the fixed laws'
+    ! derivatives in the components it corrects times their unknowns
     allocate(zeros(ns), rows(ns))
     do j = 1, ns
        zeros(j) = unknown(nf + j)
-    end do
-    do j = 1, nf
-       row = laws(j)
-       do l = 0, image % initial_order(j) - 1
-          if (l > 0) row = total_derivative(row, FIRST_COORDINATE)
-          rows(level_field(l, j) - nf) = row
-       end do
     end do
     do o = 0, top - 1
        do f = 1, nf
@@ -8978,20 +8889,18 @@ contains
              row = row + partial_derivative(laws(f), g, degree(g)) * unknown(image % projection_field(o, g))
           end do
           do j = 1, nf
-             l = o - read_order(j, f)
-             if (read_order(j, f) < 0 .or. l < 0 .or. l >= image % initial_order(j)) cycle
-             row = row - partial_derivative(laws(j), f, read_order(j, f)) * unknown(level_field(l, j))
+             if (.not. image % data_rows(j) .or. read_order(j, f) /= o) cycle
+             row = row - partial_derivative(laws(j), f, o) * unknown(j)
           end do
           rows(image % projection_field(o, f) - nf) = row
        end do
     end do
 
-    image % rule            = paired([laws, zeros])
-    image % initial_rule    = on_domain(paired([reduced, zeros]), image % rule)
-    image % projection_rule = on_domain(paired([reduced, rows]), image % rule)
-    image % initial_varying    = [image % initial_varying, spread(.false., 1, ns)]
+    image % rule               = paired([laws, zeros])
+    image % projection_rule    = on_domain(paired([laws, rows]), image % rule)
     image % projection_varying = [spread(.false., 1, nf), spread(.true., 1, ns)]
     image % projection_unknowns = ns
+    image % data_rows = [image % data_rows, spread(.false., 1, ns)]
     image % manifold % unknown_name  = [image % manifold % unknown_name(1:nf), names, &
          & image % manifold % unknown_name(nf + 1:)]
     image % manifold % of_time_alone = [image % manifold % of_time_alone(1:nf), spread(.false., 1, ns), &
@@ -8999,6 +8908,48 @@ contains
     image % manifold % num_unknowns  = nf + ns
 
   end subroutine projection_form
+
+  !===================================================================!
+  ! Returns whether a family ends its step on a quadrature of its
+  ! stages: it marches by stages at nd degrees, and its weights are not
+  ! its last row
+  !===================================================================!
+
+  logical function ends_on_quadrature(scheme, nd)
+
+    type(family), intent(in) :: scheme
+    integer     , intent(in) :: nd
+
+    ends_on_quadrature = marches_by_stages(scheme, nd) .and. .not. scheme % ends_on_stage()
+
+  end function ends_on_quadrature
+
+  !===================================================================!
+  ! Returns whether a block of the chain that takes a step ends it on a
+  ! quadrature of its stages: a block after the first steps from its
+  ! history, the first from its first instant where it has another
+  !===================================================================!
+
+  logical function steps_on_quadrature(time, points, nd)
+
+    type(chain)            , intent(in) :: time
+    type(discrete_manifold), intent(in) :: points
+    integer                , intent(in) :: nd
+
+    integer :: k, last
+
+    steps_on_quadrature = .false.
+    do k = 1, time % num_blocks()
+       if (.not. ends_on_quadrature(time % scheme(k), nd)) cycle
+       if (k == 1) then
+          last = points % num_instants()
+          if (time % num_blocks() > 1) last = time % from(2) - 1
+          if (last == time % from(1)) cycle
+       end if
+       steps_on_quadrature = .true.
+    end do
+
+  end function steps_on_quadrature
 
   !===================================================================!
   ! Returns whether a law reads a component of top degree along time of
@@ -10794,11 +10745,10 @@ contains
   ! The components are in the order of the condition's own tuple;
   ! leaves(:, k) is the field, the coordinate and the order of each.
   ! With explicit, the condition is stated by its derivative along time
-  ! of the least order that reads a component of top degree, as
-  ! initial_form states a law: at an explicit moment the family fixes
-  ! the components below the top degree, and the condition there fixes
-  ! the top one. Invalid input: a condition that reads no component of
-  ! the unknowns.
+  ! of the least order that reads a component of top degree: at an
+  ! explicit moment the family fixes the components below the top
+  ! degree, and the condition there fixes the top one. Invalid input: a
+  ! condition that reads no component of the unknowns.
   !===================================================================!
 
   subroutine condition_relation(this, equation, values, position, columns, slopes, given, leaves, explicit)

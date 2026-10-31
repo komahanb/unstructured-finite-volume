@@ -224,43 +224,46 @@
 !
 ! With all four blades as beams, the solve eliminates the rows that
 ! tie copies of unknowns of time alone, then solves the remaining
-! rows directly. At 30 degrees of 144 steps, the tip of the blade at
-! zero degrees has moved by 7.78121e-4 along the span. The static
-! stretch, the span integral of centrifugal stress
-! rho w^2 (R^2 - r^2)/2 over modulus, is 7.6583e-4. Along the chord, the
-! displacements are -7.64412e-4, -7.64522e-4 and -7.64582e-4 at 3, 5
-! and 9 span points, where with the conditions' accelerations alone
-! stated (c88e810) they were -2.137e-3, the drift of the root's
-! conditions. Along the span the tip's displacement at
-! 30 degrees is 7.71539e-4, 7.78121e-4 and 7.93722e-4 at 72, 144 and
-! 288 steps: the blades begin unstretched while turning, and their
-! stretch rings at the blade's first axial frequency,
-! sqrt(E/rho)/(4 L) = 848 Hz, 49 periods a revolution, which bdf(2)
-! damps less as the step falls. No start from the turning blade's
-! equilibrium is stated yet.
+! rows directly. The blades begin in their equilibrium in the turning
+! hub (multibody_dynamics, beam): at the first instant the tip of the
+! blade at zero degrees has moved by 7.66025e-4 along the span, where
+! the static stretch, the span integral of centrifugal stress
+! rho w^2 (R^2 - r^2)/2 over modulus, is 7.6583e-4, and by -6.94414e-4
+! along the thickness, its sag under gravity. At 30 degrees it is at
+! 7.66022e-4 along the span at 72, 144 and 288 steps alike, and at
+! -6.03e-6, -5.97e-6 and -5.96e-6 along the chord. Begun unstretched
+! (21be6d9) the blades rang at their first axial frequency,
+! sqrt(E/rho)/(4 L) = 848 Hz, 49 periods a revolution, the stretch at
+! 30 degrees 7.71539e-4, 7.78121e-4 and 7.93722e-4 at the same steps,
+! damped by bdf(2) the less as the step fell; with the conditions'
+! accelerations alone stated (c88e810) the chord displacement was
+! -2.137e-3, the drift of the root's conditions.
 !
 ! For these four beams with shared strips, at 144 steps, 5 span
 ! points and eight strips at 2 cm, mass is 2.1737794328870783 kg s,
 ! TACS's 2.173779432887122. At ks_weight = 100, ks is
-! 0.60724238595424351, measured on one image, and the largest failure
-! index at the nodes 0.70034553957483681. The stress of the turning
-! blade is its centrifugal stress, 0.162 of the yield at the root at
-! every uniform thickness, its square there 0.0262 and its failure
-! index 0.42; the excess of the largest is the axial vibration of the
-! blades let go unstretched (above). On a coarser march, 6 steps, 3
-! span points and two strips at 2 cm, ks is 0.40137971192185540 and
-! its largest 0.44520238398743467; its derivative along the root strip
-! is -26.349053321773173 by the expansion: thinning that strip leaves
-! it carrying the outer strip's load. The reverse sweep agrees to
-! 3.5e-13 along the root strip and 1.7e-12 along the other. Central
-! differences with steps 5e-6, 1e-5 and 2e-5 miss it by their own
-! error, 2.708e-6, 1.083e-5 and 4.334e-5, extrapolated in the step's
-! second and fourth powers to within 1.9e-10.
+! 0.40137793947384537, measured on one image, and the largest failure
+! index at the nodes 0.44157761899982023; at 72 and 288 steps
+! 0.40137788014984394 and 0.40137798136899394, the largest 0.44154 and
+! 0.44159. The stress of the turning blade is its centrifugal stress,
+! 0.162 of the yield at the root at every uniform thickness, its
+! square there 0.0262 and its failure index 0.42, with the bending of
+! its sag beside it; begun unstretched (21be6d9) the largest was
+! 0.70035, the excess the blades' ringing. On a coarser march, 6
+! steps, 3 span points and two strips at 2 cm, ks is
+! 0.39533104164054778 and its largest 0.42895268426378702; its
+! derivative along the root strip is -25.343997674624678 by the
+! expansion: thinning that strip leaves it carrying the outer strip's
+! load. The reverse sweep agrees to 1.7e-12 along the root strip and
+! 3.1e-12 along the other. Central differences with steps 5e-6, 1e-5
+! and 2e-5 miss it by their own error, 2.395e-6, 9.581e-6 and
+! 3.832e-5, extrapolated in the step's second and fourth powers to
+! within 8.5e-11.
 !
 ! At 144 steps and 5 span points, the design question has a simple
 ! answer. From eight shared strips at 2 cm, with ks_bound = 0.25, ks
-! is below one at the uniform thicknesses of 2 and 1 cm, 0.60724 and
-! 0.60718. optimize finds every strip at its bound of 1 cm in two
+! is below one at the uniform thicknesses of 2 and 1 cm, 0.40138 and
+! 0.39640. optimize finds every strip at its bound of 1 cm in two
 ! iterations: mass is 1.0868897164435392 kg s, mu_ks is zero and each
 ! strip's bound has multiplier 13.586121455544628, its mass
 ! derivative, 4 rho c (L/8) 2 pi/w = 13.5861.
@@ -280,30 +283,30 @@
 ! each_blade = .true., at 6 steps, 3 span points and two strips, there
 ! are six design coordinates. The beams' mass is 1.6303345746653486
 ! kg s, three quarters of the four beams' 2.1737794328871329. Over the
-! three beams ks is 0.40137903097150646; blade_ks at 90, 180 and 270
-! degrees is 0.40135841413147599, 0.40138833971284671 and
-! 0.40139030713812501, beside their largest indices 0.44483, 0.44453
-! and 0.44473: a mean over the components and the measure, the smooth
+! three beams ks is 0.39534695181098478; blade_ks at 90, 180 and 270
+! degrees is 0.39530342427395915, 0.39538707624027675 and
+! 0.39535017919657234, beside their largest indices 0.42866, 0.42830
+! and 0.42859: a mean over the components and the measure, the smooth
 ! maximum of three like blades is that of one. The derivatives of ks
-! by the expansion and the reverse sweep agree to 2.5e-13 relative
-! along all six strips. Each blade_ks has derivative at most 9.2e-12
-! in magnitude along another blade's strip, 3.5e-13 of its own: the
+! by the expansion and the reverse sweep agree to 1.3e-13 relative
+! along all six strips. Each blade_ks has derivative at most 4.1e-12
+! in magnitude along another blade's strip, 1.6e-13 of its own: the
 ! hub and swashplates are driven, so one blade's thickness does not
 ! change another blade's motion.
 !
 ! With optimize and ks_bound = 0.25, at 12 steps, 5 span points and
 ! eight strips, the same mixed rotor reaches every strip's bound of 1
 ! cm in two iterations: the beams' mass is 8.1516728733267363e-1 kg s,
-! each blade_ks 0.41 against one and every component of mu_ks zero. At
-! ks_bound = 0.16 each stress bound is active. At the six design
-! iterates the three blade_ks values are above one by up to 9.73e-2,
-! below it by up to 7.21e-2, then above it by up to 6.33e-3, 2.94e-5,
-! 6.48e-10 and 5.1e-14. In azimuth order the root strips are
-! 1.03228387e-2, 1.03261217e-2 and 1.03239182e-2 m; every other strip
-! is at 1 cm. The components of mu_ks are 1.4982058516180848e-2,
-! 1.4999420367153604e-2 and 1.4987626815541213e-2, and the beams' mass
-! is 8.1847169919702012e-1 kg s. The largest indices are 1.0659,
-! 1.0668 and 1.0662: the peak exceeds the bound by 6.7 per cent at
+! each blade_ks 0.396 against one and every component of mu_ks zero.
+! At ks_bound = 0.16 each stress bound is active. At the five design
+! iterates the three blade_ks values are above one by up to 3.32e-2,
+! below it by up to 3.06e-2, then above it by up to 7.40e-4, 3.96e-7
+! and 1.14e-13. In azimuth order the root strips are 1.00883747e-2,
+! 1.00887762e-2 and 1.00887036e-2 m; every other strip is at 1 cm.
+! The components of mu_ks are 1.4940025029787377e-2,
+! 1.4946849862574546e-2 and 1.4942435510364695e-2, and the beams' mass
+! is 8.1607027003710064e-1 kg s. The largest indices are 1.0432,
+! 1.0421 and 1.0429: the peak exceeds the bound by 4.3 per cent at
 ! this weight, the gap of the mean that a larger ks_weight closes.
 !
 ! To read these results, the title names the models in azimuth order

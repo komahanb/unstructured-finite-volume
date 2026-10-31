@@ -155,15 +155,17 @@ on one image of this workstation, four setups running at once:
 At 144 steps of bdf(2) the blades' stress is the centrifugal stress of
 the turning blade, rho w^2 (R^2 - r^2)/2, 0.162 of the yield at the
 root at uniform thickness, a failure index of 0.42 at `ks_bound =
-0.25`. The march reports a largest index of 0.700 and `ks` 0.607 at 2
-cm: the blades are let go unstretched and their axial vibration adds
-to it. At 2 and 1 cm `ks` is 0.607, below one, so that the least
+0.25`. The blades begin in their equilibrium in the turning hub,
+stretched and sagging under gravity, and the march reports a largest
+index of 0.442 and `ks` 0.401 at 2 cm, the same at 72, 144 and 288
+steps to 1e-7; begun unstretched, they rang, and the largest index was
+0.700. At 2 and 1 cm `ks` is 0.401 and 0.396, below one, so that the least
 mass is every strip at its least thickness, 1.0868897164435392 kg s,
 found in two iterations. A thinner root strip under the outer
 strips' load raises the stress: on 6 steps, 3 span points and two
-strips, the derivative of `ks` along the root strip is -26.349, the
+strips, the derivative of `ks` along the root strip is -25.344, the
 expansion, the reverse sweep and central differences agreeing to
-1.9e-10. At 36 steps of bdf(1) without the rotating scissors the upper
+9e-11. At 36 steps of bdf(1) without the rotating scissors the upper
 swashplate lagged the hub by 64 degrees and the stress was 1.29 times
 the yield; the costs of the case as TACS states it in
 `doc/rotorcraft-optimization.md` were measured on that march.
@@ -185,18 +187,19 @@ conditions is met from the first step.
 - **Three beams with separate strips**, at 6 steps, 3 span points and
   two strips: six design coordinates. The beams' mass is
   1.6303345746653486 kg s, three quarters of the four beams'. `ks` over
-  the three beams is 0.40138 and each `blade_ks` 0.40136 to 0.40139:
+  the three beams is 0.39535 and each `blade_ks` 0.39530 to 0.39539:
   the smooth maximum of three like blades is that of one. The
-  derivatives of `ks` by expansion and reverse sweep agree to 2.5e-13
+  derivatives of `ks` by expansion and reverse sweep agree to 1.3e-13
   relative along all six strips, and each `blade_ks` moves by at most
-  9.2e-12 along another blade's strips: the driven hub decouples them.
+  4.1e-12 along another blade's strips: the driven hub decouples them.
 - **The same rotor with `optimize = .true.`**, at 12 steps, 5 span
   points and eight strips: at `ks_bound = 0.25` two iterations put every
   strip at its bound of 1 cm, mass 8.1516728733267363e-1 kg s, each
-  stress bound inactive. At `ks_bound = 0.16` all three are active: six
-  iterations bring each `blade_ks` to one within 5.1e-14, the root
-  strips to 1.032 cm and the mass to 8.1847169919702012e-1 kg s; the
-  largest index is 1.067, the gap of the mean at `ks_weight = 100`.
+  stress bound inactive. At `ks_bound = 0.16` all three are active: five
+  iterations bring each `blade_ks` to one within 1.2e-13, the root
+  strips to 1.0089 cm and the mass to 8.1607027003710064e-1 kg s; the
+  largest index is 1.043, the gap of the mean at `ks_weight = 100`.
+
 ## Drawing the motion in ParaView
 
 Set `meshes` to the TACS case's surface meshes,

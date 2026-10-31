@@ -479,6 +479,7 @@ module operation_lagrangian
      procedure, private :: formed_components
      procedure, private :: points_on_face
      procedure, private :: stored_order
+     procedure, private :: first_datum_order
      procedure, private :: projected_nodes
      procedure, private :: site_jet
      procedure, private :: site_gradient
@@ -7685,7 +7686,7 @@ contains
     real(dp), allocatable :: position(:)
     logical , allocatable :: attributed(:)
     real(dp)              :: tau
-    integer               :: node, el_cell, qp, i0, k0, row_field, row_order, kd
+    integer               :: node, el_cell, qp, i0, k0, row_field, row_order, kd, placed
 
     stride = this % rule % num_components()
     nf     = this % manifold % num_unknowns
@@ -7856,6 +7857,13 @@ contains
           do c = 1, ncells
              call this % face_relation(this % condition(j) % equation(i), values, &
                   & this % points % position(this % points % point_of(instant, c)), columns, slopes, given, row)
+             ! projected, at the manifold's first instant: the row the
+             ! datum takes (first_datum_order)
+             if (allocated(this % elements) .and. first == 1 .and. depth == 0 .and. instant == 1) then
+                call this % stored_order(row, row_field, row_order)
+                if (c == 1) placed = this % first_datum_order(row_field, row_order)
+                row = this % rule % offset_of_field(row_field) + placed
+             end if
              reaction(c, e, column) = mu(blk % tuple_at(m, c) + row + 1, o)
           end do
        end do
@@ -7905,6 +7913,10 @@ contains
                      call this % face_relation(this % condition(j) % equation(i), values, position, columns, slopes, &
                           & given, row)
                      call this % stored_order(row, row_field, row_order)
+                     if (first == 1 .and. depth == 0 .and. instant == 1) then
+                        if (el_cell == 1 .and. qp == 1) placed = this % first_datum_order(row_field, row_order)
+                        row_order = placed
+                     end if
                      do kd = 1, ni
                         slope = stated_partial_jet(this % condition(j) % equation(i), kd, seed, o, values, position)
                         do i0 = 1, el % num_nodes()
@@ -9030,6 +9042,52 @@ contains
   end subroutine stored_order
 
   !===================================================================!
+  ! Returns the order along time of the row a datum on the field f
+  ! takes at the manifold's first instant, under a projection on the
+  ! cells: the order o it determines, unless the first family states
+  ! the law of f in that row, then the lowest order of f that no datum
+  ! determines, so that the datum and the law each have a row and the
+  ! law determines that order. The rows, the expansion's side and the
+  ! reverse sweep's partials of the data read the same row. Data on the
+  ! rate and the acceleration of a field leave its value to its law: a
+  ! body at rest in its frame and not accelerated there takes its
+  ! equilibrium.
+  !===================================================================!
+
+  integer function first_datum_order(this, f, o) result(order)
+
+    class(discretization), intent(in) :: this
+    integer              , intent(in) :: f, o
+
+    integer , allocatable :: columns(:)
+    real(dp), allocatable :: slopes(:)
+    logical , allocatable :: fixed(:)
+    real(dp)              :: given
+    integer               :: j, i, row, rf, ro, k, degree
+
+    order  = o
+    degree = this % rule % degree_of_field(f)
+    if (o /= this % schemes % scheme(1) % primary_degree(degree)) return
+    allocate(fixed(0:degree), source=.false.)
+    do j = 1, size(this % condition)
+       if (.not. this % condition(j) % manifold % is_time_face()) cycle
+       if (this % face_instant(this % condition(j) % manifold % face_value) /= 1) cycle
+       do i = 1, size(this % condition(j) % equation)
+          call this % face_relation(this % condition(j) % equation(i), this % points % expansion % values(), &
+               & this % points % position(this % points % point_of(1, 1)), columns, slopes, given, row)
+          call this % stored_order(row, rf, ro)
+          if (rf == f) fixed(ro) = .true.
+       end do
+    end do
+    do k = 0, degree
+       if (fixed(k)) cycle
+       order = k
+       return
+    end do
+
+  end function first_datum_order
+
+  !===================================================================!
   ! Returns how the tuple the flux form reads is formed at a quadrature
   ! point, for each of its components
   !
@@ -9349,7 +9407,7 @@ contains
     integer , allocatable :: columns(:)
     real(dp), allocatable :: slopes(:), position(:)
     real(dp)              :: given, stated
-    integer               :: e, q, i0, k0, row, row_field, row_order, moment, r
+    integer               :: e, q, i0, k0, row, row_field, row_order, moment, r, placed
     logical , allocatable :: written(:)
 
     moment = this % face_row_moment(instant, blk % first, blk % last, blk % depth, blk % instant_moment)
@@ -9361,6 +9419,10 @@ contains
             position(size(position) - el % dimension + 1:) = el % position(:, q, e)
             call this % face_relation(equation, values, position, columns, slopes, given, row)
             call this % stored_order(row, row_field, row_order)
+            if (blk % first == 1 .and. blk % depth == 0 .and. instant == 1) then
+               if (e == 1 .and. q == 1) placed = this % first_datum_order(row_field, row_order)
+               row_order = placed
+            end if
             stated = stated_derivative(equation, m, values, seed, position)
             do i0 = 1, el % num_nodes()
                do k0 = 0, el % num_coefficients() - 1
@@ -9922,7 +9984,8 @@ contains
     ! coefficient, the integral over the cells around the node of the
     ! coefficient's basis function times the condition, in place of
     ! the row of that coefficient at the order along time the
-    ! condition determines; the condition's jet at each quadrature
+    ! condition determines, at the manifold's first instant as
+    ! first_datum_order places it; the condition's jet at each quadrature
     ! point formed by the basis from the coefficients at the face's
     ! instant. The constant of a row is the integral of the basis
     ! function times the condition at zero state, written on each of
@@ -9938,6 +10001,7 @@ contains
 
       real(dp), allocatable :: position(:), constant_of(:)
       integer               :: e, q, i0, k0, i, k, r, cr, row_field, row_order, column_field, column_order, start, row
+      integer               :: placed
       real(dp)              :: tau
 
       allocate(constant_of(maxval(at) + this % rule % num_components()), source=0.0_dp)
@@ -9950,6 +10014,10 @@ contains
               call this % face_relation(equation, this % points % expansion % values(), position, column_of, &
                    & slopes, given, row)
               call this % stored_order(row, row_field, row_order)
+              if (first == 1 .and. depth == 0 .and. instant == 1) then
+                 if (e == 1 .and. q == 1) placed = this % first_datum_order(row_field, row_order)
+                 row_order = placed
+              end if
               do i0 = 1, el % num_nodes()
                  do k0 = 0, el % num_coefficients() - 1
                     tau = el % test(0, k0, i0, q, e)

@@ -158,7 +158,12 @@
 ! reads gains the integral over the span of dL/dq - D(dL/dv) there;
 ! the laws of the blade's fields are the stationarity of that density
 ! along x less D(dL/df_t), the outer derivatives along x read by the
-! elements as fluxes. Its thickness
+! elements as fluxes. At the first instant it is at rest in the
+! body's axes and not accelerated there: its data are its fields'
+! rates and accelerations, and its law of motion gives its fields,
+! the blade's equilibrium in the turning body, stretched and bent by
+! the turning and by gravity, so that the march begins from it and no
+! vibration of a blade let go unstretched is started. Its thickness
 ! is a field of the span and of the design; its stress (stress) the
 ! von Mises function at the corners of its section and at the middles
 ! of its long sides.
@@ -901,11 +906,15 @@ contains
        this % spread      = .true.
     end if
 
-    ! at rest in the body's axes at the first instant; fixed to the
-    ! body at the root; the estimate zero
-    this % initial = [this % initial, blade % u, blade % v, blade % w, blade % phi, &
-         & blade % u % derivative([this % t]), blade % v % derivative([this % t]), &
-         & blade % w % derivative([this % t]), blade % phi % derivative([this % t])]
+    ! at the first instant at rest in the body's axes and not
+    ! accelerated there, so that its law of motion gives its
+    ! equilibrium in the turning body, stretched and bent by the
+    ! turning and by gravity; fixed to the body at the root; the
+    ! estimate zero
+    this % initial = [this % initial, blade % u % derivative([this % t]), blade % v % derivative([this % t]), &
+         & blade % w % derivative([this % t]), blade % phi % derivative([this % t]), &
+         & blade % u % derivative([this % t, this % t]), blade % v % derivative([this % t, this % t]), &
+         & blade % w % derivative([this % t, this % t]), blade % phi % derivative([this % t, this % t])]
     this % root = [this % root, blade % u, blade % v, blade % w, blade % phi, slope_v, slope_w]
     zero = continuous_field(omega, [0.0_dp])
     this % guess = [this % guess, zero, zero, zero, zero]

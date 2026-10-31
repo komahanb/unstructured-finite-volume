@@ -10,7 +10,9 @@
 ! the hub's coordinates and the driver's reactions unknowns of time
 ! alone, whose laws read the integral over the span of the blade's
 ! density. As a rigid plate it is a body of the plate's mass and
-! inertia linked to the hub. Both begin at rest in the hub's axes.
+! inertia linked to the hub. Both begin at rest in the hub's axes, the
+! beam in its equilibrium there, stretched by the turning and bent by
+! gravity (multibody_dynamics, beam).
 !
 !      blade_on_hub beam  [steps] [span points] [E]
 !      blade_on_hub rigid [steps]
@@ -20,21 +22,21 @@
 ! for the beam the displacements and twist at the tip.
 !
 ! Measured: as E grows the beam's reactions approach the plate's. The
-! two about x and y, the moment of the blade's weight, are -225.900786
-! and -225.911634 at E = 7e15 and 7e17 against the plate's
-! -225.911743, at 36, 72 and 144 steps alike, the remainder falling as
-! 1/E: the axial force of the turning on the sag. The one about z is
-! zero to 4e-11 for both: the driver's conditions, stated at each of
-! their levels, give the hub its position, velocity and acceleration
-! at every instant, and nothing of the turning is left for bdf(1) to
-! dissipate, where with the conditions' accelerations alone stated
-! (c88e810) it fell with the step, 3531.5, 1764.7 and 882.1 for the
-! beam and 6446.2, 3223.3 and 1611.7 for the plate. At E = 70e9 the
-! tip has moved by 7.66e-4 along the span, -7.78e-4 along the chord
-! and -1.66e-4 along the thickness; along the chord -7.78e-4, -7.98e-4,
-! -8.11e-4 and -8.25e-4 at 36, 72, 144 and 288 steps against -4.15e-3,
-! -2.48e-3, -1.65e-3 and -1.24e-3 at c88e810, both near -8.3e-4 in the
-! limit, and the reaction about z is 699, 670, 694 and 815.
+! one about y, the moment of the blade's weight, is -225.900786 and
+! -225.911634 at E = 7e15 and 7e17 against the plate's -225.911743,
+! at 36 and 72 steps alike, the remainder falling as 1/E: the axial
+! force of the turning on the sag. The one about z is zero to 7e-11
+! for both: the driver's conditions, stated at each of their levels,
+! give the hub its position, velocity and acceleration at every
+! instant. At E = 70e9 the beam begins in its equilibrium and stays
+! there: at 36, 72, 144 and 288 steps alike its tip has moved by
+! 7.65988e-4 along the span and -6.91896e-4 along the thickness, its
+! sag under gravity that the turning stiffens, -6.92872e-4 at 9 span
+! points, and the reaction about y is -116.153, the weight's moment
+! less the turning's on the sag. Begun unstretched and unbent instead
+! (7ddb258), the blade rang: at the last instant of 36 and 144 steps
+! the tip was at -7.78e-4 and -8.11e-4 along the chord, the reaction
+! about z 699 and 694 and that about y -73.0 and -73.5.
 !
 ! THE MINIMIZER M_h, paired with R_h (operation_minimization).
 ! Each block of instants is solved by Newton's method to 1e-13.

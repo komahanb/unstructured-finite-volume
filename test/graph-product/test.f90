@@ -1,17 +1,16 @@
 !=====================================================================!
 ! THE PRODUCT GRAPH LAWS. The product A x B of two directed graphs has
-! the vertices V_A x V_B and the edges E_A x V_B + V_A x E_B, each
-! edge of a factor lifted along every vertex of the other. The laws:
+! the vertices V_A x V_B and the edges E_A x V_B + V_A x E_B, the
+! pairs of an edge of one factor and a vertex of the other. The laws:
 !
 !   counts      |V| = |V_A| |V_B|,  |E| = |E_A| |V_B| + |V_A| |E_B|
 !   pairs       member(1, vertex_of(a, b)) = a, member(2, ..) = b,
 !               and vertex_of(member(1, v), member(2, v)) = v
-!   lifting     the edge of A from a to a' lifted at b runs from
-!               (a, b) to (a', b), an edge without a head lifting to
-!               one without a head; the edge of B alike; and
-!               edge_factor, factor_edge and lifting_member invert
-!               lifted_edge
-!   restriction the edges lifted at one member of B, read on the
+!   pairing     the edge (e, b), e from a to a' in A, runs from (a, b)
+!               to (a', b), an edge without a head giving one without
+!               a head; the edge (a, e) of B alike; and edge_factor,
+!               factor_edge and edge_member invert edge_of
+!   restriction the edges paired with one member of B, read on the
 !               vertices of A, are the edges of A; alike for B
 !   transpose   (A x B)^T = A^T x B^T, edge for edge
 !   partition   assemble(partition(A x B)) = A x B at one part, and
@@ -51,7 +50,7 @@ program test_graph_product
 
   call check_counts(g, a, b, nfail)
   call check_pairs(g, a, b, nfail)
-  call check_lifting(g, a, b, nfail)
+  call check_pairing(g, a, b, nfail)
   call check_restriction(g, a, b, nfail)
   call check_transpose(nfail)
   call check_partition(g, nfail)
@@ -98,7 +97,7 @@ contains
     call report(satisfied, "pairs: member and vertex_of invert each other on every vertex", nfail)
   end subroutine check_pairs
 
-  subroutine check_lifting(g, a, b, nfail)
+  subroutine check_pairing(g, a, b, nfail)
     type(product_graph)        , intent(in)    :: g
     type(stored_directed_graph), intent(in)    :: a, b
     integer                    , intent(inout) :: nfail
@@ -107,30 +106,30 @@ contains
     satisfied = .true.; inverts = .true.; heads = .true.
     do e = 1, a % num_edges()
        do v = 1, b % num_vertices()
-          le = g % lifted_edge(FIRST_FACTOR, e, v)
+          le = g % edge_of(FIRST_FACTOR, e, v)
           satisfied = satisfied .and. g % edge_tail(le) .eq. g % vertex_of(a % edge_tail(e), v)
           heads = heads .and. (g % edge_has_head(le) .eqv. a % edge_has_head(e))
           if (a % edge_has_head(e)) satisfied = satisfied .and. g % edge_head(le) .eq. g % vertex_of(a % edge_head(e), v)
           inverts = inverts .and. g % edge_factor(le) .eq. FIRST_FACTOR .and. g % factor_edge(le) .eq. e &
-               & .and. g % lifting_member(le) .eq. v
+               & .and. g % edge_member(le) .eq. v
        end do
     end do
     do v = 1, a % num_vertices()
        do e = 1, b % num_edges()
-          le = g % lifted_edge(SECOND_FACTOR, e, v)
+          le = g % edge_of(SECOND_FACTOR, e, v)
           satisfied = satisfied .and. g % edge_tail(le) .eq. g % vertex_of(v, b % edge_tail(e))
           heads = heads .and. (g % edge_has_head(le) .eqv. b % edge_has_head(e))
           if (b % edge_has_head(e)) satisfied = satisfied .and. g % edge_head(le) .eq. g % vertex_of(v, b % edge_head(e))
           inverts = inverts .and. g % edge_factor(le) .eq. SECOND_FACTOR .and. g % factor_edge(le) .eq. e &
-               & .and. g % lifting_member(le) .eq. v
+               & .and. g % edge_member(le) .eq. v
        end do
     end do
-    call report(satisfied, "lifting: an edge of a factor lifted at a member joins the pairs of its ends", nfail)
-    call report(heads, "lifting: an edge without a head lifts to edges without a head", nfail)
-    call report(inverts, "lifting: edge_factor, factor_edge and lifting_member invert lifted_edge", nfail)
-  end subroutine check_lifting
+    call report(satisfied, "pairing: the edge of a factor's edge and a member joins the pairs of its ends", nfail)
+    call report(heads, "pairing: an edge without a head gives edges without a head", nfail)
+    call report(inverts, "pairing: edge_factor, factor_edge and edge_member invert edge_of", nfail)
+  end subroutine check_pairing
 
-  ! The edges lifted at one member of the other factor, read on the
+  ! The edges paired with one member of the other factor, read on the
   ! factor's vertices, are the factor's edges: the same tails and heads
   ! in the factor's own numbering
   subroutine check_restriction(g, a, b, nfail)
@@ -142,7 +141,7 @@ contains
     satisfied = .true.
     do at = 1, b % num_vertices()
        do e = 1, a % num_edges()
-          le = g % lifted_edge(FIRST_FACTOR, e, at)
+          le = g % edge_of(FIRST_FACTOR, e, at)
           satisfied = satisfied .and. g % member(FIRST_FACTOR, g % edge_tail(le)) .eq. a % edge_tail(e) &
                & .and. g % member(SECOND_FACTOR, g % edge_tail(le)) .eq. at
           if (a % edge_has_head(e)) satisfied = satisfied .and. g % member(FIRST_FACTOR, g % edge_head(le)) .eq. a % edge_head(e)
@@ -150,13 +149,13 @@ contains
     end do
     do at = 1, a % num_vertices()
        do e = 1, b % num_edges()
-          le = g % lifted_edge(SECOND_FACTOR, e, at)
+          le = g % edge_of(SECOND_FACTOR, e, at)
           satisfied = satisfied .and. g % member(SECOND_FACTOR, g % edge_tail(le)) .eq. b % edge_tail(e) &
                & .and. g % member(FIRST_FACTOR, g % edge_tail(le)) .eq. at
           if (b % edge_has_head(e)) satisfied = satisfied .and. g % member(SECOND_FACTOR, g % edge_head(le)) .eq. b % edge_head(e)
        end do
     end do
-    call report(satisfied, "restriction: the edges lifted at one member of the other factor are the factor's edges", nfail)
+    call report(satisfied, "restriction: the edges paired with one member of the other factor are the factor's edges", nfail)
   end subroutine check_restriction
 
   ! (A x B)^T = A^T x B^T: the transpose of the product has the edges of

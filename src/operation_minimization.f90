@@ -193,11 +193,11 @@ module operation_minimization
      ! Interface for the image owning each unknown of a block's rows
      !----------------------------------------------------------------!
 
-     function owners_of_rows(this, unknowns, stride, npts) result(owner)
-       import :: minimand
-       class(minimand), intent(in) :: this
-       integer        , intent(in) :: unknowns, stride, npts
-       integer, allocatable        :: owner(:)
+     function owners_of_rows(this, blk) result(owner)
+       import :: minimand, chain_block
+       class(minimand)  , intent(in) :: this
+       type(chain_block), intent(in) :: blk
+       integer, allocatable          :: owner(:)
      end function owners_of_rows
 
      !----------------------------------------------------------------!
@@ -566,7 +566,7 @@ contains
     call minimizer_of(blk % rows, data % facts(), M_b, this)
     if (rows_in_parts(data)) then
        call system_solution(M_b, blk % rows, blk % design, blk % q, converged, &
-            & owners=data % unknown_owners(size(blk % q), blk % rows % degrees, size(blk % rows % at)))
+            & owners=data % unknown_owners(blk))
     else
        call system_solution(M_b, blk % rows, blk % design, blk % q, converged)
     end if
@@ -943,7 +943,7 @@ contains
     call minimizer_of(lin, data % facts(), M_b, this)
     allocate(x(size(rhs)), source=0.0_dp)
     call system_solution(M_b, lin, blk % design, x, met, &
-         & owners=data % unknown_owners(size(blk % q), blk % rows % degrees, size(blk % rows % at)))
+         & owners=data % unknown_owners(blk))
     if (.not. met) error stop 'operation_minimization: a block''s linear system was not solved over its parts'
   end subroutine linearized_solution
 

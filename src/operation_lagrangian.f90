@@ -83,6 +83,7 @@ module operation_lagrangian
   use operation_weight                  , only : scheme_weight
   use operation_coupling                , only : weights_of, weights_terms
   use view_directed_connectivity        , only : connectivity_graph
+  use view_directed_product             , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use operation_scheme_stencil          , only : derived_constraints
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested_at
   use operation_segment_trapezoid       , only : segment_trapezoid
@@ -1619,13 +1620,16 @@ contains
       real(dp), allocatable            :: v(:,:)
 
       real(dp), allocatable :: s(:)
+      integer , allocatable :: point(:,:)
       real(dp)              :: w
       integer               :: j, k, c, ncells
 
+      ! the field's point of each cell at each instant
       select type (on => field % on)
       type is (discrete_manifold)
          s = on % instant
          ncells = on % num_cells()
+         point = reshape([((on % point_of(k, c), c = 1, ncells), k = 1, size(s))], [ncells, size(s)])
       end select
       allocate(v(size(t) * ncells, nf))
       k = 1
@@ -1635,8 +1639,8 @@ contains
          end do
          w = (t(j) - s(k)) / (s(k + 1) - s(k))
          do c = 1, ncells
-            v((j - 1) * ncells + c, :) = (1.0_dp - w) * field % value((k - 1) * ncells + c, 1:nf) &
-                 & + w * field % value(k * ncells + c, 1:nf)
+            v((j - 1) * ncells + c, :) = (1.0_dp - w) * field % value(point(c, k), 1:nf) &
+                 & + w * field % value(point(c, k + 1), 1:nf)
          end do
       end do
 
@@ -4125,7 +4129,7 @@ contains
              stride    = this % rule % num_components()
              predicted = state % tuple(:, :, first + depth - 1, 0)
              call this % extrapolated(predicted, this % points % instant(last) - this % points % instant(first + depth - 1))
-             do m = blk % instant_moment(depth) + 1, size(blk % rows % at) / blk % num_cells
+             do m = blk % instant_moment(depth) + 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
                 do c = 1, blk % num_cells
                    blk % q(blk % tuple_at(m, c) + 1:blk % tuple_at(m, c) + stride) = predicted(:, c)
                 end do
@@ -6110,11 +6114,12 @@ contains
   ! the instant's own position.
   !===================================================================!
 
-  function block_positions(this, scheme, first, n, instant_moment, stage_moment) result(positions)
+  function block_positions(this, scheme, first, n, instant_moment, stage_moment, graph) result(positions)
 
     class(discretization)     , intent(in) :: this
     type(family)              , intent(in) :: scheme
     integer                   , intent(in) :: first, n, instant_moment(:), stage_moment(:,:)
+    type(product_graph)       , intent(in) :: graph
     real(dp), allocatable                  :: positions(:,:)
 
     integer :: ncells, k, i, c, m
@@ -6123,7 +6128,7 @@ contains
     allocate(positions(this % points % num_coordinates(), maxval(instant_moment) * ncells))
     do k = 1, n
        do c = 1, ncells
-          positions(:, (instant_moment(k) - 1) * ncells + c) = &
+          positions(:, graph % vertex_of(instant_moment(k), c)) = &
                & this % points % position(this % points % point_of(first + k - 1, c))
        end do
        if (k == 1) cycle
@@ -6131,8 +6136,8 @@ contains
           m = stage_moment(k - 1, i)
           if (m == 0 .or. m == instant_moment(k)) cycle
           do c = 1, ncells
-             positions(:, (m - 1) * ncells + c) = this % points % position(this % points % point_of(first + k - 2, c))
-             positions(1, (m - 1) * ncells + c) = this % points % instant(first + k - 2) &
+             positions(:, graph % vertex_of(m, c)) = this % points % position(this % points % point_of(first + k - 2, c))
+             positions(1, graph % vertex_of(m, c)) = this % points % instant(first + k - 2) &
                   & + scheme % stage_abscissa(i) * this % points % step(first + k - 1)
           end do
        end do
@@ -6180,7 +6185,11 @@ contains
 
     integer , allocatable         :: at(:), instant_moment(:), primary(:)
     type(stencil)                 :: relations, gauge
-    type(connectivity_graph)      :: connectivity
+    type(connectivity_graph)      :: connectivity, moments
+    type(product_graph)           :: block_graph, instances, unknowns_graph
+    integer , allocatable         :: edge_step(:), step_edge(:)
+    real(dp), allocatable         :: w_step(:,:), table_step(:,:,:,:), itable_step(:,:,:,:,:)
+    integer                       :: em, le, df, p
     integer , allocatable         :: stage_moment(:,:), fixed_rows(:)
     integer , allocatable         :: determined(:), source(:), gauge_rows(:), gauge_columns(:), face_rows(:), face_columns(:)
     real(dp), allocatable         :: weight(:), fixed(:), w(:), steps(:), gauge_weights(:), zeros(:), face_weights(:)
@@ -6231,32 +6240,41 @@ contains
        if (k > 1 .and. staged) stage_moment(k - 1, s) = nm
     end do
 
+    ! the moments as a graph: the family's connectivity at the block's
+    ! top degree, over the instants when the family marches by
+    ! instants, over the stages of every step when it marches by
+    ! stages, each step's vertices placed at its moments, with the step
+    ! of each edge and its edge of the step; and the block as the
+    ! product of the moments and the cells, so that a row along time is
+    ! an edge of the family paired with a cell, and the tuple of a point
+    ! is at the stride of its vertex, moment outer and cell inner
+    call moments_of()
+    if (this % manifold % with_space) then
+       block_graph = product_graph(moments, this % points % cells)
+    else
+       block_graph = product_graph(moments, stored_directed_graph(1, tails=[integer ::], heads=[integer ::]))
+    end if
+    ! the unknowns as a graph too, the points times the components of
+    ! a tuple: the tuple of a point begins at the vertex of its pair
+    ! with the first component, less one
+    unknowns_graph = product_graph(block_graph, stored_directed_graph(stride, tails=[integer ::], heads=[integer ::]))
     width    = stride * ncells
-    unknowns = nm * width
-    npts     = nm * ncells
-    allocate(at(npts))
-    do m = 1, nm
-       do c = 1, ncells
-          at((m - 1) * ncells + c) = (m - 1) * width + (c - 1) * stride
-       end do
-    end do
+    unknowns = unknowns_graph % num_vertices()
+    npts     = block_graph % num_vertices()
+    at = [(unknowns_graph % vertex_of(p, 1) - 1, p = 1, npts)]
 
     ! the rows along time and space, as triples: the component
     ! determined, the component it reads, the weight. Projected on the
     ! cells, every coefficient a node stores has a chain along time of
-    ! its own, related by the family as the value's
+    ! its own, related by the family as the value's. An edge of the
+    ! family relates a field whose degree reaches both its ends.
     chains = 1
     if (allocated(this % elements)) chains = this % elements % num_coefficients()
     count = 0
     do f = 1, nf
-       if (this % rule % degree_of_field(f) < 1) cycle
-       if (staged) then
-          connectivity = scheme % stage_connectivity(this % rule % degree_of_field(f) + 1)
-          count = count + (n - 1) * connectivity % num_edges() * ncells * chains
-       else
-          connectivity = scheme % block_connectivity(this % rule % degree_of_field(f) + 1, n)
-          count = count + connectivity % num_edges() * ncells * chains
-       end if
+       do em = 1, moments % num_edges()
+          if (reads_field(em, f)) count = count + ncells * chains
+       end do
     end do
     if (this % with_differences) then
        do f = 1, nf
@@ -6293,48 +6311,64 @@ contains
             & max(1, this % points % expansion % num_expansions())), source=0.0_dp)
     end if
 
+    ! the weights of the family's edges, with their derivatives along
+    ! a moving or pinned expansion: of each step's connectivity when
+    ! staged, on the steps of the step's vertices; of the block's
+    ! connectivity otherwise
+    if (staged) then
+       connectivity = scheme % stage_connectivity(nd)
+       allocate(w_step(connectivity % num_edges(), max(n - 1, 1)))
+       if (moving) allocate(table_step(connectivity % num_edges(), this % points % expansion % order, &
+            & this % points % expansion % num_expansions(), max(n - 1, 1)))
+       if (pinned) allocate(itable_step(connectivity % num_edges(), n + 1, 0:this % points % expansion % order, &
+            & max(1, this % points % expansion % num_expansions()), max(n - 1, 1)))
+       do k = 1, n - 1
+          steps = spread(this % points % step(first + k), 1, s + 1)
+          call weights_of(scheme_weight(scheme), connectivity, steps, w)
+          w_step(:, k) = w
+          if (moving) then
+             call weight_table(steps, spread(first + k, 1, s + 1), table)
+             table_step(:, :, :, k) = table
+          end if
+          if (pinned) then
+             call instant_table(steps, spread(first + k, 1, s + 1), itable)
+             itable_step(:, :, :, :, k) = itable
+          end if
+       end do
+    else
+       connectivity = scheme % block_connectivity(nd, n)
+       steps = [(this % points % step(first + k - 1), k = 1, n)]
+       call weights_of(scheme_weight(scheme), connectivity, steps, w)
+       if (moving) call weight_table(steps, [(first + k - 1, k = 1, n)], table)
+       if (pinned) call instant_table(steps, [(first + k - 1, k = 1, n)], itable)
+    end if
+
+    ! the rows along time: each edge of the family a field reaches,
+    ! paired with every cell, in the row of the component it determines
     do f = 1, nf
-       if (this % rule % degree_of_field(f) < 1) cycle
        do chain = 0, chains - 1
-          if (staged) then
-             connectivity = scheme % stage_connectivity(this % rule % degree_of_field(f) + 1)
-             do k = 1, n - 1
-                steps = spread(this % points % step(first + k), 1, s + 1)
-                call weights_of(scheme_weight(scheme), connectivity, steps, w)
-                if (moving) call weight_table(steps, spread(first + k, 1, s + 1), table)
-                if (pinned) call instant_table(steps, spread(first + k, 1, s + 1), itable)
-                do j = 1, connectivity % num_edges()
-                   do c = 1, ncells
-                      e = e + 1
-                      determined(e) = at_of(moment_of(connectivity % edge_head(j), k), c) &
-                           & + this % coefficient_component(f, chain, connectivity % head_degree(j)) + 1
-                      source(e)     = at_of(moment_of(connectivity % edge_tail(j), k), c) &
-                           & + this % coefficient_component(f, chain, connectivity % tail_degree(j)) + 1
-                      weight(e)     = w(j)
-                      if (moving) derivative(e, :, :) = table(j, :, :)
-                      if (pinned) instant_derivative(e, :, :, :) = itable(j, :, :, :)
-                   end do
-                end do
-             end do
-          else
-             connectivity = scheme % block_connectivity(this % rule % degree_of_field(f) + 1, n)
-             steps = [(this % points % step(first + k - 1), k = 1, n)]
-             call weights_of(scheme_weight(scheme), connectivity, steps, w)
-             if (moving) call weight_table(steps, [(first + k - 1, k = 1, n)], table)
-             if (pinned) call instant_table(steps, [(first + k - 1, k = 1, n)], itable)
-             do j = 1, connectivity % num_edges()
-                do c = 1, ncells
-                   e = e + 1
-                   determined(e) = at_of(instant_moment(connectivity % edge_head(j)), c) &
-                        & + this % coefficient_component(f, chain, connectivity % head_degree(j)) + 1
-                   source(e)     = at_of(instant_moment(connectivity % edge_tail(j)), c) &
-                        & + this % coefficient_component(f, chain, connectivity % tail_degree(j)) + 1
-                   weight(e)     = w(j)
+          do em = 1, moments % num_edges()
+             if (.not. reads_field(em, f)) cycle
+             j = step_edge(em)
+             k = edge_step(em)
+             do c = 1, ncells
+                e  = e + 1
+                le = block_graph % edge_of(FIRST_FACTOR, em, c)
+                determined(e) = at(block_graph % edge_head(le)) &
+                     & + this % coefficient_component(f, chain, moments % head_degree(em)) + 1
+                source(e)     = at(block_graph % edge_tail(le)) &
+                     & + this % coefficient_component(f, chain, moments % tail_degree(em)) + 1
+                if (staged) then
+                   weight(e) = w_step(j, k)
+                   if (moving) derivative(e, :, :) = table_step(j, :, :, k)
+                   if (pinned) instant_derivative(e, :, :, :) = itable_step(j, :, :, :, k)
+                else
+                   weight(e) = w(j)
                    if (moving) derivative(e, :, :) = table(j, :, :)
                    if (pinned) instant_derivative(e, :, :, :) = itable(j, :, :, :)
-                end do
+                end if
              end do
-          end if
+          end do
        end do
     end do
 
@@ -6372,8 +6406,9 @@ contains
                         if (open_line .and. implicit_moment(m)) cycle
                         do j = 1, ne
                            e = e + 1
-                           determined(e) = at_of(m, op % pattern % edge_head(j)) + comp + 1
-                           source(e)     = at_of(m, op % pattern % edge_tail(j)) + this % rule % offset_of_field(f) + a + 1
+                           determined(e) = at(block_graph % vertex_of(m, op % pattern % edge_head(j))) + comp + 1
+                           source(e)     = at(block_graph % vertex_of(m, op % pattern % edge_tail(j))) &
+                                & + this % rule % offset_of_field(f) + a + 1
                            weight(e)     = w(j)
                         end do
                      end do
@@ -6399,7 +6434,7 @@ contains
 
     ! the fixed rows: every component of the history instants, and the
     ! values a face condition states at the first or the last instant
-    call this % fixed_rows_of(first, last, depth, instant_moment, at, lb, tuple, fixed_rows, fixed)
+    call this % fixed_rows_of(first, last, depth, instant_moment, block_graph, at, lb, tuple, fixed_rows, fixed)
 
     ! the prescribed rows: the gauge rows - at every moment after the
     ! history, the mean of the integrated unknown over the cells, in
@@ -6407,12 +6442,12 @@ contains
     ! the block's own instants, one stencil with the faces' constants
     history_last = 0
     if (depth > 0) history_last = instant_moment(depth)
-    call this % gauge_rows_of(nm, history_last, at, primary, gauge_rows, gauge_columns, gauge_weights)
-    point_positions = this % block_positions(scheme, first, n, instant_moment, stage_moment)
-    call this % face_rows_of(first, last, depth, nm, instant_moment, at, primary, point_positions, rows_along, &
+    call this % gauge_rows_of(nm, history_last, block_graph, at, primary, gauge_rows, gauge_columns, gauge_weights)
+    point_positions = this % block_positions(scheme, first, n, instant_moment, stage_moment, block_graph)
+    call this % face_rows_of(first, last, depth, nm, instant_moment, block_graph, at, primary, point_positions, rows_along, &
          & implicit_moment, face_rows, face_columns, face_weights, face_constants)
     if (open_line) then
-       call this % segment_rows_of(nm, at, implicit_moment, space_rows, space_columns, space_weights)
+       call this % segment_rows_of(nm, block_graph, at, implicit_moment, space_rows, space_columns, space_weights)
        face_rows      = [face_rows, space_rows]
        face_columns   = [face_columns, space_columns]
        face_weights   = [face_weights, space_weights]
@@ -6420,7 +6455,7 @@ contains
     end if
     factor = merge(1, 0, any(this % manifold % of_time_alone(1:nf)))
     if (factor > 0) then
-       call this % time_alone_rows_of(depth, nm, instant_moment, at, primary, fixed_rows, face_rows, &
+       call this % time_alone_rows_of(depth, nm, instant_moment, block_graph, at, primary, fixed_rows, face_rows, &
             & face_columns, face_weights, face_constants, added)
     else
        allocate(added(0))
@@ -6459,14 +6494,18 @@ contains
        end if
        cells = this % elements % num_cells()
        nodes = this % elements % num_nodes()
+       ! the instances, every element at every moment: the product of
+       ! the moments and the elements
+       instances = product_graph(moments, stored_directed_graph(cells, tails=[integer ::], heads=[integer ::]))
        allocate(projected % element_point(nodes + factor, nm * cells), projected % element_cell(nm * cells))
        do m = 1, nm
           do e = 1, cells
-             projected % element_point(1:nodes, (m - 1) * cells + e) = (m - 1) * ncells + this % elements % node(:, e)
+             projected % element_point(1:nodes, instances % vertex_of(m, e)) = &
+                  & [(block_graph % vertex_of(m, this % elements % node(i, e)), i = 1, nodes)]
              ! the first point of the moment, where the equations of the
              ! unknowns of time alone are stated
-             if (factor > 0) projected % element_point(nodes + 1, (m - 1) * cells + e) = (m - 1) * ncells + 1
-             projected % element_cell((m - 1) * cells + e) = e
+             if (factor > 0) projected % element_point(nodes + 1, instances % vertex_of(m, e)) = block_graph % vertex_of(m, 1)
+             projected % element_cell(instances % vertex_of(m, e)) = e
           end do
        end do
        projected % elements = this % elements
@@ -6487,14 +6526,14 @@ contains
           gauge = stencil(face_rows, face_columns, face_weights, zeros, 'prescribed')
           if (factor > 0) then
              blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
-                  & fixed, prescribed=gauge, positions=point_positions, projected=projected, tying=tying, laws=laws)
+                  & fixed, prescribed=gauge, positions=point_positions, projected=projected, tying=tying, laws=laws, graph=block_graph % stored_directed_graph)
           else
              blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
-                  & fixed, prescribed=gauge, positions=point_positions, projected=projected, laws=laws)
+                  & fixed, prescribed=gauge, positions=point_positions, projected=projected, laws=laws, graph=block_graph % stored_directed_graph)
           end if
        else
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
-               & fixed, positions=point_positions, projected=projected, laws=laws)
+               & fixed, positions=point_positions, projected=projected, laws=laws, graph=block_graph % stored_directed_graph)
        end if
     else
        rule = this % rule
@@ -6506,7 +6545,7 @@ contains
           do f = 1, nf
              if (.not. this % data_rows(f)) cycle
              do c = 1, ncells
-                if (any(face_rows == at((instant_moment(1) - 1) * ncells + c) + primary(f) + 1)) cycle
+                if (any(face_rows == at(block_graph % vertex_of(instant_moment(1), c)) + primary(f) + 1)) cycle
                 error stop 'operation_lagrangian: at the first instant the law in the row of ' &
                      & // trim(this % manifold % unknown_name(f)) // ' reads only components the initial data &
                      &fix; a datum on ' // trim(this % manifold % unknown_name(f)) // ' takes its row'
@@ -6520,10 +6559,10 @@ contains
           ! cell of the moment
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, primary, fixed_rows, fixed, &
                & prescribed=gauge, positions=point_positions, summed_rows=gauge_rows(1:size(gauge_rows):ncells), &
-               & tying=tying, laws=laws)
+               & tying=tying, laws=laws, graph=block_graph % stored_directed_graph)
        else
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, primary, fixed_rows, fixed, &
-               & positions=point_positions, tying=tying, laws=laws)
+               & positions=point_positions, tying=tying, laws=laws, graph=block_graph % stored_directed_graph)
        end if
     end if
     blk % rows % divided = this % instances_divided()
@@ -6552,6 +6591,8 @@ contains
        end if
     end if
     call move_alloc(instant_moment, blk % instant_moment)
+    blk % graph        = block_graph
+    blk % stage_moment = stage_moment
 
     ! the estimate: the tuple at each instant; at a stage of the step
     ! into instant k + 1, the stage solved before when solved_stages,
@@ -6566,8 +6607,8 @@ contains
           do i = 1, s
              if (stage_moment(k, i) == blk % instant_moment(k + 1)) cycle
              do c = 1, ncells
-                blk % q(at_of(stage_moment(k, i), c) + 1:at_of(stage_moment(k, i), c) + stride) = &
-                     & tuple(:, c, first + k - 1)
+                p = block_graph % vertex_of(stage_moment(k, i), c)
+                blk % q(at(p) + 1:at(p) + stride) = tuple(:, c, first + k - 1)
              end do
           end do
        end do
@@ -6576,16 +6617,69 @@ contains
   contains
 
     !-----------------------------------------------------------------!
-    ! Returns the offset of the tuple of moment m at cell c
+    ! Forms the moments as a connectivity graph: the family's edges at
+    ! the block's top degree, of each step's stage connectivity placed
+    ! at the step's moments when staged, of the block's connectivity
+    ! placed at the instants' moments otherwise, step outer and the
+    ! step's edges inner, with each edge's step (zero when unstaged)
+    ! and its edge of the step
     !-----------------------------------------------------------------!
 
-    pure integer function at_of(m, c)
+    subroutine moments_of()
 
-      integer, intent(in) :: m, c
+      type(connectivity_graph) :: edges
+      integer, allocatable     :: tails(:), heads(:), tail_degrees(:), head_degrees(:)
+      integer                  :: ne, kk, jj
 
-      at_of = (m - 1) * width + (c - 1) * stride
+      if (staged) then
+         edges = scheme % stage_connectivity(nd)
+         ne = (n - 1) * edges % num_edges()
+         allocate(tails(ne), heads(ne), tail_degrees(ne), head_degrees(ne), edge_step(ne), step_edge(ne))
+         ne = 0
+         do kk = 1, n - 1
+            do jj = 1, edges % num_edges()
+               ne = ne + 1
+               tails(ne)        = moment_of(edges % edge_tail(jj), kk)
+               heads(ne)        = moment_of(edges % edge_head(jj), kk)
+               tail_degrees(ne) = edges % tail_degree(jj)
+               head_degrees(ne) = edges % head_degree(jj)
+               edge_step(ne)    = kk
+               step_edge(ne)    = jj
+            end do
+         end do
+      else
+         edges = scheme % block_connectivity(nd, n)
+         ne = edges % num_edges()
+         allocate(tails(ne), heads(ne), tail_degrees(ne), head_degrees(ne), edge_step(ne), step_edge(ne))
+         do jj = 1, ne
+            tails(jj)        = instant_moment(edges % edge_tail(jj))
+            heads(jj)        = instant_moment(edges % edge_head(jj))
+            tail_degrees(jj) = edges % tail_degree(jj)
+            head_degrees(jj) = edges % head_degree(jj)
+            edge_step(jj)    = 0
+            step_edge(jj)    = jj
+         end do
+      end if
+      moments = connectivity_graph(nm, tails, heads, tail_degrees, head_degrees)
 
-    end function at_of
+    end subroutine moments_of
+
+    !-----------------------------------------------------------------!
+    ! Returns whether an edge of the moments relates a field: the
+    ! field's degree reaches the degrees at both its ends, and the
+    ! degree determined is not the field's primary degree, the law's
+    ! row, so that a field of degree zero has no row of the family
+    !-----------------------------------------------------------------!
+
+    pure logical function reads_field(em, f)
+
+      integer, intent(in) :: em, f
+
+      reads_field = moments % head_degree(em) <= this % rule % degree_of_field(f) &
+           & .and. moments % tail_degree(em) <= this % rule % degree_of_field(f) &
+           & .and. moments % head_degree(em) /= scheme % primary_degree(this % rule % degree_of_field(f))
+
+    end function reads_field
 
     !-----------------------------------------------------------------!
     ! Returns the moment of vertex v of the stage connectivity of the
@@ -6779,7 +6873,7 @@ contains
        associate (stride => this % rule % num_components())
          predicted = tuple(:, :, first + depth - 1, 0)
          call this % extrapolated(predicted, this % points % instant(last) - this % points % instant(first + depth - 1))
-         do m = blk % instant_moment(depth) + 1, size(blk % rows % at) / blk % num_cells
+         do m = blk % instant_moment(depth) + 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
             do c = 1, blk % num_cells
                blk % q(blk % tuple_at(m, c) + 1:blk % tuple_at(m, c) + stride) = predicted(:, c)
             end do
@@ -6815,7 +6909,7 @@ contains
 
     integer :: d, m
 
-    call this % solved(blk % rows, size(blk % q), blk % rows % degrees, size(blk % rows % at), blk % q, converged, by=by)
+    call this % solved(blk % rows, blk, blk % q, converged, by=by)
     if (present(converged)) then
        if (.not. converged) return
     end if
@@ -6875,7 +6969,7 @@ contains
     lin = blk % rows % linearize(blk % rows % unknown_graph(), blk % rows % bind(blk % inputs), rhs, &
          & transposed=.false., version_number=blk % rows % version())
     allocate(x(unknowns), source=0.0_dp)
-    call this % solved(lin, unknowns, blk % rows % degrees, size(blk % rows % at), x, by=by)
+    call this % solved(lin, blk, x, by=by)
     call blk % to_points(OWN_MOMENTS, lb, x, tuple(:, :, :, column), stages(:, :, :, :, column))
 
   end subroutine expansion_order
@@ -7497,7 +7591,7 @@ contains
           do i = 1, blk % num_stages
              do site = 1, nsites
                 call this % site_gradient(formed, site, gradient(:, stage_node(blk % first + k, i, site), column), &
-                     & blk, blk % instant_moment(k) + i, rhs)
+                     & blk, blk % stage_moment(k, i), rhs)
              end do
           end do
        end do
@@ -7515,7 +7609,7 @@ contains
        do k = 1, n - 1
           do i = 1, blk % num_stages
              do c = 1, blk % num_cells
-                base = blk % tuple_at(blk % instant_moment(k) + i, c)
+                base = blk % tuple_at(blk % stage_moment(k, i), c)
                 rhs(base + 1:base + stride) = rhs(base + 1:base + stride) &
                      & - gradient(1:stride, stage_node(blk % first + k, i, c), column)
              end do
@@ -7560,7 +7654,7 @@ contains
     lin = blk % rows % linearize(blk % rows % unknown_graph(), blk % rows % bind(blk % inputs), rhs, &
          & transposed=.true., version_number=blk % rows % version())
     allocate(x(unknowns), source=0.0_dp)
-    call this % solved(lin, unknowns, stride, size(blk % rows % at), x, by=by)
+    call this % solved(lin, blk, x, by=by)
     do k = 1, blk % depth
        do c = 1, blk % num_cells
           base = blk % tuple_at(blk % instant_moment(k), c)
@@ -7615,9 +7709,10 @@ contains
     real(dp), allocatable :: products(:), slopes(:), values(:), seed(:)
     integer , allocatable :: columns(:), target(:), row_point(:), row_offset(:), field(:), determined(:,:)
     integer , allocatable :: moved(:), determined_degrees(:)
+    integer , allocatable :: moments_of_step(:)
     logical , allocatable :: occupied(:)
     real(dp)              :: given
-    integer               :: stride, nf, ncells, n, k, c, f, m, j, i, instant, degree, e, g, ni, face_point, row
+    integer               :: stride, nf, ncells, n, k, c, f, m, j, i, instant, degree, e, g, ni, face_point, row, mm
     integer               :: law(3), law_row, q, column, lo, first, last, depth, s
     logical               :: along_time
     integer , allocatable :: equation_row(:), on_face(:)
@@ -7664,7 +7759,7 @@ contains
           ! the nodes on the face
           on_face = this % points_on_face(j)
           do i = 1, size(this % condition(j) % equation)
-             do m = 1, size(blk % rows % at) / ncells
+             do m = 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
                 do node = 1, size(on_face)
                    row = blk % tuple_at(m, on_face(node)) + this % fixed_coefficient(j, i, f, &
                         & equation_row) + 1
@@ -7682,7 +7777,7 @@ contains
        end if
        call this % space_face_placement(j, blk % rows % primary, face_point, target, row_point, row_offset, field, determined)
        do i = 1, size(this % condition(j) % equation)
-          do m = 1, size(blk % rows % at) / ncells
+          do m = 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
              row = blk % tuple_at(m, row_point(i)) + row_offset(i) + 1
              if (.not. blk % rows % prescribed_row(row)) cycle
              occupied(row) = .true.
@@ -7696,7 +7791,9 @@ contains
        do c = 1, ncells
           do f = 1, nf
              adjoint(f, c, first + k - 1, column) = 0.0_dp
-             do m = blk % instant_moment(k) - merge(s, 0, k > 1), blk % instant_moment(k)
+             moments_of_step = blk % step_moments(k)
+             do mm = 1, size(moments_of_step)
+                m = moments_of_step(mm)
                 if (c == 1 .and. gauged(f)) cycle
                 row = blk % tuple_at(m, c) + equation_row(f) + 1
                 if (occupied(row)) cycle
@@ -7730,7 +7827,9 @@ contains
              do c = 1, ncells
                 adjoint(nf + e, c, first + k - 1, column) = 0.0_dp
                 if (along_time .and. first + k - 1 == 1) cycle
-                do m = blk % instant_moment(k) - merge(s, 0, k > 1), blk % instant_moment(k)
+                moments_of_step = blk % step_moments(k)
+                do mm = 1, size(moments_of_step)
+                   m = moments_of_step(mm)
                    row = blk % tuple_at(m, c) + law_row + 1
                    if (moved(row) > 0) row = moved(row)
                    if (occupied(row)) cycle
@@ -7751,7 +7850,9 @@ contains
              g = g + 1
              f = this % condition(j) % equation(i) % index(1)
              do k = depth + 1, n
-                do m = blk % instant_moment(k) - merge(s, 0, k > 1), blk % instant_moment(k)
+                moments_of_step = blk % step_moments(k)
+                do mm = 1, size(moments_of_step)
+                   m = moments_of_step(mm)
                    row = blk % tuple_at(m, 1) + blk % rows % primary(f) + 1
                    gauge(first + k - 1, g, column) = gauge(first + k - 1, g, column) + mu(row, o)
                 end do
@@ -7766,7 +7867,9 @@ contains
           do i = 1, size(this % condition(j) % equation)
              g = g + 1
              do k = depth + 1, n
-                do m = blk % instant_moment(k) - merge(s, 0, k > 1), blk % instant_moment(k)
+                moments_of_step = blk % step_moments(k)
+                do mm = 1, size(moments_of_step)
+                   m = moments_of_step(mm)
                    do node = 1, size(on_face)
                       if (first + k - 1 == 1 .and. depth == 0) then
                          row = blk % tuple_at(m, on_face(node)) + this % fixed_coefficient(j, i, f, equation_row, &
@@ -7786,7 +7889,9 @@ contains
           do i = 1, size(this % condition(j) % equation)
              g = g + 1
              do k = depth + 1, n
-                do m = blk % instant_moment(k) - merge(s, 0, k > 1), blk % instant_moment(k)
+                moments_of_step = blk % step_moments(k)
+                do mm = 1, size(moments_of_step)
+                   m = moments_of_step(mm)
                    row = blk % tuple_at(m, row_point(i)) + row_offset(i) + 1
                    if (.not. blk % rows % prescribed_row(row)) cycle
                    gauge(first + k - 1, g, column) = gauge(first + k - 1, g, column) + mu(row, o)
@@ -8371,6 +8476,8 @@ contains
     blk % rows = residual_operator(relations, this % rule, [0], stride, stride, primary, [integer ::], [real(dp) ::])
     blk % q    = tuple(:, 1, 1)
     blk % instant_moment = [1]
+    blk % graph = product_graph(stored_directed_graph(1, tails=[integer ::], heads=[integer ::]), &
+         & stored_directed_graph(1, tails=[integer ::], heads=[integer ::]))
 
   end subroutine point_rows
 
@@ -8382,13 +8489,13 @@ contains
   ! it false.
   !===================================================================!
 
-  subroutine solved(this, rows, unknowns, stride, npts, q, converged, by)
+  subroutine solved(this, rows, blk, q, converged, by)
 
     type(discrete_minimizer)  , intent(in), optional  :: by
 
     class(discretization)     , intent(in)            :: this
     type(residual_operator)   , intent(in)            :: rows
-    integer                   , intent(in)            :: unknowns, stride, npts
+    type(chain_block)         , intent(in)            :: blk
     real(dp)                  , intent(inout)         :: q(:)
     logical                   , intent(out), optional :: converged
 
@@ -8404,7 +8511,7 @@ contains
     call minimizer_of(rows, this % facts(), M_b, by)
     if (num_images() > 1 .and. this % manifold % with_space .and. .not. this % whole_line()) then
        call system_solution(M_b, rows, this % rows_design(rows), q, met, &
-            & owners=this % owners_of_unknowns(unknowns, stride, npts))
+            & owners=this % owners_of_unknowns(blk))
     else
        call system_solution(M_b, rows, this % rows_design(rows), q, met)
     end if
@@ -8577,29 +8684,26 @@ contains
   ! Returns the owner of every unknown of a block: the cells are
   ! partitioned over the images by the partitioner's breadth-first rule
   ! on the mesh, each part connected, and every unknown at a cell, at
-  ! every moment, is owned by the cell's image. An unknown at no point
-  ! stops the program.
+  ! every moment, is owned by the cell's image, the cell of a point
+  ! read off the block's graph. An unknown at no point stops the
+  ! program.
   !===================================================================!
 
-  function owners_of_unknowns(this, unknowns, stride, npts) result(owner)
+  function owners_of_unknowns(this, blk) result(owner)
 
     class(discretization)     , intent(in) :: this
-    integer                   , intent(in) :: unknowns, stride, npts
+    type(chain_block)         , intent(in) :: blk
     integer, allocatable                   :: owner(:)
 
     integer, allocatable :: cell_owner(:)
-    integer              :: ncells, p, c, m, at, width
+    integer              :: p, at, stride
 
-    ncells     = this % points % num_cells()
     cell_owner = this % cell_owners()
-
-    width = stride * ncells
-    allocate(owner(unknowns), source=0)
-    do p = 1, npts
-       m  = (p - 1) / ncells + 1
-       c  = p - (m - 1) * ncells
-       at = (m - 1) * width + (c - 1) * stride
-       owner(at + 1:at + stride) = cell_owner(c)
+    stride     = blk % rows % degrees
+    allocate(owner(size(blk % q)), source=0)
+    do p = 1, size(blk % rows % at)
+       at = blk % rows % at(p)
+       owner(at + 1:at + stride) = cell_owner(blk % graph % member(SECOND_FACTOR, p))
     end do
     if (any(owner == 0)) then
        error stop 'operation_lagrangian: an unknown of the block lies at no point of the manifold'
@@ -9429,11 +9533,12 @@ contains
   !      row       equation   q_2 - q_1    q_3 - q_2
   !===================================================================!
 
-  subroutine time_alone_rows_of(this, depth, nm, instant_moment, at, primary, fixed_rows, rows, columns, weights, &
+  subroutine time_alone_rows_of(this, depth, nm, instant_moment, graph, at, primary, fixed_rows, rows, columns, weights, &
        & constants, added)
 
     class(discretization)     , intent(in)    :: this
     integer                   , intent(in)    :: depth, nm, instant_moment(:), at(:), primary(:), fixed_rows(:)
+    type(product_graph)       , intent(in)    :: graph
     integer , allocatable     , intent(inout) :: rows(:), columns(:)
     real(dp), allocatable     , intent(inout) :: weights(:), constants(:)
     integer , allocatable     , intent(out)   :: added(:)
@@ -9462,17 +9567,17 @@ contains
              ! the value's coefficient at the order the equation
              ! determines: the one at the point before
              component = this % coefficient_component(f, 0, a)
-             row = at((m - 1) * ncells + p) + component + 1
+             row = at(graph % vertex_of(m, p)) + component + 1
              if (p > 1 .and. .not. taken(row)) then
                 call add(row, row, 1.0_dp)
-                call add(row, at((m - 1) * ncells + p - 1) + component + 1, -1.0_dp)
+                call add(row, at(graph % vertex_of(m, p - 1)) + component + 1, -1.0_dp)
                 o = o + 1
                 added(o) = row
              end if
              ! every other coefficient zero, at every order
              do k = 1, nk - 1
                 do a = 0, this % rule % degree_of_field(f)
-                   row = at((m - 1) * ncells + p) + this % coefficient_component(f, k, a) + 1
+                   row = at(graph % vertex_of(m, p)) + this % coefficient_component(f, k, a) + 1
                    if (taken(row)) cycle
                    call add(row, row, 1.0_dp)
                    o = o + 1
@@ -9553,10 +9658,11 @@ contains
   ! instants, from the tuples already solved
   !===================================================================!
 
-  subroutine fixed_rows_of(this, first, last, depth, instant_moment, at, lb, tuple, fixed_rows, fixed)
+  subroutine fixed_rows_of(this, first, last, depth, instant_moment, graph, at, lb, tuple, fixed_rows, fixed)
 
     class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: first, last, depth, instant_moment(:), at(:)
+    type(product_graph)       , intent(in)  :: graph
     type(lower_bounds)        , intent(in)  :: lb
     real(dp)                  , intent(in)  :: tuple(:,:,lb % instant:)
     integer , allocatable     , intent(out) :: fixed_rows(:)
@@ -9578,7 +9684,7 @@ contains
        do c = 1, ncells
           do i = 1, stride
              e = e + 1
-             fixed_rows(e) = at((m - 1) * ncells + c) + i
+             fixed_rows(e) = at(graph % vertex_of(m, c)) + i
              fixed(e)      = tuple(i, c, first + k - 1)
           end do
        end do
@@ -9620,11 +9726,12 @@ contains
   ! face than the region has points.
   !===================================================================!
 
-  subroutine face_rows_of(this, first, last, depth, nm, instant_moment, at, primary, positions, rows_along, &
+  subroutine face_rows_of(this, first, last, depth, nm, instant_moment, graph, at, primary, positions, rows_along, &
        & implicit_moment, rows, columns, weights, constants)
 
     class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: first, last, depth, nm, instant_moment(:), at(:), primary(:)
+    type(product_graph)       , intent(in)  :: graph
     real(dp)                  , intent(in)  :: positions(:,:)
     type(stencil)             , intent(in)  :: rows_along(:,:)
     logical                   , intent(in)  :: implicit_moment(:)
@@ -9678,15 +9785,15 @@ contains
                 do k = 1, ncells
                    call this % face_relation(this % condition(j) % equation(i), this % points % expansion % values(), &
                         & this % points % position(this % points % point_of(instant, k)), column_of, slopes, given, row)
-                   base = at((instant_moment(instant - first + 1) - 1) * ncells + k)
+                   base = at(graph % vertex_of(instant_moment(instant - first + 1), k))
                    do e = 1, size(column_of)
-                      call add(at((m - 1) * ncells + k) + row + 1, base + column_of(e) + 1, slopes(e), -given)
+                      call add(at(graph % vertex_of(m, k)) + row + 1, base + column_of(e) + 1, slopes(e), -given)
                    end do
                 end do
                 cycle
              end if
              call projected_condition(this % condition(j) % equation(i), instant, &
-                  & (instant_moment(instant - first + 1) - 1) * ncells, (m - 1) * ncells)
+                  & instant_moment(instant - first + 1), m)
           end do
           cycle
        end if
@@ -9695,9 +9802,9 @@ contains
              call this % face_relation(this % condition(j) % equation(i), this % points % expansion % values(), &
                   & this % points % position(this % points % point_of(instant, k)), column_of, slopes, given, row)
              ! the row at the moment the condition occupies, the columns at the face's
-             base = at((instant_moment(instant - first + 1) - 1) * ncells + k)
+             base = at(graph % vertex_of(instant_moment(instant - first + 1), k))
              do e = 1, size(column_of)
-                call add(at((m - 1) * ncells + k) + row + 1, base + column_of(e) + 1, slopes(e), -given)
+                call add(at(graph % vertex_of(m, k)) + row + 1, base + column_of(e) + 1, slopes(e), -given)
              end do
           end do
        end do
@@ -9722,25 +9829,25 @@ contains
              if (first == 1 .and. instant_moment(1) == m) acting = .false.
              if (.not. acting) cycle
              call this % space_face_relation(this % condition(j) % equation(i), &
-                  & positions(:, (m - 1) * ncells + face_point), column_of, slopes, given, f, along)
-             row = at((m - 1) * ncells + row_point(i)) + row_offset(i) + 1
+                  & positions(:, graph % vertex_of(m, face_point)), column_of, slopes, given, f, along)
+             row = at(graph % vertex_of(m, row_point(i))) + row_offset(i) + 1
              if (determined(2, i) > 0) then
                 ! the difference relation of the derivative at the face's
                 ! point, moved to the physics row of the target point
                 space = determined(1, i) - merge(1, 0, this % manifold % with_time)
                 associate (op => rows_along(space, determined(2, i)))
                   call op % weights % real_vector(w)
-                  call add(at((m - 1) * ncells + target(i)) + primary(field(i)) + 1, row, 1.0_dp, 0.0_dp)
+                  call add(at(graph % vertex_of(m, target(i))) + primary(field(i)) + 1, row, 1.0_dp, 0.0_dp)
                   do e = 1, op % pattern % num_edges()
                      if (op % pattern % edge_head(e) /= face_point) cycle
-                     call add(at((m - 1) * ncells + target(i)) + primary(field(i)) + 1, &
-                          & at((m - 1) * ncells + op % pattern % edge_tail(e)) + this % rule % offset_of_field(field(i)) &
+                     call add(at(graph % vertex_of(m, target(i))) + primary(field(i)) + 1, &
+                          & at(graph % vertex_of(m, op % pattern % edge_tail(e))) + this % rule % offset_of_field(field(i)) &
                           & + 1, -w(e), 0.0_dp)
                   end do
                 end associate
              end if
              do e = 1, size(column_of)
-                call add(row, at((m - 1) * ncells + face_point) + column_of(e) + 1, slopes(e), -given)
+                call add(row, at(graph % vertex_of(m, face_point)) + column_of(e) + 1, slopes(e), -given)
              end do
           end do
        end do
@@ -9803,10 +9910,10 @@ contains
     ! being the manifold's instant.
     !-----------------------------------------------------------------!
 
-    subroutine projected_condition(equation, instant, columns_at, rows_at)
+    subroutine projected_condition(equation, instant, columns_moment, rows_moment)
 
       type(continuous_field), intent(in) :: equation
-      integer               , intent(in) :: instant, columns_at, rows_at
+      integer               , intent(in) :: instant, columns_moment, rows_moment
 
       real(dp), allocatable :: position(:), constant_of(:)
       integer               :: e, q, i0, k0, i, k, r, cr, row_field, row_order, column_field, column_order, start, row
@@ -9830,14 +9937,15 @@ contains
               do i0 = 1, el % num_nodes()
                  do k0 = 0, el % num_coefficients() - 1
                     tau = el % test(0, k0, i0, q, e)
-                    r   = at(rows_at + el % node(i0, e)) + this % coefficient_component(row_field, k0, row_order) + 1
+                    r   = at(graph % vertex_of(rows_moment, el % node(i0, e))) &
+                         & + this % coefficient_component(row_field, k0, row_order) + 1
                     if (taken(r)) cycle
                     constant_of(r) = constant_of(r) - tau * given
                     do cr = 1, size(column_of)
                        call this % stored_order(column_of(cr), column_field, column_order)
                        do i = 1, el % num_nodes()
                           do k = 0, el % num_coefficients() - 1
-                             call add(r, at(columns_at + el % node(i, e)) &
+                             call add(r, at(graph % vertex_of(columns_moment, el % node(i, e))) &
                                   & + this % coefficient_component(column_field, k, column_order) + 1, &
                                   & tau * slopes(cr) * el % basis(0, k, i, q, e), 0.0_dp)
                           end do
@@ -9890,7 +9998,7 @@ contains
             if (.not. (acting .or. explicit)) cycle
             do n = 1, size(on_face)
                call this % space_face_relation(this % condition(j) % equation(i), &
-                    & positions(:, (m - 1) * ncells + on_face(n)), column_of, slopes, given, f, along, explicit)
+                    & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, f, along, explicit)
                if (along(2) > this % elements % order) then
                   error stop 'operation_lagrangian: under a projection on the cells a condition on a face fixes a &
                        &coefficient of the element, the value or a derivative to its order; a condition on a &
@@ -9903,16 +10011,16 @@ contains
                ! determines, in place of the datum's projection there;
                ! elsewhere the row of the law
                if (initial) then
-                  row = at((m - 1) * ncells + on_face(n)) &
+                  row = at(graph % vertex_of(m, on_face(n))) &
                        & + this % coefficient_component(f, coefficient, this % face_order(j, i, f)) + 1
                else
-                  row = at((m - 1) * ncells + on_face(n)) + this % coefficient_component(f, coefficient, &
+                  row = at(graph % vertex_of(m, on_face(n))) + this % coefficient_component(f, coefficient, &
                        & primary(f) - this % rule % offset_of_field(f)) + 1
                end if
                if (claimed(row)) cycle
                claimed(row) = .true.
                do c = 1, size(column_of)
-                  call add(row, at((m - 1) * ncells + on_face(n)) + column_of(c) + 1, slopes(c), -given)
+                  call add(row, at(graph % vertex_of(m, on_face(n))) + column_of(c) + 1, slopes(c), -given)
                end do
             end do
          end do
@@ -9939,10 +10047,10 @@ contains
          do ii = 1, size(this % condition(jj) % equation)
             do n = 1, size(on_face)
                call this % space_face_relation(this % condition(jj) % equation(ii), &
-                    & positions(:, (m1 - 1) * ncells + on_face(n)), column_of, slopes, given, f, along)
+                    & positions(:, graph % vertex_of(m1, on_face(n))), column_of, slopes, given, f, along)
                coefficient = 0
                if (along(2) > 0) coefficient = (along(1) - start_space) * this % elements % order + along(2)
-               taken(at((m1 - 1) * ncells + on_face(n)) &
+               taken(at(graph % vertex_of(m1, on_face(n))) &
                     & + this % coefficient_component(f, coefficient, this % face_order(jj, ii, f)) + 1) = .true.
             end do
          end do
@@ -10026,14 +10134,14 @@ contains
              if (law(2) > 1) lower_rows = other % derivative_rows(this % points % cells, axis, law(2) - 1)
              allocate(values(ncells), derivative(ncells), lower(ncells))
              do k = 1, ninst
-                values = solution % jet(this % rule % offset_of_field(f) + 1, (k - 1) * ncells + 1:k * ncells, 1)
+                values = solution % jet(this % rule % offset_of_field(f) + 1, [(this % points % point_of(k, c), c = 1, ncells)], 1)
                 call rows % row_product([(c, c = 1, ncells)], values, derivative)
                 if (open_line .and. k > 1) then
                    ! the other jet's order law(2) - 1, the values at order zero
                    lower = values
                    if (law(2) > 1) call lower_rows % row_product([(c, c = 1, ncells)], values, lower)
                    do c = 1, ncells - 1
-                      point = (k - 1) * ncells + c + 1
+                      point = this % points % point_of(k, c + 1)
                       h = this % points % centre(c + 1) - this % points % centre(c)
                       contribution(point) = contribution(point) - multipliers % value(point, i) * measure(k, c + 1, 0) &
                            & * (lower(c + 1) - lower(c) - h / 2.0_dp * (derivative(c + 1) + derivative(c)))
@@ -10041,7 +10149,7 @@ contains
                    cycle
                 end if
                 do c = 1, ncells
-                   point = (k - 1) * ncells + c
+                   point = this % points % point_of(k, c)
                    contribution(point) = contribution(point) - multipliers % value(point, i) * measure(k, c, 0) &
                         & * (derivative(c) - solution % jet(this % rule % component_at(law(3), law(2), f) + 1, point, 1))
                 end do
@@ -10452,10 +10560,11 @@ contains
   ! conditions of its own at the ends.
   !===================================================================!
 
-  subroutine segment_rows_of(this, nm, at, implicit_moment, rows, columns, weights)
+  subroutine segment_rows_of(this, nm, graph, at, implicit_moment, rows, columns, weights)
 
     class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: nm, at(:)
+    type(product_graph)       , intent(in)  :: graph
     logical                   , intent(in)  :: implicit_moment(:)
     integer , allocatable     , intent(out) :: rows(:), columns(:)
     real(dp), allocatable     , intent(out) :: weights(:)
@@ -10492,8 +10601,8 @@ contains
                 upper = this % rule % component_at(c, k, f)
                 do i = 1, ncells - 1
                    h    = this % points % centre(i + 1) - this % points % centre(i)
-                   here = at((m - 1) * ncells + i)
-                   next = at((m - 1) * ncells + i + 1)
+                   here = at(graph % vertex_of(m, i))
+                   next = at(graph % vertex_of(m, i + 1))
                    row  = next + upper + 1
                    rows(e + 1:e + 4)    = row
                    columns(e + 1:e + 4) = [next + lower + 1, here + lower + 1, next + upper + 1, here + upper + 1]
@@ -10835,10 +10944,11 @@ contains
   ! integral.
   !===================================================================!
 
-  subroutine gauge_rows_of(this, nm, history_last, at, primary, rows, columns, weights)
+  subroutine gauge_rows_of(this, nm, history_last, graph, at, primary, rows, columns, weights)
 
     class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: nm, history_last, at(:), primary(:)
+    type(product_graph)       , intent(in)  :: graph
     integer , allocatable     , intent(out) :: rows(:), columns(:)
     real(dp), allocatable     , intent(out) :: weights(:)
 
@@ -10865,8 +10975,8 @@ contains
           do m = history_last + 1, nm
              do c = 1, ncells
                 e = e + 1
-                rows(e)    = at((m - 1) * ncells + 1) + primary(f) + 1
-                columns(e) = at((m - 1) * ncells + c) + this % rule % offset_of_field(f) + 1
+                rows(e)    = at(graph % vertex_of(m, 1)) + primary(f) + 1
+                columns(e) = at(graph % vertex_of(m, c)) + this % rule % offset_of_field(f) + 1
                 weights(e) = this % points % volume(c)
              end do
           end do

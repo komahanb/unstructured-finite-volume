@@ -63,6 +63,7 @@ module operation_residual_operator
   use view_directed                     , only : directed_graph
   use graph_fractal                     , only : graph
   use view_directed_stored              , only : stored_directed_graph
+  use view_directed_product             , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use field_calculus                    , only : field, FIELD_REAL
   use field_stored                      , only : stored_field, typed_field_domain
   use operation_stencil                 , only : stencil, combine_triples
@@ -301,7 +302,12 @@ module operation_residual_operator
   !                              the instant k + 1
   !      unknowns   moment 1 [cell 1 | cell 2 ...] | moment 2 ...
   !
-  !      where m_k = instant_moment(k)
+  !      where m_k = instant_moment(k), and stage_moment(k, i) is the
+  !      moment of stage i of the step into instant k + 1
+  !
+  ! The block is a graph, the product of its moments and its cells
+  ! (graph), one vertex per point; the tuple of a point is at the
+  ! offset the rows give its vertex (tuple_at).
   !
   ! The point manifold is the block of one moment, without a history.
   ! Where the block is linearized, inputs are the rows' inputs at q, by
@@ -313,7 +319,9 @@ module operation_residual_operator
 
      type(residual_operator)         :: rows
      real(dp), allocatable           :: q(:)
+     type(product_graph)             :: graph
      integer , allocatable           :: instant_moment(:)
+     integer , allocatable           :: stage_moment(:,:)
      integer                         :: first = 1, last = 1, depth = 0
      integer                         :: num_stages = 0
      integer                         :: num_cells  = 1
@@ -336,6 +344,7 @@ module operation_residual_operator
    contains
 
      procedure :: tuple_at
+     procedure :: step_moments
      procedure :: from_points
      procedure :: to_points
 
@@ -398,6 +407,10 @@ contains
   !      projected         the projection of the law on the cells
   !      tying             the tying rows
   !      laws              the rule's stationarities, formed elsewhere
+  !      graph             the points as a graph, one vertex per point:
+  !                        the block of a march is the product of its
+  !                        moments and its cells; without one the points
+  !                        alone, no edges
   !
   ! Invalid input: a fixed row without a value to match, an evaluation
   ! point whose components run past the unknowns, a fixed row outside
@@ -405,7 +418,7 @@ contains
   !===================================================================!
 
   function create(primary_law, rule, at, unknowns, degrees, primary, fixed_rows, fixed, &
-       & connected_law, fixed_rate, prescribed, positions, summed_rows, projected, tying, laws) result(this)
+       & connected_law, fixed_rate, prescribed, positions, summed_rows, projected, tying, laws, graph) result(this)
 
     type(stencil)   , intent(in)           :: primary_law
     type(expression), intent(in), optional :: rule
@@ -420,6 +433,7 @@ contains
     type(projection), intent(in), optional :: projected
     logical         , intent(in), optional :: tying(:)
     type(expression), intent(in), optional :: laws(:)
+    type(stored_directed_graph), intent(in), optional :: graph
     type(residual_operator)                :: this
 
     type(continuous_domain) :: domain
@@ -519,7 +533,16 @@ contains
     ! a fixed value that is data of the problem has a zero design rate
     allocate(this % fixed_rate(size(fixed)), source=0.0_dp)
     if (present(fixed_rate)) this % fixed_rate = fixed_rate
-    this % points = stored_directed_graph(size(at), tails=[integer ::], heads=[integer ::])
+    if (present(graph)) then
+       if (graph % num_vertices() /= size(at)) then
+          write(message,'(a,i0,a,i0)') 'operation_lagrangian: the graph of the points has one vertex per &
+               &evaluation point; vertices = ', graph % num_vertices(), ', points = ', size(at)
+          error stop trim(message)
+       end if
+       this % points = graph
+    else
+       this % points = stored_directed_graph(size(at), tails=[integer ::], heads=[integer ::])
+    end if
     this % unknown_vertices = stored_directed_graph(unknowns, tails=[integer ::], heads=[integer ::])
     ! the positions of the points, one column per point
     if (present(positions)) then
@@ -2806,7 +2829,8 @@ contains
 
   !===================================================================!
   ! Returns the offset, among the block's unknowns, of the tuple of
-  ! the moment m at the cell c
+  ! the moment m at the cell c: the rows' offset of the vertex of the
+  ! pair
   !===================================================================!
 
   pure integer function tuple_at(this, m, c)
@@ -2814,9 +2838,30 @@ contains
     class(chain_block), intent(in) :: this
     integer           , intent(in) :: m, c
 
-    tuple_at = this % rows % at((m - 1) * this % num_cells + c)
+    tuple_at = this % rows % at(this % graph % vertex_of(m, c))
 
   end function tuple_at
+
+  !===================================================================!
+  ! Returns the moments of the step into instant k of the block: the
+  ! stages of the step, the last the instant, for a family that
+  ! marches by stages; the instant alone at the block's first instant
+  ! or for a family that marches by instants
+  !===================================================================!
+
+  pure function step_moments(this, k) result(moments)
+
+    class(chain_block), intent(in) :: this
+    integer           , intent(in) :: k
+    integer, allocatable           :: moments(:)
+
+    if (k == 1 .or. this % num_stages == 0) then
+       moments = [this % instant_moment(k)]
+    else
+       moments = this % stage_moment(k - 1, 1:this % num_stages)
+    end if
+
+  end function step_moments
 
   !===================================================================!
   ! Reads one column of the tuples over the instants, and of the
@@ -2827,7 +2872,7 @@ contains
   !      instant k of the block, cell c
   !        tuple(:, c, first + k - 1)  -->  x at tuple_at(m_k, c)
   !      stage i of the step into instant k + 1, cell c
-  !        stages(:, c, i, first + k)  -->  x at tuple_at(m_k + i, c)
+  !        stages(:, c, i, first + k)  -->  x at tuple_at(stage_moment(k, i), c)
   !
   !      where m_k = instant_moment(k)
   !===================================================================!
@@ -2855,7 +2900,7 @@ contains
     do k = 1, this % last - this % first
        do i = 1, this % num_stages
           do c = 1, this % num_cells
-             base = this % tuple_at(this % instant_moment(k) + i, c)
+             base = this % tuple_at(this % stage_moment(k, i), c)
              x(base + 1:base + stride) = stages(:, c, i, this % first + k)
           end do
        end do
@@ -2892,7 +2937,7 @@ contains
     do k = 1, this % last - this % first
        do i = 1, this % num_stages
           do c = 1, this % num_cells
-             base = this % tuple_at(this % instant_moment(k) + i, c)
+             base = this % tuple_at(this % stage_moment(k, i), c)
              stages(:, c, i, this % first + k) = x(base + 1:base + stride)
           end do
        end do

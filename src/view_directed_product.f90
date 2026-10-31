@@ -1,24 +1,25 @@
 !=====================================================================!
-! Module that states the product graph: the directed graph whose
-! vertices are the pairs of two graphs' vertices and whose edges are
-! the edges of each factor lifted along every vertex of the other,
+! Module that states the product graph: the Cartesian product A x B
+! of two directed graphs, whose vertices are the pairs of the factors'
+! vertices and whose edges are the pairs of an edge of one factor and
+! a vertex of the other,
 !
 !      V = V_A x V_B
 !      E = E_A x V_B  +  V_A x E_B
 !
-! An edge of A from a to a' lifted at b runs from (a, b) to (a', b);
-! an edge of B from b to b' lifted at a runs from (a, b) to (a, b').
-! An edge of a factor without a head, a boundary face, lifts to edges
+! The edge (e, b), e from a to a' in A, runs from (a, b) to (a', b);
+! the edge (a, e), e from b to b' in B, runs from (a, b) to (a, b').
+! An edge of a factor without a head, a boundary face, gives edges
 ! without a head.
 !
 !      A:  1 --> 2         B:  1 --> 2
 !
 !      A x B, vertex (a, b) at (a - 1) nB + b:
 !
-!          (1,1) --> (1,2)         the edge of B lifted at a = 1
+!          (1,1) --> (1,2)         the edge (1, e) of B's edge e
 !            |         |
-!            v         v           the edge of A lifted at b = 1, 2
-!          (2,1) --> (2,2)         the edge of B lifted at a = 2
+!            v         v           the edges (e, 1), (e, 2) of A's edge e
+!          (2,1) --> (2,2)         the edge (2, e) of B's edge e
 !
 ! This is the shape of a block of a march: the moments of a step (the
 ! family's connectivity) times the points of the region (the method's
@@ -26,10 +27,10 @@
 ! the partitioner cuts the block as it cuts a mesh. The product is a
 ! stored directed graph, with the queries of the factors beside it:
 ! which pair a vertex is, which vertex a pair is, which factor an edge
-! was lifted from, at which member of the other factor, and which edge
-! of the factor it is. The edges of A come first, factor edge outer and
-! lifted member inner, then the edges of B, lifting member outer and
-! factor edge inner.
+! comes from, which edge of that factor it is, and which member of the
+! other factor it is paired with. The edges of A come first, factor
+! edge outer and paired member inner, then the edges of B, paired
+! member outer and factor edge inner.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -68,10 +69,10 @@ module view_directed_product
      procedure :: num_factor_edges
      procedure :: vertex_of
      procedure :: member
-     procedure :: lifted_edge
+     procedure :: edge_of
      procedure :: edge_factor
      procedure :: factor_edge
-     procedure :: lifting_member
+     procedure :: edge_member
 
   end type product_graph
 
@@ -185,25 +186,25 @@ contains
   end function member
 
   !===================================================================!
-  ! Returns the edge of the product that is the edge of a factor
-  ! lifted at a member of the other factor
+  ! Returns the edge of the product that is the pair of an edge of a
+  ! factor and a member of the other factor
   !===================================================================!
 
-  pure integer function lifted_edge(this, factor, edge, at)
+  pure integer function edge_of(this, factor, edge, at)
 
     class(product_graph), intent(in) :: this
     integer             , intent(in) :: factor, edge, at
 
     if (factor == FIRST_FACTOR) then
-       lifted_edge = (edge - 1) * this % num_b + at
+       edge_of = (edge - 1) * this % num_b + at
     else
-       lifted_edge = this % edges_a * this % num_b + (at - 1) * this % edges_b + edge
+       edge_of = this % edges_a * this % num_b + (at - 1) * this % edges_b + edge
     end if
 
-  end function lifted_edge
+  end function edge_of
 
   !===================================================================!
-  ! Returns the factor an edge of the product was lifted from
+  ! Returns the factor an edge of the product comes from
   !===================================================================!
 
   pure integer function edge_factor(this, edge)
@@ -234,20 +235,20 @@ contains
 
   !===================================================================!
   ! Returns the member of the other factor that an edge of the product
-  ! was lifted at
+  ! is paired with
   !===================================================================!
 
-  pure integer function lifting_member(this, edge)
+  pure integer function edge_member(this, edge)
 
     class(product_graph), intent(in) :: this
     integer             , intent(in) :: edge
 
     if (edge <= this % edges_a * this % num_b) then
-       lifting_member = mod(edge - 1, this % num_b) + 1
+       edge_member = mod(edge - 1, this % num_b) + 1
     else
-       lifting_member = (edge - this % edges_a * this % num_b - 1) / this % edges_b + 1
+       edge_member = (edge - this % edges_a * this % num_b - 1) / this % edges_b + 1
     end if
 
-  end function lifting_member
+  end function edge_member
 
 end module view_directed_product

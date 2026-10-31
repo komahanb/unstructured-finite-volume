@@ -93,6 +93,7 @@ module operation_exchange
   use util_precision       , only : dp
   use view_directed        , only : directed_graph
   use view_directed_stored , only : stored_directed_graph
+  use view_directed_product, only : product_graph, FIRST_FACTOR
   use relation_partition   , only : partition_relation
   use transform_partitioner, only : partitioner, PARTITION_ADOPTED
   use operation_traversal  , only : traversal, TRAVERSAL_COLOURING
@@ -235,6 +236,9 @@ contains
   !      unknowns  1 2 | 3 4 | 5 6 | ...      width 2
   !      blocks     1     2     3    ...      block_owner(b) = owner of
   !                                           its first unknown
+  !
+  ! The unknowns are the product of the blocks and a block's width:
+  ! the unknown j of block b the vertex of the pair (b, j).
   !===================================================================!
 
   function part(this, coupling) result(local)
@@ -244,6 +248,7 @@ contains
     type(exchange)                    :: local
 
     type(stored_directed_graph)        :: blocks
+    type(product_graph)                :: unknowns, part_unknowns
     type(partitioner)                  :: cut
     type(traversal)                    :: colouring
     class(field), allocatable          :: coloured
@@ -260,9 +265,10 @@ contains
             &vertices = ', coupling % num_vertices(), ', unknowns = ', size(this % owner)
        error stop trim(message)
     end if
-    block_owner = this % owner(1:nb * w:w)
+    unknowns    = product_of(nb, w)
+    block_owner = [(this % owner(unknowns % vertex_of(b, 1)), b = 1, nb)]
     do b = 1, nb
-       if (any(this % owner((b - 1) * w + 1:b * w) /= block_owner(b))) then
+       if (any([(this % owner(unknowns % vertex_of(b, j)), j = 1, w)] /= block_owner(b))) then
           write(message,'(a,i0,a)') 'operation_exchange: the unknowns of block ', b, ' have several owners'
           error stop trim(message)
        end if
@@ -282,10 +288,15 @@ contains
     local % images = this % images
     local % width  = w
     local % owner  = this % owner
-    length = size(local_blocks) * w
+    ! the part's unknowns, the product of its blocks and the width,
+    ! each the whole's unknown of the same pair
+    part_unknowns = product_of(size(local_blocks), w)
+    length = part_unknowns % num_vertices()
     allocate(local % whole_index(length))
     do i = 1, size(local_blocks)
-       local % whole_index((i - 1) * w + 1:i * w) = [((local_blocks(i) - 1) * w + j, j = 1, w)]
+       do j = 1, w
+          local % whole_index(part_unknowns % vertex_of(i, j)) = unknowns % vertex_of(local_blocks(i), j)
+       end do
     end do
     local % is_owned     = this % owner(local % whole_index) == this % image
     local % block_colour = colours(local_blocks)
@@ -666,8 +677,9 @@ contains
 
   !===================================================================!
   ! Returns the coupling of the blocks of width consecutive unknowns:
-  ! an edge between two blocks for every edge of the unknowns' coupling
-  ! that joins them, an edge within one block omitted
+  ! the projection of the unknowns' coupling onto the blocks, the
+  ! unknowns the product of the blocks and a block's width, an edge
+  ! within one block omitted
   !
   !      unknowns   1 -- 3        width 2      blocks   1 -- 2
   !                 2    4                     (1 2)    (3 4)
@@ -679,24 +691,27 @@ contains
     integer              , intent(in) :: width
     type(stored_directed_graph)       :: blocks
 
-    integer, allocatable :: tails(:), heads(:)
-    integer              :: e, ne, t, h, n
+    type(product_graph) :: unknowns
 
-    ne = coupling % num_edges()
-    allocate(tails(ne), heads(ne))
-    n = 0
-    do e = 1, ne
-       if (.not. coupling % edge_has_head(e)) cycle
-       t = (coupling % edge_tail(e) - 1) / width + 1
-       h = (coupling % edge_head(e) - 1) / width + 1
-       if (t == h) cycle
-       n = n + 1
-       tails(n) = t
-       heads(n) = h
-    end do
-    blocks = stored_directed_graph(coupling % num_vertices() / width, tails=tails(1:n), heads=heads(1:n))
+    unknowns = product_of(coupling % num_vertices() / width, width)
+    blocks   = unknowns % projection(coupling, FIRST_FACTOR)
 
   end function blocked
+
+  !===================================================================!
+  ! Returns the unknowns of nb blocks of width w as the product of the
+  ! blocks and a block's components, neither with edges
+  !===================================================================!
+
+  function product_of(nb, w) result(unknowns)
+
+    integer, intent(in) :: nb, w
+    type(product_graph) :: unknowns
+
+    unknowns = product_graph(stored_directed_graph(nb, tails=[integer ::], heads=[integer ::]), &
+         & stored_directed_graph(w, tails=[integer ::], heads=[integer ::]))
+
+  end function product_of
 
   !===================================================================!
   ! Returns the sum of s over the images

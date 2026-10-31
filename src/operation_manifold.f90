@@ -211,6 +211,8 @@ module operation_manifold
      procedure :: num_cells
      procedure :: step
      procedure :: point_of
+     procedure :: instant_of
+     procedure :: cell_of
 
   end type discrete_manifold
 
@@ -955,8 +957,8 @@ contains
     integer                              :: k, c
     discrete_measure_on_face = 0.0_dp
     if (.not. allocated(this % instant)) return
-    k = (p - 1) / this % num_cells() + 1
-    c = p - (k - 1) * this % num_cells()
+    k = this % instant_of(p)
+    c = this % cell_of(p)
     if (abs(this % instant(k) - time) > 1.0e-12_dp * max(1.0_dp, abs(time))) return
     discrete_measure_on_face = 1.0_dp
     if (allocated(this % volume)) discrete_measure_on_face = this % volume(c)
@@ -972,6 +974,26 @@ contains
     integer                 , intent(in) :: k, c
     point_of = (k - 1) * this % num_cells() + c
   end function point_of
+
+  !===================================================================!
+  ! Returns the instant of point p, the inverse of point_of in k
+  !===================================================================!
+
+  pure integer function instant_of(this, p)
+    class(discrete_manifold), intent(in) :: this
+    integer                 , intent(in) :: p
+    instant_of = (p - 1) / this % num_cells() + 1
+  end function instant_of
+
+  !===================================================================!
+  ! Returns the cell of point p, the inverse of point_of in c
+  !===================================================================!
+
+  pure integer function cell_of(this, p)
+    class(discrete_manifold), intent(in) :: this
+    integer                 , intent(in) :: p
+    cell_of = p - (this % instant_of(p) - 1) * this % num_cells()
+  end function cell_of
 
   !===================================================================!
   ! Returns the step ending at instant k; the first instant has none
@@ -997,8 +1019,8 @@ contains
 
     integer :: k, c, d
 
-    k = (p - 1) / this % num_cells() + 1
-    c = p - (k - 1) * this % num_cells()
+    k = this % instant_of(p)
+    c = this % cell_of(p)
     d = this % dimension
     allocate(x(this % num_coordinates()))
     if (allocated(this % instant)) x(1) = this % instant(k)
@@ -1025,8 +1047,8 @@ contains
 
     integer :: k, c, n
 
-    k = (p - 1) / this % num_cells() + 1
-    c = p - (k - 1) * this % num_cells()
+    k = this % instant_of(p)
+    c = this % cell_of(p)
     discrete_measure = 1.0_dp
     if (allocated(this % instant)) then
        n = size(this % instant)

@@ -4139,7 +4139,7 @@ contains
           call this % point_rows(state % tuple(:, :, :, 0), blk)
        end if
        blk % design = this % rows_design(blk % rows)
-       blk % owner  = this % point_owners(size(blk % rows % at))
+       blk % owner  = this % point_owners(blk)
        if (reversed) then
           order = this % points % expansion % order
           nd    = max(1, this % points % expansion % num_expansions())
@@ -6197,7 +6197,7 @@ contains
     integer , allocatable         :: space_rows(:), space_columns(:)
     logical , allocatable         :: implicit_moment(:)
     logical                       :: open_line
-    integer                       :: stride, nf, ncells, n, s, nm, m, k, i, f, c, e, count, nd, width, unknowns, npts
+    integer                       :: stride, nf, ncells, n, s, nm, m, k, i, f, c, e, count, nd, unknowns, npts
     integer                       :: comp, axis, o, j, ne, history_last, time_relations, a, chain, chains, cells
     integer , allocatable         :: rule_primary(:)
     type(projection)              :: projected
@@ -6258,7 +6258,6 @@ contains
     ! a tuple: the tuple of a point begins at the vertex of its pair
     ! with the first component, less one
     unknowns_graph = product_graph(block_graph, stored_directed_graph(stride, tails=[integer ::], heads=[integer ::]))
-    width    = stride * ncells
     unknowns = unknowns_graph % num_vertices()
     npts     = block_graph % num_vertices()
     at = [(unknowns_graph % vertex_of(p, 1) - 1, p = 1, npts)]
@@ -6380,9 +6379,8 @@ contains
     ! determines the values
     allocate(implicit_moment(nm), source=.false.)
     do j = 1, time_relations
-       if ((determined(j) - 1) / width == (source(j) - 1) / width) then
-          implicit_moment((determined(j) - 1) / width + 1) = .true.
-       end if
+       m = moment_of_unknown(determined(j))
+       if (m == moment_of_unknown(source(j))) implicit_moment(m) = .true.
     end do
     open_line = this % open_line()
 
@@ -6665,6 +6663,19 @@ contains
     end subroutine moments_of
 
     !-----------------------------------------------------------------!
+    ! Returns the moment of an unknown of the block: the moment of the
+    ! point whose tuple it is a component of
+    !-----------------------------------------------------------------!
+
+    pure integer function moment_of_unknown(u)
+
+      integer, intent(in) :: u
+
+      moment_of_unknown = block_graph % member(FIRST_FACTOR, unknowns_graph % member(FIRST_FACTOR, u))
+
+    end function moment_of_unknown
+
+    !-----------------------------------------------------------------!
     ! Returns whether an edge of the moments relates a field: the
     ! field's degree reaches the degrees at both its ends, and the
     ! degree determined is not the field's primary degree, the law's
@@ -6834,7 +6845,7 @@ contains
     real(dp), allocatable :: y(:)
 
     call rows_evaluated(blk % rows, this % rows_design(blk % rows), blk % q, y, blk % inputs)
-    blk % owner = this % point_owners(size(blk % rows % at))
+    blk % owner = this % point_owners(blk)
 
   end subroutine block_inputs
 
@@ -8657,25 +8668,23 @@ contains
   end function expansion_owned
 
   !===================================================================!
-  ! Returns the owner of every point of a block, moment outer and cell
-  ! inner: its cell's
+  ! Returns the owner of every point of a block: its cell's, the cell
+  ! of a point read off the block's graph
   !===================================================================!
 
-  function point_owners(this, npts) result(owner)
+  function point_owners(this, blk) result(owner)
 
     class(discretization)     , intent(in) :: this
-    integer                   , intent(in) :: npts
+    type(chain_block)         , intent(in) :: blk
     integer, allocatable                   :: owner(:)
 
     integer, allocatable :: cell_owner(:)
-    integer              :: ncells, p, m
+    integer              :: p
 
     cell_owner = this % cell_owners()
-    ncells     = this % points % num_cells()
-    allocate(owner(npts))
-    do p = 1, npts
-       m = (p - 1) / ncells + 1
-       owner(p) = cell_owner(p - (m - 1) * ncells)
+    allocate(owner(blk % graph % num_vertices()))
+    do p = 1, size(owner)
+       owner(p) = cell_owner(blk % graph % member(SECOND_FACTOR, p))
     end do
 
   end function point_owners

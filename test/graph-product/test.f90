@@ -15,6 +15,9 @@
 !   transpose   (A x B)^T = A^T x B^T, edge for edge
 !   partition   assemble(partition(A x B)) = A x B at one part, and
 !               at two parts every vertex is owned by exactly one
+!   projection  the product's own edges projected onto A are A's
+!               edges, each once per member of B, in order, the edges
+!               of B dropped as edges within one member of A
 !
 ! A is a chain of three moments with an edge without a head, B a
 ! diamond with a boundary edge and an isolated vertex; the transpose
@@ -54,6 +57,7 @@ program test_graph_product
   call check_restriction(g, a, b, nfail)
   call check_transpose(nfail)
   call check_partition(g, nfail)
+  call check_projection(g, a, b, nfail)
 
   if (nfail .eq. 0) then
      write(*,'(1x,a)') "ALL PROPOSITIONS ARE TRUE"
@@ -212,6 +216,33 @@ contains
     end do
     call report(all(owned .eq. 1), "partition: at two parts every vertex of A x B is owned by exactly one part", nfail)
   end subroutine check_partition
+
+  ! The product's own edges projected onto the first factor are the
+  ! first factor's edges with a head, each once per member of the
+  ! second, factor edge outer; the second factor's edges join two
+  ! pairs of one member of the first and are dropped
+  subroutine check_projection(g, a, b, nfail)
+    type(product_graph)        , intent(in)    :: g
+    type(stored_directed_graph), intent(in)    :: a, b
+    integer                    , intent(inout) :: nfail
+    type(stored_directed_graph) :: p
+    integer                     :: e, v, k
+    logical                     :: satisfied
+    p = g % projection(g, FIRST_FACTOR)
+    satisfied = p % num_vertices() .eq. a % num_vertices()
+    k = 0
+    do e = 1, a % num_edges()
+       if (.not. a % edge_has_head(e)) cycle
+       do v = 1, b % num_vertices()
+          k = k + 1
+          satisfied = satisfied .and. k .le. p % num_edges()
+          if (.not. satisfied) exit
+          satisfied = satisfied .and. p % edge_tail(k) .eq. a % edge_tail(e) .and. p % edge_head(k) .eq. a % edge_head(e)
+       end do
+    end do
+    satisfied = satisfied .and. p % num_edges() .eq. k
+    call report(satisfied, "projection: A x B onto A gives A's edges once per member of B, B's edges dropped", nfail)
+  end subroutine check_projection
 
   subroutine report(passes, label, nfail)
     logical         , intent(in)    :: passes

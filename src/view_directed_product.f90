@@ -32,6 +32,17 @@
 ! edge outer and paired member inner, then the edges of B, paired
 ! member outer and factor edge inner.
 !
+! The projection of a graph on the product's vertices onto a factor
+! is the graph on the factor's vertices with an edge from the member
+! of each edge's tail to the member of its head, in the order of the
+! edges, an edge within one member, or without a head, dropped: the
+! coupling of the points of a block from the coupling of its
+! unknowns, the unknowns the product of the points and a tuple's
+! components.
+!
+!      unknowns   (1,1) -- (2,1)        onto the points    1 -- 2
+!                 (1,2)    (2,2)
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -73,6 +84,7 @@ module view_directed_product
      procedure :: edge_factor
      procedure :: factor_edge
      procedure :: edge_member
+     procedure :: projection
 
   end type product_graph
 
@@ -250,5 +262,44 @@ contains
     end if
 
   end function edge_member
+
+  !===================================================================!
+  ! Returns the projection of a graph on the product's vertices onto a
+  ! factor: an edge from the member of each edge's tail to the member
+  ! of its head, in the order of the edges, an edge within one member
+  ! or without a head dropped. A graph of another vertex count than
+  ! the product is invalid input.
+  !===================================================================!
+
+  function projection(this, g, factor) result(projected)
+
+    class(product_graph) , intent(in) :: this
+    class(directed_graph), intent(in) :: g
+    integer              , intent(in) :: factor
+    type(stored_directed_graph)       :: projected
+
+    integer, allocatable :: tails(:), heads(:)
+    integer              :: e, n, tail, head
+    character(len=250)   :: message
+
+    if (g % num_vertices() /= this % num_vertices()) then
+       write(message,'(a,i0,a,i0)') 'view_directed_product: the graph projected has one vertex per vertex of the &
+            &product; vertices = ', g % num_vertices(), ', product = ', this % num_vertices()
+       error stop trim(message)
+    end if
+    allocate(tails(g % num_edges()), heads(g % num_edges()))
+    n = 0
+    do e = 1, g % num_edges()
+       if (.not. g % edge_has_head(e)) cycle
+       tail = this % member(factor, g % edge_tail(e))
+       head = this % member(factor, g % edge_head(e))
+       if (tail == head) cycle
+       n = n + 1
+       tails(n) = tail
+       heads(n) = head
+    end do
+    projected = stored_directed_graph(this % num_factor_vertices(factor), tails=tails(1:n), heads=heads(1:n))
+
+  end function projection
 
 end module view_directed_product

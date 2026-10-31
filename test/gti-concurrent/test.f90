@@ -28,7 +28,7 @@ program concurrent_executions
   use util_precision, only : dp
   use operation_minimizer, only : relative, by_count, solve_result
   use operation_family, only : bdf_family, adams_family, newmark_family, &
-       & crouzeix_three_stage, implicit_midpoint
+       & hairer_wanner_five_stage, alexander_two_stage
   use operation_grid, only : uniform_grid, random_grid
   use operation_expression, only : expression
   use gti_physics, only : van_der_pol, van_der_pol_energy
@@ -210,7 +210,7 @@ contains
     case (4)
        degree = 2; duration = 0.8_dp; design = 0.3_dp; lower = [1.0_dp, 0.5_dp]; added = [4, 4]
        allocate(schemes(size(added)))
-       do b = 1, size(added); allocate(schemes(b) % scheme, source=crouzeix_three_stage()); end do
+       do b = 1, size(added); allocate(schemes(b) % scheme, source=hairer_wanner_five_stage()); end do
        call context % set_linear_solver('iterative'); call context % set_storage('sparse')
        call context % set_preconditioner('gauss_seidel'); call context % set_linear_limits(30, 2, 200)
     case (5)
@@ -231,7 +231,7 @@ contains
        call context % set_linear_solver('direct'); call context % set_time_coupling('sequential')
     case (9)
        degree = 2; duration = 2.0_dp; design = 0.0_dp; lower = [1.0_dp, 0.0_dp]; added = [8]
-       allocate(schemes(1)); allocate(schemes(1) % scheme, source=implicit_midpoint())
+       allocate(schemes(1)); allocate(schemes(1) % scheme, source=alexander_two_stage())
        call context % set_linear_solver('iterative'); call context % set_storage('sparse')
        call context % set_linear_limits(20, 1, 100); call context % set_time_coupling('sequential')
     case (10)

@@ -1,7 +1,7 @@
 program gti_contract
   use util_precision, only : dp
   use operation_minimizer, only : relative, absolute, by_count, SOLVE_NOT_STARTED
-  use operation_family, only : implicit_midpoint, crouzeix_three_stage, bdf_family
+  use operation_family, only : alexander_two_stage, hairer_wanner_five_stage, bdf_family
   use operation_grid, only : uniform_grid, fixed_grid
   use operation_expression, only : expression
   use gti_physics, only : van_der_pol, van_der_pol_energy
@@ -51,7 +51,7 @@ program gti_contract
   if (trim(mode) == 'accuracy' .or. trim(mode) == 'grid_stationary' .or. trim(mode) == 'functional_error' &
        & .or. trim(mode) == 'adaptation_unmet') design_value = 0.0_dp
   initial = consistent_state(physics, 3, [1.0_dp, 0.0_dp], design_value, context=context)
-  allocate(schemes(1) % scheme, source=implicit_midpoint())
+  allocate(schemes(1) % scheme, source=alexander_two_stage())
   select case (trim(mode))
   case ('accuracy')
      do k = 1, 3
@@ -71,7 +71,7 @@ program gti_contract
      ! the grid-stationary criterion accepts the uniform seed at the solver tolerance,
      ! far above roundoff, while the functional misses its exact value by 1/65: the
      ! stationarity defect is not an error bound
-     weights = grid_stationary_partition(implicit_midpoint(), physics, functional(1), 3, &
+     weights = grid_stationary_partition(alexander_two_stage(), physics, functional(1), 3, &
           & stationary_duration, [1.0_dp, 0.0_dp], design_value, solver_tolerance, .true., instants_limit, rejects, &
           & stationarity_defect=stationarity_defect, context=context)
      if (rejects /= 0) error stop 'grid_stationary: the uniform seed is accepted at the first attempt'
@@ -124,7 +124,7 @@ program gti_contract
      ! steps, where E - E_h = 1/(65 x 9) x (1 + O(h^2)) = 1.7e-3 is above 1e-3 again, then by
      ! 2 into 48, where E - E_h = 4.3e-4 <= 1e-3: accepted with two rejections, and the
      ! error on the accepted grid is within the tolerance
-     weights = functional_error_partition(implicit_midpoint(), bdf_family(3), 2, physics, functional(1), 3, &
+     weights = functional_error_partition(alexander_two_stage(), bdf_family(3), 2, physics, functional(1), 3, &
           & stationary_duration, [1.0_dp, 0.0_dp], design_value, 1.0e-3_dp, .true., stationary_steps + 1, &
           & 8 * stationary_steps + 1, outcome, context=context)
      write(*,'(a)') '       ' // adaptation_description(outcome)
@@ -145,7 +145,7 @@ program gti_contract
   case ('adaptation_unmet')
      ! the same loop with a limit the second grid exceeds: the outcome is unmet, the
      ! last grid marched is returned with its estimate, and no grid is accepted
-     weights = functional_error_partition(implicit_midpoint(), bdf_family(3), 2, physics, functional(1), 3, &
+     weights = functional_error_partition(alexander_two_stage(), bdf_family(3), 2, physics, functional(1), 3, &
           & stationary_duration, [1.0_dp, 0.0_dp], design_value, 1.0e-3_dp, .true., stationary_steps + 1, &
           & 2 * stationary_steps + 1, outcome, context=context)
      write(*,'(a)') '       ' // adaptation_description(outcome)
@@ -159,10 +159,10 @@ program gti_contract
           & [1.0_dp, 0.0_dp], design_value, 1.0e-6_dp, .true., stationary_steps + 4, startup=2, context=context)
   case ('adaptive_failure')
      call context % set_stopping(1.0e-14_dp, relative, by_count, 1)
-     dt = adaptive_partition(crouzeix_three_stage(), 4, physics, 3, 1.0_dp, &
+     dt = adaptive_partition(hairer_wanner_five_stage(), 4, physics, 3, 1.0_dp, &
           & [1.0_dp, 0.0_dp], design_value, 1.0e-6_dp, .false., context=context)
   case ('minimum_step')
-     dt = adaptive_partition(implicit_midpoint(), 2, physics, 3, 1.0_dp, &
+     dt = adaptive_partition(alexander_two_stage(), 2, physics, 3, 1.0_dp, &
           & [1.0_dp, 0.0_dp], design_value, 1.0e-14_dp, .false., minimum_step=0.125_dp, context=context)
   case ('status', 'forward', 'reverse')
      if (trim(mode) == 'status') then

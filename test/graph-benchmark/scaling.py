@@ -85,16 +85,16 @@ def cases(quick, suites):
         # designed chains at two horizons
         if quick:
             for restart_count in ["1", "retained"]:
-                chosen.append(("reverse", "horizon", ["10", "reverse", "2", "1e-12", restart_count, "crouzeix"], "reverse n"))
+                chosen.append(("reverse", "horizon", ["10", "reverse", "2", "1e-12", restart_count, "sdirk"], "reverse n"))
             chosen.append(("reverse", "horizon", ["19", "reverse", "2", "1e-12", "1", "mixed"], "reverse mixed"))
             chosen.append(("reverse", "horizon", ["9", "reverse", "2", "1e-12", "1", "designed"], "reverse designed"))
         else:
             for n in geometric(20, 5):
                 for restart_count in ["1", "2", "4", str(math.isqrt(n)), "retained"]:
-                    chosen.append(("reverse", "horizon", [str(n), "reverse", "2", "1e-12", restart_count, "crouzeix"], "reverse n"))
+                    chosen.append(("reverse", "horizon", [str(n), "reverse", "2", "1e-12", restart_count, "sdirk"], "reverse n"))
             for order in [1, 3, 4]:
                 for restart_count in ["4", "retained"]:
-                    chosen.append(("reverse", "horizon", ["80", "reverse", str(order), "1e-12", restart_count, "crouzeix"], "reverse order"))
+                    chosen.append(("reverse", "horizon", ["80", "reverse", str(order), "1e-12", restart_count, "sdirk"], "reverse order"))
             for kind in ["mixed", "designed"]:
                 for n in [40, 80]:
                     for restart_count in ["1", str(math.isqrt(n)), "retained"]:

@@ -1,6 +1,6 @@
 !=====================================================================!
 ! One complete GTI consumer over a growing horizon: van der Pol under
-! the Crouzeix three-stage DIRK, one instant per block, so the number
+! Hairer and Wanner's five-stage SDIRK, one instant per block, so the number
 ! of blocks equals the number of instants and the dependency schedule
 ! grows with the horizon. Initialization (dependency incidence and the
 ! driver schedule), advance until complete, and taking the results are
@@ -11,9 +11,9 @@
 !
 ! The reverse mode is a streamed reverse execution of the derivatives
 ! to max_order within the storage limit admitting restart_count stored
-! restart states (retained: no limit), over one of three chains: crouzeix, the
+! restart states (retained: no limit), over one of three chains: sdirk, the
 ! one-instant blocks above; mixed, cycles of bdf 3 / adams 3 /
-! crouzeix / newmark blocks (4, 3, 1, 1 instants) over a startup of
+! sdirk / newmark blocks (4, 3, 1, 1 instants) over a startup of
 ! four fine steps; designed, bdf 2 blocks of three instants over the
 ! same startup on a designed grid with the step weights as a second
 ! design. The march
@@ -31,7 +31,7 @@ program horizon_scaling
 
   use util_precision        , only : dp
   use operation_minimizer, only : relative, by_rate
-  use operation_family      , only : crouzeix_three_stage, bdf_family, adams_family, newmark_family
+  use operation_family      , only : hairer_wanner_five_stage, bdf_family, adams_family, newmark_family
   use operation_grid        , only : uniform_grid, designed_grid
   use operation_expression  , only : expression
   use util_tally            , only : tally, newton_solves, linear_solves
@@ -68,7 +68,7 @@ program horizon_scaling
   max_order = argument_integer(3, 4)
   tau       = argument_real(4, 1.0e-12_dp)
   restart_count    = argument_string(5, 'retained')
-  chain_kind = argument_string(6, 'crouzeix')
+  chain_kind = argument_string(6, 'sdirk')
   if (n < 2) error stop 'horizon: at least two instants'
   if (mode == 'reverse') then
      write(written, '(a,i0,a,a,a,i0,a,a,a,a)') 'suite=reverse n=', n, ' mode=', mode, ' max_order=', max_order, &
@@ -95,7 +95,7 @@ program horizon_scaling
 
   allocate(schemes(n - 1))
   do b = 1, n - 1
-     allocate(schemes(b) % scheme, source=crouzeix_three_stage())
+     allocate(schemes(b) % scheme, source=hairer_wanner_five_stage())
   end do
 
   call begin_phase(measured)
@@ -137,7 +137,7 @@ program horizon_scaling
   ! the oracle: the same horizon as one block
   deallocate(schemes)
   allocate(schemes(1))
-  allocate(schemes(1) % scheme, source=crouzeix_three_stage())
+  allocate(schemes(1) % scheme, source=hairer_wanner_five_stage())
   call begin_phase(measured)
   call execution % initialize(schemes, [n], van_der_pol(state_degree), degrees, uniform_grid(duration), &
        & design, q0, context=context)
@@ -194,11 +194,11 @@ contains
     designs = 1
     weights = [real(dp) ::]
     select case (kind)
-    case ('crouzeix')
+    case ('sdirk')
        added = [2, (1, b = 2, n - 1)]
        allocate(schemes(n - 1))
        do b = 1, n - 1
-          allocate(schemes(b) % scheme, source=crouzeix_three_stage())
+          allocate(schemes(b) % scheme, source=hairer_wanner_five_stage())
        end do
        instants = n
     case ('mixed')
@@ -208,7 +208,7 @@ contains
        do b = 1, 4 * cycles, 4
           allocate(schemes(b) % scheme, source=bdf_family(3))
           allocate(schemes(b + 1) % scheme, source=adams_family(3))
-          allocate(schemes(b + 2) % scheme, source=crouzeix_three_stage())
+          allocate(schemes(b + 2) % scheme, source=hairer_wanner_five_stage())
           allocate(schemes(b + 3) % scheme, source=newmark_family(0.25_dp, 0.5_dp))
        end do
        startup = 4
@@ -225,7 +225,7 @@ contains
        designs = 2
        startup = 4
     case default
-       error stop 'horizon: the chain is crouzeix, mixed or designed'
+       error stop 'horizon: the chain is sdirk, mixed or designed'
     end select
   end subroutine chain_of
 

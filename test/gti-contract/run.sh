@@ -64,7 +64,7 @@ for case in dirk_stationary bdf_stationary dirk_doubling superseded_word two_fam
                             expected='discovered for one family'; accepted=0 ;;
         multistep_doubling) arguments='--adaptive_check=step_doubling'; families='--families=bdf'
                             expected='self-starting scheme'; accepted=0 ;;
-        # the estimator-driven grid from the configured 21-instant seed: implicit midpoint's
+        # the estimator-driven grid from the configured 21-instant seed: the SDIRK's
         # E - E_h = 2.5e-3 at h = 0.1 is above 1e-3, every step is halved once, and the
         # 40-step grid has E - E_h = 6.2e-4 within the tolerance
         dirk_functional_error) arguments='--adaptive_check=functional_error --functional_error_tolerance=1e-3 --instants=21'

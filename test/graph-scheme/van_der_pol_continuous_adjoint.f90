@@ -37,12 +37,12 @@
 ! condition the row is exact.
 !
 !      instants   continuous adjoint   discrete adjoint  -kappa
-!         21        -0.6411274           -0.6565620
-!         81        -0.6430595           -0.6437467
-!        321        -0.6431797           -0.6432196
+!         21        -0.6465002           -0.6567586
+!         81        -0.6433958           -0.6437473
+!        321        -0.6432008           -0.6432196
 !
-! the energy integrated by the schemes' own quadrature, the midpoint
-! rule of dirk(2) at the stages for the continuous route.
+! the energy integrated by the schemes' own quadrature, the weights
+! of dirk(2) at its stages for the continuous route.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!

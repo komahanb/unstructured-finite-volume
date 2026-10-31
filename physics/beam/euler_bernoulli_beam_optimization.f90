@@ -39,12 +39,12 @@
 ! error of the discretization.
 !
 ! Measured, the iterations printed by minimize at verbosity one: from
-! s = 0 the gradient falls as 1.20e-1, 2.20e-2, 1.57e-3, 3.74e-5,
-! 7.13e-7, 2.00e-11 (quadratic, the derivatives exact), and the design
+! s = 0 the gradient falls as 1.20e-1, 2.19e-2, 1.56e-3, 3.75e-5,
+! 7.00e-7, 1.99e-11 (quadratic, the derivatives exact), and the design
 ! found approaches the true one as the grid is refined: s1 =
-! 0.51178039, 0.50183579, 0.50033454 on 21 x 17, 41 x 33 and 81 x 33
+! 0.50742083, 0.50122830, 0.50025330 on 21 x 17, 41 x 33 and 81 x 33
 ! instants by points. At the design found at 21 x 17, dJ/ds by the
-! expansion of the state is (-1.58e-11, -1.23e-11). At the true design
+! expansion of the state is (-1.57e-11, -1.22e-11). At the true design
 ! on 21 x 17, dJ/ds by the adjoint and by the expansion agree to
 ! 4e-12 relative, and the central differences of step 1e-4 to 1e-6,
 ! their own error.
@@ -56,11 +56,11 @@
 !
 ! and each Newton step on s is the minimizer of the quadratic model of
 ! J under the inequality linearized at the iterate. With s1 <= 0.45 on
-! 21 x 17 the design found is (0.45, -0.22396067) in six iterations,
-! mu = 2.4205141386e-5: -dJ/ds1 there by the adjoint of the design
+! 21 x 17 the design found is (0.45, -0.22632342) in six iterations,
+! mu = 2.2680026625e-5: -dJ/ds1 there by the adjoint of the design
 ! fixed at it, to every digit, and by the central differences of steps
 ! 1e-3 and 1e-4 to 1.05e-7 and 1.05e-9, their own error; dJ/ds2 =
-! -4.2e-13. On 2 and 4 images mu is the same to 2.5e-8: dJ/ds is
+! -1.7e-13. On 2 and 4 images mu is the same to 2.5e-8: dJ/ds is
 ! computed to 1e-13, as its central differences of steps 1e-9 to 1e-6
 ! show, and the design found moves within that, s2 by 2.2e-12.
 !
@@ -75,29 +75,34 @@
 ! hessian is the Lagrangian's, mu times J's by the reverse sweep with
 ! J weighted by mu, and the first steps, before mu is known, are those
 ! of the shifted model from s = 0, where J exceeds m. With m = 1e-4 on
-! 21 x 17 the design found is (-0.01538570, 0.40832545) in 13
-! iterations, J - m = 3.0e-15, and with m = 1e-6 (0.49081178,
-! -0.28174700) in 32, J - m = -1.1e-16: in both mu = -dC/ds_i / dJ/ds_i,
-! 104.84257061 and 4135.9907, along s1 and along s2 alike, dJ/ds by
-! the expansion of the state.
+! 21 x 17 the design found is (-0.01975723, 0.41202162) in 13
+! iterations, J - m = -8.8e-15, and mu = -dC/ds_i / dJ/ds_i,
+! 104.21085699, along s1 and along s2 alike, dJ/ds by the expansion
+! of the state. With m = 1e-6 the iteration is stopped at its fiftieth
+! step with |dJ/ds + A^T mu| = 5.9e-5, falling by a third a step under
+! a shift of 1.5 of the model, the design near (0.45003, -0.22824) and
+! mu 1.46 (under the implicit midpoint rule as the chain's first
+! family, which the library no longer tabulates, it reached
+! (0.49081178, -0.28174700) in 32 iterations, mu = 4135.9907).
 !
 ! A third argument scenarios asks for the stiffness from two
 ! deflections, at the frequency and at twice it, two scenarios each
 ! with its own state on one design: the sum of their misfits least,
 ! minimize_together over the two Lagrangians. On 21 x 17 the design
-! found is (0.5612926640, -0.3552221853) in six iterations, the
+! found is (0.5528930845, -0.3480843887) in six iterations, the
 ! derivatives of the two misfits along the design by the expansion
-! summing to -5.0e-11 and -3.9e-11 against their own 4.1e-3 and
-! 2.9e-3.
+! summing to -4.8e-11 and -3.8e-11 against their own 3.7e-3 and
+! 2.7e-3.
 !
 ! A fourth argument bfgs discretizes the design by the expansion of
 ! order zero: the gradients are those of the reverse sweeps alone, J's
 ! and each functional's of its own, and the hessian of the model their
 ! damped BFGS update, its cost apart from the number of design
 ! coordinates. The bound s1 <= 0.45 is reached in 19 iterations where
-! the expansion took 6, the misfit at most 1e-4 in 15 and at most 1e-6
-! in 45 where it took 13 and 32: the same designs, the multipliers to
-! 7e-9 and the mean stiffness to 6e-13 of the expansion's.
+! the expansion took 6, and the misfit at most 1e-4 in 15 where it
+! took 13: the same designs, the multipliers to 6e-9 of the
+! expansion's; the misfit at most 1e-6 is not reached in 50 iterations
+! by either.
 !
 ! THE MINIMIZER M_h, paired with L_h (operation_minimization), printed
 ! before the iteration of the design by tree(M_h).

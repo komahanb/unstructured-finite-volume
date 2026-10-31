@@ -612,13 +612,13 @@ def sensitivity_case():
 
 def required_cases():
     cases = [
-        temporal_case("T01-dirk2", "dirk2", 2, ["E", "dE", "dD", "q", "qd", "invariant_conserved"],
-                      "implicit midpoint, one stage, order 2; conserves the quadratic invariant"),
+        temporal_case("T01-dirk2", "dirk2", 2, ["E", "dE", "dD", "q", "qd"],
+                      "Alexander two-stage SDIRK, order 2; its invariant is not declared"),
         temporal_case("T02-dirk3", "dirk3", 3, ["E", "dE", "dD", "q", "qd", "invariant"],
-                      "Crouzeix two-stage DIRK, order 3"),
+                      "Alexander three-stage SDIRK, order 3"),
         temporal_case("T03-dirk4", "dirk4", 4, ["E", "dE", "dD", "q", "qd"],
-                      "Crouzeix three-stage DIRK, order 4; its invariant drifts at order 5 "
-                      "and is not declared"),
+                      "Hairer-Wanner five-stage SDIRK, order 4; its invariant is not "
+                      "declared"),
         temporal_case("T04-bdf1", "bdf1", 1, ["E", "dD", "q", "qd", "invariant"],
                       "BDF-1, order 1; dE/dnu changes sign inside these grids and is not "
                       "declared"),
@@ -721,16 +721,16 @@ def required_cases():
                        "[0.7, 1.1] merged in pairs; log2 of the indicator sums over the "
                        "interval tends to 3 at order 1 (measured 2.50, 2.77 at 41, 81)"),
         estimator_case("G06-estimate-dirk2", "dirk2", 2,
-                       "the grid-stationary counterexample under refinement: implicit midpoint "
+                       "the grid-stationary counterexample under refinement: Alexander's SDIRK-2 "
                        "estimated by BDF-3 on its arriving instants, whose quadrature part is "
                        "the whole error F+(P Q_h) - F_h; effectivity at order 1 (measured "
                        "1.15, 1.09, 1.05, 1.02), estimate at order 2", families="dirk"),
         estimator_case("G07-estimate-dirk3", "dirk3", 3,
-                       "Crouzeix two-stage DIRK estimated by BDF-4 on its arriving instants: "
+                       "Alexander three-stage SDIRK estimated by BDF-4 on its arriving instants: "
                        "effectivity at order 1 (measured 0.75, 0.85, 0.92, 0.96), estimate at "
                        "order 3", families="dirk"),
         estimator_case("G08-estimate-dirk4", "dirk4", 4,
-                       "Crouzeix three-stage DIRK estimated by BDF-5: effectivity at order 1 "
+                       "Hairer-Wanner five-stage SDIRK estimated by BDF-5: effectivity at order 1 "
                        "(measured 1.08, 1.03, 1.01, 1.006, slopes 1.41, 1.24, 1.15), estimate "
                        "at order 4", families="dirk"),
         estimator_case("G09-estimate-adams3-dirk4", "adams3-dirk4", 3,
@@ -751,12 +751,12 @@ def required_cases():
                        "(measured 0.87, 0.95, 0.98, 0.99), estimate at order 3",
                        chain="bdf:3 dirk:3"),
         adaptation_case("A01-adaptive-dirk2", "dirk2", 1.0e-3,
-                        "implicit midpoint from 21 instants at the relative tolerance 1e-3: "
+                        "Alexander's SDIRK-2 from 21 instants at the relative tolerance 1e-3: "
                         "E - E_h = 2.5e-3 at h = 0.1 rejects the seed, every step is halved "
                         "once, and the 40-step grid has E - E_h = 6.2e-4 (ratio 1.09)",
                         families="dirk", max_order=2),
         field_estimator_case("G13-field-estimate-dirk3", "dirk3", 3,
-                             "enrichment A in time on the 16 x 16 periodic mode: Crouzeix DIRK-3 "
+                             "enrichment A in time on the 16 x 16 periodic mode: Alexander's SDIRK-3 "
                              "estimated by BDF-4 against the semi-discrete mode energy; "
                              "effectivity at order 1 (measured 0.38, 0.65, 0.81, 0.90 on 6, 11, "
                              "21, 41 instants, slopes 0.82, 0.93, 0.95), estimate at order 3"),
@@ -821,11 +821,11 @@ def required_cases():
                     ["E", "dE", "F2", "dF2", "q", "qd"],
                     "radial oscillator, Adams-Moulton 3, order 3"),
         radial_case("E06-radial-dirk2", "dirk2", 2, ["E", "dE", "F2", "dF2", "q", "qd"],
-                    "radial oscillator, implicit midpoint, order 2"),
+                    "radial oscillator, Alexander two-stage SDIRK, order 2"),
         radial_case("E07-radial-dirk3", "dirk3", 3, ["E", "dE", "F2", "dF2", "q", "qd"],
-                    "radial oscillator, Crouzeix two-stage DIRK, order 3"),
+                    "radial oscillator, Alexander three-stage SDIRK, order 3"),
         radial_case("E08-radial-dirk4", "dirk4", 4, ["E", "dE", "F2", "dF2", "q", "qd"],
-                    "radial oscillator, Crouzeix three-stage DIRK, order 4"),
+                    "radial oscillator, Hairer-Wanner five-stage SDIRK, order 4"),
         radial_case("E09-radial-newmark2", "newmark2", 2,
                     ["E", "dE", "F2", "dF2", "q", "qd"],
                     "radial oscillator, Newmark beta = 1/4, gamma = 1/2, order 2: the same "
@@ -837,9 +837,9 @@ def required_cases():
         # drifts with the horizon and no exact conservation is claimed; at a
         # fixed horizon it converges at the order of the scheme.
         radial_case("G18-radial-dirk2-invariant", "dirk2", 2, ["radial_invariant"],
-                    "the invariant defect of the implicit midpoint at T = 2, order 2"),
+                    "the invariant defect of Alexander's SDIRK-2 at T = 2, order 2"),
         radial_case("G19-radial-dirk3-invariant", "dirk3", 3, ["radial_invariant"],
-                    "the invariant defect of the Crouzeix two-stage DIRK, order 3"),
+                    "the invariant defect of Alexander's SDIRK-3, order 3"),
         radial_case("G20-radial-bdf3-invariant", "bdf3", 3, ["radial_invariant"],
                     "the invariant defect of BDF-3, order 3"),
         radial_case("G21-radial-adams2-invariant", "adams2", 2, ["radial_invariant"],
@@ -973,7 +973,7 @@ def exploratory_cases():
                              "below it on these grids (omega_h h from 0.75 to 0.09), the "
                              "recorded shortfall", set_name="exploratory"),
         dict(field_estimator_case("X20-field-estimate-dirk2", "dirk2", 2,
-                                  "implicit midpoint on the 16 x 16 mode by BDF-3: effectivity "
+                                  "Alexander's SDIRK-2 on the 16 x 16 mode by BDF-3: effectivity "
                                   "0.79, 0.94, 0.99, 1.0006 converges faster than O(h) and "
                                   "crosses 1 at the finest grid, so no order of |I - 1| is "
                                   "declared; the estimate at order 2", set_name="exploratory",

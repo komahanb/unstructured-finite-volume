@@ -371,20 +371,10 @@ module operation_lagrangian
      ! The laws that read no component of top degree along time, whose
      ! rows the initial data take at the manifold's first instant
      logical                        , allocatable :: data_rows(:)
-     ! The projection of the explicit instants (projection_form): the
-     ! rule at an explicit instant ending a step of a family whose end
-     ! is a quadrature of its stages, the laws that differ there from
-     ! the rule, the count of the unknowns it adds, and the correction z
-     ! of each order along time and field, zero where there is none
-     type(expression)               , allocatable :: projection_rule
-     logical                        , allocatable :: projection_varying(:)
-     integer                                      :: projection_unknowns = 0
-     integer                        , allocatable :: projection_field(:,:)
      ! The laws of the rules, the stationarities of each rule's
      ! Lagrangian in its multipliers, formed once for every block: of
-     ! the rule (projected, the flux) and of the rule at the corrected
-     ! instants
-     type(expression)               , allocatable :: rule_laws(:), projection_rule_laws(:)
+     ! the rule, or projected, of the flux
+     type(expression)               , allocatable :: rule_laws(:)
      ! each block after the first starts from the solution at the last
      ! instant before it (minimize, continued)
      logical                                      :: continued = .false.
@@ -1068,19 +1058,10 @@ contains
             &projection on the cells, which tests its equation with the weight alone'
     end if
     if (present(time) .and. .not. allocated(image % elements)) call data_form(image, term(whole_term))
-    ! a block that steps by a family whose step ends on a quadrature of
-    ! its stages, with a law that reads no component of top degree: the
-    ! explicit instants projected
-    if (present(time) .and. .not. allocated(image % elements)) then
-       if (steps_on_quadrature(time, points, top_degree(image % rule, image % manifold % num_unknowns) + 1)) then
-          call projection_form(image, term(whole_term))
-       end if
-    end if
     if (allocated(image % elements)) then
        image % rule_laws = stationarities(image % flux)
     else
        image % rule_laws = stationarities(image % rule)
-       if (allocated(image % projection_rule)) image % projection_rule_laws = stationarities(image % projection_rule)
     end if
     image % representation = pack(term, representation .and. [(term(k) % paired, k = 1, size(term))])
 
@@ -1539,7 +1520,7 @@ contains
              scale = abs(total(1))
           else
              call iterate % objective % differential(trial, gradient, partial, density)
-             scale = sum(abs(trial % node_weight * density))
+             scale = stepwise_scale(trial % node_weight, density, trial % node_position, plus % points % instant)
           end if
        end if
        if (placement % absolute) scale = 1.0_dp
@@ -1860,15 +1841,15 @@ contains
           eta = base_residual % time_disagreement(base_solution, iterate % schemes, by=by)
           error_current = sum(abs(e_base(2:n) - eta(2:n)))
 
-          ! the tolerance, relative to sum |w f| over the base family's
-          ! nodes unless absolute
+          ! the tolerance, relative to the sum over the steps of |w f|
+          ! over the base family's nodes of the step, unless absolute
           scale = 1.0_dp
           if (.not. placement % absolute) then
              if (iterate % objective % integrated_part == TIME_FACE) then
                 scale = abs(j_base)
              else
                 call base_residual % objective % differential(base_solution, gradient, partial, density)
-                scale = sum(abs(base_solution % node_weight * density))
+                scale = stepwise_scale(base_solution % node_weight, density, base_solution % node_position, t)
              end if
           end if
           tol = placement % tolerance * scale
@@ -4076,9 +4057,7 @@ contains
     if (.not. estimate % on % identity % matches(this % points % identity)) then
        error stop 'operation_lagrangian: the estimate is a field on another manifold than the residual''s'
     end if
-    ! the unknowns of the projection start at zero where an estimate
-    ! does not state them
-    if (estimate % num_components() /= nf .and. estimate % num_components() /= nf - this % projection_unknowns) then
+    if (estimate % num_components() /= nf) then
        write(message,'(a,i0,a,i0)') 'operation_lagrangian: the estimate has one component per unknown; &
             &components = ', estimate % num_components(), ', unknowns = ', nf
        error stop trim(message)
@@ -6066,6 +6045,37 @@ contains
   end function top_degree
 
   !===================================================================!
+  ! Returns the scale of a tolerance on an integral over time, the sum
+  ! over the steps of the magnitude of each step's quadrature, the
+  ! nodes of a step those within it: a tableau whose weights change
+  ! sign within a step (Hairer and Wanner's five stages, whose weights
+  ! sum to 17 in magnitude) then scales as a tableau of positive
+  ! weights, for which the sum is that of |w f| over the nodes. A node
+  ! at an instant belongs to the step that ends there.
+  !===================================================================!
+
+  pure function stepwise_scale(weight, density, position, t) result(scale)
+
+    real(dp), intent(in) :: weight(:), density(:), position(:,:), t(:)
+    real(dp)             :: scale
+
+    real(dp), allocatable :: term(:)
+    integer               :: nn, k
+
+    allocate(term(size(t)), source=0.0_dp)
+    do nn = 1, size(weight)
+       k = 1
+       do while (k < size(t))
+          if (position(1, nn) - t(k) <= 64.0_dp * epsilon(1.0_dp) * max(abs(t(k)), abs(t(k + 1) - t(k)))) exit
+          k = k + 1
+       end do
+       term(k) = term(k) + weight(nn) * density(nn)
+    end do
+    scale = sum(abs(term))
+
+  end function stepwise_scale
+
+  !===================================================================!
   ! Returns whether a family marches by stages: it does when no
   ! derived row of its own determines a component below the top
   ! degree, so that the tableau's stages determine the step
@@ -6148,16 +6158,12 @@ contains
   !
   !      along time and space   the family's relations and the
   !                             differences, as triples
-  !      corrected instants     the explicit instants projected
-  !      fixed                  the history, the values a face
+  !      fixed                  the history, and the values a face
   !                             condition states at the first or the
-  !                             last instant, and the zero rows of the
-  !                             projection's unknowns
+  !                             last instant
   !      prescribed             the gauge rows and the face rows
   !      tying                  the rows eliminated before a direct
   !                             solve
-  !      reduced points         the corrected instants, the laws with
-  !                             the rows of the projection
   !      projected              the law tested against the basis
   !===================================================================!
 
@@ -6190,11 +6196,8 @@ contains
     logical                       :: staged
     integer                       :: nodes, factor
     integer , allocatable         :: related(:), added(:), single(:)
-    logical , allocatable         :: tying(:), entries(:), replaced(:), reduced_points(:), corrected_moment(:), varying(:)
-    logical , allocatable         :: zero_moment(:)
-    integer , allocatable         :: zero_rows(:)
-    integer                       :: nz
-    type(expression), allocatable :: laws(:), variant_laws(:)
+    logical , allocatable         :: tying(:), entries(:), replaced(:)
+    type(expression), allocatable :: laws(:)
     real(dp), allocatable         :: derivative(:,:,:), table(:,:,:), instant_derivative(:,:,:,:), itable(:,:,:,:)
     integer , allocatable         :: relating(:)
     logical                       :: moving, pinned
@@ -6209,9 +6212,8 @@ contains
     if (staged) s = scheme % num_stages()
 
     ! the moments: instant k of the block at instant_moment(k), and
-    ! when staged, stage i of the step into instant k+1 at stage_moment(k, i);
-    ! of a family that ends on its last stage, the instant k+1 is that
-    ! stage, one moment
+    ! when staged, stage i of the step into instant k+1 at
+    ! stage_moment(k, i), the last stage the instant k+1, one moment
     !
     !      moment    m_k | m_k + 1 ... m_k + s - 1 | m_k + s
     !                q_k   Q_1  ...  Q_(s-1)         Q_s = q_(k+1)
@@ -6219,15 +6221,14 @@ contains
     nm = 0
     do k = 1, n
        if (k > 1 .and. staged) then
-          do i = 1, s
-             if (i == s .and. scheme % ends_on_stage()) exit
+          do i = 1, s - 1
              nm = nm + 1
              stage_moment(k - 1, i) = nm
           end do
        end if
        nm = nm + 1
        instant_moment(k) = nm
-       if (k > 1 .and. staged .and. scheme % ends_on_stage()) stage_moment(k - 1, s) = nm
+       if (k > 1 .and. staged) stage_moment(k - 1, s) = nm
     end do
 
     width    = stride * ncells
@@ -6267,9 +6268,6 @@ contains
           end do
        end do
     end if
-    if (staged .and. allocated(this % projection_rule)) then
-       count = count + n * ncells * sum(merge(1, 0, this % projection_field > 0))
-    end if
     allocate(determined(count), source(count), weight(count))
     e = 0
 
@@ -6301,15 +6299,11 @@ contains
           if (staged) then
              connectivity = scheme % stage_connectivity(this % rule % degree_of_field(f) + 1)
              do k = 1, n - 1
-                steps = spread(this % points % step(first + k), 1, s + 2)
+                steps = spread(this % points % step(first + k), 1, s + 1)
                 call weights_of(scheme_weight(scheme), connectivity, steps, w)
-                if (moving) call weight_table(steps, spread(first + k, 1, s + 2), table)
-                if (pinned) call instant_table(steps, spread(first + k, 1, s + 2), itable)
+                if (moving) call weight_table(steps, spread(first + k, 1, s + 1), table)
+                if (pinned) call instant_table(steps, spread(first + k, 1, s + 1), itable)
                 do j = 1, connectivity % num_edges()
-                   ! the instant ahead of a family that ends on its last
-                   ! stage is that stage: its quadrature, b_j = a_sj, is
-                   ! the stage's own relation
-                   if (scheme % ends_on_stage() .and. connectivity % edge_head(j) == s + 2) cycle
                    do c = 1, ncells
                       e = e + 1
                       determined(e) = at_of(moment_of(connectivity % edge_head(j), k), c) &
@@ -6357,32 +6351,6 @@ contains
        end if
     end do
     open_line = this % open_line()
-
-    ! the corrected instants: an explicit instant of a family that
-    ! marches by stages, after the history, the manifold's first instant
-    ! aside, where the update of each component a condition's level
-    ! reads at its highest order is less its correction z, the instant
-    ! projected (projection_form); the edges are added after the
-    ! implicit moments are found from the family's relations alone
-    allocate(corrected_moment(nm), source=.false.)
-    if (staged .and. allocated(this % projection_rule)) then
-       do k = 1, n
-          m = instant_moment(k)
-          if (implicit_moment(m) .or. k <= depth .or. (first == 1 .and. k == 1)) cycle
-          corrected_moment(m) = .true.
-          do f = 1, size(this % projection_field, 2)
-             do o = 0, ubound(this % projection_field, 1)
-                if (this % projection_field(o, f) == 0) cycle
-                do c = 1, ncells
-                   e = e + 1
-                   determined(e) = at_of(m, c) + this % coefficient_component(f, 0, o) + 1
-                   source(e)     = at_of(m, c) + this % rule % offset_of_field(this % projection_field(o, f)) + 1
-                   weight(e)     = -1.0_dp
-                end do
-             end do
-          end do
-       end do
-    end if
 
     ! the mixed component of order a along time and o along space is
     ! the space derivative of order o of the time component of order
@@ -6432,19 +6400,6 @@ contains
     ! the fixed rows: every component of the history instants, and the
     ! values a face condition states at the first or the last instant
     call this % fixed_rows_of(first, last, depth, instant_moment, at, lb, tuple, fixed_rows, fixed)
-    ! and the unknowns of the projection at every moment after the
-    ! history but the corrected instants, zero there: fixed rows, which
-    ! the elimination removes with the history's
-    if (this % projection_unknowns > 0) then
-       nz = this % projection_unknowns
-       allocate(zero_moment(nm), source=.not. corrected_moment)
-       zero_moment(instant_moment(1:depth)) = .false.
-       zero_rows = [(((at_of(m, c) + this % rule % offset_of_field(nf - nz + j) + 1, j = 1, nz), c = 1, ncells), &
-            & m = 1, nm)]
-       zero_rows = pack(zero_rows, [(((zero_moment(m), j = 1, nz), c = 1, ncells), m = 1, nm)])
-       fixed_rows = [fixed_rows, zero_rows]
-       fixed      = [fixed, spread(0.0_dp, 1, size(zero_rows))]
-    end if
 
     ! the prescribed rows: the gauge rows - at every moment after the
     ! history, the mean of the integrated unknown over the cells, in
@@ -6493,9 +6448,6 @@ contains
     do e = 1, size(face_rows)
        zeros(face_rows(e)) = face_constants(e)
     end do
-    ! the reduced points, the corrected instants, where the laws are
-    ! stated with the rows of the projection's corrections
-    allocate(reduced_points(npts), source=.false.)
     ! projected on the cells: each element at each moment an instance,
     ! the law in flux form tested at its quadrature points against the
     ! basis, its rules each in the row of the value's coefficient of
@@ -6535,17 +6487,14 @@ contains
           gauge = stencil(face_rows, face_columns, face_weights, zeros, 'prescribed')
           if (factor > 0) then
              blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
-                  & fixed, prescribed=gauge, positions=point_positions, projected=projected, tying=tying, &
-                  & reduced=reduced_points, reduced_laws=variant_laws, varying=varying, laws=laws)
+                  & fixed, prescribed=gauge, positions=point_positions, projected=projected, tying=tying, laws=laws)
           else
              blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
-                  & fixed, prescribed=gauge, positions=point_positions, projected=projected, &
-                  & reduced=reduced_points, reduced_laws=variant_laws, varying=varying, laws=laws)
+                  & fixed, prescribed=gauge, positions=point_positions, projected=projected, laws=laws)
           end if
        else
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
-               & fixed, positions=point_positions, projected=projected, reduced=reduced_points, &
-               & reduced_laws=variant_laws, varying=varying, laws=laws)
+               & fixed, positions=point_positions, projected=projected, laws=laws)
        end if
     else
        rule = this % rule
@@ -6564,15 +6513,6 @@ contains
              end do
           end do
        end if
-       ! at the corrected instants the rows of the projection in place
-       ! of the zero rows of its unknowns
-       if (any(corrected_moment)) then
-          variant_laws = this % projection_rule_laws
-          varying      = this % projection_varying
-          do m = 1, nm
-             reduced_points((m - 1) * ncells + 1:m * ncells) = corrected_moment(m)
-          end do
-       end if
        if (size(gauge_rows) + size(face_rows) > 0) then
           gauge = stencil([gauge_rows, face_rows], [gauge_columns, face_columns], [gauge_weights, face_weights], &
                & zeros, 'prescribed')
@@ -6580,11 +6520,10 @@ contains
           ! cell of the moment
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, primary, fixed_rows, fixed, &
                & prescribed=gauge, positions=point_positions, summed_rows=gauge_rows(1:size(gauge_rows):ncells), &
-               & reduced=reduced_points, reduced_laws=variant_laws, varying=varying, tying=tying, laws=laws)
+               & tying=tying, laws=laws)
        else
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, primary, fixed_rows, fixed, &
-               & positions=point_positions, reduced=reduced_points, reduced_laws=variant_laws, varying=varying, &
-               & tying=tying, laws=laws)
+               & positions=point_positions, tying=tying, laws=laws)
        end if
     end if
     blk % rows % divided = this % instances_divided()
@@ -6652,9 +6591,9 @@ contains
     ! Returns the moment of vertex v of the stage connectivity of the
     ! step into instant k + 1
     !
-    !      vertex   1                 2 .. s + 1     s + 2
-    !      moment   the instant       the stages     the instant
-    !               behind                           ahead
+    !      vertex   1                 2 .. s + 1
+    !      moment   the instant       the stages, the last the
+    !               behind            instant ahead
     !-----------------------------------------------------------------!
 
     pure integer function moment_of(v, k)
@@ -6663,8 +6602,6 @@ contains
 
       if (v == 1) then
          moment_of = instant_moment(k)
-      else if (v == s + 2) then
-         moment_of = instant_moment(k + 1)
       else
          moment_of = stage_moment(k, v - 1)
       end if
@@ -7293,7 +7230,7 @@ contains
                 call q(c) % set_symmetric(k, jets(rows % at(p) + c + 1, k))
              end do
           end do
-          r = rows % rules(rows % law_at(j, p)) % at_instant(q, design, rows % point_positions(:, p))
+          r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
           source(row) = -mixed_partial(r)
        end do
     end do
@@ -7992,7 +7929,7 @@ contains
     type(derivative_terms)              :: r, along
     real(dp), allocatable               :: partial(:), lower(:), source(:)
     logical, allocatable                :: is_fixed(:)
-    integer, allocatable                :: reads(:), rule_reads(:), variant_reads(:)
+    integer, allocatable                :: reads(:)
     integer                             :: deg, npts, j, p, c, k, row, m
 
     if (allocated(rows % projected)) then
@@ -8007,20 +7944,13 @@ contains
     design = design_terms(values, seed, o, o + 1)
     allocate(q(0:deg - 1))
     do j = 1, rows % laws
-       ! the components the rule reads, and its variant at the explicit
-       ! points: its partial in any other is zero
-       call rows % rules(j) % read_components(rule_reads)
-       variant_reads = rule_reads
-       if (allocated(rows % variant)) call rows % rules(rows % variant(j)) % read_components(variant_reads)
+       ! the components the rule reads: its partial in any other is
+       ! zero
+       call rows % rules(j) % read_components(reads)
        do p = 1, npts
           if (owner(p) /= this_image()) cycle
           row = rows % at(p) + rows % primary(j) + 1
           if (is_fixed(row)) cycle
-          if (rows % law_at(j, p) == j) then
-             reads = rule_reads
-          else
-             reads = variant_reads
-          end if
           do c = 0, deg - 1
              q(c) = symmetric_terms(jets(rows % at(p) + c + 1, 0), jets(rows % at(p) + c + 1, 1:o), o + 1)
           end do
@@ -8030,7 +7960,7 @@ contains
           do m = 1, size(reads)
              c = reads(m)
              call q(c) % set_coefficient(2**o, 1.0_dp)
-             r = rows % rules(rows % law_at(j, p)) % at_instant(q, design, rows % point_positions(:, p))
+             r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
              call q(c) % set_coefficient(2**o, 0.0_dp)
              do k = 0, o
                 partial(k) = coefficient(r, 2**k - 1 + 2**o)
@@ -8089,8 +8019,7 @@ contains
              row = rows % at(p) + rows % primary(j) + 1
              if (is_fixed(row)) cycle
              x = jets(rows % at(p) + 1:rows % at(p) + deg, 0)
-             call rows % rules(rows % law_at(j, p)) % gradient_at(x, values, value, g, rows % point_positions(:, p), &
-                  & g_design=gd)
+             call rows % rules(j) % gradient_at(x, values, value, g, rows % point_positions(:, p), g_design=gd)
              total = total + mu(row, 0) * gd
           end do
        end do
@@ -8109,7 +8038,7 @@ contains
              do c = 0, deg - 1
                 q(c) = symmetric_terms(jets(rows % at(p) + c + 1, 0), jets(rows % at(p) + c + 1, 1:o), o + 1)
              end do
-             r = rows % rules(rows % law_at(j, p)) % at_instant(q, design, rows % point_positions(:, p))
+             r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
              do k = 0, o
                 partial(k) = coefficient(r, 2**k - 1 + 2**o)
              end do
@@ -8181,7 +8110,7 @@ contains
                      call q(c) % set_symmetric(k, formed((s - 1) * width + c + 1, k))
                   end do
                end do
-               r     = rows % rules(rows % law_at(j, s)) % at_instant(q, design, rows % site_positions(:, s))
+               r     = rows % rules(j) % at_instant(q, design, rows % site_positions(:, s))
                value = -mixed_partial(r)
                do i = 1, size(pr % element_point, 1)
                   p = pr % element_point(i, n)
@@ -8222,7 +8151,7 @@ contains
     type(derivative_terms)              :: r, along
     logical , allocatable               :: is_fixed(:)
     real(dp), allocatable               :: source(:), formed(:,:), lambda(:), partial(:), lower(:)
-    integer , allocatable               :: reads(:), variant_reads(:)
+    integer , allocatable               :: reads(:)
     integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, i, p, row, i2, p2, k2, offset, dd, m
     real(dp)                            :: value, tau
 
@@ -8240,13 +8169,9 @@ contains
       do j = 1, rows % laws
          f = pr % tested(1, j)
          d = pr % tested(2, j)
-         ! the components the rule reads, and its variant at the reduced
-         ! sites: its partial in any other is zero
+         ! the components the rule reads: its partial in any other is
+         ! zero
          call rows % rules(j) % read_components(reads)
-         if (allocated(rows % variant)) then
-            call rows % rules(rows % variant(j)) % read_components(variant_reads)
-            reads = [reads, pack(variant_reads, [(all(reads /= variant_reads(m)), m = 1, size(variant_reads))])]
-         end if
          do n = 1, size(pr % element_cell)
             if (owner(abs(pr % element_point(1, n))) /= this_image()) cycle
             e = pr % element_cell(n)
@@ -8276,7 +8201,7 @@ contains
                do m = 1, size(reads)
                   c = reads(m)
                   call q(c) % set_coefficient(2**o, 1.0_dp)
-                  r = rows % rules(rows % law_at(j, s)) % at_instant(q, design, rows % site_positions(:, s))
+                  r = rows % rules(j) % at_instant(q, design, rows % site_positions(:, s))
                   call q(c) % set_coefficient(2**o, 0.0_dp)
                   do k = 0, o
                      partial(k) = coefficient(r, 2**k - 1 + 2**o)
@@ -8359,7 +8284,7 @@ contains
                      end do
                   end do
                   if (o == 0) then
-                     call rows % rules(rows % law_at(j, s)) % gradient_at(formed((s - 1) * width + 1:s * width, 0), &
+                     call rows % rules(j) % gradient_at(formed((s - 1) * width + 1:s * width, 0), &
                           & values, value, g, rows % site_positions(:, s), g_design=gd)
                      total = total + lambda(0) * gd
                      cycle
@@ -8368,7 +8293,7 @@ contains
                      q(c) = symmetric_terms(formed((s - 1) * width + c + 1, 0), &
                           & [(formed((s - 1) * width + c + 1, k), k = 1, o)], o + 1)
                   end do
-                  r = rows % rules(rows % law_at(j, s)) % at_instant(q, design, rows % site_positions(:, s))
+                  r = rows % rules(j) % at_instant(q, design, rows % site_positions(:, s))
                   do k = 0, o
                      partial(k) = coefficient(r, 2**k - 1 + 2**o)
                   end do
@@ -8819,161 +8744,6 @@ contains
     end do
 
   end subroutine data_form
-
-  !===================================================================!
-  ! Sets the projection of the explicit instants of a family whose step
-  ! ends on a quadrature of its stages (ends_on_quadrature: the
-  ! implicit midpoint, Crouzeix). There the update fixes every component
-  ! below each field's top degree, q~^(o), and a law that reads no
-  ! component of top degree, a condition c_j on those components, has
-  ! none to determine. The family corrects each component such a law
-  ! reads at its highest order, q^(o) = q~^(o) - z_o, by the correction
-  ! of least norm in the metric W = dR/dq^(d) of the laws' derivatives
-  ! in the components of top degree, so that every law is met at the
-  ! instant as the physics states it:
-  !
-  !     W z_o - (C_1^T u_1 + ... + C_m^T u_m) = 0,   c_j(q) = 0,
-  !
-  ! C_j = dc_j/dq^(o), and u_j the unknown whose row is c_j's, its
-  ! multiplier there (of a mechanism's condition, mu or nu). The
-  ! corrections are fields after the laws' own, zero at every point but
-  ! the explicit instants, where the update's relation reads -z
-  ! (block_rows). The rule is the laws with z = 0; the rule at the
-  ! explicit instants the laws with the rows of the corrections. Such a
-  ! family is then of the first order on the components the
-  ! corrections move, measured on a driven pendulum under the implicit
-  ! midpoint rule and Crouzeix's tableau. A family whose weights are its
-  ! last row (ends_on_stage) needs no correction, and is of the second
-  ! order there (Alexander's tableau, Hairer and Wanner's five stages).
-  !===================================================================!
-
-  subroutine projection_form(image, physics)
-
-    class(discretization)    , intent(inout) :: image
-    type(stated_term)        , intent(in)    :: physics
-
-    type(expression), allocatable                                    :: laws(:), zeros(:), rows(:)
-    type(expression)                                                 :: row
-    character(len=len(image % manifold % unknown_name)), allocatable :: names(:)
-    integer , allocatable                                            :: read_order(:,:), degree(:)
-    logical , allocatable                                            :: corrected(:)
-    integer                                                          :: nf, ns, j, o, f, g, top
-    character(len=12)                                                :: number
-
-    nf  = image % manifold % num_unknowns
-    top = top_degree(image % rule, nf)
-    allocate(laws(nf), read_order(nf, nf), degree(nf))
-    do f = 1, nf
-       degree(f) = image % rule % degree_of_field(f)
-    end do
-    do j = 1, nf
-       laws(j) = jet_form(physics % equation(j) % graph(1))
-       do f = 1, nf
-          read_order(j, f) = laws(j) % highest_order_read(f)
-       end do
-    end do
-    if (.not. any(image % data_rows)) return
-
-    ! the corrections: z of each order a fixed law reads a field at, as
-    ! its highest, for every field of a higher degree
-    allocate(image % projection_field(0:top - 1, nf), source=0)
-    allocate(corrected(0:top - 1), source=.false.)
-    allocate(names(0))
-    do j = 1, nf
-       if (.not. image % data_rows(j)) cycle
-       do f = 1, nf
-          if (read_order(j, f) >= 0) corrected(read_order(j, f)) = .true.
-       end do
-    end do
-    ns = 0
-    do o = 0, top - 1
-       if (.not. corrected(o)) cycle
-       do f = 1, nf
-          if (degree(f) <= o) cycle
-          ns = ns + 1
-          image % projection_field(o, f) = nf + ns
-          write(number, '(i0)') o
-          names = [character(len=len(names)) :: names, &
-               & 'correction_' // trim(image % manifold % unknown_name(f)) // '_' // trim(number)]
-       end do
-    end do
-
-    ! the rows: for z the metric's product less the fixed laws'
-    ! derivatives in the components it corrects times their unknowns
-    allocate(zeros(ns), rows(ns))
-    do j = 1, ns
-       zeros(j) = unknown(nf + j)
-    end do
-    do o = 0, top - 1
-       do f = 1, nf
-          if (image % projection_field(o, f) == 0) cycle
-          row = constant(0.0_dp)
-          do g = 1, nf
-             if (image % projection_field(o, g) == 0) cycle
-             row = row + partial_derivative(laws(f), g, degree(g)) * unknown(image % projection_field(o, g))
-          end do
-          do j = 1, nf
-             if (.not. image % data_rows(j) .or. read_order(j, f) /= o) cycle
-             row = row - partial_derivative(laws(j), f, o) * unknown(j)
-          end do
-          rows(image % projection_field(o, f) - nf) = row
-       end do
-    end do
-
-    image % rule               = paired([laws, zeros])
-    image % projection_rule    = on_domain(paired([laws, rows]), image % rule)
-    image % projection_varying = [spread(.false., 1, nf), spread(.true., 1, ns)]
-    image % projection_unknowns = ns
-    image % data_rows = [image % data_rows, spread(.false., 1, ns)]
-    image % manifold % unknown_name  = [image % manifold % unknown_name(1:nf), names, &
-         & image % manifold % unknown_name(nf + 1:)]
-    image % manifold % of_time_alone = [image % manifold % of_time_alone(1:nf), spread(.false., 1, ns), &
-         & image % manifold % of_time_alone(nf + 1:)]
-    image % manifold % num_unknowns  = nf + ns
-
-  end subroutine projection_form
-
-  !===================================================================!
-  ! Returns whether a family ends its step on a quadrature of its
-  ! stages: it marches by stages at nd degrees, and its weights are not
-  ! its last row
-  !===================================================================!
-
-  logical function ends_on_quadrature(scheme, nd)
-
-    type(family), intent(in) :: scheme
-    integer     , intent(in) :: nd
-
-    ends_on_quadrature = marches_by_stages(scheme, nd) .and. .not. scheme % ends_on_stage()
-
-  end function ends_on_quadrature
-
-  !===================================================================!
-  ! Returns whether a block of the chain that takes a step ends it on a
-  ! quadrature of its stages: a block after the first steps from its
-  ! history, the first from its first instant where it has another
-  !===================================================================!
-
-  logical function steps_on_quadrature(time, points, nd)
-
-    type(chain)            , intent(in) :: time
-    type(discrete_manifold), intent(in) :: points
-    integer                , intent(in) :: nd
-
-    integer :: k, last
-
-    steps_on_quadrature = .false.
-    do k = 1, time % num_blocks()
-       if (.not. ends_on_quadrature(time % scheme(k), nd)) cycle
-       if (k == 1) then
-          last = points % num_instants()
-          if (time % num_blocks() > 1) last = time % from(2) - 1
-          if (last == time % from(1)) cycle
-       end if
-       steps_on_quadrature = .true.
-    end do
-
-  end function steps_on_quadrature
 
   !===================================================================!
   ! Returns whether a law reads a component of top degree along time of

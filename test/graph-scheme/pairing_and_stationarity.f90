@@ -74,18 +74,20 @@
 ! instants t_k = T ((k - 1)/(N - 1))^1.5 over the chain dirk(2) at
 ! k = 1, 2, 3, bdf(2) at k = 4, ..., 7 and adams(2) after: at the
 ! interior instants t_k >= T/8 short of the last; at k = 2, the end of
-! a step of dirk(2), whose one stage stands at the midpoint of the
-! step, against lambda there; at k = 8, the first instant of adams(2);
-! and at the last instant, where lambda(T) = 0:
+! a step of dirk(2), where the multiplier returned is the tableau's
+! weighted mean over the two stages, against lambda at the midpoint
+! of the step, where the weighted mean of the abscissae lies, b . c =
+! 1/2; at k = 8, the first instant of adams(2); and at the last
+! instant, where lambda(T) = 0:
 !
 !      N     interior   k = 2      k = 8      k = N      k = 3 .. 7
-!      21    1.96e-02   9.57e-03   1.85e-02   1.63e-01   4.52e-02
-!      81    1.14e-03   6.35e-04   1.18e-03   3.91e-02   1.56e-02
-!      321   7.15e-05   3.99e-05   1.04e-04   9.70e-03   2.17e-02
+!      21    1.89e-02   8.08e-03   1.75e-02   1.62e-01   4.37e-02
+!      81    1.09e-03   5.23e-04   1.07e-03   3.91e-02   1.57e-02
+!      321   6.80e-05   3.27e-05   9.65e-05   9.70e-03   2.17e-02
 !
 ! relative to the largest |lambda|. The multiplier is the field at
-! order 2.00 in the interior and at the stage of k = 2; where the
-! family changes to adams(2), at k = 8, its order falls to 1.73 at
+! order 1.99 in the interior and 2.00 at the step of k = 2; where the
+! family changes to adams(2), at k = 8, its order falls to 1.70 at
 ! N = 321, that instant moving toward t = 0 as the instants are graded;
 ! at the last instant it is 1.00. In the window of bdf(2), k = 3 to 7,
 ! it stays 1e-2 to 2e-2 from the field: in the chain of dirk(2) and
@@ -380,8 +382,10 @@ contains
     kappa_nu = -kappa_h % value(1, 1)
     expanded = total(2)
 
-    ! the multiplier returned against the field: at k = 2 against
-    ! lambda at the stage of dirk(2), the midpoint of the step
+    ! the multiplier returned against the field: at k = 2, the end of
+    ! a step of dirk(2), the multiplier is the tableau's weighted mean
+    ! over the stages, against lambda at the midpoint of the step, where
+    ! the weighted mean of the abscissae lies, b . c = 1/2
     scale = maxval(abs(lambda_h % value(:, 1)))
     interior = 0.0_dp
     do k = 8, n - 1

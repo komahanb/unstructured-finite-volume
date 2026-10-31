@@ -182,15 +182,7 @@ module operation_residual_operator
      ! copies and zero coefficients of the unknowns of time alone,
      ! eliminated before a direct solve of the rest
      logical                    , allocatable           :: tying(:)
-     ! At a reduced point, a corrected instant (block_rows), rule j is
-     ! rules(variant(j)): the row of a correction of the projection
-     ! (projection_form), appended to the rules, and rule j itself
-     ! where the law is the same there. Under a projection on the cells
-     ! the flags are of the sites, a site reduced where its instance's
-     ! moment is.
-     integer                    , allocatable           :: variant(:)
-     logical                    , allocatable , private :: reduced_point(:)
-     ! The count of the rules, one per multiplier, their variants after
+     ! The count of the rules, one per multiplier
      integer                                            :: laws = 0
 
    contains
@@ -269,8 +261,6 @@ module operation_residual_operator
      procedure, private :: instance_owned
      procedure, private :: projected_edges
      procedure, private :: projected_part
-     procedure          :: law_at
-     procedure, private :: restrict_reduced_points
   end type residual_operator
 
   interface residual_operator
@@ -306,14 +296,12 @@ module operation_residual_operator
   ! of the k-th instant, and the stages of the step into the instant
   ! k + 1 are the moments after it.
   !
-  !      moment     m_k | m_k + 1 ... m_k + num_stages | m_(k+1)
-  !                 instant k    the stages of the step   instant k + 1
+  !      moment     m_k | m_k + 1 ... m_k + num_stages = m_(k+1)
+  !                 instant k    the stages of the step, the last
+  !                              the instant k + 1
   !      unknowns   moment 1 [cell 1 | cell 2 ...] | moment 2 ...
   !
   !      where m_k = instant_moment(k)
-  !
-  ! Of a family that ends on its last stage the instant k + 1 is that
-  ! stage, m_(k+1) = m_k + num_stages.
   !
   ! The point manifold is the block of one moment, without a history.
   ! Where the block is linearized, inputs are the rows' inputs at q, by
@@ -409,8 +397,6 @@ contains
   !      summed_rows       the rows that read every point
   !      projected         the projection of the law on the cells
   !      tying             the tying rows
-  !      reduced           the reduced points
-  !      reduced_laws      the laws stated there, where varying(j)
   !      laws              the rule's stationarities, formed elsewhere
   !
   ! Invalid input: a fixed row without a value to match, an evaluation
@@ -419,8 +405,7 @@ contains
   !===================================================================!
 
   function create(primary_law, rule, at, unknowns, degrees, primary, fixed_rows, fixed, &
-       & connected_law, fixed_rate, prescribed, positions, summed_rows, projected, tying, reduced, &
-       & reduced_laws, varying, laws) result(this)
+       & connected_law, fixed_rate, prescribed, positions, summed_rows, projected, tying, laws) result(this)
 
     type(stencil)   , intent(in)           :: primary_law
     type(expression), intent(in), optional :: rule
@@ -434,14 +419,11 @@ contains
     integer         , intent(in), optional :: summed_rows(:)
     type(projection), intent(in), optional :: projected
     logical         , intent(in), optional :: tying(:)
-    logical         , intent(in), optional :: reduced(:)
-    type(expression), intent(in), optional :: reduced_laws(:)
-    logical         , intent(in), optional :: varying(:)
     type(expression), intent(in), optional :: laws(:)
     type(residual_operator)                :: this
 
     type(continuous_domain) :: domain
-    integer                 :: j, k, variants, components, governed, e, n, q, nq, s, dimension
+    integer                 :: j, components, governed, e, n, q, nq, s, dimension
     character(len=250)      :: message
 
     if (size(fixed_rows) /= size(fixed)) then
@@ -504,19 +486,13 @@ contains
 
     this % primary_law = primary_law
     if (present(connected_law)) this % connected_law = connected_law
-    ! the rules at the reduced points: law j of reduced_laws in place
-    ! of its own where varying(j), stored after the laws' own
-    variants = 0
-    if (present(reduced) .and. present(reduced_laws) .and. present(varying) .and. present(rule)) then
-       if (any(reduced)) variants = count(varying)
-    end if
     ! a Lagrangian's rules are its stationarities, one per multiplier,
     ! given as laws where they are formed once for many operators; a
     ! residual without a rule governs no row
     if (present(rule)) then
        this % physics = rule
        this % laws    = max(1, rule % num_multipliers())
-       allocate(this % rules(this % laws + variants))
+       allocate(this % rules(this % laws))
        if (present(laws)) then
           if (size(laws) /= this % laws) then
              write(message,'(a,i0,a,i0)') 'operation_lagrangian: one law is given per stationarity of the rule; &
@@ -530,19 +506,6 @@ contains
     else
        allocate(this % rules(0))
        this % laws = 0
-    end if
-    if (variants > 0) then
-       allocate(this % variant(this % laws))
-       k = this % laws
-       do j = 1, this % laws
-          this % variant(j) = j
-          if (.not. varying(j)) cycle
-          k = k + 1
-          this % rules(k) = reduced_laws(j)
-          call this % rules(k) % share_arguments(rule)
-          this % variant(j) = k
-       end do
-       this % reduced_point = reduced
     end if
     this % at       = at
     this % unknowns = unknowns
@@ -608,12 +571,6 @@ contains
                   & projected % elements % position(:, q, projected % element_cell(n))
           end do
        end do
-       ! a site is reduced where the moment of its instance is: every
-       ! node of an instance is at that moment
-       if (allocated(this % reduced_point)) then
-          this % reduced_point = [((reduced(abs(projected % element_point(1, n))), q = 1, nq), &
-               & n = 1, size(projected % element_cell))]
-       end if
     end if
     call this % declare_arguments(2, [contract(FIELD_REAL, 1), contract(FIELD_REAL, this % designs)])
 
@@ -858,10 +815,6 @@ contains
     if (allocated(this % connected_law)) connected = part_stencil(this % connected_law, part, summed)
     if (allocated(this % prescribed))    prescribed = part_stencil(this % prescribed, part, summed)
     if (allocated(this % projected)) then
-       if (allocated(this % variant)) then
-          error stop 'operation_lagrangian: a law projected on the cells and stated by its variant at the &
-               &explicit moments is solved on one image; its rows are not cut into parts'
-       end if
        allocate(point_place(size(this % at)), source=0)
        point_place(points) = [(i, i = 1, npts)]
        owned_point = [(part % is_owned((i - 1) * w + 1), i = 1, npts)]
@@ -875,7 +828,6 @@ contains
             & size(part % whole_index), this % degrees, this % primary, fixed_rows, fixed, &
             & connected_law=connected, fixed_rate=rate, prescribed=prescribed, &
             & positions=this % point_positions(:, points), laws=this % rules(1:this % laws))
-       call this % restrict_reduced_points(sub, points)
     else
        sub = residual_operator(part_stencil(this % primary_law, part, summed), at=at, &
             & unknowns=size(part % whole_index), degrees=this % degrees, primary=this % primary, &
@@ -947,8 +899,7 @@ contains
   end function primary_row
 
   !===================================================================!
-  ! Returns the count of the rules, one per multiplier, without their
-  ! variants
+  ! Returns the count of the rules, one per multiplier
   !===================================================================!
 
   pure integer function num_rules(this)
@@ -958,39 +909,6 @@ contains
     num_rules = this % laws
 
   end function num_rules
-
-  !===================================================================!
-  ! Returns the rule j at point p: at a reduced point its variant there
-  !===================================================================!
-
-  pure integer function law_at(this, j, p)
-
-    class(residual_operator), intent(in) :: this
-    integer                 , intent(in) :: j, p
-
-    law_at = j
-    if (.not. allocated(this % reduced_point)) return
-    if (this % reduced_point(p)) law_at = this % variant(j)
-
-  end function law_at
-
-  !===================================================================!
-  ! Sets the rules at the reduced points of a residual formed of the
-  ! points given of this one
-  !===================================================================!
-
-  subroutine restrict_reduced_points(this, sub, points)
-
-    class(residual_operator), intent(in)    :: this
-    type(residual_operator) , intent(inout) :: sub
-    integer                 , intent(in)    :: points(:)
-
-    if (.not. allocated(this % reduced_point)) return
-    sub % rules         = this % rules
-    sub % variant       = this % variant
-    sub % reduced_point = this % reduced_point(points)
-
-  end subroutine restrict_reduced_points
 
   !===================================================================!
   ! Returns the j-th rule
@@ -1088,22 +1006,16 @@ contains
   !===================================================================!
   ! Returns the highest exact degree. The discretization stencils are
   ! linear in the state, so every partial above the first is the
-  ! physics expression's alone, or its variants' at the reduced points,
-  ! and is exact to every order when there is no physics.
+  ! physics expression's alone, and is exact to every order when there
+  ! is no physics.
   !===================================================================!
 
   pure integer function residual_max_degree(this)
 
     class(residual_operator), intent(in) :: this
 
-    integer :: j
-
     residual_max_degree = max_subset_width()
     if (allocated(this % physics)) residual_max_degree = this % physics % max_degree()
-    if (allocated(this % variant)) then
-       residual_max_degree = max(residual_max_degree, &
-            & maxval([(this % rules(j) % max_degree(), j = this % laws + 1, size(this % rules))]))
-    end if
 
   end function residual_max_degree
 
@@ -1487,7 +1399,7 @@ contains
   !===================================================================!
   ! Returns every rule evaluated at the points, or at the sites of a
   ! projection, one column per rule: the value, or the partial along
-  ! the variations given; at a reduced point the rule's variant
+  ! the variations given
   !===================================================================!
 
   subroutine governed(this, point_data, governing, variations)
@@ -1510,12 +1422,6 @@ contains
     end if
     do j = 1, this % laws
        governing(:, j) = evaluated(j)
-       ! at the reduced points the rule's variant, evaluated at every
-       ! point and taken at those
-       if (allocated(this % variant)) then
-          if (this % variant(j) /= j) governing(:, j) = merge(evaluated(this % variant(j)), governing(:, j), &
-               & this % reduced_point)
-       end if
     end do
 
   contains
@@ -1555,7 +1461,7 @@ contains
 
   !===================================================================!
   ! Returns every rule's value at every point, on the real values of
-  ! its tuple, at a reduced point its variant
+  ! its tuple
   !===================================================================!
 
   subroutine governed_at_points(this, inputs, x, governing)
@@ -1575,7 +1481,7 @@ contains
     allocate(governing(size(this % at), this % laws))
     do j = 1, this % laws
        do p = 1, size(this % at)
-          governing(p, j) = this % rules(this % law_at(j, p)) % value_on(xs((p - 1) * deg + 1:p * deg), &
+          governing(p, j) = this % rules(j) % value_on(xs((p - 1) * deg + 1:p * deg), &
                & nu((p - 1) * nd + 1:p * nd), this % point_positions(:, p))
        end do
     end do
@@ -1584,8 +1490,8 @@ contains
 
   !===================================================================!
   ! Returns every rule's value at every site of the projection, on the
-  ! real values the basis forms there, at a reduced site its variant.
-  ! A rule is zero where its test functions vanish and at the sites of
+  ! real values the basis forms there. A rule is zero where its test
+  ! functions vanish and at the sites of
   ! another image's instance; divided over the images, the values are
   ! then summed over them.
   !===================================================================!
@@ -1621,7 +1527,7 @@ contains
              governing(s, j) = 0.0_dp
              cycle
           end if
-          k = this % law_at(j, s)
+          k = j
           coordinates = this % rules(k) % num_position_coordinates()
           if (coordinates > 0) then
              governing(s, j) = this % rules(k) % value_on(xs((s - 1) * width + 1:s * width), &
@@ -1948,7 +1854,7 @@ contains
 
     type(stored_field)    :: state
     real(dp), allocatable :: x(:), w(:), column(:), xs(:), nu(:), g(:)
-    integer , allocatable :: r(:), c(:), reads(:), variant_reads(:)
+    integer , allocatable :: r(:), c(:), reads(:)
     logical , allocatable :: is_fixed(:)
     integer               :: e, d, p, npts, n, num_triples, count, j, k, deg
     real(dp)              :: value
@@ -1989,17 +1895,11 @@ contains
     do j = 1, this % laws
        if (allocated(this % projected)) exit
        call this % rules(j) % read_components(reads)
-       variant_reads = reads
-       if (allocated(this % variant)) call this % rules(this % variant(j)) % read_components(variant_reads)
        do p = 1, npts
           if (is_fixed(this % at(p) + this % primary(j) + 1)) cycle
-          call this % rules(this % law_at(j, p)) % gradient_at(xs((p - 1) * deg + 1:p * deg), &
+          call this % rules(j) % gradient_at(xs((p - 1) * deg + 1:p * deg), &
                & nu((p - 1) * this % designs + 1:p * this % designs), value, g, this % point_positions(:, p))
-          if (this % law_at(j, p) == j) then
-             call place(reads)
-          else
-             call place(variant_reads)
-          end if
+          call place(reads)
        end do
     end do
     do e = 1, size(this % fixed_rows)
@@ -2299,7 +2199,6 @@ contains
     end if
 
     if (allocated(this % summed_rows)) sub % summed_rows = pack(sub_of(this % summed_rows), sub_of(this % summed_rows) > 0)
-    call this % restrict_reduced_points(sub, points)
 
   end function constrain
 
@@ -2582,11 +2481,6 @@ contains
          f = pr % tested(1, j)
          call this % rules(j) % read_components(reads)
          call slots_of(reads)
-         ! a variant at the reduced sites reads its own components
-         if (allocated(this % variant)) then
-            call this % rules(this % variant(j)) % read_components(reads)
-            call slots_of(reads)
-         end if
       end do
     end associate
     allocate(columns_of(nf), first(nf), column(count(slot > 0)))
@@ -2778,8 +2672,8 @@ contains
               f = pr % tested(1, j)
               d = pr % tested(2, j)
               if (.not. tested_at(el, d, q, e)) cycle
-              call this % rules(this % law_at(j, s)) % read_components(reads)
-              call this % rules(this % law_at(j, s)) % gradient_at(xs((s - 1) * width + 1:s * width), &
+              call this % rules(j) % read_components(reads)
+              call this % rules(j) % gradient_at(xs((s - 1) * width + 1:s * width), &
                    & ns((s - 1) * nd + 1:s * nd), value, g, this % site_positions(:, s))
               do i = 1, nodes
                  do k = 0, nk - 1

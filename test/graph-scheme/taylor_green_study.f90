@@ -7,7 +7,7 @@
 ! solve printed.
 !
 !      taylor_green_study [T] [instants] [order] [dirk] [bdf] [adams] [from2] [from3] [mesh] [length] [method]
-!                         [adjoint] [checkpoint] [snapshots] [stages]
+!                         [adjoint] [checkpoint] [snapshots]
 !
 ! Every argument has the value of taylor_green_vortex.f90 when
 ! absent: 1.0 10 2 2 2 2 5 8 box.msh 0 difference, box.msh meshed from
@@ -16,9 +16,7 @@
 ! family is repeated in blocks of that length from the third block's
 ! first instant to the end, so that a long duration is solved block
 ! by block rather than as one system; when negative, the chain is
-! the DIRK family alone, one block per instant, with the number of
-! stages of the fifteenth argument when that is positive. The
-! eleventh names the spatial method, difference or volume. The
+! the DIRK family alone, one block per instant. The eleventh names the spatial method, difference or volume. The
 ! twelfth, when one, pairs the equations with an adjoint and states
 ! the kinetic energy integrated over the manifold as the objective,
 ! so that the reverse sweep runs; the thirteenth and the fourteenth
@@ -55,7 +53,7 @@ program taylor_green_study
 
   real(dp) :: T_final = 1.0_dp
   integer  :: num_instants = 10, order = 2, dirk_order = 2, bdf_order = 2, adams_order = 2, from2 = 5, from3 = 8
-  integer  :: length = 0, with_adjoint = 0, checkpoint = 0, snapshots = 0, stages = 0
+  integer  :: length = 0, with_adjoint = 0, checkpoint = 0, snapshots = 0
   character(len=256) :: mesh_file = 'box.msh'
   character(len=16)  :: method = 'difference'
   type(family), allocatable :: schemes(:)
@@ -81,11 +79,7 @@ program taylor_green_study
   if (length < 0) then
      allocate(schemes(num_instants), from(num_instants))
      do k = 1, num_instants
-        if (stages > 0) then
-           schemes(k) = dirk(dirk_order, stages=stages)
-        else
-           schemes(k) = dirk(dirk_order)
-        end if
+        schemes(k) = dirk(dirk_order)
         from(k) = k
      end do
   else
@@ -213,7 +207,6 @@ contains
     if (n >= 12) then; call get_command_argument(12, item); read(item, *) with_adjoint; end if
     if (n >= 13) then; call get_command_argument(13, item); read(item, *) checkpoint;   end if
     if (n >= 14) then; call get_command_argument(14, item); read(item, *) snapshots;    end if
-    if (n >= 15) then; call get_command_argument(15, item); read(item, *) stages;       end if
   end subroutine arguments
 
 end program taylor_green_study

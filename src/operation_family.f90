@@ -16,8 +16,9 @@
 !                                        quadrature over the last step
 !      bdf(p)      the order p           a derivative from the slope of
 !                                        the interpolant at t_k
-!      dirk        the tableau (a, b)    stages Q_i and q_k from the
-!                                        stage derivatives
+!      dirk        the tableau (a, b)    stages Q_i from the stage
+!                                        derivatives, the last stage
+!                                        the instant ahead
 !      newmark     beta and gamma        q and q' from q'' at two instants
 !
 ! The two Lagrange functionals. A multistep family interpolates through
@@ -54,8 +55,7 @@ module operation_family
   public :: family
   public :: adams_family, bdf_family, dirk_family
   public :: newmark_family
-  public :: implicit_midpoint, crouzeix_two_stage, crouzeix_three_stage, &
-       & hairer_wanner_five_stage
+  public :: alexander_two_stage, alexander_three_stage, hairer_wanner_five_stage
   public :: slope_at_zero, integral_over_step
   public :: adams, bdf, dirk, chain
   public :: enrichment
@@ -138,7 +138,6 @@ module operation_family
      procedure :: accuracy           => family_accuracy
      procedure :: step_ratio_bound   => family_step_ratio_bound
      procedure :: num_stages         => family_num_stages
-     procedure :: ends_on_stage      => family_ends_on_stage
      procedure :: stage_weight       => family_stage_weight
      procedure :: stage_abscissa     => family_stage_abscissa
      procedure :: step_quadrature    => family_step_quadrature
@@ -155,8 +154,8 @@ contains
   !===================================================================!
   ! Creates a family of a geometry from its data. The public
   ! constructors below check the data first: an order below one, a
-  ! non-square tableau, or a tableau entry above the diagonal stops the
-  ! program.
+  ! non-square tableau, a tableau entry above the diagonal, or weights
+  ! that are not the tableau's last row stops the program.
   !===================================================================!
 
   function create(label, geometry, order, a, b, beta, gamma) result(this)
@@ -218,13 +217,21 @@ contains
 
   !===================================================================!
   ! Creates the diagonally implicit Runge-Kutta family of a tableau:
-  ! square, one weight per stage, nothing above the diagonal
+  ! square, one weight per stage, nothing above the diagonal, and the
+  ! weights its last row (stiffly accurate), so that the step ends on
+  ! its last stage, Q_s = q_k. A law is stated where the family leaves
+  ! a component for it to determine: at a stage, which reads its own
+  ! derivative. A tableau whose weights are not its last row ends its
+  ! step on a quadrature of the stages, a reading of them, where a law
+  ! that reads no component of top degree, a joint's c = 0, has
+  ! nothing to determine and its multiplier no column; such a tableau
+  ! is refused.
   !
   !      c_1 | a_11
   !      c_2 | a_21  a_22                 c_i = sum over j of a_ij
   !      c_3 | a_31  a_32  a_33
   !      ----+-----------------
-  !          | b_1   b_2   b_3
+  !          | a_31  a_32  a_33           b = the last row
   !===================================================================!
 
   function dirk_family(a, b) result(this)
@@ -250,6 +257,11 @@ contains
           end if
        end do
     end do
+    if (any(b /= a(size(b), :))) then
+       error stop 'operation_family: a tableau must be stiffly accurate, its weights its last row, so that its &
+            &step ends on its last stage, where every law is stated; a step that ends on a quadrature of the &
+            &stages leaves a law that reads no component of top degree, a joint''s c = 0, nothing to determine'
+    end if
     this = create('dirk', FAMILY_DIRK, 1, a, b)
 
   end function dirk_family
@@ -382,22 +394,6 @@ contains
     family_num_stages = size(this % b)
 
   end function family_num_stages
-
-  !===================================================================!
-  ! Returns whether a tableau ends its step on its last stage: a DIRK
-  ! tableau whose weights are its last row, b_j = a_sj (stiffly
-  ! accurate), so that q_k = Q_s and the instant ahead is that stage
-  !===================================================================!
-
-  pure logical function family_ends_on_stage(this)
-
-    class(family), intent(in) :: this
-
-    family_ends_on_stage = .false.
-    if (this % geometry /= FAMILY_DIRK) return
-    family_ends_on_stage = all(this % b == this % a(size(this % b), :))
-
-  end function family_ends_on_stage
 
   !===================================================================!
   ! Returns the weight b_i of a stage
@@ -607,28 +603,23 @@ contains
 
   !===================================================================!
   ! Returns the connectivity of the tableau over one step at nd
-  ! degrees, on the vertices 1 (the instant behind), 2..s+1 (the
-  ! stages) and s+2 (the instant ahead). Below the top degree, stage i
+  ! degrees, on the vertices 1 (the instant behind) and 2..s+1 (the
+  ! stages, the last the instant ahead). Below the top degree, stage i
   ! reads its own degree at the instant behind and the degree above at
-  ! stages 1..i, and the instant ahead reads its own degree at the
-  ! instant behind and the degree above at every stage:
+  ! stages 1..i:
   !
-  !    Q_i = q_(k-1) + h sum_(j<=i) a_ij Q'_j ,  q_k = q_(k-1) + h sum_j b_j Q'_j .
+  !    Q_i = q_(k-1) + h sum_(j<=i) a_ij Q'_j ,  q_k = Q_s .
   !
-  !      s = 2       vertex 1     2      3      4
-  !                  q_(k-1)      Q_1    Q_2    q_k
+  !      s = 2       vertex 1     2      3
+  !                  q_(k-1)      Q_1    Q_2 = q_k
   !
   !      Q_1   <--   q_(k-1), Q'_1
   !      Q_2   <--   q_(k-1), Q'_1, Q'_2
-  !      q_k   <--   q_(k-1), Q'_1, Q'_2
   !
-  ! The top degree has no row of the family: at every stage and at the
-  ! instant ahead it is the law's own row, the law as stated; at the
-  ! instant ahead, whose lower degrees the family fixes, with the rows
-  ! of the projection's corrections (operation_lagrangian,
-  ! projection_form). Degree outer, stage inner; within a row the
-  ! instant behind precedes the stages. Each degree below the top has
-  ! s (s + 1) / 2 + 2 s + 1 edges.
+  ! The top degree has no row of the family: at every stage it is the
+  ! law's own row, the law as stated. Degree outer, stage inner; within
+  ! a row the instant behind precedes the stages. Each degree below the
+  ! top has s (s + 3) / 2 edges.
   !===================================================================!
 
   function family_stage_connectivity(this, nd) result(connectivity)
@@ -641,7 +632,7 @@ contains
     integer              :: s, d, i, j, at
 
     s  = size(this % b)
-    at = (nd - 1) * (s * (s + 1) / 2 + 2 * s + 1)
+    at = (nd - 1) * (s * (s + 3) / 2)
     allocate(tails(at), heads(at), tail_degree(at), head_degree(at))
     at = 0
     do d = 0, nd - 2
@@ -655,17 +646,9 @@ contains
              head_degree(at) = d
           end do
        end do
-       call behind(2 + s)
-       do j = 1, s
-          at = at + 1
-          tails(at) = 1 + j
-          heads(at) = 2 + s
-          tail_degree(at) = d + 1
-          head_degree(at) = d
-       end do
     end do
 
-    connectivity = connectivity_graph(s + 2, tails, heads, tail_degree, head_degree)
+    connectivity = connectivity_graph(s + 1, tails, heads, tail_degree, head_degree)
 
   contains
 
@@ -689,7 +672,7 @@ contains
   !      adams(p)    1 at offset 1; the quadrature weight of offset i
   !      bdf(p)      the slope at zero of the basis of offset j
   !      newmark     1, 1/2 - beta, beta, 1 - gamma, gamma as in its rows
-  !      dirk        1 from the instant behind; a_ij, or b_j into q_k
+  !      dirk        1 from the instant behind; a_ij from a stage
   !===================================================================!
 
   pure function family_edge_coefficient(this, dt, tail, head, &
@@ -780,9 +763,9 @@ contains
 
     case default
        s = size(this % b)
-       if (head == 1 .or. tail == 2 + s) then
-          error stop 'operation_family: this edge runs from the initial instant or a stage into &
-               &a later vertex, which a staged family does not permit'
+       if (head == 1 .or. head > 1 + s .or. tail > 1 + s) then
+          error stop 'operation_family: this edge runs into the instant behind, or names a vertex &
+               &beyond the stages, which a staged family does not permit'
        end if
        if (tail == 1) then
           if (tail_degree /= head_degree) then
@@ -797,10 +780,6 @@ contains
                &constraint''s; tail_degree does not name that degree here'
        end if
        j = tail - 1
-       if (head == 2 + s) then
-          c = derivative_terms(this % b(j), dt(head))
-          return
-       end if
        i = head - 1
        if (j > i) error stop 'operation_family: a stage must read stages at or before it; this &
             &one reads a later stage'
@@ -955,101 +934,74 @@ contains
   end function integral_over_step
 
   !===================================================================!
-  ! Returns the implicit midpoint rule, the first of the tabulated DIRK
-  ! families
+  ! Returns Alexander's two-stage SDIRK of order two, L-stable and
+  ! stiffly accurate, g = 1 - 1/sqrt(2)
   !
-  !      1/2 | 1/2
-  !      ----+----
-  !          | 1
+  !      g | g
+  !      1 | 1 - g    g
+  !      --+------------
+  !        | 1 - g    g
   !===================================================================!
 
-  function implicit_midpoint() result(this)
-
-    type(family) :: this
-
-    this = dirk_family(reshape([0.5_dp], [1, 1]), [1.0_dp])
-
-  end function implicit_midpoint
-
-  !===================================================================!
-  ! Returns Crouzeix's two-stage DIRK of order three,
-  ! g = (3 + sqrt(3)) / 6
-  !
-  !        g   | g
-  !      1 - g | 1 - 2g    g
-  !      ------+-------------
-  !            | 1/2      1/2
-  !===================================================================!
-
-  function crouzeix_two_stage() result(this)
+  function alexander_two_stage() result(this)
 
     type(family) :: this
     real(dp)     :: g
 
-    g = (3.0_dp + sqrt(3.0_dp)) / 6.0_dp
-    this = dirk_family(reshape([g, 1.0_dp - 2.0_dp * g, 0.0_dp, g], [2, 2]), &
-         & [0.5_dp, 0.5_dp])
+    g = 1.0_dp - 1.0_dp / sqrt(2.0_dp)
+    this = dirk_family(reshape([g, 1.0_dp - g, 0.0_dp, g], [2, 2]), [1.0_dp - g, g])
 
-  end function crouzeix_two_stage
+  end function alexander_two_stage
 
   !===================================================================!
-  ! Returns Crouzeix's three-stage DIRK of order four,
-  ! g = cos(pi/18) / sqrt(3) + 1/2 and w = 1 / (6 (1 - 2g)^2)
+  ! Returns Alexander's three-stage SDIRK of order three, L-stable and
+  ! stiffly accurate, g the root of g^3 - 3 g^2 + 3 g / 2 - 1/6 = 0 in
+  ! (1/6, 1/2), b_1 = -(6 g^2 - 16 g + 1) / 4 and b_2 = (6 g^2 - 20 g
+  ! + 5) / 4
   !
-  !      g     | g
-  !      1/2   | 1/2 - g     g
-  !      1 - g | 2g          1 - 4g     g
-  !      ------+------------------------------
-  !            | w           1 - 2w     w
+  !        g     | g
+  !      (1+g)/2 | (1-g)/2    g
+  !        1     | b_1        b_2    g
+  !      --------+---------------------
+  !              | b_1        b_2    g
   !===================================================================!
 
-  function crouzeix_three_stage() result(this)
+  function alexander_three_stage() result(this)
 
     type(family) :: this
-    real(dp)     :: g, w, pi
+    real(dp)     :: g, b1, b2
 
-    pi = acos(-1.0_dp)
-    g  = cos(pi / 18.0_dp) / sqrt(3.0_dp) + 0.5_dp
-    w  = 1.0_dp / (6.0_dp * (1.0_dp - 2.0_dp * g)**2)
+    g  = 0.4358665215084589994160194_dp
+    b1 = -(6.0_dp * g**2 - 16.0_dp * g + 1.0_dp) / 4.0_dp
+    b2 = (6.0_dp * g**2 - 20.0_dp * g + 5.0_dp) / 4.0_dp
     this = dirk_family(reshape( &
-         & [g,             0.5_dp - g, 2.0_dp * g,      &
-         &  0.0_dp,        g,          1.0_dp - 4.0_dp * g, &
-         &  0.0_dp,        0.0_dp,     g], [3, 3]),    &
-         & [w, 1.0_dp - 2.0_dp * w, w])
+         & [g,      (1.0_dp - g) / 2.0_dp, b1, &
+         &  0.0_dp, g,                     b2, &
+         &  0.0_dp, 0.0_dp,                g], [3, 3]), [b1, b2, g])
 
-  end function crouzeix_three_stage
+  end function alexander_three_stage
 
   !===================================================================!
-  ! Returns the tabulated DIRK family of an order: the implicit
-  ! midpoint rule at two, Crouzeix's two stages at three, Crouzeix's
-  ! three stages at four, and Hairer and Wanner's five stages at four
-  ! with stages = 5. Another order stops the program.
+  ! Returns the tabulated DIRK family of an order, each stiffly
+  ! accurate: Alexander's two stages at two, Alexander's three stages
+  ! at three, and Hairer and Wanner's five stages at four. Another
+  ! order stops the program.
   !===================================================================!
 
-  function dirk_of_order(order, stages) result(this)
+  function dirk_of_order(order) result(this)
 
-    integer, intent(in)           :: order
-    integer, intent(in), optional :: stages
-    type(family)                  :: this
+    integer, intent(in) :: order
+    type(family)        :: this
 
     character(len=250) :: message
 
-    if (present(stages)) then
-       if (order == 4 .and. stages == 5) then
-          this = hairer_wanner_five_stage()
-          return
-       end if
-       write(message,'(a,i0,a,i0)') 'operation_family: a DIRK tableau of a stage count is tabulated at &
-            &order 4 with 5 stages, the L-stable SDIRK of Hairer and Wanner; order = ', order, ', stages = ', stages
-       error stop trim(message)
-    end if
     select case (order)
     case (2)
-       this = implicit_midpoint()
+       this = alexander_two_stage()
     case (3)
-       this = crouzeix_two_stage()
+       this = alexander_three_stage()
     case (4)
-       this = crouzeix_three_stage()
+       this = hairer_wanner_five_stage()
     case default
        write(message,'(a,i0)') 'operation_family: a DIRK tableau is tabulated at orders 2, 3 and 4; &
             &order = ', order

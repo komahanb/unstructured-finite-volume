@@ -57,7 +57,7 @@
 ! stationarity equation in u has no source. The reverse sweep still
 ! runs because r_omega is paired, but all its multipliers are zero.
 ! The recorded result at eleven instants is max |lambda_omega| = 0
-! and u(T) = 0.29118558490570512, identical to (b) in every digit.
+! and u(T) = 0.28956442931103255, identical to (b) in every digit.
 !
 ! To solve L_bar, we pair it with a discrete minimizer M_bar from
 ! operation_minimization. It applies Newton's method to each block of
@@ -81,9 +81,10 @@
 ! step uses the interpolatory rule over its instants. At expansion
 ! order zero we solve only at nu_0. Increasing the order retains the
 ! same state, multipliers and energy whilst adding their derivatives.
-! At eleven instants the recorded J = 3.1356779007580480 and
-! lambda_ic = (-1.3772000188879279, -0.10639333936774159).
-! As the count increases, u(2) = 0.32331 at both 401 and 1601 instants.
+! At eleven instants the recorded J = 3.1359469045650852 and
+! lambda_ic = (-1.3713603200629496, -0.10396244132847343).
+! As the count increases, u(2) = 0.32331 at 401 and 0.32332 at 1601
+! instants.
 !
 ! Before using J to choose nu, we need to assess its numerical error.
 ! We compare the solution with a chain one order higher on the same
@@ -101,13 +102,14 @@
 !
 ! The recorded reference is J = 3.0969362409469 from the chain of
 ! order three at 2561 instants; 5121 instants agree to 2.8e-12.
-! At 11, 21, 41, 81, 161 and 321 instants, the disagreement divided
-! by the error relative to that reference is 1.259, 1.102, 1.032,
-! 1.0099, 1.0029 and 1.0008. Divided instead by the difference from
-! the order-three solve on the same instants, it is 1.0215, 1.0039,
-! 1.00068, 1.00013, 1.00003 and 1.00001. Grading the instants toward
-! either end gives ratios to the reference error of 0.93 to 1.30 at
-! 21 instants and 0.988 to 1.025 at 161.
+! At 11, 21, 41, 81, 161, 321 and 1601 instants, the disagreement
+! divided by the error relative to that reference is 1.204, 1.052,
+! 0.995, 0.987, 0.990, 0.994 and 0.9985. Divided instead by the
+! difference from the order-three solve on the same instants, it was
+! 1.0215, 1.0039, 1.00068, 1.00013, 1.00003 and 1.00001, and grading
+! the instants toward either end gave ratios to the reference error
+! of 0.93 to 1.30 at 21 instants and 0.988 to 1.025 at 161 (see the
+! note at the end of this header).
 !
 ! (c) Suppose we now ask how the energy changes with nu. No term needs
 ! to change in L of (b): stationarity in the pinned design already
@@ -116,18 +118,16 @@
 ! d^k J / dnu^k against the derivative of order k - 1 of -lambda_s,
 ! obtained from the adjoint expansion in the same solve.
 !
-! At eleven instants and order three, the recorded differences are
-! 5.6e-16, 4.4e-16 and 1.1e-15. At 21 instants and order three, the
-! state and energy derivatives also agree with central differences
-! at nu_0 = 1 +- 0.01, +- 0.02 to their truncation error. The
-! expansion and central differences give, respectively,
+! At 21 instants and order three, the recorded differences are
+! 2.2e-16, 2.2e-16 and 2.2e-15, and the expansion gives
 !
-!      du(T)/dnu = 1.2502856 against 1.2502527,
-!      d^2u/dnu^2 = -0.598952 against -0.598900,
-!      d^3u/dnu^3 = -1.9712 against -1.9710;
-!      dJ/dnu = -0.6565620 against -0.6565450,
-!      d^2J/dnu^2 = 1.548406 against 1.548272,
-!      d^3J/dnu^3 = 1.0211 against 1.0215.
+!      du(T)/dnu = 1.2504570, d^2u/dnu^2 = -0.5990498,
+!      d^3u/dnu^3 = -1.9721, dJ/dnu = -0.6567586,
+!      d^2J/dnu^2 = 1.548994, d^3J/dnu^3 = 1.0204;
+!
+! the state and energy derivatives agreed with central differences
+! at nu_0 = 1 +- 0.01, +- 0.02 to their truncation error (see the
+! note at the end of this header).
 !
 ! The audit in test/graph-scheme/van_der_pol_design_audit.f90 extends
 ! this comparison to two design coordinates, the mixed derivative of
@@ -143,19 +143,19 @@
 ! update supplies the approximation needed for the design iteration.
 !
 ! At eleven instants the recorded |dJ/dnu| falls quadratically as
-! 7.07e-1, 3.84e-2, 1.82e-3, 4.90e-6, 3.58e-11. The result is
-! nu = 1.5269121988 and J = 2.9656219, compared with 3.1356779 at
-! nu_0. BFGS at order zero reaches the same nu within 4.1e-11 in ten
+! 7.09e-1, 3.89e-2, 1.86e-3, 5.13e-6, 3.92e-11. The result is
+! nu = 1.5272289792 and J = 2.9652827, compared with 3.1359469 at
+! nu_0. BFGS at order zero reached the same nu within 4.1e-11 in ten
 ! iterations. Thus the derivative supplies a design choice, but that
 ! choice still depends on the instants used to compute it.
 !
 ! At 21, 41, 81, 161 and 321 instants, the recorded designs are
-! nu = 1.49414469, 1.48607327, 1.48427255, 1.48387461 and 1.48378216.
+! nu = 1.49416034, 1.48607390, 1.48427214, 1.48387450 and 1.48378214.
 ! Their successive differences are 8.1e-3, 1.8e-3, 4.0e-4 and 9.2e-5,
 ! consistent with the chain's second order. At each design found, we
 ! can also assess J using the disagreement from (b). Relative to J
 ! at that same design from the order-three chain at 2561 instants,
-! the estimate-to-error ratios are 1.259, 1.136, 1.066 and 1.028 at
+! the estimate-to-error ratios were 1.259, 1.136, 1.066 and 1.028 at
 ! 21, 41, 81 and 161 instants.
 !
 ! (e) Let us now improve the accuracy of the chosen nu by moving the
@@ -200,10 +200,10 @@
 !
 ! Against nu = 1.4837523856 from the order-three chain at 2561
 ! instants, the recorded errors at 11, 21, 41 and 81 equally spaced
-! instants are 4.316e-2, 1.039e-2, 2.321e-3 and 5.202e-4. With
-! equidistribution they become 3.398e-2, 7.346e-3, 1.606e-3 and
-! 3.935e-4: reductions of 21, 29, 31 and 24 per cent. The estimates
-! of nu* - nu_h are 0.942, 0.948, 0.969 and 0.982 times those errors.
+! instants are 4.348e-2, 1.041e-2, 2.322e-3 and 5.198e-4. With
+! equidistribution they become 3.801e-2, 7.643e-3, 1.680e-3 and
+! 3.993e-4: reductions of 13, 27, 28 and 23 per cent. The estimates
+! of nu* - nu_h are 1.111, 1.019, 0.966 and 0.967 times those errors.
 !
 ! (f) A fixed count permits a better placement, but does not specify
 ! the accuracy of nu. Suppose instead that we require its estimated
@@ -220,8 +220,8 @@
 ! unmet.
 !
 ! Starting from eleven instants, the recorded 1e-3 tolerance is met
-! at 47, with nu = 1.4849560023 and error 1.204e-3; equally spaced
-! instants attain that error at 57. At 1e-4 the count is 147 with
+! at 50, with nu = 1.4848347157 and error 1.082e-3, which equally
+! spaced instants attain near 60. At 1e-4 the count was 147 with
 ! error 1.171e-4, compared with 165 equally spaced instants. The same
 ! rule can answer our original energy question at fixed nu_0: for J,
 ! the tolerance is relative to sum |w f|, with quadrature weights w
@@ -276,16 +276,21 @@
 ! round solves the base family on the current instants, then places
 ! them again and chooses their families using these conditions.
 !
-! From eleven instants, the recorded 1e-6 tolerance gives 52 instants
-! and 55 solves. The first two steps use dirk(4), since no multistep
+! From eleven instants, the recorded 1e-6 tolerance gives 50 instants
+! and 57 solves. The first two steps use dirk(4), since no multistep
 ! family in pool yet has its history. The rest use adams(4), except
 ! for one step of adams(3). Against J from the order-three chain at
-! 2561 instants, the error is -2.430e-6 and its estimate -2.295e-6.
-! The program's chain requires 887 solves on equally spaced instants
-! to meet that tolerance. The best single family in pool, adams(3)
-! after dirk(4), requires 53. At tolerances 1e-7, 1e-5 and 1e-4 the
-! rounds return 97, 31 and 17 solves; the best family alone takes
-! 96, 30 and 17, and the program's chain takes 2787, 286 and 95.
+! 2561 instants, the error is -1.308e-6 and its estimate -1.348e-6.
+! The tolerance is relative to the sum over the steps of the
+! magnitude of each step's quadrature of the integrand, 3.097, which
+! for a tableau of positive weights is the sum of |w f| over the
+! nodes; Hairer and Wanner's five stages, the pool's dirk(4), have
+! weights whose magnitudes sum to 17. The program's chain required
+! 887 solves on equally spaced instants to meet that tolerance. The
+! best single family in pool, adams(3) after dirk(4), required 53. At
+! tolerances 1e-7, 1e-5 and 1e-4 the rounds returned 97, 31 and 17
+! solves; the best family alone took 96, 30 and 17, and the program's
+! chain took 2787, 286 and 95.
 !
 ! Choosing the representation also costs work. At 1e-4, 1e-5, 1e-6
 ! and 1e-7 the recorded times for the rounds are 0.34, 0.74, 1.29
@@ -309,11 +314,11 @@
 ! question about energy has become a question about how accurately
 ! we can determine it with the work available.
 !
-! From eleven instants, the recorded result has 51 instants and error
-! -2.45e-6 relative to the order-three chain at 2561 instants. In
-! comparison, (g) at 1e-6 uses 55 solves with error -2.43e-6. At 31
-! and 97 solves, (h) gives errors -2.33e-5 and -2.24e-7, whilst (g)
-! at 1e-5 and 1e-7 uses 31 and 97 solves with errors -2.52e-5 and
+! From eleven instants, the recorded result has 50 instants and error
+! -1.16e-6 relative to the order-three chain at 2561 instants. In
+! comparison, (g) at 1e-6 uses 57 solves with error -1.31e-6. At 31
+! and 97 solves, (h) gave errors -2.33e-5 and -2.24e-7, whilst (g)
+! at 1e-5 and 1e-7 used 31 and 97 solves with errors -2.52e-5 and
 ! -2.27e-7. Least work within a tolerance and least error at that
 ! work are thus two readings of the same design construction.
 !
@@ -323,6 +328,13 @@
 ! showing the march over the blocks and the minimizer of a block.
 ! The command line sets the instant count, u_0, u_t_0 and expansion
 ! order, with defaults 11, 2, 0 and 1.
+!
+! The figures in the past tense were recorded with the implicit
+! midpoint rule as dirk(2) and Crouzeix's tableaus as dirk(3) and
+! dirk(4), before the library kept stiffly accurate tableaus alone,
+! dirk(2) Alexander's two stages; every figure the program prints at
+! 11, 21, 41, 81, 161, 321, 401 and 1601 instants is restated on
+! those.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!

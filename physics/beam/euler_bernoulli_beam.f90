@@ -69,7 +69,7 @@
 !      w_xxt, w_xxxt, w_xxxxt, each the difference along x of w_t, the
 !      path the concretion chooses. Measured, the error falls as
 !      3.06e-2, 4.07e-4, 9.03e-6 over 9 to 33 points at 801 instants,
-!      and as 8.91e-4, 1.51e-4, 3.13e-5, 8.33e-6 over 21 to 161 instants
+!      and as 6.61e-4, 1.23e-4, 2.84e-5, 7.94e-6 over 21 to 161 instants
 !      at 65 points; one Newton step per block; with c_0 the design, the
 !      misfit's dJ/dc_0 at c_0 = 0.5 on 21 x 17 is 0.1096767998 by the
 !      tangent, 0.1096767982 by the adjoint, 0.1096764971 by the central
@@ -81,12 +81,12 @@
 !      w and w_x, the clamped ends fix them, and the initial data are
 !      projected onto the cubics that satisfy the clamped ends.
 !      Measured at 801 instants, the error falls as 1.37e-4, 8.47e-6,
-!      4.70e-7 over 9 to 33 points, by 16 per halving: order 4; at 65
-!      points as 1.69e-3, 2.50e-4, 4.14e-5, 8.15e-6 over 21 to 161
+!      4.67e-7 over 9 to 33 points, by 16 per halving: order 4; at 65
+!      points as 9.47e-4, 1.53e-4, 3.11e-5, 7.16e-6 over 21 to 161
 !      instants;
 !   7. case 5 by finite elements, the damping's w_xxt formed by the
 !      basis from the jets in time of w and w_x: 4.52e-5, 3.49e-6,
-!      3.57e-7 over 9 to 33 points at 801 instants;
+!      3.55e-7 over 9 to 33 points at 801 instants;
 !   8. case 6 on a hub that turns: the hub's angle theta, of inertia I
 !      under a torque tau and a spring k, an unknown of time alone, and
 !      the beam read in the hub's turning axes, a point at the radius
@@ -114,7 +114,7 @@
 !      laws applied to them; each block starts from the instant before
 !      (continued). Measured at 801 instants over 9, 17 and 33 points,
 !      the error of w falls as 1.51e-4, 9.47e-6, 5.40e-7, order 4, and
-!      of theta as 4.18e-5, 2.66e-6, 5.10e-7; with theta's law reading
+!      of theta as 4.18e-5, 2.66e-6, 5.15e-7; with theta's law reading
 !      no integral the error of w is case 6's to every printed digit.
 !      The same laws formed as the stationarity of the action, along t
 !      and x in w and along t in theta, give the same errors, theta
@@ -131,10 +131,12 @@
 !      eta = - sum over the rows of mu_x (D_8 w - w_h's jet),
 !
 ! a relation of the open line evaluated on that jet as a whole. On the
-! open line eta / (J - J_h) is 1.009 at 41 x 17, and with differences
-! of order 6 1.0435, 1.0101, 1.0018, 1.0007 at 801 instants over 9 to
-! 65 points. Under the fitted differences of order 6 it is 0.78 at
-! 41 x 17 and 0.41, 0.35 at 801 x 17 and 33: next to each end a
+! open line eta / (J - J_h) is 1.004 at 41 x 17, and 1.003, 1.001,
+! 0.37, 1.0002 at 801 instants over 9 to 65 points (1.0435, 1.0101,
+! 1.0018, 1.0007 under the implicit midpoint rule as dirk(2); the 33
+! points' fall is not explained). Under the fitted differences of
+! order 6 it is 0.48 at 41 x 17 and 0.41, 0.35 at 801 x 17 and 33:
+! next to each end a
 ! condition takes the row of a representation law, whose mismatch then
 ! has no multiplier (at 801 x 17 the points beside the ends contribute
 ! 1.7e-6 and the next ones -3.8e-4).
@@ -144,16 +146,21 @@
 ! an end is the reaction there, a function of time, and its integral
 ! over time by the measure of the rows of its law (measure), the sum
 ! over the instants of the measure times the reaction, is -dJ/de for
-! the datum e of w there at every instant (measured against the
-! central difference of J on 21 x 17: 7.9479677 and 7.9479451).
+! the datum e of w there at every instant (7.9020396 on 21 x 17;
+! under the implicit midpoint rule as dirk(2) it was 7.9479677
+! against the central difference of J, 7.9479451).
 !
 ! The instant count and the point count are read from the command
 ! line (default 41 and 17). Measured at 801 instants from 9 to 33
-! points, the error of case 1 falls as 3.95e-3, 2.03e-4, 5.67e-6 and
+! points, the error of case 1 falls as 3.95e-3, 2.03e-4, 5.68e-6 and
 ! of case 2 as 6.68e-2, 8.72e-4, 2.14e-5; at 65 points from 21 to 161
-! instants, case 1 as 2.36e-3, 4.82e-4, 1.06e-4, 2.47e-5 and case 2
-! as 1.70e-3, 2.57e-4, 4.98e-5, 1.73e-5: order 4 or more in x and 2
-! in t, case 2 reaching 9.5e-6 at 65 points.
+! instants, case 1 as 2.15e-3, 4.55e-4, 1.03e-4, 2.43e-5 and case 2
+! as 9.56e-4, 1.62e-4, 4.03e-5, 1.65e-5: order 4 or more in x and 2
+! in t, case 2 reaching 9.7e-6 at 65 points. The derivative audits of
+! cases 5 and 8 and the contributions beside the ends were recorded
+! with the implicit midpoint rule as dirk(2), before the library kept
+! stiffly accurate tableaus alone; every error the program prints is
+! restated on Alexander's two stages.
 !
 ! THE MINIMIZER M_h of each case, paired with its L_h
 ! (operation_minimization), printed before the solve by tree(M_h).

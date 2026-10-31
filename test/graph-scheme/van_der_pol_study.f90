@@ -11,17 +11,20 @@
 ! u_t; its Table 4 is reproduced by u, the potential energy the text
 ! names, so u it is here.
 !
-! Table 4, IMID-2 at h = 0.02, is reproduced to every digit printed:
-! 1.65208997, 1.79779439, 0.19985514, -0.22354341, 0.22194265. The
-! three-window chain of Table 7 gives dF/dnu = 2.50287158092 against
-! the paper's 2.502871579137, eight significant digits, the
-! difference 1.8e-9 not resolved.
+! Table 4, IMID-2 at h = 0.02, reads 1.65208997, 1.79779439,
+! 0.19985514, -0.22354341, 0.22194265, the implicit midpoint rule,
+! which the library no longer tabulates, as it ends its step on a
+! quadrature of its stage; dirk(2), Alexander's two-stage SDIRK of the
+! same order, gives 1.65209924, 1.79778709, 0.19985539, -0.22350794,
+! 0.22178715 at that step. The three-window chain of Table 7, SDIRK-4
+! in every window, gives dF/dnu = 2.50287157276 against the paper's
+! 2.502871579137, eight significant digits.
 !
-!      van_der_pol_study [mode] [order] [stages] [h] [degree] [checkpoint] [snapshots] [verbosity]
+!      van_der_pol_study [mode] [order] [h] [degree] [checkpoint] [snapshots] [verbosity]
 !
 ! mode 'table' (default): one family over [0, 1] at the step h, the
-! paper's Table 4 at h = 0.02 - IMID-2 = dirk(2), DIRK-3 = dirk(3),
-! DIRK-4 = dirk(4), SDIRK-4 = dirk(4, stages=5); mode 'chain': the
+! paper's Table 4 at h = 0.02 - dirk(2), dirk(3) and dirk(4), each
+! stiffly accurate, SDIRK-4 = dirk(4); mode 'chain': the
 ! same family over [0, 1] at the step h as a chain of one block per
 ! instant, the form the wavefront over the blocks and the orders
 ! pipelines on degree + 1 images: at h = 0.0005, SDIRK-4, one image
@@ -40,8 +43,9 @@
 ! 6.59 and 5.23 s;
 ! mode 'windows': the
 ! three-window chain of the paper's Table 7 over [0, 1.5], SDIRK-4 at
-! h = 0.025, DIRK-4 at h = 0.02, SDIRK-4 at h = 0.0125, the instants
-! listed, and dF/dnu against the paper's 2.502871579137.
+! h = 0.025, at h = 0.02 (the paper's DIRK-4 there, Crouzeix's three
+! stages, is not tabulated), and at h = 0.0125, the instants listed,
+! and dF/dnu against the paper's 2.502871579137.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -64,7 +68,7 @@ program van_der_pol_study
   integer :: degree = 4, checkpoint = 0, snapshots = 0, verbose = 0
 
   character(len=16) :: mode = 'table'
-  integer  :: order = 2, stages = 0
+  integer  :: order = 2
   real(dp) :: h = 0.02_dp, T_final
   real(dp), allocatable :: times(:)
   type(family), allocatable :: schemes(:)
@@ -91,7 +95,7 @@ program van_der_pol_study
      n = nint(T_final / h) + 1
      times = [(real(k - 1, dp) * h, k = 1, n)]
      allocate(schemes(1), from(1))
-     schemes(1) = tableau(order, stages)
+     schemes(1) = dirk(order)
      from(1) = 1
   case ('chain')
      T_final = 1.0_dp
@@ -99,7 +103,7 @@ program van_der_pol_study
      times = [(real(k - 1, dp) * h, k = 1, n)]
      allocate(schemes(n), from(n))
      do k = 1, n
-        schemes(k) = tableau(order, stages)
+        schemes(k) = dirk(order)
         from(k) = k
      end do
   case ('mixed')
@@ -125,14 +129,14 @@ program van_der_pol_study
           &   (1.0_dp + 0.0125_dp * real(k, dp), k = 0, 40)]
      n = size(times)
      allocate(schemes(3), from(3))
-     schemes(1) = dirk(4, stages=5); from(1) = 1
+     schemes(1) = dirk(4); from(1) = 1
      schemes(2) = dirk(4);           from(2) = 21
-     schemes(3) = dirk(4, stages=5); from(3) = 46
+     schemes(3) = dirk(4); from(3) = 46
   case default
      error stop 'van_der_pol_study: the mode is table, chain, mixed or windows'
   end select
   if (this_image() == 1) then
-     print '(a,a,a,i0,a,i0,a,i0)', 'mode ', trim(mode), '  instants ', n, '  dirk order ', order, '  stages ', stages
+     print '(a,a,a,i0,a,i0)', 'mode ', trim(mode), '  instants ', n, '  dirk order ', order
   end if
 
   omega   = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', nu_design))
@@ -196,16 +200,6 @@ program van_der_pol_study
 
 contains
 
-  function tableau(order, stages) result(scheme)
-    integer, intent(in) :: order, stages
-    type(family) :: scheme
-    if (stages > 0) then
-       scheme = dirk(order, stages=stages)
-    else
-       scheme = dirk(order)
-    end if
-  end function tableau
-
   function item_of(i) result(text)
     integer, intent(in) :: i
     character(len=8) :: text
@@ -217,12 +211,11 @@ contains
     count = command_argument_count()
     if (count >= 1) call get_command_argument(1, mode)
     if (count >= 2) then; call get_command_argument(2, item); read(item, *) order;  end if
-    if (count >= 3) then; call get_command_argument(3, item); read(item, *) stages; end if
-    if (count >= 4) then; call get_command_argument(4, item); read(item, *) h;      end if
-    if (count >= 5) then; call get_command_argument(5, item); read(item, *) degree; end if
-    if (count >= 6) then; call get_command_argument(6, item); read(item, *) checkpoint; end if
-    if (count >= 7) then; call get_command_argument(7, item); read(item, *) snapshots; end if
-    if (count >= 8) then; call get_command_argument(8, item); read(item, *) verbose; end if
+    if (count >= 3) then; call get_command_argument(3, item); read(item, *) h;      end if
+    if (count >= 4) then; call get_command_argument(4, item); read(item, *) degree; end if
+    if (count >= 5) then; call get_command_argument(5, item); read(item, *) checkpoint; end if
+    if (count >= 6) then; call get_command_argument(6, item); read(item, *) snapshots; end if
+    if (count >= 7) then; call get_command_argument(7, item); read(item, *) verbose; end if
   end subroutine arguments
 
 end program van_der_pol_study

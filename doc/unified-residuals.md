@@ -593,7 +593,7 @@ already measures the stationarity of the discrete functional in the step
 sizes, and records the failure mode.
 
 - A grid on which `F_h` is stationary need not be accurate.
-- Implicit midpoint on the oscillator gives
+- The implicit midpoint rule on the oscillator (the library no longer tabulates it) gives
   `F_h = sum_k h_k / (2 (1 + h_k^2 / 4))`. This is stationary on every
   uniform grid, while `F_h - F = -1/65` at `h = 1/4` (`test/gti-contract`).
 - Minimizing `J_h` over the grid can therefore move the grid towards

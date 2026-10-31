@@ -2227,11 +2227,11 @@ contains
        at = this % nodes % assemble([stage_node(this, scheme, instant, first, 0)], 0)
        return
     end if
-    allocate(members(s + 1))
+    ! the stages of the step, the last the arriving instant
+    allocate(members(s))
     do i = 1, s
        members(i) = stage_node(this, scheme, instant, first, i)
     end do
-    members(s + 1) = stage_node(this, scheme, instant, first, 0)
     at = this % nodes % assemble(members, &
          & slice_coupling(this, scheme, members, s, step))
   end function staged_slice
@@ -2248,6 +2248,8 @@ contains
     at = this % nodes % assemble(components, 0)
     if (index == 0) then
        call this % labels % bind(this % node(at), 'the arriving instant')
+    else if (index == scheme % num_stages()) then
+       call this % labels % bind(this % node(at), 'stage ' // written(index) // ', the arriving instant')
     else
        call this % labels % bind(this % node(at), 'stage ' // written(index))
     end if
@@ -2393,11 +2395,7 @@ contains
     integer           , intent(in) :: vertex, degree, s, field
     type(tuple_layout), intent(in) :: layout
     integer :: member
-    if (vertex == 2 + s) then
-       member = s + 1
-    else
-       member = vertex - 1
-    end if
+    member = vertex - 1
     at = (member - 1) * layout % stride + layout % row(field, degree) + 1
   end function stage_unknown
   integer function slice_coupling(this, scheme, members, s, step) result(at)
@@ -2418,7 +2416,7 @@ contains
        ! transferred by add_coupling
        connectivity = scheme % stage_connectivity(layout % count(f))
        ne = connectivity % num_edges()
-       call weights_of(scheme_weight(scheme), connectivity, spread(step, 1, s + 2), step_w)
+       call weights_of(scheme_weight(scheme), connectivity, spread(step, 1, s + 1), step_w)
        within = [(connectivity % edge_tail(e) /= 1, e = 1, ne)]
        allocate(field_table(2, count(within)))
        field_table(1,:) = pack([(stage_unknown(connectivity % edge_tail(e), connectivity % tail_degree(e), s, &
@@ -2430,7 +2428,7 @@ contains
        w     = [w, field_w]
        deallocate(field_table)
     end do
-    at = coupled(this, members, (s + 1) * layout % stride, 'the components of this step', &
+    at = coupled(this, members, s * layout % stride, 'the components of this step', &
          & 'the constraint instances of this step', 'the butcher connectivity', &
          & scheme % name() // ' stage coupling', table, w)
     end associate
@@ -2440,7 +2438,7 @@ contains
     if (kk == 1) then
        at = 0
     else
-       at = (1 + (kk - 2) * (s + 1)) * stride
+       at = (1 + (kk - 2) * s) * stride
     end if
   end function slice_base
   pure integer function closing_instant(kk, s, stride) result(at)
@@ -2448,7 +2446,7 @@ contains
     if (kk == 1) then
        at = slice_base(kk, s, stride)
     else
-       at = slice_base(kk, s, stride) + s * stride
+       at = slice_base(kk, s, stride) + (s - 1) * stride
     end if
   end function closing_instant
   !===================================================================!
@@ -2490,7 +2488,7 @@ contains
        do f = 1, this % layout % fields
           if (this % layout % count(f) < 2) cycle
           connectivity = scheme % stage_connectivity(this % layout % count(f))
-          call weights_of(scheme_weight(scheme), connectivity, spread(dt(first), 1, s + 2), step_w)
+          call weights_of(scheme_weight(scheme), connectivity, spread(dt(first), 1, s + 1), step_w)
           transferred = [(connectivity % edge_tail(e) == 1, e = 1, connectivity % num_edges())]
           allocate(field_table(2, count(transferred)))
           field_table(1,:) = pack([(from + this % layout % row(f, connectivity % tail_degree(e)) + 1, &
@@ -2503,7 +2501,7 @@ contains
           deallocate(field_table)
        end do
     end do
-    at = coupled(this, slices, (1 + (n - 1) * (s + 1)) * stride, 'the components of this block', &
+    at = coupled(this, slices, (1 + (n - 1) * s) * stride, 'the components of this block', &
          & 'the constraint instances of this block', 'the transfer between steps', &
          & scheme % name() // ' transfer coupling', table, w)
   end function add_coupling
@@ -3736,7 +3734,7 @@ contains
          & first_moment(this % num_slices), counted(this % num_slices), filled(this % num_slices))
     first_moment(1) = 1
     do kk = 2, this % num_slices
-       first_moment(kk) = first_moment(kk - 1) + merge(1, this % num_stages + 1, kk - 1 == 1)
+       first_moment(kk) = first_moment(kk - 1) + merge(1, this % num_stages, kk - 1 == 1)
     end do
     counted = 0
     do kk = 2, this % num_slices
@@ -3750,7 +3748,7 @@ contains
        counted(kk) = counted(kk) + 1
     end do
     do kk = 2, this % num_slices
-       connectivity(kk - 1) % step_of  = spread(kk, 1, this % num_stages + 2)
+       connectivity(kk - 1) % step_of  = spread(kk, 1, this % num_stages + 1)
        allocate(raw(kk - 1) % tails(counted(kk)), raw(kk - 1) % heads(counted(kk)), &
             &   raw(kk - 1) % tail_degree(counted(kk)), raw(kk - 1) % head_degree(counted(kk)), &
             &   connectivity(kk - 1) % row(counted(kk)), connectivity(kk - 1) % column(counted(kk)))
@@ -3796,7 +3794,7 @@ contains
        error stop trim(message)
     end if
     do kk = 2, this % num_slices
-       connectivity(kk - 1) % graph = connectivity_graph(this % num_stages + 2, raw(kk - 1) % tails, raw(kk - 1) % heads, &
+       connectivity(kk - 1) % graph = connectivity_graph(this % num_stages + 1, raw(kk - 1) % tails, raw(kk - 1) % heads, &
             & raw(kk - 1) % tail_degree, raw(kk - 1) % head_degree)
     end do
   end subroutine stage_embedding_connectivity
@@ -5393,7 +5391,7 @@ module gti_chain
   use util_derivative_terms, only : derivative_terms, coefficient, mixed_partial, leibniz_parts, &
        & inner_product, operator(+), operator(-), operator(*)
   use operation_stencil, only : stencil
-  use operation_family , only : crouzeix_three_stage
+  use operation_family , only : hairer_wanner_five_stage
   use view_directed_stored, only : stored_directed_graph
   use field_calculus   , only : field, FIELD_REAL
   use operation_action , only : operation, emit, contract
@@ -7310,7 +7308,7 @@ contains
   !===================================================================!
   function startup_family() result(scheme)
     type(family) :: scheme
-    scheme = crouzeix_three_stage()
+    scheme = hairer_wanner_five_stage()
   end function startup_family
   pure function derivative_rule_name(this) result(name)
     class(derivative_rule), intent(in) :: this
@@ -8676,7 +8674,7 @@ contains
   ! (relative) or as an absolute value (absolute): F_h is then
   ! stationary under every transfer of duration between steps on the
   ! constraint sum w = T. A stationary grid is not an accurate one:
-  ! implicit midpoint on the oscillator gives F_h = sum_k h_k /
+  ! the implicit midpoint rule (no longer tabulated) on the oscillator gives F_h = sum_k h_k /
   ! (2 (1 + h_k^2/4)), one function of each step, so e = 0 on every
   ! uniform grid while F_h - F = -1/65 at h = 1/4 (test/gti-contract).
   ! On rejection, every step whose projected gradient is at least the
@@ -9349,7 +9347,7 @@ module gti_driver
   use operation_family , only : family
   use operation_family      , only : bdf_family
   use operation_family      , only : adams_family
-  use operation_family      , only : implicit_midpoint, crouzeix_two_stage, crouzeix_three_stage, &
+  use operation_family      , only : alexander_two_stage, alexander_three_stage, hairer_wanner_five_stage, &
        & newmark_family, dirk_family
   use operation_expression  , only : expression
   use gti_physics           , only : van_der_pol_energy, van_der_pol_dissipation, functional_of_physics
@@ -9433,11 +9431,11 @@ contains
     case ('dirk')
        select case (order)
        case (2)
-          allocate(scheme, source=implicit_midpoint())
+          allocate(scheme, source=alexander_two_stage())
        case (3)
-          allocate(scheme, source=crouzeix_two_stage())
+          allocate(scheme, source=alexander_three_stage())
        case (4)
-          allocate(scheme, source=crouzeix_three_stage())
+          allocate(scheme, source=hairer_wanner_five_stage())
        case default
           admissible = .false.
        end select
@@ -9563,8 +9561,8 @@ module gti_demos
   use operation_family      , only : family
   use operation_family      , only : bdf_family
   use operation_family      , only : adams_family
-  use operation_family      , only : dirk_family, implicit_midpoint, &
-       & crouzeix_two_stage, crouzeix_three_stage, hairer_wanner_five_stage, &
+  use operation_family      , only : dirk_family, alexander_two_stage, &
+       & alexander_three_stage, hairer_wanner_five_stage, hairer_wanner_five_stage, &
        & newmark_family
   use operation_grid        , only : grid, uniform_grid, random_grid, designed_grid, partition
   use operation_coupling    , only : weights_of, coupling_inputs
@@ -9792,9 +9790,9 @@ contains
     real(dp), parameter :: duration = 4.0_dp
     real(dp), parameter :: design   = 1.0_dp
     real(dp), parameter :: q0 = 2.0_dp, qd0 = 0.0_dp
-    call report('implicit midpoint (order 2)', 2)
-    call report('crouzeix two stage (order 3)', 3)
-    call report('crouzeix three stage (order 4)', 4)
+    call report('alexander two stage (order 2)', 2)
+    call report('alexander three stage (order 3)', 3)
+    call report('hairer-wanner five stage (order 4)', 4)
   contains
     subroutine on_grid(scheme, dt, f, forward, reverse)
       class(family), intent(in)  :: scheme
@@ -10025,7 +10023,7 @@ contains
       type(graph), pointer :: g, coupling
       real(dp), allocatable :: w(:)
       real(dp) :: step
-      schemes = [stored_family(crouzeix_two_stage())]
+      schemes = [stored_family(alexander_three_stage())]
       call staged % build(van_der_pol(2), schemes, [num_instants], &
            & uniform_grid(duration), 0, 0.0_dp)
       write(*,'(a)') ' '
@@ -10065,12 +10063,12 @@ contains
     real(dp), parameter :: duration = 2.0_dp
     real(dp), parameter :: delta = 1.0e-4_dp
     call splitting_is_invariant()
-    call across_families('bdf 2 then crouzeix two-stage', &
-         & stored_family(bdf_family(2)), stored_family(crouzeix_two_stage()))
-    call across_families('crouzeix two-stage then bdf 2', &
-         & stored_family(crouzeix_two_stage()), stored_family(bdf_family(2)))
-    call across_families('adams 3 then crouzeix two-stage', &
-         & stored_family(adams_family(3)), stored_family(crouzeix_two_stage()))
+    call across_families('bdf 2 then alexander three-stage', &
+         & stored_family(bdf_family(2)), stored_family(alexander_three_stage()))
+    call across_families('alexander three-stage then bdf 2', &
+         & stored_family(alexander_three_stage()), stored_family(bdf_family(2)))
+    call across_families('adams 3 then alexander three-stage', &
+         & stored_family(adams_family(3)), stored_family(alexander_three_stage()))
   contains
     subroutine expanded(schemes, added, design, f)
       type(family_container), intent(in) :: schemes(:)
@@ -10271,9 +10269,8 @@ contains
 
     write(*,'(a)') ' '
     write(*,'(a)') ' ==== DIRK ALONE ===='
-    call order_row('DIRK-2   implicit midpoint', [2], [stored_family(implicit_midpoint())])
-    call order_row('DIRK-3   Crouzeix two-stage', [3], [stored_family(crouzeix_two_stage())])
-    call order_row('DIRK-4   Crouzeix three-stage', [4], [stored_family(crouzeix_three_stage())])
+    call order_row('SDIRK-2  Alexander two-stage', [2], [stored_family(alexander_two_stage())])
+    call order_row('SDIRK-3  Alexander three-stage', [3], [stored_family(alexander_three_stage())])
     call order_row('SDIRK-4  Hairer-Wanner five-stage', [4], &
          & [stored_family(hairer_wanner_five_stage())])
 
@@ -10295,34 +10292,34 @@ contains
     call order_row('SDIRK-4 -> BDF-4 -> ABM-4   (the composite of the paper)', [4, 4, 4], &
          & [stored_family(hairer_wanner_five_stage()), stored_family(bdf_family(4)), &
          &  stored_family(adams_family(4))])
-    call order_row('DIRK-3 -> BDF-2', [3, 2], &
-         & [stored_family(crouzeix_two_stage()), stored_family(bdf_family(2))])
-    call order_row('BDF-2 -> DIRK-3', [2, 3], &
-         & [stored_family(bdf_family(2)), stored_family(crouzeix_two_stage())])
-    call order_row('ABM-3 -> DIRK-4', [3, 4], &
-         & [stored_family(adams_family(3)), stored_family(crouzeix_three_stage())])
-    call order_row('BDF-2 -> ABM-3 -> DIRK-4 -> SDIRK-4', [2, 3, 4, 4], &
+    call order_row('SDIRK-3 -> BDF-2', [3, 2], &
+         & [stored_family(alexander_three_stage()), stored_family(bdf_family(2))])
+    call order_row('BDF-2 -> SDIRK-3', [2, 3], &
+         & [stored_family(bdf_family(2)), stored_family(alexander_three_stage())])
+    call order_row('ABM-3 -> SDIRK-4', [3, 4], &
+         & [stored_family(adams_family(3)), stored_family(hairer_wanner_five_stage())])
+    call order_row('BDF-2 -> ABM-3 -> SDIRK-4 -> SDIRK-4', [2, 3, 4, 4], &
          & [stored_family(bdf_family(2)), stored_family(adams_family(3)), &
-         &  stored_family(crouzeix_three_stage()), stored_family(hairer_wanner_five_stage())])
+         &  stored_family(hairer_wanner_five_stage()), stored_family(hairer_wanner_five_stage())])
 
     write(*,'(a)') ' '
     write(*,'(a)') ' ==== CHAINS WITHIN DIRK, WHERE THE QUADRATURE IS NOT THE LIMIT ===='
-    call order_row('DIRK-3 -> DIRK-2', [3, 2], &
-         & [stored_family(crouzeix_two_stage()), stored_family(implicit_midpoint())])
-    call order_row('DIRK-3 -> DIRK-4', [3, 4], &
-         & [stored_family(crouzeix_two_stage()), stored_family(crouzeix_three_stage())])
-    call order_row('DIRK-4 -> SDIRK-4', [4, 4], &
-         & [stored_family(crouzeix_three_stage()), stored_family(hairer_wanner_five_stage())])
-    call order_row('DIRK-4 -> DIRK-3 -> DIRK-2', [4, 3, 2], &
-         & [stored_family(crouzeix_three_stage()), stored_family(crouzeix_two_stage()), &
-         &  stored_family(implicit_midpoint())])
-    call order_row('DIRK-2 -> DIRK-3 -> DIRK-4 -> SDIRK-4', [2, 3, 4, 4], &
-         & [stored_family(implicit_midpoint()), stored_family(crouzeix_two_stage()), &
-         &  stored_family(crouzeix_three_stage()), stored_family(hairer_wanner_five_stage())])
-    call order_row('SDIRK-4 -> DIRK-4 -> DIRK-3 -> DIRK-2 -> DIRK-4', [4, 4, 3, 2, 4], &
-         & [stored_family(hairer_wanner_five_stage()), stored_family(crouzeix_three_stage()), &
-         &  stored_family(crouzeix_two_stage()), stored_family(implicit_midpoint()), &
-         &  stored_family(crouzeix_three_stage())])
+    call order_row('SDIRK-3 -> SDIRK-2', [3, 2], &
+         & [stored_family(alexander_three_stage()), stored_family(alexander_two_stage())])
+    call order_row('SDIRK-3 -> SDIRK-4', [3, 4], &
+         & [stored_family(alexander_three_stage()), stored_family(hairer_wanner_five_stage())])
+    call order_row('SDIRK-4 -> SDIRK-4', [4, 4], &
+         & [stored_family(hairer_wanner_five_stage()), stored_family(hairer_wanner_five_stage())])
+    call order_row('DIRK-4 -> SDIRK-3 -> SDIRK-2', [4, 3, 2], &
+         & [stored_family(hairer_wanner_five_stage()), stored_family(alexander_three_stage()), &
+         &  stored_family(alexander_two_stage())])
+    call order_row('DIRK-2 -> SDIRK-3 -> SDIRK-4 -> SDIRK-4', [2, 3, 4, 4], &
+         & [stored_family(alexander_two_stage()), stored_family(alexander_three_stage()), &
+         &  stored_family(hairer_wanner_five_stage()), stored_family(hairer_wanner_five_stage())])
+    call order_row('SDIRK-4 -> DIRK-4 -> SDIRK-3 -> SDIRK-2 -> DIRK-4', [4, 4, 3, 2, 4], &
+         & [stored_family(hairer_wanner_five_stage()), stored_family(hairer_wanner_five_stage()), &
+         &  stored_family(alexander_three_stage()), stored_family(alexander_two_stage()), &
+         &  stored_family(hairer_wanner_five_stage())])
 
     write(*,'(a)') ' '
     write(*,'(a,i0,a,i0,a,i0,a,i0,a,i0,a,i0,a,a)') ' ORDER_SUMMARY rows=', rows_measured, &
@@ -10925,7 +10922,7 @@ contains
          & '   difference step', delta, '   expected agreement tau^(2/3)', tau ** (2.0_dp / 3.0_dp)
     call expansion_of('bdf 2', bdf_family(2))
     call expansion_of('adams-moulton 3', adams_family(3))
-    call expansion_of('crouzeix two-stage', crouzeix_two_stage())
+    call expansion_of('alexander three-stage', alexander_three_stage())
   contains
     subroutine expanded(scheme, design_value, f)
       class(family), intent(in) :: scheme
@@ -10971,7 +10968,7 @@ contains
     call bdf_on('non-uniform', [0.0_dp, 0.3_dp, 0.2_dp, 0.4_dp, 0.25_dp])
     call adams_on('uniform',     3, [(0.5_dp, k = 1, 3)])
     call adams_on('non-uniform', 3, [0.0_dp, 0.3_dp, 0.2_dp])
-    call dirk_on(crouzeix_two_stage())
+    call dirk_on(alexander_two_stage())
     call newmark_on('newmark average acceleration', newmark_family(0.25_dp, 0.5_dp))
     call newmark_on('taylor-newmark', newmark_family(0.0_dp, 0.0_dp))
     call bdf_step_sensitivity([0.0_dp, 0.3_dp, 0.2_dp, 0.4_dp, 0.25_dp])
@@ -11027,16 +11024,13 @@ contains
       real(dp), allocatable :: c(:)
       integer :: s
       s = scheme % num_stages()
-      edges = connectivity_graph(2 + s, [2, 2, 3], [3, 3, 3], [2, 2, 2], [1, 1, 1])
-      call weights_of(scheme, edges, [(0.5_dp, k = 1, 2 + s)], c)
+      edges = connectivity_graph(1 + s, [2, 2, 3], [3, 3, 3], [2, 2, 2], [1, 1, 1])
+      call weights_of(scheme, edges, [(0.5_dp, k = 1, 1 + s)], c)
       write(*,'(a)') ' '
-      write(*,'(a)') ' crouzeix two-stage, stage 2 from stages 1, 1, 2'
+      write(*,'(a)') ' alexander two-stage, stage 2, the end of the step, from stages 1, 1, 2'
       write(*,'(a,3f10.5)') '   a_21, a_21, a_22                ', c
-      edges = connectivity_graph(2 + s, [2, 3], [2 + s, 2 + s], [2, 2], [2, 2])
-      call weights_of(scheme, edges, [(0.5_dp, k = 1, 2 + s)], c)
-      write(*,'(a,2f10.5)') '   b_1, b_2 into the end instant   ', c
-      write(*,'(a,3f10.5)') '   tableau gamma, 1 - 2 gamma, b   ', &
-           & (3.0_dp + sqrt(3.0_dp)) / 6.0_dp, 1.0_dp - (3.0_dp + sqrt(3.0_dp)) / 3.0_dp, 0.5_dp
+      write(*,'(a,2f10.5)') '   tableau 1 - gamma, gamma        ', &
+           & 1.0_dp / sqrt(2.0_dp), 1.0_dp - 1.0_dp / sqrt(2.0_dp)
     end subroutine dirk_on
     subroutine newmark_on(label, scheme)
       character(len=*), intent(in) :: label
@@ -11442,7 +11436,7 @@ contains
     call chain_versions(chain, tower, functionals, degrees, versions, context=context)
     call chain_derivative(chain, tower, versions, functionals, degrees, max_order, reverse_pass, table, &
          & by_order=by_order, context=context)
-    write(*,'(a)') ' bdf 3 over a crouzeix start, van der pol, the physics'' parameter the one design'
+    write(*,'(a)') ' bdf 3 over an sdirk start, van der pol, the physics'' parameter the one design'
     write(*,'(a,es9.2,a,es9.2)') ' relative tolerance', tau, &
          & '   agreement of two solves at it, tau^(2/3)', agreement
     write(*,'(a)') ' '
@@ -11528,7 +11522,7 @@ contains
     functionals(1) = van_der_pol_energy(state_degree)
     functionals(2) = van_der_pol_dissipation(state_degree)
     q0 = consistent_state(van_der_pol(state_degree), degrees, [1.0_dp, 0.0_dp], design, context=context)
-    write(*,'(a,i0,a,i0,a)') ' bdf 3 over a crouzeix start, van der pol, ', solved, &
+    write(*,'(a,i0,a,i0,a)') ' bdf 3 over an sdirk start, van der pol, ', solved, &
          & ' instants, derivatives to order ', max_order, ' in the physics'' parameter'
     write(*,'(a,es9.2,a,es9.2)') ' relative tolerance', tau, &
          & '   agreement of two solves at it, tau^(2/3)', agreement
@@ -11606,7 +11600,7 @@ contains
          n = horizons(j)
          allocate(steps(n - 1))
          do b = 1, n - 1
-            steps(b) = stored_family(crouzeix_three_stage())
+            steps(b) = stored_family(hairer_wanner_five_stage())
          end do
          call march_chain(steps, [2, (1, b = 2, n - 1)], van_der_pol(state_degree), degrees, &
               & uniform_grid(duration), design, q0, chain, tower, dt, t, achieved, final_imbalance=final_imbalance, &
@@ -11619,7 +11613,7 @@ contains
          end if
          deallocate(steps)
          allocate(steps(1))
-         steps(1) = stored_family(crouzeix_three_stage())
+         steps(1) = stored_family(hairer_wanner_five_stage())
          call march_chain(steps, [n], van_der_pol(state_degree), degrees, uniform_grid(duration), &
               & design, q0, chain, tower, dt, t, achieved, final_imbalance=final_imbalance, context=context)
          if (.not. final_imbalance % converged) then
@@ -11706,7 +11700,7 @@ contains
     call shape_of('bdf 3',   bdf_family(3),        3, 21)
     call shape_of('adams 2', adams_family(2),      3, 21)
     call shape_of('adams 3', adams_family(3),      3, 21)
-    call shape_of('dirk 2',  crouzeix_two_stage(), 3, 21)
+    call shape_of('dirk 2',  alexander_three_stage(), 3, 21)
     call shape_of('bdf 2',   bdf_family(2),        3, 61)
     call shape_of('bdf 2',   bdf_family(2),        4, 61)
   contains
@@ -12219,9 +12213,9 @@ contains
     integer , parameter :: state_degree = 2
     integer , parameter :: degrees = state_degree + 1
     real(dp), parameter :: duration = 2.0_dp
-    call order_of('implicit midpoint',  implicit_midpoint())
-    call order_of('crouzeix two-stage', crouzeix_two_stage())
-    call order_of('crouzeix three-stage', crouzeix_three_stage())
+    call order_of('alexander two-stage', alexander_two_stage())
+    call order_of('alexander three-stage', alexander_three_stage())
+    call order_of('hairer-wanner five-stage', hairer_wanner_five_stage())
   contains
     real(dp) function maximum_error(scheme, n) result(e)
       class(family), intent(in) :: scheme
@@ -12531,7 +12525,7 @@ contains
          half     = instants / 2
       end if
     end subroutine halved
-    ! kind 3 is the crouzeix two-stage tableau, the dirk of order three
+    ! kind 3 is alexander's three-stage tableau, the dirk of order three
     subroutine fill(fixed, kind, order)
       type(family_container), intent(out) :: fixed
       integer            , intent(in)  :: kind, order
@@ -12543,7 +12537,7 @@ contains
       character(len=1) :: digit
       write(digit,'(i1)') order
       name = trim(family_names(kind)) // digit
-      if (kind == 3) name = 'crouzeix2'
+      if (kind == 3) name = 'alexander3'
     end function named
     subroutine expanded(schemes, added, degrees, duration, design, f, achieved)
       type(family_container), intent(in) :: schemes(:)

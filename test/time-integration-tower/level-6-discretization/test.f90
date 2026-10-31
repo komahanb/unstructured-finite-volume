@@ -75,7 +75,7 @@
 ! the sign convention  r = -D q_k + sum_e w_e D q_tail(e). The pair
 ! (0, 0) is the explicit Taylor step: the weight of q''_k is zero.
 ! A DIRK tableau's step connectivity states the same kind of rows,
-! Q_i = q_(k-1) + h sum_j a_ij Q'_j, q_k = q_(k-1) + h sum_j b_j Q'_j,
+! Q_i = q_(k-1) + h sum_j a_ij Q'_j, the last stage the instant ahead,
 ! with the instant behind first in every row. A functional over the
 ! step is integrated on the instants the rows read: for Newmark the
 ! two instants k - 1 and k, the trapezoidal rule (1/2, 1/2), the
@@ -102,8 +102,8 @@ program time_level_6
   use relation_binary , only : csr_relation
   use view_directed_stored           , only : stored_directed_graph
   use field_stored     , only : stored_field
-  use operation_family    , only : family, bdf_family, adams_family, newmark_family, crouzeix_two_stage, &
-       & dirk_family
+  use operation_family    , only : family, bdf_family, adams_family, newmark_family, alexander_two_stage, &
+       & alexander_three_stage, dirk_family
   use operation_weight    , only : scheme_weight
   use operation_coupling  , only : weights_of, weights_terms
   use view_directed_connectivity, only : connectivity_graph
@@ -666,43 +666,49 @@ contains
   end subroutine check_taylor_newmark_datum
 
   !===================================================================!
-  ! The Crouzeix two-stage step at two degrees: eight edges, the
+  ! Alexander's three-stage step at two degrees: nine edges, the
   ! instant behind first in every row, weights [1, h g], [1, h (1 -
-  ! 2 g), h g], [1, h/2, h/2], all below the top degree; the top
-  ! degree at the instant ahead is the law's row, not the family's.
+  ! g) / 2, h g], [1, h b_1, h b_2, h g], all below the top degree;
+  ! the top degree at every stage is the law's row, not the family's,
+  ! and the last stage is the instant ahead.
   !===================================================================!
 
   subroutine check_dirk_step_connectivity(nfail)
 
     integer, intent(inout) :: nfail
 
-    type(family) :: scheme
+    type(family) :: scheme, two
     type(connectivity_graph) :: edges
     real(dp), allocatable :: w(:)
     real(dp), parameter :: h = 0.3_dp
-    real(dp) :: g
-    integer, parameter :: tails(8) = [1, 2, 1, 2, 3, 1, 2, 3]
-    integer, parameter :: heads(8) = [2, 2, 3, 3, 3, 4, 4, 4]
-    integer, parameter :: tail_degrees(8) = [0, 1, 0, 1, 1, 0, 1, 1]
-    integer, parameter :: head_degrees(8) = [0, 0, 0, 0, 0, 0, 0, 0]
+    real(dp) :: g, b1, b2
+    integer, parameter :: tails(9) = [1, 2, 1, 2, 3, 1, 2, 3, 4]
+    integer, parameter :: heads(9) = [2, 2, 3, 3, 3, 4, 4, 4, 4]
+    integer, parameter :: tail_degrees(9) = [0, 1, 0, 1, 1, 0, 1, 1, 1]
+    integer, parameter :: head_degrees(9) = [0, 0, 0, 0, 0, 0, 0, 0, 0]
     integer :: e
 
-    g = (3.0_dp + sqrt(3.0_dp)) / 6.0_dp
-    scheme = crouzeix_two_stage()
+    g  = 0.4358665215084589994160194_dp
+    b1 = -(6.0_dp * g**2 - 16.0_dp * g + 1.0_dp) / 4.0_dp
+    b2 = (6.0_dp * g**2 - 20.0_dp * g + 5.0_dp) / 4.0_dp
+    scheme = alexander_three_stage()
     edges  = scheme % stage_connectivity(2)
-    call report(edges % num_vertices() .eq. 4 .and. edges % num_edges() .eq. 8 .and. &
-         &      all([(edges % edge_tail(e) .eq. tails(e), e = 1, 8)]) .and. &
-         &      all([(edges % edge_head(e) .eq. heads(e), e = 1, 8)]) .and. &
-         &      all([(edges % tail_degree(e) .eq. tail_degrees(e), e = 1, 8)]) .and. &
-         &      all([(edges % head_degree(e) .eq. head_degrees(e), e = 1, 8)]), &
-         & "crouzeix two-stage at two degrees: stage 1 reads the instant " // &
-         & "behind and itself, stage 2 both stages, the instant ahead every " // &
-         & "stage, all below the top degree; the instant behind is first in each row", nfail)
+    call report(edges % num_vertices() .eq. 4 .and. edges % num_edges() .eq. 9 .and. &
+         &      all([(edges % edge_tail(e) .eq. tails(e), e = 1, 9)]) .and. &
+         &      all([(edges % edge_head(e) .eq. heads(e), e = 1, 9)]) .and. &
+         &      all([(edges % tail_degree(e) .eq. tail_degrees(e), e = 1, 9)]) .and. &
+         &      all([(edges % head_degree(e) .eq. head_degrees(e), e = 1, 9)]), &
+         & "alexander three-stage at two degrees: stage 1 reads the instant " // &
+         & "behind and itself, stage 2 both stages, stage 3, the instant ahead, " // &
+         & "every stage, all below the top degree; the instant behind is first in each row", nfail)
     call weights_of(scheme_weight(scheme), edges, [(h, e = 1, 4)], w)
-    call report(maxval(abs(w - [1.0_dp, h * g, 1.0_dp, h * (1.0_dp - 2.0_dp * g), h * g, &
-         &                     1.0_dp, h / 2.0_dp, h / 2.0_dp])) .lt. TOL, &
-         & "with weights 1 on the instant behind, h a_ij on the stages and " // &
-         & "h b_j into the instant ahead; the top degree has no row of the family", nfail)
+    call report(maxval(abs(w - [1.0_dp, h * g, 1.0_dp, h * (1.0_dp - g) / 2.0_dp, h * g, &
+         &                     1.0_dp, h * b1, h * b2, h * g])) .lt. TOL, &
+         & "with weights 1 on the instant behind and h a_ij on the stages; " // &
+         & "the top degree has no row of the family", nfail)
+    two = alexander_two_stage()
+    call report(scheme % accuracy() .eq. 3 .and. two % accuracy() .eq. 2, &
+         & "the order conditions read three for alexander's three stages and two for its two", nfail)
 
   end subroutine check_dirk_step_connectivity
 
@@ -762,7 +768,7 @@ contains
          & "over its stages by the tableau weights", nfail)
     call report(stopped('dirk-top-degree-edge'), &
          & "a tableau refuses a stage read at the constraint's own degree: " // &
-         & "the top degree at the instant ahead is the law's row", nfail)
+         & "the top degree at every stage is the law's row", nfail)
 
   end subroutine check_family_refusals
 
@@ -771,8 +777,8 @@ contains
   ! L-stable DIRK, g = 1 - sqrt(2)/2, a = [[g, 0], [1 - g, g]],
   ! b = [1 - g, g], through dirk_family. The step map on q' = lambda q
   ! is assembled from the family's stage connectivity and weights
-  ! alone: eight unknowns (four vertices at two degrees), the instant
-  ! behind fixed, three value rows of the family and three law rows.
+  ! alone: six unknowns (three vertices at two degrees), the instant
+  ! behind fixed, two value rows of the family and two law rows.
   ! The map equals the stability function
   ! R(z) = (1 + (1 - 2 g) z) / (1 - g z)^2, z = h lambda; over T = 1
   ! the error against exp(lambda T) quarters when the step halves;
@@ -801,11 +807,10 @@ contains
     ne = edges % num_edges()
     arriving = 2 * (nv - 1) + 1
     call weights_of(scheme_weight(scheme), edges, [(h, k = 1, nv)], w)
-    call report(nv .eq. 4 .and. ne .eq. 8 .and. &
-         & maxval(abs(w - [1.0_dp, h * g, 1.0_dp, h * (1.0_dp - g), h * g, &
-         &                 1.0_dp, h * (1.0_dp - g), h * g])) .lt. TOL, &
-         & "alexander two-stage at two degrees: eight edges with weights 1 on the " // &
-         & "instant behind, h a_ij on the stages and h b_j into the instant ahead", nfail)
+    call report(nv .eq. 3 .and. ne .eq. 5 .and. &
+         & maxval(abs(w - [1.0_dp, h * g, 1.0_dp, h * (1.0_dp - g), h * g])) .lt. TOL, &
+         & "alexander two-stage at two degrees: five edges with weights 1 on the " // &
+         & "instant behind and h a_ij on the stages, the last stage the instant ahead", nfail)
 
     ! one step from q = 1: the assembled map against R(z)
     call decay_step_system(scheme, edges, lambda, h, 1.0_dp, a, rhs)
@@ -992,14 +997,14 @@ contains
        scheme = newmark_family(0.25_dp, 0.5_dp)
        k = scheme % primary_degree(1)
     case ('dirk-step-quadrature')
-       scheme = crouzeix_two_stage()
+       scheme = alexander_two_stage()
        dt = [derivative_terms(0.0_dp, 0), derivative_terms(0.5_dp, 0)]
        call scheme % step_quadrature(dt, 2, weight)
        k = size(weight)
     case ('dirk-top-degree-edge')
-       scheme = crouzeix_two_stage()
+       scheme = alexander_two_stage()
        dt = [derivative_terms(0.5_dp, 0), derivative_terms(0.5_dp, 0)]
-       weight = [scheme % edge_coefficient([dt, dt], 2, 4, 1, 1)]
+       weight = [scheme % edge_coefficient([dt, dt], 2, 3, 1, 1)]
        k = size(weight)
     case default
        error stop 'level 6: an unknown refusal case'

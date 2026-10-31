@@ -1,0 +1,229 @@
+!=====================================================================!
+! THE PRODUCT GRAPH LAWS. The product A x B of two directed graphs has
+! the vertices V_A x V_B and the edges E_A x V_B + V_A x E_B, each
+! edge of a factor lifted along every vertex of the other. The laws:
+!
+!   counts      |V| = |V_A| |V_B|,  |E| = |E_A| |V_B| + |V_A| |E_B|
+!   pairs       member(1, vertex_of(a, b)) = a, member(2, ..) = b,
+!               and vertex_of(member(1, v), member(2, v)) = v
+!   lifting     the edge of A from a to a' lifted at b runs from
+!               (a, b) to (a', b), an edge without a head lifting to
+!               one without a head; the edge of B alike; and
+!               edge_factor, factor_edge and lifting_member invert
+!               lifted_edge
+!   restriction the edges lifted at one member of B, read on the
+!               vertices of A, are the edges of A; alike for B
+!   transpose   (A x B)^T = A^T x B^T, edge for edge
+!   partition   assemble(partition(A x B)) = A x B at one part, and
+!               at two parts every vertex is owned by exactly one
+!
+! A is a chain of three moments with an edge without a head, B a
+! diamond with a boundary edge and an isolated vertex; the transpose
+! law on factors without such edges.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+program test_graph_product
+
+  use view_directed        , only : directed_graph
+  use view_directed_stored , only : stored_directed_graph
+  use view_directed_product, only : product_graph, FIRST_FACTOR, SECOND_FACTOR
+  use transform_partitioner, only : partitioner, PARTITION_LINEAR, PARTITION_BREADTH_FIRST
+  use transform_assembler  , only : assembler
+  use relation_partition   , only : partition_relation
+
+  implicit none
+
+  type(stored_directed_graph) :: a, b
+  type(product_graph)         :: g
+  integer                     :: nfail
+
+  nfail = 0
+
+  write(*,'(1x,a)') "============================================="
+  write(*,'(1x,a)') "product graph law suite"
+  write(*,'(1x,a)') "============================================="
+
+  a = stored_directed_graph(3, tails=[1, 2, 3], heads=[2, 3, 0])
+  b = stored_directed_graph(5, tails=[1, 1, 2, 3, 4], heads=[2, 3, 4, 4, 0])
+  g = product_graph(a, b)
+
+  call check_counts(g, a, b, nfail)
+  call check_pairs(g, a, b, nfail)
+  call check_lifting(g, a, b, nfail)
+  call check_restriction(g, a, b, nfail)
+  call check_transpose(nfail)
+  call check_partition(g, nfail)
+
+  if (nfail .eq. 0) then
+     write(*,'(1x,a)') "ALL PROPOSITIONS ARE TRUE"
+  else
+     write(*,'(1x,a,i0)') "FAILURES : ", nfail
+     error stop 'graph-product: a proposition failed'
+  end if
+
+contains
+
+  subroutine check_counts(g, a, b, nfail)
+    type(product_graph)        , intent(in)    :: g
+    type(stored_directed_graph), intent(in)    :: a, b
+    integer                    , intent(inout) :: nfail
+    call report(g % num_vertices() .eq. a % num_vertices() * b % num_vertices() .and. &
+         & g % num_edges() .eq. a % num_edges() * b % num_vertices() + a % num_vertices() * b % num_edges() .and. &
+         & g % num_factor_vertices(FIRST_FACTOR) .eq. a % num_vertices() .and. &
+         & g % num_factor_vertices(SECOND_FACTOR) .eq. b % num_vertices() .and. &
+         & g % num_factor_edges(FIRST_FACTOR) .eq. a % num_edges() .and. &
+         & g % num_factor_edges(SECOND_FACTOR) .eq. b % num_edges(), &
+         & "counts: |V| = |V_A| |V_B| and |E| = |E_A| |V_B| + |V_A| |E_B|, 15 vertices and 25 edges", nfail)
+  end subroutine check_counts
+
+  subroutine check_pairs(g, a, b, nfail)
+    type(product_graph)        , intent(in)    :: g
+    type(stored_directed_graph), intent(in)    :: a, b
+    integer                    , intent(inout) :: nfail
+    integer :: ia, ib, v
+    logical :: satisfied
+    satisfied = .true.
+    do ia = 1, a % num_vertices()
+       do ib = 1, b % num_vertices()
+          v  = g % vertex_of(ia, ib)
+          satisfied = satisfied .and. v .ge. 1 .and. v .le. g % num_vertices() &
+               & .and. g % member(FIRST_FACTOR, v) .eq. ia .and. g % member(SECOND_FACTOR, v) .eq. ib
+       end do
+    end do
+    do v = 1, g % num_vertices()
+       satisfied = satisfied .and. g % vertex_of(g % member(FIRST_FACTOR, v), g % member(SECOND_FACTOR, v)) .eq. v
+    end do
+    call report(satisfied, "pairs: member and vertex_of invert each other on every vertex", nfail)
+  end subroutine check_pairs
+
+  subroutine check_lifting(g, a, b, nfail)
+    type(product_graph)        , intent(in)    :: g
+    type(stored_directed_graph), intent(in)    :: a, b
+    integer                    , intent(inout) :: nfail
+    integer :: e, v, le
+    logical :: satisfied, inverts, heads
+    satisfied = .true.; inverts = .true.; heads = .true.
+    do e = 1, a % num_edges()
+       do v = 1, b % num_vertices()
+          le = g % lifted_edge(FIRST_FACTOR, e, v)
+          satisfied = satisfied .and. g % edge_tail(le) .eq. g % vertex_of(a % edge_tail(e), v)
+          heads = heads .and. (g % edge_has_head(le) .eqv. a % edge_has_head(e))
+          if (a % edge_has_head(e)) satisfied = satisfied .and. g % edge_head(le) .eq. g % vertex_of(a % edge_head(e), v)
+          inverts = inverts .and. g % edge_factor(le) .eq. FIRST_FACTOR .and. g % factor_edge(le) .eq. e &
+               & .and. g % lifting_member(le) .eq. v
+       end do
+    end do
+    do v = 1, a % num_vertices()
+       do e = 1, b % num_edges()
+          le = g % lifted_edge(SECOND_FACTOR, e, v)
+          satisfied = satisfied .and. g % edge_tail(le) .eq. g % vertex_of(v, b % edge_tail(e))
+          heads = heads .and. (g % edge_has_head(le) .eqv. b % edge_has_head(e))
+          if (b % edge_has_head(e)) satisfied = satisfied .and. g % edge_head(le) .eq. g % vertex_of(v, b % edge_head(e))
+          inverts = inverts .and. g % edge_factor(le) .eq. SECOND_FACTOR .and. g % factor_edge(le) .eq. e &
+               & .and. g % lifting_member(le) .eq. v
+       end do
+    end do
+    call report(satisfied, "lifting: an edge of a factor lifted at a member joins the pairs of its ends", nfail)
+    call report(heads, "lifting: an edge without a head lifts to edges without a head", nfail)
+    call report(inverts, "lifting: edge_factor, factor_edge and lifting_member invert lifted_edge", nfail)
+  end subroutine check_lifting
+
+  ! The edges lifted at one member of the other factor, read on the
+  ! factor's vertices, are the factor's edges: the same tails and heads
+  ! in the factor's own numbering
+  subroutine check_restriction(g, a, b, nfail)
+    type(product_graph)        , intent(in)    :: g
+    type(stored_directed_graph), intent(in)    :: a, b
+    integer                    , intent(inout) :: nfail
+    integer :: e, le, at
+    logical :: satisfied
+    satisfied = .true.
+    do at = 1, b % num_vertices()
+       do e = 1, a % num_edges()
+          le = g % lifted_edge(FIRST_FACTOR, e, at)
+          satisfied = satisfied .and. g % member(FIRST_FACTOR, g % edge_tail(le)) .eq. a % edge_tail(e) &
+               & .and. g % member(SECOND_FACTOR, g % edge_tail(le)) .eq. at
+          if (a % edge_has_head(e)) satisfied = satisfied .and. g % member(FIRST_FACTOR, g % edge_head(le)) .eq. a % edge_head(e)
+       end do
+    end do
+    do at = 1, a % num_vertices()
+       do e = 1, b % num_edges()
+          le = g % lifted_edge(SECOND_FACTOR, e, at)
+          satisfied = satisfied .and. g % member(SECOND_FACTOR, g % edge_tail(le)) .eq. b % edge_tail(e) &
+               & .and. g % member(FIRST_FACTOR, g % edge_tail(le)) .eq. at
+          if (b % edge_has_head(e)) satisfied = satisfied .and. g % member(SECOND_FACTOR, g % edge_head(le)) .eq. b % edge_head(e)
+       end do
+    end do
+    call report(satisfied, "restriction: the edges lifted at one member of the other factor are the factor's edges", nfail)
+  end subroutine check_restriction
+
+  ! (A x B)^T = A^T x B^T: the transpose of the product has the edges of
+  ! the product of the transposes, edge for edge, on factors whose
+  ! every edge has a head
+  subroutine check_transpose(nfail)
+    integer, intent(inout) :: nfail
+    type(stored_directed_graph) :: p, q, pt
+    type(product_graph)         :: g, gt
+    integer                     :: e
+    logical                     :: satisfied
+    p  = stored_directed_graph(3, tails=[1, 2], heads=[2, 3])
+    q  = stored_directed_graph(2, tails=[1], heads=[2])
+    g  = product_graph(p, q)
+    gt = product_graph(p % transpose(), q % transpose())
+    pt = g % transpose()
+    satisfied = pt % num_edges() .eq. gt % num_edges()
+    do e = 1, g % num_edges()
+       satisfied = satisfied .and. pt % edge_tail(e) .eq. gt % edge_tail(e) .and. pt % edge_head(e) .eq. gt % edge_head(e)
+    end do
+    call report(satisfied, "transpose: (A x B)^T = A^T x B^T, edge for edge", nfail)
+  end subroutine check_transpose
+
+  ! The partitioner cuts the product as it cuts a mesh: at one part
+  ! the assembler restores it exactly; at two parts every vertex is
+  ! owned by exactly one part
+  subroutine check_partition(g, nfail)
+    type(product_graph), intent(in)    :: g
+    integer            , intent(inout) :: nfail
+    type(partitioner)                  :: p
+    type(assembler)                    :: asm
+    type(partition_relation)           :: rel
+    class(directed_graph), allocatable :: part, back
+    integer, allocatable               :: owned(:)
+    integer                            :: k, v, e
+    logical                            :: satisfied
+    p = partitioner(PARTITION_LINEAR, num_parts=1, part=1)
+    call p % partition_graph(g, part, rel)
+    asm = assembler()
+    call asm % assemble_graph(rel, part, back)
+    satisfied = back % num_vertices() .eq. g % num_vertices() .and. back % num_edges() .eq. g % num_edges()
+    do e = 1, min(back % num_edges(), g % num_edges())
+       satisfied = satisfied .and. back % edge_tail(e) .eq. g % edge_tail(e) &
+            & .and. (back % edge_has_head(e) .eqv. g % edge_has_head(e))
+    end do
+    call report(satisfied, "partition: assemble(partition(A x B)) = A x B at one part", nfail)
+    allocate(owned(g % num_vertices()), source=0)
+    do k = 1, 2
+       p = partitioner(PARTITION_BREADTH_FIRST, num_parts=2, part=k)
+       call p % partition_graph(g, part, rel)
+       do v = 1, part % num_vertices()
+          if (rel % vertex_owner_part(v) .eq. k) owned(rel % global_vertex_index(v)) = owned(rel % global_vertex_index(v)) + 1
+       end do
+    end do
+    call report(all(owned .eq. 1), "partition: at two parts every vertex of A x B is owned by exactly one part", nfail)
+  end subroutine check_partition
+
+  subroutine report(passes, label, nfail)
+    logical         , intent(in)    :: passes
+    character(len=*), intent(in)    :: label
+    integer         , intent(inout) :: nfail
+    if (passes) then
+       write(*,'(1x,a,a)') "PASS : ", label
+    else
+       write(*,'(1x,a,a)') "FAIL : ", label
+       nfail = nfail + 1
+    end if
+  end subroutine report
+
+end program test_graph_product

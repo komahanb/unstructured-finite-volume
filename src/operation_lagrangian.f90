@@ -480,6 +480,7 @@ module operation_lagrangian
      procedure, private :: points_on_face
      procedure, private :: stored_order
      procedure, private :: first_datum_order
+     procedure, private :: face_order
      procedure, private :: projected_nodes
      procedure, private :: site_jet
      procedure, private :: site_gradient
@@ -7730,6 +7731,12 @@ contains
                 do node = 1, size(on_face)
                    row = blk % tuple_at(m, on_face(node)) + this % fixed_coefficient(j, i, f, &
                         & equation_row) + 1
+                   ! at the manifold's first instant, the row of the
+                   ! component the condition determines (face_rows_of)
+                   if (blk % first == 1 .and. blk % depth == 0 .and. m == blk % instant_moment(1)) then
+                      row = blk % tuple_at(m, on_face(node)) + this % fixed_coefficient(j, i, f, equation_row, &
+                           & own=.true.) + 1
+                   end if
                    if (blk % rows % prescribed_row(row)) occupied(row) = .true.
                 end do
              end do
@@ -7824,7 +7831,12 @@ contains
              do k = depth + 1, n
                 do m = blk % instant_moment(k) - merge(s, 0, k > 1), blk % instant_moment(k)
                    do node = 1, size(on_face)
-                      row = blk % tuple_at(m, on_face(node)) + this % fixed_coefficient(j, i, f, equation_row) + 1
+                      if (first + k - 1 == 1 .and. depth == 0) then
+                         row = blk % tuple_at(m, on_face(node)) + this % fixed_coefficient(j, i, f, equation_row, &
+                              & own=.true.) + 1
+                      else
+                         row = blk % tuple_at(m, on_face(node)) + this % fixed_coefficient(j, i, f, equation_row) + 1
+                      end if
                       if (.not. blk % rows % prescribed_row(row) .or. attributed(row)) cycle
                       attributed(row) = .true.
                       gauge(first + k - 1, g, column) = gauge(first + k - 1, g, column) + mu(row, o)
@@ -9366,10 +9378,11 @@ contains
   ! time of the equations' rows (equation_row less the field's offset)
   !===================================================================!
 
-  integer function fixed_coefficient(this, j, i, field, equation_row) result(component)
+  integer function fixed_coefficient(this, j, i, field, equation_row, own) result(component)
 
     class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: j, i, equation_row(:)
+    logical                   , intent(in), optional :: own
     integer                   , intent(out) :: field
 
     integer , allocatable :: column_of(:)
@@ -9383,8 +9396,34 @@ contains
     coefficient = 0
     if (along(2) > 0) coefficient = (along(1) - first) * this % elements % order + along(2)
     component = this % coefficient_component(field, coefficient, equation_row(field) - this % rule % offset_of_field(field))
+    if (present(own)) then
+       if (own) component = this % coefficient_component(field, coefficient, this % face_order(j, i, field))
+    end if
 
   end function fixed_coefficient
+
+  !===================================================================!
+  ! Returns the order along time of the component the i-th equation of
+  ! the j-th condition determines of its field f: the highest order
+  ! along time at which it reads f, a derivative along time mixed with
+  ! one along space counted; zero without time. A condition on a face
+  ! of the region stated at its levels, the value, the rate and the
+  ! acceleration, fixes one component at each.
+  !===================================================================!
+
+  integer function face_order(this, j, i, f) result(order)
+
+    class(discretization), intent(in) :: this
+    integer              , intent(in) :: j, i, f
+
+    type(expression) :: form
+
+    order = 0
+    if (.not. this % manifold % with_time) return
+    form  = this % condition(j) % equation(i) % graph(1)
+    order = max(0, form % highest_order_read(f))
+
+  end function face_order
 
   !===================================================================!
   ! Writes the m-th derivative along the design of the data of a
@@ -10089,10 +10128,13 @@ contains
                end if
                coefficient = 0
                if (along(2) > 0) coefficient = (along(1) - start_space) * this % elements % order + along(2)
-               ! at the first instant the row of the coefficient's value
-               ! the initial data project, elsewhere the row of the law
+               ! at the first instant, where the family relates no
+               ! components, the row of the component the condition
+               ! determines, in place of the datum's projection there;
+               ! elsewhere the row of the law
                if (initial) then
-                  row = at((m - 1) * ncells + on_face(n)) + this % coefficient_component(f, coefficient, 0) + 1
+                  row = at((m - 1) * ncells + on_face(n)) &
+                       & + this % coefficient_component(f, coefficient, this % face_order(j, i, f)) + 1
                else
                   row = at((m - 1) * ncells + on_face(n)) + this % coefficient_component(f, coefficient, &
                        & primary(f) - this % rule % offset_of_field(f)) + 1
@@ -10110,8 +10152,8 @@ contains
 
     !-----------------------------------------------------------------!
     ! The rows the conditions on the faces of the region take at the
-    ! manifold's first instant: the value's row of each coefficient
-    ! they fix at the nodes on the faces.
+    ! manifold's first instant: the row of each component they fix at
+    ! the nodes on the faces.
     !-----------------------------------------------------------------!
 
     subroutine taken_at_first_instant()
@@ -10130,7 +10172,8 @@ contains
                     & positions(:, (m1 - 1) * ncells + on_face(n)), column_of, slopes, given, f, along)
                coefficient = 0
                if (along(2) > 0) coefficient = (along(1) - start_space) * this % elements % order + along(2)
-               taken(at((m1 - 1) * ncells + on_face(n)) + this % coefficient_component(f, coefficient, 0) + 1) = .true.
+               taken(at((m1 - 1) * ncells + on_face(n)) &
+                    & + this % coefficient_component(f, coefficient, this % face_order(jj, ii, f)) + 1) = .true.
             end do
          end do
       end do

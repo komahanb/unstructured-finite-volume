@@ -163,7 +163,12 @@
 ! rates and accelerations, and its law of motion gives its fields,
 ! the blade's equilibrium in the turning body, stretched and bent by
 ! the turning and by gravity, so that the march begins from it and no
-! vibration of a blade let go unstretched is started. Its thickness
+! vibration of a blade let go unstretched is started. It is fixed to
+! the body at its root at each level, its displacements and slopes
+! there, their rates and their accelerations zero: at the first
+! instant, where no relation of the family joins the levels, the
+! acceleration's level takes the row of the law at the root, so that
+! the root's reaction loads the body from the first instant on. Its thickness
 ! is a field of the span and of the design; its stress (stress) the
 ! von Mises function at the corners of its section and at the middles
 ! of its long sides.
@@ -909,13 +914,20 @@ contains
     ! at the first instant at rest in the body's axes and not
     ! accelerated there, so that its law of motion gives its
     ! equilibrium in the turning body, stretched and bent by the
-    ! turning and by gravity; fixed to the body at the root; the
-    ! estimate zero
+    ! turning and by gravity; fixed to the body at the root, at each
+    ! level, the displacements and slopes, their rates and their
+    ! accelerations zero there; the estimate zero
     this % initial = [this % initial, blade % u % derivative([this % t]), blade % v % derivative([this % t]), &
          & blade % w % derivative([this % t]), blade % phi % derivative([this % t]), &
          & blade % u % derivative([this % t, this % t]), blade % v % derivative([this % t, this % t]), &
          & blade % w % derivative([this % t, this % t]), blade % phi % derivative([this % t, this % t])]
-    this % root = [this % root, blade % u, blade % v, blade % w, blade % phi, slope_v, slope_w]
+    this % root = [this % root, blade % u, blade % v, blade % w, blade % phi, slope_v, slope_w, &
+         & blade % u % derivative([this % t]), blade % v % derivative([this % t]), &
+         & blade % w % derivative([this % t]), blade % phi % derivative([this % t]), &
+         & blade % v % derivative([x, this % t]), blade % w % derivative([x, this % t]), &
+         & blade % u % derivative([this % t, this % t]), blade % v % derivative([this % t, this % t]), &
+         & blade % w % derivative([this % t, this % t]), blade % phi % derivative([this % t, this % t]), &
+         & blade % v % derivative([x, this % t, this % t]), blade % w % derivative([x, this % t, this % t])]
     zero = continuous_field(omega, [0.0_dp])
     this % guess = [this % guess, zero, zero, zero, zero]
 

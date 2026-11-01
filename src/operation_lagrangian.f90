@@ -1600,26 +1600,27 @@ contains
          iterate % points = on
       end select
       if (size(t) /= iterate % points % num_instants()) iterate % schemes = iterate % schemes % extension(size(t))
-      iterate % points % instant = t
-      start = discrete_field(iterate % points, values_along(solution, t), names)
+      call iterate % points % set_instants(t)
+      start = discrete_field(iterate % points, values_along(solution, iterate % points), names)
 
     end subroutine place
 
     !-----------------------------------------------------------------!
-    ! Returns the unknowns of a field at the instants given, at every
-    ! cell, linear along time between the field's instants
+    ! Returns the unknowns of a field on the points of another manifold
+    ! of the same cells, at its instants t, linear along time between
+    ! the field's instants s
     !
     !      v(t_j) = (1 - w) field(s_k) + w field(s_(k+1)),
     !      w = (t_j - s_k) / (s_(k+1) - s_k)
     !-----------------------------------------------------------------!
 
-    function values_along(field, t) result(v)
+    function values_along(field, to) result(v)
 
-      type(discrete_field), intent(in) :: field
-      real(dp)            , intent(in) :: t(:)
-      real(dp), allocatable            :: v(:,:)
+      type(discrete_field)   , intent(in) :: field
+      type(discrete_manifold), intent(in) :: to
+      real(dp), allocatable               :: v(:,:)
 
-      real(dp), allocatable :: s(:)
+      real(dp), allocatable :: s(:), t(:)
       integer , allocatable :: point(:,:)
       real(dp)              :: w
       integer               :: j, k, c, ncells
@@ -1631,7 +1632,8 @@ contains
          ncells = on % num_cells()
          point = reshape([((on % point_of(k, c), c = 1, ncells), k = 1, size(s))], [ncells, size(s)])
       end select
-      allocate(v(size(t) * ncells, nf))
+      t = to % instant
+      allocate(v(to % num_points(), nf))
       k = 1
       do j = 1, size(t)
          do while (k < size(s) - 1 .and. s(k + 1) < t(j))
@@ -1639,7 +1641,7 @@ contains
          end do
          w = (t(j) - s(k)) / (s(k + 1) - s(k))
          do c = 1, ncells
-            v((j - 1) * ncells + c, :) = (1.0_dp - w) * field % value(point(c, k), 1:nf) &
+            v(to % point_of(j, c), :) = (1.0_dp - w) * field % value(point(c, k), 1:nf) &
                  & + w * field % value(point(c, k + 1), 1:nf)
          end do
       end do
@@ -1913,7 +1915,7 @@ contains
                      & '  solves ', chain_work(proposed_schemes), '  steps', runs(proposed_schemes)
              end if
              predicted = merit(designs(accepted)) - modelled_merit(proposed, proposed_family)
-             iterate % points % instant = proposed
+             call iterate % points % set_instants(proposed)
              iterate % schemes = proposed_schemes
              start = discrete_field(iterate % points, values_at(accepted_solution, accepted_t, proposed, nf), names)
              cycle
@@ -1950,7 +1952,7 @@ contains
           if (chain_work(proposed_schemes) >= designs(round) % work) exit
        end if
        predicted = merit(designs(accepted)) - modelled_merit(proposed, proposed_family)
-       iterate % points % instant = proposed
+       call iterate % points % set_instants(proposed)
        iterate % schemes = proposed_schemes
        start = discrete_field(iterate % points, values_at(base_solution, t, proposed, nf), names)
     end do
@@ -1977,7 +1979,7 @@ contains
        returned = minloc(designs % error, dim=1)
     end if
     if (returned /= size(designs)) then
-       iterate % points % instant = designs(returned) % instants
+       call iterate % points % set_instants(designs(returned) % instants)
        iterate % schemes = designs(returned) % schemes
        start = discrete_field(iterate % points, values_at(accepted_solution, accepted_t, designs(returned) % instants, &
             & nf), names)
@@ -8218,7 +8220,7 @@ contains
             if (owner(abs(pr % element_point(1, n))) /= this_image()) cycle
             e = pr % element_cell(n)
             do qp = 1, nq
-               s = (n - 1) * nq + qp
+               s = rows % sites % vertex_of(n, qp)
                if (.not. tested_at(el, d, qp, e)) cycle
                do c = 0, width - 1
                   q(c) = derivative_terms(formed((s - 1) * width + c + 1, 0), m)
@@ -8292,7 +8294,7 @@ contains
             if (owner(abs(pr % element_point(1, n))) /= this_image()) cycle
             e = pr % element_cell(n)
             do qp = 1, nq
-               s = (n - 1) * nq + qp
+               s = rows % sites % vertex_of(n, qp)
                if (.not. tested_at(el, d, qp, e)) cycle
                ! the multiplier of the rule at the site, to the order
                ! below o, the o-th left out
@@ -8386,7 +8388,7 @@ contains
                if (owner(abs(pr % element_point(1, n))) /= this_image()) cycle
                e = pr % element_cell(n)
                do qp = 1, nq
-                  s = (n - 1) * nq + qp
+                  s = rows % sites % vertex_of(n, qp)
                   if (.not. tested_at(el, d, qp, e)) cycle
                   lambda = 0.0_dp
                   do i = 1, size(pr % element_point, 1)
@@ -9045,8 +9047,10 @@ contains
   !===================================================================!
   ! Returns the quadrature nodes of a projected solution: every site of
   ! the cells at every instant and at every stage of a staged family's
-  ! steps, the site (e - 1) nq + q at the quadrature point q of the
-  ! element e; its weight the family's rule in time times the site's in
+  ! steps, the sites the product of the elements and their quadrature
+  ! points, the nodes at the instants the product of the instants and
+  ! the sites, those at the stages after them; its weight the family's
+  ! rule in time times the site's in
   ! space, its jet the one the tuples of the element's nodes form there
   ! by the basis, of the layout of a node's tuple. stage_node(k, i, s)
   ! is the node of stage i of the step into instant k at site s; a site
@@ -9070,6 +9074,7 @@ contains
     type(derivative_terms), allocatable :: dt(:), weight(:)
     integer , allocatable :: instant(:), cell_owner(:), formed(:,:)
     real(dp), allocatable :: position(:)
+    type(product_graph)   :: sites, nodes
     integer :: stride, ninst, nsites, nq, nnodes, nn, nb, b, first, last, depth, n, s, smax, k, i, j, e, q, site
     logical :: staged
     real(dp) :: h
@@ -9078,9 +9083,12 @@ contains
     stride = this % flux % num_components()
     ninst  = this % points % num_instants()
     nq     = this % elements % num_quadrature_points()
-    nsites = this % elements % num_cells() * nq
+    sites  = product_graph(stored_directed_graph(this % elements % num_cells(), tails=[integer ::], heads=[integer ::]), &
+         & stored_directed_graph(nq, tails=[integer ::], heads=[integer ::]))
+    nodes  = product_graph(stored_directed_graph(ninst, tails=[integer ::], heads=[integer ::]), sites)
+    nsites = sites % num_vertices()
     smax   = 1
-    nnodes = ninst * nsites
+    nnodes = nodes % num_vertices()
     nb     = 0
     if (this % with_chain) nb = this % schemes % num_blocks()
     do b = 1, nb
@@ -9107,8 +9115,8 @@ contains
     do k = 1, ninst
        do e = 1, this % elements % num_cells()
           do q = 1, nq
-             site = (e - 1) * nq + q
-             nn   = (k - 1) * nsites + site
+             site = sites % vertex_of(e, q)
+             nn   = nodes % vertex_of(k, site)
              solution % node_image(nn) = cell_owner(this % elements % node(1, e))
              solution % node_face_weight(nn) = this % elements % weight(q, e)
              position = this % points % position(this % points % point_of(k, this % elements % node(1, e)))
@@ -9122,14 +9130,14 @@ contains
        do k = 1, ninst
           do e = 1, this % elements % num_cells()
              do q = 1, nq
-                solution % node_weight((k - 1) * nsites + (e - 1) * nq + q) = this % elements % weight(q, e)
+                solution % node_weight(nodes % vertex_of(k, sites % vertex_of(e, q))) = this % elements % weight(q, e)
              end do
           end do
        end do
        return
     end if
 
-    nn = ninst * nsites
+    nn = nodes % num_vertices()
     do b = 1, nb
        call this % block_extent(b, first, last, depth)
        n      = last - first + 1
@@ -9142,7 +9150,7 @@ contains
                do i = 1, s
                   do e = 1, this % elements % num_cells()
                      do q = 1, nq
-                        site = (e - 1) * nq + q
+                        site = sites % vertex_of(e, q)
                         nn   = nn + 1
                         stage_node(first + k, i, site) = nn
                         solution % node_image(nn)  = cell_owner(this % elements % node(1, e))
@@ -9171,8 +9179,8 @@ contains
                do j = 1, size(weight)
                   do e = 1, this % elements % num_cells()
                      do q = 1, nq
-                        site = (e - 1) * nq + q
-                        nn   = (first + instant(j) - 2) * nsites + site
+                        site = sites % vertex_of(e, q)
+                        nn   = nodes % vertex_of(first + instant(j) - 1, site)
                         solution % node_weight(nn) = solution % node_weight(nn) &
                              & + h * value(weight(j)) * this % elements % weight(q, e)
                         if (present(step_term)) step_term(this % points % point_of(first + k - 1, &

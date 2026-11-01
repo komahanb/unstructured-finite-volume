@@ -37,6 +37,23 @@
 !      instant k    1         | 2         | 3
 !      cell c       1   2   3 | 1   2   3 | 1   2   3
 !
+! The points are a graph, the product of the instants and the cells:
+! the instants a chain, each joined to the next, the cells joined by
+! their faces, so that the edges of the points are the time's incidence
+! at every cell beside the space's at every instant, C_T x I and I x C_S.
+! The point of an instant and a cell, and the instant and the cell of a
+! point, are queries of the graph. The graph is formed with the
+! manifold and formed again whenever its instants are set
+! (set_instants), the one way the instants change.
+!
+!      instants   1 --> 2 --> 3          cells   1 -- 2 -- 3
+!
+!      points     1 -- 2 -- 3            instant 1
+!                 |    |    |
+!                 4 -- 5 -- 6            instant 2
+!                 |    |    |
+!                 7 -- 8 -- 9            instant 3
+!
 ! The design. The design coordinate nu is a point of the design space,
 ! fixed at a value nu_0; its discrete image is the expansion of an
 ! order at that value, which operation_expansion states, so that the
@@ -56,6 +73,8 @@ module operation_manifold
   use operation_field    , only : WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
   use view_mesh          , only : mesh, values_of
   use view_mesh_builder  , only : mesh_from_gmsh, mesh_from_points, mesh_of_corners
+  use view_directed_stored , only : stored_directed_graph
+  use view_directed_product, only : product_graph, FIRST_FACTOR, SECOND_FACTOR
 
   implicit none
 
@@ -198,6 +217,8 @@ module operation_manifold
      integer               :: dimension = 0
      real(dp), allocatable :: centre(:)
      real(dp), allocatable :: volume(:)
+     ! The points, the product of the instants and the cells
+     type(product_graph)   :: graph
 
    contains
 
@@ -213,6 +234,8 @@ module operation_manifold
      procedure :: point_of
      procedure :: instant_of
      procedure :: cell_of
+     procedure :: set_instants
+     procedure, private :: points_formed
 
   end type discrete_manifold
 
@@ -861,6 +884,7 @@ contains
        call values_of(image % cells % cell_centre(), image % centre)
        call values_of(image % cells % cell_volume(), image % volume)
     end if
+    call image % points_formed()
 
   end function manifold_discretize
 
@@ -941,6 +965,7 @@ contains
     type(discrete_manifold)               :: point
     point % identity  = next_token()
     point % expansion = this % expansion
+    call point % points_formed()
     allocate(factor, source=point)
   end function discrete_design_factor
 
@@ -965,35 +990,63 @@ contains
   end function discrete_measure_on_face
 
   !===================================================================!
-  ! Returns the point of instant k and cell c: instant outer, cell
-  ! inner, p = (k - 1) num_cells + c
+  ! Returns the point of instant k and cell c, the vertex of the pair
   !===================================================================!
 
   pure integer function point_of(this, k, c)
     class(discrete_manifold), intent(in) :: this
     integer                 , intent(in) :: k, c
-    point_of = (k - 1) * this % num_cells() + c
+    point_of = this % graph % vertex_of(k, c)
   end function point_of
 
   !===================================================================!
-  ! Returns the instant of point p, the inverse of point_of in k
+  ! Returns the instant of point p, its member of the instants
   !===================================================================!
 
   pure integer function instant_of(this, p)
     class(discrete_manifold), intent(in) :: this
     integer                 , intent(in) :: p
-    instant_of = (p - 1) / this % num_cells() + 1
+    instant_of = this % graph % member(FIRST_FACTOR, p)
   end function instant_of
 
   !===================================================================!
-  ! Returns the cell of point p, the inverse of point_of in c
+  ! Returns the cell of point p, its member of the cells
   !===================================================================!
 
   pure integer function cell_of(this, p)
     class(discrete_manifold), intent(in) :: this
     integer                 , intent(in) :: p
-    cell_of = p - (this % instant_of(p) - 1) * this % num_cells()
+    cell_of = this % graph % member(SECOND_FACTOR, p)
   end function cell_of
+
+  !===================================================================!
+  ! Sets the instants, and forms the points again on them
+  !===================================================================!
+
+  subroutine set_instants(this, instant)
+    class(discrete_manifold), intent(inout) :: this
+    real(dp)                , intent(in)    :: instant(:)
+    this % instant = instant
+    call this % points_formed()
+  end subroutine set_instants
+
+  !===================================================================!
+  ! Forms the points, the product of the instants, a chain, and the
+  ! cells, one without a region
+  !===================================================================!
+
+  subroutine points_formed(this)
+    class(discrete_manifold), intent(inout) :: this
+    type(stored_directed_graph)             :: instants
+    integer                                 :: k, nk
+    nk       = this % num_instants()
+    instants = stored_directed_graph(nk, tails=[(k, k = 1, nk - 1)], heads=[(k, k = 2, nk)])
+    if (allocated(this % volume)) then
+       this % graph = product_graph(instants, this % cells)
+    else
+       this % graph = product_graph(instants, stored_directed_graph(1, tails=[integer ::], heads=[integer ::]))
+    end if
+  end subroutine points_formed
 
   !===================================================================!
   ! Returns the step ending at instant k; the first instant has none

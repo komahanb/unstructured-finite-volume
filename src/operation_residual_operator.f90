@@ -90,10 +90,11 @@ module operation_residual_operator
   ! the point of node i of instance n, negative where another part
   ! states the node's rows, and element_cell(n) the element e of the
   ! quadrature. A quadrature point of an instance is a site, where the
-  ! rules are evaluated.
+  ! rules are evaluated: the sites are the product of the instances and
+  ! the quadrature points of an element.
   !
   !      instance n, quadrature points q = 1..nq
-  !      site s = (n - 1) nq + q
+  !      site s, the vertex of the pair (n, q)
   !
   ! The tuple the rules read at a site is formed from the tuples of the
   ! instance's nodes: its component c is the sum over the nodes i and
@@ -175,7 +176,7 @@ module operation_residual_operator
      ! points; its sites as the vertices the rules are evaluated over,
      ! and the position of each
      type(projection)           , allocatable           :: projected
-     type(stored_directed_graph)                        :: sites
+     type(product_graph)                                :: sites
      real(dp)                   , allocatable           :: site_positions(:,:)
      ! The instances of the projection divided over the images, where
      ! every image solves the same rows: each image forms the values
@@ -602,11 +603,12 @@ contains
        this % projected = projected
        nq        = projected % elements % num_quadrature_points()
        dimension = projected % elements % dimension
-       this % sites = stored_directed_graph(size(projected % element_cell) * nq, tails=[integer ::], heads=[integer ::])
-       allocate(this % site_positions(size(positions, 1), size(projected % element_cell) * nq))
+       this % sites = product_graph(stored_directed_graph(size(projected % element_cell), tails=[integer ::], &
+            & heads=[integer ::]), stored_directed_graph(nq, tails=[integer ::], heads=[integer ::]))
+       allocate(this % site_positions(size(positions, 1), this % sites % num_vertices()))
        do n = 1, size(projected % element_cell)
           do q = 1, nq
-             s = (n - 1) * nq + q
+             s = this % sites % vertex_of(n, q)
              this % site_positions(:, s) = positions(:, abs(projected % element_point(1, n)))
              this % site_positions(size(positions, 1) - dimension + 1:, s) = &
                   & projected % elements % position(:, q, projected % element_cell(n))
@@ -1577,7 +1579,7 @@ contains
     real(dp), allocatable   , intent(out) :: governing(:,:)
 
     real(dp), allocatable :: design_values(:), xs(:), ns(:)
-    integer               :: j, s, width, nd, nsites, coordinates, nq, k
+    integer               :: j, s, width, nd, nsites, coordinates, k
 
     call bound_real_vector(inputs, this % argument(2), design_values)
     xs     = this % formed_at_sites(x)
@@ -1586,17 +1588,17 @@ contains
     nd     = this % designs
     nsites = this % sites % num_vertices()
     allocate(governing(nsites, this % laws))
-    nq = this % projected % elements % num_quadrature_points()
     do j = 1, this % laws
        do s = 1, nsites
           ! no rule is evaluated where its test functions vanish, nor at
           ! the sites of another image's instance
-          if (.not. this % instance_owned((s - 1) / nq + 1)) then
+          if (.not. this % instance_owned(this % sites % member(FIRST_FACTOR, s))) then
              governing(s, j) = 0.0_dp
              cycle
           end if
-          if (.not. tested_at(this % projected % elements, this % projected % tested(2, j), s - ((s - 1) / nq) * nq, &
-               & this % projected % element_cell((s - 1) / nq + 1))) then
+          if (.not. tested_at(this % projected % elements, this % projected % tested(2, j), &
+               & this % sites % member(SECOND_FACTOR, s), &
+               & this % projected % element_cell(this % sites % member(FIRST_FACTOR, s)))) then
              governing(s, j) = 0.0_dp
              cycle
           end if
@@ -2411,11 +2413,11 @@ contains
     associate (pr => this % projected, el => this % projected % elements)
       width = size(pr % formed, 2)
       nq    = el % num_quadrature_points()
-      allocate(y(width * size(pr % element_cell) * nq), source=0.0_dp)
+      allocate(y(width * this % sites % num_vertices()), source=0.0_dp)
       do n = 1, size(pr % element_cell)
          e = pr % element_cell(n)
          do q = 1, nq
-            s = (n - 1) * nq + q
+            s = this % sites % vertex_of(n, q)
             do c = 1, width
                d = pr % formed(0, c)
                do i = 1, size(pr % element_point, 1)
@@ -2449,11 +2451,11 @@ contains
 
     nd = this % designs
     nq = this % projected % elements % num_quadrature_points()
-    allocate(w(nd * size(this % projected % element_cell) * nq))
+    allocate(w(nd * this % sites % num_vertices()))
     do n = 1, size(this % projected % element_cell)
        p = abs(this % projected % element_point(1, n))
        do q = 1, nq
-          s = (n - 1) * nq + q
+          s = this % sites % vertex_of(n, q)
           w((s - 1) * nd + 1:s * nd) = v((p - 1) * nd + 1:p * nd)
        end do
     end do
@@ -2486,7 +2488,7 @@ contains
          do n = 1, size(pr % element_cell)
             e = pr % element_cell(n)
             do q = 1, nq
-               s = (n - 1) * nq + q
+               s = this % sites % vertex_of(n, q)
                if (.not. tested_at(el, d, q, e)) cycle
                value = governing(s, j)
                do i = 1, size(pr % element_point, 1)
@@ -2742,7 +2744,7 @@ contains
         e     = pr % element_cell(n)
         local = 0.0_dp
         do q = 1, nq
-           s = (n - 1) * nq + q
+           s = this % sites % vertex_of(n, q)
            do j = 1, this % laws
               f = pr % tested(1, j)
               d = pr % tested(2, j)

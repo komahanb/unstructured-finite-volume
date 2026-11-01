@@ -43,6 +43,18 @@
 !                 across a face, at degree 3; the pyramid's rational
 !                 values across a face of a tetrahedron and of a
 !                 hexahedron
+!   splines       the B-splines of a knot vector are nonnegative and
+!                 sum to one, are continuous with their derivatives to
+!                 the order p - m across a knot of multiplicity m and
+!                 jump in the next, and reproduce the polynomials of
+!                 their degree; a NURBS quarter circle is the circle,
+!                 an annulus has its area and a cylinder in space its;
+!                 knots inserted and the degree raised leave a patch's
+!                 geometry as it was, a curve discontinuous across a
+!                 knot among them; on the annulus a linear function
+!                 has its gradient and no Hessian through the rational
+!                 basis; and the L2 projection on it converges at the
+!                 order p + 1 under h-refinement and k-refinement
 !   numbering     the coefficients of a mesh numbered by their
 !                 supports are (pN + 1)^d on a structured mesh of N
 !                 divisions per axis, its vertices those of one vertex
@@ -67,6 +79,7 @@ program test_finite_element
   use view_directed_product      , only : product_graph
   use operation_reference_element, only : reference_element, quadrature_rule, element_table, numbered_cells, &
        & CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID
+  use operation_spline           , only : knot_vector, spline_patch
 
   implicit none
 
@@ -133,6 +146,7 @@ program test_finite_element
   call check_projection(reference_element(CELL_PRISM, 0, degree=2), [4, 7], nfail)
   call check_projection(reference_element(CELL_PYRAMID, 0), [4, 8], nfail)
   call check_mixed_projection(nfail)
+  call check_splines(nfail)
 
   if (nfail == 0) then
      write(*,'(1x,a)') "ALL PROPOSITIONS ARE TRUE"
@@ -1111,6 +1125,270 @@ contains
     end do
 
   end function kinds_misfit
+
+  !===================================================================!
+  ! Splines: the laws of the B-splines and of the NURBS patches
+  !===================================================================!
+
+  subroutine check_splines(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(knot_vector)     :: knots
+    type(spline_patch)    :: ring, refined, cylinder, curve
+    type(quadrature_rule) :: rule
+    real(dp), allocatable :: ders(:,:), left(:,:), right(:,:), c(:), g(:), x(:), y(:), weight(:), position(:,:)
+    real(dp), allocatable :: jet(:,:,:), coefficient(:), collocation(:,:), solved(:)
+    integer , allocatable :: global(:), beta(:,:)
+    type(dense_factorisation) :: factors
+    real(dp) :: misfit, jump, u, area, error(3), rate, slope(2), interior(3)
+    integer  :: i, j, k, m, q, e, n, p, order
+    character(len=160) :: line
+
+    ! the basis of a cubic of interior knots of multiplicities 1, 2, 3;
+    ! its jets assigned into arrays of the result's bounds, which keep
+    ! them
+    knots = knot_vector(3, [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.3_dp, 0.5_dp, 0.5_dp, 0.7_dp, 0.7_dp, 0.7_dp, &
+         & 1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp])
+    allocate(ders(0:2, 0:3), left(0:3, 0:3), right(0:3, 0:3))
+    misfit = 0.0_dp
+    do k = 0, 200
+       u    = real(k, dp) / 200.0_dp
+       i    = knots % span_of(u)
+       ders = knots % basis_jets(i, u, 2)
+       misfit = max(misfit, abs(sum(ders(0, :)) - 1.0_dp), abs(sum(ders(1, :))), abs(sum(ders(2, :))), &
+            & max(0.0_dp, -minval(ders(0, :))))
+    end do
+    call report(misfit < 1.0e-13_dp, "splines: a cubic's basis, nonnegative, summing to one, its slopes to zero", nfail)
+
+    ! continuity across the knots 0.3, 0.5, 0.7 of multiplicities 1, 2, 3
+    c = [(sin(1.3_dp * real(j, dp)) + 0.2_dp * real(j, dp), j = 1, knots % num_functions())]
+    misfit   = 0.0_dp
+    jump     = huge(1.0_dp)
+    interior = [0.3_dp, 0.5_dp, 0.7_dp]
+    do k = 1, 3
+       u = interior(k)
+       m = k
+       ! the spans on either side of the knot
+       i = knots % span_of(u)
+       right = knots % basis_jets(i, u, 3)
+       j = i - 1
+       do while (knots % knot(j) == knots % knot(j + 1))
+          j = j - 1
+       end do
+       left = knots % basis_jets(j, u, 3)
+       do order = 0, 3
+          associate (lv => dot_product(left(order, :), c(j - 2:j + 1)), rv => dot_product(right(order, :), c(i - 2:i + 1)))
+            if (order <= 3 - m) then
+               misfit = max(misfit, abs(lv - rv))
+            else if (order == 4 - m) then
+               jump = min(jump, abs(lv - rv))
+            end if
+          end associate
+       end do
+    end do
+    call report(misfit < 1.0e-10_dp .and. jump > 1.0e-3_dp, "splines: continuous to the order p - m across a knot &
+         &of multiplicity m, jumping in the next", nfail)
+
+    ! the polynomials of degree 3, collocated at the Greville abscissae
+    g = knots % greville()
+    n = knots % num_functions()
+    allocate(collocation(n, n), source=0.0_dp)
+    do k = 1, n
+       i = knots % span_of(g(k))
+       ders(0:0, :) = knots % basis_jets(i, g(k), 0)
+       collocation(k, i - 2:i + 1) = ders(0, :)
+    end do
+    call factors % factorise(collocation, 0.0_dp)
+    misfit = 0.0_dp
+    do p = 0, 3
+       call factors % substitute(g**p, solved, transposed=.false.)
+       do k = 0, 50
+          u = real(k, dp) / 50.0_dp
+          i = knots % span_of(u)
+          ders(0:0, :) = knots % basis_jets(i, u, 0)
+          misfit = max(misfit, abs(dot_product(ders(0, :), solved(i - 2:i + 1)) - u**p))
+       end do
+    end do
+    call report(misfit < 1.0e-12_dp, "splines: the polynomials of the degree reproduced", nfail)
+
+    ! the quarter circle and the annulus 1 < r < 2 of a quarter turn
+    ring   = annulus()
+    misfit = 0.0_dp
+    do k = 0, 40
+       x = ring % position_at([1.0_dp, real(k, dp) / 40.0_dp])
+       misfit = max(misfit, abs(norm2(x) - 2.0_dp))
+       x = ring % position_at([0.0_dp, real(k, dp) / 40.0_dp])
+       misfit = max(misfit, abs(norm2(x) - 1.0_dp))
+    end do
+    call report(misfit < 1.0e-14_dp, "splines: a NURBS quarter circle is the circle", nfail)
+    allocate(beta(2, 6), source=0)
+    beta(:, 2) = [1, 0]
+    beta(:, 3) = [0, 1]
+    beta(:, 4) = [2, 0]
+    beta(:, 5) = [1, 1]
+    beta(:, 6) = [0, 2]
+    rule = quadrature_rule(CELL_QUADRANGLE, 16)
+    area   = 0.0_dp
+    misfit = 0.0_dp
+    slope  = [0.7_dp, -1.3_dp]
+    do e = 1, ring % num_cells()
+       call ring % mapped(e, rule, beta, weight, position, jet, global)
+       area = area + sum(weight)
+       coefficient = [(0.4_dp + dot_product(slope, ring % point(:, global(j))), j = 1, size(global))]
+       do q = 1, size(weight)
+          misfit = max(misfit, abs(dot_product(coefficient, jet(1, :, q)) - 0.4_dp - dot_product(slope, position(:, q))), &
+               & abs(dot_product(coefficient, jet(2, :, q)) - slope(1)), abs(dot_product(coefficient, jet(3, :, q)) - slope(2)), &
+               & maxval(abs(matmul(coefficient, transpose(jet(4:6, :, q))))))
+       end do
+    end do
+    call report(abs(area - 0.75_dp * pi) < 1.0e-12_dp, "splines: the NURBS annulus has its area", nfail)
+    call report(misfit < 1.0e-11_dp, "splines: through the rational basis a linear function has its gradient and &
+         &no Hessian", nfail)
+
+    ! refinement leaves the geometry as it was
+    refined = ring % refined(2, ring % axis(2) % inserted([0.25_dp, 0.5_dp, 0.75_dp]))
+    refined = refined % refined(1, refined % axis(1) % elevated())
+    refined = refined % refined(2, refined % axis(2) % elevated())
+    misfit = 0.0_dp
+    do k = 0, 20
+       do j = 0, 20
+          x = ring % position_at([real(k, dp) / 20.0_dp, real(j, dp) / 20.0_dp])
+          y = refined % position_at([real(k, dp) / 20.0_dp, real(j, dp) / 20.0_dp])
+          misfit = max(misfit, maxval(abs(x - y)))
+       end do
+    end do
+    call report(misfit < 1.0e-13_dp, "splines: knots inserted and the degree raised leave the geometry as it was", nfail)
+    call report(refined % num_points() == refined % axis(1) % num_functions() * refined % axis(2) % num_functions() &
+         & .and. refined % net % num_edges() == (refined % axis(1) % num_functions() - 1) &
+         & * refined % axis(2) % num_functions() + refined % axis(1) % num_functions() &
+         & * (refined % axis(2) % num_functions() - 1), "splines: the control net, the product of its chains", nfail)
+
+    ! a quadratic curve in the plane, discontinuous across the knot 0.5
+    ! of multiplicity p + 1, refined: two of its new basis functions
+    ! peak at that knot, the Gram matrix invertible all the same
+    curve = spline_patch([knot_vector(2, [0.0_dp, 0.0_dp, 0.0_dp, 0.5_dp, 0.5_dp, 0.5_dp, 1.0_dp, 1.0_dp, &
+         & 1.0_dp])], reshape([0.0_dp, 0.0_dp, 0.2_dp, 0.4_dp, 0.5_dp, 0.1_dp, 0.6_dp, 0.9_dp, 0.8_dp, 0.7_dp, &
+         & 1.0_dp, 1.2_dp], [2, 6]), [1.0_dp, 0.8_dp, 1.0_dp, 1.0_dp, 1.3_dp, 1.0_dp])
+    refined = curve % refined(1, curve % axis(1) % inserted([0.25_dp, 0.75_dp]))
+    refined = refined % refined(1, refined % axis(1) % elevated())
+    misfit = 0.0_dp
+    do k = 0, 40
+       x = curve % position_at([real(k, dp) / 40.0_dp])
+       y = refined % position_at([real(k, dp) / 40.0_dp])
+       misfit = max(misfit, maxval(abs(x - y)))
+    end do
+    call report(misfit < 1.0e-13_dp .and. refined % num_points() == 12, "splines: a curve discontinuous across a &
+         &knot refined, its geometry as it was", nfail)
+
+    ! projection on the annulus: h-refinement at degree 2, k-refinement at 3
+    do p = 2, 3
+       do k = 1, 3
+          refined = ring
+          do i = refined % axis(1) % degree, p - 1
+             refined = refined % refined(1, refined % axis(1) % elevated())
+          end do
+          do i = refined % axis(2) % degree, p - 1
+             refined = refined % refined(2, refined % axis(2) % elevated())
+          end do
+          ! the spans of the asymptotic range, the cubic's reached on finer
+          ! meshes, its rate falling to 4 from above (4.9, 4.3, 4.1 from 4
+          ! to 32 spans)
+          n = 2**(k + p - 1)
+          refined = refined % refined(1, refined % axis(1) % inserted([(real(j, dp) / n, j = 1, n - 1)]))
+          refined = refined % refined(2, refined % axis(2) % inserted([(real(j, dp) / n, j = 1, n - 1)]))
+          error(k) = patch_projection_error(refined, p)
+       end do
+       rate = log(error(2) / error(3)) / log(2.0_dp)
+       write(line,'(a,i0,a,a,f5.2,a,i0,a,es8.1)') 'splines: the annulus of degree ', p, &
+            & merge(', h-refinement', ', k-refinement', p == 2), ': L2 projection at the rate ', rate, ', expected ', &
+            & p + 1, ', error ', error(3)
+       call report(abs(rate - real(p + 1, dp)) < 0.25_dp, trim(line), nfail)
+    end do
+
+    ! a NURBS cylinder of radius 1.3 and height 0.8 in space
+    cylinder = spline_patch([knot_vector(2, [0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 1.0_dp]), &
+         & knot_vector(1, [0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp])], &
+         & reshape([1.3_dp, 0.0_dp, 0.0_dp, 1.3_dp, 0.0_dp, 0.8_dp, 1.3_dp, 1.3_dp, 0.0_dp, 1.3_dp, 1.3_dp, 0.8_dp, &
+         &          0.0_dp, 1.3_dp, 0.0_dp, 0.0_dp, 1.3_dp, 0.8_dp], [3, 6]), &
+         & [1.0_dp, 1.0_dp, sqrt(0.5_dp), sqrt(0.5_dp), 1.0_dp, 1.0_dp])
+    deallocate(beta)
+    allocate(beta(3, 1), source=0)
+    area = 0.0_dp
+    do e = 1, cylinder % num_cells()
+       call cylinder % mapped(e, rule, beta, weight, position, jet, global)
+       area = area + sum(weight)
+    end do
+    call report(abs(area - 1.3_dp * 0.5_dp * pi * 0.8_dp) < 1.0e-12_dp, "splines: a NURBS cylinder in space has &
+         &its area", nfail)
+  end subroutine check_splines
+
+  !===================================================================!
+  ! Returns the NURBS annulus 1 < r < 2 of a quarter turn: degree one
+  ! along the radius, the quarter circle of degree two along the turn
+  !===================================================================!
+
+  function annulus() result(patch)
+
+    type(spline_patch) :: patch
+
+    real(dp) :: circle(2, 3), w(3), point(2, 6), weight(6)
+    integer  :: i, j
+
+    circle = reshape([1.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 1.0_dp], [2, 3])
+    w      = [1.0_dp, sqrt(0.5_dp), 1.0_dp]
+    do i = 1, 2
+       do j = 1, 3
+          point(:, (i - 1) * 3 + j) = real(i, dp) * circle(:, j)
+          weight((i - 1) * 3 + j)   = w(j)
+       end do
+    end do
+    patch = spline_patch([knot_vector(1, [0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp]), &
+         & knot_vector(2, [0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 1.0_dp])], point, weight)
+
+  end function annulus
+
+  !===================================================================!
+  ! Returns the L2 error of the projection of f onto a patch of the
+  ! plane, its coefficients its control points
+  !===================================================================!
+
+  real(dp) function patch_projection_error(patch, p) result(error)
+
+    type(spline_patch), intent(in) :: patch
+    integer           , intent(in) :: p
+
+    type(dense_factorisation) :: factors
+    real(dp), allocatable     :: mass(:,:), load(:), x(:), weight(:), position(:,:), jet(:,:,:)
+    integer , allocatable     :: global(:), beta(:,:)
+    integer                   :: e, q, i, j
+
+    allocate(beta(2, 1), source=0)
+    allocate(mass(patch % num_points(), patch % num_points()), source=0.0_dp)
+    allocate(load(patch % num_points()), source=0.0_dp)
+    do e = 1, patch % num_cells()
+       call patch % mapped(e, quadrature_rule(CELL_QUADRANGLE, p + 3), beta, weight, position, jet, global)
+       do q = 1, size(weight)
+          do i = 1, size(global)
+             load(global(i)) = load(global(i)) + weight(q) * jet(1, i, q) * f(position(:, q))
+             do j = 1, size(global)
+                mass(global(i), global(j)) = mass(global(i), global(j)) + weight(q) * jet(1, i, q) * jet(1, j, q)
+             end do
+          end do
+       end do
+    end do
+    call factors % factorise(mass, 0.0_dp)
+    call factors % substitute(load, x, transposed=.false.)
+    error = 0.0_dp
+    do e = 1, patch % num_cells()
+       call patch % mapped(e, quadrature_rule(CELL_QUADRANGLE, p + 5), beta, weight, position, jet, global)
+       do q = 1, size(weight)
+          error = error + weight(q) * (f(position(:, q)) - dot_product(x(global), jet(1, :, q)))**2
+       end do
+    end do
+    error = sqrt(error)
+
+  end function patch_projection_error
 
   !===================================================================!
   ! Returns the largest disagreement, at the points given in each cell's

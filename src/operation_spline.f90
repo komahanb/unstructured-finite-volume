@@ -1,0 +1,846 @@
+!=====================================================================!
+! Module that states the splines of a manifold, the bases of
+! isogeometric analysis: a patch of B-splines or NURBS of one, two or
+! three parameters, in a space of its dimension or more, whose basis
+! is the geometry's own, so that the cells are the region exactly. It
+! reads no law.
+!
+! A knot vector of degree p: the nondecreasing knots u_0 .. u_m, the
+! basis N_0 .. N_(m-p-1) by Cox and de Boor's recurrence, each a
+! piecewise polynomial of degree p, nonnegative, summing to one, and
+! continuous with its derivatives to the order p - k across a knot of
+! multiplicity k. The spans are the intervals between distinct knots;
+! on a span the p + 1 functions N_(i-p) .. N_i are not zero.
+!
+!      p = 2, knots 0 0 0 1 2 2 2:    N_0   N_1   N_2   N_3
+!
+!      1 |\.        ./\.        ./|
+!        |  \.    ./    \.    ./  |
+!        |    \../        \../    |
+!      0 +-------------+----------+  u
+!        0             1          2
+!
+! A patch: a knot vector along each parameter, the control points and
+! their weights, the basis the tensor product of the knot vectors',
+! rational with the weights,
+!
+!      R_i = w_i N_i / W,   W = sum over the functions of w_j N_j,
+!      x(u) = sum over the functions of R_i(u) x_i,
+!
+! a B-spline patch with every weight one. The control points are
+! numbered as the product of the chains of points along the parameters
+! (the net), the first parameter outer, and the spans as the product of
+! the chains of spans (the cells), so that a span is the vertex of a
+! pair of spans and its functions the product of theirs. The derivatives
+! of R to the second order are the quotient rule's, and a span is mapped
+! by the chain rule of the elements (mapped_point), its basis its own
+! geometry.
+!
+! Refinement. A patch is the same geometry in any space that contains
+! its own: knots inserted, the degree raised with every knot's
+! multiplicity, or both. Its control points there are its projection in
+! L2 onto that space, in the homogeneous coordinates (w x, w) along each
+! parameter in turn: exact, the old patch lying in the new space, and
+! the Gram matrix of a basis of B-splines invertible whatever its knots.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+module operation_spline
+
+  use util_precision             , only : dp
+  use util_factorisation         , only : dense_factorisation
+  use view_directed_stored       , only : stored_directed_graph
+  use view_directed_product      , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
+  use operation_reference_element, only : quadrature_rule, mapped_point, CELL_SEGMENT
+
+  implicit none
+
+  private
+
+  public :: knot_vector, spline_patch
+
+  !-------------------------------------------------------------------!
+  ! Type that models a knot vector of a degree: the knots u_0 .. u_m
+  !-------------------------------------------------------------------!
+
+  type :: knot_vector
+
+     integer               :: degree = 0
+     real(dp), allocatable :: knot(:)
+
+   contains
+
+     procedure :: num_functions
+     procedure :: num_spans
+     procedure :: span_of
+     procedure :: span_knot
+     procedure :: basis_jets
+     procedure :: greville
+     procedure :: inserted
+     procedure :: elevated
+     procedure :: contained
+
+  end type knot_vector
+
+  interface knot_vector
+     module procedure create_knots
+  end interface knot_vector
+
+  !-------------------------------------------------------------------!
+  ! Type that models a patch: a knot vector along each parameter, the
+  ! control points, one column each in a space of the patch's dimension
+  ! or more, and their weights; the net of the control points and the
+  ! cells, the spans, each the product of the chains along the
+  ! parameters, the plane of the first two and its product with the
+  ! third, a chain past the patch's dimension of one vertex
+  !-------------------------------------------------------------------!
+
+  type :: spline_patch
+
+     integer                        :: dimension = 0
+     type(knot_vector), allocatable :: axis(:)
+     real(dp)         , allocatable :: point(:,:)
+     real(dp)         , allocatable :: weight(:)
+     type(product_graph)            :: net_plane, net
+     type(product_graph)            :: cell_plane, cells
+
+   contains
+
+     procedure :: num_points
+     procedure :: num_cells
+     procedure :: num_local
+     procedure :: point_index
+     procedure :: span_functions
+     procedure :: mapped
+     procedure :: position_at
+     procedure :: refined
+
+  end type spline_patch
+
+  interface spline_patch
+     module procedure create_patch
+  end interface spline_patch
+
+contains
+
+  !===================================================================!
+  ! Creates a knot vector of a degree from its knots, nondecreasing,
+  ! each of a multiplicity at most p + 1
+  !===================================================================!
+
+  function create_knots(degree, knots) result(this)
+
+    integer , intent(in) :: degree
+    real(dp), intent(in) :: knots(:)
+    type(knot_vector)    :: this
+
+    integer :: k, run
+
+    if (degree < 0 .or. size(knots) < 2 * degree + 2) then
+       error stop 'operation_spline: a knot vector of degree p has 2 p + 2 knots at least'
+    end if
+    if (any(knots(2:) < knots(:size(knots) - 1))) then
+       error stop 'operation_spline: the knots are nondecreasing'
+    end if
+    run = 1
+    do k = 2, size(knots)
+       run = merge(run + 1, 1, knots(k) == knots(k - 1))
+       if (run > degree + 1) error stop 'operation_spline: a knot is of a multiplicity p + 1 at most'
+    end do
+    this % degree = degree
+    allocate(this % knot(0:size(knots) - 1))
+    this % knot = knots
+
+  end function create_knots
+
+  !===================================================================!
+  ! Returns the number of basis functions, m - p
+  !===================================================================!
+
+  pure integer function num_functions(this)
+    class(knot_vector), intent(in) :: this
+    num_functions = ubound(this % knot, 1) - this % degree
+  end function num_functions
+
+  !===================================================================!
+  ! Returns the number of spans, the intervals between distinct knots
+  ! of the basis's domain
+  !===================================================================!
+
+  pure integer function num_spans(this)
+    class(knot_vector), intent(in) :: this
+    integer                        :: i
+    num_spans = 0
+    do i = this % degree, this % num_functions() - 1
+       if (this % knot(i + 1) > this % knot(i)) num_spans = num_spans + 1
+    end do
+  end function num_spans
+
+  !===================================================================!
+  ! Returns the knot index i of the k-th span, u_i <= u < u_(i+1)
+  !===================================================================!
+
+  pure integer function span_knot(this, k) result(i)
+    class(knot_vector), intent(in) :: this
+    integer           , intent(in) :: k
+    integer                        :: count
+    count = 0
+    do i = this % degree, this % num_functions() - 1
+       if (this % knot(i + 1) > this % knot(i)) count = count + 1
+       if (count == k) return
+    end do
+  end function span_knot
+
+  !===================================================================!
+  ! Returns the knot index i of the span holding u, u_i <= u < u_(i+1),
+  ! the last span holding the end of the domain; past either end of the
+  ! domain, the span at that end
+  !===================================================================!
+
+  pure integer function span_of(this, u) result(i)
+    class(knot_vector), intent(in) :: this
+    real(dp)          , intent(in) :: u
+    integer                        :: low, high, mid, n
+    n = this % num_functions()
+    if (u >= this % knot(n)) then
+       i = n - 1
+       do while (this % knot(i) == this % knot(i + 1))
+          i = i - 1
+       end do
+       return
+    end if
+    if (u < this % knot(this % degree)) then
+       i = this % degree
+       do while (this % knot(i) == this % knot(i + 1))
+          i = i + 1
+       end do
+       return
+    end if
+    low  = this % degree
+    high = n
+    mid  = (low + high) / 2
+    do while (u < this % knot(mid) .or. u >= this % knot(mid + 1))
+       if (u < this % knot(mid)) then
+          high = mid
+       else
+          low = mid
+       end if
+       mid = (low + high) / 2
+    end do
+    i = mid
+  end function span_of
+
+  !===================================================================!
+  ! Returns the p + 1 functions N_(i-p) .. N_i not zero on the span of
+  ! knot index i, and their derivatives to the order n at u:
+  ! ders(k, j) the k-th derivative of N_(i-p+j), by the triangular table
+  ! of Cox and de Boor's recurrence (Piegl and Tiller, A2.3)
+  !===================================================================!
+
+  pure function basis_jets(this, i, u, n) result(ders)
+
+    class(knot_vector), intent(in) :: this
+    integer           , intent(in) :: i, n
+    real(dp)          , intent(in) :: u
+    real(dp)                       :: ders(0:n, 0:this % degree)
+
+    real(dp) :: ndu(0:this % degree, 0:this % degree), a(0:1, 0:this % degree)
+    real(dp) :: left(0:this % degree), right(0:this % degree), saved, temp, d
+    integer  :: p, j, r, k, s1, s2, rk, pk, j1, j2, t
+
+    p = this % degree
+    ndu(0, 0) = 1.0_dp
+    do j = 1, p
+       left(j)  = u - this % knot(i + 1 - j)
+       right(j) = this % knot(i + j) - u
+       saved = 0.0_dp
+       do r = 0, j - 1
+          ndu(j, r) = right(r + 1) + left(j - r)
+          temp      = ndu(r, j - 1) / ndu(j, r)
+          ndu(r, j) = saved + right(r + 1) * temp
+          saved     = left(j - r) * temp
+       end do
+       ndu(j, j) = saved
+    end do
+    ders = 0.0_dp
+    do j = 0, p
+       ders(0, j) = ndu(j, p)
+    end do
+    do r = 0, p
+       s1 = 0
+       s2 = 1
+       a  = 0.0_dp
+       a(0, 0) = 1.0_dp
+       do k = 1, min(n, p)
+          d  = 0.0_dp
+          rk = r - k
+          pk = p - k
+          if (r >= k) then
+             a(s2, 0) = a(s1, 0) / ndu(pk + 1, rk)
+             d = a(s2, 0) * ndu(rk, pk)
+          end if
+          j1 = merge(1, -rk, rk >= -1)
+          j2 = merge(k - 1, p - r, r - 1 <= pk)
+          do j = j1, j2
+             a(s2, j) = (a(s1, j) - a(s1, j - 1)) / ndu(pk + 1, rk + j)
+             d = d + a(s2, j) * ndu(rk + j, pk)
+          end do
+          if (r <= pk) then
+             a(s2, k) = -a(s1, k - 1) / ndu(pk + 1, r)
+             d = d + a(s2, k) * ndu(r, pk)
+          end if
+          ders(k, r) = d
+          t  = s1
+          s1 = s2
+          s2 = t
+       end do
+    end do
+    r = p
+    do k = 1, min(n, p)
+       ders(k, :) = ders(k, :) * real(r, dp)
+       r = r * (p - k)
+    end do
+
+  end function basis_jets
+
+  !===================================================================!
+  ! Returns the Greville abscissae, the average of the p knots after
+  ! the first of each function, its midpoint at degree zero
+  !===================================================================!
+
+  pure function greville(this) result(g)
+    class(knot_vector), intent(in) :: this
+    real(dp)                       :: g(this % num_functions())
+    integer                        :: j, p
+    p = this % degree
+    do j = 0, this % num_functions() - 1
+       if (p == 0) then
+          g(j + 1) = 0.5_dp * (this % knot(j) + this % knot(j + 1))
+       else
+          g(j + 1) = sum(this % knot(j + 1:j + p)) / real(p, dp)
+       end if
+    end do
+  end function greville
+
+  !===================================================================!
+  ! Returns the knot vector with the knots given inserted
+  !===================================================================!
+
+  function inserted(this, knots) result(refined)
+    class(knot_vector), intent(in) :: this
+    real(dp)          , intent(in) :: knots(:)
+    type(knot_vector)              :: refined
+    real(dp), allocatable          :: all(:)
+    integer                        :: k, j
+    all = [this % knot, knots]
+    do k = 2, size(all)
+       do j = k, 2, -1
+          if (all(j) >= all(j - 1)) exit
+          all(j - 1:j) = [all(j), all(j - 1)]
+       end do
+    end do
+    refined = knot_vector(this % degree, all)
+  end function inserted
+
+  !===================================================================!
+  ! Returns the knot vector of the degree one higher, every distinct
+  ! knot's multiplicity one higher, so that the continuity across each
+  ! is as it was
+  !===================================================================!
+
+  function elevated(this) result(raised)
+    class(knot_vector), intent(in) :: this
+    type(knot_vector)              :: raised
+    real(dp), allocatable          :: all(:)
+    integer                        :: k
+    all = [this % knot(0)]
+    do k = 1, ubound(this % knot, 1)
+       if (this % knot(k) /= this % knot(k - 1)) all = [all, this % knot(k - 1)]
+       all = [all, this % knot(k)]
+    end do
+    all = [all, this % knot(ubound(this % knot, 1))]
+    raised = knot_vector(this % degree + 1, all)
+  end function elevated
+
+  !===================================================================!
+  ! Returns true if the space of this knot vector lies in the space of
+  ! the other: the same domain, the other's degree as high or higher,
+  ! and each knot inside the domain of a multiplicity in the other at
+  ! least its own plus the rise of the degree, so that no derivative
+  ! continuous in this space jumps in the other (the space on the domain
+  ! is the piecewise polynomials of the degree and those continuities,
+  ! after Curry and Schoenberg)
+  !===================================================================!
+
+  pure logical function contained(this, other)
+    class(knot_vector), intent(in) :: this, other
+    real(dp)                       :: low, high
+    integer                        :: k, rise
+    low  = this % knot(this % degree)
+    high = this % knot(this % num_functions())
+    rise = other % degree - this % degree
+    contained = rise >= 0 .and. other % knot(other % degree) == low .and. &
+         &      other % knot(other % num_functions()) == high
+    if (.not. contained) return
+    do k = this % degree + 1, this % num_functions() - 1
+       if (this % knot(k) <= low .or. this % knot(k) >= high) cycle
+       if (count(other % knot == this % knot(k)) < count(this % knot == this % knot(k)) + rise) contained = .false.
+    end do
+  end function contained
+
+  !===================================================================!
+  ! Creates a patch: a knot vector along each parameter, the control
+  ! points, one column each, the first parameter outer, and their
+  ! weights, one each when absent; the net and the cells
+  !===================================================================!
+
+  function create_patch(axes, point, weight) result(this)
+
+    type(knot_vector), intent(in)           :: axes(:)
+    real(dp)         , intent(in)           :: point(:,:)
+    real(dp)         , intent(in), optional :: weight(:)
+    type(spline_patch)                      :: this
+
+    type(stored_directed_graph) :: chains(3), spans(3)
+    integer                     :: a, n, k, j
+
+    this % dimension = size(axes)
+    if (this % dimension < 1 .or. this % dimension > 3 .or. size(point, 1) < this % dimension) then
+       error stop 'operation_spline: a patch is of one, two or three parameters, in a space of its dimension or more'
+    end if
+    this % axis = axes
+    if (size(point, 2) /= product([(axes(a) % num_functions(), a = 1, size(axes))])) then
+       error stop 'operation_spline: a patch has a control point per function of its basis'
+    end if
+    this % point = point
+    if (present(weight)) then
+       if (size(weight) /= size(point, 2) .or. any(weight <= 0.0_dp)) then
+          error stop 'operation_spline: a patch has a positive weight per control point'
+       end if
+       this % weight = weight
+    else
+       allocate(this % weight(size(point, 2)), source=1.0_dp)
+    end if
+    do a = 1, 3
+       n = 1
+       k = 1
+       if (a <= this % dimension) then
+          n = axes(a) % num_functions()
+          k = axes(a) % num_spans()
+       end if
+       chains(a) = stored_directed_graph(n, tails=[(j, j = 1, n - 1)], heads=[(j, j = 2, n)])
+       spans(a)  = stored_directed_graph(k, tails=[(j, j = 1, k - 1)], heads=[(j, j = 2, k)])
+    end do
+    this % net_plane  = product_graph(chains(1), chains(2))
+    this % net        = product_graph(this % net_plane, chains(3))
+    this % cell_plane = product_graph(spans(1), spans(2))
+    this % cells      = product_graph(this % cell_plane, spans(3))
+
+  end function create_patch
+
+  !===================================================================!
+  ! Returns the number of control points
+  !===================================================================!
+
+  pure integer function num_points(this)
+    class(spline_patch), intent(in) :: this
+    num_points = size(this % point, 2)
+  end function num_points
+
+  !===================================================================!
+  ! Returns the number of cells, the spans
+  !===================================================================!
+
+  pure integer function num_cells(this)
+    class(spline_patch), intent(in) :: this
+    num_cells = this % cells % num_vertices()
+  end function num_cells
+
+  !===================================================================!
+  ! Returns the number of functions not zero on a span, the product of
+  ! p + 1 along the parameters
+  !===================================================================!
+
+  pure integer function num_local(this)
+    class(spline_patch), intent(in) :: this
+    integer                         :: a
+    num_local = product([(this % axis(a) % degree + 1, a = 1, this % dimension)])
+  end function num_local
+
+  !===================================================================!
+  ! Returns the control point of the indices given along the
+  ! parameters, the vertex of the net
+  !===================================================================!
+
+  pure integer function point_index(this, index) result(v)
+    class(spline_patch), intent(in) :: this
+    integer            , intent(in) :: index(:)
+    integer                         :: i(3)
+    i = 1
+    i(1:size(index)) = index
+    v = this % net % vertex_of(this % net_plane % vertex_of(i(1), i(2)), i(3))
+  end function point_index
+
+  !===================================================================!
+  ! Returns the span indices along the parameters of the cell e, the
+  ! members of the vertex e of the cells
+  !===================================================================!
+
+  pure function span_indices(this, e) result(s)
+    type(spline_patch), intent(in) :: this
+    integer           , intent(in) :: e
+    integer                        :: s(3), plane
+    plane = this % cells % member(FIRST_FACTOR, e)
+    s     = [this % cell_plane % member(FIRST_FACTOR, plane), this % cell_plane % member(SECOND_FACTOR, plane), &
+         &   this % cells % member(SECOND_FACTOR, e)]
+  end function span_indices
+
+  !===================================================================!
+  ! Returns the control points of the functions not zero on the cell
+  ! e, the product of the p + 1 along each parameter, the first outer
+  !===================================================================!
+
+  function span_functions(this, e) result(global)
+
+    class(spline_patch), intent(in) :: this
+    integer            , intent(in) :: e
+    integer, allocatable            :: global(:)
+
+    integer :: s(3), first(3), extent(3), l1, l2, l3, c, a
+
+    s      = span_indices(this, e)
+    first  = 1
+    extent = 1
+    do a = 1, this % dimension
+       first(a)  = this % axis(a) % span_knot(s(a)) - this % axis(a) % degree + 1
+       extent(a) = this % axis(a) % degree + 1
+    end do
+    allocate(global(product(extent)))
+    c = 0
+    do l1 = 0, extent(1) - 1
+       do l2 = 0, extent(2) - 1
+          do l3 = 0, extent(3) - 1
+             c = c + 1
+             global(c) = this % point_index([first(1) + l1, first(2) + l2, first(3) + l3])
+          end do
+       end do
+    end do
+
+  end function span_functions
+
+  !===================================================================!
+  ! Returns the basis of the cell e at the points of a rule of its
+  ! parameters' box, each point xi of [0, 1]^d the parameters
+  ! u = u_i + (u_(i+1) - u_i) xi along each, mapped as the elements map
+  ! a cell (mapped_point), the patch's rational basis its own geometry:
+  ! the weight, the position, jet(b, c, q) the derivative beta(:, b)
+  ! along x of the function c, the control point of each function
+  ! (global), and the tangent and the curvature where given. The
+  ! derivatives of R_i = w_i N_i / W along the parameters are the
+  ! quotient rule's:
+  !
+  !      R_a  = w_i (N_a W - N W_a) / W^2
+  !      R_ab = w_i (N_ab / W - (N_a W_b + N_b W_a + N W_ab) / W^2
+  !                  + 2 N W_a W_b / W^3)
+  !===================================================================!
+
+  subroutine mapped(this, e, rule, beta, weight, position, jet, global, tangent, curvature)
+
+    class(spline_patch)  , intent(in)            :: this
+    integer              , intent(in)            :: e
+    type(quadrature_rule), intent(in)            :: rule
+    integer              , intent(in)            :: beta(:,:)
+    real(dp), allocatable, intent(out)           :: weight(:), position(:,:), jet(:,:,:)
+    integer , allocatable, intent(out)           :: global(:)
+    real(dp), allocatable, intent(out), optional :: tangent(:,:,:), curvature(:,:,:)
+
+    real(dp), allocatable :: ders(:,:,:), n0(:), n1(:,:), n2(:,:), r0(:), r1(:,:), r2(:,:), w(:)
+    real(dp), allocatable :: t(:,:), h(:,:)
+    real(dp)              :: u(3), span(3), big_w, big_w1(3), big_w2(6), rule_weight
+    integer               :: s(3), knot(3), d, n, nl, nh, q, a, b, k, pmax
+
+    d  = this % dimension
+    n  = size(this % point, 1)
+    nl = this % num_local()
+    nh = d * (d + 1) / 2
+    if (size(rule % point, 1) /= d .or. size(beta, 1) /= n) then
+       error stop 'operation_spline: a rule of the parameters, and the derivatives along the space of the points'
+    end if
+    s      = span_indices(this, e)
+    global = this % span_functions(e)
+    w      = this % weight(global)
+    pmax   = maxval([(this % axis(a) % degree, a = 1, d)])
+    allocate(ders(0:2, 0:pmax, 3), n0(nl), n1(d, nl), n2(nh, nl), r0(nl), r1(d, nl), r2(nh, nl))
+    allocate(weight(rule % num_points()), position(n, rule % num_points()), jet(size(beta, 2), nl, rule % num_points()))
+    allocate(t(n, d), h(n, nh))
+    if (present(tangent)) allocate(tangent(n, d, rule % num_points()))
+    if (present(curvature)) allocate(curvature(n, nh, rule % num_points()))
+    do a = 1, d
+       knot(a) = this % axis(a) % span_knot(s(a))
+       span(a) = this % axis(a) % knot(knot(a) + 1) - this % axis(a) % knot(knot(a))
+    end do
+    do q = 1, rule % num_points()
+       ders = 0.0_dp
+       do a = 1, d
+          u(a) = this % axis(a) % knot(knot(a)) + span(a) * rule % point(a, q)
+          ders(:, 0:this % axis(a) % degree, a) = this % axis(a) % basis_jets(knot(a), u(a), 2)
+       end do
+       ! the tensor products, the first parameter outer
+       call tensor_jets(this, ders, n0, n1, n2)
+       ! the rational basis
+       big_w  = dot_product(w, n0)
+       big_w1 = 0.0_dp
+       big_w2 = 0.0_dp
+       do a = 1, d
+          big_w1(a) = dot_product(w, n1(a, :))
+       end do
+       do k = 1, nh
+          big_w2(k) = dot_product(w, n2(k, :))
+       end do
+       r0 = w * n0 / big_w
+       do a = 1, d
+          r1(a, :) = w * (n1(a, :) * big_w - n0 * big_w1(a)) / big_w**2
+       end do
+       k = 0
+       do a = 1, d
+          do b = a, d
+             k = k + 1
+             r2(k, :) = w * (n2(k, :) / big_w - (n1(a, :) * big_w1(b) + n1(b, :) * big_w1(a) + n0 * big_w2(k)) &
+                  & / big_w**2 + 2.0_dp * n0 * big_w1(a) * big_w1(b) / big_w**3)
+          end do
+       end do
+       rule_weight = rule % weight(q) * product(span(1:d))
+       call mapped_point(this % point(:, global), rule_weight, r0, r1, r2, r0, r1, r2, beta, weight(q), &
+            & position(:, q), jet(:, :, q), t, h)
+       if (present(tangent)) tangent(:, :, q) = t
+       if (present(curvature)) curvature(:, :, q) = h
+    end do
+  end subroutine mapped
+
+  !===================================================================!
+  ! Forms the tensor products of the parameters' functions at a point:
+  ! the values, the slopes along each parameter and the second
+  ! derivatives of each pair a <= b in turn, the functions the first
+  ! parameter outer; ders(k, j, a) the k-th derivative of the j-th
+  ! function along the parameter a
+  !===================================================================!
+
+  pure subroutine tensor_jets(this, ders, n0, n1, n2)
+
+    type(spline_patch), intent(in)  :: this
+    real(dp)          , intent(in)  :: ders(0:, 0:, :)
+    real(dp)          , intent(out) :: n0(:), n1(:,:), n2(:,:)
+
+    integer :: d, c, l(3), extent(3), a, b, k, order(3), l1, l2, l3
+
+    d      = this % dimension
+    extent = 1
+    do a = 1, d
+       extent(a) = this % axis(a) % degree + 1
+    end do
+    c = 0
+    do l1 = 0, extent(1) - 1
+       do l2 = 0, extent(2) - 1
+          do l3 = 0, extent(3) - 1
+             c = c + 1
+             l = [l1, l2, l3]
+             n0(c) = factor_product([0, 0, 0])
+             do a = 1, d
+                order    = 0
+                order(a) = 1
+                n1(a, c) = factor_product(order)
+             end do
+             k = 0
+             do a = 1, d
+                do b = a, d
+                   k = k + 1
+                   order    = 0
+                   order(a) = order(a) + 1
+                   order(b) = order(b) + 1
+                   n2(k, c) = factor_product(order)
+                end do
+             end do
+          end do
+       end do
+    end do
+
+  contains
+
+    pure real(dp) function factor_product(order) result(v)
+      integer, intent(in) :: order(3)
+      integer             :: a
+      v = 1.0_dp
+      do a = 1, d
+         v = v * ders(order(a), l(a), a)
+      end do
+    end function factor_product
+
+  end subroutine tensor_jets
+
+  !===================================================================!
+  ! Returns the point of the patch at the parameters u
+  !===================================================================!
+
+  function position_at(this, u) result(x)
+
+    class(spline_patch), intent(in) :: this
+    real(dp)           , intent(in) :: u(:)
+    real(dp), allocatable           :: x(:)
+
+    real(dp), allocatable :: ders(:,:,:)
+    real(dp)              :: basis, homogeneous_weight
+    integer               :: knot(3), first(3), extent(3), l(3), a, v, pmax, l1, l2, l3
+
+    pmax = maxval([(this % axis(a) % degree, a = 1, this % dimension)])
+    allocate(ders(0:0, 0:pmax, 3), source=0.0_dp)
+    first  = 1
+    extent = 1
+    do a = 1, this % dimension
+       knot(a)   = this % axis(a) % span_of(u(a))
+       ders(:, 0:this % axis(a) % degree, a) = this % axis(a) % basis_jets(knot(a), u(a), 0)
+       first(a)  = knot(a) - this % axis(a) % degree + 1
+       extent(a) = this % axis(a) % degree + 1
+    end do
+    allocate(x(size(this % point, 1)), source=0.0_dp)
+    homogeneous_weight = 0.0_dp
+    do l1 = 0, extent(1) - 1
+       do l2 = 0, extent(2) - 1
+          do l3 = 0, extent(3) - 1
+             l = [l1, l2, l3]
+             basis = 1.0_dp
+             do a = 1, this % dimension
+                basis = basis * ders(0, l(a), a)
+             end do
+             v = this % point_index(first + l)
+             x = x + this % weight(v) * basis * this % point(:, v)
+             homogeneous_weight = homogeneous_weight + this % weight(v) * basis
+          end do
+       end do
+    end do
+    x = x / homogeneous_weight
+
+  end function position_at
+
+  !===================================================================!
+  ! Returns the patch in the space of the knot vector given along the
+  ! parameter a, which contains the patch's own there (knots inserted,
+  ! the degree raised, or both): the homogeneous control points (w x, w)
+  ! of each line of the net along a projected in L2 onto the new basis
+  ! N^new over the parameter's domain,
+  !
+  !      sum_j (N_k^new, N_j^new) H_j^new  =  sum_j (N_k^new, N_j) H_j,
+  !
+  ! the integrals by the Gauss-Legendre rule of p + 1 points on each new
+  ! span, which lies in a span of the old: exact, the old patch lying in
+  ! the new space, the Gram matrix invertible whatever the knots, a knot
+  ! of multiplicity p + 1 among them. Invalid input: a knot vector whose
+  ! space does not contain the patch's own (contained).
+  !===================================================================!
+
+  function refined(this, a, axis) result(finer)
+
+    class(spline_patch), intent(in) :: this
+    integer            , intent(in) :: a
+    type(knot_vector)  , intent(in) :: axis
+    type(spline_patch)              :: finer
+
+    type(dense_factorisation)      :: factors
+    type(knot_vector), allocatable :: axes(:)
+    type(quadrature_rule)          :: rule
+    real(dp), allocatable :: gram(:,:), old(:,:), homogeneous(:,:), line(:), solved(:)
+    real(dp), allocatable :: point(:,:), weight(:), row_new(:,:), row_old(:,:)
+    real(dp)              :: u, length
+    integer               :: n_old, n_new, p_old, p_new, s, q, k, j, i, i_old, c, idx(3), lines(3), m, comp, ncomp, v
+    integer               :: i1, i2, i3
+
+    if (.not. this % axis(a) % contained(axis)) then
+       error stop 'operation_spline: a patch is refined into a space that contains its own: the same domain, a &
+            &degree as high or higher, and each knot inside the domain of a multiplicity raised as the degree'
+    end if
+    n_old = this % axis(a) % num_functions()
+    n_new = axis % num_functions()
+    p_old = this % axis(a) % degree
+    p_new = axis % degree
+    rule  = quadrature_rule(CELL_SEGMENT, p_new + 1)
+    allocate(gram(n_new, n_new), old(n_new, n_old), source=0.0_dp)
+    ! the jets assigned into arrays of the bounds of the result, which
+    ! keep them
+    allocate(row_new(0:0, 0:p_new), row_old(0:0, 0:p_old))
+    do s = 1, axis % num_spans()
+       i      = axis % span_knot(s)
+       length = axis % knot(i + 1) - axis % knot(i)
+       do q = 1, rule % num_points()
+          u       = axis % knot(i) + length * rule % point(1, q)
+          row_new = axis % basis_jets(i, u, 0)
+          i_old   = this % axis(a) % span_of(u)
+          row_old = this % axis(a) % basis_jets(i_old, u, 0)
+          do k = 0, p_new
+             associate (r => i - p_new + 1 + k, dx => rule % weight(q) * length * row_new(0, k))
+               gram(r, i - p_new + 1:i + 1)        = gram(r, i - p_new + 1:i + 1) + dx * row_new(0, :)
+               old(r, i_old - p_old + 1:i_old + 1) = old(r, i_old - p_old + 1:i_old + 1) + dx * row_old(0, :)
+             end associate
+          end do
+       end do
+    end do
+    call factors % factorise(gram, 0.0_dp)
+    if (factors % singular()) then
+       error stop 'operation_spline: the Gram matrix of the new basis is singular'
+    end if
+
+    axes    = this % axis
+    axes(a) = axis
+    ncomp   = size(this % point, 1) + 1
+    lines   = 1
+    do i = 1, this % dimension
+       lines(i) = this % axis(i) % num_functions()
+    end do
+    lines(a) = 1
+    m = product([(merge(n_new, this % axis(i) % num_functions(), i == a), i = 1, this % dimension)])
+    allocate(point(size(this % point, 1), m), source=0.0_dp)
+    allocate(weight(m), source=1.0_dp)
+    ! the new net, by which the new points are numbered
+    finer = spline_patch(axes, point, weight)
+    allocate(homogeneous(ncomp, n_old), line(n_new))
+    do i1 = 1, lines(1)
+       do i2 = 1, lines(2)
+          do i3 = 1, lines(3)
+             idx = [i1, i2, i3]
+             ! the line of the net along a through these indices
+             do j = 1, n_old
+                c = this % point_index(line_index(idx, a, j))
+                homogeneous(1:ncomp - 1, j) = this % weight(c) * this % point(:, c)
+                homogeneous(ncomp, j)       = this % weight(c)
+             end do
+             do comp = 1, ncomp
+                line = matmul(old, homogeneous(comp, :))
+                call factors % substitute(line, solved, transposed=.false.)
+                do k = 1, n_new
+                   v = finer % point_index(line_index(idx, a, k))
+                   if (comp < ncomp) then
+                      point(comp, v) = solved(k)
+                   else
+                      weight(v) = solved(k)
+                   end if
+                end do
+             end do
+          end do
+       end do
+    end do
+    do v = 1, m
+       point(:, v) = point(:, v) / weight(v)
+    end do
+    finer = spline_patch(axes, point, weight)
+
+  contains
+
+    pure function line_index(idx, a, j) result(index)
+      integer, intent(in) :: idx(3), a, j
+      integer             :: index(3)
+      index    = idx
+      index(a) = j
+    end function line_index
+
+  end function refined
+
+end module operation_spline

@@ -115,7 +115,7 @@ module operation_reference_element
 
   public :: quadrature_rule, reference_element, element_table
   public :: CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID
-  public :: numbered_cells
+  public :: numbered_cells, mapped_point
 
   ! The kinds of a cell, numbered as a mesh file numbers them
   integer, parameter :: CELL_SEGMENT = 1, CELL_TRIANGLE = 2, CELL_QUADRANGLE = 3, CELL_TETRAHEDRON = 4
@@ -1125,10 +1125,9 @@ contains
     real(dp), allocatable, intent(out)           :: weight(:), position(:,:), jet(:,:,:)
     real(dp), allocatable, intent(out), optional :: tangent(:,:,:), curvature(:,:,:)
 
-    real(dp), allocatable :: h(:), hessian(:,:), p(:,:), connection(:,:), d2(:,:)
-    real(dp)              :: jacobian(3, 3), inverse(3, 3), determinant, x(3), scale, size_of
-    real(dp)              :: metric(3, 3), metric_inverse(3, 3)
-    integer               :: d, n, nv, ng, nf, nq, nb, nh, q, i, j, r, b, c, ax, v, a, k, order
+    real(dp), allocatable :: h(:), tangent_at(:,:), curvature_at(:,:)
+    real(dp)              :: scale, size_of
+    integer               :: d, n, nv, ng, nf, nq, nb, nh, q, b, c, ax, v
     logical               :: scaling
 
     associate (el => this % element, rule => this % rule)
@@ -1160,70 +1159,14 @@ contains
             error stop 'operation_reference_element: a cell mapped by its geometry has the derivatives of the &
                  &basis to the second'
          end if
-         allocate(hessian(n, nh), p(n, d), connection(d, nh), d2(d, d))
+         allocate(tangent_at(n, d), curvature_at(n, nh))
          do q = 1, nq
-            jacobian = 0.0_dp
-            x        = 0.0_dp
-            do i = 1, ng
-               do r = 1, d
-                  jacobian(1:n, r) = jacobian(1:n, r) + coordinates(1:n, i) * this % geometry_slope(r, i, q)
-               end do
-               x(1:n) = x(1:n) + coordinates(1:n, i) * this % geometry_value(i, q)
-            end do
-            hessian = 0.0_dp
-            do i = 1, ng
-               do k = 1, nh
-                  hessian(:, k) = hessian(:, k) + coordinates(1:n, i) * this % geometry_second(k, i, q)
-               end do
-            end do
-            if (n == d) then
-               call inverted(jacobian, d, inverse, determinant)
-               if (abs(determinant) <= epsilon(1.0_dp) * maxval(abs(jacobian(1:d, 1:d)))**d) then
-                  error stop 'operation_reference_element: a cell is degenerate'
-               end if
-               weight(q) = rule % weight(q) * abs(determinant)
-               do i = 1, n
-                  p(i, :) = inverse(1:d, i)
-               end do
-            else
-               metric = 0.0_dp
-               metric(1:d, 1:d) = matmul(transpose(jacobian(1:n, 1:d)), jacobian(1:n, 1:d))
-               call inverted(metric, d, metric_inverse, determinant)
-               if (determinant <= epsilon(1.0_dp) * maxval(abs(metric(1:d, 1:d)))**d) then
-                  error stop 'operation_reference_element: a cell is degenerate'
-               end if
-               weight(q) = rule % weight(q) * sqrt(determinant)
-               p = matmul(jacobian(1:n, 1:d), metric_inverse(1:d, 1:d))
-            end if
-            position(:, q) = x(1:n)
-            if (present(tangent)) tangent(:, :, q) = jacobian(1:n, 1:d)
-            if (present(curvature)) curvature(:, :, q) = hessian
-            connection = matmul(transpose(p), hessian)
-            do b = 1, nb
-               order = sum(this % beta(:, b))
-               if (order == 0) then
-                  jet(b, :, q) = this % value(:, q)
-               else if (order == 1) then
-                  r = findloc(this % beta(:, b), 1, dim=1)
-                  do c = 1, nf
-                     jet(b, c, q) = dot_product(p(r, 1:d), this % slope(1:d, c, q))
-                  end do
-               else
-                  i = findloc(this % beta(:, b) > 0, .true., dim=1)
-                  j = findloc(this % beta(:, b) > 0, .true., dim=1, back=.true.)
-                  do c = 1, nf
-                     k = 0
-                     do a = 1, d
-                        do v = a, d
-                           k = k + 1
-                           d2(a, v) = this % second(k, c, q) - dot_product(connection(:, k), this % slope(1:d, c, q))
-                           d2(v, a) = d2(a, v)
-                        end do
-                     end do
-                     jet(b, c, q) = dot_product(p(i, 1:d), matmul(d2, p(j, 1:d)))
-                  end do
-               end if
-            end do
+            call mapped_point(coordinates, rule % weight(q), this % value(:, q), this % slope(:, :, q), &
+                 & this % second(:, :, q), this % geometry_value(:, q), this % geometry_slope(:, :, q), &
+                 & this % geometry_second(:, :, q), this % beta, weight(q), position(:, q), jet(:, :, q), &
+                 & tangent_at, curvature_at)
+            if (present(tangent)) tangent(:, :, q) = tangent_at
+            if (present(curvature)) curvature(:, :, q) = curvature_at
          end do
 
       else
@@ -1270,6 +1213,106 @@ contains
     end associate
 
   end subroutine mapped
+
+  !===================================================================!
+  ! Maps the jets of a basis at one point by a geometry, the chain rule
+  ! of mapped: the coordinates of the geometry's coefficients, one
+  ! column each in a space of dimension n; the rule's weight there; the
+  ! basis's value, slopes and second derivatives along the parameters
+  ! xi, second(k, c) of the pair k of axes a <= b in turn, and the
+  ! geometry's alike. Returns the weight, the position, jet(b, c) the
+  ! derivative beta(:, b) along x of the basis function c, the tangent
+  ! J and the curvature H. Any basis and any geometry tabulated so are
+  ! mapped by it, a reference cell's and a span of a spline patch alike.
+  !===================================================================!
+
+  subroutine mapped_point(coordinates, rule_weight, value, slope, second, geometry_value, geometry_slope, &
+       & geometry_second, beta, weight, position, jet, tangent, curvature)
+
+    real(dp), intent(in)  :: coordinates(:,:), rule_weight, value(:), slope(:,:), second(:,:)
+    real(dp), intent(in)  :: geometry_value(:), geometry_slope(:,:), geometry_second(:,:)
+    integer , intent(in)  :: beta(:,:)
+    real(dp), intent(out) :: weight, position(:), jet(:,:), tangent(:,:), curvature(:,:)
+
+    real(dp), allocatable :: hessian(:,:), p(:,:), connection(:,:), d2(:,:)
+    real(dp)              :: jacobian(3, 3), inverse(3, 3), determinant, x(3)
+    real(dp)              :: metric(3, 3), metric_inverse(3, 3)
+    integer               :: d, n, ng, nf, nh, i, j, r, b, c, a, v, k, order
+
+    n  = size(coordinates, 1)
+    ng = size(coordinates, 2)
+    d  = size(slope, 1)
+    nf = size(value)
+    nh = d * (d + 1) / 2
+    if (any(sum(beta, dim=1) > 2)) then
+       error stop 'operation_reference_element: a cell mapped by its geometry has the derivatives of the &
+            &basis to the second'
+    end if
+    allocate(hessian(n, nh), p(n, d), connection(d, nh), d2(d, d))
+    jacobian = 0.0_dp
+    x        = 0.0_dp
+    do i = 1, ng
+       do r = 1, d
+          jacobian(1:n, r) = jacobian(1:n, r) + coordinates(1:n, i) * geometry_slope(r, i)
+       end do
+       x(1:n) = x(1:n) + coordinates(1:n, i) * geometry_value(i)
+    end do
+    hessian = 0.0_dp
+    do i = 1, ng
+       do k = 1, nh
+          hessian(:, k) = hessian(:, k) + coordinates(1:n, i) * geometry_second(k, i)
+       end do
+    end do
+    if (n == d) then
+       call inverted(jacobian, d, inverse, determinant)
+       if (abs(determinant) <= epsilon(1.0_dp) * maxval(abs(jacobian(1:d, 1:d)))**d) then
+          error stop 'operation_reference_element: a cell is degenerate'
+       end if
+       weight = rule_weight * abs(determinant)
+       do i = 1, n
+          p(i, :) = inverse(1:d, i)
+       end do
+    else
+       metric = 0.0_dp
+       metric(1:d, 1:d) = matmul(transpose(jacobian(1:n, 1:d)), jacobian(1:n, 1:d))
+       call inverted(metric, d, metric_inverse, determinant)
+       if (determinant <= epsilon(1.0_dp) * maxval(abs(metric(1:d, 1:d)))**d) then
+          error stop 'operation_reference_element: a cell is degenerate'
+       end if
+       weight = rule_weight * sqrt(determinant)
+       p = matmul(jacobian(1:n, 1:d), metric_inverse(1:d, 1:d))
+    end if
+    position  = x(1:n)
+    tangent   = jacobian(1:n, 1:d)
+    curvature = hessian
+    connection = matmul(transpose(p), hessian)
+    do b = 1, size(beta, 2)
+       order = sum(beta(:, b))
+       if (order == 0) then
+          jet(b, :) = value
+       else if (order == 1) then
+          r = findloc(beta(:, b), 1, dim=1)
+          do c = 1, nf
+             jet(b, c) = dot_product(p(r, 1:d), slope(1:d, c))
+          end do
+       else
+          i = findloc(beta(:, b) > 0, .true., dim=1)
+          j = findloc(beta(:, b) > 0, .true., dim=1, back=.true.)
+          do c = 1, nf
+             k = 0
+             do a = 1, d
+                do v = a, d
+                   k = k + 1
+                   d2(a, v) = second(k, c) - dot_product(connection(:, k), slope(1:d, c))
+                   d2(v, a) = d2(a, v)
+                end do
+             end do
+             jet(b, c) = dot_product(p(i, 1:d), matmul(d2, p(j, 1:d)))
+          end do
+       end if
+    end do
+
+  end subroutine mapped_point
 
   !===================================================================!
   ! Returns the unit vector of the axis r among d

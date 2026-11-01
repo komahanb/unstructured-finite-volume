@@ -53,7 +53,8 @@
 !                 geometry as it was, a curve discontinuous across a
 !                 knot among them; on the annulus a linear function
 !                 has its gradient and no Hessian through the rational
-!                 basis; and the L2 projection on it converges at the
+!                 basis, on its spans and at the Greville abscissae;
+!                 and the L2 projection on it converges at the
 !                 order p + 1 under h-refinement and k-refinement
 !   numbering     the coefficients of a mesh numbered by their
 !                 supports are (pN + 1)^d on a structured mesh of N
@@ -1138,7 +1139,7 @@ contains
     type(spline_patch)    :: ring, refined, cylinder, curve
     type(quadrature_rule) :: rule
     real(dp), allocatable :: ders(:,:), left(:,:), right(:,:), c(:), g(:), x(:), y(:), weight(:), position(:,:)
-    real(dp), allocatable :: jet(:,:,:), coefficient(:), collocation(:,:), solved(:)
+    real(dp), allocatable :: jet(:,:,:), coefficient(:), collocation(:,:), solved(:), jet_at(:,:), u_at(:)
     integer , allocatable :: global(:), beta(:,:)
     type(dense_factorisation) :: factors
     real(dp) :: misfit, jump, u, area, error(3), rate, slope(2), interior(3)
@@ -1245,6 +1246,24 @@ contains
     call report(abs(area - 0.75_dp * pi) < 1.0e-12_dp, "splines: the NURBS annulus has its area", nfail)
     call report(misfit < 1.0e-11_dp, "splines: through the rational basis a linear function has its gradient and &
          &no Hessian", nfail)
+
+    ! the basis at any parameters, here each control point's Greville
+    ! abscissae, the points of the region (jets_at)
+    misfit = 0.0_dp
+    do i = 1, ring % axis(1) % num_functions()
+       do j = 1, ring % axis(2) % num_functions()
+          g = [ring % axis(1) % greville(), ring % axis(2) % greville()]
+          u_at = [g(i), g(ring % axis(1) % num_functions() + j)]
+          call ring % jets_at(u_at, beta, jet_at, global)
+          x = ring % position_at(u_at)
+          coefficient = [(0.4_dp + dot_product(slope, ring % point(:, global(k))), k = 1, size(global))]
+          misfit = max(misfit, abs(dot_product(coefficient, jet_at(1, :)) - 0.4_dp - dot_product(slope, x)), &
+               & abs(dot_product(coefficient, jet_at(2, :)) - slope(1)), abs(dot_product(coefficient, jet_at(3, :)) &
+               & - slope(2)), maxval(abs(matmul(coefficient, transpose(jet_at(4:6, :))))))
+       end do
+    end do
+    call report(misfit < 1.0e-11_dp, "splines: the basis at the Greville abscissae, a linear function with its &
+         &gradient and no Hessian", nfail)
 
     ! refinement leaves the geometry as it was
     refined = ring % refined(2, ring % axis(2) % inserted([0.25_dp, 0.5_dp, 0.75_dp]))

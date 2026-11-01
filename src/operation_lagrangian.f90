@@ -8806,6 +8806,7 @@ contains
        end do
     end do
     image % elements = space % elements(points % cells, max(top - 1, 0), top)
+    image % elements % stated = max(top - 1, 0)
     volume = sum(image % elements % weight)
     law = constant(0.0_dp)
     allocate(image % tested(2, m))
@@ -8829,7 +8830,10 @@ contains
        law = law + multiplier(g) * groups(g)
     end do
     image % flux = law
-    image % rule = coefficient_form(law, first, last, max(top - 1, 0))
+    ! the layout of the coefficients the elements store, which the law
+    ! determines to the order top - 1 and a basis smooth to that order
+    ! across the cells stores as values alone
+    image % rule = coefficient_form(law, first, last, image % elements % order)
 
   end subroutine projected_form
 
@@ -8962,15 +8966,6 @@ contains
   !                                                  level that determines the free
   !                                                  component, none otherwise
   !      history         its component               none
-  !
-  ! At the first instant the family relates nothing, and a datum and a
-  ! condition on a face of the region may determine the same component
-  ! at a point on the face. Which takes it is the space method's, by
-  ! how it represents the data: a projection projects the data onto
-  ! the functions that satisfy the conditions, so the condition takes
-  ! the row and the datum's projection yields there; at the points the
-  ! data are the values themselves, which the conditions hold of, so a
-  ! condition reaches no component the data leave free.
   !
   ! A datum at another instant than the first, the two-point problem,
   ! takes its own component at the rows of the block's first instant
@@ -9852,6 +9847,8 @@ contains
        associate (face => this % condition(j) % manifold, count => size(this % condition(j) % equation))
          if (face % is_time_face()) bound = bound + count * ncells * this % rule % num_components()
          if (face % is_space_face()) bound = bound + count * nm * (1 + ncells + this % rule % num_components())
+         if (face % is_space_face() .and. allocated(this % elements)) bound = bound + count * nm * ncells &
+              & * this % rule % num_components() * this % elements % num_nodes()
          if (face % is_time_face() .and. allocated(this % elements)) bound = bound + count &
               & * this % elements % num_cells() * this % elements % num_quadrature_points() &
               & * (this % elements % num_nodes() * this % elements % num_coefficients())**2 &
@@ -10059,23 +10056,55 @@ contains
     ! placed_order gives it at each moment. A
     ! condition on a derivative above the element's order is natural:
     ! the projection satisfies it through the terms of the integration
-    ! by parts, and it is not stated as a row.
+    ! by parts, and it is not stated as a row. A method whose
+    ! coefficients are not the field's value and derivatives at its
+    ! nodes states the derivatives the condition reads through its
+    ! basis (face_rows): at each node on the face the condition is the
+    ! sum of the coefficients of the nodes around it times the basis's
+    ! derivatives there, in the row of the node the method names, the
+    ! natural ones those above the order the law determines.
     !-----------------------------------------------------------------!
 
     subroutine coefficient_condition(j)
 
       integer, intent(in) :: j
 
-      integer, allocatable :: on_face(:)
-      integer              :: i, m, n, c, coefficient, start_space, kind, order
+      integer , allocatable :: on_face(:), leaves(:,:), read_as(:), time_order(:), row_node(:), nodes(:,:)
+      real(dp), allocatable :: through(:,:,:)
+      integer               :: i, m, n, c, l, coefficient, start_space, kind, order, highest
 
       start_space = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
       on_face = this % points_on_face(j)
       do i = 1, size(this % condition(j) % equation)
+         call read_through(j, i, on_face, read_as, time_order, highest, row_node, nodes, through)
+         if (allocated(row_node) .and. highest > this % elements % stated) then
+            error stop 'operation_lagrangian: under a projection on the cells a condition on a face fixes the &
+                 &derivatives below the order the law reads; a condition on a higher derivative is natural and &
+                 &is not stated'
+         end if
          do m = 1, nm
             kind = moment_kind(m, first, depth, instant_moment, implicit_moment)
             if (kind == MOMENT_HISTORY) cycle
             do n = 1, size(on_face)
+               if (allocated(row_node)) then
+                  call this % condition_relation(this % condition(j) % equation(i), this % points % expansion % values(), &
+                       & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, leaves)
+                  f     = leaves(1, size(column_of))
+                  order = this % placed_order(j, f, this % face_order(j, i, f), kind, &
+                       & law=primary(f) - this % rule % offset_of_field(f))
+                  if (order < 0) cycle
+                  row = at(graph % vertex_of(m, row_node(n))) + this % coefficient_component(f, 0, order) + 1
+                  if (claimed(row)) cycle
+                  claimed(row) = .true.
+                  do c = 1, size(column_of)
+                     do l = 1, size(nodes, 1)
+                        call add(row, at(graph % vertex_of(m, nodes(l, n))) &
+                             & + this % coefficient_component(leaves(1, c), 0, time_order(c)) + 1, &
+                             & slopes(c) * through(read_as(c), l, n), -given)
+                     end do
+                  end do
+                  cycle
+               end if
                call this % space_face_relation(this % condition(j) % equation(i), &
                     & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, f, along)
                if (along(2) > this % elements % order) then
@@ -10101,6 +10130,59 @@ contains
     end subroutine coefficient_condition
 
     !-----------------------------------------------------------------!
+    ! Returns, for the equation i of the condition j on a face of the
+    ! region, the derivatives along space its components read, the
+    ! column c reading the derivative read_as(c) of the field at the
+    ! order time_order(c) along time, the highest order read, and the
+    ! method's statement of them at the nodes on the face (face_rows):
+    ! the row node of each, and the nodes and the weights of each
+    ! derivative; unallocated where the method's coefficients are the
+    ! field's value and derivatives at its nodes.
+    !-----------------------------------------------------------------!
+
+    subroutine read_through(j, i, on_face, read_as, time_order, highest, row_node, nodes, through)
+
+      integer               , intent(in)  :: j, i, on_face(:)
+      integer , allocatable , intent(out) :: read_as(:), time_order(:), row_node(:), nodes(:,:)
+      integer               , intent(out) :: highest
+      real(dp), allocatable , intent(out) :: through(:,:,:)
+
+      integer, allocatable :: leaves(:,:), beta(:,:), alpha(:)
+      integer              :: c, b, start_space, nb
+
+      start_space = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
+      call this % condition_relation(this % condition(j) % equation(i), this % points % expansion % values(), &
+           & positions(:, graph % vertex_of(1, on_face(1))), column_of, slopes, given, leaves)
+      allocate(beta(this % points % dimension, size(column_of)), read_as(size(column_of)), time_order(size(column_of)))
+      allocate(alpha(this % points % dimension))
+      nb      = 0
+      highest = 0
+      do c = 1, size(column_of)
+         alpha = 0
+         if (leaves(3, c) == 0 .or. (this % manifold % with_time .and. leaves(2, c) == FIRST_COORDINATE)) then
+            ! the value along space, at its order along time
+            time_order(c) = merge(leaves(3, c), 0, this % manifold % with_time .and. leaves(2, c) == FIRST_COORDINATE)
+         else
+            alpha(leaves(2, c) - start_space + 1) = leaves(3, c)
+            time_order(c) = leaves(4, c)
+            highest       = max(highest, leaves(3, c))
+         end if
+         read_as(c) = 0
+         do b = 1, nb
+            if (all(beta(:, b) == alpha)) read_as(c) = b
+         end do
+         if (read_as(c) == 0) then
+            nb          = nb + 1
+            beta(:, nb) = alpha
+            read_as(c)  = nb
+         end if
+      end do
+      call this % differences % face_rows(this % points % cells, on_face, highest, beta(:, 1:nb), row_node, nodes, &
+           & through)
+
+    end subroutine read_through
+
+    !-----------------------------------------------------------------!
     ! The rows the conditions on the faces of the region take at the
     ! manifold's first instant: the row of each component they fix at
     ! the nodes on the faces.
@@ -10108,8 +10190,9 @@ contains
 
     subroutine taken_at_first_instant()
 
-      integer, allocatable :: on_face(:)
-      integer              :: jj, ii, n, coefficient, start_space, m1
+      integer , allocatable :: on_face(:), read_as(:), time_order(:), row_node(:), nodes(:,:), leaves(:,:)
+      real(dp), allocatable :: through(:,:,:)
+      integer               :: jj, ii, n, coefficient, start_space, m1, highest, node
 
       start_space = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
       m1 = instant_moment(1)
@@ -10117,12 +10200,22 @@ contains
          if (.not. this % condition(jj) % manifold % is_space_face()) cycle
          on_face = this % points_on_face(jj)
          do ii = 1, size(this % condition(jj) % equation)
+            call read_through(jj, ii, on_face, read_as, time_order, highest, row_node, nodes, through)
             do n = 1, size(on_face)
-               call this % space_face_relation(this % condition(jj) % equation(ii), &
-                    & positions(:, graph % vertex_of(m1, on_face(n))), column_of, slopes, given, f, along)
                coefficient = 0
-               if (along(2) > 0) coefficient = (along(1) - start_space) * this % elements % order + along(2)
-               taken(at(graph % vertex_of(m1, on_face(n))) + this % coefficient_component(f, coefficient, &
+               node        = on_face(n)
+               if (allocated(row_node)) then
+                  call this % condition_relation(this % condition(jj) % equation(ii), &
+                       & this % points % expansion % values(), positions(:, graph % vertex_of(m1, on_face(n))), &
+                       & column_of, slopes, given, leaves)
+                  f    = leaves(1, size(column_of))
+                  node = row_node(n)
+               else
+                  call this % space_face_relation(this % condition(jj) % equation(ii), &
+                       & positions(:, graph % vertex_of(m1, on_face(n))), column_of, slopes, given, f, along)
+                  if (along(2) > 0) coefficient = (along(1) - start_space) * this % elements % order + along(2)
+               end if
+               taken(at(graph % vertex_of(m1, node)) + this % coefficient_component(f, coefficient, &
                     & this % placed_order(jj, f, this % face_order(jj, ii, f), MOMENT_FIRST, &
                     & law=primary(f) - this % rule % offset_of_field(f))) + 1) = .true.
             end do
@@ -10806,7 +10899,12 @@ contains
   !                                                      = given
   !
   ! The components are in the order of the condition's own tuple;
-  ! leaves(:, k) is the field, the coordinate and the order of each.
+  ! leaves(:, k) is the field, the coordinate and the order of each,
+  ! and its order along the first coordinate too, time's, for a
+  ! derivative along space. A derivative along space that the rule's
+  ! tuple does not store has the column -1: a method whose basis is
+  ! smooth across its cells stores the values alone and states such a
+  ! derivative through its basis (face_rows).
   ! Invalid input: a condition that reads no component of the unknowns.
   !===================================================================!
 
@@ -10836,14 +10934,18 @@ contains
     given  = -value
     slopes = grad(reads)
     v = g % vertices()
-    allocate(columns(size(reads)), leaves(3, size(reads)))
+    allocate(columns(size(reads)), leaves(4, size(reads)))
     do k = 1, size(reads)
        do i = 1, size(v)
           if (v(i) % kind /= VERTEX_LEAF .or. v(i) % position /= ARGUMENT_STATE) cycle
           along = merge(FIRST_COORDINATE, v(i) % along, v(i) % order == 0)
           if (g % component_at(along, v(i) % order, v(i) % field, v(i) % mixed_order) /= reads(k)) cycle
-          leaves(:, k) = [v(i) % field, along, v(i) % order]
-          columns(k)   = this % rule % component_at(along, v(i) % order, v(i) % field, v(i) % mixed_order)
+          leaves(:, k) = [v(i) % field, along, v(i) % order, v(i) % mixed_order]
+          columns(k)   = -1
+          if (along == FIRST_COORDINATE .or. (along <= this % rule % num_coordinates() .and. &
+               & v(i) % order <= this % rule % degree_along(along) .and. &
+               & v(i) % mixed_order <= this % rule % mixed_degree(v(i) % field))) &
+               & columns(k) = this % rule % component_at(along, v(i) % order, v(i) % field, v(i) % mixed_order)
           exit
        end do
     end do
@@ -10872,6 +10974,10 @@ contains
 
     call this % condition_relation(equation, this % points % expansion % values(), position, columns, slopes, given, &
          & leaves)
+    if (any(columns < 0)) then
+       error stop 'operation_lagrangian: a condition on a face reads a derivative along space that the tuple of a &
+            &point does not store'
+    end if
     field      = leaves(1, size(columns))
     determined = [FIRST_COORDINATE, 0]
     do k = 1, size(columns)
@@ -10943,6 +11049,10 @@ contains
     integer              :: k, row_field, row_degree
 
     call this % condition_relation(equation, values, position, columns, slopes, given, leaves)
+    if (any(columns < 0)) then
+       error stop 'operation_lagrangian: a condition on a face reads a derivative along space that the tuple of a &
+            &point does not store'
+    end if
     row_field  = 0
     row_degree = -1
     do k = 1, size(columns)

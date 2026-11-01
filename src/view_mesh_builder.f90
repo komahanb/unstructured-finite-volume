@@ -31,6 +31,9 @@ module view_mesh_builder
   use view_mesh_loader , only : mesh_loader
   use view_gmsh_loader , only : gmsh_loader
   use view_mesh_geometry, only : element_dimension
+  use operation_reference_element, only : reference_element, numbered_cells, quadrature_rule, &
+       & CELL_SEGMENT, CELL_QUADRANGLE, CELL_HEXAHEDRON
+  use operation_spline   , only : spline_patch
   use relation_binary  , only : transpose_padded
   use view_mesh_geometry, only : derive_faces, derive_face_cells, &
        & mesh_from_incidence
@@ -42,6 +45,8 @@ module view_mesh_builder
   public :: mesh_from_gmsh
   public :: mesh_from_points
   public :: mesh_of_corners
+  public :: mesh_of_nodes
+  public :: mesh_of_patch
 
 contains
 
@@ -448,5 +453,251 @@ contains
     c % cell_kinds       = m % cell_kinds
 
   end function mesh_of_corners
+
+  !===================================================================!
+  ! Returns the nodes of the lattice values of a degree on the cells of
+  ! a mesh as its points: each coefficient of the elements, numbered by
+  ! its support (numbered_cells) so that cells sharing an edge or a
+  ! face share its nodes whatever their kinds, at its node's image
+  ! under its cell's map by the vertices, with a share of the volumes
+  ! of the cells around it; the cells of m its elements, each over its
+  ! nodes in the order of the element's coefficients. A line of points
+  ! has the segments between consecutive points as its cells, their
+  ! ends their vertices. Invalid input: a mesh of several coordinates
+  ! without its corners.
+  !
+  !     4 ----- 3       degree 2: the nodes the corners, the midpoints
+  !     |   .   |       of the edges and the centre, each a point of the
+  !     .   .   .       result, the cell over its nine
+  !     |   .   |
+  !     1 ----- 2
+  !===================================================================!
+
+  impure type(mesh) function mesh_of_nodes(m, degree) result(c)
+
+    type(mesh), intent(in) :: m
+    integer   , intent(in) :: degree
+
+    type(reference_element), allocatable :: elements(:), vertex_values(:)
+    integer , allocatable :: global(:,:), of(:), kinds(:), vertices(:,:), cell_kind(:)
+    real(dp), allocatable :: centre(:), volume(:), cell_volume(:), image(:), blend(:), corner(:,:), x(:)
+    integer               :: d, ncell, e, k, count, nf, nv, f, node, i, j
+
+    d = m % dimension
+    if (m % has_corners()) then
+       ncell     = size(m % num_cell_corners)
+       cell_kind = m % cell_kinds
+       vertices  = m % cell_corners
+       corner    = m % corners(1:d, :)
+       call values_of(m % cell_volume(), cell_volume)
+    else if (d == 1) then
+       ! the segments between consecutive points, every face with a
+       ! cell at each end, from the lower point to the upper
+       call values_of(m % cell_centres, x)
+       ncell = 0
+       allocate(vertices(2, m % num_edges()), cell_volume(m % num_edges()))
+       do e = 1, m % num_edges()
+          if (.not. m % edge_has_head(e)) cycle
+          i = m % edge_tail(e)
+          j = m % edge_head(e)
+          ncell = ncell + 1
+          vertices(:, ncell)  = merge([i, j], [j, i], x(i) < x(j))
+          cell_volume(ncell)  = abs(x(j) - x(i))
+       end do
+       vertices    = vertices(:, 1:ncell)
+       cell_volume = cell_volume(1:ncell)
+       cell_kind   = spread(CELL_SEGMENT, 1, ncell)
+       corner      = reshape(x, [1, size(x)])
+    else
+       error stop 'view_mesh_builder: the nodes of a mesh of several coordinates are formed on its cells where &
+            &the mesh keeps its corners, as a mesh read from a file does'
+    end if
+    ! one element per kind of cell
+    kinds = [integer ::]
+    allocate(of(ncell))
+    do e = 1, ncell
+       if (.not. any(kinds == cell_kind(e))) kinds = [kinds, cell_kind(e)]
+       of(e) = findloc(kinds, cell_kind(e), dim=1)
+    end do
+    ! and the values at its vertices, which blend the vertices into
+    ! each node
+    allocate(elements(size(kinds)), vertex_values(size(kinds)))
+    do k = 1, size(kinds)
+       elements(k)      = reference_element(kinds(k), 0, degree=degree)
+       vertex_values(k) = reference_element(kinds(k), 0)
+    end do
+    call numbered_cells(elements, of, vertices, global, count)
+
+    ! each node at its image under its cell's map, each cell's volume
+    ! shared among its nodes
+    allocate(centre(d * count), volume(count), source=0.0_dp)
+    do e = 1, ncell
+       associate (el => elements(of(e)))
+         nv = el % num_vertices()
+         nf = el % num_coefficients()
+         do f = 1, nf
+            node  = global(f, e)
+            blend = vertex_values(of(e)) % jet(el % node(:, f), spread(0, 1, el % dimension))
+            image = matmul(corner(:, vertices(1:nv, e)), blend)
+            centre(d * (node - 1) + 1:d * node) = image
+            volume(node) = volume(node) + cell_volume(e) / real(nf, dp)
+         end do
+       end associate
+    end do
+    c = mesh_of_points(d, centre, volume, global, [(elements(of(e)) % num_coefficients(), e = 1, ncell)], &
+         & cell_kind)
+
+  end function mesh_of_nodes
+
+  !===================================================================!
+  ! Returns the control points of a patch as the points of a mesh: each
+  ! at the patch's image of its Greville abscissae, with a share of the
+  ! measure of the spans its function is not zero on, and the spans its
+  ! cells, each over the control points of its functions
+  !===================================================================!
+
+  impure type(mesh) function mesh_of_patch(patch) result(c)
+
+    type(spline_patch), intent(in) :: patch
+
+    type(quadrature_rule) :: rule
+    real(dp), allocatable :: centre(:), volume(:), x(:), weight(:), position(:,:), jet(:,:,:), u(:)
+    integer , allocatable :: cells(:,:), global(:), beta(:,:)
+    integer               :: n, d, a, v, e, i1, i2, i3, index(3), extent(3), kind, top
+
+    d = size(patch % point, 1)
+    n = patch % num_points()
+    allocate(centre(d * n), volume(n), source=0.0_dp)
+    ! each control point at the image of its Greville abscissae
+    extent = 1
+    do a = 1, patch % dimension
+       extent(a) = patch % axis(a) % num_functions()
+    end do
+    allocate(u(patch % dimension))
+    do i1 = 1, extent(1)
+       do i2 = 1, extent(2)
+          do i3 = 1, extent(3)
+             index = [i1, i2, i3]
+             do a = 1, patch % dimension
+                u(a) = abscissa(patch, a, index(a))
+             end do
+             x = patch % position_at(u)
+             v = patch % point_index(index)
+             centre(d * (v - 1) + 1:d * v) = x
+          end do
+       end do
+    end do
+    ! the spans, each over the control points of its functions, each
+    ! span's measure shared among them
+    kind = merge(CELL_SEGMENT, merge(CELL_QUADRANGLE, CELL_HEXAHEDRON, patch % dimension == 2), patch % dimension == 1)
+    top  = maxval([(patch % axis(a) % degree, a = 1, patch % dimension)])
+    rule = quadrature_rule(kind, top + 1)
+    allocate(beta(d, 1), source=0)
+    allocate(cells(patch % num_local(), patch % num_cells()))
+    do e = 1, patch % num_cells()
+       call patch % mapped(e, rule, beta, weight, position, jet, global)
+       cells(:, e) = global
+       volume(global) = volume(global) + sum(weight) / real(size(global), dp)
+    end do
+    c = mesh_of_points(d, centre, volume, cells, spread(patch % num_local(), 1, patch % num_cells()), &
+         & spread(kind, 1, patch % num_cells()))
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Returns the Greville abscissa of the function j along the
+    ! parameter a
+    !-----------------------------------------------------------------!
+
+    real(dp) function abscissa(patch, a, j)
+      type(spline_patch), intent(in) :: patch
+      integer           , intent(in) :: a, j
+      real(dp), allocatable          :: g(:)
+      g = patch % axis(a) % greville()
+      abscissa = g(j)
+    end function abscissa
+
+  end function mesh_of_patch
+
+  !===================================================================!
+  ! Returns a mesh of the points given, their positions centre, d per
+  ! point, and their volumes, whose cells over them, cell e over the
+  ! points cells(1:size(e), e) of the kind kinds(e), are its elements:
+  ! its faces join every two points of a cell, once, each measured from
+  ! the points it joins
+  !===================================================================!
+
+  impure type(mesh) function mesh_of_points(d, centre, volume, cells, sizes, kinds) result(c)
+
+    integer , intent(in) :: d, cells(:,:), sizes(:), kinds(:)
+    real(dp), intent(in) :: centre(:), volume(:)
+
+    integer , allocatable :: count_of(:), start(:), other(:), tails(:), heads(:)
+    real(dp), allocatable :: areas(:), deltas(:), normals(:), face_centres(:), weights(:)
+    real(dp)              :: span(3)
+    integer               :: n, ncell, e, i, j, a, b, k, f, nf, low, high
+
+    n     = size(volume)
+    ncell = size(cells, 2)
+    allocate(count_of(n), source=0)
+    do e = 1, ncell
+       do i = 1, sizes(e)
+          do j = 1, sizes(e)
+             a = cells(i, e)
+             b = cells(j, e)
+             if (a < b) count_of(a) = count_of(a) + 1
+          end do
+       end do
+    end do
+    allocate(start(n + 1))
+    start(1) = 1
+    do k = 1, n
+       start(k + 1) = start(k) + count_of(k)
+    end do
+    allocate(other(start(n + 1) - 1))
+    count_of = 0
+    do e = 1, ncell
+       do i = 1, sizes(e)
+          do j = 1, sizes(e)
+             a = cells(i, e)
+             b = cells(j, e)
+             if (a >= b) cycle
+             other(start(a) + count_of(a)) = b
+             count_of(a) = count_of(a) + 1
+          end do
+       end do
+    end do
+    allocate(tails(size(other)), heads(size(other)))
+    nf = 0
+    do a = 1, n
+       low  = start(a)
+       high = start(a + 1) - 1
+       do f = low, high
+          if (any(other(low:f - 1) == other(f))) cycle
+          nf = nf + 1
+          tails(nf) = a
+          heads(nf) = other(f)
+       end do
+    end do
+    allocate(areas(nf), deltas(nf), normals(d * nf), face_centres(d * nf), weights(nf))
+    do f = 1, nf
+       span(1:d) = centre(d * (heads(f) - 1) + 1:d * heads(f)) - centre(d * (tails(f) - 1) + 1:d * tails(f))
+       areas(f)  = 1.0_dp
+       deltas(f) = norm2(span(1:d))
+       normals(d * (f - 1) + 1:d * f)      = span(1:d) / deltas(f)
+       face_centres(d * (f - 1) + 1:d * f) = centre(d * (tails(f) - 1) + 1:d * tails(f)) + span(1:d) / 2.0_dp
+       weights(f) = 0.5_dp
+    end do
+    c = mesh(n, tails=tails(1:nf), heads=heads(1:nf), volumes=volume, cell_centres=centre, areas=areas, &
+         & deltas=deltas, normals=normals, face_centres=face_centres, weights=weights, dimension=d)
+    allocate(c % corners(3, n), source=0.0_dp)
+    do k = 1, n
+       c % corners(1:d, k) = centre(d * (k - 1) + 1:d * k)
+    end do
+    c % cell_corners     = cells
+    c % num_cell_corners = sizes
+    c % cell_kinds       = kinds
+
+  end function mesh_of_points
 
 end module view_mesh_builder

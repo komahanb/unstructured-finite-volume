@@ -1,6 +1,8 @@
 #!/bin/bash
-# build the library and the element suite, run the laws, then the
-# naming law.
+# build the library, the element suite and its two programs; run the
+# laws, then the heat equation on the new bases, its meshes made by
+# gmsh from the square of graph-scheme, then the clamped beam and plate
+# by splines, then the naming law.
 set -e
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -13,5 +15,12 @@ make -C "$here" clean >/dev/null 2>&1 || true
 make -C "$here" >/dev/null
 
 cd "$here" && ./run
+
+for n in 4 8; do
+    gmsh -2 "$here/../graph-scheme/square.geo" -setnumber n $n -setnumber quadrangles 1 -o square_q$n.msh > /dev/null
+    gmsh -2 "$here/../graph-scheme/square.geo" -setnumber n $n -setnumber quadrangles 0 -o square_t$n.msh > /dev/null
+done
+./run_transient
+./run_plate
 
 bash "$here/../../check_naming.sh" "$here/../.."

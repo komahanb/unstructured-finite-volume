@@ -72,7 +72,8 @@ module operation_manifold
   use operation_field    , only : unknown_field, coordinate_field
   use operation_field    , only : WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
   use view_mesh          , only : mesh, values_of
-  use view_mesh_builder  , only : mesh_from_gmsh, mesh_from_points, mesh_of_corners
+  use view_mesh_builder  , only : mesh_from_gmsh, mesh_from_points, mesh_of_corners, mesh_of_nodes, mesh_of_patch
+  use operation_spline   , only : spline_patch
   use view_directed_stored , only : stored_directed_graph
   use view_directed_product, only : product_graph, FIRST_FACTOR, SECOND_FACTOR
 
@@ -81,7 +82,7 @@ module operation_manifold
   private
 
   public :: continuous_manifold, discrete_manifold
-  public :: interval, region, points, mesh, corners, parameter
+  public :: interval, region, points, mesh, corners, nodes, control_points, parameter
 
   ! The longest name of an unknown or a design coordinate
   integer, parameter :: MAX_NAME = 32
@@ -123,6 +124,9 @@ module operation_manifold
   type :: points
      integer               :: n = 0
      real(dp), allocatable :: position(:)
+     ! the degree of the lattice values on the segments between the
+     ! points, nodes(points(n), degree): one, the points themselves
+     integer               :: degree = 1
   end type points
 
   interface points
@@ -139,6 +143,20 @@ module operation_manifold
   interface corners
      module procedure corners_of
   end interface corners
+
+  ! The nodes of the lattice values of a degree on the cells of a mesh,
+  ! or on the segments between the points of an interval, as the points
+  ! of a region, the cells the elements of their nodes
+  interface nodes
+     module procedure nodes_of
+     module procedure nodes_of_points
+  end interface nodes
+
+  ! The control points of a spline patch as the points of a region, the
+  ! spans its cells
+  interface control_points
+     module procedure control_points_of
+  end interface control_points
 
   !-------------------------------------------------------------------!
   ! Type that models the design: a coordinate fixed at a value, a point
@@ -363,6 +381,58 @@ contains
     points = mesh_of_corners(cells)
 
   end function corners_of
+
+  !===================================================================!
+  ! Returns the nodes of the lattice values of a degree on the cells of
+  ! a mesh as its points (mesh_of_nodes)
+  !===================================================================!
+
+  function nodes_of(cells, degree) result(points)
+
+    type(mesh), intent(in) :: cells
+    integer   , intent(in) :: degree
+    type(mesh)             :: points
+
+    points = mesh_of_nodes(cells, degree)
+
+  end function nodes_of
+
+  !===================================================================!
+  ! Returns the points of an interval with the nodes of the lattice
+  ! values of a degree on the segments between them, which the
+  ! discrete image forms (mesh_of_nodes)
+  !===================================================================!
+
+  function nodes_of_points(line, degree) result(with_nodes)
+
+    type(points), intent(in) :: line
+    integer     , intent(in) :: degree
+    type(points)             :: with_nodes
+
+    character(len=250) :: message
+
+    if (degree < 1) then
+       write(message,'(a,i0)') 'operation_manifold: the lattice values are of degree one at least; degree = ', degree
+       error stop trim(message)
+    end if
+    with_nodes        = line
+    with_nodes % degree = degree
+
+  end function nodes_of_points
+
+  !===================================================================!
+  ! Returns the control points of a patch as the points of a region
+  ! (mesh_of_patch)
+  !===================================================================!
+
+  function control_points_of(patch) result(points)
+
+    type(spline_patch), intent(in) :: patch
+    type(mesh)                     :: points
+
+    points = mesh_of_patch(patch)
+
+  end function control_points_of
 
   !===================================================================!
   ! Creates a design parameter, named as a coordinate is, other than t,
@@ -877,6 +947,7 @@ contains
                   &read from a geometry file is discretized by a mesh'
           end if
           image % cells = mesh_from_points(positions_on(space, this % geometry % extent))
+          if (space % degree > 1) image % cells = mesh_of_nodes(image % cells, space % degree)
        class default
           error stop 'operation_manifold: a region is discretized by a mesh or by points'
        end select

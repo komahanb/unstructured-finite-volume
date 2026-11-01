@@ -42,13 +42,20 @@
 ! cubic. A row is then the law's value, or its slope, about the node.
 !
 ! In several coordinates the cells are those of a mesh read from a
-! file and its corners are the nodes, the points of the region. The
-! element is of degree one, the value at its corners its coefficients:
-! the polynomials of degree one on a triangle and a tetrahedron, the
-! bilinear and trilinear ones on a quadrangle and a hexahedron, on the
-! reference cell of unit side mapped to each cell by its own basis. The
-! quadrature is the tensor product of Gauss-Legendre rules of three
-! points, collapsed onto the reference triangle and tetrahedron.
+! file, of any kind, segments, triangles, quadrangles, tetrahedra,
+! hexahedra, prisms and pyramids, all of one kind, and the nodes of the
+! lattice values of the element's degree on them are the points of the
+! region: the corners at degree one (corners(mesh(file))), and above
+! it the nodes along the edges, on the faces and inside as well
+! (nodes(mesh(file), degree)), each shared by the cells around it. The
+! element is the values at its nodes, the polynomials of degree p on a
+! simplex, of degree p along each axis on a box, the Gauss-Lobatto
+! points along each axis its nodes, the spectral element, on the
+! reference cell mapped to each cell by the values at its vertices. On
+! a line the same element reads the nodes on the segments between the
+! points, nodes(points(n), degree). The quadrature is the tensor
+! product of Gauss-Legendre rules of three points at degree one and of
+! p + 2 above, collapsed onto a simplex and a pyramid.
 !
 ! The coefficients of a node are independent unknowns, each determined
 ! by the law tested with its own basis function, so the method states
@@ -69,7 +76,7 @@ module operation_finite_element
   use view_mesh                         , only : mesh, values_of
   use operation_stencil                 , only : stencil
   use operation_reference_element       , only : reference_element, quadrature_rule, element_table, CELL_SEGMENT
-  use operation_derivative_approximation, only : derivative_approximation, element_quadrature
+  use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested
 
   implicit none
 
@@ -167,8 +174,9 @@ contains
   !                                    of coefficient k at node i, at
   !                                    point q of cell e
   !
-  ! A mesh of several coordinates is passed to corner_elements. Invalid
-  ! input: a degree other than 2 order + 1, the degree of the
+  ! A mesh of several coordinates, or a line of the nodes of the lattice
+  ! values (nodes(points(n), degree)), is passed to corner_elements.
+  ! Invalid input: a degree other than 2 order + 1, the degree of the
   ! polynomials the coefficients of two nodes determine.
   !===================================================================!
 
@@ -186,7 +194,7 @@ contains
     integer                 :: ncells, nq, e, q, i, k, o
     character(len=250)      :: message
 
-    if (cells % dimension > 1) then
+    if (cells % dimension > 1 .or. cells % has_corners()) then
        set = corner_elements(this, cells, order, derivatives)
        return
     end if
@@ -249,73 +257,13 @@ contains
   end function elements
 
   !===================================================================!
-  ! Forms the test functions of a set of elements: each coefficient's
-  ! basis function divided by its moment of the coefficient's order
-  ! about its node, summed over the node's cells, times the weight.
-  ! centre is the positions of the points, the dimension's coordinates
-  ! of each.
-  !
-  !      moment(k, p)  =  sum over the cells of node p of
-  !                       integral of phi_k (x_axis - c_axis)^o / o!
-  !
-  ! The coefficient k is numbered as the value first, then order
-  ! coefficients along each axis in turn: k = 0 is the value, and
-  ! k > 0 the order o = k - (axis - 1) order along axis
-  ! (k - 1) / order + 1.
-  !===================================================================!
-
-  subroutine tested(set, centre)
-
-    type(element_quadrature), intent(inout) :: set
-    real(dp)                , intent(in)    :: centre(:)
-
-    real(dp), allocatable :: moment(:,:)
-    real(dp)              :: factorial
-    integer               :: e, q, i, k, o, p, axis, d, m
-
-    d = set % dimension
-    allocate(moment(0:set % num_coefficients() - 1, size(centre) / d), source=0.0_dp)
-    do e = 1, set % num_cells()
-       do i = 1, set % num_nodes()
-          p = set % node(i, e)
-          do k = 0, set % num_coefficients() - 1
-             axis = 1
-             o    = 0
-             if (k > 0) then
-                axis = (k - 1) / set % order + 1
-                o    = k - (axis - 1) * set % order
-             end if
-             factorial = 1.0_dp
-             do m = 2, o
-                factorial = factorial * real(m, dp)
-             end do
-             do q = 1, set % num_quadrature_points()
-                moment(k, p) = moment(k, p) + set % weight(q, e) * set % basis(0, k, i, q, e) &
-                     & * (set % position(axis, q, e) - centre(d * (p - 1) + axis))**o / factorial
-             end do
-          end do
-       end do
-    end do
-    allocate(set % test, mold=set % basis)
-    do e = 1, set % num_cells()
-       do q = 1, set % num_quadrature_points()
-          do i = 1, set % num_nodes()
-             do k = 0, set % num_coefficients() - 1
-                set % test(:, k, i, q, e) = set % weight(q, e) * set % basis(:, k, i, q, e) / moment(k, set % node(i, e))
-             end do
-          end do
-       end do
-    end do
-
-  end subroutine tested
-
-  !===================================================================!
-  ! Returns the elements of a mesh of several coordinates: the cells
-  ! the mesh of corners keeps, all of one kind, triangles, quadrangles,
-  ! tetrahedra or hexahedra, each with its corners as its nodes, the
-  ! value its one coefficient, and the jet of its basis to the first
-  ! derivatives at the quadrature points. The reference cells, their
-  ! corners in the order stored:
+  ! Returns the elements of a mesh of the nodes of the lattice values:
+  ! the cells the mesh keeps, all of one kind, segments, triangles,
+  ! quadrangles, tetrahedra, hexahedra, prisms or pyramids, each over
+  ! the nodes of the element's degree, the value at each its one
+  ! coefficient, and the jet of its basis to the first derivatives at
+  ! the quadrature points. The reference cells, their corners in the
+  ! order stored:
   !
   !      triangle         quadrangle         tetrahedron      hexahedron
   !      3                4 ------ 3         4                bottom 1 2 3 4
@@ -325,15 +273,15 @@ contains
   !      1 ----- 2        1 ------ 2         1 ----- 2        at z = 1
   !
   ! The basis on the reference cell is dual to the values at the
-  ! reference corners; a cell is the image of the reference cell under
-  ! its own basis,
+  ! reference nodes; a cell is the image of the reference cell under the
+  ! values at its vertices,
   !
   !      x(xi)  =  sum over the corners a of  psi_a(xi) x_a ,
   !
   ! and the derivatives along x are those along xi through the inverse
   ! transpose of that map's jacobian. Invalid input: coefficients of a
-  ! derivative, a degree other than one, second derivatives, a mesh
-  ! without its cells, or cells of several kinds or of another kind.
+  ! derivative, second derivatives, a mesh without its cells, cells of
+  ! several kinds, or cells over other nodes than the degree's.
   !===================================================================!
 
   function corner_elements(this, cells, order, derivatives) result(set)
@@ -346,15 +294,15 @@ contains
     type(reference_element) :: element
     type(element_table)     :: table
     real(dp), allocatable   :: centre(:), weight(:), position(:,:), jet(:,:,:)
-    integer , allocatable   :: beta(:,:)
-    integer                 :: d, nn, ne, nq, kind, e, b, r
+    integer , allocatable   :: beta(:,:), vertex_node(:)
+    integer                 :: d, nn, ne, nq, kind, e, b, r, c
 
-    if (order /= 0 .or. this % degree /= 1) then
-       error stop 'operation_finite_element: in several coordinates the element is of degree one, the values at &
-            &the corners its coefficients: a law of the first derivatives along space'
+    if (order /= 0) then
+       error stop 'operation_finite_element: the element of the lattice values is the values at its nodes, &
+            &a law of the first derivatives along space'
     end if
     if (derivatives > 1) then
-       error stop 'operation_finite_element: in several coordinates the law in flux form reads the first &
+       error stop 'operation_finite_element: under the lattice values the law in flux form reads the first &
             &derivatives along space at most'
     end if
     if (.not. cells % has_corners()) then
@@ -367,23 +315,34 @@ contains
     if (any(cells % cell_kinds /= kind)) then
        error stop 'operation_finite_element: the cells of a mesh are elements of one kind'
     end if
-    if (kind < 2 .or. kind > 5) then
-       error stop 'operation_finite_element: the elements are triangles, quadrangles, tetrahedra or hexahedra'
+    if (kind < 1 .or. kind > 7) then
+       error stop 'operation_finite_element: the elements are segments, triangles, quadrangles, tetrahedra, &
+            &hexahedra, prisms or pyramids'
     end if
 
-    ! The element of the values at the corners, at the product of
-    ! Gauss-Legendre rules of three points, collapsed on a simplex; the
-    ! value and the first derivatives along each axis named
-    element = reference_element(kind, 0)
+    ! The element of the values at the nodes of the degree, the corners
+    ! at degree one, at the product of Gauss-Legendre rules of three
+    ! points, collapsed on a simplex, and of p + 2 above, the value and
+    ! the first derivatives along each axis named; the cell is mapped by
+    ! its vertices, the nodes of its vertex coefficients
+    element = reference_element(kind, 0, degree=this % degree)
     if (element % dimension /= d) then
        error stop 'operation_finite_element: the cells of the mesh are of its dimension'
     end if
-    nn = element % num_vertices()
+    nn = element % num_coefficients()
+    if (any(cells % num_cell_corners /= nn)) then
+       error stop 'operation_finite_element: the cells of the mesh are over the nodes of the element''s degree, &
+            &nodes(mesh(file), degree) for a degree above one'
+    end if
+    allocate(vertex_node(element % num_vertices()))
+    do c = 1, nn
+       if (element % at(c) > 0) vertex_node(element % at(c)) = c
+    end do
     allocate(beta(d, 1 + d * derivatives), source=0)
     do r = 1, d * derivatives
        beta(r, 1 + r) = 1
     end do
-    table = element % tabulated(quadrature_rule(kind, 3), beta)
+    table = element % tabulated(quadrature_rule(kind, merge(3, this % degree + 2, this % degree == 1)), beta)
     nq    = table % rule % num_points()
 
     ! Each cell, the image of the reference cell under its own basis
@@ -394,7 +353,7 @@ contains
     allocate(set % basis(0:d * derivatives, 0:0, nn, nq, ne), source=0.0_dp)
     do e = 1, ne
        set % node(:, e) = cells % cell_corners(1:nn, e)
-       call table % mapped(cells % corners(1:d, set % node(:, e)), weight, position, jet)
+       call table % mapped(cells % corners(1:d, set % node(vertex_node, e)), weight, position, jet)
        set % weight(:, e)      = weight
        set % position(:, :, e) = position
        do b = 1, size(beta, 2)

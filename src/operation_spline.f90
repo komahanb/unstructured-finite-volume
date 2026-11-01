@@ -111,8 +111,10 @@ module operation_spline
      procedure :: num_cells
      procedure :: num_local
      procedure :: point_index
+     procedure :: net_indices
      procedure :: span_functions
      procedure :: mapped
+     procedure :: jets_at
      procedure :: position_at
      procedure :: refined
 
@@ -483,6 +485,21 @@ contains
   end function point_index
 
   !===================================================================!
+  ! Returns the indices along the parameters of the control point v,
+  ! the members of the vertex v of the net, one past the patch's
+  ! dimension
+  !===================================================================!
+
+  pure function net_indices(this, v) result(index)
+    class(spline_patch), intent(in) :: this
+    integer            , intent(in) :: v
+    integer                         :: index(3), plane
+    plane = this % net % member(FIRST_FACTOR, v)
+    index = [this % net_plane % member(FIRST_FACTOR, plane), this % net_plane % member(SECOND_FACTOR, plane), &
+         &   this % net % member(SECOND_FACTOR, v)]
+  end function net_indices
+
+  !===================================================================!
   ! Returns the span indices along the parameters of the cell e, the
   ! members of the vertex e of the cells
   !===================================================================!
@@ -507,13 +524,35 @@ contains
     integer            , intent(in) :: e
     integer, allocatable            :: global(:)
 
-    integer :: s(3), first(3), extent(3), l1, l2, l3, c, a
+    integer :: s(3), knot(3), a
 
-    s      = span_indices(this, e)
+    s    = span_indices(this, e)
+    knot = 0
+    do a = 1, this % dimension
+       knot(a) = this % axis(a) % span_knot(s(a))
+    end do
+    global = functions_of(this, knot)
+
+  end function span_functions
+
+  !===================================================================!
+  ! Returns the control points of the functions not zero on the span of
+  ! knot index knot(a) along each parameter a, the product of the
+  ! p + 1 along each, the first outer
+  !===================================================================!
+
+  pure function functions_of(this, knot) result(global)
+
+    type(spline_patch), intent(in) :: this
+    integer           , intent(in) :: knot(3)
+    integer, allocatable           :: global(:)
+
+    integer :: first(3), extent(3), l1, l2, l3, c, a
+
     first  = 1
     extent = 1
     do a = 1, this % dimension
-       first(a)  = this % axis(a) % span_knot(s(a)) - this % axis(a) % degree + 1
+       first(a)  = knot(a) - this % axis(a) % degree + 1
        extent(a) = this % axis(a) % degree + 1
     end do
     allocate(global(product(extent)))
@@ -527,7 +566,7 @@ contains
        end do
     end do
 
-  end function span_functions
+  end function functions_of
 
   !===================================================================!
   ! Returns the basis of the cell e at the points of a rule of its
@@ -536,13 +575,8 @@ contains
   ! a cell (mapped_point), the patch's rational basis its own geometry:
   ! the weight, the position, jet(b, c, q) the derivative beta(:, b)
   ! along x of the function c, the control point of each function
-  ! (global), and the tangent and the curvature where given. The
-  ! derivatives of R_i = w_i N_i / W along the parameters are the
-  ! quotient rule's:
-  !
-  !      R_a  = w_i (N_a W - N W_a) / W^2
-  !      R_ab = w_i (N_ab / W - (N_a W_b + N_b W_a + N W_ab) / W^2
-  !                  + 2 N W_a W_b / W^3)
+  ! (global), and the tangent and the curvature where given, each
+  ! point formed by point_jets
   !===================================================================!
 
   subroutine mapped(this, e, rule, beta, weight, position, jet, global, tangent, curvature)
@@ -555,68 +589,141 @@ contains
     integer , allocatable, intent(out)           :: global(:)
     real(dp), allocatable, intent(out), optional :: tangent(:,:,:), curvature(:,:,:)
 
-    real(dp), allocatable :: ders(:,:,:), n0(:), n1(:,:), n2(:,:), r0(:), r1(:,:), r2(:,:), w(:)
     real(dp), allocatable :: t(:,:), h(:,:)
-    real(dp)              :: u(3), span(3), big_w, big_w1(3), big_w2(6), rule_weight
-    integer               :: s(3), knot(3), d, n, nl, nh, q, a, b, k, pmax
+    real(dp)              :: u(3), span(3)
+    integer               :: s(3), knot(3), d, n, nh, q, a
 
     d  = this % dimension
     n  = size(this % point, 1)
-    nl = this % num_local()
     nh = d * (d + 1) / 2
     if (size(rule % point, 1) /= d .or. size(beta, 1) /= n) then
        error stop 'operation_spline: a rule of the parameters, and the derivatives along the space of the points'
     end if
-    s      = span_indices(this, e)
-    global = this % span_functions(e)
-    w      = this % weight(global)
-    pmax   = maxval([(this % axis(a) % degree, a = 1, d)])
-    allocate(ders(0:2, 0:pmax, 3), n0(nl), n1(d, nl), n2(nh, nl), r0(nl), r1(d, nl), r2(nh, nl))
-    allocate(weight(rule % num_points()), position(n, rule % num_points()), jet(size(beta, 2), nl, rule % num_points()))
-    allocate(t(n, d), h(n, nh))
-    if (present(tangent)) allocate(tangent(n, d, rule % num_points()))
-    if (present(curvature)) allocate(curvature(n, nh, rule % num_points()))
+    s    = span_indices(this, e)
+    knot = 0
+    u    = 0.0_dp
+    span = 1.0_dp
     do a = 1, d
        knot(a) = this % axis(a) % span_knot(s(a))
        span(a) = this % axis(a) % knot(knot(a) + 1) - this % axis(a) % knot(knot(a))
     end do
+    global = functions_of(this, knot)
+    allocate(weight(rule % num_points()), position(n, rule % num_points()))
+    allocate(jet(size(beta, 2), size(global), rule % num_points()), t(n, d), h(n, nh))
+    if (present(tangent)) allocate(tangent(n, d, rule % num_points()))
+    if (present(curvature)) allocate(curvature(n, nh, rule % num_points()))
     do q = 1, rule % num_points()
-       ders = 0.0_dp
        do a = 1, d
           u(a) = this % axis(a) % knot(knot(a)) + span(a) * rule % point(a, q)
-          ders(:, 0:this % axis(a) % degree, a) = this % axis(a) % basis_jets(knot(a), u(a), 2)
        end do
-       ! the tensor products, the first parameter outer
-       call tensor_jets(this, ders, n0, n1, n2)
-       ! the rational basis
-       big_w  = dot_product(w, n0)
-       big_w1 = 0.0_dp
-       big_w2 = 0.0_dp
-       do a = 1, d
-          big_w1(a) = dot_product(w, n1(a, :))
-       end do
-       do k = 1, nh
-          big_w2(k) = dot_product(w, n2(k, :))
-       end do
-       r0 = w * n0 / big_w
-       do a = 1, d
-          r1(a, :) = w * (n1(a, :) * big_w - n0 * big_w1(a)) / big_w**2
-       end do
-       k = 0
-       do a = 1, d
-          do b = a, d
-             k = k + 1
-             r2(k, :) = w * (n2(k, :) / big_w - (n1(a, :) * big_w1(b) + n1(b, :) * big_w1(a) + n0 * big_w2(k)) &
-                  & / big_w**2 + 2.0_dp * n0 * big_w1(a) * big_w1(b) / big_w**3)
-          end do
-       end do
-       rule_weight = rule % weight(q) * product(span(1:d))
-       call mapped_point(this % point(:, global), rule_weight, r0, r1, r2, r0, r1, r2, beta, weight(q), &
+       call point_jets(this, knot, u, global, beta, rule % weight(q) * product(span(1:d)), weight(q), &
             & position(:, q), jet(:, :, q), t, h)
        if (present(tangent)) tangent(:, :, q) = t
        if (present(curvature)) curvature(:, :, q) = h
     end do
+
   end subroutine mapped
+
+  !===================================================================!
+  ! Returns the basis at the parameters u, as mapped returns it at a
+  ! point of a rule: jet(b, c) the derivative beta(:, b) along x of
+  ! the function of the control point global(c), the functions not
+  ! zero on the span holding u along each parameter
+  !===================================================================!
+
+  subroutine jets_at(this, u, beta, jet, global)
+
+    class(spline_patch)  , intent(in)  :: this
+    real(dp)             , intent(in)  :: u(:)
+    integer              , intent(in)  :: beta(:,:)
+    real(dp), allocatable, intent(out) :: jet(:,:)
+    integer , allocatable, intent(out) :: global(:)
+
+    real(dp), allocatable :: t(:,:), h(:,:), position(:)
+    real(dp)              :: v(3), weight
+    integer               :: knot(3), d, n, a
+
+    d = this % dimension
+    n = size(this % point, 1)
+    if (size(u) /= d .or. size(beta, 1) /= n) then
+       error stop 'operation_spline: the parameters of the patch, and the derivatives along the space of the points'
+    end if
+    knot = 0
+    v    = 0.0_dp
+    do a = 1, d
+       knot(a) = this % axis(a) % span_of(u(a))
+       v(a)    = u(a)
+    end do
+    global = functions_of(this, knot)
+    allocate(jet(size(beta, 2), size(global)), position(n), t(n, d), h(n, d * (d + 1) / 2))
+    call point_jets(this, knot, v, global, beta, 1.0_dp, weight, position, jet, t, h)
+
+  end subroutine jets_at
+
+  !===================================================================!
+  ! Forms the basis of the functions global, not zero on the spans of
+  ! knot indices knot, at the parameters u, mapped as the elements map
+  ! a cell (mapped_point), the patch's rational basis its own
+  ! geometry: the weight of the point of a rule of weight rule_weight
+  ! in the parameters, the position, jet(b, c) the derivative
+  ! beta(:, b) along x of the function c, the tangent and the
+  ! curvature. The derivatives of R_i = w_i N_i / W along the
+  ! parameters are the quotient rule's:
+  !
+  !      R_a  = w_i (N_a W - N W_a) / W^2
+  !      R_ab = w_i (N_ab / W - (N_a W_b + N_b W_a + N W_ab) / W^2
+  !                  + 2 N W_a W_b / W^3)
+  !===================================================================!
+
+  subroutine point_jets(this, knot, u, global, beta, rule_weight, weight, position, jet, t, h)
+
+    type(spline_patch), intent(in)  :: this
+    integer           , intent(in)  :: knot(3), global(:), beta(:,:)
+    real(dp)          , intent(in)  :: u(3), rule_weight
+    real(dp)          , intent(out) :: weight, position(:), jet(:,:), t(:,:), h(:,:)
+
+    real(dp), allocatable :: ders(:,:,:), n0(:), n1(:,:), n2(:,:), r0(:), r1(:,:), r2(:,:), w(:)
+    real(dp)              :: big_w, big_w1(3), big_w2(6)
+    integer               :: d, nl, nh, a, b, k, pmax
+
+    d    = this % dimension
+    nl   = size(global)
+    nh   = d * (d + 1) / 2
+    w    = this % weight(global)
+    pmax = maxval([(this % axis(a) % degree, a = 1, d)])
+    allocate(ders(0:2, 0:pmax, 3), source=0.0_dp)
+    allocate(n0(nl), n1(d, nl), n2(nh, nl), r0(nl), r1(d, nl), r2(nh, nl))
+    do a = 1, d
+       ders(:, 0:this % axis(a) % degree, a) = this % axis(a) % basis_jets(knot(a), u(a), 2)
+    end do
+    ! the tensor products, the first parameter outer
+    call tensor_jets(this, ders, n0, n1, n2)
+    ! the rational basis
+    big_w  = dot_product(w, n0)
+    big_w1 = 0.0_dp
+    big_w2 = 0.0_dp
+    do a = 1, d
+       big_w1(a) = dot_product(w, n1(a, :))
+    end do
+    do k = 1, nh
+       big_w2(k) = dot_product(w, n2(k, :))
+    end do
+    r0 = w * n0 / big_w
+    do a = 1, d
+       r1(a, :) = w * (n1(a, :) * big_w - n0 * big_w1(a)) / big_w**2
+    end do
+    k = 0
+    do a = 1, d
+       do b = a, d
+          k = k + 1
+          r2(k, :) = w * (n2(k, :) / big_w - (n1(a, :) * big_w1(b) + n1(b, :) * big_w1(a) + n0 * big_w2(k)) &
+               & / big_w**2 + 2.0_dp * n0 * big_w1(a) * big_w1(b) / big_w**3)
+       end do
+    end do
+    call mapped_point(this % point(:, global), rule_weight, r0, r1, r2, r0, r1, r2, beta, weight, position, jet, &
+         & t, h)
+
+  end subroutine point_jets
 
   !===================================================================!
   ! Forms the tensor products of the parameters' functions at a point:
@@ -734,8 +841,10 @@ contains
   ! the integrals by the Gauss-Legendre rule of p + 1 points on each new
   ! span, which lies in a span of the old: exact, the old patch lying in
   ! the new space, the Gram matrix invertible whatever the knots, a knot
-  ! of multiplicity p + 1 among them. Invalid input: a knot vector whose
-  ! space does not contain the patch's own (contained).
+  ! of multiplicity p + 1 among them; at an end where both knot vectors
+  ! are open, the end control point is set as it was, the patch's point
+  ! there, to every digit. Invalid input: a knot vector whose space does
+  ! not contain the patch's own (contained).
   !===================================================================!
 
   function refined(this, a, axis) result(finer)
@@ -815,6 +924,10 @@ contains
              do comp = 1, ncomp
                 line = matmul(old, homogeneous(comp, :))
                 call factors % substitute(line, solved, transposed=.false.)
+                ! at an end where both knot vectors are open, the end
+                ! control point is the patch's point there, as it was
+                if (open_at(this % axis(a), 0) .and. open_at(axis, 0)) solved(1) = homogeneous(comp, 1)
+                if (open_at(this % axis(a), 1) .and. open_at(axis, 1)) solved(n_new) = homogeneous(comp, n_old)
                 do k = 1, n_new
                    v = finer % point_index(line_index(idx, a, k))
                    if (comp < ncomp) then
@@ -833,6 +946,17 @@ contains
     finer = spline_patch(axes, point, weight)
 
   contains
+
+    ! whether the knot vector is open at its first end (0) or its last
+    ! (1): the knot there of the multiplicity p + 1, the end function
+    ! one there and every other zero
+    pure logical function open_at(knots, end)
+      type(knot_vector), intent(in) :: knots
+      integer          , intent(in) :: end
+      real(dp)                      :: u
+      u       = merge(knots % knot(0), knots % knot(ubound(knots % knot, 1)), end == 0)
+      open_at = count(knots % knot == u) == knots % degree + 1
+    end function open_at
 
     pure function line_index(idx, a, j) result(index)
       integer, intent(in) :: idx(3), a, j

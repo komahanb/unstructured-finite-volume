@@ -114,11 +114,12 @@ module operation_reference_element
   private
 
   public :: quadrature_rule, reference_element, element_table
-  public :: CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON
+  public :: CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID
+  public :: numbered_cells
 
   ! The kinds of a cell, numbered as a mesh file numbers them
   integer, parameter :: CELL_SEGMENT = 1, CELL_TRIANGLE = 2, CELL_QUADRANGLE = 3, CELL_TETRAHEDRON = 4
-  integer, parameter :: CELL_HEXAHEDRON = 5
+  integer, parameter :: CELL_HEXAHEDRON = 5, CELL_PRISM = 6, CELL_PYRAMID = 7
 
   !-------------------------------------------------------------------!
   ! Type that models a quadrature of a reference cell: its points, one
@@ -177,6 +178,7 @@ module operation_reference_element
      procedure :: num_vertices
      procedure :: num_coefficients
      procedure :: simplex
+     procedure :: box
      procedure :: degree_of_space
      procedure :: jet
      procedure :: tabulated
@@ -256,13 +258,41 @@ contains
        this = collapsed_rule(product_rule(segment, segment))
     case (CELL_TETRAHEDRON)
        this = collapsed_rule(product_rule(product_rule(segment, segment), segment))
+    case (CELL_PRISM)
+       this = product_rule(collapsed_rule(product_rule(segment, segment)), segment)
+    case (CELL_PYRAMID)
+       this = pyramid_rule(product_rule(product_rule(segment, segment), segment))
     case default
        write(message,'(a,i0)') 'operation_reference_element: a cell is a segment, a triangle, a quadrangle, &
-            &a tetrahedron or a hexahedron; kind = ', kind
+            &a tetrahedron, a hexahedron, a prism or a pyramid; kind = ', kind
        error stop trim(message)
     end select
 
   end function create_rule
+
+  !===================================================================!
+  ! Returns a rule of the unit cube collapsed onto the pyramid of the
+  ! unit square and the apex (0, 0, 1): x = a (1 - c), y = b (1 - c),
+  ! z = c, each weight by (1 - c)^2
+  !===================================================================!
+
+  pure function pyramid_rule(cube) result(this)
+
+    type(quadrature_rule), intent(in) :: cube
+    type(quadrature_rule)             :: this
+
+    integer :: q
+
+    this = cube
+    do q = 1, cube % num_points()
+       associate (x => cube % point(:, q))
+         this % point(1, q) = x(1) * (1.0_dp - x(3))
+         this % point(2, q) = x(2) * (1.0_dp - x(3))
+         this % weight(q)   = cube % weight(q) * (1.0_dp - x(3))**2
+       end associate
+    end do
+
+  end function pyramid_rule
 
   !===================================================================!
   ! Returns the product of two rules, the points of the first outer
@@ -376,15 +406,23 @@ contains
        this % vertex = reshape([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], [3, 4]) * 1.0_dp
     case (CELL_HEXAHEDRON)
        this % vertex = reshape([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1], [3, 8]) * 1.0_dp
+    case (CELL_PRISM)
+       this % vertex = reshape([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1], [3, 6]) * 1.0_dp
+    case (CELL_PYRAMID)
+       this % vertex = reshape([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1], [3, 5]) * 1.0_dp
     case default
        write(message,'(a,i0)') 'operation_reference_element: a cell is a segment, a triangle, a quadrangle, &
-            &a tetrahedron or a hexahedron; kind = ', kind
+            &a tetrahedron, a hexahedron, a prism or a pyramid; kind = ', kind
        error stop trim(message)
     end select
-    if (this % simplex() .and. order > 0) then
-       write(message,'(a,i0)') 'operation_reference_element: on a simplex the vertex jets are the values, of &
-            &order zero; order = ', order
+    if (.not. this % box() .and. order > 0) then
+       write(message,'(a,i0)') 'operation_reference_element: the vertex jets of an order above zero, the tensor &
+            &products of the segment''s, are of a segment or a box; order = ', order
        error stop trim(message)
+    end if
+    if (kind == CELL_PYRAMID .and. this % degree > 1) then
+       error stop 'operation_reference_element: the pyramid is of degree one, its space rational, 1, x, y, z and &
+            &x y / (1 - z); the conforming spaces of a higher degree are rational families of their own'
     end if
     d  = size(this % vertex, 1)
     nv = size(this % vertex, 2)
@@ -422,9 +460,20 @@ contains
     ! of a polynomial form of every power at most p, the degree of the
     ! space along an axis
     top = this % degree_of_space()
-    if (this % simplex()) then
+    if (kind == CELL_PYRAMID) then
+       ! the polynomials of the pyramid's space, P1; its basis is the
+       ! rational one of pyramid_jet, beside them x y / (1 - z)
+       this % shape  = polynomial_form(1, d)
+       this % active = [(j, j = 1, d + 1)]
+       return
+    else if (this % simplex()) then
        this % shape  = polynomial_form(top, d)
        this % active = [(j, j = 1, this % shape % num_members())]
+    else if (kind == CELL_PRISM) then
+       ! P_p of the triangle times P_p of the segment
+       this % shape = polynomial_form(2 * top, d)
+       table = this % shape % powers()
+       this % active = pack([(j, j = 1, size(table, 2))], table(1, :) + table(2, :) <= top .and. table(3, :) <= top)
     else
        this % shape = polynomial_form(d * top, d)
        table = this % shape % powers()
@@ -457,35 +506,44 @@ contains
 
   !===================================================================!
   ! Forms the functionals of the lattice values of the element's
-  ! degree p: on a segment and a box the product of the Gauss-Lobatto
+  ! degree p. On a segment and a box the product of the Gauss-Lobatto
   ! points along the axes, the first axis outer, each node's weight at
   ! the vertex of corner e the product over the axes of k or p - k as e
-  ! is one or zero along the axis; on a simplex the points of
-  ! barycentric coordinates k / p, the weights those coordinates times p
+  ! is one or zero along the axis. On a simplex the lattice of the
+  ! barycentric indices summing to p, the weights those indices; on a
+  ! prism the triangle's lattice times the segment's, the weights the
+  ! products. A node's place on a simplex is a function of its support
+  ! alone (simplex_node), so that cells of every kind sharing an edge or
+  ! a face place its nodes alike.
   !===================================================================!
 
   subroutine lattice_functionals(this)
 
     type(reference_element), intent(inout) :: this
 
-    real(dp), allocatable :: lobatto(:)
-    integer , allocatable :: lambda(:), index(:), corner(:)
-    integer               :: d, nv, p, nf, c, k, r, ax, v, a, b, z
+    real(dp), allocatable :: lobatto(:), place(:)
+    integer , allocatable :: lambda(:), index(:), corner(:), triangle(:,:)
+    integer               :: d, nv, p, nf, c, k, r, ax, v, a, b, z, t
 
     d  = this % dimension
     nv = this % num_vertices()
     p  = this % degree
-    if (this % simplex()) then
+    lobatto = lobatto_nodes(p)
+    select case (this % kind)
+    case (CELL_TRIANGLE, CELL_TETRAHEDRON)
        nf = merge((p + 1) * (p + 2) / 2, (p + 1) * (p + 2) * (p + 3) / 6, d == 2)
-    else
+    case (CELL_PRISM)
+       nf = (p + 1) * (p + 2) / 2 * (p + 1)
+    case default
        nf = (p + 1)**d
-    end if
+    end select
     allocate(this % node(d, nf), this % alpha(d, nf), this % at(nf), this % local(nf))
     allocate(this % support(nv, nf), source=0)
     this % alpha = 0
     this % at    = 0
     this % local = 1
-    if (this % simplex()) then
+    select case (this % kind)
+    case (CELL_TRIANGLE, CELL_TETRAHEDRON)
        c = 0
        do z = 0, merge(0, p, d == 2)
           do b = 0, p - z
@@ -496,13 +554,35 @@ contains
                 else
                    lambda = [p - a - b - z, a, b, z]
                 end if
-                this % node(:, c)    = real(lambda(2:), dp) / real(p, dp)
+                place = simplex_node(lambda, lobatto)
+                this % node(:, c)    = place(2:)
                 this % support(:, c) = lambda
              end do
           end do
        end do
-    else
-       lobatto = lobatto_nodes(p)
+    case (CELL_PRISM)
+       ! the triangle's lattice outer, the segment's inner
+       allocate(triangle(3, (p + 1) * (p + 2) / 2))
+       t = 0
+       do b = 0, p
+          do a = 0, p - b
+             t = t + 1
+             triangle(:, t) = [p - a - b, a, b]
+          end do
+       end do
+       c = 0
+       do t = 1, size(triangle, 2)
+          place = simplex_node(triangle(:, t), lobatto)
+          do k = 0, p
+             c = c + 1
+             this % node(:, c) = [place(2:3), lobatto(k + 1)]
+             do v = 1, 3
+                this % support(v, c)     = triangle(v, t) * (p - k)
+                this % support(v + 3, c) = triangle(v, t) * k
+             end do
+          end do
+       end do
+    case default
        allocate(index(d), corner(d))
        do k = 0, nf - 1
           c = k + 1
@@ -517,12 +597,48 @@ contains
              this % support(v, c) = product(merge(index, p - index, corner == 1))
           end do
        end do
-    end if
+    end select
     do c = 1, nf
        if (count(this % support(:, c) > 0) == 1) this % at(c) = maxloc(this % support(:, c), dim=1)
     end do
 
   end subroutine lattice_functionals
+
+  !===================================================================!
+  ! Returns the barycentric place of the lattice node of the indices
+  ! lambda of a simplex, summing to p, from the Gauss-Lobatto points v
+  ! of the segment and the node's support alone, the vertices of
+  ! nonzero index: a vertex; on an edge v at the two indices, the
+  ! segment's points; on a face of three vertices
+  ! (1 + 2 v_i - v_j - v_k) / 3, and inside a tetrahedron
+  ! (1 + 3 v_i - v_j - v_k - v_l) / 4, the places of Blyth and
+  ! Pozrikidis, which are the segment's points along every edge
+  !===================================================================!
+
+  pure function simplex_node(lambda, v) result(place)
+
+    integer , intent(in)  :: lambda(:)
+    real(dp), intent(in)  :: v(:)
+    real(dp), allocatable :: place(:)
+
+    integer, allocatable :: on(:)
+    integer              :: m, k
+
+    allocate(place(size(lambda)), source=0.0_dp)
+    on = pack([(k, k = 1, size(lambda))], lambda > 0)
+    m  = size(on)
+    select case (m)
+    case (1)
+       place(on(1)) = 1.0_dp
+    case (2)
+       place(on) = v(lambda(on) + 1)
+    case default
+       do k = 1, m
+          place(on(k)) = (1.0_dp + real(m, dp) * v(lambda(on(k)) + 1) - sum(v(lambda(on) + 1))) / real(m, dp)
+       end do
+    end select
+
+  end function simplex_node
 
   !===================================================================!
   ! Returns the p + 1 Gauss-Lobatto points of the unit segment, x(k + 1)
@@ -570,14 +686,15 @@ contains
   !===================================================================!
   ! Returns the degree of the space along an axis: 2r + 1 for the vertex
   ! jets of order r on a segment and a box, the degree p of the lattice
-  ! values, one on a simplex for its values at the vertices
+  ! values, one for the values at the vertices of a simplex, a prism or
+  ! a pyramid
   !===================================================================!
 
   pure integer function degree_of_space(this)
     class(reference_element), intent(in) :: this
     if (this % degree > 1) then
        degree_of_space = this % degree
-    else if (this % kind == CELL_TRIANGLE .or. this % kind == CELL_TETRAHEDRON) then
+    else if (.not. this % box()) then
        degree_of_space = 1
     else
        degree_of_space = 2 * this % order + 1
@@ -588,12 +705,8 @@ contains
   ! Returns the coefficients of a mesh numbered by their supports: the
   ! cells given by their vertices, one column each in the order of the
   ! reference vertices, global(c, e) the number of coefficient c of
-  ! cell e, and count the coefficients of the mesh. A coefficient's key
-  ! is its support, the pairs of a vertex of the mesh and its weight
-  ! ascending by vertex, and its place among the coefficients of that
-  ! support; the keys are sorted, and each distinct key numbered in
-  ! turn. support_size, given, is the vertices of each coefficient's
-  ! support, the dimension of its entity plus one.
+  ! cell e, and count the coefficients of the mesh (numbered_cells, of
+  ! this one element)
   !===================================================================!
 
   subroutine numbered(this, cell_vertices, global, count, support_size)
@@ -604,38 +717,84 @@ contains
     integer                       , intent(out)           :: count
     integer , allocatable         , intent(out), optional :: support_size(:)
 
-    integer, allocatable :: key(:,:), order(:), scratch(:), sizes(:)
-    integer              :: nv, nf, ne, n, e, c, v, m, w, i
+    type(reference_element) :: elements(1)
 
-    nv = this % num_vertices()
-    nf = this % num_coefficients()
+    elements(1) = this
+    call numbered_cells(elements, spread(1, 1, size(cell_vertices, 2)), cell_vertices, global, count, support_size)
+
+  end subroutine numbered
+
+  !===================================================================!
+  ! Returns the coefficients of a mesh of cells of several kinds
+  ! numbered by their supports: the element of cell e elements(of(e)),
+  ! its vertices the first of the column e of cell_vertices in the order
+  ! of its reference vertices, global(c, e) the number of its
+  ! coefficient c (zero past its coefficients), and count the
+  ! coefficients of the mesh. A coefficient's key is its support, the
+  ! pairs of a vertex of the mesh and its weight, the weights divided by
+  ! their greatest common divisor and the pairs ascending by vertex, and
+  ! its place among the coefficients of that support; the keys are
+  ! sorted, and each distinct key numbered in turn. Divided so, the
+  ! weights of a node on an edge or a face are those of the entity's own
+  ! lattice whatever the cell, a box's bearing a factor p for each axis
+  ! fixed at its end. support_size, given, is the vertices of each
+  ! coefficient's support, the dimension of its entity plus one.
+  !===================================================================!
+
+  subroutine numbered_cells(elements, of, cell_vertices, global, count, support_size)
+
+    type(reference_element), intent(in)            :: elements(:)
+    integer                , intent(in)            :: of(:), cell_vertices(:,:)
+    integer , allocatable  , intent(out)           :: global(:,:)
+    integer                , intent(out)           :: count
+    integer , allocatable  , intent(out), optional :: support_size(:)
+
+    integer, allocatable :: key(:,:), order(:), scratch(:), sizes(:), cell_of(:), coefficient_of(:)
+    integer              :: nv, nf, ne, n, e, c, v, m, w, i, divisor
+
     ne = size(cell_vertices, 2)
-    if (size(cell_vertices, 1) /= nv) then
-       error stop 'operation_reference_element: a cell of the mesh names the vertices of its reference cell'
+    nv = size(cell_vertices, 1)
+    nf = maxval([(elements(i) % num_coefficients(), i = 1, size(elements))])
+    if (size(of) /= ne) then
+       error stop 'operation_reference_element: every cell of a mesh names its element'
     end if
-    n = nf * ne
-    allocate(key(2 * nv + 1, n), source=0)
-    allocate(sizes(n))
+    n = 0
     do e = 1, ne
-       do c = 1, nf
-          i = (e - 1) * nf + c
-          m = 0
-          do v = 1, nv
-             if (this % support(v, c) == 0) cycle
-             m = m + 1
-             key(2 * m - 1, i) = cell_vertices(v, e)
-             key(2 * m, i)     = this % support(v, c)
-          end do
-          sizes(i) = m
-          ! the pairs ascending by the vertex of the mesh
-          do v = 2, m
-             do w = v, 2, -1
-                if (key(2 * w - 1, i) >= key(2 * w - 3, i)) exit
-                key(2 * w - 3:2 * w, i) = [key(2 * w - 1:2 * w, i), key(2 * w - 3:2 * w - 2, i)]
-             end do
-          end do
-          key(2 * nv + 1, i) = this % local(c)
-       end do
+       if (elements(of(e)) % num_vertices() > nv) then
+          error stop 'operation_reference_element: a cell of the mesh names the vertices of its reference cell'
+       end if
+       n = n + elements(of(e)) % num_coefficients()
+    end do
+    allocate(key(2 * nv + 1, n), source=0)
+    allocate(sizes(n), cell_of(n), coefficient_of(n))
+    i = 0
+    do e = 1, ne
+       associate (el => elements(of(e)))
+         do c = 1, el % num_coefficients()
+            i = i + 1
+            cell_of(i)        = e
+            coefficient_of(i) = c
+            m       = 0
+            divisor = 0
+            do v = 1, el % num_vertices()
+               if (el % support(v, c) == 0) cycle
+               m = m + 1
+               key(2 * m - 1, i) = cell_vertices(v, e)
+               key(2 * m, i)     = el % support(v, c)
+               divisor = greatest_divisor(divisor, el % support(v, c))
+            end do
+            key(2:2 * m:2, i) = key(2:2 * m:2, i) / divisor
+            sizes(i) = m
+            ! the pairs ascending by the vertex of the mesh
+            do v = 2, m
+               do w = v, 2, -1
+                  if (key(2 * w - 1, i) >= key(2 * w - 3, i)) exit
+                  key(2 * w - 3:2 * w, i) = [key(2 * w - 1:2 * w, i), key(2 * w - 3:2 * w - 2, i)]
+               end do
+            end do
+            key(2 * nv + 1, i) = el % local(c)
+         end do
+       end associate
     end do
 
     ! The keys sorted, by merging runs of rising length
@@ -649,7 +808,7 @@ contains
        w = 2 * w
     end do
 
-    allocate(global(nf, ne))
+    allocate(global(nf, ne), source=0)
     if (present(support_size)) allocate(support_size(n))
     count = 0
     do i = 1, n
@@ -658,7 +817,7 @@ contains
        else if (any(key(:, order(i)) /= key(:, order(i - 1)))) then
           count = count + 1
        end if
-       global(mod(order(i) - 1, nf) + 1, (order(i) - 1) / nf + 1) = count
+       global(coefficient_of(order(i)), cell_of(order(i))) = count
        if (present(support_size)) support_size(count) = sizes(order(i))
     end do
     if (present(support_size)) support_size = support_size(1:count)
@@ -687,7 +846,25 @@ contains
       order(lo:hi) = scratch(lo:hi)
     end subroutine merged
 
-  end subroutine numbered
+  end subroutine numbered_cells
+
+  !===================================================================!
+  ! Returns the greatest common divisor of two integers, zero dividing
+  ! nothing
+  !===================================================================!
+
+  pure integer function greatest_divisor(a, b) result(g)
+    integer, intent(in) :: a, b
+    integer             :: x, y, r
+    x = abs(a)
+    y = abs(b)
+    do while (y /= 0)
+       r = mod(x, y)
+       x = y
+       y = r
+    end do
+    g = x
+  end function greatest_divisor
 
   !===================================================================!
   ! Returns whether one key precedes another, compared entry by entry
@@ -732,6 +909,16 @@ contains
   end function simplex
 
   !===================================================================!
+  ! Returns whether the reference cell is a segment or a box, the
+  ! product of segments
+  !===================================================================!
+
+  pure logical function box(this)
+    class(reference_element), intent(in) :: this
+    box = this % kind == CELL_SEGMENT .or. this % kind == CELL_QUADRANGLE .or. this % kind == CELL_HEXAHEDRON
+  end function box
+
+  !===================================================================!
   ! Returns the derivative beta along xi of every basis function at the
   ! reference point xi, one entry per coefficient
   !===================================================================!
@@ -746,6 +933,10 @@ contains
     real(dp), allocatable :: dphi(:)
     integer               :: c
 
+    if (this % kind == CELL_PYRAMID) then
+       values = pyramid_jet(xi, beta)
+       return
+    end if
     allocate(dphi(this % shape % num_members()), values(this % num_coefficients()))
     call this % shape % derivatives(xi, this % centre, beta, dphi)
     do c = 1, this % num_coefficients()
@@ -753,6 +944,53 @@ contains
     end do
 
   end function jet
+
+  !===================================================================!
+  ! Returns the derivative beta of the basis of the pyramid of the unit
+  ! square and the apex (0, 0, 1) at xi, its values at the vertices: with
+  ! s = 1 - z and q = x y / s,
+  !
+  !      psi_1 = s - x - y + q    psi_2 = x - q    psi_3 = q
+  !      psi_4 = y - q            psi_5 = z
+  !
+  ! linear on each triangular face and bilinear on the square, so that it
+  ! meets the tetrahedra and the hexahedra beside it; the derivative of
+  ! q of the orders (a, b, c) is that of x^a, of y^b and of s^-1, c! s^-(c+1)
+  ! along z, times one another
+  !===================================================================!
+
+  pure function pyramid_jet(xi, beta) result(values)
+
+    real(dp), intent(in) :: xi(:)
+    integer , intent(in) :: beta(:)
+    real(dp)             :: values(5)
+
+    real(dp) :: s, q, linear(5)
+    integer  :: k, order
+
+    s     = 1.0_dp - xi(3)
+    order = sum(beta)
+    ! the derivative of q
+    q = 0.0_dp
+    if (beta(1) <= 1 .and. beta(2) <= 1) then
+       q = merge(1.0_dp, xi(1), beta(1) == 1) * merge(1.0_dp, xi(2), beta(2) == 1)
+       do k = 1, beta(3)
+          q = q * real(k, dp)
+       end do
+       q = q / s**(beta(3) + 1)
+    end if
+    ! the derivatives of the linear parts s - x - y, x, y and z
+    linear = 0.0_dp
+    if (order == 0) then
+       linear = [s - xi(1) - xi(2), xi(1), 0.0_dp, xi(2), xi(3)]
+    else if (order == 1) then
+       if (beta(1) == 1) linear = [-1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp]
+       if (beta(2) == 1) linear = [-1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp]
+       if (beta(3) == 1) linear = [-1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp]
+    end if
+    values = linear + [q, -q, q, -q, 0.0_dp]
+
+  end function pyramid_jet
 
   !===================================================================!
   ! Returns the element tabulated at the points of a rule: the basis,

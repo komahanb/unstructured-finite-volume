@@ -37,6 +37,12 @@
 !                 space is its projection on the tangent plane, normal
 !                 to the normal; on a plane tilted in space the Hessian
 !                 of a quadratic is its projection on the plane
+!   kinds         cells of different kinds meet conformingly: a
+!                 triangle and a quadrangle along an edge, a
+!                 tetrahedron and a prism and a prism and a hexahedron
+!                 across a face, at degree 3; the pyramid's rational
+!                 values across a face of a tetrahedron and of a
+!                 hexahedron
 !   numbering     the coefficients of a mesh numbered by their
 !                 supports are (pN + 1)^d on a structured mesh of N
 !                 divisions per axis, its vertices those of one vertex
@@ -59,8 +65,8 @@ program test_finite_element
   use util_factorisation         , only : dense_factorisation
   use view_directed_stored       , only : stored_directed_graph
   use view_directed_product      , only : product_graph
-  use operation_reference_element, only : reference_element, quadrature_rule, element_table, &
-       & CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON
+  use operation_reference_element, only : reference_element, quadrature_rule, element_table, numbered_cells, &
+       & CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID
 
   implicit none
 
@@ -96,6 +102,11 @@ program test_finite_element
   call check_element(reference_element(CELL_TETRAHEDRON, 0, degree=2), nfail)
   call check_element(reference_element(CELL_TETRAHEDRON, 0, degree=3), nfail)
   call check_element(reference_element(CELL_HEXAHEDRON, 0, degree=2), nfail)
+  call check_element(reference_element(CELL_PRISM, 0), nfail)
+  call check_element(reference_element(CELL_PRISM, 0, degree=2), nfail)
+  call check_element(reference_element(CELL_PRISM, 0, degree=3), nfail)
+  call check_element(reference_element(CELL_PYRAMID, 0), nfail)
+  call check_element(reference_element(CELL_TETRAHEDRON, 0, degree=4), nfail)
   call check_scaling(CELL_SEGMENT, 1, nfail)
   call check_scaling(CELL_QUADRANGLE, 1, nfail)
   call check_scaling(CELL_HEXAHEDRON, 1, nfail)
@@ -105,6 +116,7 @@ program test_finite_element
   call check_tangential(nfail)
   call check_numbering(nfail)
   call check_continuity(nfail)
+  call check_kinds(nfail)
   call check_projection(reference_element(CELL_SEGMENT, 1), [4, 8, 16], nfail)
   call check_projection(reference_element(CELL_SEGMENT, 2), [2, 4, 8], nfail)
   call check_projection(reference_element(CELL_QUADRANGLE, 0), [4, 8, 16], nfail)
@@ -117,6 +129,10 @@ program test_finite_element
   call check_projection(reference_element(CELL_QUADRANGLE, 0, degree=3), [2, 4, 8], nfail)
   call check_projection(reference_element(CELL_TETRAHEDRON, 0, degree=2), [4, 7], nfail)
   call check_projection(reference_element(CELL_HEXAHEDRON, 0, degree=2), [4, 7], nfail)
+  call check_projection(reference_element(CELL_PRISM, 0), [4, 8], nfail)
+  call check_projection(reference_element(CELL_PRISM, 0, degree=2), [4, 7], nfail)
+  call check_projection(reference_element(CELL_PYRAMID, 0), [4, 8], nfail)
+  call check_mixed_projection(nfail)
 
   if (nfail == 0) then
      write(*,'(1x,a)') "ALL PROPOSITIONS ARE TRUE"
@@ -219,6 +235,44 @@ contains
        end do
     end do
     call report(misfit < 1.0e-14_dp, "quadrature: the tetrahedron, collapsed, total degree 2n - 3", nfail)
+
+    misfit = 0.0_dp
+    do n = 1, 4
+       rule = quadrature_rule(CELL_PRISM, n)
+       do a = 0, 2 * n - 2
+          do b = 0, 2 * n - 2 - a
+             do c = 0, 2 * n - 1
+                sum_ = 0.0_dp
+                do q = 1, rule % num_points()
+                   sum_ = sum_ + rule % weight(q) * rule % point(1, q)**a * rule % point(2, q)**b &
+                        & * rule % point(3, q)**c
+                end do
+                exact = factorial(a) * factorial(b) / factorial(a + b + 2) / real(c + 1, dp)
+                misfit = max(misfit, abs(sum_ - exact))
+             end do
+          end do
+       end do
+    end do
+    call report(misfit < 1.0e-14_dp, "quadrature: the prism, the triangle's times the segment's", nfail)
+
+    misfit = 0.0_dp
+    do n = 2, 4
+       rule = quadrature_rule(CELL_PYRAMID, n)
+       do a = 0, 2 * n - 3
+          do b = 0, 2 * n - 3 - a
+             do c = 0, 2 * n - 3 - a - b
+                sum_ = 0.0_dp
+                do q = 1, rule % num_points()
+                   sum_ = sum_ + rule % weight(q) * rule % point(1, q)**a * rule % point(2, q)**b &
+                        & * rule % point(3, q)**c
+                end do
+                exact = factorial(c) * factorial(a + b + 2) / factorial(a + b + c + 3) / real((a + 1) * (b + 1), dp)
+                misfit = max(misfit, abs(sum_ - exact))
+             end do
+          end do
+       end do
+    end do
+    call report(misfit < 1.0e-14_dp, "quadrature: the pyramid, the cube's collapsed, total degree 2n - 3", nfail)
 
   end subroutine check_quadrature
 
@@ -758,6 +812,8 @@ contains
     call numbering_counted(reference_element(CELL_HEXAHEDRON, 0, degree=2), 3, nfail)
     call numbering_counted(reference_element(CELL_TETRAHEDRON, 0, degree=3), 3, nfail)
     call numbering_counted(reference_element(CELL_QUADRANGLE, 1), 4, nfail)
+    call numbering_counted(reference_element(CELL_PRISM, 0, degree=3), 3, nfail)
+    call numbering_counted(reference_element(CELL_PYRAMID, 0), 3, nfail)
 
   end subroutine check_numbering
 
@@ -777,6 +833,13 @@ contains
     call structured_mesh(el % kind, n, points, cells)
     call el % numbered(cells, global, count, support_size)
     per_vertex = el % num_coefficients() / el % num_vertices()
+    if (el % kind == CELL_PYRAMID) then
+       ! the grid's vertices and the cubes' centres, the apexes
+       write(line,'(a,a,i0,a,i0,a)') trim(element_name(el)), ' on ', n, ' divisions: ', count, &
+            & ' coefficients by their supports'
+       call report(count == (n + 1)**3 + n**3, "numbering: " // trim(line), nfail)
+       return
+    end if
     allocate(reached(count), source=.false.)
     do e = 1, size(global, 2)
        reached(global(:, e)) = .true.
@@ -881,6 +944,175 @@ contains
   end subroutine check_continuity
 
   !===================================================================!
+  ! Kinds: cells of different kinds sharing an edge or a face, one set
+  ! of coefficients of the two numbered by their supports, agree on it
+  !===================================================================!
+
+  subroutine check_kinds(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(quadrature_rule) :: on_a, on_b
+    real(dp)              :: misfit, t(3), corner_a(3, 4), corner_b(3, 4), bary(3, 3), square(2, 4)
+    integer               :: q, i
+
+    t = [0.13_dp, 0.5_dp, 0.77_dp]
+
+    ! a triangle (1, 2, 3) and a quadrangle (2, 5, 6, 3) sharing the edge
+    ! from 2 to 3: on the triangle xi = (1 - t, t), on the quadrangle
+    ! xi = (0, t)
+    allocate(on_a % point(2, 3), on_a % weight(3), source=1.0_dp)
+    on_a % point(1, :) = 1.0_dp - t
+    on_a % point(2, :) = t
+    on_b = on_a
+    on_b % point(1, :) = 0.0_dp
+    misfit = kinds_misfit(reference_element(CELL_TRIANGLE, 0, degree=3), reference_element(CELL_QUADRANGLE, 0, degree=3), &
+         & reshape([0.0_dp, 0.0_dp, 1.1_dp, 0.2_dp, 0.3_dp, 1.4_dp], [2, 3]), &
+         & reshape([1.1_dp, 0.2_dp, 2.3_dp, 0.1_dp, 2.0_dp, 1.7_dp, 0.3_dp, 1.4_dp], [2, 4]), &
+         & [1, 2, 3], [2, 5, 6, 3], on_a, on_b)
+    call report(misfit < 1.0e-12_dp, "kinds: a triangle and a quadrangle of degree 3 sharing an edge, C0", nfail)
+
+    ! a tetrahedron (1, 2, 3, 4) and a prism (2, 3, 4, 5, 6, 7) sharing
+    ! the face (2, 3, 4): on the tetrahedron its barycentric combination of
+    ! the vertices 2, 3, 4, on the prism of its vertices 1, 2, 3, z = 0
+    bary = reshape([0.2_dp, 0.3_dp, 0.5_dp, 0.6_dp, 0.1_dp, 0.3_dp, 0.25_dp, 0.25_dp, 0.5_dp], [3, 3])
+    deallocate(on_a % point, on_a % weight, on_b % point, on_b % weight)
+    allocate(on_a % point(3, 3), on_a % weight(3), source=1.0_dp)
+    allocate(on_b % point(3, 3))
+    do q = 1, 3
+       on_a % point(:, q) = bary(1, q) * [1.0_dp, 0.0_dp, 0.0_dp] + bary(2, q) * [0.0_dp, 1.0_dp, 0.0_dp] &
+            &             + bary(3, q) * [0.0_dp, 0.0_dp, 1.0_dp]
+       on_b % point(:, q) = [bary(2, q), bary(3, q), 0.0_dp]
+    end do
+    on_b % weight = on_a % weight
+    misfit = kinds_misfit(reference_element(CELL_TETRAHEDRON, 0, degree=3), reference_element(CELL_PRISM, 0, degree=3), &
+         & reshape([-1.0_dp, 0.2_dp, 0.3_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.1_dp, 1.0_dp, 0.0_dp, 0.0_dp, 0.1_dp, 1.0_dp], &
+         &         [3, 4]), &
+         & reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.1_dp, 1.0_dp, 0.0_dp, 0.0_dp, 0.1_dp, 1.0_dp, &
+         &          1.2_dp, 0.0_dp, 0.1_dp, 1.1_dp, 1.0_dp, 0.2_dp, 1.3_dp, 0.1_dp, 1.0_dp], [3, 6]), &
+         & [1, 2, 3, 4], [2, 3, 4, 5, 6, 7], on_a, on_b)
+    call report(misfit < 1.0e-12_dp, "kinds: a tetrahedron and a prism of degree 3 sharing a face, C0", nfail)
+
+    ! a prism (1, 2, 3, 4, 5, 6) and a hexahedron sharing the prism's
+    ! face (1, 2, 5, 4), the hexahedron's x = 0 face (1, 4, 5, 2 at its
+    ! corners 1, 4, 8, 5): on the prism xi = (s, 0, t), on the
+    ! hexahedron xi = (0, s, t)
+    deallocate(on_a % point, on_a % weight, on_b % point, on_b % weight)
+    allocate(on_a % point(3, 9), on_a % weight(9), source=1.0_dp)
+    allocate(on_b % point(3, 9), on_b % weight(9), source=1.0_dp)
+    q = 0
+    do i = 1, 3
+       block
+         integer :: j
+         do j = 1, 3
+            q = q + 1
+            on_a % point(:, q) = [t(i), 0.0_dp, t(j)]
+            on_b % point(:, q) = [0.0_dp, t(i), t(j)]
+         end do
+       end block
+    end do
+    misfit = kinds_misfit(reference_element(CELL_PRISM, 0, degree=3), reference_element(CELL_HEXAHEDRON, 0, degree=3), &
+         & reshape([0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, -1.0_dp, 0.1_dp, &
+         &          0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 1.0_dp, 0.1_dp, -1.0_dp, 1.0_dp], [3, 6]), &
+         & reshape([0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.1_dp, 0.0_dp, 1.0_dp, 1.2_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, &
+         &          0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 1.0_dp, 1.1_dp, 1.0_dp, 1.1_dp, 1.0_dp, 1.0_dp, 0.0_dp, 1.0_dp], &
+         &         [3, 8]), &
+         & [1, 2, 3, 4, 5, 6], [1, 7, 8, 2, 4, 9, 10, 5], on_a, on_b)
+    call report(misfit < 1.0e-12_dp, "kinds: a prism and a hexahedron of degree 3 sharing a face, C0", nfail)
+
+    ! a pyramid (1, 2, 3, 4, 5) and a tetrahedron (2, 3, 5, 6) sharing the
+    ! face (2, 3, 5): on the pyramid the barycentric combination of its
+    ! vertices 2, 3, 5, on the tetrahedron of its vertices 1, 2, 3
+    deallocate(on_a % point, on_a % weight, on_b % point, on_b % weight)
+    allocate(on_a % point(3, 3), on_a % weight(3), source=1.0_dp)
+    allocate(on_b % point(3, 3), on_b % weight(3), source=1.0_dp)
+    do q = 1, 3
+       on_a % point(:, q) = bary(1, q) * [1.0_dp, 0.0_dp, 0.0_dp] + bary(2, q) * [1.0_dp, 1.0_dp, 0.0_dp] &
+            &             + bary(3, q) * [0.0_dp, 0.0_dp, 1.0_dp]
+       on_b % point(:, q) = bary(2, q) * [1.0_dp, 0.0_dp, 0.0_dp] + bary(3, q) * [0.0_dp, 1.0_dp, 0.0_dp]
+    end do
+    misfit = kinds_misfit(reference_element(CELL_PYRAMID, 0), reference_element(CELL_TETRAHEDRON, 0), &
+         & reshape([0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, &
+         &          0.5_dp, 0.5_dp, 0.6_dp], [3, 5]), &
+         & reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.5_dp, 0.5_dp, 0.6_dp, 1.4_dp, 0.6_dp, 0.5_dp], &
+         &         [3, 4]), &
+         & [1, 2, 3, 4, 5], [2, 3, 5, 6], on_a, on_b)
+    call report(misfit < 1.0e-13_dp, "kinds: a pyramid and a tetrahedron sharing a face, C0", nfail)
+
+    ! a pyramid (1, 2, 3, 4, 5) and a hexahedron below its square
+    ! (6, 7, 8, 9, 1, 2, 3, 4): on the pyramid xi = (s, t, 0), on the
+    ! hexahedron xi = (s, t, 1)
+    deallocate(on_a % point, on_a % weight, on_b % point, on_b % weight)
+    allocate(on_a % point(3, 9), on_a % weight(9), source=1.0_dp)
+    allocate(on_b % point(3, 9), on_b % weight(9), source=1.0_dp)
+    q = 0
+    do i = 1, 3
+       block
+         integer :: j
+         do j = 1, 3
+            q = q + 1
+            on_a % point(:, q) = [t(i), t(j), 0.0_dp]
+            on_b % point(:, q) = [t(i), t(j), 1.0_dp]
+         end do
+       end block
+    end do
+    square = reshape([0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 1.0_dp], [2, 4])
+    misfit = kinds_misfit(reference_element(CELL_PYRAMID, 0), reference_element(CELL_HEXAHEDRON, 0), &
+         & reshape([0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, &
+         &          0.5_dp, 0.5_dp, 0.6_dp], [3, 5]), &
+         & reshape([0.0_dp, 0.0_dp, -1.0_dp, 1.0_dp, 0.0_dp, -1.1_dp, 1.0_dp, 1.0_dp, -1.0_dp, 0.0_dp, 1.0_dp, -0.9_dp, &
+         &          0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp], &
+         &         [3, 8]), &
+         & [1, 2, 3, 4, 5], [6, 7, 8, 9, 1, 2, 3, 4], on_a, on_b)
+    call report(misfit < 1.0e-13_dp, "kinds: a pyramid and a hexahedron sharing its square, C0", nfail)
+
+  end subroutine check_kinds
+
+  !===================================================================!
+  ! Returns the largest disagreement of the positions and the values
+  ! of two cells of different elements at the points given in each
+  ! cell's reference coordinates, the coefficients of the two numbered
+  ! by their supports
+  !===================================================================!
+
+  real(dp) function kinds_misfit(el_a, el_b, corners_a, corners_b, vertices_a, vertices_b, on_a, on_b) result(misfit)
+
+    type(reference_element), intent(in) :: el_a, el_b
+    real(dp)               , intent(in) :: corners_a(:,:), corners_b(:,:)
+    integer                , intent(in) :: vertices_a(:), vertices_b(:)
+    type(quadrature_rule)  , intent(in) :: on_a, on_b
+
+    type(element_table)     :: table_a, table_b
+    type(reference_element) :: elements(2)
+    real(dp), allocatable   :: global_value(:), weight(:), pa(:,:), pb(:,:), ja(:,:,:), jb(:,:,:)
+    integer , allocatable   :: global(:,:), beta(:,:), cell_vertices(:,:)
+    integer                 :: c, q, count, na, nb
+
+    elements = [el_a, el_b]
+    na = size(vertices_a)
+    nb = size(vertices_b)
+    allocate(cell_vertices(max(na, nb), 2), source=0)
+    cell_vertices(1:na, 1) = vertices_a
+    cell_vertices(1:nb, 2) = vertices_b
+    call numbered_cells(elements, [1, 2], cell_vertices, global, count)
+    allocate(global_value(count))
+    do c = 1, count
+       global_value(c) = sin(1.7_dp * real(c, dp)) + 0.3_dp * cos(0.9_dp * real(c * c, dp))
+    end do
+    allocate(beta(el_a % dimension, 1), source=0)
+    table_a = el_a % tabulated(on_a, beta)
+    table_b = el_b % tabulated(on_b, beta)
+    call table_a % mapped(corners_a, weight, pa, ja)
+    call table_b % mapped(corners_b, weight, pb, jb)
+    misfit = maxval(abs(pa - pb))
+    do q = 1, size(weight)
+       misfit = max(misfit, abs(dot_product(global_value(global(1:el_a % num_coefficients(), 1)), ja(1, :, q)) &
+            & - dot_product(global_value(global(1:el_b % num_coefficients(), 2)), jb(1, :, q))))
+    end do
+
+  end function kinds_misfit
+
+  !===================================================================!
   ! Returns the largest disagreement, at the points given in each cell's
   ! reference coordinates, of the positions and of the function the
   ! coefficients of the two cells give, numbered by their supports, and
@@ -965,28 +1197,55 @@ contains
     type(reference_element), intent(in) :: el
     integer                , intent(in) :: n
 
-    type(element_table)       :: table, fine
-    type(dense_factorisation) :: factors
-    real(dp), allocatable     :: points(:,:), mass(:,:), load(:), x(:), weight(:), position(:,:), jet(:,:,:)
-    integer , allocatable     :: cells(:,:), global(:,:), beta(:,:)
-    real(dp)                  :: fh
-    integer                   :: d, e, q, i, j, count, top
+    type(reference_element) :: elements(1)
+    real(dp), allocatable   :: points(:,:)
+    integer , allocatable   :: cells(:,:)
 
-    d   = el % dimension
-    top = el % degree_of_space()
+    elements = [el]
     call structured_mesh(el % kind, n, points, cells)
-    call el % numbered(cells, global, count)
+    error = projection_error_cells(elements, spread(1, 1, size(cells, 2)), points, cells)
+
+  end function projection_error
+
+  !===================================================================!
+  ! Returns the L2 error of the projection of f onto the elements of a
+  ! mesh of cells of several elements, cell e of elements(of(e)) and the
+  ! points of its vertices the first of the column e of cells, the
+  ! coefficients numbered by their supports
+  !===================================================================!
+
+  real(dp) function projection_error_cells(elements, of, points, cells) result(error)
+
+    type(reference_element), intent(in) :: elements(:)
+    integer                , intent(in) :: of(:), cells(:,:)
+    real(dp)               , intent(in) :: points(:,:)
+
+    type(element_table)       :: table(size(elements)), fine(size(elements))
+    type(dense_factorisation) :: factors
+    real(dp), allocatable     :: mass(:,:), load(:), x(:), weight(:), position(:,:), jet(:,:,:)
+    integer , allocatable     :: global(:,:), beta(:,:)
+    real(dp)                  :: fh
+    integer                   :: d, e, q, i, j, count, top, k, nv, nf
+
+    d = elements(1) % dimension
+    call numbered_cells(elements, of, cells, global, count)
     allocate(beta(d, 1), source=0)
-    table = el % tabulated(quadrature_rule(el % kind, top + 2), beta)
-    fine  = el % tabulated(quadrature_rule(el % kind, top + 4), beta)
+    do k = 1, size(elements)
+       top      = elements(k) % degree_of_space()
+       table(k) = elements(k) % tabulated(quadrature_rule(elements(k) % kind, top + 2), beta)
+       fine(k)  = elements(k) % tabulated(quadrature_rule(elements(k) % kind, top + 4), beta)
+    end do
     allocate(mass(count, count), source=0.0_dp)
     allocate(load(count), source=0.0_dp)
     do e = 1, size(cells, 2)
-       call table % mapped(points(:, cells(:, e)), weight, position, jet)
+       k  = of(e)
+       nv = elements(k) % num_vertices()
+       nf = elements(k) % num_coefficients()
+       call table(k) % mapped(points(:, cells(1:nv, e)), weight, position, jet)
        do q = 1, size(weight)
-          do i = 1, el % num_coefficients()
+          do i = 1, nf
              load(global(i, e)) = load(global(i, e)) + weight(q) * jet(1, i, q) * f(position(:, q))
-             do j = 1, el % num_coefficients()
+             do j = 1, nf
                 mass(global(i, e), global(j, e)) = mass(global(i, e), global(j, e)) &
                      & + weight(q) * jet(1, i, q) * jet(1, j, q)
              end do
@@ -997,15 +1256,76 @@ contains
     call factors % substitute(load, x, transposed=.false.)
     error = 0.0_dp
     do e = 1, size(cells, 2)
-       call fine % mapped(points(:, cells(:, e)), weight, position, jet)
+       k  = of(e)
+       nv = elements(k) % num_vertices()
+       nf = elements(k) % num_coefficients()
+       call fine(k) % mapped(points(:, cells(1:nv, e)), weight, position, jet)
        do q = 1, size(weight)
-          fh = dot_product(x(global(:, e)), jet(1, :, q))
+          fh = dot_product(x(global(1:nf, e)), jet(1, :, q))
           error = error + weight(q) * (f(position(:, q)) - fh)**2
        end do
     end do
     error = sqrt(error)
 
-  end function projection_error
+  end function projection_error_cells
+
+  !===================================================================!
+  ! Projection on a mixed mesh: the unit square of n divisions, its
+  ! squares in turn a quadrangle and two triangles, the values of
+  ! degree 3, the error falling at the order 4
+  !===================================================================!
+
+  subroutine check_mixed_projection(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(reference_element) :: elements(2)
+    type(stored_directed_graph) :: chain
+    type(product_graph)     :: square
+    real(dp), allocatable   :: points(:,:)
+    integer , allocatable   :: cells(:,:), of(:), corner(:)
+    real(dp)                :: error(2), rate
+    integer                 :: k, n, i, j, e
+    character(len=160)      :: line
+
+    elements = [reference_element(CELL_QUADRANGLE, 0, degree=3), reference_element(CELL_TRIANGLE, 0, degree=3)]
+    do k = 1, 2
+       n = 4 * k
+       chain  = stored_directed_graph(n + 1, tails=[(i, i = 1, n)], heads=[(i, i = 2, n + 1)])
+       square = product_graph(chain, chain)
+       if (allocated(points)) deallocate(points, cells, of)
+       allocate(points(2, square % num_vertices()), cells(4, 2 * n * n), of(2 * n * n))
+       cells = 0
+       do i = 1, n + 1
+          do j = 1, n + 1
+             points(:, square % vertex_of(i, j)) = [real(i - 1, dp), real(j - 1, dp)] / n
+          end do
+       end do
+       e = 0
+       do i = 1, n
+          do j = 1, n
+             corner = [square % vertex_of(i, j), square % vertex_of(i + 1, j), square % vertex_of(i + 1, j + 1), &
+                  & square % vertex_of(i, j + 1)]
+             if (mod(i + j, 2) == 0) then
+                e = e + 1
+                cells(:, e) = corner
+                of(e) = 1
+             else
+                cells(1:3, e + 1) = corner([1, 2, 4])
+                cells(1:3, e + 2) = corner([3, 4, 2])
+                of(e + 1:e + 2) = 2
+                e = e + 2
+             end if
+          end do
+       end do
+       error(k) = projection_error_cells(elements, of(1:e), points, cells(:, 1:e))
+    end do
+    rate = log(error(1) / error(2)) / log(2.0_dp)
+    write(line,'(a,f5.2,a,es8.1)') 'projection: a mixed mesh of quadrangles and triangles of degree 3 at the rate ', &
+         & rate, ', expected 4, error ', error(2)
+    call report(abs(rate - 4.0_dp) < 0.25_dp, trim(line), nfail)
+
+  end subroutine check_mixed_projection
 
   !===================================================================!
   ! Returns a structured mesh of the unit segment, square or cube of n
@@ -1054,6 +1374,72 @@ contains
                 cells(:, e + 2) = corner([3, 4, 2])
                 e = e + 2
              end if
+          end do
+       end do
+    case (CELL_PRISM)
+       square = product_graph(chain, chain)
+       cube   = product_graph(square, chain)
+       allocate(points(3, cube % num_vertices()), cells(6, 2 * n**3))
+       do i = 1, n + 1
+          do j = 1, n + 1
+             do k = 1, n + 1
+                points(:, cube % vertex_of(square % vertex_of(i, j), k)) = [real(i - 1, dp), real(j - 1, dp), &
+                     & real(k - 1, dp)] / n
+             end do
+          end do
+       end do
+       ! each cube two prisms, its square split along a diagonal, the
+       ! triangle at k below the one at k + 1
+       e = 0
+       do i = 1, n
+          do j = 1, n
+             do k = 1, n
+                e = e + 1
+                cells(:, e) = [at3(cube, square, i, j, k), at3(cube, square, i + 1, j, k), &
+                     & at3(cube, square, i, j + 1, k), at3(cube, square, i, j, k + 1), &
+                     & at3(cube, square, i + 1, j, k + 1), at3(cube, square, i, j + 1, k + 1)]
+                e = e + 1
+                cells(:, e) = [at3(cube, square, i + 1, j + 1, k), at3(cube, square, i, j + 1, k), &
+                     & at3(cube, square, i + 1, j, k), at3(cube, square, i + 1, j + 1, k + 1), &
+                     & at3(cube, square, i, j + 1, k + 1), at3(cube, square, i + 1, j, k + 1)]
+             end do
+          end do
+       end do
+    case (CELL_PYRAMID)
+       square = product_graph(chain, chain)
+       cube   = product_graph(square, chain)
+       ! the grid's vertices, then each cube's centre, the apex of its six
+       ! pyramids, each on a face of the cube
+       allocate(points(3, cube % num_vertices() + n**3), cells(5, 6 * n**3))
+       do i = 1, n + 1
+          do j = 1, n + 1
+             do k = 1, n + 1
+                points(:, cube % vertex_of(square % vertex_of(i, j), k)) = [real(i - 1, dp), real(j - 1, dp), &
+                     & real(k - 1, dp)] / n
+             end do
+          end do
+       end do
+       e = 0
+       s = cube % num_vertices()
+       do i = 1, n
+          do j = 1, n
+             do k = 1, n
+                s = s + 1
+                points(:, s) = [real(i, dp) - 0.5_dp, real(j, dp) - 0.5_dp, real(k, dp) - 0.5_dp] / n
+                cells(:, e + 1) = [at3(cube, square, i, j, k), at3(cube, square, i, j + 1, k), &
+                     & at3(cube, square, i, j + 1, k + 1), at3(cube, square, i, j, k + 1), s]
+                cells(:, e + 2) = [at3(cube, square, i + 1, j, k), at3(cube, square, i + 1, j, k + 1), &
+                     & at3(cube, square, i + 1, j + 1, k + 1), at3(cube, square, i + 1, j + 1, k), s]
+                cells(:, e + 3) = [at3(cube, square, i, j, k), at3(cube, square, i, j, k + 1), &
+                     & at3(cube, square, i + 1, j, k + 1), at3(cube, square, i + 1, j, k), s]
+                cells(:, e + 4) = [at3(cube, square, i, j + 1, k), at3(cube, square, i + 1, j + 1, k), &
+                     & at3(cube, square, i + 1, j + 1, k + 1), at3(cube, square, i, j + 1, k + 1), s]
+                cells(:, e + 5) = [at3(cube, square, i, j, k), at3(cube, square, i + 1, j, k), &
+                     & at3(cube, square, i + 1, j + 1, k), at3(cube, square, i, j + 1, k), s]
+                cells(:, e + 6) = [at3(cube, square, i, j, k + 1), at3(cube, square, i, j + 1, k + 1), &
+                     & at3(cube, square, i + 1, j + 1, k + 1), at3(cube, square, i + 1, j, k + 1), s]
+                e = e + 6
+             end do
           end do
        end do
     case (CELL_HEXAHEDRON, CELL_TETRAHEDRON)
@@ -1219,6 +1605,10 @@ contains
        name = 'quadrangle'
     case (CELL_TETRAHEDRON)
        name = 'tetrahedron'
+    case (CELL_PRISM)
+       name = 'prism'
+    case (CELL_PYRAMID)
+       name = 'pyramid'
     case default
        name = 'hexahedron'
     end select

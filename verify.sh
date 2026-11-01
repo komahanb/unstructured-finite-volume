@@ -20,7 +20,7 @@ for suite in graph-contract graph-robustness graph-minimization graph-multigrid 
     adjoint-tower derivative-action-tower fractal-graph fractal-map \
     graph-algebra graph-algorithms graph-binary graph-topology-ownership graph-change graph-characterization \
     graph-constitution graph-differentiation graph-field graph-identity-map \
-    graph-inclusion graph-mesh graph-ordinary graph-product graph-relation graph-relational \
+    graph-inclusion graph-mesh graph-ordinary graph-product finite-element graph-relation graph-relational \
     graph-sequence graph-state calculator-tower learning-tower visualization-tower \
     partitioned-implicit-pde-tower accuracy-contract graph-scheme; do
     echo "Verifying $suite"

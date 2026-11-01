@@ -54,17 +54,21 @@
 ! by the law tested with its own basis function, so the method states
 ! no relation among the components a point stores.
 !
+! The elements, their bases, their quadratures and their maps onto the
+! cells are operation_reference_element's, which reads no law; this
+! method reads them in the layout a projected law reads, a node's
+! value and its pure derivatives along each axis, and forms the test
+! functions.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 module operation_finite_element
 
   use util_precision                    , only : dp
-  use util_factorisation                , only : dense_factorisation
-  use field_forms                       , only : polynomial_form
   use view_mesh                         , only : mesh, values_of
   use operation_stencil                 , only : stencil
-  use operation_grid                    , only : gauss_node_weight
+  use operation_reference_element       , only : reference_element, quadrature_rule, element_table, CELL_SEGMENT
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature
 
   implicit none
@@ -175,11 +179,12 @@ contains
     integer              , intent(in) :: order, derivatives
     type(element_quadrature)          :: set
 
-    real(dp), allocatable :: centre(:), reference(:,:,:), xi(:), w(:)
-    integer , allocatable :: lower(:), upper(:)
-    integer               :: ncells, nq, e, q, i, k, o, n
-    real(dp)              :: h
-    character(len=250)    :: message
+    type(reference_element) :: element
+    type(element_table)     :: table
+    real(dp), allocatable   :: centre(:), weight(:), position(:,:), jet(:,:,:)
+    integer , allocatable   :: lower(:), upper(:)
+    integer                 :: ncells, nq, e, q, i, k, o
+    character(len=250)      :: message
 
     if (cells % dimension > 1) then
        set = corner_elements(this, cells, order, derivatives)
@@ -210,31 +215,29 @@ contains
     end do
     ncells = size(lower)
 
-    ! The reference basis, its jet at the reference quadrature points
-    nq = this % degree + 1
-    allocate(xi(nq), w(nq))
-    do q = 1, nq
-       call gauss_node_weight(q, nq, 1.0_dp, xi(q), w(q))
-    end do
-    call reference_jet(order, derivatives, xi, reference)
+    ! The element of the vertex jets of the order on the segment, at the
+    ! p + 1 Gauss-Legendre points, its derivatives to the order named
+    element = reference_element(CELL_SEGMENT, order)
+    nq      = this % degree + 1
+    table   = element % tabulated(quadrature_rule(CELL_SEGMENT, nq), reshape([(o, o = 0, derivatives)], &
+         & [1, derivatives + 1]))
 
-    ! Each segment: the reference mapped to it, x = x_lower + h xi
+    ! Each segment, the reference scaled onto it
     set % dimension   = 1
     set % order       = order
     set % derivatives = derivatives
-    n = order + 1
     allocate(set % node(2, ncells), set % weight(nq, ncells), set % position(1, nq, ncells))
     allocate(set % basis(0:derivatives, 0:order, 2, nq, ncells))
     do e = 1, ncells
-       h = centre(upper(e)) - centre(lower(e))
        set % node(:, e) = [lower(e), upper(e)]
+       call table % mapped(reshape([centre(lower(e)), centre(upper(e))], [1, 2]), weight, position, jet)
+       set % weight(:, e)      = weight
+       set % position(:, :, e) = position
        do q = 1, nq
-          set % weight(q, e)      = h * w(q)
-          set % position(1, q, e) = centre(lower(e)) + h * xi(q)
           do i = 1, 2
              do k = 0, order
                 do o = 0, derivatives
-                   set % basis(o, k, i, q, e) = reference((i - 1) * n + k + 1, o, q) * h**(k - o)
+                   set % basis(o, k, i, q, e) = jet(o + 1, (i - 1) * (order + 1) + k + 1, q)
                 end do
              end do
           end do
@@ -340,14 +343,11 @@ contains
     integer              , intent(in) :: order, derivatives
     type(element_quadrature)          :: set
 
-    type(polynomial_form)     :: shape
-    type(dense_factorisation) :: factors
-    real(dp), allocatable     :: corner(:,:), xi(:,:), w(:), member(:), a(:,:), unit(:), coefficients(:), centre(:)
-    real(dp), allocatable     :: value(:,:), slope(:,:,:), dphi(:)
-    integer , allocatable     :: active(:)
-    real(dp)                  :: jacobian(3, 3), inverse(3, 3), determinant, gauss(3), gauss_weight(3), x(3)
-    integer                   :: d, nn, ne, nq, kind, e, q, i, j, r, l, m, u, v, s
-    logical                   :: simplex
+    type(reference_element) :: element
+    type(element_table)     :: table
+    real(dp), allocatable   :: centre(:), weight(:), position(:,:), jet(:,:,:)
+    integer , allocatable   :: beta(:,:)
+    integer                 :: d, nn, ne, nq, kind, e, b, r
 
     if (order /= 0 .or. this % degree /= 1) then
        error stop 'operation_finite_element: in several coordinates the element is of degree one, the values at &
@@ -367,130 +367,26 @@ contains
     if (any(cells % cell_kinds /= kind)) then
        error stop 'operation_finite_element: the cells of a mesh are elements of one kind'
     end if
-
-    ! The reference cell's corners, one column each, and whether it is
-    ! a simplex
-    select case (kind)
-    case (2)
-       corner  = reshape([0, 0, 1, 0, 0, 1], [2, 3]) * 1.0_dp
-       simplex = .true.
-    case (3)
-       corner  = reshape([0, 0, 1, 0, 1, 1, 0, 1], [2, 4]) * 1.0_dp
-       simplex = .false.
-    case (4)
-       corner  = reshape([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], [3, 4]) * 1.0_dp
-       simplex = .true.
-    case (5)
-       corner  = reshape([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1], [3, 8]) * 1.0_dp
-       simplex = .false.
-    case default
+    if (kind < 2 .or. kind > 5) then
        error stop 'operation_finite_element: the elements are triangles, quadrangles, tetrahedra or hexahedra'
-    end select
-    if (size(corner, 1) /= d) then
+    end if
+
+    ! The element of the values at the corners, at the product of
+    ! Gauss-Legendre rules of three points, collapsed on a simplex; the
+    ! value and the first derivatives along each axis named
+    element = reference_element(kind, 0)
+    if (element % dimension /= d) then
        error stop 'operation_finite_element: the cells of the mesh are of its dimension'
     end if
-    nn = size(corner, 2)
-
-    ! The polynomials: of degree one on a simplex; on a box, each power
-    ! at most one, the members whose second derivative along every
-    ! coordinate vanishes, 1, x, y, xy in two coordinates
-    if (simplex) then
-       shape  = polynomial_form(1, d)
-       active = [(j, j = 1, d + 1)]
-    else
-       shape = polynomial_form(d, d)
-       allocate(dphi(shape % num_members()))
-       allocate(active(0))
-       do j = 1, shape % num_members()
-          s = 0
-          do r = 1, d
-             call shape % derivatives(spread(0.5_dp, 1, d), spread(0.0_dp, 1, d), 2 * unit_vector(r, d), dphi)
-             if (dphi(j) /= 0.0_dp) s = s + 1
-          end do
-          if (s == 0) active = [active, j]
-       end do
-    end if
-    if (size(active) /= nn) then
-       error stop 'operation_finite_element: the polynomials of the element number its corners'
-    end if
-
-    ! The basis dual to the values at the corners: row i of a is the
-    ! polynomials at corner i
-    allocate(member(shape % num_members()), a(nn, nn), unit(nn))
-    do i = 1, nn
-       call shape % values(corner(:, i), spread(0.0_dp, 1, d), member)
-       a(i, :) = member(active)
+    nn = element % num_vertices()
+    allocate(beta(d, 1 + d * derivatives), source=0)
+    do r = 1, d * derivatives
+       beta(r, 1 + r) = 1
     end do
-    call factors % factorise(a, 0.0_dp)
-    if (factors % singular()) then
-       error stop 'operation_finite_element: the values at the corners do not determine the polynomials'
-    end if
+    table = element % tabulated(quadrature_rule(kind, 3), beta)
+    nq    = table % rule % num_points()
 
-    ! The reference quadrature: Gauss-Legendre of three points on each
-    ! axis of the unit box, collapsed onto the simplex. On the triangle
-    ! xi_2 is scaled by 1 - xi_1, so the edge xi_1 = 1 collapses to the
-    ! corner (1, 0), and the weight by the same factor:
-    !
-    !      xi_2                         xi_2
-    !       1 +--------+                 1 +
-    !         | .  .  .|                   | .
-    !         | .  .  .|      -->          | .  .
-    !         | .  .  .|                   | .  .  .
-    !       0 +--------+ xi_1            0 +--------+ xi_1
-    !         0        1                   0        1
-    !
-    ! On the tetrahedron xi_3 is scaled by (1 - xi_1)(1 - xi_2) as well.
-    do l = 1, 3
-       call gauss_node_weight(l, 3, 1.0_dp, gauss(l), gauss_weight(l))
-    end do
-    nq = 3**d
-    allocate(xi(d, nq), w(nq))
-    q = 0
-    do l = 1, 3
-       do m = 1, 3
-          do u = 1, merge(3, 1, d == 3)
-             q = q + 1
-             if (d == 2) then
-                xi(:, q) = [gauss(l), gauss(m)]
-                w(q)     = gauss_weight(l) * gauss_weight(m)
-                if (simplex) then
-                   xi(2, q) = gauss(m) * (1.0_dp - gauss(l))
-                   w(q)     = w(q) * (1.0_dp - gauss(l))
-                end if
-             else
-                xi(:, q) = [gauss(l), gauss(m), gauss(u)]
-                w(q)     = gauss_weight(l) * gauss_weight(m) * gauss_weight(u)
-                if (simplex) then
-                   xi(2, q) = gauss(m) * (1.0_dp - gauss(l))
-                   xi(3, q) = gauss(u) * (1.0_dp - gauss(l)) * (1.0_dp - gauss(m))
-                   w(q)     = w(q) * (1.0_dp - gauss(l))**2 * (1.0_dp - gauss(m))
-                end if
-             end if
-          end do
-       end do
-    end do
-
-    ! The basis and its derivatives along xi at the reference points
-    allocate(value(nn, nq), slope(d, nn, nq))
-    do i = 1, nn
-       unit    = 0.0_dp
-       unit(i) = 1.0_dp
-       call factors % substitute(unit, coefficients, transposed=.false.)
-       do q = 1, nq
-          call shape % values(xi(:, q), spread(0.0_dp, 1, d), member)
-          value(i, q) = dot_product(coefficients, member(active))
-          do r = 1, d
-             call shape % derivatives(xi(:, q), spread(0.0_dp, 1, d), unit_vector(r, d), member)
-             slope(r, i, q) = dot_product(coefficients, member(active))
-          end do
-       end do
-    end do
-
-    ! Each cell: its corners, and at each quadrature point the weight,
-    ! the position and the basis's jet along x. The jacobian of the map
-    ! is jacobian(i, r) = d x_i / d xi_r, the weight w |det J|, and the
-    ! derivative along x_r is the sum over s of d xi_s / d x_r times
-    ! the derivative along xi_s
+    ! Each cell, the image of the reference cell under its own basis
     set % dimension   = d
     set % order       = 0
     set % derivatives = derivatives
@@ -498,136 +394,16 @@ contains
     allocate(set % basis(0:d * derivatives, 0:0, nn, nq, ne), source=0.0_dp)
     do e = 1, ne
        set % node(:, e) = cells % cell_corners(1:nn, e)
-       do q = 1, nq
-          jacobian = 0.0_dp
-          x        = 0.0_dp
-          do i = 1, nn
-             do r = 1, d
-                jacobian(1:d, r) = jacobian(1:d, r) + cells % corners(1:d, set % node(i, e)) * slope(r, i, q)
-             end do
-             x(1:d) = x(1:d) + cells % corners(1:d, set % node(i, e)) * value(i, q)
-          end do
-          call inverted(jacobian, d, inverse, determinant)
-          if (abs(determinant) <= epsilon(1.0_dp) * maxval(abs(jacobian(1:d, 1:d)))**d) then
-             error stop 'operation_finite_element: a cell of the mesh is degenerate'
-          end if
-          set % weight(q, e)      = w(q) * abs(determinant)
-          set % position(:, q, e) = x(1:d)
-          do i = 1, nn
-             set % basis(0, 0, i, q, e) = value(i, q)
-             if (derivatives < 1) cycle
-             do r = 1, d
-                set % basis(r, 0, i, q, e) = dot_product(inverse(1:d, r), slope(1:d, i, q))
-             end do
-          end do
+       call table % mapped(cells % corners(1:d, set % node(:, e)), weight, position, jet)
+       set % weight(:, e)      = weight
+       set % position(:, :, e) = position
+       do b = 1, size(beta, 2)
+          set % basis(b - 1, 0, :, :, e) = jet(b, :, :)
        end do
     end do
     call values_of(cells % cell_centres, centre)
     call tested(set, centre)
 
   end function corner_elements
-
-  !===================================================================!
-  ! Returns the unit vector of the axis r among d
-  !===================================================================!
-
-  pure function unit_vector(r, d) result(e)
-    integer, intent(in) :: r, d
-    integer             :: e(d)
-    e    = 0
-    e(r) = 1
-  end function unit_vector
-
-  !===================================================================!
-  ! Returns the inverse of a jacobian of two or three coordinates,
-  ! inverse(r, i) the derivative of xi_r along x_i, and its
-  ! determinant, by the adjugate
-  !===================================================================!
-
-  pure subroutine inverted(jacobian, d, inverse, determinant)
-    real(dp), intent(in)  :: jacobian(3, 3)
-    integer , intent(in)  :: d
-    real(dp), intent(out) :: inverse(3, 3), determinant
-    real(dp)              :: j(3, 3)
-    j = jacobian
-    inverse = 0.0_dp
-    if (d == 2) then
-       determinant = j(1, 1) * j(2, 2) - j(1, 2) * j(2, 1)
-       inverse(1, 1) =  j(2, 2) / determinant
-       inverse(1, 2) = -j(1, 2) / determinant
-       inverse(2, 1) = -j(2, 1) / determinant
-       inverse(2, 2) =  j(1, 1) / determinant
-    else
-       determinant = j(1, 1) * (j(2, 2) * j(3, 3) - j(2, 3) * j(3, 2)) &
-            &      - j(1, 2) * (j(2, 1) * j(3, 3) - j(2, 3) * j(3, 1)) &
-            &      + j(1, 3) * (j(2, 1) * j(3, 2) - j(2, 2) * j(3, 1))
-       inverse(1, 1) = (j(2, 2) * j(3, 3) - j(2, 3) * j(3, 2)) / determinant
-       inverse(1, 2) = (j(1, 3) * j(3, 2) - j(1, 2) * j(3, 3)) / determinant
-       inverse(1, 3) = (j(1, 2) * j(2, 3) - j(1, 3) * j(2, 2)) / determinant
-       inverse(2, 1) = (j(2, 3) * j(3, 1) - j(2, 1) * j(3, 3)) / determinant
-       inverse(2, 2) = (j(1, 1) * j(3, 3) - j(1, 3) * j(3, 1)) / determinant
-       inverse(2, 3) = (j(1, 3) * j(2, 1) - j(1, 1) * j(2, 3)) / determinant
-       inverse(3, 1) = (j(2, 1) * j(3, 2) - j(2, 2) * j(3, 1)) / determinant
-       inverse(3, 2) = (j(1, 2) * j(3, 1) - j(1, 1) * j(3, 2)) / determinant
-       inverse(3, 3) = (j(1, 1) * j(2, 2) - j(1, 2) * j(2, 1)) / determinant
-    end if
-  end subroutine inverted
-
-  !===================================================================!
-  ! Returns the basis on the reference segment [0, 1], dual to the
-  ! coefficients of orders zero to order at its ends: jet(l, o, q) is
-  ! the derivative of order o, at the point xi(q), of the polynomial of
-  ! degree 2 order + 1 that the coefficient l reads as one and every
-  ! other as zero, the coefficients numbered by node and then by order:
-  !
-  !      l        1       2       ...   order+1        order+2   ...
-  !      reads    q(0)    q'(0)   ...   q^(order)(0)   q(1)      ...
-  !
-  ! The polynomials are the members of polynomial_form about zero, and
-  ! the square matrix of their coefficients is inverted by its
-  ! factorisation.
-  !===================================================================!
-
-  subroutine reference_jet(order, derivatives, xi, jet)
-
-    integer              , intent(in)  :: order, derivatives
-    real(dp)             , intent(in)  :: xi(:)
-    real(dp), allocatable, intent(out) :: jet(:,:,:)
-
-    type(polynomial_form)     :: shape
-    type(dense_factorisation) :: factors
-    real(dp), allocatable     :: v(:,:), member(:), unit(:), a(:), dphi(:)
-    real(dp)                  :: ends(2)
-    integer                   :: n, l, i, k, o, q
-
-    n     = 2 * (order + 1)
-    shape = polynomial_form(n - 1, 1)
-    ends  = [0.0_dp, 1.0_dp]
-    allocate(v(n, n), member(n), dphi(n), unit(n))
-    do i = 1, 2
-       do k = 0, order
-          call shape % derivatives([ends(i)], [0.0_dp], [k], member)
-          v((i - 1) * (order + 1) + k + 1, :) = member
-       end do
-    end do
-    call factors % factorise(v, 0.0_dp)
-    if (factors % singular()) then
-       error stop 'operation_finite_element: the coefficients at the two ends do not determine the polynomials'
-    end if
-
-    allocate(jet(n, 0:derivatives, size(xi)))
-    do l = 1, n
-       unit    = 0.0_dp
-       unit(l) = 1.0_dp
-       call factors % substitute(unit, a, transposed=.false.)
-       do q = 1, size(xi)
-          do o = 0, derivatives
-             call shape % derivatives([xi(q)], [0.0_dp], [o], dphi)
-             jet(l, o, q) = dot_product(a, dphi)
-          end do
-       end do
-    end do
-
-  end subroutine reference_jet
 
 end module operation_finite_element

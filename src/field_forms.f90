@@ -174,6 +174,7 @@ module field_forms
      procedure :: derivatives => polynomial_derivatives
      procedure :: dimension   => polynomial_dimension
      procedure :: pure_members
+     procedure :: powers
 
   end type polynomial_form
 
@@ -470,6 +471,20 @@ contains
     end do
 
   end subroutine pure_members
+
+  !===================================================================!
+  ! Returns the powers of every member, one column each: the member m
+  ! is the product over the coordinates c of r_c ** powers(c, m)
+  !===================================================================!
+
+  pure function powers(this) result(table)
+
+    class(polynomial_form), intent(in) :: this
+    integer, allocatable               :: table(:,:)
+
+    table = this % power
+
+  end function powers
 
   !===================================================================!
   ! Returns r ** power, one for the power zero whatever r is

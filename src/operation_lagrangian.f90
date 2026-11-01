@@ -66,7 +66,7 @@ module operation_lagrangian
   use field_stored                      , only : stored_field, typed_field_domain
   use operation_stencil                 , only : stencil, combine_triples
   use operation_expression              , only : expression, euler_lagrange, multiplier, constant, jet_form, represented_component
-  use operation_expression              , only : flux_form, coefficient_form, total_derivative, on_domain, paired
+  use operation_expression              , only : flux_form, coefficient_form, on_domain, paired
   use operation_expression              , only : operator(+), operator(-), operator(*), unknown, partial_derivative
   use operation_expression              , only : expression_vertex, VERTEX_LEAF, ARGUMENT_STATE, FIRST_COORDINATE
   use operation_domain                  , only : continuous_domain, discrete_domain
@@ -8958,16 +8958,33 @@ contains
   !                      that row, the lowest order
   !                      of f no datum fixes
   !      implicit        its component               the law's, which it displaces
-  !      explicit        its component               projected, the law's, by the
-  !                                                  condition's derivative along
-  !                                                  time; at the points, none
+  !      explicit        its component               the law's where it is the
+  !                                                  level that determines the free
+  !                                                  component, none otherwise
   !      history         its component               none
+  !
+  ! At the first instant the family relates nothing, and a datum and a
+  ! condition on a face of the region may determine the same component
+  ! at a point on the face. Which takes it is the space method's, by
+  ! how it represents the data: a projection projects the data onto
+  ! the functions that satisfy the conditions, so the condition takes
+  ! the row and the datum's projection yields there; at the points the
+  ! data are the values themselves, which the conditions hold of, so a
+  ! condition reaches no component the data leave free.
   !
   ! A datum at another instant than the first, the two-point problem,
   ! takes its own component at the rows of the block's first instant
   ! (face_row_moment). Data on the rate and the acceleration of a field
   ! leave its value to its law: a body at rest in its frame and not
   ! accelerated there takes its equilibrium.
+  !
+  ! At an explicit moment the family's quadrature of the moments before
+  ! determines every component below the free one, so a condition there
+  ! is the level the physics states of that component, if it states
+  ! one: a value u = g reads only what the family determines, and an
+  ! acceleration u'' = g'' the free component. The family never
+  ! restates a condition by its derivative along time; where the
+  ! physics states no such level, the law keeps the row.
   !===================================================================!
 
   integer function placed_order(this, j, f, determined, kind, law) result(order)
@@ -9016,7 +9033,7 @@ contains
          case (MOMENT_IMPLICIT)
             order = law
          case (MOMENT_EXPLICIT)
-            if (allocated(this % elements)) order = law
+            if (determined == law) order = law
          end select
       end if
     end associate
@@ -9900,8 +9917,8 @@ contains
              ! first instant aside: at an explicit moment the family's
              ! quadrature of the moments before, which satisfy the
              ! condition, satisfies it too
-             acting = this % placed_order(j, field(i), 0, moment_kind(m, first, depth, instant_moment, &
-                  & implicit_moment), law=primary(field(i)) - this % rule % offset_of_field(field(i))) >= 0
+             acting = this % placed_order(j, field(i), this % face_order(j, i, field(i)), moment_kind(m, first, depth, &
+                  & instant_moment, implicit_moment), law=primary(field(i)) - this % rule % offset_of_field(field(i))) >= 0
              if (.not. acting) cycle
              call this % space_face_relation(this % condition(j) % equation(i), &
                   & positions(:, graph % vertex_of(m, face_point)), column_of, slopes, given, f, along)
@@ -10038,14 +10055,8 @@ contains
     !-----------------------------------------------------------------!
     ! A CONDITION ON A FACE OF THE REGION under a projection fixes, at
     ! every node on the face, the coefficient it determines - the value,
-    ! or a derivative along space to the element's order - in place of
-    ! that coefficient's row, at the moments the conditions of the
-    ! points act at. At an explicit moment, after the history and the
-    ! manifold's first instant aside, the family fixes the components
-    ! below the top degree, which satisfy the condition, and the
-    ! condition fixes the top one by its derivative along time
-    ! (condition_relation): left to the law there, the top component
-    ! at the face would follow a law the condition replaces. A
+    ! or a derivative along space to the element's order - in the row
+    ! placed_order gives it at each moment. A
     ! condition on a derivative above the element's order is natural:
     ! the projection satisfies it through the terms of the integration
     ! by parts, and it is not stated as a row.
@@ -10066,8 +10077,7 @@ contains
             if (kind == MOMENT_HISTORY) cycle
             do n = 1, size(on_face)
                call this % space_face_relation(this % condition(j) % equation(i), &
-                    & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, f, along, &
-                    & kind == MOMENT_EXPLICIT)
+                    & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, f, along)
                if (along(2) > this % elements % order) then
                   error stop 'operation_lagrangian: under a projection on the cells a condition on a face fixes a &
                        &coefficient of the element, the value or a derivative to its order; a condition on a &
@@ -10797,40 +10807,26 @@ contains
   !
   ! The components are in the order of the condition's own tuple;
   ! leaves(:, k) is the field, the coordinate and the order of each.
-  ! With explicit, the condition is stated by its derivative along time
-  ! of the least order that reads a component of top degree: at an
-  ! explicit moment the family fixes the components below the top
-  ! degree, and the condition there fixes the top one. Invalid input: a
-  ! condition that reads no component of the unknowns.
+  ! Invalid input: a condition that reads no component of the unknowns.
   !===================================================================!
 
-  subroutine condition_relation(this, equation, values, position, columns, slopes, given, leaves, explicit)
+  subroutine condition_relation(this, equation, values, position, columns, slopes, given, leaves)
 
-    class(discretization)     , intent(in)           :: this
-    type(continuous_field)    , intent(in)           :: equation
-    real(dp)                  , intent(in)           :: values(:), position(:)
-    integer , allocatable     , intent(out)          :: columns(:), leaves(:,:)
-    real(dp), allocatable     , intent(out)          :: slopes(:)
-    real(dp)                  , intent(out)          :: given
-    logical                   , intent(in), optional :: explicit
+    class(discretization)     , intent(in)  :: this
+    type(continuous_field)    , intent(in)  :: equation
+    real(dp)                  , intent(in)  :: values(:), position(:)
+    integer , allocatable     , intent(out) :: columns(:), leaves(:,:)
+    real(dp), allocatable     , intent(out) :: slopes(:)
+    real(dp)                  , intent(out) :: given
 
     type(expression)                     :: g
     type(expression_vertex), allocatable :: v(:)
     integer , allocatable                :: reads(:)
     real(dp), allocatable                :: q(:), grad(:)
     real(dp)                             :: value
-    integer                              :: k, i, along, o
+    integer                              :: k, i, along
 
     g = equation % graph(1)
-    if (present(explicit)) then
-       if (explicit) then
-          g = jet_form(g)
-          do o = 1, top_degree(this % rule, this % manifold % num_unknowns)
-             if (reads_top_degree(g, this % rule, this % manifold % num_unknowns)) exit
-             g = total_derivative(g, FIRST_COORDINATE)
-          end do
-       end if
-    end if
     call g % read_components(reads)
     if (size(reads) < 1) then
        error stop 'operation_lagrangian: a condition on a face reads a component of the unknowns'
@@ -10858,26 +10854,24 @@ contains
   ! Returns a condition on a face of the region as that relation, with
   ! the field of its last component, and the coordinate and the order
   ! of the space derivative of highest order it reads (the order zero
-  ! when it reads none); with explicit, of the condition's derivative
-  ! along time (condition_relation)
+  ! when it reads none)
   !===================================================================!
 
-  subroutine space_face_relation(this, equation, position, columns, slopes, given, field, determined, explicit)
+  subroutine space_face_relation(this, equation, position, columns, slopes, given, field, determined)
 
-    class(discretization)     , intent(in)           :: this
-    type(continuous_field)    , intent(in)           :: equation
-    real(dp)                  , intent(in)           :: position(:)
-    integer , allocatable     , intent(out)          :: columns(:)
-    real(dp), allocatable     , intent(out)          :: slopes(:)
-    real(dp)                  , intent(out)          :: given
-    integer                   , intent(out)          :: field, determined(2)
-    logical                   , intent(in), optional :: explicit
+    class(discretization)     , intent(in)  :: this
+    type(continuous_field)    , intent(in)  :: equation
+    real(dp)                  , intent(in)  :: position(:)
+    integer , allocatable     , intent(out) :: columns(:)
+    real(dp), allocatable     , intent(out) :: slopes(:)
+    real(dp)                  , intent(out) :: given
+    integer                   , intent(out) :: field, determined(2)
 
     integer, allocatable :: leaves(:,:)
     integer              :: k
 
     call this % condition_relation(equation, this % points % expansion % values(), position, columns, slopes, given, &
-         & leaves, explicit)
+         & leaves)
     field      = leaves(1, size(columns))
     determined = [FIRST_COORDINATE, 0]
     do k = 1, size(columns)

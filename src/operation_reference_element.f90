@@ -39,6 +39,38 @@
 !        |             |
 !      1 o-------------o 2
 !
+! The lattice values. The coefficients of degree p are the values at
+! the nodes of a lattice of the cell, at its vertices, along its edges,
+! on its faces and inside it: on a segment and a box the product of
+! the p + 1 Gauss-Lobatto points of the segment, the space Q_p, the
+! spectral element; on a simplex the points of barycentric coordinates
+! k / p, the space P_p. Degree one is the values at the vertices.
+!
+!      quadrangle, degree 3            triangle, degree 3
+!
+!      o---o-----o---o                 o
+!      |   :     :   |                 | \
+!      o...o.....o...o                 o   o
+!      |   :     :   |                 |     \
+!      o...o.....o...o                 o   o   o
+!      |   :     :   |                 |         \
+!      o---o-----o---o                 o---o---o---o
+!
+! The numbering. A coefficient's support is the vertices whose blend
+! is its point, each with an integer weight: of a vertex jet its one
+! vertex, of a lattice node its lattice coordinates, the products of k
+! and p - k along the axes of a box, the barycentric coordinates times
+! p on a simplex. Two cells sharing an edge or a face give a
+! coefficient on it the same support, whatever the order of their
+! vertices, so the coefficients of a mesh are its supports, each
+! numbered once (numbered): the graded incidence of its vertices,
+! edges, faces and cells, a support of one vertex a vertex, of two an
+! edge, and so on.
+!
+!      4 ------ 3 ------ 6      degree 3: the first node from 2
+!      |   a    |   b    |      toward 3 is the support (2, 6),
+!      1 ------ 2 ------ 5      (3, 3), read from a or from b
+!
 ! The quadrature of a cell: Gauss-Legendre of n points on the unit
 ! segment; on a box the product of the segment's along its axes, the
 ! first axis outer; on a simplex the box's collapsed onto it, each
@@ -53,7 +85,8 @@
 !       0 +--------+ xi_1            0 +--------+ xi_1
 !
 ! The map. An element of values alone in several coordinates maps the
-! reference cell onto a cell by its own basis,
+! reference cell onto a cell by the basis of the values at its
+! vertices,
 !
 !      x(xi)  =  sum over the vertices v of  psi_v(xi) x_v ,
 !
@@ -110,8 +143,11 @@ module operation_reference_element
   !-------------------------------------------------------------------!
   ! Type that models an element on its reference cell: the cell's
   ! vertices, one column each; the functionals, coefficient c reading
-  ! the derivative alpha(:, c) at the vertex at(c); the space, the
-  ! active members of a polynomial form; and the basis dual to the
+  ! the derivative alpha(:, c) at the reference point node(:, c), the
+  ! vertex at(c) for a vertex jet (zero for a lattice node off the
+  ! vertices); its support, the weight support(v, c) of each vertex, and
+  ! its place local(c) among the coefficients of one support; the space,
+  ! the active members of a polynomial form; and the basis dual to the
   ! functionals, the basis function of coefficient c the sum over the
   ! active members of dual(:, c) times the member
   !-------------------------------------------------------------------!
@@ -121,10 +157,14 @@ module operation_reference_element
      integer :: kind      = 0
      integer :: dimension = 0
      integer :: order     = 0
+     integer :: degree    = 1
 
      real(dp), allocatable :: vertex(:,:)
+     real(dp), allocatable :: node(:,:)
      integer , allocatable :: at(:)
      integer , allocatable :: alpha(:,:)
+     integer , allocatable :: support(:,:)
+     integer , allocatable :: local(:)
      type(polynomial_form) :: shape
      integer , allocatable :: active(:)
      real(dp), allocatable :: dual(:,:)
@@ -134,8 +174,10 @@ module operation_reference_element
      procedure :: num_vertices
      procedure :: num_coefficients
      procedure :: simplex
+     procedure :: degree_of_space
      procedure :: jet
      procedure :: tabulated
+     procedure :: numbered
 
   end type reference_element
 
@@ -147,7 +189,8 @@ module operation_reference_element
   ! Type that models an element tabulated at the points of a rule: the
   ! basis there and its slopes along xi, and the derivatives beta(:, b)
   ! along xi a caller names, derivative(b, c, q) the derivative b of the
-  ! basis function c at the point q
+  ! basis function c at the point q; and the basis of the values at the
+  ! vertices and its slopes there, by which a cell is mapped
   !-------------------------------------------------------------------!
 
   type :: element_table
@@ -158,6 +201,8 @@ module operation_reference_element
      real(dp), allocatable   :: value(:,:)
      real(dp), allocatable   :: slope(:,:,:)
      real(dp), allocatable   :: derivative(:,:,:)
+     real(dp), allocatable   :: geometry_value(:,:)
+     real(dp), allocatable   :: geometry_slope(:,:,:)
 
    contains
 
@@ -272,9 +317,10 @@ contains
 
   !===================================================================!
   ! Creates the element of the vertex jets of an order on a kind of
-  ! cell: the functionals, the space and the dual basis. Invalid input:
-  ! a negative order, an order above zero on a simplex, or functionals
-  ! that do not determine the space.
+  ! cell, or with a degree above one, of the lattice values of that
+  ! degree: the functionals, the space and the dual basis. Invalid
+  ! input: a negative order, an order above zero on a simplex or with a
+  ! degree above one, or functionals that do not determine the space.
   !
   !      reference cells, their vertices in the order stored
   !
@@ -285,15 +331,16 @@ contains
   !                                           (2 at x = 1)  5 6 7 8 at z = 1
   !===================================================================!
 
-  function create_element(kind, order) result(this)
+  function create_element(kind, order, degree) result(this)
 
-    integer, intent(in)     :: kind, order
-    type(reference_element) :: this
+    integer, intent(in)           :: kind, order
+    integer, intent(in), optional :: degree
+    type(reference_element)       :: this
 
     type(dense_factorisation) :: factors
     real(dp), allocatable     :: a(:,:), dphi(:), unit(:), coefficients(:)
     integer , allocatable     :: table(:,:)
-    integer                   :: d, nv, nk, c, v, k, r, ax, j, np
+    integer                   :: d, nv, nk, c, v, k, r, ax, j, np, top
     character(len=250)        :: message
 
     if (order < 0) then
@@ -303,6 +350,10 @@ contains
     end if
     this % kind  = kind
     this % order = order
+    if (present(degree)) this % degree = max(degree, 1)
+    if (this % degree > 1 .and. order > 0) then
+       error stop 'operation_reference_element: the lattice values are values, of order zero'
+    end if
     select case (kind)
     case (CELL_SEGMENT)
        this % vertex = reshape([0, 1], [1, 2]) * 1.0_dp
@@ -328,35 +379,46 @@ contains
     nv = size(this % vertex, 2)
     this % dimension = d
 
-    ! The functionals: the vertices times the multi-indices {0..r}^d,
-    ! the vertex outer, the first axis outer within a vertex
-    nk = (order + 1)**d
-    allocate(this % at(nv * nk), this % alpha(d, nv * nk))
-    c = 0
-    do v = 1, nv
-       do k = 0, nk - 1
-          c = c + 1
-          this % at(c) = v
-          r = k
-          do ax = d, 1, -1
-             this % alpha(ax, c) = mod(r, order + 1)
-             r = r / (order + 1)
+    if (this % degree > 1) then
+       call lattice_functionals(this)
+    else
+       ! The functionals: the vertices times the multi-indices {0..r}^d,
+       ! the vertex outer, the first axis outer within a vertex
+       nk = (order + 1)**d
+       allocate(this % at(nv * nk), this % alpha(d, nv * nk), this % node(d, nv * nk))
+       allocate(this % support(nv, nv * nk), source=0)
+       allocate(this % local(nv * nk))
+       c = 0
+       do v = 1, nv
+          do k = 0, nk - 1
+             c = c + 1
+             this % at(c)         = v
+             this % node(:, c)    = this % vertex(:, v)
+             this % support(v, c) = 1
+             this % local(c)      = k + 1
+             r = k
+             do ax = d, 1, -1
+                this % alpha(ax, c) = mod(r, order + 1)
+                r = r / (order + 1)
+             end do
           end do
        end do
-    end do
+    end if
 
-    ! The space: P1 on a simplex, Q_(2r+1) on a segment and a box, the
-    ! members of a polynomial form of every power at most 2r + 1
+    ! The space: P_p on a simplex, Q_p on a segment and a box, the members
+    ! of a polynomial form of every power at most p, the degree of the
+    ! space along an axis
+    top = this % degree_of_space()
     if (this % simplex()) then
-       this % shape  = polynomial_form(1, d)
-       this % active = [(j, j = 1, d + 1)]
+       this % shape  = polynomial_form(top, d)
+       this % active = [(j, j = 1, this % shape % num_members())]
     else
-       this % shape = polynomial_form(d * (2 * order + 1), d)
+       this % shape = polynomial_form(d * top, d)
        table = this % shape % powers()
-       this % active = pack([(j, j = 1, size(table, 2))], all(table <= 2 * order + 1, dim=1))
+       this % active = pack([(j, j = 1, size(table, 2))], all(table <= top, dim=1))
     end if
     np = size(this % active)
-    if (np /= nv * nk) then
+    if (np /= size(this % at)) then
        error stop 'operation_reference_element: the space has as many members as the element has coefficients'
     end if
 
@@ -364,7 +426,7 @@ contains
     ! applied to the members
     allocate(a(np, np), dphi(this % shape % num_members()), unit(np), this % dual(np, np))
     do c = 1, np
-       call this % shape % derivatives(this % vertex(:, this % at(c)), spread(0.0_dp, 1, d), this % alpha(:, c), dphi)
+       call this % shape % derivatives(this % node(:, c), spread(0.0_dp, 1, d), this % alpha(:, c), dphi)
        a(c, :) = dphi(this % active)
     end do
     call factors % factorise(a, 0.0_dp)
@@ -379,6 +441,255 @@ contains
     end do
 
   end function create_element
+
+  !===================================================================!
+  ! Forms the functionals of the lattice values of the element's
+  ! degree p: on a segment and a box the product of the Gauss-Lobatto
+  ! points along the axes, the first axis outer, each node's weight at
+  ! the vertex of corner e the product over the axes of k or p - k as e
+  ! is one or zero along the axis; on a simplex the points of
+  ! barycentric coordinates k / p, the weights those coordinates times p
+  !===================================================================!
+
+  subroutine lattice_functionals(this)
+
+    type(reference_element), intent(inout) :: this
+
+    real(dp), allocatable :: lobatto(:)
+    integer , allocatable :: lambda(:), index(:), corner(:)
+    integer               :: d, nv, p, nf, c, k, r, ax, v, a, b, z
+
+    d  = this % dimension
+    nv = this % num_vertices()
+    p  = this % degree
+    if (this % simplex()) then
+       nf = merge((p + 1) * (p + 2) / 2, (p + 1) * (p + 2) * (p + 3) / 6, d == 2)
+    else
+       nf = (p + 1)**d
+    end if
+    allocate(this % node(d, nf), this % alpha(d, nf), this % at(nf), this % local(nf))
+    allocate(this % support(nv, nf), source=0)
+    this % alpha = 0
+    this % at    = 0
+    this % local = 1
+    if (this % simplex()) then
+       c = 0
+       do z = 0, merge(0, p, d == 2)
+          do b = 0, p - z
+             do a = 0, p - b - z
+                c = c + 1
+                if (d == 2) then
+                   lambda = [p - a - b, a, b]
+                else
+                   lambda = [p - a - b - z, a, b, z]
+                end if
+                this % node(:, c)    = real(lambda(2:), dp) / real(p, dp)
+                this % support(:, c) = lambda
+             end do
+          end do
+       end do
+    else
+       lobatto = lobatto_nodes(p)
+       allocate(index(d), corner(d))
+       do k = 0, nf - 1
+          c = k + 1
+          r = k
+          do ax = d, 1, -1
+             index(ax) = mod(r, p + 1)
+             r = r / (p + 1)
+          end do
+          this % node(:, c) = lobatto(index + 1)
+          do v = 1, nv
+             corner = nint(this % vertex(:, v))
+             this % support(v, c) = product(merge(index, p - index, corner == 1))
+          end do
+       end do
+    end if
+    do c = 1, nf
+       if (count(this % support(:, c) > 0) == 1) this % at(c) = maxloc(this % support(:, c), dim=1)
+    end do
+
+  end subroutine lattice_functionals
+
+  !===================================================================!
+  ! Returns the p + 1 Gauss-Lobatto points of the unit segment, x(k + 1)
+  ! the k-th, the ends and the roots of the slope of the Legendre
+  ! polynomial P_p, ascending, each of the lower half by Newton's
+  ! iteration on P_p' from
+  ! the Chebyshev estimate and the upper half its mirror, so that the
+  ! points of an edge are the same read from either end
+  !===================================================================!
+
+  function lobatto_nodes(p) result(x)
+
+    integer, intent(in)   :: p
+    real(dp), allocatable :: x(:)
+
+    real(dp) :: t, legendre, below, above, slope, curvature, pi
+    integer  :: k, j, iteration
+
+    allocate(x(p + 1))
+    pi       = acos(-1.0_dp)
+    x(1)     = 0.0_dp
+    x(p + 1) = 1.0_dp
+    do k = 1, (p - 1) / 2
+       t = -cos(pi * real(k, dp) / real(p, dp))
+       do iteration = 1, 64
+          below    = 1.0_dp
+          legendre = t
+          do j = 2, p
+             above    = (real(2 * j - 1, dp) * t * legendre - real(j - 1, dp) * below) / real(j, dp)
+             below    = legendre
+             legendre = above
+          end do
+          slope     = real(p, dp) * (t * legendre - below) / (t * t - 1.0_dp)
+          curvature = (2.0_dp * t * slope - real(p * (p + 1), dp) * legendre) / (1.0_dp - t * t)
+          if (abs(slope / curvature) <= spacing(abs(t) + 1.0_dp)) exit
+          t = t - slope / curvature
+       end do
+       x(k + 1)     = (t + 1.0_dp) / 2.0_dp
+       x(p - k + 1) = 1.0_dp - x(k + 1)
+    end do
+    if (mod(p, 2) == 0) x(p / 2 + 1) = 0.5_dp
+
+  end function lobatto_nodes
+
+  !===================================================================!
+  ! Returns the degree of the space along an axis: 2r + 1 for the vertex
+  ! jets of order r on a segment and a box, the degree p of the lattice
+  ! values, one on a simplex for its values at the vertices
+  !===================================================================!
+
+  pure integer function degree_of_space(this)
+    class(reference_element), intent(in) :: this
+    if (this % degree > 1) then
+       degree_of_space = this % degree
+    else if (this % kind == CELL_TRIANGLE .or. this % kind == CELL_TETRAHEDRON) then
+       degree_of_space = 1
+    else
+       degree_of_space = 2 * this % order + 1
+    end if
+  end function degree_of_space
+
+  !===================================================================!
+  ! Returns the coefficients of a mesh numbered by their supports: the
+  ! cells given by their vertices, one column each in the order of the
+  ! reference vertices, global(c, e) the number of coefficient c of
+  ! cell e, and count the coefficients of the mesh. A coefficient's key
+  ! is its support, the pairs of a vertex of the mesh and its weight
+  ! ascending by vertex, and its place among the coefficients of that
+  ! support; the keys are sorted, and each distinct key numbered in
+  ! turn. support_size, given, is the vertices of each coefficient's
+  ! support, the dimension of its entity plus one.
+  !===================================================================!
+
+  subroutine numbered(this, cell_vertices, global, count, support_size)
+
+    class(reference_element)      , intent(in)            :: this
+    integer                       , intent(in)            :: cell_vertices(:,:)
+    integer , allocatable         , intent(out)           :: global(:,:)
+    integer                       , intent(out)           :: count
+    integer , allocatable         , intent(out), optional :: support_size(:)
+
+    integer, allocatable :: key(:,:), order(:), scratch(:), sizes(:)
+    integer              :: nv, nf, ne, n, e, c, v, m, w, i
+
+    nv = this % num_vertices()
+    nf = this % num_coefficients()
+    ne = size(cell_vertices, 2)
+    if (size(cell_vertices, 1) /= nv) then
+       error stop 'operation_reference_element: a cell of the mesh names the vertices of its reference cell'
+    end if
+    n = nf * ne
+    allocate(key(2 * nv + 1, n), source=0)
+    allocate(sizes(n))
+    do e = 1, ne
+       do c = 1, nf
+          i = (e - 1) * nf + c
+          m = 0
+          do v = 1, nv
+             if (this % support(v, c) == 0) cycle
+             m = m + 1
+             key(2 * m - 1, i) = cell_vertices(v, e)
+             key(2 * m, i)     = this % support(v, c)
+          end do
+          sizes(i) = m
+          ! the pairs ascending by the vertex of the mesh
+          do v = 2, m
+             do w = v, 2, -1
+                if (key(2 * w - 1, i) >= key(2 * w - 3, i)) exit
+                key(2 * w - 3:2 * w, i) = [key(2 * w - 1:2 * w, i), key(2 * w - 3:2 * w - 2, i)]
+             end do
+          end do
+          key(2 * nv + 1, i) = this % local(c)
+       end do
+    end do
+
+    ! The keys sorted, by merging runs of rising length
+    order = [(i, i = 1, n)]
+    allocate(scratch(n))
+    w = 1
+    do while (w < n)
+       do i = 1, n, 2 * w
+          call merged(i, min(i + w - 1, n), min(i + 2 * w - 1, n))
+       end do
+       w = 2 * w
+    end do
+
+    allocate(global(nf, ne))
+    if (present(support_size)) allocate(support_size(n))
+    count = 0
+    do i = 1, n
+       if (i == 1) then
+          count = 1
+       else if (any(key(:, order(i)) /= key(:, order(i - 1)))) then
+          count = count + 1
+       end if
+       global(mod(order(i) - 1, nf) + 1, (order(i) - 1) / nf + 1) = count
+       if (present(support_size)) support_size(count) = sizes(order(i))
+    end do
+    if (present(support_size)) support_size = support_size(1:count)
+
+  contains
+
+    subroutine merged(lo, mid, hi)
+      integer, intent(in) :: lo, mid, hi
+      integer             :: a, b, k
+      a = lo
+      b = mid + 1
+      k = lo
+      do while (a <= mid .and. b <= hi)
+         if (precedes(key(:, order(b)), key(:, order(a)))) then
+            scratch(k) = order(b)
+            b = b + 1
+         else
+            scratch(k) = order(a)
+            a = a + 1
+         end if
+         k = k + 1
+      end do
+      scratch(k:k + mid - a) = order(a:mid)
+      k = k + mid - a + 1
+      scratch(k:k + hi - b) = order(b:hi)
+      order(lo:hi) = scratch(lo:hi)
+    end subroutine merged
+
+  end subroutine numbered
+
+  !===================================================================!
+  ! Returns whether one key precedes another, compared entry by entry
+  !===================================================================!
+
+  pure logical function precedes(a, b)
+    integer, intent(in) :: a(:), b(:)
+    integer             :: k
+    precedes = .false.
+    do k = 1, size(a)
+       if (a(k) == b(k)) cycle
+       precedes = a(k) < b(k)
+       return
+    end do
+  end function precedes
 
   !===================================================================!
   ! Returns the number of vertices of the reference cell
@@ -442,10 +753,12 @@ contains
     integer                 , intent(in) :: beta(:,:)
     type(element_table)                  :: table
 
-    integer :: d, nf, nq, q, r, b
+    type(reference_element) :: vertices
+    integer                 :: d, nf, nq, nv, q, r, b
 
     d  = this % dimension
     nf = this % num_coefficients()
+    nv = this % num_vertices()
     nq = rule % num_points()
     if (size(rule % point, 1) /= d .or. size(beta, 1) /= d) then
        error stop 'operation_reference_element: a rule and the derivatives named are of the element''s dimension'
@@ -464,6 +777,22 @@ contains
        end do
     end do
 
+    ! the basis of the values at the vertices, by which a cell is mapped:
+    ! the element's own where it is that element
+    if (this % degree == 1 .and. this % order == 0) then
+       table % geometry_value = table % value
+       table % geometry_slope = table % slope
+    else
+       vertices = reference_element(this % kind, 0)
+       allocate(table % geometry_value(nv, nq), table % geometry_slope(d, nv, nq))
+       do q = 1, nq
+          table % geometry_value(:, q) = vertices % jet(rule % point(:, q), spread(0, 1, d))
+          do r = 1, d
+             table % geometry_slope(r, :, q) = vertices % jet(rule % point(:, q), unit_vector(r, d))
+          end do
+       end do
+    end if
+
   end function tabulated
 
   !===================================================================!
@@ -473,8 +802,9 @@ contains
   ! derivatives along x of every basis function, jet(b, c, q) the
   ! derivative beta(:, b) of the basis function of coefficient c.
   !
-  ! An element of values alone in several coordinates by its own basis,
-  ! to the first derivatives; any other by the scaling along the axes,
+  ! An element of values alone in several coordinates by the basis of
+  ! the values at the vertices, to the first derivatives; any other by
+  ! the scaling along the axes,
   ! its cell the reference cell scaled. Invalid input: a degenerate
   ! cell, a derivative above the first under a map by the basis, or a
   ! cell that is not the reference cell scaled under a scaling.
@@ -513,9 +843,9 @@ contains
             x        = 0.0_dp
             do i = 1, nv
                do r = 1, d
-                  jacobian(1:d, r) = jacobian(1:d, r) + corners(1:d, i) * this % slope(r, i, q)
+                  jacobian(1:d, r) = jacobian(1:d, r) + corners(1:d, i) * this % geometry_slope(r, i, q)
                end do
-               x(1:d) = x(1:d) + corners(1:d, i) * this % value(i, q)
+               x(1:d) = x(1:d) + corners(1:d, i) * this % geometry_value(i, q)
             end do
             call inverted(jacobian, d, inverse, determinant)
             if (abs(determinant) <= epsilon(1.0_dp) * maxval(abs(jacobian(1:d, 1:d)))**d) then

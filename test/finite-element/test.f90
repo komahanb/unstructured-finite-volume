@@ -20,17 +20,20 @@
 !   own basis     on a distorted cell the values' element reproduces
 !                 the linear functions with their slopes, and the
 !                 weights sum to the cell's measure
+!   numbering     the coefficients of a mesh numbered by their
+!                 supports are (pN + 1)^d on a structured mesh of N
+!                 divisions per axis, its vertices those of one vertex
 !   continuity    two cells sharing an edge or a face, one set of
-!                 coefficients at the shared vertices: the vertex jets
-!                 of order one agree with their slopes on it (C1), the
-!                 values' element with its values (C0)
+!                 coefficients of the two numbered by their supports:
+!                 the vertex jets of order one agree with their slopes
+!                 on it (C1), the lattice values with their values (C0)
 !   projection    the L2 projection onto the elements of a mesh
 !                 converges at the order p + 1, the degree p of the
 !                 space along an axis
 !
 ! The vertices of a structured mesh are numbered as the product of the
-! chains of points along its axes, and the coefficients of a mesh as
-! the product of its vertices and the coefficients of one vertex.
+! chains of points along its axes, and the coefficients of a mesh by
+! their supports (numbered).
 !=====================================================================!
 
 program test_finite_element
@@ -54,29 +57,46 @@ program test_finite_element
   write(*,'(1x,a)') "============================================="
 
   call check_quadrature(nfail)
-  call check_element(CELL_SEGMENT, 0, nfail)
-  call check_element(CELL_SEGMENT, 1, nfail)
-  call check_element(CELL_SEGMENT, 2, nfail)
-  call check_element(CELL_SEGMENT, 3, nfail)
-  call check_element(CELL_TRIANGLE, 0, nfail)
-  call check_element(CELL_QUADRANGLE, 0, nfail)
-  call check_element(CELL_QUADRANGLE, 1, nfail)
-  call check_element(CELL_QUADRANGLE, 2, nfail)
-  call check_element(CELL_TETRAHEDRON, 0, nfail)
-  call check_element(CELL_HEXAHEDRON, 0, nfail)
-  call check_element(CELL_HEXAHEDRON, 1, nfail)
+  ! the vertex jets
+  call check_element(reference_element(CELL_SEGMENT, 0), nfail)
+  call check_element(reference_element(CELL_SEGMENT, 1), nfail)
+  call check_element(reference_element(CELL_SEGMENT, 2), nfail)
+  call check_element(reference_element(CELL_SEGMENT, 3), nfail)
+  call check_element(reference_element(CELL_TRIANGLE, 0), nfail)
+  call check_element(reference_element(CELL_QUADRANGLE, 0), nfail)
+  call check_element(reference_element(CELL_QUADRANGLE, 1), nfail)
+  call check_element(reference_element(CELL_QUADRANGLE, 2), nfail)
+  call check_element(reference_element(CELL_TETRAHEDRON, 0), nfail)
+  call check_element(reference_element(CELL_HEXAHEDRON, 0), nfail)
+  call check_element(reference_element(CELL_HEXAHEDRON, 1), nfail)
+  ! the lattice values
+  call check_element(reference_element(CELL_SEGMENT, 0, degree=2), nfail)
+  call check_element(reference_element(CELL_SEGMENT, 0, degree=4), nfail)
+  call check_element(reference_element(CELL_TRIANGLE, 0, degree=2), nfail)
+  call check_element(reference_element(CELL_TRIANGLE, 0, degree=3), nfail)
+  call check_element(reference_element(CELL_QUADRANGLE, 0, degree=2), nfail)
+  call check_element(reference_element(CELL_QUADRANGLE, 0, degree=3), nfail)
+  call check_element(reference_element(CELL_TETRAHEDRON, 0, degree=2), nfail)
+  call check_element(reference_element(CELL_TETRAHEDRON, 0, degree=3), nfail)
+  call check_element(reference_element(CELL_HEXAHEDRON, 0, degree=2), nfail)
   call check_scaling(CELL_SEGMENT, 1, nfail)
   call check_scaling(CELL_QUADRANGLE, 1, nfail)
   call check_scaling(CELL_HEXAHEDRON, 1, nfail)
   call check_own_basis(nfail)
+  call check_numbering(nfail)
   call check_continuity(nfail)
-  call check_projection(CELL_SEGMENT, 1, [4, 8, 16], 4, nfail)
-  call check_projection(CELL_SEGMENT, 2, [4, 8, 16], 6, nfail)
-  call check_projection(CELL_QUADRANGLE, 0, [4, 8, 16], 2, nfail)
-  call check_projection(CELL_QUADRANGLE, 1, [4, 8, 16], 4, nfail)
-  call check_projection(CELL_TRIANGLE, 0, [4, 8, 16], 2, nfail)
-  call check_projection(CELL_HEXAHEDRON, 0, [2, 4, 8], 2, nfail)
-  call check_projection(CELL_TETRAHEDRON, 0, [2, 4, 8], 2, nfail)
+  call check_projection(reference_element(CELL_SEGMENT, 1), [4, 8, 16], nfail)
+  call check_projection(reference_element(CELL_SEGMENT, 2), [2, 4, 8], nfail)
+  call check_projection(reference_element(CELL_QUADRANGLE, 0), [4, 8, 16], nfail)
+  call check_projection(reference_element(CELL_QUADRANGLE, 1), [4, 8, 16], nfail)
+  call check_projection(reference_element(CELL_TRIANGLE, 0), [4, 8, 16], nfail)
+  call check_projection(reference_element(CELL_HEXAHEDRON, 0), [2, 4, 8], nfail)
+  call check_projection(reference_element(CELL_TETRAHEDRON, 0), [2, 4, 8], nfail)
+  call check_projection(reference_element(CELL_SEGMENT, 0, degree=4), [4, 8, 16], nfail)
+  call check_projection(reference_element(CELL_TRIANGLE, 0, degree=2), [4, 8, 16], nfail)
+  call check_projection(reference_element(CELL_QUADRANGLE, 0, degree=3), [2, 4, 8], nfail)
+  call check_projection(reference_element(CELL_TETRAHEDRON, 0, degree=2), [4, 7], nfail)
+  call check_projection(reference_element(CELL_HEXAHEDRON, 0, degree=2), [4, 7], nfail)
 
   if (nfail == 0) then
      write(*,'(1x,a)') "ALL PROPOSITIONS ARE TRUE"
@@ -186,28 +206,26 @@ contains
   ! Duality, partition of unity and reproduction of one element
   !===================================================================!
 
-  subroutine check_element(kind, order, nfail)
+  subroutine check_element(el, nfail)
 
-    integer, intent(in)    :: kind, order
-    integer, intent(inout) :: nfail
+    type(reference_element), intent(in)    :: el
+    integer                , intent(inout) :: nfail
 
-    type(reference_element) :: el
-    type(quadrature_rule)   :: rule
-    real(dp), allocatable   :: psi(:), dphi(:), coefficient(:), point(:)
-    integer , allocatable   :: beta(:,:)
-    real(dp)                :: duality, partition, reproduction, value
-    integer                 :: c, k, q, m, b, d, r, top
-    character(len=80)       :: name
+    type(quadrature_rule) :: rule
+    real(dp), allocatable :: psi(:), dphi(:), coefficient(:), point(:)
+    integer , allocatable :: beta(:,:)
+    real(dp)              :: duality, partition, reproduction, value
+    integer               :: c, k, q, m, b, d, r, top
+    character(len=80)     :: name
 
-    el   = reference_element(kind, order)
     d    = el % dimension
-    rule = quadrature_rule(kind, 4)
-    write(name,'(a,a,i0)') trim(kind_name(kind)), ' of order ', order
+    rule = quadrature_rule(el % kind, 4)
+    name = element_name(el)
 
     ! duality
     duality = 0.0_dp
     do c = 1, el % num_coefficients()
-       psi = el % jet(el % vertex(:, el % at(c)), el % alpha(:, c))
+       psi = el % jet(el % node(:, c), el % alpha(:, c))
        do k = 1, el % num_coefficients()
           duality = max(duality, abs(psi(k) - merge(1.0_dp, 0.0_dp, k == c)))
        end do
@@ -229,19 +247,19 @@ contains
 
     ! reproduction: every member of the space, with every derivative
     ! of the space, from its coefficients
-    top = merge(1, 2 * order + 1, el % simplex())
+    top  = el % degree_of_space()
     beta = multi_indices(d, top)
     allocate(dphi(el % shape % num_members()), coefficient(el % num_coefficients()))
     reproduction = 0.0_dp
     do m = 1, size(el % active)
        do c = 1, el % num_coefficients()
-          call el % shape % derivatives(el % vertex(:, el % at(c)), spread(0.0_dp, 1, d), el % alpha(:, c), dphi)
+          call el % shape % derivatives(el % node(:, c), spread(0.0_dp, 1, d), el % alpha(:, c), dphi)
           coefficient(c) = dphi(el % active(m))
        end do
        do q = 1, rule % num_points()
           point = rule % point(:, q)
           do b = 1, size(beta, 2)
-             if (el % simplex() .and. sum(beta(:, b)) > 1) cycle
+             if (el % simplex() .and. sum(beta(:, b)) > top) cycle
              psi = el % jet(point, beta(:, b))
              call el % shape % derivatives(point, spread(0.0_dp, 1, d), beta(:, b), dphi)
              value = dphi(el % active(m))
@@ -387,88 +405,168 @@ contains
   end function linear_reproduced
 
   !===================================================================!
+  ! Numbering: the coefficients of structured meshes numbered by their
+  ! supports, (pN + 1)^d of them, the coefficients of one vertex the
+  ! mesh's vertices
+  !===================================================================!
+
+  subroutine check_numbering(nfail)
+
+    integer, intent(inout) :: nfail
+
+    call numbering_counted(reference_element(CELL_QUADRANGLE, 0, degree=3), 4, nfail)
+    call numbering_counted(reference_element(CELL_TRIANGLE, 0, degree=3), 4, nfail)
+    call numbering_counted(reference_element(CELL_HEXAHEDRON, 0, degree=2), 3, nfail)
+    call numbering_counted(reference_element(CELL_TETRAHEDRON, 0, degree=3), 3, nfail)
+    call numbering_counted(reference_element(CELL_QUADRANGLE, 1), 4, nfail)
+
+  end subroutine check_numbering
+
+  subroutine numbering_counted(el, n, nfail)
+
+    type(reference_element), intent(in)    :: el
+    integer                , intent(in)    :: n
+    integer                , intent(inout) :: nfail
+
+    real(dp), allocatable :: points(:,:)
+    integer , allocatable :: cells(:,:), global(:,:), support_size(:)
+    logical , allocatable :: reached(:)
+    integer               :: count, expected, per_vertex, e
+    logical               :: used
+    character(len=120)    :: line
+
+    call structured_mesh(el % kind, n, points, cells)
+    call el % numbered(cells, global, count, support_size)
+    per_vertex = el % num_coefficients() / el % num_vertices()
+    allocate(reached(count), source=.false.)
+    do e = 1, size(global, 2)
+       reached(global(:, e)) = .true.
+    end do
+    used = all(reached) .and. size(support_size) == count
+    if (el % degree > 1) then
+       expected = (el % degree * n + 1)**el % dimension
+       used     = used .and. count_of(support_size, 1) == (n + 1)**el % dimension
+    else
+       expected = per_vertex * (n + 1)**el % dimension
+       used     = used .and. all(support_size == 1)
+    end if
+    write(line,'(a,a,i0,a,i0,a)') trim(element_name(el)), ' on ', n, ' divisions: ', count, &
+         & ' coefficients by their supports'
+    call report(count == expected .and. used, "numbering: " // trim(line), nfail)
+
+  end subroutine numbering_counted
+
+  pure integer function count_of(list, value)
+    integer, intent(in) :: list(:), value
+    count_of = count(list == value)
+  end function count_of
+
+  !===================================================================!
   ! Continuity: two cells sharing an edge or a face, one set of
-  ! coefficients at their vertices, the coefficients of the mesh the
-  ! product of its vertices and a vertex's coefficients
+  ! coefficients of the two, numbered by their supports
   !===================================================================!
 
   subroutine check_continuity(nfail)
 
     integer, intent(inout) :: nfail
 
-    real(dp) :: misfit
+    type(quadrature_rule) :: on_a, on_b
+    real(dp)              :: misfit, t(3)
+    integer               :: i, j, q
+
+    ! points of the edge xi_1 = 1 of a quadrangle a, xi_1 = 0 of b
+    t = [0.13_dp, 0.5_dp, 0.77_dp]
+    allocate(on_a % point(2, 3), on_a % weight(3), source=1.0_dp)
+    on_a % point(1, :) = 1.0_dp
+    on_a % point(2, :) = t
+    on_b = on_a
+    on_b % point(1, :) = 0.0_dp
 
     ! two rectangles sharing the edge x = 1, the vertex jets of order
     ! one: values and both slopes
-    misfit = shared_misfit(CELL_QUADRANGLE, 1, &
+    misfit = shared_misfit(reference_element(CELL_QUADRANGLE, 1), &
          & reshape([0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 1.0_dp], [2, 4]), &
          & reshape([1.0_dp, 0.0_dp, 2.5_dp, 0.0_dp, 2.5_dp, 1.0_dp, 1.0_dp, 1.0_dp], [2, 4]), &
-         & [1, 2, 3, 4], [2, 5, 6, 3], 6, 1)
+         & [1, 2, 3, 4], [2, 5, 6, 3], on_a, on_b, 1)
     call report(misfit < 1.0e-12_dp, "continuity: two quadrangles of order 1 sharing an edge, C1", nfail)
 
-    ! two boxes sharing the face x = 1, order one
-    misfit = shared_misfit(CELL_HEXAHEDRON, 1, &
-         & reshape([0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, &
-         &          0.0_dp, 0.0_dp, 0.5_dp, 1.0_dp, 0.0_dp, 0.5_dp, 1.0_dp, 1.0_dp, 0.5_dp, 0.0_dp, 1.0_dp, 0.5_dp], [3, 8]), &
-         & reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.8_dp, 0.0_dp, 0.0_dp, 1.8_dp, 1.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, &
-         &          1.0_dp, 0.0_dp, 0.5_dp, 1.8_dp, 0.0_dp, 0.5_dp, 1.8_dp, 1.0_dp, 0.5_dp, 1.0_dp, 1.0_dp, 0.5_dp], [3, 8]), &
-         & [1, 2, 3, 4, 5, 6, 7, 8], [2, 9, 10, 3, 6, 11, 12, 7], 12, 1)
-    call report(misfit < 1.0e-12_dp, "continuity: two hexahedra of order 1 sharing a face, C1", nfail)
-
     ! two distorted quadrangles sharing an edge, the values: C0
-    misfit = shared_misfit(CELL_QUADRANGLE, 0, &
+    misfit = shared_misfit(reference_element(CELL_QUADRANGLE, 0), &
          & reshape([0.0_dp, 0.0_dp, 1.1_dp, 0.2_dp, 0.9_dp, 1.3_dp, -0.1_dp, 1.0_dp], [2, 4]), &
          & reshape([1.1_dp, 0.2_dp, 2.4_dp, -0.1_dp, 2.2_dp, 1.6_dp, 0.9_dp, 1.3_dp], [2, 4]), &
-         & [1, 2, 3, 4], [2, 5, 6, 3], 6, 0)
+         & [1, 2, 3, 4], [2, 5, 6, 3], on_a, on_b, 0)
     call report(misfit < 1.0e-13_dp, "continuity: two distorted quadrangles of the values sharing an edge, C0", nfail)
 
-  end subroutine check_continuity
+    ! the same, the lattice values of degree three, the edge read from
+    ! opposite ends by the two cells' numbering
+    misfit = shared_misfit(reference_element(CELL_QUADRANGLE, 0, degree=3), &
+         & reshape([0.0_dp, 0.0_dp, 1.1_dp, 0.2_dp, 0.9_dp, 1.3_dp, -0.1_dp, 1.0_dp], [2, 4]), &
+         & reshape([1.1_dp, 0.2_dp, 2.4_dp, -0.1_dp, 2.2_dp, 1.6_dp, 0.9_dp, 1.3_dp], [2, 4]), &
+         & [1, 2, 3, 4], [2, 5, 6, 3], on_a, on_b, 0)
+    call report(misfit < 1.0e-12_dp, "continuity: two distorted quadrangles of degree 3 sharing an edge, C0", nfail)
 
-  !===================================================================!
-  ! Returns the largest disagreement, at points of the shared edge or
-  ! face xi_1 = 1 of cell a and xi_1 = 0 of cell b, of the function the
-  ! coefficients at the vertices give, and of its derivatives to the
-  ! order of the element's jets (the values alone for order zero)
-  !===================================================================!
-
-  real(dp) function shared_misfit(kind, order, corners_a, corners_b, vertices_a, vertices_b, nv, slopes) &
-       & result(misfit)
-
-    integer , intent(in) :: kind, order, vertices_a(:), vertices_b(:), nv, slopes
-    real(dp), intent(in) :: corners_a(:,:), corners_b(:,:)
-
-    type(reference_element)     :: el
-    type(product_graph)         :: coefficients
-    type(quadrature_rule)       :: on_a, on_b
-    type(element_table)         :: table_a, table_b
-    real(dp), allocatable       :: global(:), weight(:), pa(:,:), pb(:,:), ja(:,:,:), jb(:,:,:), ca(:), cb(:)
-    integer , allocatable       :: beta(:,:)
-    real(dp)                    :: t(3)
-    integer                     :: d, nk, c, q, b, r, i, j
-
-    el = reference_element(kind, order)
-    d  = el % dimension
-    nk = el % num_coefficients() / el % num_vertices()
-    coefficients = product_graph(stored_directed_graph(nv, tails=[integer ::], heads=[integer ::]), &
-         & stored_directed_graph(nk, tails=[integer ::], heads=[integer ::]))
-    allocate(global(coefficients % num_vertices()))
-    do c = 1, size(global)
-       global(c) = sin(1.7_dp * real(c, dp)) + 0.3_dp * cos(0.9_dp * real(c * c, dp))
-    end do
-    ! points on the shared edge or face, the same for both cells
-    t = [0.13_dp, 0.5_dp, 0.77_dp]
-    allocate(on_a % point(d, 3**(d - 1)), on_a % weight(3**(d - 1)), source=1.0_dp)
+    ! two boxes sharing the face x = 1, order one
+    deallocate(on_a % point, on_a % weight)
+    allocate(on_a % point(3, 9), on_a % weight(9), source=1.0_dp)
     q = 0
     do i = 1, 3
-       do j = 1, merge(3, 1, d == 3)
+       do j = 1, 3
           q = q + 1
-          on_a % point(1, q) = 1.0_dp
-          on_a % point(2, q) = t(i)
-          if (d == 3) on_a % point(3, q) = t(j)
+          on_a % point(:, q) = [1.0_dp, t(i), t(j)]
        end do
     end do
     on_b = on_a
     on_b % point(1, :) = 0.0_dp
+    misfit = shared_misfit(reference_element(CELL_HEXAHEDRON, 1), &
+         & reshape([0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, &
+         &          0.0_dp, 0.0_dp, 0.5_dp, 1.0_dp, 0.0_dp, 0.5_dp, 1.0_dp, 1.0_dp, 0.5_dp, 0.0_dp, 1.0_dp, 0.5_dp], [3, 8]), &
+         & reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.8_dp, 0.0_dp, 0.0_dp, 1.8_dp, 1.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, &
+         &          1.0_dp, 0.0_dp, 0.5_dp, 1.8_dp, 0.0_dp, 0.5_dp, 1.8_dp, 1.0_dp, 0.5_dp, 1.0_dp, 1.0_dp, 0.5_dp], [3, 8]), &
+         & [1, 2, 3, 4, 5, 6, 7, 8], [2, 9, 10, 3, 6, 11, 12, 7], on_a, on_b, 1)
+    call report(misfit < 1.0e-12_dp, "continuity: two hexahedra of order 1 sharing a face, C1", nfail)
+
+    ! two tetrahedra sharing the face opposite their first vertex, the
+    ! lattice values of degree three: C0
+    deallocate(on_a % point, on_a % weight)
+    allocate(on_a % point(3, 3), on_a % weight(3), source=1.0_dp)
+    on_a % point = reshape([0.2_dp, 0.3_dp, 0.5_dp, 0.6_dp, 0.1_dp, 0.3_dp, 0.25_dp, 0.25_dp, 0.5_dp], [3, 3])
+    on_b = on_a
+    misfit = shared_misfit(reference_element(CELL_TETRAHEDRON, 0, degree=3), &
+         & reshape([0.0_dp, 0.0_dp, 0.0_dp, 1.2_dp, 0.1_dp, -0.2_dp, 0.3_dp, 0.9_dp, 0.1_dp, &
+         &          0.2_dp, 0.3_dp, 1.4_dp], [3, 4]), &
+         & reshape([1.4_dp, 1.1_dp, 1.0_dp, 1.2_dp, 0.1_dp, -0.2_dp, 0.3_dp, 0.9_dp, 0.1_dp, &
+         &          0.2_dp, 0.3_dp, 1.4_dp], [3, 4]), &
+         & [1, 2, 3, 4], [5, 2, 3, 4], on_a, on_b, 0)
+    call report(misfit < 1.0e-12_dp, "continuity: two tetrahedra of degree 3 sharing a face, C0", nfail)
+
+  end subroutine check_continuity
+
+  !===================================================================!
+  ! Returns the largest disagreement, at the points given in each cell's
+  ! reference coordinates, of the positions and of the function the
+  ! coefficients of the two cells give, numbered by their supports, and
+  ! of its first derivatives where slopes is one
+  !===================================================================!
+
+  real(dp) function shared_misfit(el, corners_a, corners_b, vertices_a, vertices_b, on_a, on_b, slopes) &
+       & result(misfit)
+
+    type(reference_element), intent(in) :: el
+    real(dp)               , intent(in) :: corners_a(:,:), corners_b(:,:)
+    integer                , intent(in) :: vertices_a(:), vertices_b(:), slopes
+    type(quadrature_rule)  , intent(in) :: on_a, on_b
+
+    type(element_table)   :: table_a, table_b
+    real(dp), allocatable :: global_value(:), weight(:), pa(:,:), pb(:,:), ja(:,:,:), jb(:,:,:)
+    integer , allocatable :: beta(:,:), global(:,:)
+    integer               :: d, c, q, b, r, count
+
+    d = el % dimension
+    call el % numbered(reshape([vertices_a, vertices_b], [size(vertices_a), 2]), global, count)
+    allocate(global_value(count))
+    do c = 1, count
+       global_value(c) = sin(1.7_dp * real(c, dp)) + 0.3_dp * cos(0.9_dp * real(c * c, dp))
+    end do
     allocate(beta(d, 1 + d * slopes), source=0)
     do r = 1, d * slopes
        beta(r, 1 + r) = 1
@@ -477,15 +575,11 @@ contains
     table_b = el % tabulated(on_b, beta)
     call table_a % mapped(corners_a, weight, pa, ja)
     call table_b % mapped(corners_b, weight, pb, jb)
-    allocate(ca(el % num_coefficients()), cb(el % num_coefficients()))
-    do c = 1, el % num_coefficients()
-       ca(c) = global(coefficients % vertex_of(vertices_a(el % at(c)), mod(c - 1, nk) + 1))
-       cb(c) = global(coefficients % vertex_of(vertices_b(el % at(c)), mod(c - 1, nk) + 1))
-    end do
     misfit = maxval(abs(pa - pb))
     do q = 1, size(weight)
        do b = 1, size(beta, 2)
-          misfit = max(misfit, abs(dot_product(ca, ja(b, :, q)) - dot_product(cb, jb(b, :, q))))
+          misfit = max(misfit, abs(dot_product(global_value(global(:, 1)), ja(b, :, q)) &
+               & - dot_product(global_value(global(:, 2)), jb(b, :, q))))
        end do
     end do
 
@@ -497,69 +591,65 @@ contains
   ! its error falling at the order given as the mesh is refined
   !===================================================================!
 
-  subroutine check_projection(kind, order, divisions, expected, nfail)
+  subroutine check_projection(el, divisions, nfail)
 
-    integer, intent(in)    :: kind, order, divisions(:), expected
-    integer, intent(inout) :: nfail
+    type(reference_element), intent(in)    :: el
+    integer                , intent(in)    :: divisions(:)
+    integer                , intent(inout) :: nfail
 
     real(dp), allocatable :: error(:)
     real(dp)              :: rate
-    integer               :: k
-    character(len=120)    :: line
+    integer               :: k, expected
+    character(len=160)    :: line
 
+    expected = el % degree_of_space() + 1
     allocate(error(size(divisions)))
     do k = 1, size(divisions)
-       error(k) = projection_error(kind, order, divisions(k))
+       error(k) = projection_error(el, divisions(k))
     end do
     rate = log(error(size(error) - 1) / error(size(error))) / log(real(divisions(size(divisions)), dp) &
          & / real(divisions(size(divisions) - 1), dp))
-    write(line,'(a,a,i0,a,f5.2,a,i0)') trim(kind_name(kind)), ' of order ', order, &
-         & ': L2 projection at the rate ', rate, ', expected ', expected
+    write(line,'(a,a,f5.2,a,i0,a,es8.1)') trim(element_name(el)), ': L2 projection at the rate ', rate, &
+         & ', expected ', expected, ', error ', error(size(error))
     call report(abs(rate - expected) < 0.25_dp, "projection: " // trim(line), nfail)
 
   end subroutine check_projection
 
   !===================================================================!
   ! Returns the L2 error of the projection of f onto the elements of a
-  ! structured mesh of n divisions along each axis
+  ! structured mesh of n divisions along each axis, the coefficients
+  ! numbered by their supports
   !===================================================================!
 
-  real(dp) function projection_error(kind, order, n) result(error)
+  real(dp) function projection_error(el, n) result(error)
 
-    integer, intent(in) :: kind, order, n
+    type(reference_element), intent(in) :: el
+    integer                , intent(in) :: n
 
-    type(reference_element)   :: el
     type(element_table)       :: table, fine
-    type(product_graph)       :: coefficients
-    type(stored_directed_graph) :: vertices
     type(dense_factorisation) :: factors
     real(dp), allocatable     :: points(:,:), mass(:,:), load(:), x(:), weight(:), position(:,:), jet(:,:,:)
-    integer , allocatable     :: cells(:,:), global(:), beta(:,:)
+    integer , allocatable     :: cells(:,:), global(:,:), beta(:,:)
     real(dp)                  :: fh
-    integer                   :: d, nk, e, q, i, j
+    integer                   :: d, e, q, i, j, count, top
 
-    el = reference_element(kind, order)
-    d  = el % dimension
-    nk = el % num_coefficients() / el % num_vertices()
-    call structured_mesh(kind, n, points, cells)
-    vertices     = stored_directed_graph(size(points, 2), tails=[integer ::], heads=[integer ::])
-    coefficients = product_graph(vertices, stored_directed_graph(nk, tails=[integer ::], heads=[integer ::]))
+    d   = el % dimension
+    top = el % degree_of_space()
+    call structured_mesh(el % kind, n, points, cells)
+    call el % numbered(cells, global, count)
     allocate(beta(d, 1), source=0)
-    table = el % tabulated(quadrature_rule(kind, 2 * order + 3), beta)
-    fine  = el % tabulated(quadrature_rule(kind, 2 * order + 5), beta)
-    allocate(mass(coefficients % num_vertices(), coefficients % num_vertices()), source=0.0_dp)
-    allocate(load(coefficients % num_vertices()), source=0.0_dp)
-    allocate(global(el % num_coefficients()))
+    table = el % tabulated(quadrature_rule(el % kind, top + 2), beta)
+    fine  = el % tabulated(quadrature_rule(el % kind, top + 4), beta)
+    allocate(mass(count, count), source=0.0_dp)
+    allocate(load(count), source=0.0_dp)
     do e = 1, size(cells, 2)
-       do i = 1, el % num_coefficients()
-          global(i) = coefficients % vertex_of(cells(el % at(i), e), mod(i - 1, nk) + 1)
-       end do
        call table % mapped(points(:, cells(:, e)), weight, position, jet)
        do q = 1, size(weight)
           do i = 1, el % num_coefficients()
-             load(global(i)) = load(global(i)) + weight(q) * jet(1, i, q) * f(position(:, q))
+             load(global(i, e)) = load(global(i, e)) + weight(q) * jet(1, i, q) * f(position(:, q))
              do j = 1, el % num_coefficients()
-                mass(global(i), global(j)) = mass(global(i), global(j)) + weight(q) * jet(1, i, q) * jet(1, j, q)
+                mass(global(i, e), global(j, e)) = mass(global(i, e), global(j, e)) &
+                     & + weight(q) * jet(1, i, q) * jet(1, j, q)
              end do
           end do
        end do
@@ -568,12 +658,9 @@ contains
     call factors % substitute(load, x, transposed=.false.)
     error = 0.0_dp
     do e = 1, size(cells, 2)
-       do i = 1, el % num_coefficients()
-          global(i) = coefficients % vertex_of(cells(el % at(i), e), mod(i - 1, nk) + 1)
-       end do
        call fine % mapped(points(:, cells(:, e)), weight, position, jet)
        do q = 1, size(weight)
-          fh = dot_product(x(global), jet(1, :, q))
+          fh = dot_product(x(global(:, e)), jet(1, :, q))
           error = error + weight(q) * (f(position(:, q)) - fh)**2
        end do
     end do
@@ -689,14 +776,15 @@ contains
   end function at3
 
   !===================================================================!
-  ! The function projected, smooth on the unit box
+  ! The function projected, smooth on the unit box and of no finite
+  ! degree along any axis
   !===================================================================!
 
   real(dp) function f(x)
     real(dp), intent(in) :: x(:)
-    f = sin(pi * x(1)) * exp(0.5_dp * x(1))
-    if (size(x) > 1) f = f * cos(0.5_dp * pi * x(2))
-    if (size(x) > 2) f = f * (1.0_dp + x(3)**2)
+    f = exp(0.6_dp * x(1)) * cos(1.3_dp * x(1))
+    if (size(x) > 1) f = f * exp(-0.4_dp * x(2)) * cos(0.9_dp * x(2))
+    if (size(x) > 2) f = f / (1.5_dp + x(3))
   end function f
 
   !===================================================================!
@@ -763,6 +851,22 @@ contains
     determinant3 = a(1) * (b(2) * c(3) - b(3) * c(2)) - a(2) * (b(1) * c(3) - b(3) * c(1)) &
          & + a(3) * (b(1) * c(2) - b(2) * c(1))
   end function determinant3
+
+  !===================================================================!
+  ! Returns the name of an element: its cell, and its order or degree
+  !===================================================================!
+
+  function element_name(el) result(name)
+    type(reference_element), intent(in) :: el
+    character(len=:), allocatable       :: name
+    character(len=40)                   :: text
+    if (el % degree > 1) then
+       write(text,'(a,i0)') ', the values of degree ', el % degree
+    else
+       write(text,'(a,i0)') ' of order ', el % order
+    end if
+    name = trim(kind_name(el % kind)) // trim(text)
+  end function element_name
 
   function kind_name(kind) result(name)
     integer, intent(in)           :: kind

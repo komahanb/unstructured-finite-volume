@@ -21,6 +21,22 @@
 !                 at its vertices, the values and the lattice values of
 !                 degrees 2 and 3 reproduce the linear functions with
 !                 their slopes, and the weights sum to the cell's measure
+!   second        on distorted quadrangles and hexahedra mapped by
+!                 their vertices, and on triangles and tetrahedra, the
+!                 values of degree 2 reproduce a quadratic with its
+!                 gradient and its Hessian, through the Hessian of the
+!                 map
+!   curved        the measure of curved cells, their geometry the
+!                 lattice values of degree g at the images of its
+!                 nodes, converges at the order 2g, the measure's
+!                 errors of the interpolation cancelling to it: an
+!                 annulus, an arc in the plane, and a cylinder and a
+!                 sphere in space, cells of a lower dimension than
+!                 their space
+!   tangential    on a cylinder the gradient of a linear function of
+!                 space is its projection on the tangent plane, normal
+!                 to the normal; on a plane tilted in space the Hessian
+!                 of a quadratic is its projection on the plane
 !   numbering     the coefficients of a mesh numbered by their
 !                 supports are (pN + 1)^d on a structured mesh of N
 !                 divisions per axis, its vertices those of one vertex
@@ -84,6 +100,9 @@ program test_finite_element
   call check_scaling(CELL_QUADRANGLE, 1, nfail)
   call check_scaling(CELL_HEXAHEDRON, 1, nfail)
   call check_own_basis(nfail)
+  call check_second(nfail)
+  call check_curved(nfail)
+  call check_tangential(nfail)
   call check_numbering(nfail)
   call check_continuity(nfail)
   call check_projection(reference_element(CELL_SEGMENT, 1), [4, 8, 16], nfail)
@@ -425,6 +444,304 @@ contains
     if (measure >= 0.0_dp) misfit = max(misfit, abs(sum(weight) - measure))
 
   end function linear_reproduced
+
+  !===================================================================!
+  ! Second derivatives: a quadratic of space with its gradient and its
+  ! Hessian, by the values of degree 2 on a distorted cell mapped by its
+  ! vertices
+  !===================================================================!
+
+  subroutine check_second(nfail)
+
+    integer, intent(inout) :: nfail
+
+    real(dp) :: quadrangle(2, 4), triangle(2, 3), tetrahedron(3, 4), hexahedron(3, 8)
+
+    quadrangle  = reshape([0.0_dp, 0.0_dp, 2.0_dp, 0.3_dp, 1.7_dp, 1.9_dp, -0.2_dp, 1.4_dp], [2, 4])
+    triangle    = reshape([0.1_dp, 0.2_dp, 1.9_dp, -0.3_dp, 0.6_dp, 1.5_dp], [2, 3])
+    tetrahedron = reshape([0.0_dp, 0.0_dp, 0.0_dp, 1.2_dp, 0.1_dp, -0.2_dp, 0.3_dp, 0.9_dp, 0.1_dp, &
+         & 0.2_dp, 0.3_dp, 1.4_dp], [3, 4])
+    hexahedron  = reshape([0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.1_dp, 0.0_dp, 1.1_dp, 1.0_dp, 0.1_dp, &
+         & -0.1_dp, 0.9_dp, 0.0_dp, 0.0_dp, 0.1_dp, 1.0_dp, 1.0_dp, 0.0_dp, 1.1_dp, 1.2_dp, 1.1_dp, 0.9_dp, &
+         & 0.1_dp, 1.0_dp, 1.0_dp], [3, 8])
+    call report(quadratic_reproduced(CELL_QUADRANGLE, quadrangle) < 1.0e-11_dp, &
+         & "second: a distorted quadrangle of degree 2, a quadratic with its gradient and Hessian", nfail)
+    call report(quadratic_reproduced(CELL_TRIANGLE, triangle) < 1.0e-11_dp, &
+         & "second: a triangle of degree 2, a quadratic with its gradient and Hessian", nfail)
+    call report(quadratic_reproduced(CELL_TETRAHEDRON, tetrahedron) < 1.0e-11_dp, &
+         & "second: a tetrahedron of degree 2, a quadratic with its gradient and Hessian", nfail)
+    call report(quadratic_reproduced(CELL_HEXAHEDRON, hexahedron) < 1.0e-11_dp, &
+         & "second: a distorted hexahedron of degree 2, a quadratic with its gradient and Hessian", nfail)
+
+  end subroutine check_second
+
+  !===================================================================!
+  ! Returns the largest misfit of the quadratic 1/2 x^T A x + a . x + 1
+  ! with its gradient and Hessian on a cell of the values of degree 2
+  ! mapped by its vertices, each coefficient the quadratic at its
+  ! node's image
+  !===================================================================!
+
+  real(dp) function quadratic_reproduced(kind, corners) result(misfit)
+
+    integer , intent(in) :: kind
+    real(dp), intent(in) :: corners(:,:)
+
+    type(reference_element) :: el, vertices
+    type(element_table)     :: table
+    real(dp), allocatable   :: weight(:), position(:,:), jet(:,:,:), coefficient(:), x(:)
+    integer , allocatable   :: beta(:,:)
+    real(dp)                :: a(3, 3), slope(3), exact
+    integer                 :: d, c, q, b, i, j
+
+    el       = reference_element(kind, 0, degree=2)
+    vertices = reference_element(kind, 0)
+    d        = el % dimension
+    a        = reshape([1.4_dp, -0.4_dp, 0.3_dp, -0.4_dp, 2.2_dp, 0.5_dp, 0.3_dp, 0.5_dp, -0.8_dp], [3, 3])
+    slope    = [1.0_dp, -2.0_dp, 0.6_dp]
+    beta     = multi_indices(d, 2)
+    beta     = beta(:, pack([(b, b = 1, size(beta, 2))], sum(beta, dim=1) <= 2))
+    table    = el % tabulated(quadrature_rule(kind, 4), beta)
+    call table % mapped(corners, weight, position, jet)
+    allocate(coefficient(el % num_coefficients()))
+    do c = 1, el % num_coefficients()
+       x = matmul(corners, vertices % jet(el % node(:, c), spread(0, 1, d)))
+       coefficient(c) = quadratic(x, a(1:d, 1:d), slope(1:d))
+    end do
+    misfit = 0.0_dp
+    do q = 1, size(weight)
+       do b = 1, size(beta, 2)
+          select case (sum(beta(:, b)))
+          case (0)
+             exact = quadratic(position(:, q), a(1:d, 1:d), slope(1:d))
+          case (1)
+             i = findloc(beta(:, b), 1, dim=1)
+             exact = dot_product(a(i, 1:d), position(:, q)) + slope(i)
+          case default
+             i = findloc(beta(:, b) > 0, .true., dim=1)
+             j = findloc(beta(:, b) > 0, .true., dim=1, back=.true.)
+             exact = a(i, j)
+          end select
+          misfit = max(misfit, abs(dot_product(coefficient, jet(b, :, q)) - exact))
+       end do
+    end do
+
+  end function quadratic_reproduced
+
+  !===================================================================!
+  ! Returns the quadratic 1/2 y^T a y + slope . y + 1
+  !===================================================================!
+
+  pure real(dp) function quadratic(y, a, slope)
+    real(dp), intent(in) :: y(:), a(:,:), slope(:)
+    quadratic = 0.5_dp * dot_product(y, matmul(a, y)) + dot_product(slope, y) + 1.0_dp
+  end function quadratic
+
+  !===================================================================!
+  ! Curved cells: the measure of a curved region, its cells' geometry
+  ! the lattice values of degree g at the images of its nodes,
+  ! converging at the order 2g as the cells are divided
+  !===================================================================!
+
+  subroutine check_curved(nfail)
+
+    integer, intent(inout) :: nfail
+
+    character(len=8), parameter :: shapes(4) = [character(len=8) :: 'annulus', 'arc', 'cylinder', 'sphere']
+    real(dp)           :: exact, error(3), rate
+    integer            :: s, g, k
+    character(len=160) :: line
+
+    do s = 1, size(shapes)
+       do g = 2, 3
+          do k = 1, 3
+             error(k) = abs(curved_measure(trim(shapes(s)), g, 2**k, exact) - exact)
+          end do
+          rate = log(error(2) / error(3)) / log(2.0_dp)
+          write(line,'(a,a,a,i0,a,f5.2,a,i0,a,es8.1)') 'curved: the ', trim(shapes(s)), ' of degree ', g, &
+               & ', its measure at the rate ', rate, ', expected ', 2 * g, ', error ', error(3)
+          call report(abs(rate - real(2 * g, dp)) < 0.25_dp, trim(line), nfail)
+       end do
+    end do
+
+  end subroutine check_curved
+
+  !===================================================================!
+  ! Returns the measure of a curved region of n divisions per
+  ! parametric axis, its cells' geometry the lattice values of degree
+  ! g, and its exact measure: the annulus 1 < r < 2 of a quarter turn,
+  ! the arc of radius 1.2 of a quarter turn, the cylinder of radius 1.3
+  ! of a quarter turn and height 0.8, the sphere of radius 1.1 between
+  ! the polar angles 0.3 and 1.2 and the azimuths 0 and 1
+  !===================================================================!
+
+  real(dp) function curved_measure(shape, g, n, exact) result(measure)
+
+    character(len=*), intent(in)  :: shape
+    integer         , intent(in)  :: g, n
+    real(dp)        , intent(out) :: exact
+
+    type(reference_element) :: el
+    type(element_table)     :: table
+    real(dp), allocatable   :: coordinates(:,:), weight(:), position(:,:), jet(:,:,:), u(:)
+    integer , allocatable   :: beta(:,:)
+    integer                 :: d, m, i, j, c
+
+    d  = merge(1, 2, shape == 'arc')
+    m  = merge(2, 3, shape == 'annulus' .or. shape == 'arc')
+    el = reference_element(merge(CELL_SEGMENT, CELL_QUADRANGLE, d == 1), 0, degree=g)
+    allocate(beta(m, 1), source=0)
+    table = el % tabulated(quadrature_rule(el % kind, g + 3), beta, geometry=el)
+    allocate(coordinates(m, el % num_coefficients()))
+    measure = 0.0_dp
+    do i = 1, n
+       do j = 1, merge(1, n, d == 1)
+          do c = 1, el % num_coefficients()
+             u = el % node(:, c)
+             u(1) = (real(i - 1, dp) + u(1)) / real(n, dp)
+             if (d == 2) u(2) = (real(j - 1, dp) + u(2)) / real(n, dp)
+             coordinates(:, c) = image(shape, u, exact)
+          end do
+          call table % mapped(coordinates, weight, position, jet)
+          measure = measure + sum(weight)
+       end do
+    end do
+
+  end function curved_measure
+
+  !===================================================================!
+  ! Returns the image of the parameters u of a curved region, and the
+  ! region's exact measure
+  !===================================================================!
+
+  function image(shape, u, exact) result(x)
+      character(len=*), intent(in)  :: shape
+      real(dp)        , intent(in)  :: u(:)
+      real(dp)        , intent(out) :: exact
+      real(dp), allocatable         :: x(:)
+      real(dp)                      :: r, angle, polar
+      select case (shape)
+      case ('annulus')
+         r     = 1.0_dp + u(1)
+         angle = 0.5_dp * pi * u(2)
+         x     = [r * cos(angle), r * sin(angle)]
+         exact = 0.75_dp * pi
+      case ('arc')
+         angle = 0.5_dp * pi * u(1)
+         x     = [1.2_dp * cos(angle), 1.2_dp * sin(angle)]
+         exact = 0.6_dp * pi
+      case ('cylinder')
+         angle = 0.5_dp * pi * u(1)
+         x     = [1.3_dp * cos(angle), 1.3_dp * sin(angle), 0.8_dp * u(2)]
+         exact = 1.3_dp * 0.5_dp * pi * 0.8_dp
+      case default
+         polar = 0.3_dp + 0.9_dp * u(1)
+         angle = u(2)
+         x     = 1.1_dp * [sin(polar) * cos(angle), sin(polar) * sin(angle), cos(polar)]
+         exact = 1.1_dp**2 * (cos(0.3_dp) - cos(1.2_dp))
+      end select
+  end function image
+
+  !===================================================================!
+  ! Tangential derivatives on cells of a lower dimension than their
+  ! space: on a cylinder of the values of degree 2 at their nodes'
+  ! images, the gradient of a . x is J G^-1 J^T a, normal to the
+  ! normal; on a plane tilted in space, the Hessian of a quadratic of
+  ! space is its Hessian projected on the plane
+  !===================================================================!
+
+  subroutine check_tangential(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(reference_element) :: el
+    type(element_table)     :: table
+    real(dp), allocatable   :: coordinates(:,:), weight(:), position(:,:), jet(:,:,:), tangent(:,:,:), u(:)
+    real(dp), allocatable   :: coefficient(:), gradient(:)
+    integer , allocatable   :: beta(:,:)
+    real(dp)                :: a(3), metric(2, 2), normal(3), projector(3, 3), hessian(3, 3), exact(3, 3), y(3)
+    real(dp)                :: misfit, angle
+    integer                 :: c, q, b, i, j
+
+    el = reference_element(CELL_QUADRANGLE, 0, degree=2)
+    a  = [0.7_dp, -1.1_dp, 0.4_dp]
+    allocate(beta(3, 3), source=0)
+    do i = 1, 3
+       beta(i, i) = 1
+    end do
+    table = el % tabulated(quadrature_rule(CELL_QUADRANGLE, 4), beta, geometry=el)
+    allocate(coordinates(3, el % num_coefficients()), coefficient(el % num_coefficients()))
+    do c = 1, el % num_coefficients()
+       u     = el % node(:, c)
+       angle = 0.2_dp + 0.7_dp * u(1)
+       coordinates(:, c) = [1.3_dp * cos(angle), 1.3_dp * sin(angle), 0.8_dp * u(2)]
+       coefficient(c)    = dot_product(a, coordinates(:, c))
+    end do
+    call table % mapped(coordinates, weight, position, jet, tangent=tangent)
+    misfit = 0.0_dp
+    do q = 1, size(weight)
+       gradient = [(dot_product(coefficient, jet(i, :, q)), i = 1, 3)]
+       metric   = matmul(transpose(tangent(:, :, q)), tangent(:, :, q))
+       metric   = reshape([metric(2, 2), -metric(2, 1), -metric(1, 2), metric(1, 1)], [2, 2]) &
+            &   / (metric(1, 1) * metric(2, 2) - metric(1, 2) * metric(2, 1))
+       normal   = cross(tangent(:, 1, q), tangent(:, 2, q))
+       misfit   = max(misfit, maxval(abs(gradient - matmul(tangent(:, :, q), matmul(metric, &
+            &      matmul(transpose(tangent(:, :, q)), a))))), abs(dot_product(gradient, normal)))
+    end do
+    call report(misfit < 1.0e-12_dp, "tangential: on a cylinder, the gradient of a . x its projection on the &
+         &tangent plane, normal to the normal", nfail)
+
+    ! a plane tilted in space, the quadratic 1/2 x^T A x
+    deallocate(beta)
+    allocate(beta(3, 6), source=0)
+    b = 0
+    do i = 1, 3
+       do j = i, 3
+          b = b + 1
+          beta(i, b) = beta(i, b) + 1
+          beta(j, b) = beta(j, b) + 1
+       end do
+    end do
+    table = el % tabulated(quadrature_rule(CELL_QUADRANGLE, 4), beta)
+    coordinates = reshape([0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.2_dp, 0.3_dp, 1.3_dp, 1.1_dp, 0.7_dp, &
+         & 0.3_dp, 0.9_dp, 0.4_dp], [3, 4])
+    exact = reshape([1.4_dp, -0.4_dp, 0.3_dp, -0.4_dp, 2.2_dp, 0.5_dp, 0.3_dp, 0.5_dp, -0.8_dp], [3, 3])
+    deallocate(coefficient)
+    allocate(coefficient(el % num_coefficients()))
+    do c = 1, el % num_coefficients()
+       u = el % node(:, c)
+       y = coordinates(:, 1) + u(1) * (coordinates(:, 2) - coordinates(:, 1)) + u(2) * (coordinates(:, 4) - coordinates(:, 1))
+       coefficient(c) = 0.5_dp * dot_product(y, matmul(exact, y))
+    end do
+    ! a parallelogram, its fourth corner the sum of the edges at the first
+    coordinates(:, 3) = coordinates(:, 2) + coordinates(:, 4) - coordinates(:, 1)
+    call table % mapped(coordinates, weight, position, jet, tangent=tangent)
+    misfit = 0.0_dp
+    do q = 1, size(weight)
+       metric = matmul(transpose(tangent(:, :, q)), tangent(:, :, q))
+       metric = reshape([metric(2, 2), -metric(2, 1), -metric(1, 2), metric(1, 1)], [2, 2]) &
+            & / (metric(1, 1) * metric(2, 2) - metric(1, 2) * metric(2, 1))
+       projector = matmul(tangent(:, :, q), matmul(metric, transpose(tangent(:, :, q))))
+       b = 0
+       do i = 1, 3
+          do j = i, 3
+             b = b + 1
+             hessian(i, j) = dot_product(coefficient, jet(b, :, q))
+             hessian(j, i) = hessian(i, j)
+          end do
+       end do
+       misfit = max(misfit, maxval(abs(hessian - matmul(projector, matmul(exact, projector)))))
+    end do
+    call report(misfit < 1.0e-11_dp, "tangential: on a plane tilted in space, the Hessian of a quadratic its &
+         &projection on the plane", nfail)
+
+  end subroutine check_tangential
+
+  pure function cross(u, v) result(w)
+    real(dp), intent(in) :: u(3), v(3)
+    real(dp)             :: w(3)
+    w = [u(2) * v(3) - u(3) * v(2), u(3) * v(1) - u(1) * v(3), u(1) * v(2) - u(2) * v(1)]
+  end function cross
 
   !===================================================================!
   ! Numbering: the coefficients of structured meshes numbered by their

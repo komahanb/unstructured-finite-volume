@@ -190,22 +190,30 @@ module operation_reference_element
 
   !-------------------------------------------------------------------!
   ! Type that models an element tabulated at the points of a rule: the
-  ! basis there and its slopes along xi, and the derivatives beta(:, b)
-  ! along xi a caller names, derivative(b, c, q) the derivative b of the
-  ! basis function c at the point q; and the basis of the values at the
-  ! vertices and its slopes there, by which a cell is mapped
+  ! basis there, its slopes and its second derivatives along xi,
+  ! second(k, c, q) of the pair k of axes a <= b in turn, and where the
+  ! derivatives named are along the element's own axes, those
+  ! derivatives along xi, derivative(b, c, q) the derivative beta(:, b)
+  ! of the basis function c at the point q; and the geometry, the basis
+  ! by which a cell is mapped, with the same three tables: the values
+  ! at the vertices unless another is given
   !-------------------------------------------------------------------!
 
   type :: element_table
 
      type(reference_element) :: element
+     type(reference_element) :: geometry
      type(quadrature_rule)   :: rule
      integer , allocatable   :: beta(:,:)
      real(dp), allocatable   :: value(:,:)
      real(dp), allocatable   :: slope(:,:,:)
+     real(dp), allocatable   :: second(:,:,:)
      real(dp), allocatable   :: derivative(:,:,:)
      real(dp), allocatable   :: geometry_value(:,:)
      real(dp), allocatable   :: geometry_slope(:,:,:)
+     real(dp), allocatable   :: geometry_second(:,:,:)
+     ! whether a geometry was given, by which every cell is mapped
+     logical                 :: given_geometry = .false.
 
    contains
 
@@ -748,125 +756,235 @@ contains
 
   !===================================================================!
   ! Returns the element tabulated at the points of a rule: the basis,
-  ! its slopes along xi, and the derivatives beta(:, b) along xi named
+  ! its slopes and its second derivatives along xi, the derivatives
+  ! beta(:, b) along xi where they are along the element's own axes,
+  ! and the geometry's three tables. The derivatives named are along
+  ! the coordinates of the space the cells lie in, of the element's
+  ! dimension or more; the geometry is the values at the vertices
+  ! unless given.
   !===================================================================!
 
-  function tabulated(this, rule, beta) result(table)
+  function tabulated(this, rule, beta, geometry) result(table)
 
-    class(reference_element), intent(in) :: this
-    type(quadrature_rule)   , intent(in) :: rule
-    integer                 , intent(in) :: beta(:,:)
-    type(element_table)                  :: table
+    class(reference_element), intent(in)           :: this
+    type(quadrature_rule)   , intent(in)           :: rule
+    integer                 , intent(in)           :: beta(:,:)
+    type(reference_element) , intent(in), optional :: geometry
+    type(element_table)                            :: table
 
-    type(reference_element) :: vertices
-    integer                 :: d, nf, nq, nv, q, r, b
+    integer :: d, nf, nq, q, b
 
     d  = this % dimension
     nf = this % num_coefficients()
-    nv = this % num_vertices()
     nq = rule % num_points()
-    if (size(rule % point, 1) /= d .or. size(beta, 1) /= d) then
-       error stop 'operation_reference_element: a rule and the derivatives named are of the element''s dimension'
+    if (size(rule % point, 1) /= d .or. size(beta, 1) < d) then
+       error stop 'operation_reference_element: a rule is of the element''s dimension, and the derivatives named &
+            &are along a space of that dimension or more'
     end if
     table % element = this
     table % rule    = rule
     table % beta    = beta
-    allocate(table % value(nf, nq), table % slope(d, nf, nq), table % derivative(size(beta, 2), nf, nq))
-    do q = 1, nq
-       table % value(:, q) = this % jet(rule % point(:, q), spread(0, 1, d))
-       do r = 1, d
-          table % slope(r, :, q) = this % jet(rule % point(:, q), unit_vector(r, d))
-       end do
-       do b = 1, size(beta, 2)
-          table % derivative(b, :, q) = this % jet(rule % point(:, q), beta(:, b))
-       end do
-    end do
-
-    ! the basis of the values at the vertices, by which a cell is mapped:
-    ! the element's own where it is that element
-    if (this % degree == 1 .and. this % order == 0) then
-       table % geometry_value = table % value
-       table % geometry_slope = table % slope
-    else
-       vertices = reference_element(this % kind, 0)
-       allocate(table % geometry_value(nv, nq), table % geometry_slope(d, nv, nq))
+    call jets_of(this, rule, table % value, table % slope, table % second)
+    if (size(beta, 1) == d) then
+       allocate(table % derivative(size(beta, 2), nf, nq))
        do q = 1, nq
-          table % geometry_value(:, q) = vertices % jet(rule % point(:, q), spread(0, 1, d))
-          do r = 1, d
-             table % geometry_slope(r, :, q) = vertices % jet(rule % point(:, q), unit_vector(r, d))
+          do b = 1, size(beta, 2)
+             table % derivative(b, :, q) = this % jet(rule % point(:, q), beta(:, b))
           end do
        end do
+    end if
+
+    ! the geometry: the one given, or the values at the vertices, the
+    ! element's own tables where it is that element
+    if (present(geometry)) then
+       if (geometry % kind /= this % kind .or. geometry % order /= 0) then
+          error stop 'operation_reference_element: a geometry is a basis of values on the element''s cell'
+       end if
+       table % geometry       = geometry
+       table % given_geometry = .true.
+       call jets_of(geometry, rule, table % geometry_value, table % geometry_slope, table % geometry_second)
+    else if (this % degree == 1 .and. this % order == 0) then
+       table % geometry        = this
+       table % geometry_value  = table % value
+       table % geometry_slope  = table % slope
+       table % geometry_second = table % second
+    else
+       table % geometry = reference_element(this % kind, 0)
+       call jets_of(table % geometry, rule, table % geometry_value, table % geometry_slope, table % geometry_second)
     end if
 
   end function tabulated
 
   !===================================================================!
-  ! Returns an element tabulated, mapped onto a cell of the corners
-  ! given, one column each in the order of the reference vertices: at
-  ! each point of the rule its weight, its position, and the
-  ! derivatives along x of every basis function, jet(b, c, q) the
-  ! derivative beta(:, b) of the basis function of coefficient c.
-  !
-  ! An element of values alone in several coordinates by the basis of
-  ! the values at the vertices, to the first derivatives; any other by
-  ! the scaling along the axes,
-  ! its cell the reference cell scaled. Invalid input: a degenerate
-  ! cell, a derivative above the first under a map by the basis, or a
-  ! cell that is not the reference cell scaled under a scaling.
+  ! Returns the jets of an element's basis at the points of a rule: the
+  ! values, the slopes along each axis, and the second derivatives of
+  ! each pair of axes a <= b in turn
   !===================================================================!
 
-  subroutine mapped(this, corners, weight, position, jet)
+  subroutine jets_of(el, rule, value, slope, second)
 
-    class(element_table) , intent(in)  :: this
-    real(dp)             , intent(in)  :: corners(:,:)
-    real(dp), allocatable, intent(out) :: weight(:), position(:,:), jet(:,:,:)
+    type(reference_element), intent(in)  :: el
+    type(quadrature_rule)  , intent(in)  :: rule
+    real(dp), allocatable  , intent(out) :: value(:,:), slope(:,:,:), second(:,:,:)
 
-    real(dp), allocatable :: h(:)
+    integer :: d, nf, nq, q, r, a, b, k
+
+    d  = el % dimension
+    nf = el % num_coefficients()
+    nq = rule % num_points()
+    allocate(value(nf, nq), slope(d, nf, nq), second(d * (d + 1) / 2, nf, nq))
+    do q = 1, nq
+       value(:, q) = el % jet(rule % point(:, q), spread(0, 1, d))
+       do r = 1, d
+          slope(r, :, q) = el % jet(rule % point(:, q), unit_vector(r, d))
+       end do
+       k = 0
+       do a = 1, d
+          do b = a, d
+             k = k + 1
+             second(k, :, q) = el % jet(rule % point(:, q), unit_vector(a, d) + unit_vector(b, d))
+          end do
+       end do
+    end do
+
+  end subroutine jets_of
+
+  !===================================================================!
+  ! Returns an element tabulated, mapped onto a cell of the coordinates
+  ! given, one column per coefficient of the geometry (the corners of
+  ! the cell for the values at the vertices), in a space of dimension n
+  ! of the element's or more: at each point of the rule its weight, its
+  ! position, and the derivatives along x of every basis function,
+  ! jet(b, c, q) the derivative beta(:, b) of the basis function of
+  ! coefficient c; tangent(:, a, q), given, the tangent of the cell
+  ! along xi_a, and curvature(:, k, q) its second derivative along the
+  ! pair k of axes.
+  !
+  ! By the geometry, x = sum over its coefficients of g_i(xi) x_i,
+  ! J = dx / dxi of n rows and d columns and H_ab = d2x / dxi_a dxi_b,
+  ! the metric G = J^T J, the measure sqrt(det G) (|det J| when n = d),
+  ! P = J G^-1 (the inverse transpose of J when n = d) and the
+  ! connection Gamma^k_ab = (P^T H_ab)_k:
+  !
+  !      grad phi      =  P dphi/dxi
+  !      hess phi      =  P (d2phi/dxi2 - Gamma^k dphi/dxi_k) P^T
+  !
+  ! the gradient and the Hessian along the cell, the tangential ones on
+  ! a cell of a lower dimension than its space. An element whose
+  ! coefficients read derivatives keeps their family only under a
+  ! scaling along the axes, x = x_1 + h xi componentwise, its cell the
+  ! reference cell scaled, its derivatives of any order; it is mapped
+  ! so, as is a segment in its own line without a geometry given.
+  ! Invalid input: a degenerate cell, a derivative above the second by
+  ! the geometry, or a cell that is not the reference cell scaled under
+  ! a scaling.
+  !===================================================================!
+
+  subroutine mapped(this, coordinates, weight, position, jet, tangent, curvature)
+
+    class(element_table) , intent(in)            :: this
+    real(dp)             , intent(in)            :: coordinates(:,:)
+    real(dp), allocatable, intent(out)           :: weight(:), position(:,:), jet(:,:,:)
+    real(dp), allocatable, intent(out), optional :: tangent(:,:,:), curvature(:,:,:)
+
+    real(dp), allocatable :: h(:), hessian(:,:), p(:,:), connection(:,:), d2(:,:)
     real(dp)              :: jacobian(3, 3), inverse(3, 3), determinant, x(3), scale, size_of
-    integer               :: d, nv, nf, nq, nb, q, i, r, b, c, ax, v
+    real(dp)              :: metric(3, 3), metric_inverse(3, 3)
+    integer               :: d, n, nv, ng, nf, nq, nb, nh, q, i, j, r, b, c, ax, v, a, k, order
+    logical               :: scaling
 
     associate (el => this % element, rule => this % rule)
       d  = el % dimension
+      n  = size(coordinates, 1)
       nv = el % num_vertices()
+      ng = this % geometry % num_coefficients()
       nf = el % num_coefficients()
       nq = rule % num_points()
       nb = size(this % beta, 2)
-      if (size(corners, 1) /= d .or. size(corners, 2) /= nv) then
-         error stop 'operation_reference_element: a cell has the corners of its reference cell, of its dimension'
+      nh = d * (d + 1) / 2
+      if (n /= size(this % beta, 1) .or. size(coordinates, 2) /= ng) then
+         error stop 'operation_reference_element: a cell has a column of coordinates per coefficient of its &
+              &geometry, in the space its derivatives are named along'
       end if
-      allocate(weight(nq), position(d, nq), jet(nb, nf, nq))
+      scaling = n == d .and. .not. this % given_geometry .and. (el % order > 0 .or. d == 1)
+      if (el % order > 0 .and. .not. scaling) then
+         error stop 'operation_reference_element: an element whose coefficients read derivatives is mapped by the &
+              &scaling of its cell along the axes, in its own space'
+      end if
+      allocate(weight(nq), position(n, nq), jet(nb, nf, nq))
+      if (present(tangent)) allocate(tangent(n, d, nq))
+      if (present(curvature)) allocate(curvature(n, nh, nq), source=0.0_dp)
 
-      if (el % order == 0 .and. d > 1) then
+      if (.not. scaling) then
 
-         ! By the element's own basis
-         if (any(sum(this % beta, dim=1) > 1)) then
-            error stop 'operation_reference_element: a cell mapped by the basis of its element has the &
-                 &derivatives of the basis to the first'
+         ! By the geometry
+         if (any(sum(this % beta, dim=1) > 2)) then
+            error stop 'operation_reference_element: a cell mapped by its geometry has the derivatives of the &
+                 &basis to the second'
          end if
+         allocate(hessian(n, nh), p(n, d), connection(d, nh), d2(d, d))
          do q = 1, nq
             jacobian = 0.0_dp
             x        = 0.0_dp
-            do i = 1, nv
+            do i = 1, ng
                do r = 1, d
-                  jacobian(1:d, r) = jacobian(1:d, r) + corners(1:d, i) * this % geometry_slope(r, i, q)
+                  jacobian(1:n, r) = jacobian(1:n, r) + coordinates(1:n, i) * this % geometry_slope(r, i, q)
                end do
-               x(1:d) = x(1:d) + corners(1:d, i) * this % geometry_value(i, q)
+               x(1:n) = x(1:n) + coordinates(1:n, i) * this % geometry_value(i, q)
             end do
-            call inverted(jacobian, d, inverse, determinant)
-            if (abs(determinant) <= epsilon(1.0_dp) * maxval(abs(jacobian(1:d, 1:d)))**d) then
-               error stop 'operation_reference_element: a cell is degenerate'
-            end if
-            weight(q)      = rule % weight(q) * abs(determinant)
-            position(:, q) = x(1:d)
-            do b = 1, nb
-               if (all(this % beta(:, b) == 0)) then
-                  jet(b, :, q) = this % value(:, q)
-                  cycle
-               end if
-               r = findloc(this % beta(:, b), 1, dim=1)
-               do i = 1, nf
-                  jet(b, i, q) = dot_product(inverse(1:d, r), this % slope(1:d, i, q))
+            hessian = 0.0_dp
+            do i = 1, ng
+               do k = 1, nh
+                  hessian(:, k) = hessian(:, k) + coordinates(1:n, i) * this % geometry_second(k, i, q)
                end do
+            end do
+            if (n == d) then
+               call inverted(jacobian, d, inverse, determinant)
+               if (abs(determinant) <= epsilon(1.0_dp) * maxval(abs(jacobian(1:d, 1:d)))**d) then
+                  error stop 'operation_reference_element: a cell is degenerate'
+               end if
+               weight(q) = rule % weight(q) * abs(determinant)
+               do i = 1, n
+                  p(i, :) = inverse(1:d, i)
+               end do
+            else
+               metric = 0.0_dp
+               metric(1:d, 1:d) = matmul(transpose(jacobian(1:n, 1:d)), jacobian(1:n, 1:d))
+               call inverted(metric, d, metric_inverse, determinant)
+               if (determinant <= epsilon(1.0_dp) * maxval(abs(metric(1:d, 1:d)))**d) then
+                  error stop 'operation_reference_element: a cell is degenerate'
+               end if
+               weight(q) = rule % weight(q) * sqrt(determinant)
+               p = matmul(jacobian(1:n, 1:d), metric_inverse(1:d, 1:d))
+            end if
+            position(:, q) = x(1:n)
+            if (present(tangent)) tangent(:, :, q) = jacobian(1:n, 1:d)
+            if (present(curvature)) curvature(:, :, q) = hessian
+            connection = matmul(transpose(p), hessian)
+            do b = 1, nb
+               order = sum(this % beta(:, b))
+               if (order == 0) then
+                  jet(b, :, q) = this % value(:, q)
+               else if (order == 1) then
+                  r = findloc(this % beta(:, b), 1, dim=1)
+                  do c = 1, nf
+                     jet(b, c, q) = dot_product(p(r, 1:d), this % slope(1:d, c, q))
+                  end do
+               else
+                  i = findloc(this % beta(:, b) > 0, .true., dim=1)
+                  j = findloc(this % beta(:, b) > 0, .true., dim=1, back=.true.)
+                  do c = 1, nf
+                     k = 0
+                     do a = 1, d
+                        do v = a, d
+                           k = k + 1
+                           d2(a, v) = this % second(k, c, q) - dot_product(connection(:, k), this % slope(1:d, c, q))
+                           d2(v, a) = d2(a, v)
+                        end do
+                     end do
+                     jet(b, c, q) = dot_product(p(i, 1:d), matmul(d2, p(j, 1:d)))
+                  end do
+               end if
             end do
          end do
 
@@ -877,7 +995,7 @@ contains
          allocate(h(d))
          do ax = 1, d
             do v = 1, nv
-               if (all(nint(el % vertex(:, v)) == unit_vector(ax, d))) h(ax) = corners(ax, v) - corners(ax, 1)
+               if (all(nint(el % vertex(:, v)) == unit_vector(ax, d))) h(ax) = coordinates(ax, v) - coordinates(ax, 1)
             end do
          end do
          size_of = maxval(abs(h))
@@ -885,14 +1003,20 @@ contains
             error stop 'operation_reference_element: a cell is degenerate'
          end if
          do v = 1, nv
-            if (any(abs(corners(:, v) - corners(:, 1) - h * el % vertex(:, v)) > 1.0e-12_dp * size_of)) then
+            if (any(abs(coordinates(:, v) - coordinates(:, 1) - h * el % vertex(:, v)) > 1.0e-12_dp * size_of)) then
                error stop 'operation_reference_element: a cell of an element whose coefficients read derivatives &
                     &is its reference cell scaled along the axes'
             end if
          end do
          do q = 1, nq
             weight(q)      = rule % weight(q) * product(h)
-            position(:, q) = corners(:, 1) + h * rule % point(:, q)
+            position(:, q) = coordinates(:, 1) + h * rule % point(:, q)
+            if (present(tangent)) then
+               tangent(:, :, q) = 0.0_dp
+               do ax = 1, d
+                  tangent(ax, ax, q) = h(ax)
+               end do
+            end if
             do c = 1, nf
                do b = 1, nb
                   scale = 1.0_dp
@@ -921,7 +1045,7 @@ contains
   end function unit_vector
 
   !===================================================================!
-  ! Returns the inverse of a jacobian of two or three coordinates,
+  ! Returns the inverse of a jacobian of one, two or three coordinates,
   ! inverse(r, i) the derivative of xi_r along x_i, and its
   ! determinant, by the adjugate
   !===================================================================!
@@ -933,7 +1057,10 @@ contains
     real(dp)              :: j(3, 3)
     j = jacobian
     inverse = 0.0_dp
-    if (d == 2) then
+    if (d == 1) then
+       determinant   = j(1, 1)
+       inverse(1, 1) = 1.0_dp / determinant
+    else if (d == 2) then
        determinant = j(1, 1) * j(2, 2) - j(1, 2) * j(2, 1)
        inverse(1, 1) =  j(2, 2) / determinant
        inverse(1, 2) = -j(1, 2) / determinant

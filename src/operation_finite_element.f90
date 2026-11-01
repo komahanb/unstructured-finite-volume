@@ -80,7 +80,7 @@ module operation_finite_element
   use operation_stencil                 , only : stencil
   use operation_reference_element       , only : reference_element, quadrature_rule, element_table, CELL_SEGMENT, &
        & conormal
-  use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested
+  use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested, jet_indices
 
   implicit none
 
@@ -239,6 +239,7 @@ contains
     set % dimension   = 1
     set % order       = order
     set % derivatives = derivatives
+    call set % indexed()
     allocate(set % node(2, ncells), set % weight(nq, ncells), set % position(1, nq, ncells))
     allocate(set % basis(0:derivatives, 0:order, 2, nq, ncells))
     do e = 1, ncells
@@ -325,10 +326,7 @@ contains
     ! above, the value and the first derivatives along each axis named;
     ! the cell is mapped by its vertices, the nodes of its vertex
     ! coefficients
-    allocate(beta(d, 1 + d * derivatives), source=0)
-    do r = 1, d * derivatives
-       beta(r, 1 + r) = 1
-    end do
+    beta = jet_indices(d, derivatives, derivatives)
     allocate(tables(size(elements)))
     do k = 1, size(elements)
        tables(k) = elements(k) % tabulated(quadrature_rule(elements(k) % kind, merge(3, this % degree + 2, &
@@ -343,8 +341,9 @@ contains
     set % dimension   = d
     set % order       = 0
     set % derivatives = derivatives
+    call set % indexed()
     allocate(set % node(nn, ne), set % weight(nq, ne), set % position(d, nq, ne))
-    allocate(set % basis(0:d * derivatives, 0:0, nn, nq, ne), source=0.0_dp)
+    allocate(set % basis(0:size(beta, 2) - 1, 0:0, nn, nq, ne), source=0.0_dp)
     do e = 1, ne
        k  = of(e)
        nc = elements(k) % num_coefficients()
@@ -487,6 +486,7 @@ contains
        set % dimension   = 1
        set % order       = order
        set % derivatives = derivatives
+       call set % indexed()
        allocate(set % node(2, ns), set % weight(1, ns), set % position(1, 1, ns), set % normal(1, ns))
        allocate(set % basis(0:derivatives, 0:order, 2, 1, ns))
        set % node          = site_node(:, 1:ns)
@@ -508,13 +508,10 @@ contains
     ne = size(cells % num_cell_corners)
     call kinds_of(this, cells, elements, of, vertex_node)
     nn = maxval([(elements(k) % num_coefficients(), k = 1, size(elements))])
-    allocate(beta(d, 1 + d * derivatives), source=0)
-    do r = 1, d * derivatives
-       beta(r, 1 + r) = 1
-    end do
+    beta = jet_indices(d, derivatives, derivatives)
     allocate(site_node(nn, 0), site_weight(0), site_position(d, 0), site_normal(d, 0))
     ! the jets of a site after those of the sites before it, from one
-    allocate(site_basis(1 + d * derivatives, nn, 0), padded(1 + d * derivatives, nn))
+    allocate(site_basis(size(beta, 2), nn, 0), padded(size(beta, 2), nn))
     do k = 1, size(elements)
        associate (el => elements(k))
          nc = el % num_coefficients()
@@ -539,7 +536,7 @@ contains
                   site_weight   = [site_weight, rule % weight(q) * measure]
                   site_position = reshape([site_position, position(:, q)], [d, size(site_weight)])
                   site_normal   = reshape([site_normal, normal(1:d)], [d, size(site_weight)])
-                  site_basis    = reshape([site_basis, padded], [1 + d * derivatives, nn, size(site_weight)])
+                  site_basis    = reshape([site_basis, padded], [size(beta, 2), nn, size(site_weight)])
                end do
             end do
          end do
@@ -549,14 +546,15 @@ contains
     set % dimension   = d
     set % order       = 0
     set % derivatives = derivatives
+    call set % indexed()
     allocate(set % node(nn, ns), set % weight(1, ns), set % position(d, 1, ns), set % normal(d, ns))
-    allocate(set % basis(0:d * derivatives, 0:0, nn, 1, ns))
+    allocate(set % basis(0:size(beta, 2) - 1, 0:0, nn, 1, ns))
     set % node              = site_node
     set % weight(1, :)      = site_weight
     set % position(:, 1, :) = site_position
     set % normal            = site_normal
     do k = 1, ns
-       do b = 0, d * derivatives
+       do b = 0, size(beta, 2) - 1
           set % basis(b, 0, :, 1, k) = site_basis(b + 1, :, k)
        end do
     end do

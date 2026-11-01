@@ -73,6 +73,14 @@
 !   projection    the L2 projection onto the elements of a mesh
 !                 converges at the order p + 1, the degree p of the
 !                 space along an axis
+!   jet           a law's derivatives commute along several
+!                 coordinates of space, D_x D_y u and D_y D_x u one
+!                 component, q1xy; the jet form of D_x D_y (u_t u) at
+!                 the jet of a polynomial is the polynomial's
+!                 derivative, every component read in its place, and
+!                 its partial in u_xy is u_t; the elements' tables list
+!                 every derivative to a total order, and the vertex
+!                 jets of an order the twist among them
 !
 ! The vertices of a structured mesh are numbered as the product of the
 ! chains of points along its axes, and the coefficients of a mesh by
@@ -89,6 +97,10 @@ program test_finite_element
        & conormal, CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, &
        & CELL_PYRAMID
   use operation_spline           , only : knot_vector, spline_patch
+  use operation_expression       , only : expression, unknown, component, component_along, component_of, derivative
+  use operation_expression       , only : jet_form, total_derivative, partial_in_component, operator(*), operator(-)
+  use view_expression            , only : expression_view
+  use operation_derivative_approximation, only : jet_indices
 
   implicit none
 
@@ -102,6 +114,7 @@ program test_finite_element
   write(*,'(1x,a)') "============================================="
 
   call check_quadrature(nfail)
+  call check_jet(nfail)
   ! the vertex jets
   call check_element(reference_element(CELL_SEGMENT, 0), nfail)
   call check_element(reference_element(CELL_SEGMENT, 1), nfail)
@@ -166,6 +179,121 @@ program test_finite_element
   end if
 
 contains
+
+  !===================================================================!
+  ! The jet along several coordinates: t the first, x and y after it.
+  ! D_x D_y u and D_y D_x u are one leaf, u_xy; the jet form of
+  ! D_x D_y (u_t u), u_txy u + u_tx u_y + u_ty u_x + u_t u_xy, read at
+  ! the jet of p(t, x, y), a polynomial of degree one along each, is
+  ! (p_t p)_xy, formed here from the product's own coefficients; and the
+  ! tables of the elements' derivatives and coefficients
+  !===================================================================!
+
+  subroutine check_jet(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(expression)      :: u, uxy, uyx, law, partial
+    type(expression_view) :: views(3)
+    real(dp)              :: p(0:1, 0:1, 0:1), pt(0:1, 0:1, 0:1), product(0:2, 0:2, 0:2), point(3)
+    real(dp), allocatable :: q(:), g(:)
+    real(dp)              :: value, exact, slope
+    integer               :: a, b, c, i, j, k
+    logical               :: commute
+
+    u   = unknown()
+    uxy = total_derivative(component_along(u, 2, 1), 3)
+    uyx = total_derivative(component_along(u, 3, 1), 2)
+    law = uxy - uyx
+    allocate(q(0:law % num_components() - 1), g(0:law % num_components() - 1))
+    q = [(0.3_dp * real(i, dp) - 0.1_dp, i = 0, size(q) - 1)]
+    call law % gradient_at(q, [0.0_dp], value, g)
+    views = [expression_view(uxy), expression_view(uyx), expression_view(component_of(u, [0, 1, 2]))]
+    commute = views(1) % formula() == 'q1xy' .and. views(2) % formula() == 'q1xy' .and. views(3) % formula() == 'q1xyy' &
+         & .and. value == 0.0_dp .and. all(g == 0.0_dp) .and. law % num_components() == 4
+    call report(commute, "jet: D_x D_y u and D_y D_x u are one component, q1xy", nfail)
+
+    ! p = sum of p(a, b, c) t^a x^b y^c, its t-derivative, and the
+    ! product p_t p
+    do a = 0, 1
+       do b = 0, 1
+          do c = 0, 1
+             p(a, b, c) = 0.4_dp + 0.3_dp * a - 0.7_dp * b + 0.2_dp * c + 0.5_dp * a * b * c - 0.6_dp * b * c
+          end do
+       end do
+    end do
+    pt = 0.0_dp
+    pt(0, :, :) = p(1, :, :)
+    product = 0.0_dp
+    do a = 0, 1
+       do b = 0, 1
+          do c = 0, 1
+             do i = 0, 1
+                do j = 0, 1
+                   do k = 0, 1
+                      product(a + i, b + j, c + k) = product(a + i, b + j, c + k) + pt(a, b, c) * p(i, j, k)
+                   end do
+                end do
+             end do
+          end do
+       end do
+    end do
+    point = [0.3_dp, -0.4_dp, 0.8_dp]
+    law = jet_form(derivative(derivative(component(u, 1) * u, 2, 1), 3, 1))
+    deallocate(q, g)
+    allocate(q(0:law % num_components() - 1), g(0:law % num_components() - 1), source=0.0_dp)
+    do a = 0, 1
+       do b = 0, 1
+          do c = 0, 1
+             q(law % indexed_at([a, b, c])) = derivative_at(p, [a, b, c], point)
+          end do
+       end do
+    end do
+    call law % gradient_at(q, [0.0_dp], value, g)
+    exact = 0.0_dp
+    do a = 0, 2
+       do b = 1, 2
+          do c = 1, 2
+             exact = exact + product(a, b, c) * real(b * c, dp) * point(1)**a * point(2)**(b - 1) * point(3)**(c - 1)
+          end do
+       end do
+    end do
+    partial = partial_in_component(law, 1, [0, 1, 1])
+    call partial % gradient_at(q, [0.0_dp], slope, g)
+    call report(law % num_components() == 8 .and. abs(value - exact) < 1.0e-14_dp &
+         & .and. abs(slope - derivative_at(p, [1, 0, 0], point)) < 1.0e-15_dp, &
+         & "jet: the jet form of D_x D_y (u_t u) at a polynomial's jet is its derivative, its partial in u_xy u_t", &
+         & nfail)
+
+    call report(all(reshape(jet_indices(2, 2, 2), [12]) == [0, 0, 1, 0, 2, 0, 0, 1, 0, 2, 1, 1]) &
+         & .and. all(reshape(jet_indices(2, 2, 1), [8]) == [0, 0, 1, 0, 0, 1, 1, 1]) &
+         & .and. size(jet_indices(3, 3, 1), 2) == 8 .and. size(jet_indices(3, 4, 4), 2) == 35, &
+         & "jet: every derivative to a total order, and the vertex jets of order one with the twist", nfail)
+
+  end subroutine check_jet
+
+  !===================================================================!
+  ! Returns the derivative of the multi-index along t, x and y at a
+  ! point of a polynomial of degree one along each
+  !===================================================================!
+
+  pure real(dp) function derivative_at(p, index, point) result(value)
+
+    real(dp), intent(in) :: p(0:1, 0:1, 0:1), point(3)
+    integer , intent(in) :: index(3)
+
+    integer :: a, b, c
+
+    value = 0.0_dp
+    do a = index(1), 1
+       do b = index(2), 1
+          do c = index(3), 1
+             value = value + p(a, b, c) * point(1)**(a - index(1)) * point(2)**(b - index(2)) * point(3)**(c - index(3))
+          end do
+       end do
+    end do
+
+  end function derivative_at
 
   !===================================================================!
   ! Quadrature: the monomials each rule integrates exactly

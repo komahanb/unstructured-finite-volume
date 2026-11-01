@@ -33,8 +33,9 @@ module operation_field
   use util_derivative_terms, only : derivative_terms, coefficient, symmetric_terms
   use operation_expansion  , only : expansion
   use operation_expression , only : expression, unknown, constant, coordinate, component, component_along, design
+  use operation_expression , only : component_of, partial_in_component
   use operation_expression , only : derivative, jet_form
-  use operation_expression , only : partial_derivative, partial_in_design, partial_in_coordinate, total_derivative, stationarity
+  use operation_expression , only : partial_in_design, partial_in_coordinate, total_derivative, stationarity
   use operation_expression , only : boundary_terms
   use operation_expression , only : FIRST_COORDINATE
   use operation_expression , only : operator(+), operator(-), operator(*), operator(/), operator(**)
@@ -1820,15 +1821,15 @@ contains
   ! coordinate functions: each entry one order along that coordinate.
   ! Along a coordinate the unknown is not a function of, one outside
   ! its arguments, the component is the zero field. A multi-index of
-  ! the first coordinate and one later coordinate names a mixed
+  ! the first coordinate and later coordinates names a mixed
   ! component, the entries commuting.
   !
   !      [t, t]      u_tt    component(u, 2)
   !      [x, t, x]   u_txx   component_along(u, x, 2, 1)
+  !      [y, x, y]   u_xyy   component_of(u, [0, 1, 2])
   !
-  ! Invalid input: a field that is not a scalar unknown, an entry that
-  ! is not a coordinate of the same manifold, or two distinct later
-  ! coordinates, whose mixed components the jet does not store.
+  ! Invalid input: a field that is not a scalar unknown, or an entry
+  ! that is not a coordinate of the same manifold.
   !===================================================================!
 
   function field_jet_component(this, along) result(d)
@@ -1837,8 +1838,9 @@ contains
     type(continuous_field) , intent(in) :: along(:)
     type(continuous_field)              :: d
 
-    integer            :: k, c, mixed_order
-    character(len=250) :: message
+    integer, allocatable :: orders(:)
+    integer              :: k, j, c, mixed_order
+    character(len=250)   :: message
 
     if (size(this % component) /= 1 .or. this % index(1) < 1) then
        error stop 'operation_field: jet_component requires a scalar unknown'
@@ -1864,11 +1866,9 @@ contains
                &of another manifold'
           error stop trim(message)
        end if
-       if (along(k) % coordinate /= c .and. along(k) % coordinate /= FIRST_COORDINATE) then
-          error stop 'operation_field: a mixed derivative of two later coordinates is not a component of &
-               &the jet; the multi-index names the first coordinate and one later coordinate'
-       end if
     end do
+    ! the order along each coordinate
+    orders = [(count([(along(j) % coordinate == k, j = 1, size(along))]), k = 1, c)]
 
     d % on    = this % on
     d % name  = this % name
@@ -1881,8 +1881,10 @@ contains
     end if
     if (c == FIRST_COORDINATE) then
        d % component = [component(this % component(1), size(along))]
-    else
+    else if (count(orders(FIRST_COORDINATE + 1:) > 0) == 1) then
        d % component = [component_along(this % component(1), c, size(along) - mixed_order, mixed_order)]
+    else
+       d % component = [component_of(this % component(1), orders)]
     end if
 
   end function field_jet_component
@@ -1955,11 +1957,7 @@ contains
        error stop 'operation_field: the partial derivative is in an unknown or a derivative of one, &
             &u or u % derivative([t]), or in a coordinate'
     end if
-    if (leaf % mixed_degree(leaf % leaf_field()) > 0) then
-       error stop 'operation_field: the partial derivative in a mixed component is not taken'
-    end if
-    d % component = [partial_derivative(jet_form(this % component(1)), leaf % leaf_field(), leaf % leaf_order(), &
-         & leaf % leaf_along())]
+    d % component = [partial_in_component(jet_form(this % component(1)), leaf % leaf_field(), leaf % leaf_orders())]
 
   end function field_partial
 

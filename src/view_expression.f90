@@ -22,7 +22,8 @@
 !
 !      a field's value, field f       q<f>
 !      its derivatives                one t per order along the instants,
-!                                     one x, y or z per spatial order: q1tx
+!                                     one x, y or z per spatial order: q1tx,
+!                                     q1xyy along several
 !      the design                     nu
 !      a multiplier j                 lambda<j>
 !      a coordinate                   t, x, y, z, then c<n>
@@ -57,7 +58,7 @@ module view_expression
   use operation_expression, only : VERTEX_LEAF, VERTEX_CONSTANT, VERTEX_SUM, VERTEX_DIFFERENCE
   use operation_expression, only : VERTEX_PRODUCT, VERTEX_QUOTIENT, VERTEX_INTEGER_POWER
   use operation_expression, only : VERTEX_REAL_POWER, VERTEX_FUNCTION, VERTEX_DERIVATIVE
-  use operation_expression, only : ARGUMENT_DESIGN, ARGUMENT_MULTIPLIER, ARGUMENT_COORDINATE
+  use operation_expression, only : ARGUMENT_DESIGN, ARGUMENT_MULTIPLIER, ARGUMENT_COORDINATE, ALONG_SEVERAL
   use operation_expression, only : SINE, COSINE, EXPONENTIAL, LOGARITHM, SQUARE_ROOT, UNIT_STEP
 
   implicit none
@@ -214,6 +215,8 @@ contains
     character(len=*)       , intent(in), optional :: unknowns(:), designs(:)
     character(len=:)       , allocatable          :: text
 
+    integer :: r
+
     select case (u % kind)
     case (VERTEX_LEAF)
        select case (u % position)
@@ -224,8 +227,14 @@ contains
        case (ARGUMENT_COORDINATE)
           text = axis(u % field)
        case default
-          text = leaf_name(unknowns, u % field, 'q' // written(u % field)) &
-               & // repeat(axis(FIRST_COORDINATE), u % mixed_order) // repeat(axis(u % along), u % order)
+          text = leaf_name(unknowns, u % field, 'q' // written(u % field)) // repeat(axis(FIRST_COORDINATE), u % mixed_order)
+          if (u % along == ALONG_SEVERAL) then
+             do r = 1, size(u % cross)
+                text = text // repeat(axis(FIRST_COORDINATE + r), u % cross(r))
+             end do
+          else
+             text = text // repeat(axis(u % along), u % order)
+          end if
        end select
     case (VERTEX_CONSTANT)
        text = number(u % coefficient)

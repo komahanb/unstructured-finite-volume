@@ -54,7 +54,7 @@ module operation_isogeometric
   use operation_reference_element       , only : quadrature_rule, conormal, CELL_SEGMENT, CELL_QUADRANGLE, &
        & CELL_HEXAHEDRON
   use operation_spline                  , only : spline_patch
-  use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested
+  use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested, jet_indices
 
   implicit none
 
@@ -191,20 +191,14 @@ contains
       rule = quadrature_rule(kind, this % order)
       nq   = rule % num_points()
       ! the value, then the derivatives of the orders 1 .. derivatives
-      ! along each axis in turn
-      allocate(beta(n, 1 + n * derivatives), source=0)
-      b = 1
-      do a = 1, n
-         do o = 1, derivatives
-            b = b + 1
-            beta(a, b) = o
-         end do
-      end do
+      ! along each axis in turn, then those along several axes
+      beta = jet_indices(n, derivatives, derivatives)
       set % dimension   = n
       set % order       = 0
       set % derivatives = derivatives
+      call set % indexed()
       allocate(set % node(nl, ne), set % weight(nq, ne), set % position(n, nq, ne))
-      allocate(set % basis(0:n * derivatives, 0:0, nl, nq, ne))
+      allocate(set % basis(0:size(beta, 2) - 1, 0:0, nl, nq, ne))
       do e = 1, ne
          call patch % mapped(e, rule, beta, weight, position, jet, global)
          set % node(:, e)        = global
@@ -347,16 +341,9 @@ contains
         end_value = merge(along % knot(along % degree), along % knot(along % num_functions()), inward == 1)
       end associate
       other = pack([(a, a = 1, d)], [(a /= axis, a = 1, d)])
-      ! the value and the derivatives of the orders 1 .. derivatives
-      ! along each axis in turn, as the elements
-      allocate(beta(n, 1 + n * derivatives), source=0)
-      b = 1
-      do a = 1, n
-         do o = 1, derivatives
-            b = b + 1
-            beta(a, b) = o
-         end do
-      end do
+      ! the value and the derivatives of every order to derivatives, as
+      ! the elements
+      beta = jet_indices(n, derivatives, derivatives)
       if (d == 1) then
          allocate(rule % point(0, 1), rule % weight(1))
          rule % weight = 1.0_dp
@@ -372,8 +359,9 @@ contains
       set % dimension   = n
       set % order       = 0
       set % derivatives = derivatives
+      call set % indexed()
       allocate(set % node(nl, nsites), set % weight(1, nsites), set % position(n, 1, nsites))
-      allocate(set % basis(0:n * derivatives, 0:0, nl, 1, nsites), set % normal(n, nsites))
+      allocate(set % basis(0:size(beta, 2) - 1, 0:0, nl, 1, nsites), set % normal(n, nsites))
       allocate(u(d), e_face(d, d - 1))
       ns = 0
       do i1 = 1, merge(span(1), 1, size(other) >= 1)

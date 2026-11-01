@@ -476,6 +476,7 @@ module operation_lagrangian
      procedure, private :: wavefront_adjoint
      procedure, private :: wavefront_expansion
      procedure, private :: coefficient_component
+     procedure, private :: along_coefficient
      procedure, private :: formed_components
      procedure, private :: points_on_face
      procedure, private :: stored_order
@@ -8817,7 +8818,8 @@ contains
     do g = 1, m
        image % tested(1, g) = group(1, g)
        image % tested(2, g) = 0
-       if (group(3, g) > 0) image % tested(2, g) = (group(2, g) - first) * top + group(3, g)
+       if (group(3, g) > 0) image % tested(2, g) = image % elements % derivative_index( &
+            & single_axis(group(2, g) - first + 1, group(3, g), image % elements % dimension))
        if (image % manifold % of_time_alone(group(1, g))) then
           ! tested with the weight alone, at the first point of each
           ! moment, over the measure of the region: its terms of time
@@ -8888,8 +8890,8 @@ contains
   ! Returns the component of a node's tuple storing the coefficient k
   ! of the field f at the order a along time: the value's own order for
   ! the coefficient zero, and otherwise the mixed component of the
-  ! order of the coefficient's derivative along its axis. Without time
-  ! the order a is zero.
+  ! coefficient's multi-index along the axes. Without time the order a
+  ! is zero.
   !===================================================================!
 
   pure integer function coefficient_component(this, f, k, a) result(at)
@@ -8897,22 +8899,51 @@ contains
     class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: f, k, a
 
-    integer :: first, axis, o
-
     if (k == 0) then
        at = this % rule % offset_of_field(f) + a
        return
     end if
-    first = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
-    axis  = (k - 1) / this % elements % order + 1
-    o     = k - (axis - 1) * this % elements % order
     if (this % manifold % with_time) then
-       at = this % rule % component_at(first + axis - 1, o, f, a)
+       at = this % rule % indexed_at([a, this % elements % alpha(:, k + 1)], f)
     else
-       at = this % rule % component_at(first + axis - 1, o, f)
+       at = this % rule % indexed_at(this % elements % alpha(:, k + 1), f)
     end if
 
   end function coefficient_component
+
+  !===================================================================!
+  ! Returns the multi-index of n axes of the order o along one axis
+  !===================================================================!
+
+  pure function single_axis(axis, o, n) result(index)
+
+    integer, intent(in) :: axis, o, n
+    integer             :: index(n)
+
+    index = 0
+    if (o > 0) index(axis) = o
+
+  end function single_axis
+
+  !===================================================================!
+  ! Returns the coefficient of a node of the derivative of the order
+  ! along(2) along the coordinate along(1), the value for the order
+  ! zero
+  !===================================================================!
+
+  pure integer function along_coefficient(this, along) result(k)
+
+    class(discretization)     , intent(in) :: this
+    integer                   , intent(in) :: along(2)
+
+    integer :: first
+
+    k = 0
+    if (along(2) == 0) return
+    first = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
+    k = this % elements % coefficient_index(single_axis(along(1) - first + 1, along(2), this % elements % dimension))
+
+  end function along_coefficient
 
   !===================================================================!
   ! Returns the field and the order along time of a component of a
@@ -9078,10 +9109,11 @@ contains
     class(discretization)     , intent(in)  :: this
     integer, allocatable      , intent(out) :: formed(:,:)
 
-    integer :: f, a, c, cc, o, k, axis, first, top, nk
+    integer, allocatable :: set(:,:)
+    integer              :: f, a, c, cc, o, k, j, axis, first, n, nk
 
     nk    = this % elements % num_coefficients()
-    top   = this % elements % derivatives
+    n     = this % elements % dimension
     first = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
     allocate(formed(0:nk, this % flux % num_components()), source=-1)
     do f = 1, this % manifold % num_unknowns
@@ -9103,21 +9135,50 @@ contains
        end do
        do cc = FIRST_COORDINATE + 1, this % flux % num_coordinates()
           axis = cc - first + 1
-          do a = 0, merge(this % flux % mixed_degree(f), 0, this % manifold % with_time)
+          do a = 0, this % flux % mixed_degree(f)
              do o = 1, this % flux % degree_along(cc)
                 if (this % manifold % with_time) then
                    c = this % flux % component_at(cc, o, f, a) + 1
+                   formed(0, c) = this % elements % derivative_index(single_axis(axis, o, n))
+                   do k = 0, nk - 1
+                      formed(k + 1, c) = this % coefficient_component(f, k, a)
+                   end do
                 else
-                   c = this % flux % component_at(cc, o, f) + 1
+                   ! without time the mixed order is along the first
+                   ! axis of space
+                   c = this % flux % component_at(cc, o, f, a) + 1
+                   formed(0, c) = this % elements % derivative_index(single_axis(axis, o, n) + single_axis(1, a, n))
+                   do k = 0, nk - 1
+                      formed(k + 1, c) = this % coefficient_component(f, k, 0)
+                   end do
                 end if
-                formed(0, c) = (axis - 1) * top + o
-                do k = 0, nk - 1
-                   formed(k + 1, c) = this % coefficient_component(f, k, a)
-                end do
              end do
           end do
        end do
+       ! along several coordinates of space, the basis's derivative of
+       ! the same multi-index along the axes
+       set = this % flux % cross_indices()
+       do a = 0, this % flux % mixed_degree(f)
+          do j = 1, size(set, 2)
+             c = this % flux % indexed_at([a, set(:, j)], f) + 1
+             if (this % manifold % with_time) then
+                formed(0, c) = this % elements % derivative_index(set(:, j))
+                do k = 0, nk - 1
+                   formed(k + 1, c) = this % coefficient_component(f, k, a)
+                end do
+             else
+                formed(0, c) = this % elements % derivative_index([a, set(:, j)])
+                do k = 0, nk - 1
+                   formed(k + 1, c) = this % coefficient_component(f, k, 0)
+                end do
+             end if
+          end do
+       end do
     end do
+    if (any(formed(0, :) < 0)) then
+       error stop 'operation_lagrangian: the law projected reads a derivative along space that the jet of the &
+            &elements does not store'
+    end if
 
   end subroutine formed_components
 
@@ -9357,13 +9418,11 @@ contains
     integer , allocatable :: column_of(:)
     real(dp), allocatable :: slopes(:), position(:)
     real(dp)              :: given
-    integer               :: along(2), coefficient, first, order
+    integer               :: along(2), coefficient, order
 
-    first    = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
     position = this % points % position(1)
     call this % space_face_relation(this % condition(j) % equation(i), position, column_of, slopes, given, field, along)
-    coefficient = 0
-    if (along(2) > 0) coefficient = (along(1) - first) * this % elements % order + along(2)
+    coefficient = this % along_coefficient(along)
     component = -1
     order = this % placed_order(j, field, this % face_order(j, i, field), kind, &
          & law=equation_row(field) - this % rule % offset_of_field(field))
@@ -9446,22 +9505,16 @@ contains
   end subroutine projected_datum
 
   !===================================================================!
-  ! Returns the derivative of the basis a coefficient names: the value
-  ! for the coefficient zero, the same order along the same axis
-  ! otherwise
+  ! Returns the derivative of the basis a coefficient names: the one
+  ! of the same multi-index, the value for the coefficient zero
   !===================================================================!
 
   pure integer function coefficient_derivative(this, k) result(d)
 
     class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: k
-    integer                                :: axis, o
 
-    d = 0
-    if (k == 0) return
-    axis = (k - 1) / this % elements % order + 1
-    o    = k - (axis - 1) * this % elements % order
-    d    = (axis - 1) * this % elements % derivatives + o
+    d = this % elements % derivative_index(this % elements % alpha(:, k + 1))
 
   end function coefficient_derivative
 
@@ -10116,8 +10169,7 @@ contains
                        &coefficient of the element, the value or a derivative to its order; a condition on a &
                        &higher derivative is natural and is not stated'
                end if
-               coefficient = 0
-               if (along(2) > 0) coefficient = (along(1) - start_space) * this % elements % order + along(2)
+               coefficient = this % along_coefficient(along)
                order = this % placed_order(j, f, this % face_order(j, i, f), kind, &
                     & law=primary(f) - this % rule % offset_of_field(f))
                if (order < 0) cycle
@@ -10220,7 +10272,7 @@ contains
                else
                   call this % space_face_relation(this % condition(jj) % equation(ii), &
                        & positions(:, graph % vertex_of(m1, on_face(n))), column_of, slopes, given, f, along)
-                  if (along(2) > 0) coefficient = (along(1) - start_space) * this % elements % order + along(2)
+                  coefficient = this % along_coefficient(along)
                end if
                taken(at(graph % vertex_of(m1, node)) + this % coefficient_component(f, coefficient, &
                     & this % placed_order(jj, f, this % face_order(jj, ii, f), MOMENT_FIRST, &
@@ -10317,9 +10369,10 @@ contains
           call affine_part(condition, values, position, slopes, given, leaves)
           found = .false.
           do g = 1, size(this % tested, 2)
-             if (this % tested(2, g) < 1 .or. this % tested(2, g) > this % points % dimension * top) cycle
-             a = (this % tested(2, g) - 1) / top + 1
-             o = this % tested(2, g) - (a - 1) * top
+             if (this % tested(2, g) < 1 .or. this % tested(2, g) >= this % elements % num_derivatives()) cycle
+             if (count(this % elements % beta(:, this % tested(2, g) + 1) > 0) /= 1) cycle
+             a = findloc(this % elements % beta(:, this % tested(2, g) + 1) > 0, .true., dim=1)
+             o = this % elements % beta(a, this % tested(2, g) + 1)
              if (start + a - 1 /= face_axis) cycle
              stated_flux = this % rule_laws(g)
              do mm = 0, o - 1
@@ -10343,7 +10396,7 @@ contains
           end if
           f    = this % tested(1, g)
           kk   = o - 1 - mm
-          dk   = merge(0, (a - 1) * top + kk, kk == 0)
+          dk   = faces % derivative_index(single_axis(a, kk, faces % dimension))
           sign = real((-1)**(o + kk), dp)
           do m = 1, nm
              if (moment_kind(m, first, depth, instant_moment, implicit_moment) == MOMENT_HISTORY) cycle

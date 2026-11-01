@@ -54,7 +54,7 @@ module operation_derivative_approximation
 
   private
 
-  public :: derivative_approximation, element_quadrature, tested_at, tested
+  public :: derivative_approximation, element_quadrature, tested_at, tested, jet_indices
 
   !-------------------------------------------------------------------!
   ! Type that models the elements of a mesh on which a law is
@@ -68,17 +68,23 @@ module operation_derivative_approximation
   ! function of the coefficient k of node i of cell e, at its
   ! quadrature point q.
   !
-  ! A derivative and a coefficient are indexed alike: zero the value,
-  ! (a - 1) * top + o the order o along the axis a, top the highest
-  ! order stored (derivatives for the jet, order for the
-  ! coefficients). stated is the highest order of the derivatives along
-  ! space that a condition on a face states as a row, the order of the
-  ! coefficients the law determines, one below the highest order of its
-  ! flux form; a condition on a higher derivative is natural:
+  ! A derivative and a coefficient are each a multi-index, its order
+  ! along each axis, stored in a table (jet_indices): beta(:, d) the
+  ! derivative d of the jet, of every total order to derivatives, and
+  ! alpha(:, k) the coefficient k, of every order to order along each
+  ! axis, the tensor jet of a vertex. Each lists the value, then the
+  ! orders along each axis in turn, then the derivatives along several
+  ! axes, by total order. stated is the highest order of the
+  ! derivatives along space that a condition on a face states as a
+  ! row, the order of the coefficients the law determines, one below
+  ! the highest order of its flux form; a condition on a higher
+  ! derivative is natural:
   !
-  !   index    0       1 ... top       top+1 ... 2 top     ...
-  !            value   axis 1,         axis 2,
-  !                    orders 1..top   orders 1..top
+  !   beta, two axes,    0      1    2     3    4     5
+  !   derivatives 2      value  d_x  d_xx  d_y  d_yy  d_xy
+  !
+  !   alpha, two axes,   0      1    2    3
+  !   order 1            value  d_x  d_y  d_xy, the twist
   !
   ! The jet of an unknown at a quadrature point is the sum over the
   ! cell's nodes and coefficients of the basis's jet times the
@@ -113,9 +119,14 @@ module operation_derivative_approximation
      ! the region the outward normal of the cell at each site
      real(dp), allocatable :: moment(:,:)
      real(dp), allocatable :: normal(:,:)
+     ! the multi-index of each coefficient and of each derivative
+     integer , allocatable :: alpha(:,:), beta(:,:)
 
    contains
 
+     procedure :: indexed
+     procedure :: derivative_index
+     procedure :: coefficient_index
      procedure :: num_cells             => element_num_cells
      procedure :: num_nodes             => element_num_nodes
      procedure :: num_quadrature_points => element_num_quadrature_points
@@ -195,6 +206,7 @@ contains
     set % dimension   = 1
     set % order       = order
     set % derivatives = derivatives
+    call set % indexed()
     allocate(set % node(0, 0), set % weight(0, 0), set % position(1, 0, 0), set % basis(0:0, 0:0, 0, 0, 0))
     allocate(set % test(0:0, 0:0, 0, 0, 0))
   end function elements
@@ -239,9 +251,115 @@ contains
     set % dimension   = 1
     set % order       = order
     set % derivatives = derivatives
+    call set % indexed()
     allocate(set % node(0, 0), set % weight(0, 0), set % position(1, 0, 0), set % basis(0:0, 0:0, 0, 0, 0))
     allocate(set % normal(1, 0))
   end function face_quadrature
+
+  !===================================================================!
+  ! Returns the multi-indices of n axes: the value; the orders one to
+  ! box along each axis in turn, at most top; then those along two or
+  ! more axes, each order at most box, of a total order at most top, by
+  ! total order, the last axis fastest. The jet of every derivative of
+  ! a total order to t is jet_indices(n, t, t); the vertex jets of the
+  ! order r are jet_indices(n, n r, r).
+  !
+  !      n 2, top 2, box 2    (0,0) (1,0) (2,0) (0,1) (0,2) (1,1)
+  !===================================================================!
+
+  pure function jet_indices(n, top, box) result(set)
+
+    integer, intent(in)  :: n, top, box
+    integer, allocatable :: set(:,:)
+
+    integer, allocatable :: beta(:)
+    integer              :: a, o, s, k
+
+    allocate(set(n, 1), source=0)
+    do a = 1, n
+       do o = 1, min(box, top)
+          allocate(beta(n), source=0)
+          beta(a) = o
+          set = reshape([set, beta], [n, size(set, 2) + 1])
+          deallocate(beta)
+       end do
+    end do
+    if (n < 2) return
+    do s = 2, top
+       allocate(beta(n), source=0)
+       do
+          if (sum(beta) == s .and. count(beta > 0) >= 2) set = reshape([set, beta], [n, size(set, 2) + 1])
+          k = n
+          do while (k >= 1)
+             if (beta(k) < box) exit
+             beta(k) = 0
+             k = k - 1
+          end do
+          if (k < 1) exit
+          beta(k) = beta(k) + 1
+       end do
+       deallocate(beta)
+    end do
+
+  end function jet_indices
+
+  !===================================================================!
+  ! Sets the multi-indices of a set's coefficients, the vertex jets of
+  ! its order, and of its basis's derivatives, every one of a total
+  ! order to its derivatives, from its dimension
+  !===================================================================!
+
+  pure subroutine indexed(this)
+    class(element_quadrature), intent(inout) :: this
+    this % alpha = jet_indices(this % dimension, this % dimension * this % order, this % order)
+    this % beta  = jet_indices(this % dimension, this % derivatives, this % derivatives)
+  end subroutine indexed
+
+  !===================================================================!
+  ! Returns the place of a derivative in the jet, its multi-index
+  ! along the axes, the absent orders zero; -1 for one the jet does
+  ! not store
+  !===================================================================!
+
+  pure integer function derivative_index(this, beta) result(d)
+    class(element_quadrature), intent(in) :: this
+    integer                  , intent(in) :: beta(:)
+    d = place_of(this % beta, beta)
+  end function derivative_index
+
+  !===================================================================!
+  ! Returns the place of a coefficient among a node's, as
+  ! derivative_index
+  !===================================================================!
+
+  pure integer function coefficient_index(this, alpha) result(k)
+    class(element_quadrature), intent(in) :: this
+    integer                  , intent(in) :: alpha(:)
+    k = place_of(this % alpha, alpha)
+  end function coefficient_index
+
+  !===================================================================!
+  ! Returns the place, from zero, of a multi-index among the columns of
+  ! a table, the absent orders zero; -1 for none
+  !===================================================================!
+
+  pure integer function place_of(table, index) result(at)
+
+    integer, intent(in) :: table(:,:), index(:)
+
+    integer :: n, j
+
+    n = min(size(table, 1), size(index))
+    at = -1
+    if (any(index(n + 1:) /= 0)) return
+    do j = 1, size(table, 2)
+       if (all(table(1:n, j) == index(1:n)) .and. all(table(n + 1:, j) == 0)) then
+          at = j - 1
+          return
+       end if
+    end do
+
+  end function place_of
 
   !===================================================================!
   ! Returns the number of cells, zero when no nodes are stored
@@ -272,23 +390,24 @@ contains
   end function element_num_quadrature_points
 
   !===================================================================!
-  ! Returns the coefficients a node stores of one unknown: the value
-  ! and the pure derivatives to the order along each axis
+  ! Returns the coefficients a node stores of one unknown: its vertex
+  ! jet of the order, every derivative of an order to the order along
+  ! each axis
   !===================================================================!
 
   pure integer function element_num_coefficients(this)
     class(element_quadrature), intent(in) :: this
-    element_num_coefficients = 1 + this % dimension * this % order
+    element_num_coefficients = size(this % alpha, 2)
   end function element_num_coefficients
 
   !===================================================================!
   ! Returns the number of derivatives of the basis's jet stored at a
-  ! quadrature point
+  ! quadrature point, every one of a total order to derivatives
   !===================================================================!
 
   pure integer function element_num_derivatives(this)
     class(element_quadrature), intent(in) :: this
-    element_num_derivatives = 1 + this % dimension * this % derivatives
+    element_num_derivatives = size(this % beta, 2)
   end function element_num_derivatives
 
   !===================================================================!
@@ -304,18 +423,13 @@ contains
 
   !===================================================================!
   ! Forms the test functions of a set of elements: each coefficient's
-  ! basis function divided by its moment of the coefficient's order
-  ! about its node, summed over the node's cells, times the weight.
-  ! centre is the positions of the points, the dimension's coordinates
-  ! of each.
+  ! basis function divided by its moment of the coefficient's
+  ! multi-index about its node, summed over the node's cells, times the
+  ! weight. centre is the positions of the points, the dimension's
+  ! coordinates of each.
   !
-  !      moment(k, p)  =  sum over the cells of node p of
-  !                       integral of phi_k (x_axis - c_axis)^o / o!
-  !
-  ! The coefficient k is numbered as the value first, then order
-  ! coefficients along each axis in turn: k = 0 is the value, and
-  ! k > 0 the order o = k - (axis - 1) order along axis
-  ! (k - 1) / order + 1.
+  !      moment(k, p)  =  sum over the cells of node p of integral of
+  !                       phi_k  prod over a of (x_a - c_a)^alpha_a / alpha_a!
   !===================================================================!
 
   subroutine tested(set, centre)
@@ -324,8 +438,8 @@ contains
     real(dp)                , intent(in)    :: centre(:)
 
     real(dp), allocatable :: moment(:,:)
-    real(dp)              :: factorial
-    integer               :: e, q, i, k, o, p, axis, d, m
+    real(dp)              :: factorial, power
+    integer               :: e, q, i, k, p, axis, d, m
 
     d = set % dimension
     allocate(moment(0:set % num_coefficients() - 1, size(centre) / d), source=0.0_dp)
@@ -333,19 +447,25 @@ contains
        do i = 1, set % num_nodes()
           p = set % node(i, e)
           do k = 0, set % num_coefficients() - 1
-             axis = 1
-             o    = 0
-             if (k > 0) then
-                axis = (k - 1) / set % order + 1
-                o    = k - (axis - 1) * set % order
-             end if
              factorial = 1.0_dp
-             do m = 2, o
-                factorial = factorial * real(m, dp)
+             do axis = 1, d
+                do m = 2, set % alpha(axis, k + 1)
+                   factorial = factorial * real(m, dp)
+                end do
              end do
              do q = 1, set % num_quadrature_points()
-                moment(k, p) = moment(k, p) + set % weight(q, e) * set % basis(0, k, i, q, e) &
-                     & * (set % position(axis, q, e) - centre(d * (p - 1) + axis))**o / factorial
+                ! the monomial of the coefficient's multi-index about
+                ! the node, along the first axis for the value
+                power = (set % position(1, q, e) - centre(d * (p - 1) + 1))**set % alpha(1, k + 1)
+                do axis = 2, d
+                   if (set % alpha(axis, k + 1) == 0) cycle
+                   if (count(set % alpha(:, k + 1) > 0) == 1) then
+                      power = (set % position(axis, q, e) - centre(d * (p - 1) + axis))**set % alpha(axis, k + 1)
+                   else
+                      power = power * (set % position(axis, q, e) - centre(d * (p - 1) + axis))**set % alpha(axis, k + 1)
+                   end if
+                end do
+                moment(k, p) = moment(k, p) + set % weight(q, e) * set % basis(0, k, i, q, e) * power / factorial
              end do
           end do
        end do

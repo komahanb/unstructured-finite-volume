@@ -55,6 +55,20 @@
 !      tuple   [ u  u_t  u_tt | u_x  u_xx | u_tx  u_txx ] [ v ... ]
 !                along t        along x     mixed           field 2
 !
+! Several coordinates after the first. A leaf is a derivative of a
+! field by a multi-index, its order along each coordinate. Along the
+! first and one later coordinate it is stored as above; along two or
+! more later coordinates, u_xy or u_txyy, its orders along them are
+! stored with the leaf (cross), and every field stores after its
+! components above the same such multi-indices, once for each of its
+! orders along the first coordinate: those along two coordinates or
+! more, of a total order at most the highest a leaf names, each order
+! at most its coordinate's degree, by total order. The derivatives
+! commute, so that D_x D_y u and D_y D_x u name one component.
+!
+!      tuple   [ u  u_t | u_x  u_xx  u_y  u_yy | u_xy  u_xxy  u_xyy ]
+!                along t  along x    along y     along x and y
+!
 ! The Lagrangian. A rule that reads multiplier(j), j = 1..k, is a
 ! Lagrangian, its j-th multiplier paired with its j-th field, and the
 ! rules it generates are its partials. euler_lagrange(l, j) is the
@@ -107,10 +121,11 @@ module operation_expression
 
   private
   public :: expression
-  public :: unknown, design, constant, multiplier, coordinate, component, component_along
+  public :: unknown, design, constant, multiplier, coordinate, component, component_along, component_of
   public :: derivative, jet_form, represented_component, on_domain, paired
   public :: euler_lagrange, at_zero
-  public :: partial_derivative, partial_in_design, partial_in_coordinate, total_derivative, stationarity, boundary_terms
+  public :: partial_derivative, partial_in_component, partial_in_design, partial_in_coordinate, total_derivative
+  public :: stationarity, boundary_terms, orders_of
   public :: flux_form, coefficient_form
   public :: operator(+), operator(-), operator(*), operator(/), operator(**)
   public :: sin, cos, exp, log, sqrt, heaviside
@@ -134,6 +149,9 @@ module operation_expression
   ! nothing here specifies which that is, and nothing here limits how
   ! many there are.
   integer, parameter, public :: FIRST_COORDINATE = 1
+  ! The coordinate of a leaf differentiated along several coordinates
+  ! after the first: none of them alone, its orders stored as cross
+  integer, parameter, public :: ALONG_SEVERAL = 0
 
   ! The arguments a leaf reads, in the operation's order; a multiplier
   ! is read from no argument, and a coordinate from the position of
@@ -157,13 +175,15 @@ module operation_expression
   !-------------------------------------------------------------------!
   ! Type that models one vertex as a value, for a view: the kind, the
   ! two vertices read (0 if none), a leaf's argument, field, order and
-  ! coordinate, and a constant or an exponent
+  ! coordinate, a constant or an exponent, and for a leaf along several
+  ! coordinates after the first its orders along them
   !-------------------------------------------------------------------!
 
   type, public :: expression_vertex
      integer  :: kind = 0, first = 0, second = 0
      integer  :: position = 0, field = 0, order = 0, along = FIRST_COORDINATE, mixed_order = 0
      real(dp) :: coefficient = 0.0_dp
+     integer , allocatable :: cross(:)
   end type expression_vertex
 
   !-------------------------------------------------------------------!
@@ -196,6 +216,11 @@ module operation_expression
      ! per field, the highest order along the first coordinate of a
      ! mixed component, zero when the field has none
      integer , allocatable, private :: mixed_degree_of_field(:)
+     ! the highest total order of a leaf along several coordinates
+     ! after the first, zero when none is named, and the multi-indices
+     ! along them every field stores, one column each
+     integer              , private :: cross_degree = 0
+     integer , allocatable, private :: cross_set(:,:)
      ! per field, its first component in the tuple, and after the last
      ! field the count of components
      integer , allocatable, private :: field_offset(:)
@@ -212,6 +237,10 @@ module operation_expression
      integer , allocatable, private :: along(:)               ! the coordinate a leaf's derivative follows
      integer , allocatable, private :: mixed_order(:)         ! a leaf's order along the first coordinate, too
      real(dp), allocatable, private :: coefficient(:)         ! a constant, or an exponent
+     ! a leaf's orders along the coordinates after the first, row r the
+     ! coordinate FIRST_COORDINATE + r, for a leaf along several of them
+     ! (ALONG_SEVERAL); zero for every other vertex
+     integer , allocatable, private :: cross(:,:)
 
    contains
 
@@ -233,6 +262,9 @@ module operation_expression
      procedure :: num_position_coordinates
      procedure :: num_components
      procedure :: component_at
+     procedure :: indexed_at
+     procedure :: cross_indices
+     procedure :: leaf_orders
      procedure :: highest_degree_along
      procedure :: highest_order_read
      procedure :: read_components
@@ -253,6 +285,8 @@ module operation_expression
      ! The layout of the tuple, the evaluation over derivative terms,
      ! and the domain
      procedure, private :: leaf_at
+     procedure, private :: leaf_index
+     procedure, private :: cross_at
      procedure, private :: components_per_field
      procedure, private :: stored_at
      procedure, private :: order_at
@@ -313,11 +347,11 @@ contains
   ! reads its domain
   !===================================================================!
 
-  function vertex(kind, position, order, coefficient, along, field, mixed_order) result(this)
+  function vertex(kind, position, order, coefficient, along, field, mixed_order, cross) result(this)
 
     integer , intent(in)           :: kind, position, order
     real(dp), intent(in)           :: coefficient
-    integer , intent(in), optional :: along, field, mixed_order
+    integer , intent(in), optional :: along, field, mixed_order, cross(:)
     type(expression)               :: this
 
     this % kind        = [kind]
@@ -332,6 +366,11 @@ contains
     if (present(along)) this % along = [along]
     if (present(field)) this % field = [field]
     if (present(mixed_order)) this % mixed_order = [mixed_order]
+    if (present(cross)) then
+       this % cross = reshape(cross, [size(cross), 1])
+    else
+       allocate(this % cross(0, 1))
+    end if
 
     call this % derive_domain()
 
@@ -451,6 +490,7 @@ contains
     this % along       = FIRST_COORDINATE
     this % mixed_order = 0
     this % coefficient = 0.0_dp
+    allocate(this % cross(maxval([(size(laws(j) % cross, 1), j = 1, size(laws))]), total), source=0)
     at   = 0
     root = 0
     do j = 1, size(laws)
@@ -471,6 +511,7 @@ contains
        this % along(at + 1:at + n)       = laws(j) % along
        this % mixed_order(at + 1:at + n) = laws(j) % mixed_order
        this % coefficient(at + 1:at + n) = laws(j) % coefficient
+       this % cross(1:size(laws(j) % cross, 1), at + 1:at + n) = laws(j) % cross
        at = at + n
        ! their product, and its sum with the terms before
        at = at + 1
@@ -596,6 +637,65 @@ contains
   end function component_along
 
   !===================================================================!
+  ! Returns the component of the unknown of a multi-index: its order
+  ! along each coordinate, the first coordinate's first, a later one
+  ! absent zero. The derivatives commute, so the multi-index names the
+  ! component whatever the order they are taken in.
+  !
+  !      component_of(u, [0, 1, 1])   u_xy, with t the first
+  !      component_of(u, [1, 0, 2])   u_tyy
+  !
+  ! Invalid input: anything but a bare unknown, or a negative order.
+  !===================================================================!
+
+  function component_of(x, index) result(this)
+
+    type(expression), intent(in) :: x
+    integer         , intent(in) :: index(:)
+    type(expression)             :: this
+
+    if (x % root() /= 1 .or. x % kind(1) /= VERTEX_LEAF .or. x % position(1) /= ARGUMENT_STATE) then
+       error stop 'operation_expression: component_of requires its argument to be the unknown'
+    end if
+    if (any(index < 0)) then
+       error stop 'operation_expression: the orders of a derivative must not be negative'
+    end if
+    this = leaf_of(x % field(1), index)
+
+  end function component_of
+
+  !===================================================================!
+  ! Returns the state leaf of a field of a multi-index, stored as the
+  ! leaf is named: along the first coordinate alone, along one later
+  ! coordinate with its order along the first, or along several later
+  ! coordinates, its orders along them as cross, the trailing zeros
+  ! dropped
+  !===================================================================!
+
+  function leaf_of(field, index) result(this)
+
+    integer, intent(in) :: field, index(:)
+    type(expression)    :: this
+
+    integer, allocatable :: beta(:)
+    integer              :: c, last
+
+    beta = index(FIRST_COORDINATE + 1:)
+    select case (count(beta > 0))
+    case (0)
+       this = vertex(VERTEX_LEAF, ARGUMENT_STATE, index(FIRST_COORDINATE), 0.0_dp, FIRST_COORDINATE, field)
+    case (1)
+       c = FIRST_COORDINATE + findloc(beta > 0, .true., dim=1)
+       this = vertex(VERTEX_LEAF, ARGUMENT_STATE, index(c), 0.0_dp, c, field, index(FIRST_COORDINATE))
+    case default
+       last = findloc(beta > 0, .true., dim=1, back=.true.)
+       this = vertex(VERTEX_LEAF, ARGUMENT_STATE, sum(beta), 0.0_dp, ALONG_SEVERAL, field, index(FIRST_COORDINATE), &
+            & cross=beta(1:last))
+    end select
+
+  end function leaf_of
+
+  !===================================================================!
   ! Returns the derivative operator of an order along a coordinate,
   ! applied to any expression and stored in the law as a vertex. The
   ! law is not evaluated until jet_form has replaced every such vertex
@@ -688,7 +788,8 @@ contains
     if (form % field(a) /= form % field(b) .or. form % order(a) /= form % order(b)) return
     if (form % order(b) < 1 .or. form % along(a) /= form % along(b)) return
     if (form % mixed_order(a) /= form % mixed_order(b)) return
-    if (form % mixed_order(b) > 0) then
+    if (.not. same_orders(form % leaf_index(a, 1), form % leaf_index(b, 1))) return
+    if (form % mixed_order(b) > 0 .or. form % along(b) == ALONG_SEVERAL) then
        error stop 'operation_expression: a representation law of a mixed component is not stated; &
             &the concretion along space defines the mixed components'
     end if
@@ -743,6 +844,7 @@ contains
        this % along       = lagrangian % along(start:law)
        this % mixed_order = lagrangian % mixed_order(start:law)
        this % coefficient = lagrangian % coefficient(start:law)
+       this % cross       = lagrangian % cross(:, start:law)
        this % fields                = lagrangian % fields
        this % multipliers           = lagrangian % multipliers
        this % designs               = lagrangian % designs
@@ -750,6 +852,7 @@ contains
        this % field_degree          = lagrangian % field_degree
        this % mixed_degree_of_field = lagrangian % mixed_degree_of_field
        this % degrees               = lagrangian % degrees
+       this % cross_degree          = lagrangian % cross_degree
        call this % share_arguments(lagrangian)
        call this % declare_domain(label)
        return
@@ -867,10 +970,43 @@ contains
     this % along       = [a % along,       b % along,       FIRST_COORDINATE]
     this % mixed_order = [a % mixed_order, b % mixed_order, 0]
     this % coefficient = [a % coefficient, b % coefficient, 0.0_dp]
+    this % cross       = stacked(a % cross, b % cross, 1)
 
     call this % derive_domain()
 
   end function joined
+
+  !===================================================================!
+  ! Returns the cross orders of two vertex tables side by side and n
+  ! columns of zeros after them, as many rows as the longer has
+  !===================================================================!
+
+  pure function stacked(a, b, n) result(c)
+
+    integer, intent(in) :: a(:,:), b(:,:), n
+    integer             :: c(max(size(a, 1), size(b, 1)), size(a, 2) + size(b, 2) + n)
+
+    c = 0
+    c(1:size(a, 1), 1:size(a, 2)) = a
+    c(1:size(b, 1), size(a, 2) + 1:size(a, 2) + size(b, 2)) = b
+
+  end function stacked
+
+  !===================================================================!
+  ! Returns whether two multi-indices are equal, the shorter's absent
+  ! orders zero
+  !===================================================================!
+
+  pure logical function same_orders(a, b)
+
+    integer, intent(in) :: a(:), b(:)
+
+    integer :: n
+
+    n = min(size(a), size(b))
+    same_orders = all(a(1:n) == b(1:n)) .and. all(a(n + 1:) == 0) .and. all(b(n + 1:) == 0)
+
+  end function same_orders
 
   !===================================================================!
   ! Returns the copy of the subtree at i; resolved, every derivative
@@ -909,13 +1045,18 @@ contains
        this % along       = x % along(start:i)
        this % mixed_order = x % mixed_order(start:i)
        this % coefficient = x % coefficient(start:i)
+       this % cross       = x % cross(:, start:i)
        call this % derive_domain()
        return
     end if
     select case (x % kind(i))
     case (VERTEX_LEAF)
-       this = vertex(VERTEX_LEAF, x % position(i), x % order(i), 0.0_dp, x % along(i), x % field(i), &
-            & x % mixed_order(i))
+       if (x % position(i) == ARGUMENT_STATE .and. x % along(i) == ALONG_SEVERAL) then
+          this = leaf_of(x % field(i), x % leaf_index(i, 1))
+       else
+          this = vertex(VERTEX_LEAF, x % position(i), x % order(i), 0.0_dp, x % along(i), x % field(i), &
+               & x % mixed_order(i))
+       end if
     case (VERTEX_CONSTANT)
        this = constant(x % coefficient(i))
     case (VERTEX_SUM, VERTEX_DIFFERENCE, VERTEX_PRODUCT, VERTEX_QUOTIENT)
@@ -1015,8 +1156,8 @@ contains
   ! differentiated by the mode
   !
   !      mode   the derivative
-  !      1      the partial in the state component (field, order,
-  !             along)
+  !      1      the partial in the state component of the field of the
+  !             multi-index target
   !      2      the partial in the design field
   !      3      the total derivative along the coordinate along
   !      4      the partial in the coordinate along, its explicit
@@ -1027,16 +1168,16 @@ contains
   ! a term that is not zero.
   !===================================================================!
 
-  recursive function differentiated(x, i, mode, field, order, along, reads) result(this)
+  recursive function differentiated(x, i, mode, field, target, along, reads) result(this)
 
     type(expression), intent(in) :: x
-    integer         , intent(in) :: i, mode, field, order, along
+    integer         , intent(in) :: i, mode, field, target(:), along
     logical         , intent(in) :: reads(:)
     type(expression)             :: this
 
-    type(expression)   :: a, b, da, db
-    integer            :: n
-    character(len=250) :: message
+    type(expression)     :: a, b, da, db
+    integer, allocatable :: index(:)
+    integer              :: n
 
     if (.not. reads(i)) then
        this = constant(0.0_dp)
@@ -1050,9 +1191,8 @@ contains
        this = constant(0.0_dp)
        select case (mode)
        case (1)
-          if (x % position(i) == ARGUMENT_STATE) then
-             if (x % field(i) == field .and. x % order(i) == order .and. x % mixed_order(i) == 0 .and. &
-                  & (x % along(i) == along .or. order == 0)) this = constant(1.0_dp)
+          if (x % position(i) == ARGUMENT_STATE .and. x % field(i) == field) then
+             if (same_orders(x % leaf_index(i, 1), target)) this = constant(1.0_dp)
           end if
        case (2)
           if (x % position(i) == ARGUMENT_DESIGN) then
@@ -1060,24 +1200,11 @@ contains
           end if
        case (3)
           if (x % position(i) == ARGUMENT_STATE) then
-             ! a mixed component is of order mixed_order along the
-             ! first coordinate and order along a later one
-             if (x % order(i) == 0) then
-                this = vertex(VERTEX_LEAF, ARGUMENT_STATE, 1, 0.0_dp, along, x % field(i))
-             else if (x % along(i) == along) then
-                this = vertex(VERTEX_LEAF, ARGUMENT_STATE, x % order(i) + 1, 0.0_dp, along, x % field(i), &
-                     & x % mixed_order(i))
-             else if (x % along(i) == FIRST_COORDINATE) then
-                this = vertex(VERTEX_LEAF, ARGUMENT_STATE, 1, 0.0_dp, along, x % field(i), x % order(i))
-             else if (along == FIRST_COORDINATE) then
-                this = vertex(VERTEX_LEAF, ARGUMENT_STATE, x % order(i), 0.0_dp, x % along(i), x % field(i), &
-                     & x % mixed_order(i) + 1)
-             else
-                write(message,'(a,i0,a,i0)') 'operation_expression: the total derivative along coordinate ', &
-                     & along, ' of a component along coordinate ', x % along(i)
-                error stop trim(message) // ' is a mixed derivative of two later coordinates, which is not &
-                     &a component of the jet'
-             end if
+             ! one order more along the coordinate, the derivatives
+             ! commuting
+             index = x % leaf_index(i, along)
+             index(along) = index(along) + 1
+             this = leaf_of(x % field(i), index)
           else if (x % position(i) == ARGUMENT_COORDINATE) then
              if (x % field(i) == along) this = constant(1.0_dp)
           end if
@@ -1087,14 +1214,14 @@ contains
     case (VERTEX_CONSTANT)
        this = constant(0.0_dp)
     case (VERTEX_SUM)
-       this = sum_of(differentiated(x, x % first(i), mode, field, order, along, reads), &
-            &        differentiated(x, x % second(i), mode, field, order, along, reads))
+       this = sum_of(differentiated(x, x % first(i), mode, field, target, along, reads), &
+            &        differentiated(x, x % second(i), mode, field, target, along, reads))
     case (VERTEX_DIFFERENCE)
-       this = difference_of(differentiated(x, x % first(i), mode, field, order, along, reads), &
-            &               differentiated(x, x % second(i), mode, field, order, along, reads))
+       this = difference_of(differentiated(x, x % first(i), mode, field, target, along, reads), &
+            &               differentiated(x, x % second(i), mode, field, target, along, reads))
     case (VERTEX_PRODUCT)
-       da = differentiated(x, x % first(i), mode, field, order, along, reads)
-       db = differentiated(x, x % second(i), mode, field, order, along, reads)
+       da = differentiated(x, x % first(i), mode, field, target, along, reads)
+       db = differentiated(x, x % second(i), mode, field, target, along, reads)
        if (is_constant(da, 0.0_dp) .and. is_constant(db, 0.0_dp)) then
           this = constant(0.0_dp)
        else if (is_constant(da, 0.0_dp)) then
@@ -1107,8 +1234,8 @@ contains
           this = sum_of(product_of(da, b), product_of(a, db))
        end if
     case (VERTEX_QUOTIENT)
-       da = differentiated(x, x % first(i), mode, field, order, along, reads)
-       db = differentiated(x, x % second(i), mode, field, order, along, reads)
+       da = differentiated(x, x % first(i), mode, field, target, along, reads)
+       db = differentiated(x, x % second(i), mode, field, target, along, reads)
        if (is_constant(da, 0.0_dp) .and. is_constant(db, 0.0_dp)) then
           this = constant(0.0_dp)
           return
@@ -1119,7 +1246,7 @@ contains
        if (.not. is_constant(this, 0.0_dp)) this = this / (b * b)
     case (VERTEX_INTEGER_POWER)
        n  = nint(x % coefficient(i))
-       da = differentiated(x, x % first(i), mode, field, order, along, reads)
+       da = differentiated(x, x % first(i), mode, field, target, along, reads)
        if (is_constant(da, 0.0_dp)) then
           this = constant(0.0_dp)
           return
@@ -1135,7 +1262,7 @@ contains
           this = product_of(product_of(constant(real(n, dp)), a ** (n - 1)), da)
        end if
     case (VERTEX_REAL_POWER)
-       da = differentiated(x, x % first(i), mode, field, order, along, reads)
+       da = differentiated(x, x % first(i), mode, field, target, along, reads)
        if (is_constant(da, 0.0_dp)) then
           this = constant(0.0_dp)
           return
@@ -1143,7 +1270,7 @@ contains
        a  = subtree(x, x % first(i))
        this = product_of(product_of(constant(x % coefficient(i)), a ** (x % coefficient(i) - 1.0_dp)), da)
     case (VERTEX_FUNCTION)
-       da = differentiated(x, x % first(i), mode, field, order, along, reads)
+       da = differentiated(x, x % first(i), mode, field, target, along, reads)
        if (is_constant(da, 0.0_dp)) then
           this = constant(0.0_dp)
           return
@@ -1192,13 +1319,35 @@ contains
     integer         , intent(in), optional :: along
     type(expression)                       :: this
 
-    integer :: c
+    integer, allocatable :: target(:)
+    integer              :: c
 
     c = FIRST_COORDINATE
     if (present(along)) c = along
-    this = differentiated(x, x % root(), 1, field, order, c, leaves_read(x, 1, field, order, c))
+    allocate(target(max(c, FIRST_COORDINATE)), source=0)
+    if (order > 0) target(c) = order
+    this = differentiated(x, x % root(), 1, field, target, c, leaves_read(x, 1, field, target, c))
 
   end function partial_derivative
+
+  !===================================================================!
+  ! Returns the partial in the state component of the field of a
+  ! multi-index, its order along each coordinate, the first
+  ! coordinate's first, every other leaf unchanged
+  !
+  !      partial_in_component(u_x u_y + u_xy, 1, [0, 1, 1])   1
+  !===================================================================!
+
+  function partial_in_component(x, field, index) result(this)
+
+    type(expression), intent(in) :: x
+    integer         , intent(in) :: field, index(:)
+    type(expression)             :: this
+
+    this = differentiated(x, x % root(), 1, field, index, FIRST_COORDINATE, &
+         & leaves_read(x, 1, field, index, FIRST_COORDINATE))
+
+  end function partial_in_component
 
   !===================================================================!
   ! Returns the partial in the i-th design
@@ -1210,7 +1359,8 @@ contains
     integer         , intent(in) :: field
     type(expression)             :: this
 
-    this = differentiated(x, x % root(), 2, field, 0, FIRST_COORDINATE, leaves_read(x, 2, field, 0, FIRST_COORDINATE))
+    this = differentiated(x, x % root(), 2, field, [0], FIRST_COORDINATE, &
+         & leaves_read(x, 2, field, [0], FIRST_COORDINATE))
 
   end function partial_in_design
 
@@ -1228,7 +1378,7 @@ contains
     integer         , intent(in) :: along
     type(expression)             :: this
 
-    this = differentiated(x, x % root(), 4, 0, 0, along, leaves_read(x, 4, 0, 0, along))
+    this = differentiated(x, x % root(), 4, 0, [0], along, leaves_read(x, 4, 0, [0], along))
 
   end function partial_in_coordinate
 
@@ -1243,9 +1393,9 @@ contains
   !        c later
   !      order o along c' later,         order o along c', mixed
   !        c the first                   one more
-  !      along c' later, c later         refused: a mixed derivative of
-  !        and another                   two later coordinates is not a
-  !                                      component of the jet
+  !      along c' later, c later         along c' and c, its orders
+  !        and another                   along them as cross
+  !      along several, c                one order more along c
   !      the coordinate c                one
   !      any other leaf                  zero
   !===================================================================!
@@ -1256,7 +1406,7 @@ contains
     integer         , intent(in) :: along
     type(expression)             :: this
 
-    this = differentiated(x, x % root(), 3, 0, 0, along, leaves_read(x, 3, 0, 0, along))
+    this = differentiated(x, x % root(), 3, 0, [0], along, leaves_read(x, 3, 0, [0], along))
 
   end function total_derivative
 
@@ -1265,10 +1415,10 @@ contains
   ! mode of differentiated differentiates to other than zero
   !===================================================================!
 
-  pure function leaves_read(x, mode, field, order, along) result(reads)
+  pure function leaves_read(x, mode, field, target, along) result(reads)
 
     type(expression), intent(in) :: x
-    integer         , intent(in) :: mode, field, order, along
+    integer         , intent(in) :: mode, field, target(:), along
     logical                      :: reads(x % num_vertices())
 
     integer :: i
@@ -1278,8 +1428,8 @@ contains
        case (VERTEX_LEAF)
           select case (mode)
           case (1)
-             reads(i) = x % position(i) == ARGUMENT_STATE .and. x % field(i) == field .and. &
-                  & x % order(i) == order .and. x % mixed_order(i) == 0 .and. (x % along(i) == along .or. order == 0)
+             reads(i) = x % position(i) == ARGUMENT_STATE .and. x % field(i) == field
+             if (reads(i)) reads(i) = same_orders(x % leaf_index(i, 1), target)
           case (2)
              reads(i) = x % position(i) == ARGUMENT_DESIGN .and. x % field(i) == field
           case (4)
@@ -1323,7 +1473,7 @@ contains
     if (field < 1 .or. field > x % fields) then
        error stop 'operation_expression: the stationarity is in a field the expression reads'
     end if
-    if (any(x % mixed_order > 0)) then
+    if (any(x % mixed_order > 0) .or. any(x % kind == VERTEX_LEAF .and. x % along == ALONG_SEVERAL)) then
        error stop 'operation_expression: the stationarity of an expression reading a mixed component &
             &is not formed; the partials in the mixed components are not taken'
     end if
@@ -1373,7 +1523,7 @@ contains
     if (field < 1 .or. field > x % fields) then
        error stop 'operation_expression: the boundary terms are in a field the expression reads'
     end if
-    if (any(x % mixed_order > 0)) then
+    if (any(x % mixed_order > 0) .or. any(x % kind == VERTEX_LEAF .and. x % along == ALONG_SEVERAL)) then
        error stop 'operation_expression: the boundary terms of an expression reading a mixed component &
             &are not formed; the partials in the mixed components are not taken'
     end if
@@ -1598,6 +1748,7 @@ contains
     this % along       = [a % along,       FIRST_COORDINATE]
     this % mixed_order = [a % mixed_order, 0]
     this % coefficient = [a % coefficient, coefficient]
+    this % cross       = stacked(a % cross, reshape([integer ::], [0, 0]), 1)
 
     call this % derive_domain()
 
@@ -1626,7 +1777,8 @@ contains
   ! unknown names, one at least; a field's degree along the first
   ! coordinate is the highest order named for it, zero when only its
   ! value is named; along a later coordinate the degree is the highest
-  ! order named there by any field; the multipliers are those any
+  ! order named there by any field, a leaf along several coordinates
+  ! naming its order along each; the multipliers are those any
   ! multiplier leaf names. The argument contracts follow, with the
   ! highest exact degree, one less for a stationarity.
   !===================================================================!
@@ -1636,7 +1788,7 @@ contains
     class(expression), intent(inout)        :: this
     character(len=*) , intent(in), optional :: label
 
-    integer              :: i, f, c, coordinates
+    integer              :: i, f, c, r, coordinates
     integer, allocatable :: along_degree(:)
 
     this % fields      = 1
@@ -1649,7 +1801,8 @@ contains
        select case (this % position(i))
        case (ARGUMENT_STATE)
           this % fields = max(this % fields, this % field(i))
-          coordinates   = max(coordinates, this % along(i))
+          coordinates   = max(coordinates, this % along(i), &
+               & FIRST_COORDINATE + findloc(this % cross(:, i) > 0, .true., dim=1, back=.true.))
        case (ARGUMENT_MULTIPLIER)
           this % multipliers = max(this % multipliers, this % field(i))
        case (ARGUMENT_DESIGN)
@@ -1664,6 +1817,7 @@ contains
     ! highest order along each later coordinate
     this % mixed_degree_of_field = [(0, f = 1, this % fields)]
     this % field_degree = [(-1, f = 1, this % fields)]
+    this % cross_degree = 0
     allocate(along_degree(coordinates), source=-1)
     do i = 1, this % num_vertices()
        if (this % kind(i) /= VERTEX_LEAF .or. this % position(i) /= ARGUMENT_STATE) cycle
@@ -1671,6 +1825,15 @@ contains
        this % mixed_degree_of_field(f) = max(this % mixed_degree_of_field(f), this % mixed_order(i))
        if (this % along(i) == FIRST_COORDINATE) this % field_degree(f) = max(this % field_degree(f), this % order(i))
        if (this % along(i) >= 1) along_degree(this % along(i)) = max(along_degree(this % along(i)), this % order(i))
+       ! a leaf along several coordinates: its order along each, and
+       ! its total order
+       if (this % along(i) == ALONG_SEVERAL) then
+          do r = 1, size(this % cross, 1)
+             c = FIRST_COORDINATE + r
+             if (this % cross(r, i) > 0) along_degree(c) = max(along_degree(c), this % cross(r, i))
+          end do
+          this % cross_degree = max(this % cross_degree, this % order(i))
+       end if
     end do
     ! the orders along the first coordinate a mixed component is read
     ! from are stored too
@@ -1697,6 +1860,7 @@ contains
     integer, allocatable        :: offset(:)
     integer                     :: f, i
 
+    this % cross_set = cross_indices_of(this % degrees, this % cross_degree)
     allocate(offset(this % fields + 1))
     offset(1) = 0
     do f = 1, this % fields
@@ -1707,6 +1871,11 @@ contains
     do i = 1, this % num_vertices()
        if (this % kind(i) /= VERTEX_LEAF) cycle
        if (this % position(i) /= ARGUMENT_STATE .and. this % position(i) /= ARGUMENT_MULTIPLIER) cycle
+       if (this % position(i) == ARGUMENT_STATE .and. this % along(i) == ALONG_SEVERAL) then
+          this % leaf_component(i) = this % field_offset(this % field(i)) &
+               & + this % cross_at(this % field(i), this % cross(:, i), this % mixed_order(i))
+          cycle
+       end if
        this % leaf_component(i) = this % stored_at(this % position(i), this % field(i), this % along(i), &
             & this % order(i), this % mixed_order(i))
     end do
@@ -1732,7 +1901,8 @@ contains
     integer :: f, c
 
     if (x % fields > y % fields .or. x % multipliers > y % multipliers .or. x % designs > y % designs &
-         & .or. x % position_coordinates > y % position_coordinates .or. size(x % degrees) > size(y % degrees)) then
+         & .or. x % position_coordinates > y % position_coordinates .or. size(x % degrees) > size(y % degrees) &
+         & .or. x % cross_degree > y % cross_degree) then
        error stop 'operation_expression: the domain does not contain the expression''s own'
     end if
     do f = 1, x % fields
@@ -1751,9 +1921,51 @@ contains
     this % field_degree          = y % field_degree
     this % mixed_degree_of_field = y % mixed_degree_of_field
     this % degrees               = y % degrees
+    this % cross_degree          = y % cross_degree
     call this % declare_domain()
 
   end function on_domain
+
+  !===================================================================!
+  ! Returns the multi-indices along the coordinates after the first
+  ! that a tuple stores along several of them, one column each: each
+  ! of at least two coordinates, of total order at most top, its order
+  ! along each coordinate at most that coordinate's degree, degrees(1)
+  ! the first coordinate's; by total order, the last coordinate's
+  ! order the fastest
+  !
+  !      x and y of degrees 2, top 3     (1,1)  (1,2)  (2,1)
+  !===================================================================!
+
+  pure function cross_indices_of(degrees, top) result(set)
+
+    integer, intent(in)  :: degrees(:), top
+    integer, allocatable :: set(:,:)
+
+    integer, allocatable :: beta(:)
+    integer              :: n, s, k
+
+    n = size(degrees) - 1
+    allocate(set(max(n, 0), 0))
+    if (n < 2 .or. top < 2) return
+    do s = 2, top
+       allocate(beta(n), source=0)
+       do
+          if (sum(beta) == s .and. count(beta > 0) >= 2) set = reshape([set, beta], [n, size(set, 2) + 1])
+          ! the next multi-index of the box, the last coordinate fastest
+          k = n
+          do while (k >= 1)
+             if (beta(k) < degrees(k + 1)) exit
+             beta(k) = 0
+             k = k - 1
+          end do
+          if (k < 1) exit
+          beta(k) = beta(k) + 1
+       end do
+       deallocate(beta)
+    end do
+
+  end function cross_indices_of
 
   !===================================================================!
   ! Returns a + b
@@ -2671,7 +2883,8 @@ contains
     allocate(v(this % num_vertices()))
     do i = 1, size(v)
        v(i) = expression_vertex(this % kind(i), this % first(i), this % second(i), this % position(i), &
-            & this % field(i), this % order(i), this % along(i), this % mixed_order(i), this % coefficient(i))
+            & this % field(i), this % order(i), this % along(i), this % mixed_order(i), this % coefficient(i), &
+            & this % cross(1:findloc(this % cross(:, i) > 0, .true., dim=1, back=.true.), i))
     end do
 
   end function vertices
@@ -2699,6 +2912,134 @@ contains
   end function component_at
 
   !===================================================================!
+  ! Returns the component a multi-index names, its order along each
+  ! coordinate, the first coordinate's first: the same component
+  ! component_at names for a derivative along the first coordinate
+  ! and at most one later one, and a cross component for several
+  ! later ones
+  !
+  !      indexed_at([0, 1, 1])   u_xy, with t the first
+  !===================================================================!
+
+  pure integer function indexed_at(this, index, field) result(at)
+
+    class(expression), intent(in)           :: this
+    integer          , intent(in)           :: index(:)
+    integer          , intent(in), optional :: field
+
+    integer :: f, c
+
+    f = 1
+    if (present(field)) f = field
+    at = this % offset_of_field(f)
+    select case (count(index(FIRST_COORDINATE + 1:) > 0))
+    case (0)
+       at = at + this % order_at(f, FIRST_COORDINATE, index(FIRST_COORDINATE))
+    case (1)
+       c  = FIRST_COORDINATE + findloc(index(FIRST_COORDINATE + 1:) > 0, .true., dim=1)
+       at = at + this % order_at(f, c, index(c), index(FIRST_COORDINATE))
+    case default
+       at = at + this % cross_at(f, index(FIRST_COORDINATE + 1:), index(FIRST_COORDINATE))
+    end select
+
+  end function indexed_at
+
+  !===================================================================!
+  ! Returns the multi-indices along the coordinates after the first
+  ! that the tuple stores along several of them, one column each, in
+  ! their order in the tuple; none when no leaf names one
+  !===================================================================!
+
+  pure function cross_indices(this) result(set)
+
+    class(expression), intent(in) :: this
+    integer          , allocatable :: set(:,:)
+
+    if (allocated(this % cross_set)) then
+       set = this % cross_set
+    else
+       allocate(set(0, 0))
+    end if
+
+  end function cross_indices
+
+  !===================================================================!
+  ! Returns the orders along every coordinate of the one leaf of an
+  ! expression that is a leaf alone, the first coordinate's first, as
+  ! leaf_field
+  !===================================================================!
+
+  pure function leaf_orders(this) result(index)
+
+    class(expression), intent(in) :: this
+    integer          , allocatable :: index(:)
+
+    if (this % root() /= 1) error stop 'operation_expression: the leaf named is an expression of several vertices'
+    if (this % kind(1) /= VERTEX_LEAF) error stop 'operation_expression: the vertex named is not a leaf'
+    index = this % leaf_index(1, this % num_coordinates())
+
+  end function leaf_orders
+
+  !===================================================================!
+  ! Returns the orders along the coordinates of the state leaf at i,
+  ! the first coordinate's first, n of them at least; zeros for any
+  ! other vertex
+  !===================================================================!
+
+  pure function leaf_index(this, i, n) result(index)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: i, n
+    integer          , allocatable :: index(:)
+
+    integer :: r
+
+    r = size(this % cross, 1)
+    allocate(index(max(n, FIRST_COORDINATE + r, this % along(i))), source=0)
+    if (this % kind(i) /= VERTEX_LEAF .or. this % position(i) /= ARGUMENT_STATE) return
+    if (this % along(i) == FIRST_COORDINATE) then
+       index(FIRST_COORDINATE) = this % order(i)
+    else if (this % along(i) > FIRST_COORDINATE) then
+       index(FIRST_COORDINATE) = this % mixed_order(i)
+       index(this % along(i))  = this % order(i)
+    else
+       index(FIRST_COORDINATE) = this % mixed_order(i)
+       index(FIRST_COORDINATE + 1:FIRST_COORDINATE + r) = this % cross(:, i)
+    end if
+
+  end function leaf_index
+
+  !===================================================================!
+  ! Returns the multi-index over every coordinate of a vertex as a
+  ! value, the first coordinate's first, n entries at least: its
+  ! orders for a state leaf, zeros for any other vertex
+  !===================================================================!
+
+  pure function orders_of(v, n) result(index)
+
+    type(expression_vertex), intent(in) :: v
+    integer                , intent(in) :: n
+    integer, allocatable                :: index(:)
+
+    integer :: r
+
+    r = 0
+    if (allocated(v % cross)) r = size(v % cross)
+    allocate(index(max(n, FIRST_COORDINATE + r, v % along)), source=0)
+    if (v % kind /= VERTEX_LEAF .or. v % position /= ARGUMENT_STATE) return
+    if (v % along == FIRST_COORDINATE) then
+       index(FIRST_COORDINATE) = v % order
+    else if (v % along > FIRST_COORDINATE) then
+       index(FIRST_COORDINATE) = v % mixed_order
+       index(v % along)        = v % order
+    else
+       index(FIRST_COORDINATE) = v % mixed_order
+       index(FIRST_COORDINATE + 1:FIRST_COORDINATE + r) = v % cross
+    end if
+
+  end function orders_of
+
+  !===================================================================!
   ! Returns the component of the tuple a state or multiplier leaf
   ! reads: the one formed with the domain, where it was
   !===================================================================!
@@ -2713,6 +3054,11 @@ contains
           at = this % leaf_component(i)
           if (at >= 0) return
        end if
+    end if
+    if (this % position(i) == ARGUMENT_STATE .and. this % along(i) == ALONG_SEVERAL) then
+       at = this % field_offset(this % field(i)) + this % cross_at(this % field(i), this % cross(:, i), &
+            & this % mixed_order(i))
+       return
     end if
     at = this % stored_at(this % position(i), this % field(i), this % along(i), this % order(i), &
          & this % mixed_order(i))
@@ -2813,9 +3159,46 @@ contains
   end function order_at
 
   !===================================================================!
+  ! Returns the place of a component along several coordinates after
+  ! the first within its field's components: after every component
+  ! along at most one of them, one block of the cross multi-indices
+  ! for each order a along the first coordinate from zero
+  !
+  !      u of degree 1 in t, degrees 2 in x and y, cross degree 3
+  !
+  !      place   0  1    2    3     4    5     6     7      8
+  !              u  u_t  u_x  u_xx  u_y  u_yy  u_xy  u_xyy  u_xxy
+  !===================================================================!
+
+  pure integer function cross_at(this, field, beta, a) result(at)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: field, beta(:), a
+
+    integer :: k, n
+
+    n = 0
+    if (allocated(this % cross_set)) n = size(this % cross_set, 2)
+    do k = 1, n
+       if (same_orders(this % cross_set(:, k), beta)) exit
+    end do
+    if (k > n) then
+       error stop 'operation_expression: this component names a derivative along several coordinates the &
+            &tuple does not store'
+    end if
+    if (a < 0 .or. a > this % mixed_degree_of_field(field)) then
+       error stop 'operation_expression: this component names a mixed order the field does not store'
+    end if
+    at = this % field_degree(field) + 1 + (1 + this % mixed_degree_of_field(field)) &
+         & * sum(this % degrees(FIRST_COORDINATE + 1:)) + a * n + k - 1
+
+  end function cross_at
+
+  !===================================================================!
   ! Returns how many components one field stores at a point: its own
   ! orders along the first coordinate including zero, and each later
-  ! coordinate's orders from one, once for each mixed order from zero
+  ! coordinate's orders from one and the multi-indices along several,
+  ! once for each mixed order from zero
   !===================================================================!
 
   pure integer function components_per_field(this, field)
@@ -2823,8 +3206,12 @@ contains
     class(expression), intent(in) :: this
     integer          , intent(in) :: field
 
+    integer :: n
+
+    n = 0
+    if (allocated(this % cross_set)) n = size(this % cross_set, 2)
     components_per_field = this % field_degree(field) + 1 &
-         & + (1 + this % mixed_degree_of_field(field)) * sum(this % degrees(FIRST_COORDINATE + 1:))
+         & + (1 + this % mixed_degree_of_field(field)) * (sum(this % degrees(FIRST_COORDINATE + 1:)) + n)
 
   end function components_per_field
 

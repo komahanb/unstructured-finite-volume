@@ -17,9 +17,10 @@
 !   scaling       on a scaled cell the mapped basis reproduces a
 !                 polynomial of the space from its derivatives at the
 !                 corners, and the weights sum to the cell's measure
-!   own basis     on a distorted cell the values' element reproduces
-!                 the linear functions with their slopes, and the
-!                 weights sum to the cell's measure
+!   own basis     on a distorted cell, mapped by the basis of the values
+!                 at its vertices, the values and the lattice values of
+!                 degrees 2 and 3 reproduce the linear functions with
+!                 their slopes, and the weights sum to the cell's measure
 !   numbering     the coefficients of a mesh numbered by their
 !                 supports are (pN + 1)^d on a structured mesh of N
 !                 divisions per axis, its vertices those of one vertex
@@ -329,8 +330,10 @@ contains
 
     integer, intent(inout) :: nfail
 
-    real(dp) :: quadrangle(2, 4), triangle(2, 3), tetrahedron(3, 4), hexahedron(3, 8)
-    real(dp) :: misfit, area
+    real(dp)           :: quadrangle(2, 4), triangle(2, 3), tetrahedron(3, 4), hexahedron(3, 8)
+    real(dp)           :: misfit, area
+    integer            :: degree
+    character(len=120) :: line
 
     quadrangle  = reshape([0.0_dp, 0.0_dp, 2.0_dp, 0.3_dp, 1.7_dp, 1.9_dp, -0.2_dp, 1.4_dp], [2, 4])
     triangle    = reshape([0.1_dp, 0.2_dp, 1.9_dp, -0.3_dp, 0.6_dp, 1.5_dp], [2, 3])
@@ -344,42 +347,61 @@ contains
          & + (quadrangle(1, 2) * quadrangle(2, 3) - quadrangle(1, 3) * quadrangle(2, 2)) &
          & + (quadrangle(1, 3) * quadrangle(2, 4) - quadrangle(1, 4) * quadrangle(2, 3)) &
          & + (quadrangle(1, 4) * quadrangle(2, 1) - quadrangle(1, 1) * quadrangle(2, 4)))
-    misfit = linear_reproduced(CELL_QUADRANGLE, quadrangle, area)
-    call report(misfit < 1.0e-12_dp, "own basis: a distorted quadrangle, the linear functions and its area", nfail)
+    do degree = 1, 3
+       misfit = linear_reproduced(CELL_QUADRANGLE, degree, quadrangle, area)
+       write(line,'(a,i0,a)') 'own basis: a distorted quadrangle of degree ', degree, &
+            & ', the linear functions with their slopes and its area'
+       call report(misfit < 1.0e-12_dp, trim(line), nfail)
+    end do
 
     area = 0.5_dp * abs((triangle(1, 2) - triangle(1, 1)) * (triangle(2, 3) - triangle(2, 1)) &
          & - (triangle(1, 3) - triangle(1, 1)) * (triangle(2, 2) - triangle(2, 1)))
-    misfit = linear_reproduced(CELL_TRIANGLE, triangle, area)
-    call report(misfit < 1.0e-12_dp, "own basis: a triangle, the linear functions and its area", nfail)
+    do degree = 1, 3
+       misfit = linear_reproduced(CELL_TRIANGLE, degree, triangle, area)
+       write(line,'(a,i0,a)') 'own basis: a triangle of degree ', degree, &
+            & ', the linear functions with their slopes and its area'
+       call report(misfit < 1.0e-12_dp, trim(line), nfail)
+    end do
 
     area = abs(determinant3(tetrahedron(:, 2) - tetrahedron(:, 1), tetrahedron(:, 3) - tetrahedron(:, 1), &
          & tetrahedron(:, 4) - tetrahedron(:, 1))) / 6.0_dp
-    misfit = linear_reproduced(CELL_TETRAHEDRON, tetrahedron, area)
-    call report(misfit < 1.0e-12_dp, "own basis: a tetrahedron, the linear functions and its volume", nfail)
+    do degree = 1, 3
+       misfit = linear_reproduced(CELL_TETRAHEDRON, degree, tetrahedron, area)
+       write(line,'(a,i0,a)') 'own basis: a tetrahedron of degree ', degree, &
+            & ', the linear functions with their slopes and its volume'
+       call report(misfit < 1.0e-12_dp, trim(line), nfail)
+    end do
 
-    misfit = linear_reproduced(CELL_HEXAHEDRON, hexahedron, -1.0_dp)
-    call report(misfit < 1.0e-12_dp, "own basis: a distorted hexahedron, the linear functions", nfail)
+    do degree = 1, 3
+       misfit = linear_reproduced(CELL_HEXAHEDRON, degree, hexahedron, -1.0_dp)
+       write(line,'(a,i0,a)') 'own basis: a distorted hexahedron of degree ', degree, &
+            & ', the linear functions with their slopes'
+       call report(misfit < 1.0e-12_dp, trim(line), nfail)
+    end do
 
   end subroutine check_own_basis
 
   !===================================================================!
   ! Returns the largest misfit of the linear function 1 + 2x - 3y (+ z)
-  ! and its slopes on a cell of the values' element, with the misfit of
-  ! the weights' sum to the measure given, when it is not negative
+  ! and its slopes on a cell of the values of a degree, mapped by the
+  ! basis of the values at its vertices, each coefficient the function
+  ! at its node's image, with the misfit of the weights' sum to the
+  ! measure given, when it is not negative
   !===================================================================!
 
-  real(dp) function linear_reproduced(kind, corners, measure) result(misfit)
+  real(dp) function linear_reproduced(kind, degree, corners, measure) result(misfit)
 
-    integer , intent(in) :: kind
+    integer , intent(in) :: kind, degree
     real(dp), intent(in) :: corners(:,:), measure
 
-    type(reference_element) :: el
+    type(reference_element) :: el, vertices
     type(element_table)     :: table
     real(dp), allocatable   :: weight(:), position(:,:), jet(:,:,:), coefficient(:), slope(:)
     integer , allocatable   :: beta(:,:)
     integer                 :: d, c, q, r
 
-    el = reference_element(kind, 0)
+    el       = reference_element(kind, 0, degree=degree)
+    vertices = reference_element(kind, 0)
     d  = el % dimension
     allocate(beta(d, d + 1), source=0)
     do r = 1, d
@@ -387,11 +409,11 @@ contains
     end do
     slope = [2.0_dp, -3.0_dp, 1.0_dp]
     slope = slope(1:d)
-    table = el % tabulated(quadrature_rule(kind, 3), beta)
+    table = el % tabulated(quadrature_rule(kind, degree + 2), beta)
     call table % mapped(corners, weight, position, jet)
     allocate(coefficient(el % num_coefficients()))
     do c = 1, el % num_coefficients()
-       coefficient(c) = 1.0_dp + dot_product(slope, corners(:, c))
+       coefficient(c) = 1.0_dp + dot_product(slope, matmul(corners, vertices % jet(el % node(:, c), spread(0, 1, d))))
     end do
     misfit = 0.0_dp
     do q = 1, size(weight)

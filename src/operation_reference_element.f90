@@ -147,9 +147,11 @@ module operation_reference_element
   ! vertex at(c) for a vertex jet (zero for a lattice node off the
   ! vertices); its support, the weight support(v, c) of each vertex, and
   ! its place local(c) among the coefficients of one support; the space,
-  ! the active members of a polynomial form; and the basis dual to the
-  ! functionals, the basis function of coefficient c the sum over the
-  ! active members of dual(:, c) times the member
+  ! the active members of a polynomial form about the point centre (the
+  ! origin for the vertex jets, the centre of the reference cell for the
+  ! lattice values, whose matrix of the functionals it conditions); and
+  ! the basis dual to the functionals, the basis function of coefficient
+  ! c the sum over the active members of dual(:, c) times the member
   !-------------------------------------------------------------------!
 
   type :: reference_element
@@ -160,6 +162,7 @@ module operation_reference_element
      integer :: degree    = 1
 
      real(dp), allocatable :: vertex(:,:)
+     real(dp), allocatable :: centre(:)
      real(dp), allocatable :: node(:,:)
      integer , allocatable :: at(:)
      integer , allocatable :: alpha(:,:)
@@ -378,6 +381,8 @@ contains
     d  = size(this % vertex, 1)
     nv = size(this % vertex, 2)
     this % dimension = d
+    allocate(this % centre(d), source=0.0_dp)
+    if (this % degree > 1) this % centre = sum(this % vertex, dim=2) / real(nv, dp)
 
     if (this % degree > 1) then
        call lattice_functionals(this)
@@ -426,7 +431,7 @@ contains
     ! applied to the members
     allocate(a(np, np), dphi(this % shape % num_members()), unit(np), this % dual(np, np))
     do c = 1, np
-       call this % shape % derivatives(this % node(:, c), spread(0.0_dp, 1, d), this % alpha(:, c), dphi)
+       call this % shape % derivatives(this % node(:, c), this % centre, this % alpha(:, c), dphi)
        a(c, :) = dphi(this % active)
     end do
     call factors % factorise(a, 0.0_dp)
@@ -734,7 +739,7 @@ contains
     integer               :: c
 
     allocate(dphi(this % shape % num_members()), values(this % num_coefficients()))
-    call this % shape % derivatives(xi, spread(0.0_dp, 1, this % dimension), beta, dphi)
+    call this % shape % derivatives(xi, this % centre, beta, dphi)
     do c = 1, this % num_coefficients()
        values(c) = dot_product(this % dual(:, c), dphi(this % active))
     end do

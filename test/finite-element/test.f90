@@ -81,6 +81,13 @@
 !                 its partial in u_xy is u_t; the elements' tables list
 !                 every derivative to a total order, and the vertex
 !                 jets of an order the twist among them
+!   intersections on the cube of hexahedra beside prisms, the values
+!                 of degree 2 at its nodes, the quadrature of the edge
+!                 where its faces x = 1 and y = 1 meet integrates a
+!                 quadratic along it, and its corner (1, 1, 1) reads
+!                 the quadratic's value there (face_quadrature of the
+!                 codimension two and three); on a spline patch of the
+!                 cube of degree 2 the same of a linear function
 !   rows          on the corners of the square of 8 quadrangles a
 !                 side, the finite differences of orders 2 and 4 fit
 !                 u_xy and u_xyy exact on the polynomials of the fit's
@@ -109,7 +116,11 @@ program test_finite_element
   use view_expression            , only : expression_view
   use operation_derivative_approximation, only : jet_indices
   use view_mesh                  , only : mesh, values_of
-  use view_mesh_builder          , only : mesh_from_gmsh, mesh_of_corners
+  use view_mesh_builder          , only : mesh_from_gmsh, mesh_of_corners, mesh_of_nodes
+  use operation_finite_element   , only : finite_element
+  use operation_isogeometric     , only : isogeometric
+  use view_mesh_builder          , only : mesh_of_patch
+  use operation_derivative_approximation, only : element_quadrature
   use operation_stencil          , only : stencil
   use operation_finite_difference, only : finite_difference
   use operation_finite_volume    , only : finite_volume
@@ -128,6 +139,7 @@ program test_finite_element
   call check_quadrature(nfail)
   call check_jet(nfail)
   call check_rows(nfail)
+  call check_intersections(nfail)
   ! the vertex jets
   call check_element(reference_element(CELL_SEGMENT, 0), nfail)
   call check_element(reference_element(CELL_SEGMENT, 1), nfail)
@@ -345,6 +357,92 @@ contains
          &axis is the rows applied in turn", nfail)
 
   end subroutine check_rows
+
+  !===================================================================!
+  ! The quadrature of an intersection of faces of a region: on the
+  ! nodes of degree 2 of the cube of hexahedra beside prisms
+  ! (mixed_c2.msh), the edge x = 1, y = 1 at its rule integrates
+  ! q = 1 + x y - 2 z + 3 x z^2, interpolated by the nodes, to
+  ! 1 + 1 - 1 + 1 = 2, and the corner (1, 1, 1) reads its value 3.
+  !===================================================================!
+
+  subroutine check_intersections(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(mesh)               :: nodes
+    type(finite_element)     :: method
+    type(isogeometric)       :: splines
+    type(element_quadrature) :: sites
+    type(knot_vector)        :: axis
+    type(spline_patch)       :: patch
+    real(dp), allocatable    :: q(:), g(:), point(:,:)
+    integer , allocatable    :: on(:)
+    real(dp)                 :: edge, corner
+    integer                  :: p, s, i, j, k, m
+    logical                  :: patch_exact
+
+    nodes  = mesh_of_nodes(mesh_from_gmsh('mixed_c2.msh'), 2)
+    method = finite_element(degree=2)
+    q  = [(1.0_dp + nodes % corners(1, p) * nodes % corners(2, p) - 2.0_dp * nodes % corners(3, p) &
+         & + 3.0_dp * nodes % corners(1, p) * nodes % corners(3, p)**2, p = 1, nodes % num_vertices())]
+    on = pack([(p, p = 1, nodes % num_vertices())], [(abs(nodes % corners(1, p) - 1.0_dp) < 1.0e-12_dp .and. &
+         & abs(nodes % corners(2, p) - 1.0_dp) < 1.0e-12_dp, p = 1, nodes % num_vertices())])
+    sites = method % face_quadrature(nodes, on, 0, 1, codimension=2)
+    edge  = 0.0_dp
+    do s = 1, sites % num_cells()
+       do i = 1, sites % num_nodes()
+          edge = edge + sites % weight(1, s) * sites % basis(0, 0, i, 1, s) * q(sites % node(i, s))
+       end do
+    end do
+    on = pack(on, [(abs(nodes % corners(3, on(p)) - 1.0_dp) < 1.0e-12_dp, p = 1, size(on))])
+    sites  = method % face_quadrature(nodes, on, 0, 1, codimension=3)
+    corner = 0.0_dp
+    do i = 1, sites % num_nodes()
+       corner = corner + sites % weight(1, 1) * sites % basis(0, 0, i, 1, 1) * q(sites % node(i, 1))
+    end do
+    call report(abs(edge - 2.0_dp) < 1.0e-12_dp .and. abs(corner - 3.0_dp) < 1.0e-12_dp .and. sites % num_cells() == 1, &
+         & "intersections: an edge of the cube integrates a quadratic along it, its corner reads its value", nfail)
+
+    ! the patch of the cube of degree 2 on two spans a side, its control
+    ! points at their Greville abscissae, and q = 1 + x + 2 y - z, the
+    ! linear function its values there reproduce: the edge integrates it
+    ! to 3.5 and the corner reads 3
+    axis = knot_vector(2, [0.0_dp, 0.0_dp, 0.0_dp, 0.5_dp, 1.0_dp, 1.0_dp, 1.0_dp])
+    g    = axis % greville()
+    m    = size(g)
+    allocate(point(3, m**3))
+    do i = 1, m
+       do j = 1, m
+          do k = 1, m
+             point(:, ((i - 1) * m + j - 1) * m + k) = [g(i), g(j), g(k)]
+          end do
+       end do
+    end do
+    patch   = spline_patch([axis, axis, axis], point)
+    splines = isogeometric(patch)
+    nodes   = mesh_of_patch(patch)
+    q  = [(1.0_dp + patch % point(1, p) + 2.0_dp * patch % point(2, p) - patch % point(3, p), p = 1, m**3)]
+    on = pack([(p, p = 1, m**3)], [(abs(patch % point(1, p) - 1.0_dp) < 1.0e-12_dp .and. &
+         & abs(patch % point(2, p) - 1.0_dp) < 1.0e-12_dp, p = 1, m**3)])
+    sites = splines % face_quadrature(nodes, on, 0, 1, codimension=2)
+    edge  = 0.0_dp
+    do s = 1, sites % num_cells()
+       do i = 1, sites % num_nodes()
+          edge = edge + sites % weight(1, s) * sites % basis(0, 0, i, 1, s) * q(sites % node(i, s))
+       end do
+    end do
+    on = pack(on, [(abs(patch % point(3, on(p)) - 1.0_dp) < 1.0e-12_dp, p = 1, size(on))])
+    sites  = splines % face_quadrature(nodes, on, 0, 1, codimension=3)
+    corner = 0.0_dp
+    do i = 1, sites % num_nodes()
+       corner = corner + sites % weight(1, 1) * sites % basis(0, 0, i, 1, 1) * q(sites % node(i, 1))
+    end do
+    patch_exact = abs(edge - 3.5_dp) < 1.0e-12_dp .and. abs(corner - 3.0_dp) < 1.0e-12_dp
+    call report(patch_exact, "intersections: on a spline patch of the cube, an edge integrates a linear function, &
+         &its corner reads its value", nfail)
+
+  end subroutine check_intersections
 
   !===================================================================!
   ! Returns a stencil applied to values at the cells: y(head) +=

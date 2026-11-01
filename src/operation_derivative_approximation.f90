@@ -354,16 +354,21 @@ contains
   ! quadrature point over the nodes of the cell it lies on, of the
   ! cell's coefficients to the order given, its weight the face's
   ! measure there, its position, the basis's jet there to the
-  ! derivatives given, and normal(:, s) the cell's outward normal. A
-  ! method that places the law at the points returns none.
+  ! derivatives given, and normal(:, s) the cell's outward normal. Of
+  ! the codimension given above one, the intersection of faces of the
+  ! region, the points on_face on each: each site a point of the rule of
+  ! a cell's corner or edge lying there, its weight that one's measure,
+  ! one at a corner, and no normal. A method that places the law at the
+  ! points returns none.
   !===================================================================!
 
-  function face_quadrature(this, cells, on_face, order, derivatives) result(set)
-    class(derivative_approximation), intent(in) :: this
-    type(mesh)                     , intent(in) :: cells
-    integer                        , intent(in) :: on_face(:), order, derivatives
-    type(element_quadrature)                    :: set
-    associate (u1 => this, u2 => cells, u3 => on_face); end associate
+  function face_quadrature(this, cells, on_face, order, derivatives, codimension) result(set)
+    class(derivative_approximation), intent(in)           :: this
+    type(mesh)                     , intent(in)           :: cells
+    integer                        , intent(in)           :: on_face(:), order, derivatives
+    integer                        , intent(in), optional :: codimension
+    type(element_quadrature)                              :: set
+    associate (u1 => this, u2 => cells, u3 => on_face, u4 => codimension); end associate
     set % dimension   = 1
     set % order       = order
     set % derivatives = derivatives

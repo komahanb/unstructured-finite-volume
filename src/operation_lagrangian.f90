@@ -9587,7 +9587,8 @@ contains
   !===================================================================!
   ! Returns the points on a face of the region: those whose coordinate
   ! along the face's axis is the face's value, to the rounding of the
-  ! generated positions. A face with no point on it is invalid input.
+  ! generated positions, and on an intersection of faces those on each.
+  ! A face with no point on it is invalid input.
   !===================================================================!
 
   function points_on_face(this, j) result(on_face)
@@ -9598,7 +9599,7 @@ contains
 
     real(dp), allocatable :: distance(:)
     real(dp)              :: tolerance
-    integer               :: ncells, d, axis, c
+    integer               :: ncells, d, axis, c, q
 
     ncells = this % points % num_cells()
     d      = this % points % dimension
@@ -9607,6 +9608,15 @@ contains
       distance  = abs(this % points % centre(axis:d * ncells:d) - face % face_value)
       tolerance = 4.0_dp * epsilon(1.0_dp) * max(abs(face % face_value), maxval(distance))
       on_face   = pack([(c, c = 1, ncells)], distance <= tolerance)
+      ! on an intersection of faces, on each of them
+      if (allocated(face % meets_axis)) then
+         do q = 1, size(face % meets_axis)
+            axis      = face % meets_axis(q) - merge(1, 0, this % manifold % with_time)
+            distance  = abs(this % points % centre(axis:d * ncells:d) - face % meets_value(q))
+            tolerance = 4.0_dp * epsilon(1.0_dp) * max(abs(face % meets_value(q)), maxval(distance))
+            on_face   = pack(on_face, distance(on_face) <= tolerance)
+         end do
+      end if
     end associate
     if (size(on_face) == 0) then
        error stop 'operation_lagrangian: a condition on a face of the region requires a point on the face'
@@ -10405,9 +10415,10 @@ contains
     type(element_quadrature) :: faces
     type(expression)         :: stated_flux, condition, term
     integer , allocatable    :: on_face(:), leaves(:,:), flux_leaves(:,:), load_point(:), load_row(:), index(:)
+    integer , allocatable    :: meet(:), order(:), placed(:)
     real(dp), allocatable    :: slopes(:), flux_slopes(:), values(:), position(:), load_value(:)
-    real(dp)                 :: given, flux_given, alpha, data
-    integer                  :: j, i, g, a, b, r, kk, dk, start, top, face_axis, m, s, node, k, f, highest, c
+    real(dp)                 :: given, flux_given, alpha, data, outward
+    integer                  :: j, i, g, a, b, r, q, dk, start, top, face_axis, m, s, node, k, f, highest, c
     logical                  :: found, formed, summed
 
     allocate(load_point(0), load_row(0), load_value(0))
@@ -10419,6 +10430,21 @@ contains
        face_axis = this % condition(j) % manifold % face_axis
        on_face   = this % points_on_face(j)
        formed    = .false.
+       ! the axes of the faces the condition lies on, its face's first,
+       ! and on an intersection of several the product of their outward
+       ! normals, each face at the upper or the lower end of its axis
+       meet    = [face_axis - start + 1]
+       outward = 1.0_dp
+       if (allocated(this % condition(j) % manifold % meets_axis)) then
+          meet = [meet, this % condition(j) % manifold % meets_axis - start + 1]
+          do q = 1, size(meet)
+             if (q == 1) then
+                outward = outward * normal_sign(meet(q), this % condition(j) % manifold % face_value)
+             else
+                outward = outward * normal_sign(meet(q), this % condition(j) % manifold % meets_value(q - 1))
+             end if
+          end do
+       end if
        do i = 1, size(this % condition(j) % equation)
           condition = this % condition(j) % equation(i) % graph(1)
           call affine_part(condition, values, positions(:, graph % vertex_of(1, on_face(1))), slopes, given, leaves)
@@ -10429,7 +10455,8 @@ contains
           end do
           if (highest <= this % elements % stated) cycle
           if (.not. formed) then
-             faces  = this % differences % face_quadrature(this % points % cells, on_face, this % elements % order, top)
+             faces  = this % differences % face_quadrature(this % points % cells, on_face, this % elements % order, top, &
+                  & codimension=size(meet))
              formed = .true.
           end if
           if (faces % num_cells() == 0) then
@@ -10437,38 +10464,45 @@ contains
                   &the face, which the method states none of'
           end if
           ! the force the condition states: of the multiplier of a law,
-          ! the one conjugate to its derivative of an order kk along the
-          ! face's normal axis a, the sum over the law's groups tested by
-          ! a derivative alpha along a above kk of their fluxes
-          ! integrated by parts along the normal first,
+          ! the one conjugate on the faces of the axes meet to its
+          ! derivative of the orders order(q) along each, the sum over
+          ! the law's groups tested by a derivative alpha above order
+          ! along each of them of their fluxes integrated by parts along
+          ! the normals first,
           !
-          !      F_kk = sum over g of (-1)^(kk + |alpha|) d_a^(alpha_a - 1 - kk) d^alpha' G_g,
+          !      F = sum over g of (-1)^(|order| + |meet| - 1 + |alpha|)
+          !          d_meet^(alpha - 1 - order) d^alpha' G_g,
           !
-          ! alpha' the group's derivative along the other axes
+          ! alpha' the group's derivatives along the other axes; on one
+          ! face of the axis a, F_k = sum of (-1)^(k + |alpha|)
+          ! d_a^(alpha_a - 1 - k) d^alpha' G_g
           position = positions(:, graph % vertex_of(1, on_face(1)))
           position(size(position) - this % points % dimension + 1:) = faces % position(:, 1, 1)
           call affine_part(condition, values, position, slopes, given, leaves)
-          a     = face_axis - start + 1
+          a     = meet(1)
           found = .false.
           do f = 1, maxval(this % tested(1, :))
-             do kk = 0, top - 1
+             allocate(order(size(meet)), source=0)
+             do
                 summed = .false.
                 do g = 1, size(this % tested, 2)
                    if (this % tested(1, g) /= f) cycle
                    if (this % tested(2, g) < 1 .or. this % tested(2, g) >= this % elements % num_derivatives()) cycle
                    index = this % elements % beta(:, this % tested(2, g) + 1)
-                   if (index(a) <= kk) cycle
+                   if (any(index(meet) <= order)) cycle
                    term = this % rule_laws(g)
                    do b = 1, size(index)
-                      if (b == a) cycle
+                      if (any(meet == b)) cycle
                       do r = 1, index(b)
                          term = total_derivative(term, start + b - 1)
                       end do
                    end do
-                   do r = 1, index(a) - 1 - kk
-                      term = total_derivative(term, face_axis)
+                   do q = 1, size(meet)
+                      do r = 1, index(meet(q)) - 1 - order(q)
+                         term = total_derivative(term, start + meet(q) - 1)
+                      end do
                    end do
-                   if (mod(kk + sum(index), 2) == 1) term = -term
+                   if (mod(sum(order) + size(meet) - 1 + sum(index), 2) == 1) term = -term
                    if (summed) then
                       stated_flux = stated_flux + term
                    else
@@ -10476,14 +10510,25 @@ contains
                       summed      = .true.
                    end if
                 end do
-                if (.not. summed) cycle
-                call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
-                if (proportional(leaves, slopes, flux_leaves, flux_slopes, alpha)) then
-                   found = .true.
-                   exit
+                if (summed) then
+                   call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
+                   if (proportional(leaves, slopes, flux_leaves, flux_slopes, alpha)) then
+                      found = .true.
+                      exit
+                   end if
                 end if
+                ! the next orders, the last axis fastest
+                q = size(order)
+                do while (q >= 1)
+                   if (order(q) < top - 1) exit
+                   order(q) = 0
+                   q = q - 1
+                end do
+                if (q < 1) exit
+                order(q) = order(q) + 1
              end do
              if (found) exit
+             deallocate(order)
           end do
           if (.not. found) then
              error stop 'operation_lagrangian: a natural condition states on its face the force a law''s fluxes &
@@ -10494,7 +10539,10 @@ contains
              error stop 'operation_lagrangian: the data of a natural condition and the flux it states read no &
                   &design coordinate: the design rate of the load on the face is not formed'
           end if
-          dk = faces % derivative_index(single_axis(a, kk, faces % dimension))
+          allocate(placed(faces % dimension), source=0)
+          placed(meet) = order
+          dk = faces % derivative_index(placed)
+          deallocate(placed, order)
           do m = 1, nm
              if (moment_kind(m, first, depth, instant_moment, implicit_moment) == MOMENT_HISTORY) cycle
              do s = 1, faces % num_cells()
@@ -10509,8 +10557,13 @@ contains
                    do k = 0, faces % num_coefficients() - 1
                       load_point = [load_point, graph % vertex_of(m, node)]
                       load_row   = [load_row, projected % coefficient_row(k, f)]
-                      load_value = [load_value, faces % normal(a, s) * faces % weight(1, s) &
-                           & * faces % basis(dk, k, c, 1, s) / this % elements % moment(k, node) * data]
+                      if (size(meet) == 1) then
+                         load_value = [load_value, faces % normal(a, s) * faces % weight(1, s) &
+                              & * faces % basis(dk, k, c, 1, s) / this % elements % moment(k, node) * data]
+                      else
+                         load_value = [load_value, outward * faces % weight(1, s) &
+                              & * faces % basis(dk, k, c, 1, s) / this % elements % moment(k, node) * data]
+                      end if
                    end do
                 end do
              end do
@@ -10558,6 +10611,18 @@ contains
       end do
       proportional = .true.
     end function proportional
+
+    ! the outward normal's sign along the axis a of the face of the
+    ! region at a value of its coordinate: one at the upper end of the
+    ! points, minus one at the lower
+    real(dp) function normal_sign(a, value)
+      integer , intent(in) :: a
+      real(dp), intent(in) :: value
+      real(dp)             :: upper
+      upper = maxval(this % points % centre(a:this % points % dimension * this % points % num_cells(): &
+           & this % points % dimension))
+      normal_sign = merge(1.0_dp, -1.0_dp, value >= upper - 1.0e-9_dp * max(1.0_dp, abs(upper)))
+    end function normal_sign
 
     ! whether two leaves are one component: the field, the coordinate,
     ! the orders, and the orders along several coordinates, the absent

@@ -298,12 +298,13 @@ contains
   ! other parameters its own
   !===================================================================!
 
-  function face_quadrature(this, cells, on_face, order, derivatives) result(set)
+  function face_quadrature(this, cells, on_face, order, derivatives, codimension) result(set)
 
-    class(isogeometric), intent(in) :: this
-    type(mesh)         , intent(in) :: cells
-    integer            , intent(in) :: on_face(:), order, derivatives
-    type(element_quadrature)        :: set
+    class(isogeometric), intent(in)           :: this
+    type(mesh)         , intent(in)           :: cells
+    integer            , intent(in)           :: on_face(:), order, derivatives
+    integer            , intent(in), optional :: codimension
+    type(element_quadrature)                  :: set
 
     type(quadrature_rule) :: rule
     real(dp), allocatable :: jet(:,:), tangent(:,:), e_face(:,:), u(:)
@@ -324,6 +325,12 @@ contains
       do k = 1, size(on_face)
          index(:, k) = patch % net_indices(on_face(k))
       end do
+      if (present(codimension)) then
+         if (codimension > 1) then
+            set = patch_intersection(this, index, derivatives, codimension)
+            return
+         end if
+      end if
       axis = 0
       do a = 1, d
          last = patch % axis(a) % num_functions()
@@ -399,5 +406,91 @@ contains
     end associate
 
   end function face_quadrature
+
+  !===================================================================!
+  ! Returns the quadrature of an intersection of faces of the patch, of
+  ! the codimension given, index(:, k) the net indices of its control
+  ! points: the parameters at one end of the net for every one of them
+  ! fixed there, the others' spans at the patch's rule, a corner a site
+  ! of weight one at its parameters, an edge the spans along its free
+  ! parameter, each weight times the length there. A site has no normal.
+  ! Invalid input: control points at the ends of fewer parameters than
+  ! the codimension.
+  !===================================================================!
+
+  function patch_intersection(this, index, derivatives, codimension) result(set)
+
+    class(isogeometric), intent(in) :: this
+    integer            , intent(in) :: index(:,:), derivatives, codimension
+    type(element_quadrature)        :: set
+
+    type(quadrature_rule) :: rule
+    real(dp), allocatable :: jet(:,:), tangent(:,:), u(:), sites(:,:), lengths(:)
+    integer , allocatable :: beta(:,:), global(:), fixed(:), free(:)
+    real(dp)              :: width
+    integer               :: n, d, nl, a, s, q, ns, b
+
+    associate (patch => this % patch)
+      n  = size(patch % point, 1)
+      d  = patch % dimension
+      nl = patch % num_local()
+      allocate(u(d), fixed(0))
+      do a = 1, d
+         associate (along => patch % axis(a))
+           if (all(index(a, :) == 1)) then
+              fixed = [fixed, a]
+              u(a)  = along % knot(along % degree)
+           else if (all(index(a, :) == along % num_functions())) then
+              fixed = [fixed, a]
+              u(a)  = along % knot(along % num_functions())
+           end if
+         end associate
+      end do
+      if (size(fixed) < codimension) then
+         error stop 'operation_isogeometric: an intersection of faces of the region is an intersection of faces of the &
+              &patch, its control points at one end of the net along each of its parameters'
+      end if
+      free = pack([(a, a = 1, d)], [(.not. any(fixed == a), a = 1, d)])
+      ! the parameters of the sites, and the length of each
+      allocate(sites(d, 0), lengths(0))
+      if (size(free) == 0) then
+         sites   = reshape(u, [d, 1])
+         lengths = [1.0_dp]
+      else
+         rule = quadrature_rule(CELL_SEGMENT, this % order)
+         associate (along => patch % axis(free(1)))
+           do b = 1, along % num_spans()
+              s     = along % span_knot(b)
+              width = along % knot(s + 1) - along % knot(s)
+              do q = 1, rule % num_points()
+                 u(free(1)) = along % knot(s) + width * rule % point(1, q)
+                 sites      = reshape([sites, u], [d, size(lengths) + 1])
+                 lengths    = [lengths, rule % weight(q) * width]
+              end do
+           end do
+         end associate
+      end if
+      beta = jet_indices(n, derivatives, derivatives)
+      ns   = size(lengths)
+      set % dimension   = n
+      set % order       = 0
+      set % derivatives = derivatives
+      call set % indexed()
+      allocate(set % node(nl, ns), set % weight(1, ns), set % position(n, 1, ns), set % normal(n, ns))
+      allocate(set % basis(0:size(beta, 2) - 1, 0:0, nl, 1, ns))
+      set % normal = 0.0_dp
+      do q = 1, ns
+         call patch % jets_at(sites(:, q), beta, jet, global, tangent)
+         set % node(:, q)        = global
+         set % weight(1, q)      = lengths(q)
+         if (size(free) > 0) set % weight(1, q) = lengths(q) * norm2(tangent(:, free(1)))
+         set % position(:, 1, q) = patch % position_at(sites(:, q))
+         do b = 1, size(beta, 2)
+            set % basis(b - 1, 0, :, 1, q) = jet(b, :)
+         end do
+      end do
+    end associate
+
+  end function patch_intersection
 
 end module operation_isogeometric

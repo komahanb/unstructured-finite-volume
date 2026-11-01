@@ -726,6 +726,12 @@ contains
   !
   !      along t, at 0 or T     a manifold of space, at that instant
   !      along x, at an end     a manifold of time, on that face
+  !
+  ! Of a face of space, along another coordinate of space of the region,
+  ! the intersection of the two faces: the corner of a square where its
+  ! edges meet, the edge of a cube, a manifold of time on it.
+  !
+  !      omega % boundary(x, 1) % boundary(y, 1)   the corner (1, 1)
   !===================================================================!
 
   function manifold_boundary(this, along, value) result(face)
@@ -739,6 +745,27 @@ contains
     logical            :: of_time
     character(len=250) :: message
 
+    ! the intersection of a face of space and another face of the region
+    if (this % part == SPACE_FACE .and. .not. along % design_coordinate .and. along % coordinate >= 1) then
+       if (along % on % matches(this % parent)) then
+          if (along % coordinate == this % face_axis .or. (this % with_time .and. along % coordinate == 1)) then
+             error stop 'operation_manifold: a face of space meets another face of space of the region, along &
+                  &another coordinate of space'
+          end if
+          if (allocated(this % meets_axis)) then
+             if (any(this % meets_axis == along % coordinate)) then
+                error stop 'operation_manifold: a face of space meets another face of space of the region, along &
+                     &another coordinate of space'
+             end if
+          end if
+          face = this
+          face % identity = next_token()
+          if (.not. allocated(face % meets_axis)) allocate(face % meets_axis(0), face % meets_value(0))
+          face % meets_axis  = [face % meets_axis, along % coordinate]
+          face % meets_value = [face % meets_value, value]
+          return
+       end if
+    end if
     if (along % coordinate < 1 .or. along % design_coordinate .or. .not. along % on % matches(this % identity)) then
        error stop 'operation_manifold: a face is taken along a time or space coordinate of this manifold'
     end if

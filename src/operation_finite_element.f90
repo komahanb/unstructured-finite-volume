@@ -573,12 +573,13 @@ contains
   ! map it, the face's measure and the outward normal (conormal)
   !===================================================================!
 
-  function face_quadrature(this, cells, on_face, order, derivatives) result(set)
+  function face_quadrature(this, cells, on_face, order, derivatives, codimension) result(set)
 
-    class(finite_element), intent(in) :: this
-    type(mesh)           , intent(in) :: cells
-    integer              , intent(in) :: on_face(:), order, derivatives
-    type(element_quadrature)          :: set
+    class(finite_element), intent(in)           :: this
+    type(mesh)           , intent(in)           :: cells
+    integer              , intent(in)           :: on_face(:), order, derivatives
+    integer              , intent(in), optional :: codimension
+    type(element_quadrature)                    :: set
 
     type(reference_element)              :: element
     type(reference_element), allocatable :: elements(:)
@@ -594,6 +595,12 @@ contains
 
     allocate(on(cells % num_vertices()), source=.false.)
     on(on_face) = .true.
+    if (present(codimension)) then
+       if (codimension > 1) then
+          set = intersection_quadrature(this, cells, on, order, derivatives, codimension)
+          return
+       end if
+    end if
     if (cells % dimension == 1 .and. .not. cells % has_corners()) then
        ! a line of vertex jets: each end point on the face, the segment
        ! it bounds
@@ -718,6 +725,162 @@ contains
     end do
 
   end function face_quadrature
+
+  !===================================================================!
+  ! Returns the quadrature of an intersection of faces of the region,
+  ! of the codimension given, on(p) whether the point p lies on it,
+  ! for the lattice values and the vertex jets alike: of the dimension
+  ! of the mesh, its corners, each a site at the vertex of one cell
+  ! there, of weight one; of one less, in a solid, its edges, each edge
+  ! of a cell whose ends lie there, once, at a rule of p + 2 points
+  ! along it (p + 1 for the vertex jets), each weight times the edge's
+  ! length. A site has no normal. Invalid input: an intersection of a
+  ! dimension above one.
+  !===================================================================!
+
+  function intersection_quadrature(this, cells, on, order, derivatives, codimension) result(set)
+
+    class(finite_element), intent(in) :: this
+    type(mesh)           , intent(in) :: cells
+    logical              , intent(in) :: on(:)
+    integer              , intent(in) :: order, derivatives, codimension
+
+    type(element_quadrature)             :: set
+    type(reference_element), allocatable :: elements(:)
+    type(reference_element)              :: element
+    type(element_table)                  :: table
+    type(quadrature_rule)                :: rule, along
+    real(dp), allocatable :: weight(:), position(:,:), jet(:,:,:), tangent(:,:,:), corner(:,:), padded(:,:)
+    real(dp), allocatable :: site_weight(:), site_position(:,:), site_basis(:,:,:)
+    integer , allocatable :: of(:), vertex_node(:,:), place(:,:), node(:), site_node(:,:), fv(:), pairs(:,:)
+    integer , allocatable :: taken(:,:), vertex_of(:)
+    logical , allocatable :: used(:)
+    real(dp)              :: length
+    integer               :: d, ne, nn, nk, nb, kind, k, e, v, w, q, f, c, i, ns, n
+
+    d = cells % dimension
+    if (codimension /= d .and. codimension /= d - 1) then
+       error stop 'operation_finite_element: an intersection of faces of the region is its corners or, in a solid, &
+            &its edges'
+    end if
+    set % dimension   = d
+    set % order       = order
+    set % derivatives = derivatives
+    call set % indexed()
+    nk = set % num_coefficients()
+    nb = set % num_derivatives()
+    ne = size(cells % num_cell_corners)
+    if (order > 0) then
+       call jet_element(this, cells, order, kind, element, place)
+       elements = [element]
+       allocate(of(ne), source=1)
+       nn = element % num_vertices()
+       n  = this % degree + 1
+    else
+       call kinds_of(this, cells, elements, of, vertex_node)
+       nn = maxval([(elements(k) % num_coefficients(), k = 1, size(elements))])
+       n  = merge(3, this % degree + 2, this % degree == 1)
+    end if
+    along = quadrature_rule(CELL_SEGMENT, n)
+    allocate(site_node(nn, 0), site_weight(0), site_position(d, 0), site_basis(nb, nn * nk, 0))
+    allocate(used(cells % num_vertices()), source=.false.)
+    allocate(taken(2, 0))
+    do e = 1, ne
+       k = of(e)
+       associate (el => elements(k))
+         ! the cell's nodes in its element's order, and its vertices' nodes
+         if (order > 0) then
+            node      = box_corners(cells, e, el)
+            vertex_of = node
+         else
+            node      = [cells % cell_corners(1:el % num_coefficients(), e), &
+                 & spread(cells % cell_corners(1, e), 1, nn - el % num_coefficients())]
+            vertex_of = cells % cell_corners(vertex_node(1:el % num_vertices(), k), e)
+         end if
+         corner = cells % corners(1:d, vertex_of)
+         ! the corners, or the edges, the vertex pairs of the faces
+         if (codimension == d) then
+            pairs = reshape([(v, v, v = 1, el % num_vertices())], [2, el % num_vertices()])
+         else
+            allocate(pairs(2, 0))
+            do f = 1, el % num_faces()
+               fv = el % face_vertices(f)
+               fv = pack(fv, fv > 0)
+               do c = 1, size(fv)
+                  v = min(fv(c), fv(mod(c, size(fv)) + 1))
+                  w = max(fv(c), fv(mod(c, size(fv)) + 1))
+                  if (.not. any(pairs(1, :) == v .and. pairs(2, :) == w)) pairs = reshape([pairs, v, w], &
+                       & [2, size(pairs, 2) + 1])
+               end do
+            end do
+         end if
+         do c = 1, size(pairs, 2)
+            v = pairs(1, c)
+            w = pairs(2, c)
+            if (.not. (on(vertex_of(v)) .and. on(vertex_of(w)))) cycle
+            ! each corner or edge once
+            if (codimension == d) then
+               if (used(vertex_of(v))) cycle
+               used(vertex_of(v)) = .true.
+               allocate(rule % point(d, 1), rule % weight(1))
+               rule % point(:, 1) = el % vertex(:, v)
+               rule % weight      = 1.0_dp
+            else
+               if (any(taken(1, :) == min(vertex_of(v), vertex_of(w)) .and. &
+                    & taken(2, :) == max(vertex_of(v), vertex_of(w)))) cycle
+               taken = reshape([taken, min(vertex_of(v), vertex_of(w)), max(vertex_of(v), vertex_of(w))], &
+                    & [2, size(taken, 2) + 1])
+               allocate(rule % point(d, n), rule % weight(n))
+               do q = 1, n
+                  rule % point(:, q) = el % vertex(:, v) + along % point(1, q) * (el % vertex(:, w) - el % vertex(:, v))
+               end do
+               rule % weight = along % weight
+            end if
+            table = el % tabulated(rule, set % beta)
+            call table % mapped(corner, weight, position, jet, tangent)
+            do q = 1, rule % num_points()
+               if (codimension == d) then
+                  length = 1.0_dp
+               else
+                  length = norm2(matmul(tangent(:, :, q), el % vertex(:, w) - el % vertex(:, v)))
+               end if
+               allocate(padded(nb, nn * nk), source=0.0_dp)
+               do i = 1, nn
+                  do f = 0, nk - 1
+                     if (order > 0) then
+                        padded(:, (i - 1) * nk + f + 1) = jet(:, place(f, i), q)
+                     else if (i <= el % num_coefficients()) then
+                        padded(:, (i - 1) * nk + f + 1) = jet(:, i, q)
+                     end if
+                  end do
+               end do
+               site_node     = reshape([site_node, node], [nn, size(site_weight) + 1])
+               site_weight   = [site_weight, rule % weight(q) * length]
+               site_position = reshape([site_position, position(:, q)], [d, size(site_weight)])
+               site_basis    = reshape([site_basis, padded], [nb, nn * nk, size(site_weight)])
+               deallocate(padded)
+            end do
+            deallocate(rule % point, rule % weight)
+         end do
+         deallocate(pairs)
+       end associate
+    end do
+    ns = size(site_weight)
+    allocate(set % node(nn, ns), set % weight(1, ns), set % position(d, 1, ns), set % normal(d, ns))
+    allocate(set % basis(0:nb - 1, 0:nk - 1, nn, 1, ns))
+    set % node              = site_node
+    set % weight(1, :)      = site_weight
+    set % position(:, 1, :) = site_position
+    set % normal            = 0.0_dp
+    do e = 1, ns
+       do i = 1, nn
+          do f = 0, nk - 1
+             set % basis(:, f, i, 1, e) = site_basis(:, (i - 1) * nk + f + 1, e)
+          end do
+       end do
+    end do
+
+  end function intersection_quadrature
 
   !===================================================================!
   ! Returns the quadrature of a face of the region on a mesh of the

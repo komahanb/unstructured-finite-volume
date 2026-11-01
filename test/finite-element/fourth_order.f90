@@ -37,7 +37,16 @@
 ! and to the value of the multiplier: the law tests 2 M_xy with the
 ! multiplier's derivative along x and y, and integrated by parts along
 ! the face's normal first its work on the face is the value's times
-! 2 M_xy,y beside the value's times M_xx,x. T = 1/10, f the law applied
+! 2 M_xy,y beside the value's times M_xx,x. Free at x = 1 and at y = 1
+! too, the plate's corner (1, 1) where the two edges meet is under its
+! force 2 M_xy, the term the integration by parts along each face's
+! normal first leaves there,
+!
+!      - n_x n_y lambda 2 M_xy   at the corner,
+!
+! a natural condition on the intersection of the two faces,
+! omega % boundary(x, 1) % boundary(y, 1); without it the plate's error
+! at 8 spans is 9.0e-2 and not 2.0e-4. T = 1/10, f the law applied
 ! to the exact solution, a function of the coordinates (jet_form), so
 ! that the law's fluxes are the unknown's alone and the moment and the
 ! shear on a free edge are loads of the exact solution's values there,
@@ -122,6 +131,10 @@ program fourth_order
        & nfail, edge='laminate')
   call converges('Kirchhoff''s plate, nu = 0.3, free at x = 1, the vertex jets of Bogner, Fox and Schmit', 'b', 2, &
        & 3, [8, 16], nfail, edge='kirchhoff')
+  call converges('Kirchhoff''s plate free at x = 1 and y = 1 under its corner''s force, B-splines of degree 3', 's', &
+       & 2, 3, [8, 16], nfail, edge='corner')
+  call converges('Kirchhoff''s plate free at x = 1 and y = 1 under its corner''s force, Bogner, Fox and Schmit', &
+       & 'b', 2, 3, [8, 16], nfail, edge='corner')
   if (nfail > 0) error stop 1
 
 contains
@@ -166,7 +179,8 @@ contains
   ! n segments of a line; 'b', the vertex jets of order one on the
   ! quadrangles of n cells a side. The plate's edge x = 1: 'simple', its
   ! value and moment; 'kirchhoff' and 'laminate', Kirchhoff's plate free
-  ! there, its moment M_xx and its effective shear.
+  ! there, its moment M_xx and its effective shear; 'corner', free there
+  ! and at y = 1, and its corner (1, 1) under its force 2 M_xy.
   !===================================================================!
 
   real(dp) function clamped_error(method, dimension, p, n, edge) result(error)
@@ -174,10 +188,11 @@ contains
     character(len=*), intent(in) :: method, edge
     integer         , intent(in) :: dimension, p, n
 
-    type(continuous_manifold) :: omega, initial
+    type(continuous_manifold) :: omega, initial, free_x
     type(discrete_manifold)   :: omega_h
     type(continuous_field)    :: t, x, y, u, u_exact, exact, square, law, law_exact, moment, moment_exact
     type(continuous_field)    :: shear, shear_exact, m(3), m_exact(3), at_edge(2), at_edge_exact(2), clamped(4)
+    type(continuous_field), allocatable :: at_x0(:), at_y0(:)
     real(dp)                  :: rigidities(6)
     character(len=32)         :: file
     type(continuous_residual) :: residual
@@ -226,10 +241,10 @@ contains
        y         = omega % coordinate('y')
        u_exact      = cos(0.7_dp * x + 0.4_dp) * sin(0.9_dp * y + 0.5_dp) + x * y**2 / 2.0_dp &
             &       + sin(pi * x)**2 * sin(pi * y)**2 * cos(t)
-       if (edge == 'kirchhoff' .or. edge == 'laminate') then
+       if (edge == 'kirchhoff' .or. edge == 'laminate' .or. edge == 'corner') then
           ! the moments of the curvatures, the rigidities D11, D22, D12,
           ! D66, D16 and D26
-          if (edge == 'kirchhoff') then
+          if (edge == 'kirchhoff' .or. edge == 'corner') then
              rigidities = [1.0_dp, 1.0_dp, 0.3_dp, 0.35_dp, 0.0_dp, 0.0_dp]
           else
              rigidities = [1.0_dp, 0.8_dp, 0.3_dp, 0.35_dp, 0.1_dp, 0.05_dp]
@@ -261,7 +276,30 @@ contains
        clamped = [u - u_exact, u % derivative([x]) - u_exact % derivative([x]), &
             &     u % derivative([y]) - u_exact % derivative([y]), &
             &     u % derivative([x, y]) - u_exact % derivative([x, y])]
-       if (method == 'b') then
+       if (edge == 'corner') then
+          ! free at x = 1 and at y = 1 under the moment and the effective
+          ! shear of each, and at the corner (1, 1) where they meet under
+          ! its force 2 M_xy; clamped at x = 0 and y = 0
+          free_x = omega % boundary(x, 1.0_dp)
+          if (method == 'b') then
+             at_x0 = clamped
+             at_y0 = clamped([1, 3, 2, 4])
+          else
+             at_x0 = clamped(1:2)
+             at_y0 = clamped([1, 3])
+          end if
+          residual = continuous_residual(omega, [law - law_exact % jet_form()]) &
+               &   + continuous_residual(initial, [u - u_exact]) &
+               &   + continuous_residual(omega % boundary(x, 0.0_dp), at_x0) &
+               &   + continuous_residual(omega % boundary(x, 1.0_dp), [at_edge(1) - at_edge_exact(1), &
+               &                         at_edge(2) - at_edge_exact(2)]) &
+               &   + continuous_residual(omega % boundary(y, 0.0_dp), at_y0) &
+               &   + continuous_residual(omega % boundary(y, 1.0_dp), [m(2) - m_exact(2), &
+               &                         m(2) % derivative([y]) + 2.0_dp * m(3) % derivative([x]) &
+               &                         - m_exact(2) % derivative([y]) - 2.0_dp * m_exact(3) % derivative([x])]) &
+               &   + continuous_residual(free_x % boundary(y, 1.0_dp), &
+               &                         [2.0_dp * (m(3) - m_exact(3))])
+       else if (method == 'b') then
           residual = continuous_residual(omega, [law - law_exact % jet_form()]) &
                &   + continuous_residual(initial, [u - u_exact]) &
                &   + continuous_residual(omega % boundary(x, 0.0_dp), clamped) &

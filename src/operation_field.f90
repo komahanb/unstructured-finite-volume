@@ -80,6 +80,10 @@ module operation_field
      type(token) :: parent
      integer     :: face_axis  = 0
      real(dp)    :: face_value = 0.0_dp
+     ! of the intersection of faces of space, the further faces it lies
+     ! on, their coordinates and values; none for a face alone
+     integer , allocatable :: meets_axis(:)
+     real(dp), allocatable :: meets_value(:)
 
    contains
 

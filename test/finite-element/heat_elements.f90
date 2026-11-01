@@ -4,27 +4,30 @@
 !
 !      u_t - div(k grad u) - f = 0      on [0, T] x B,   k = 1 + x / 2,
 !
-! B the unit square, u on its faces and at t = 0 the exact
-! solution's, T = 1/2, f the law applied to the exact solution
+! B the unit square, u at t = 0 and on its faces x = 0, y = 0 and y = 1
+! the exact solution's, and on the face x = 1 its flux (1 + x/2) u_x, a
+! natural condition, T = 1/2, f the law applied to the exact solution
 !
-!      u = cos(0.7 x + 0.4) sin(0.9 y + 0.5) + sin(pi x) sin(pi y) cos(t),
+!      u = cos(0.7 x + 0.4) sin(0.9 y + 0.5) + sin(pi x / 2) sin(pi y) cos(t),
 !
 ! not zero on the faces, so that the law reads how each basis states
 ! the data there: the lattice values at their nodes, the splines by
 ! the interpolant at the Greville abscissae of each face's trace
-! (face_rows, operation_isogeometric). The data on the faces are
-! constant in time: under data that vary in time on the faces a
-! family's stages, of the first order, lower its order there, an
-! error of the march and not of the basis (the cubics' error at 16
-! spans is then the time's at 21 instants).
+! (face_rows, operation_isogeometric), and the flux by its work on the
+! face through the face's quadrature (natural_load,
+! operation_lagrangian). The data on the faces are constant in time,
+! the part that varies in time zero on them with its flux on x = 1:
+! under data that vary in time on the faces a family's stages, of the
+! first order, lower its order there, an error of the march and not of
+! the basis. The time by Hairer and Wanner's DIRK of the fourth order,
+! its error below the space's; the error is measured in L2 over the
+! square at T, where the weights are the space's, all positive (over
+! the manifold the family's weights, some negative, integrate an error
+! below theirs to a negative number).
 !
-! the law in flux form and the time by Hairer and Wanner's DIRK of the
-! fourth order, its error below the space's; the error is measured in
-! L2 over the square at T, where the weights are the space's, all
-! positive (over the manifold the family's weights, some negative,
-! integrate an error below theirs to a negative number). The region is discretized
-! at the nodes of the lattice values of degree p on the cells of a mesh
-! of quadrangles or triangles,
+! The region is discretized at the nodes of the lattice values of
+! degree p on the cells of a mesh of quadrangles, of triangles, or of
+! both, the square's half x < 1/2 of quadrangles (mixed.geo),
 !
 !      omega_h = omega % discretize(time=..., space=nodes(mesh(file), p))
 !      R_h     = residual % discretize(omega_h, time=..., space=finite_element(degree=p))
@@ -38,17 +41,23 @@
 !      omega_h = omega % discretize(time=..., space=control_points(patch))
 !      R_h     = residual % discretize(omega_h, time=..., space=isogeometric(patch))
 !
-! On a line, the interval [0, 1], the law is u_t - (k u_x)_x - f = 0
-! and u = cos(0.7 x + 0.4) + sin(pi x) cos(t), discretized at the
-! nodes of the lattice values of degree p on the segments between n + 1
-! points,
+! In three coordinates B is the unit cube of hexahedra beside prisms,
+! its layers along z (mixed.geo with solid = 1), and
+! u = cos(0.7 x + 0.4) sin(0.9 y + 0.5) cos(0.6 z + 0.2)
+!   + sin(pi x / 2) sin(pi y) sin(pi z) cos(t), its flux on x = 1 and
+! its values on the other faces. On a line, the interval [0, 1], the
+! law is u_t - (k u_x)_x - f = 0 and u = cos(0.7 x + 0.4)
+! + sin(pi x / 2) cos(t), u at x = 0 and the flux k u_x at x = 1 the
+! exact solution's, discretized at the nodes of the lattice values of
+! degree p on the segments between n + 1 points,
 !
 !      omega_h = omega % discretize(time=..., space=nodes(points(n + 1), p))
 !
 ! The error falls at the order p + 1 as the cells or the spans are
 ! halved; each case prints its errors and its rate, the splines from 8
-! spans, where their rates have settled. The meshes square_q*.msh and square_t*.msh are made by run.sh
-! from square.geo.
+! spans, where their rates have settled. run.sh makes the meshes,
+! square_q*.msh and square_t*.msh from the square of graph-scheme and
+! mixed_s*.msh and mixed_c*.msh from mixed.geo.
 !=====================================================================!
 
 program heat_elements
@@ -74,6 +83,9 @@ program heat_elements
   call converges('the values of degree 2 on quadrangles', 'q', 2, [4, 8], nfail)
   call converges('the values of degree 2 on triangles', 't', 2, [4, 8], nfail)
   call converges('the values of degree 3 on quadrangles', 'q', 3, [4, 8], nfail)
+  call converges('the values of degree 2 on quadrangles beside triangles', 'm', 2, [4, 8], nfail)
+  call converges('the values of degree 3 on quadrangles beside triangles', 'm', 3, [4, 8], nfail)
+  call converges('the values of degree 2 on hexahedra beside prisms', 'c', 2, [2, 4], nfail)
   call converges('the values of degree 2 on a line', 'l', 2, [8, 16], nfail)
   call converges('the values of degree 3 on a line', 'l', 3, [8, 16], nfail)
   call converges('B-splines of degree 2', 's', 2, [8, 16], nfail)
@@ -98,6 +110,8 @@ contains
     do k = 1, 2
        if (method == 'l') then
           error(k) = line_error(p, divisions(k))
+       else if (method == 'c') then
+          error(k) = solid_error(p, divisions(k))
        else
           error(k) = heat_error(method, p, divisions(k))
        end if
@@ -116,9 +130,9 @@ contains
 
   !===================================================================!
   ! Returns the error in L2 over the square at T of the heat equation
-  ! by the basis of the method ('q' or 't', the lattice
-  ! values of degree p on the mesh of n cells a side; 's', a B-spline
-  ! patch of degree p of n spans a side)
+  ! by the basis of the method ('q', 't' or 'm', the lattice values of
+  ! degree p on the mesh of n cells a side of quadrangles, triangles or
+  ! both; 's', a B-spline patch of degree p of n spans a side)
   !===================================================================!
 
   real(dp) function heat_error(method, p, n) result(error)
@@ -144,13 +158,14 @@ contains
        omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
     else
        write(file,'(a,a,i0,a)') 'square_', method, n, '.msh'
+       if (method == 'm') write(file,'(a,i0,a)') 'mixed_s', n, '.msh'
        omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh(trim(file)), p))
     end if
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     y       = omega % coordinate('y')
     initial = omega % boundary(t, 0.0_dp)
-    u_exact = cos(0.7_dp * x + 0.4_dp) * sin(0.9_dp * y + 0.5_dp) + sin(pi * x) * sin(pi * y) * cos(t)
+    u_exact = cos(0.7_dp * x + 0.4_dp) * sin(0.9_dp * y + 0.5_dp) + sin(pi * x / 2.0_dp) * sin(pi * y) * cos(t)
     exact   = continuous_field(omega, [u_exact])
     u       = omega % unknown('u')
 
@@ -164,7 +179,7 @@ contains
     r  = continuous_residual(omega, [u % derivative([t]) - flux_law - (u_exact % derivative([t]) - flux_exact)])
     ic = continuous_residual(initial, [u - u_exact])
     residual = r + ic + continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact]) &
-         &   + continuous_residual(omega % boundary(x, 1.0_dp), [u - u_exact]) &
+         &   + continuous_residual(omega % boundary(x, 1.0_dp), [q(1) - q_exact(1)]) &
          &   + continuous_residual(omega % boundary(y, 0.0_dp), [u - u_exact]) &
          &   + continuous_residual(omega % boundary(y, 1.0_dp), [u - u_exact])
     square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
@@ -184,6 +199,69 @@ contains
   end function heat_error
 
   !===================================================================!
+  ! Returns the error in L2 over the cube at T of the heat equation by
+  ! the lattice values of degree p on the hexahedra and prisms of n
+  ! cells a side
+  !===================================================================!
+
+  real(dp) function solid_error(p, n) result(error)
+
+    integer, intent(in) :: p, n
+
+    type(continuous_manifold) :: omega, initial
+    type(discrete_manifold)   :: omega_h
+    type(continuous_field)    :: t, x, y, z, u, u_exact, exact, square, flux_law, flux_exact, q(3), q_exact(3)
+    type(continuous_residual) :: residual
+    type(discrete_field)      :: estimate, solution, functional
+    type(discrete_residual)   :: R_h
+    type(chain)               :: schemes
+    real(dp)                  :: J(1)
+    integer                   :: k
+    character(len=32)         :: file
+
+    omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('cube.geo'))
+    write(file,'(a,i0,a)') 'mixed_c', n, '.msh'
+    omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh(trim(file)), p))
+    t       = omega % coordinate('t')
+    x       = omega % coordinate('x')
+    y       = omega % coordinate('y')
+    z       = omega % coordinate('z')
+    initial = omega % boundary(t, 0.0_dp)
+    u_exact = cos(0.7_dp * x + 0.4_dp) * sin(0.9_dp * y + 0.5_dp) * cos(0.6_dp * z + 0.2_dp) &
+         &  + sin(pi * x / 2.0_dp) * sin(pi * y) * sin(pi * z) * cos(t)
+    exact   = continuous_field(omega, [u_exact])
+    u       = omega % unknown('u')
+
+    ! the law in flux form, f the law applied to the exact solution
+    q(1)       = (1.0_dp + x / 2.0_dp) * u % derivative([x])
+    q(2)       = (1.0_dp + x / 2.0_dp) * u % derivative([y])
+    q(3)       = (1.0_dp + x / 2.0_dp) * u % derivative([z])
+    q_exact(1) = (1.0_dp + x / 2.0_dp) * u_exact % derivative([x])
+    q_exact(2) = (1.0_dp + x / 2.0_dp) * u_exact % derivative([y])
+    q_exact(3) = (1.0_dp + x / 2.0_dp) * u_exact % derivative([z])
+    flux_law   = q(1) % derivative([x]) + q(2) % derivative([y]) + q(3) % derivative([z])
+    flux_exact = q_exact(1) % derivative([x]) + q_exact(2) % derivative([y]) + q_exact(3) % derivative([z])
+    residual = continuous_residual(omega, [u % derivative([t]) - flux_law - (u_exact % derivative([t]) - flux_exact)]) &
+         &   + continuous_residual(initial, [u - u_exact]) &
+         &   + continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact]) &
+         &   + continuous_residual(omega % boundary(x, 1.0_dp), [q(1) - q_exact(1)]) &
+         &   + continuous_residual(omega % boundary(y, 0.0_dp), [u - u_exact]) &
+         &   + continuous_residual(omega % boundary(y, 1.0_dp), [u - u_exact]) &
+         &   + continuous_residual(omega % boundary(z, 0.0_dp), [u - u_exact]) &
+         &   + continuous_residual(omega % boundary(z, 1.0_dp), [u - u_exact])
+    square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
+
+    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    estimate = exact % discretize(omega_h)
+    R_h      = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
+    call R_h % minimize(estimate, solution)
+    functional = square % at(solution)
+    call functional % values(J)
+    error = sqrt(2.0_dp * J(1))
+
+  end function solid_error
+
+  !===================================================================!
   ! Returns the error in L2 over the line at T of the heat equation by
   ! the lattice values of degree p on n segments
   !===================================================================!
@@ -194,7 +272,7 @@ contains
 
     type(continuous_manifold) :: omega, initial
     type(discrete_manifold)   :: omega_h
-    type(continuous_field)    :: t, x, u, u_exact, exact, square, flux_law, flux_exact
+    type(continuous_field)    :: t, x, u, u_exact, exact, square, flux_law, flux_exact, q, q_exact
     type(continuous_residual) :: residual
     type(discrete_field)      :: estimate, solution, functional
     type(discrete_residual)   :: R_h
@@ -207,19 +285,19 @@ contains
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     initial = omega % boundary(t, 0.0_dp)
-    u_exact = cos(0.7_dp * x + 0.4_dp) + sin(pi * x) * cos(t)
+    u_exact = cos(0.7_dp * x + 0.4_dp) + sin(pi * x / 2.0_dp) * cos(t)
     exact   = continuous_field(omega, [u_exact])
     u       = omega % unknown('u')
 
     ! the law in flux form, f the law applied to the exact solution
-    flux_law   = (1.0_dp + x / 2.0_dp) * u % derivative([x])
-    flux_exact = (1.0_dp + x / 2.0_dp) * u_exact % derivative([x])
-    flux_law   = flux_law % derivative([x])
-    flux_exact = flux_exact % derivative([x])
+    q          = (1.0_dp + x / 2.0_dp) * u % derivative([x])
+    q_exact    = (1.0_dp + x / 2.0_dp) * u_exact % derivative([x])
+    flux_law   = q % derivative([x])
+    flux_exact = q_exact % derivative([x])
     residual = continuous_residual(omega, [u % derivative([t]) - flux_law - (u_exact % derivative([t]) - flux_exact)]) &
          &   + continuous_residual(initial, [u - u_exact]) &
          &   + continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact]) &
-         &   + continuous_residual(omega % boundary(x, 1.0_dp), [u - u_exact])
+         &   + continuous_residual(omega % boundary(x, 1.0_dp), [q - q_exact])
     square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
 
     schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])

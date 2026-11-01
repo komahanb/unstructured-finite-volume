@@ -10,9 +10,13 @@
 ! An element is a triple, a cell, a space and the functionals:
 !
 !      cell          the reference segment, triangle, quadrangle,
-!                    tetrahedron or hexahedron, and its vertices
-!      space         polynomials: P1 on a simplex; on a segment and a
-!                    box Q_n, every product of powers each at most n
+!                    tetrahedron, hexahedron, prism or pyramid, and its
+!                    vertices
+!      space         polynomials: P_p on a simplex; on a segment and a
+!                    box Q_n, every product of powers each at most n;
+!                    on a prism P_p of the triangle times P_p of the
+!                    segment; on a pyramid 1, x, y, z and the rational
+!                    x y / (1 - z), its values at the vertices
 !      functionals   the coefficients: L_c(f) = d^alpha_c f at the
 !                    vertex v_c
 !
@@ -43,8 +47,11 @@
 ! the nodes of a lattice of the cell, at its vertices, along its edges,
 ! on its faces and inside it: on a segment and a box the product of
 ! the p + 1 Gauss-Lobatto points of the segment, the space Q_p, the
-! spectral element; on a simplex the points of barycentric coordinates
-! k / p, the space P_p. Degree one is the values at the vertices.
+! spectral element; on a simplex the lattice of the barycentric indices
+! summing to p, each node placed by its support alone, the
+! Gauss-Lobatto points along every edge (simplex_node), the space P_p;
+! on a prism the triangle's lattice times the segment's. Degree one is
+! the values at the vertices.
 !
 !      quadrangle, degree 3            triangle, degree 3
 !
@@ -84,20 +91,34 @@
 !         | .  .  .|                   | .  .  .
 !       0 +--------+ xi_1            0 +--------+ xi_1
 !
-! The map. An element of values alone in several coordinates maps the
-! reference cell onto a cell by the basis of the values at its
-! vertices,
+! The map. An element of values alone maps the reference cell onto a
+! cell by a geometry, the basis of the values at its vertices unless
+! another is given, a lattice of a higher degree for a curved cell,
 !
-!      x(xi)  =  sum over the vertices v of  psi_v(xi) x_v ,
+!      x(xi)  =  sum over the geometry's coefficients i of  g_i(xi) x_i ,
 !
-! the derivatives along x those along xi through the inverse transpose
-! of the jacobian, to the first order. An element whose coefficients
-! read derivatives keeps the family of its functionals only under a
-! scaling along the axes, x = x_1 + h xi componentwise, so its cell is
-! the reference cell scaled (on a line every cell is), and the basis
-! of the coefficient alpha is the reference's times h^alpha:
+! in a space of the cell's dimension or more, a curve or a surface in
+! space among them: with J = dx / dxi, the metric G = J^T J, the
+! measure sqrt(det G), P = J G^-1 and the connection P^T d2x/dxi2, the
+! gradient along the cell P dphi/dxi and the Hessian P (d2phi/dxi2 -
+! Gamma^k dphi/dxi_k) P^T (mapped, mapped_point). An element whose
+! coefficients read derivatives keeps the family of its functionals
+! only under a scaling along the axes, x = x_1 + h xi componentwise, so
+! its cell is the reference cell scaled (on a line every cell is), and
+! the basis of the coefficient alpha is the reference's times h^alpha:
 !
 !      d^beta phi_c / dx^beta  =  h^(alpha_c - beta)  d^beta psi_c / dxi^beta
+!
+! The faces. A face of a cell is a cell of one dimension lower on its
+! boundary, the image of the reference segment, triangle or
+! quadrangle by its vertices (face_vertices, face_tangents E), with a
+! rule of its own placed on it (face_rule); mapped with the cell, its
+! measure is sqrt(det((J E)^T J E)) and its outward conormal the unit
+! vector in the cell's tangent space normal to J E (conormal), where a
+! law's flux on the face is integrated.
+!
+!      hexahedron   x = 0  4 1 5 8     faces of a cell, each mapped
+!                   y = 0  1 2 6 5     by the cell's own geometry
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -115,7 +136,7 @@ module operation_reference_element
 
   public :: quadrature_rule, reference_element, element_table
   public :: CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID
-  public :: numbered_cells, mapped_point
+  public :: numbered_cells, mapped_point, conormal
 
   ! The kinds of a cell, numbered as a mesh file numbers them
   integer, parameter :: CELL_SEGMENT = 1, CELL_TRIANGLE = 2, CELL_QUADRANGLE = 3, CELL_TETRAHEDRON = 4
@@ -183,6 +204,10 @@ module operation_reference_element
      procedure :: jet
      procedure :: tabulated
      procedure :: numbered
+     procedure :: num_faces
+     procedure :: face_vertices
+     procedure :: face_rule
+     procedure :: face_tangents
 
   end type reference_element
 
@@ -1213,6 +1238,183 @@ contains
     end associate
 
   end subroutine mapped
+
+  !===================================================================!
+  ! Returns the number of faces of the reference cell, the cells of one
+  ! dimension lower on its boundary: two points of a segment, three
+  ! edges of a triangle, four of a quadrangle, four triangles of a
+  ! tetrahedron, six quadrangles of a hexahedron, two triangles and
+  ! three quadrangles of a prism, one quadrangle and four triangles of a
+  ! pyramid
+  !===================================================================!
+
+  pure integer function num_faces(this)
+    class(reference_element), intent(in) :: this
+    integer, parameter :: count(7) = [2, 3, 4, 4, 6, 5, 5]
+    num_faces = count(this % kind)
+  end function num_faces
+
+  !===================================================================!
+  ! Returns the reference vertices of the face f, in an order that
+  ! parametrizes it, v_1 + eta_1 (v_2 - v_1) + eta_2 (v_last - v_1),
+  ! eta on the reference segment, triangle or quadrangle:
+  !
+  !      hexahedron   z = 0  1 2 3 4    z = 1  5 6 7 8    y = 0  1 2 6 5
+  !                   x = 1  2 3 7 6    y = 1  3 4 8 7    x = 0  4 1 5 8
+  !===================================================================!
+
+  pure function face_vertices(this, f) result(v)
+    class(reference_element), intent(in) :: this
+    integer                 , intent(in) :: f
+    integer, allocatable                 :: v(:)
+    select case (this % kind)
+    case (CELL_SEGMENT)
+       v = [f]
+    case (CELL_TRIANGLE)
+       v = [f, mod(f, 3) + 1]
+    case (CELL_QUADRANGLE)
+       v = [f, mod(f, 4) + 1]
+    case (CELL_TETRAHEDRON)
+       select case (f)
+       case (1); v = [1, 2, 3]
+       case (2); v = [1, 2, 4]
+       case (3); v = [2, 3, 4]
+       case default; v = [1, 3, 4]
+       end select
+    case (CELL_HEXAHEDRON)
+       select case (f)
+       case (1); v = [1, 2, 3, 4]
+       case (2); v = [5, 6, 7, 8]
+       case (3); v = [1, 2, 6, 5]
+       case (4); v = [2, 3, 7, 6]
+       case (5); v = [3, 4, 8, 7]
+       case default; v = [4, 1, 5, 8]
+       end select
+    case (CELL_PRISM)
+       select case (f)
+       case (1); v = [1, 2, 3]
+       case (2); v = [4, 5, 6]
+       case (3); v = [1, 2, 5, 4]
+       case (4); v = [2, 3, 6, 5]
+       case default; v = [3, 1, 4, 6]
+       end select
+    case default
+       select case (f)
+       case (1); v = [1, 2, 3, 4]
+       case (2); v = [1, 2, 5]
+       case (3); v = [2, 3, 5]
+       case (4); v = [3, 4, 5]
+       case default; v = [4, 1, 5]
+       end select
+    end select
+  end function face_vertices
+
+  !===================================================================!
+  ! Returns the tangents of the face f of the reference cell, the
+  ! derivatives of its parametrization along eta, one column each: none
+  ! on a point of a segment
+  !===================================================================!
+
+  pure function face_tangents(this, f) result(e)
+    class(reference_element), intent(in) :: this
+    integer                 , intent(in) :: f
+    real(dp), allocatable                :: e(:,:)
+    integer , allocatable                :: v(:)
+    v = this % face_vertices(f)
+    allocate(e(this % dimension, this % dimension - 1))
+    if (this % dimension > 1) e(:, 1) = this % vertex(:, v(2)) - this % vertex(:, v(1))
+    if (this % dimension > 2) e(:, 2) = this % vertex(:, v(size(v))) - this % vertex(:, v(1))
+  end function face_tangents
+
+  !===================================================================!
+  ! Returns a rule on the face f of the reference cell: Gauss-Legendre
+  ! of n points on an edge, the collapsed rule on a triangle, the
+  ! product on a quadrangle, its points placed on the face by its
+  ! parametrization and its weights in eta; the one vertex, of weight
+  ! one, on a point. The measure of the face at a point of a mapped
+  ! cell is sqrt(det((J E)^T J E)), J the cell's tangent and E the
+  ! face's (face_tangents).
+  !===================================================================!
+
+  function face_rule(this, f, n) result(rule)
+    class(reference_element), intent(in) :: this
+    integer                 , intent(in) :: f, n
+    type(quadrature_rule)                :: rule
+    type(quadrature_rule)                :: on_face
+    real(dp), allocatable                :: e(:,:)
+    integer , allocatable                :: v(:)
+    integer                              :: q
+    v = this % face_vertices(f)
+    e = this % face_tangents(f)
+    select case (this % dimension)
+    case (1)
+       allocate(rule % point(1, 1), rule % weight(1))
+       rule % point(:, 1) = this % vertex(:, v(1))
+       rule % weight      = 1.0_dp
+       return
+    case (2)
+       on_face = quadrature_rule(CELL_SEGMENT, n)
+    case default
+       on_face = quadrature_rule(merge(CELL_TRIANGLE, CELL_QUADRANGLE, size(v) == 3), n)
+    end select
+    allocate(rule % point(this % dimension, on_face % num_points()))
+    rule % weight = on_face % weight
+    do q = 1, on_face % num_points()
+       rule % point(:, q) = this % vertex(:, v(1)) + matmul(e, on_face % point(:, q))
+    end do
+  end function face_rule
+
+  !===================================================================!
+  ! Returns the measure of a face at a point of a mapped cell and its
+  ! outward conormal: the cell's tangent jacobian (n rows, d columns),
+  ! the face's tangents e (d rows, d - 1 columns) and outward a vector
+  ! from the cell's inside toward the face. The conormal is the unit
+  ! vector in the cell's tangent space normal to the face, the outward
+  ! normal of a cell of the space's own dimension:
+  !
+  !      F = J e,   measure = sqrt(det(F^T F)),   normal _|_ F in span(J)
+  !===================================================================!
+
+  pure subroutine conormal(jacobian, e, outward, measure, normal)
+    real(dp), intent(in)  :: jacobian(:,:), e(:,:), outward(:)
+    real(dp), intent(out) :: measure, normal(:)
+    real(dp), allocatable :: f(:,:), basis(:,:), w(:)
+    real(dp)              :: metric(3, 3), inverse(3, 3), largest
+    integer               :: k, a, m, n, d
+    n = size(jacobian, 1)
+    d = size(jacobian, 2)
+    m = size(e, 2)
+    f = matmul(jacobian, e)
+    measure = 1.0_dp
+    if (m > 0) then
+       metric = 0.0_dp
+       metric(1:m, 1:m) = matmul(transpose(f), f)
+       call inverted(metric, m, inverse, measure)
+       measure = sqrt(measure)
+    end if
+    ! the face's tangents made orthonormal, then the cell's tangent
+    ! farthest from them, its part normal to the face
+    allocate(basis(n, m), w(n))
+    do k = 1, m
+       w = f(:, k)
+       do a = 1, k - 1
+          w = w - dot_product(basis(:, a), w) * basis(:, a)
+       end do
+       basis(:, k) = w / norm2(w)
+    end do
+    largest = -1.0_dp
+    do a = 1, d
+       w = jacobian(:, a)
+       do k = 1, m
+          w = w - dot_product(basis(:, k), w) * basis(:, k)
+       end do
+       if (norm2(w) > largest) then
+          largest = norm2(w)
+          normal  = w / norm2(w)
+       end if
+    end do
+    if (dot_product(normal, outward) < 0.0_dp) normal = -normal
+  end subroutine conormal
 
   !===================================================================!
   ! Maps the jets of a basis at one point by a geometry, the chain rule

@@ -123,7 +123,7 @@ module view_mesh_geometry
        &   reshape([1,5,8,4, 2,3,7,6, 5,6,7,8, 1,4,3,2, 7,3,4,8, 1,2,6,5], [4, 6])), &
        ! 6: a 6-node prism, three quadrangles and two triangles
        & element_kind(3, 6, 5, 13, [4, 4, 4, 3, 3, 0], &
-       &   reshape([1,4,5,6, 1,3,6,4, 2,5,6,3, 1,2,3,0, 4,6,5,0, 0,0,0,0], [4, 6])), &
+       &   reshape([1,2,5,4, 1,3,6,4, 2,5,6,3, 1,2,3,0, 4,6,5,0, 0,0,0,0], [4, 6])), &
        ! 7: a 5-node pyramid, one quadrangle and four triangles
        & element_kind(3, 5, 5, 14, [4, 3, 3, 3, 3, 0], &
        &   reshape([1,2,3,4, 1,2,5,0, 2,3,5,0, 3,4,5,0, 1,5,4,0, 0,0,0,0], [4, 6])), &

@@ -34,7 +34,10 @@
 ! abscissae of the face's trace, at the order p + 1 of the patch. A
 ! condition on the value takes the row of the face's point, on a
 ! derivative of the order o the row of the control point o places
-! inward, the clamped edge of a plate its two outer layers.
+! inward, the clamped edge of a plate its two outer layers. A
+! condition on a derivative above the order the law determines states
+! a flux, a natural condition, and enters the law's rows by its work on
+! the face, at the patch's rule on the face's spans (face_quadrature).
 !
 !      face   o----o----o----o      u   = g   the row of the face's point
 !             |    |    |    |      u_n = g'  the row of the point
@@ -48,7 +51,8 @@ module operation_isogeometric
   use util_precision                    , only : dp
   use view_mesh                         , only : mesh, values_of
   use operation_stencil                 , only : stencil
-  use operation_reference_element       , only : quadrature_rule, CELL_SEGMENT, CELL_QUADRANGLE, CELL_HEXAHEDRON
+  use operation_reference_element       , only : quadrature_rule, conormal, CELL_SEGMENT, CELL_QUADRANGLE, &
+       & CELL_HEXAHEDRON
   use operation_spline                  , only : spline_patch
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested
 
@@ -72,6 +76,7 @@ module operation_isogeometric
      procedure :: projects
      procedure :: elements
      procedure :: face_rows
+     procedure :: face_quadrature
 
   end type isogeometric
 
@@ -288,5 +293,123 @@ contains
     end associate
 
   end subroutine face_rows
+
+  !===================================================================!
+  ! Returns the quadrature of a face of the region (face_quadrature,
+  ! derivative_approximation): the face is a face of the patch, a
+  ! parameter a at one end of its domain; each span along it, at the
+  ! product of Gauss-Legendre rules of p + 1 points in the other
+  ! parameters, the patch's basis there (jets_at), the face's measure
+  ! and the outward normal (conormal), the span's tangents along the
+  ! other parameters its own
+  !===================================================================!
+
+  function face_quadrature(this, cells, on_face, order, derivatives) result(set)
+
+    class(isogeometric), intent(in) :: this
+    type(mesh)         , intent(in) :: cells
+    integer            , intent(in) :: on_face(:), order, derivatives
+    type(element_quadrature)        :: set
+
+    type(quadrature_rule) :: rule
+    real(dp), allocatable :: jet(:,:), tangent(:,:), e_face(:,:), u(:)
+    integer , allocatable :: index(:,:), global(:), beta(:,:), other(:), span(:)
+    real(dp)              :: measure, normal(3), width(3), end_value
+    integer               :: n, d, nl, a, k, b, o, axis, last, q, s, ns, nsites, i1, i2, inward
+
+    associate (u1 => order, patch => this % patch)
+      if (cells % num_vertices() /= patch % num_points()) then
+         error stop 'operation_isogeometric: the region is discretized at the control points of the patch, &
+              &control_points(patch)'
+      end if
+      n  = size(patch % point, 1)
+      d  = patch % dimension
+      nl = patch % num_local()
+      ! the parameter of the face, as face_rows finds it
+      allocate(index(3, size(on_face)))
+      do k = 1, size(on_face)
+         index(:, k) = patch % net_indices(on_face(k))
+      end do
+      axis = 0
+      do a = 1, d
+         last = patch % axis(a) % num_functions()
+         if (all(index(a, :) == 1) .or. all(index(a, :) == last)) then
+            axis = a
+            exit
+         end if
+      end do
+      if (axis == 0) then
+         error stop 'operation_isogeometric: a face of the region is a face of the patch, its control points at &
+              &one end of the net along a parameter'
+      end if
+      inward = merge(1, -1, index(axis, 1) == 1)
+      associate (along => patch % axis(axis))
+        end_value = merge(along % knot(along % degree), along % knot(along % num_functions()), inward == 1)
+      end associate
+      other = pack([(a, a = 1, d)], [(a /= axis, a = 1, d)])
+      ! the value and the derivatives of the orders 1 .. derivatives
+      ! along each axis in turn, as the elements
+      allocate(beta(n, 1 + n * derivatives), source=0)
+      b = 1
+      do a = 1, n
+         do o = 1, derivatives
+            b = b + 1
+            beta(a, b) = o
+         end do
+      end do
+      if (d == 1) then
+         allocate(rule % point(0, 1), rule % weight(1))
+         rule % weight = 1.0_dp
+      else
+         rule = quadrature_rule(merge(CELL_SEGMENT, CELL_QUADRANGLE, d == 2), this % order)
+      end if
+      ! the spans along the other parameters, all of their pairs
+      allocate(span(2), source=1)
+      do k = 1, size(other)
+         span(k) = patch % axis(other(k)) % num_spans()
+      end do
+      nsites = product(span(1:size(other))) * rule % num_points()
+      set % dimension   = n
+      set % order       = 0
+      set % derivatives = derivatives
+      allocate(set % node(nl, nsites), set % weight(1, nsites), set % position(n, 1, nsites))
+      allocate(set % basis(0:n * derivatives, 0:0, nl, 1, nsites), set % normal(n, nsites))
+      allocate(u(d), e_face(d, d - 1))
+      ns = 0
+      do i1 = 1, merge(span(1), 1, size(other) >= 1)
+         do i2 = 1, merge(span(2), 1, size(other) >= 2)
+            e_face = 0.0_dp
+            width  = 1.0_dp
+            do k = 1, size(other)
+               associate (along => patch % axis(other(k)))
+                 s        = along % span_knot(merge(i1, i2, k == 1))
+                 width(k) = along % knot(s + 1) - along % knot(s)
+                 e_face(other(k), k) = width(k)
+               end associate
+            end do
+            do q = 1, rule % num_points()
+               u(axis) = end_value
+               do k = 1, size(other)
+                  associate (along => patch % axis(other(k)))
+                    s = along % span_knot(merge(i1, i2, k == 1))
+                    u(other(k)) = along % knot(s) + width(k) * rule % point(k, q)
+                  end associate
+               end do
+               call patch % jets_at(u, beta, jet, global, tangent)
+               call conormal(tangent, e_face, -real(inward, dp) * tangent(:, axis), measure, normal(1:n))
+               ns = ns + 1
+               set % node(:, ns)        = global
+               set % weight(1, ns)      = rule % weight(q) * measure
+               set % position(:, 1, ns) = patch % position_at(u)
+               set % normal(:, ns)      = normal(1:n)
+               do b = 1, size(beta, 2)
+                  set % basis(b - 1, 0, :, 1, ns) = jet(b, :)
+               end do
+            end do
+         end do
+      end do
+    end associate
+
+  end function face_quadrature
 
 end module operation_isogeometric

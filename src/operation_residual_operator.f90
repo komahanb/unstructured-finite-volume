@@ -112,6 +112,11 @@ module operation_residual_operator
   !
   !      node tuples --basis--> tuple at site s --rule j--> value
   !      value x test --> row at(p_i) + coefficient_row(k, f) + 1
+  !
+  ! The load of the natural conditions, the data a condition on a face
+  ! states of a flux the law differentiates, tested on the face: the
+  ! value load_value(l) added to the row at(load_point(l)) +
+  ! load_row(l) + 1 of the residual, independent of the state.
   !-------------------------------------------------------------------!
 
   type :: projection
@@ -121,6 +126,9 @@ module operation_residual_operator
      integer , allocatable    :: tested(:,:)
      integer , allocatable    :: coefficient_row(:,:)
      integer , allocatable    :: formed(:,:)
+     integer , allocatable    :: load_point(:)
+     integer , allocatable    :: load_row(:)
+     real(dp), allocatable    :: load_value(:)
   end type projection
 
   !-------------------------------------------------------------------!
@@ -248,6 +256,7 @@ module operation_residual_operator
      procedure, private :: governed
      procedure, private :: governed_on_reals
      procedure, private :: governed_at_points
+     procedure, private :: loaded
      procedure, private :: physics_tangent
      procedure, private :: physics_variation
      procedure, private :: placed
@@ -1461,6 +1470,31 @@ contains
   end subroutine placed
 
   !===================================================================!
+  ! Adds the load of the natural conditions under a projection to its
+  ! rows, at the points the operator states; it is independent of the
+  ! state, so that every partial of it is zero
+  !===================================================================!
+
+  pure subroutine loaded(this, r)
+
+    class(residual_operator), intent(in)    :: this
+    real(dp)                , intent(inout) :: r(:)
+
+    integer :: l, p
+
+    if (.not. allocated(this % projected)) return
+    if (.not. allocated(this % projected % load_point)) return
+    associate (pr => this % projected)
+      do l = 1, size(pr % load_point)
+         p = pr % load_point(l)
+         if (p < 1) cycle
+         r(this % at(p) + pr % load_row(l) + 1) = r(this % at(p) + pr % load_row(l) + 1) + pr % load_value(l)
+      end do
+    end associate
+
+  end subroutine loaded
+
+  !===================================================================!
   ! Returns whether the physics is stated at point p
   !===================================================================!
 
@@ -1783,6 +1817,7 @@ contains
   !
   !      r  = S_1(x) + S_2(x)                  the stencils
   !      r(at(p) + primary(j) + 1) += rule_j   the physics at point p
+  !      r(row) += the load                    a natural condition's
   !      r(row) = x(row) - h(row)              a fixed row
   !      r(row) = the prescribed relation      a prescribed row
   !      r(row) += the other parts' terms      a summed row
@@ -1805,6 +1840,7 @@ contains
     call this % state_of(inputs, x, state)
     call this % discretized(inputs, state, x, r, governing)
     call this % placed(governing, r)
+    call this % loaded(r)
     r(this % fixed_rows) = x(this % fixed_rows) - this % fixed
     call this % write_prescribed(x, r, along=.false.)
     if (allocated(this % summed_by)) call this % summed_by % add_summed_rows(x, r)
@@ -2880,6 +2916,18 @@ contains
             if (.not. owned(place_of(p)) .or. pr % element_point(i, n) < 1) sub % element_point(i, m) = -place_of(p)
          end do
       end do
+      ! the load on the rows of the points the part owns
+      if (allocated(pr % load_point)) then
+         allocate(sub % load_point(0), sub % load_row(0), sub % load_value(0))
+         do n = 1, size(pr % load_point)
+            p = pr % load_point(n)
+            if (place_of(p) == 0) cycle
+            if (.not. owned(place_of(p))) cycle
+            sub % load_point = [sub % load_point, place_of(p)]
+            sub % load_row   = [sub % load_row, pr % load_row(n)]
+            sub % load_value = [sub % load_value, pr % load_value(n)]
+         end do
+      end if
     end associate
 
   end function projected_part

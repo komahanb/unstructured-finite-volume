@@ -3,7 +3,7 @@
 ! coordinates of a region: on a mesh of cells, how the jet an
 ! unknown's law reads is formed, and how the law is tested. The
 ! methods extend this one type, and the residual reads every method
-! through its four procedures:
+! through its five procedures:
 !
 !   derivative_rows   the relations among the components a point
 !                     stores: for each axis and each derivative the
@@ -23,6 +23,11 @@
 !                     derivatives at its nodes: the node whose row each
 !                     takes, and the derivatives as sums of the
 !                     coefficients through the basis.
+!   face_quadrature   the quadrature of a face of the region, for a
+!                     method that projects: each point of it an element
+!                     of one point over the nodes of its cell, with the
+!                     face's measure and the cell's outward normal, where
+!                     a natural condition's data enter the law's rows.
 !
 ! A method that places the law at the points has no elements: each of
 ! its points is an element of one node, whose basis is the identity
@@ -80,7 +85,8 @@ module operation_derivative_approximation
   ! coefficient.
   !
   ! The test function of a coefficient is its basis function divided
-  ! by its moment of the coefficient's order about the node, the
+  ! by its moment (moment(k, p)) of the coefficient's order about the
+  ! node, the
   ! integral of the basis function times (x - x_i)^o / o! along the
   ! coefficient's axis: test(d, k, i, q, e) is the weight times the
   ! test function's derivative d. The row of a coefficient is then the
@@ -103,6 +109,10 @@ module operation_derivative_approximation
      real(dp), allocatable :: position(:,:,:)
      real(dp), allocatable :: basis(:,:,:,:,:)
      real(dp), allocatable :: test(:,:,:,:,:)
+     ! the moment of each coefficient of each point; and on a face of
+     ! the region the outward normal of the cell at each site
+     real(dp), allocatable :: moment(:,:)
+     real(dp), allocatable :: normal(:,:)
 
    contains
 
@@ -132,6 +142,7 @@ module operation_derivative_approximation
      procedure :: projects
      procedure :: elements
      procedure :: face_rows
+     procedure :: face_quadrature
 
   end type derivative_approximation
 
@@ -208,6 +219,29 @@ contains
     real(dp), allocatable          , intent(out) :: weights(:,:,:)
     associate (u1 => this, u2 => cells, u3 => on_face, u4 => depth, u5 => beta); end associate
   end subroutine face_rows
+
+  !===================================================================!
+  ! Returns the quadrature of a face of the region, the nodes on_face on
+  ! it: each point of the face's rule a site, an element of one
+  ! quadrature point over the nodes of the cell it lies on, of the
+  ! cell's coefficients to the order given, its weight the face's
+  ! measure there, its position, the basis's jet there to the
+  ! derivatives given, and normal(:, s) the cell's outward normal. A
+  ! method that places the law at the points returns none.
+  !===================================================================!
+
+  function face_quadrature(this, cells, on_face, order, derivatives) result(set)
+    class(derivative_approximation), intent(in) :: this
+    type(mesh)                     , intent(in) :: cells
+    integer                        , intent(in) :: on_face(:), order, derivatives
+    type(element_quadrature)                    :: set
+    associate (u1 => this, u2 => cells, u3 => on_face); end associate
+    set % dimension   = 1
+    set % order       = order
+    set % derivatives = derivatives
+    allocate(set % node(0, 0), set % weight(0, 0), set % position(1, 0, 0), set % basis(0:0, 0:0, 0, 0, 0))
+    allocate(set % normal(1, 0))
+  end function face_quadrature
 
   !===================================================================!
   ! Returns the number of cells, zero when no nodes are stored
@@ -316,6 +350,8 @@ contains
           end do
        end do
     end do
+    allocate(set % moment(0:set % num_coefficients() - 1, size(moment, 2)))
+    set % moment = moment
     allocate(set % test, mold=set % basis)
     do e = 1, set % num_cells()
        do q = 1, set % num_quadrature_points()

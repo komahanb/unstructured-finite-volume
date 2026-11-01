@@ -69,6 +69,7 @@ module operation_lagrangian
   use operation_expression              , only : flux_form, coefficient_form, on_domain, paired
   use operation_expression              , only : operator(+), operator(-), operator(*), unknown, partial_derivative
   use operation_expression              , only : expression_vertex, VERTEX_LEAF, ARGUMENT_STATE, FIRST_COORDINATE
+  use operation_expression              , only : ARGUMENT_DESIGN, total_derivative
   use operation_domain                  , only : continuous_domain, discrete_domain
   use util_derivative_terms             , only : max_subset_width, derivative_terms, mixed_partial, coefficient, symmetric_terms
   use util_derivative_terms             , only : value
@@ -443,6 +444,7 @@ module operation_lagrangian
      procedure, private :: face_instant
      procedure, private :: face_row_moment
      procedure, private :: face_rows_of
+     procedure, private :: natural_load
      procedure, private :: space_face_relation
      procedure, private :: face_relation
      procedure, private :: condition_relation
@@ -6526,6 +6528,8 @@ contains
           end do
        end do
        call this % formed_components(projected % formed)
+       call this % natural_load(first, depth, nm, instant_moment, implicit_moment, block_graph, point_positions, &
+            & projected)
        rule_primary = [(primary(this % tested(1, j)), j = 1, size(this % tested, 2))]
        rule = this % flux
        laws = this % rule_laws
@@ -10054,9 +10058,10 @@ contains
     ! every node on the face, the coefficient it determines - the value,
     ! or a derivative along space to the element's order - in the row
     ! placed_order gives it at each moment. A
-    ! condition on a derivative above the element's order is natural:
-    ! the projection satisfies it through the terms of the integration
-    ! by parts, and it is not stated as a row. A method whose
+    ! condition on a derivative above the order the law determines is
+    ! natural: it states a flux, the projection satisfies it through the
+    ! terms of the integration by parts, a load in the law's rows
+    ! (natural_load), and it is not stated as a row. A method whose
     ! coefficients are not the field's value and derivatives at its
     ! nodes states the derivatives the condition reads through its
     ! basis (face_rows): at each node on the face the condition is the
@@ -10077,11 +10082,10 @@ contains
       on_face = this % points_on_face(j)
       do i = 1, size(this % condition(j) % equation)
          call read_through(j, i, on_face, read_as, time_order, highest, row_node, nodes, through)
-         if (allocated(row_node) .and. highest > this % elements % stated) then
-            error stop 'operation_lagrangian: under a projection on the cells a condition on a face fixes the &
-                 &derivatives below the order the law reads; a condition on a higher derivative is natural and &
-                 &is not stated'
-         end if
+         ! a condition on a derivative above the order the law
+         ! determines is natural: it states a flux, a load in the law's
+         ! rows (natural_load), and takes no row of its own
+         if (highest > this % elements % stated) cycle
          do m = 1, nm
             kind = moment_kind(m, first, depth, instant_moment, implicit_moment)
             if (kind == MOMENT_HISTORY) cycle
@@ -10177,6 +10181,8 @@ contains
             read_as(c)  = nb
          end if
       end do
+      ! a natural condition takes no row (natural_load)
+      if (highest > this % elements % stated) return
       call this % differences % face_rows(this % points % cells, on_face, highest, beta(:, 1:nb), row_node, nodes, &
            & through)
 
@@ -10201,6 +10207,7 @@ contains
          on_face = this % points_on_face(jj)
          do ii = 1, size(this % condition(jj) % equation)
             call read_through(jj, ii, on_face, read_as, time_order, highest, row_node, nodes, through)
+            if (highest > this % elements % stated) cycle
             do n = 1, size(on_face)
                coefficient = 0
                node        = on_face(n)
@@ -10225,6 +10232,196 @@ contains
     end subroutine taken_at_first_instant
 
   end subroutine face_rows_of
+
+  !===================================================================!
+  ! Returns the load of the natural conditions of a block projected on
+  ! the cells. The law in flux form tests each flux G_g, differentiated
+  ! o times along the coordinate c, with the o-th derivative of the
+  ! multiplier, and drops the terms its integration by parts leaves on
+  ! the faces:
+  !
+  !      integral of lambda d_c^o G   =   integral of d_c^o lambda G
+  !          + sum over k < o of (-1)^(o + k) on the faces of
+  !            n_c d_c^k lambda d_c^(o - 1 - k) G
+  !
+  ! with the law's own sign of the flux form. A condition on a face on
+  ! a derivative above the order the law determines states one of those
+  ! fluxes, d_c^m G = D, m < o, c the face's normal axis; on that face
+  ! the term of k = o - 1 - m is the condition's work, its data D
+  ! tested with d_c^k lambda, in the rows of the multiplier's
+  ! coefficients at every moment after the history:
+  !
+  !      r(node i, coefficient k)  +=  (-1)^(o + k) n_c w_s
+  !                                    d_c^k phi_i(x_s) / moment D(t, x_s)
+  !
+  ! over the sites s of the face's quadrature (face_quadrature), the
+  ! same test function the law's rows divide by their moment. The
+  ! condition r states the flux to a factor alpha, r = alpha (d_c^m G
+  ! - D): the two read the same components with proportional slopes,
+  ! and D = d_c^m G(0) - r(0) / alpha at zero state. Where no face
+  ! condition states a flux, its term is zero: the flux is zero there,
+  ! the homogeneous natural condition. Invalid input: a natural
+  ! condition that states none of the law's fluxes along its face's
+  ! normal, a method without a quadrature of the faces, or data that
+  ! read a design coordinate, whose design rate the load does not form.
+  !===================================================================!
+
+  subroutine natural_load(this, first, depth, nm, instant_moment, implicit_moment, graph, positions, projected)
+
+    class(discretization), intent(in)    :: this
+    integer              , intent(in)    :: first, depth, nm, instant_moment(:)
+    logical              , intent(in)    :: implicit_moment(:)
+    type(product_graph)  , intent(in)    :: graph
+    real(dp)             , intent(in)    :: positions(:,:)
+    type(projection)     , intent(inout) :: projected
+
+    type(element_quadrature) :: faces
+    type(expression)         :: stated_flux, condition
+    integer , allocatable    :: on_face(:), leaves(:,:), flux_leaves(:,:), load_point(:), load_row(:)
+    real(dp), allocatable    :: slopes(:), flux_slopes(:), values(:), position(:), load_value(:)
+    real(dp)                 :: given, flux_given, alpha, data, sign
+    integer                  :: j, i, g, a, o, mm, kk, dk, start, top, face_axis, m, s, node, k, f, highest, c
+    logical                  :: found, formed
+
+    allocate(load_point(0), load_row(0), load_value(0))
+    start  = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
+    top    = this % elements % derivatives
+    values = this % points % expansion % values()
+    do j = 1, size(this % condition)
+       if (.not. this % condition(j) % manifold % is_space_face()) cycle
+       face_axis = this % condition(j) % manifold % face_axis
+       on_face   = this % points_on_face(j)
+       formed    = .false.
+       do i = 1, size(this % condition(j) % equation)
+          condition = this % condition(j) % equation(i) % graph(1)
+          call affine_part(condition, values, positions(:, graph % vertex_of(1, on_face(1))), slopes, given, leaves)
+          highest = 0
+          do c = 1, size(slopes)
+             if (leaves(3, c) == 0 .or. (this % manifold % with_time .and. leaves(2, c) == FIRST_COORDINATE)) cycle
+             highest = max(highest, leaves(3, c))
+          end do
+          if (highest <= this % elements % stated) cycle
+          if (.not. formed) then
+             faces  = this % differences % face_quadrature(this % points % cells, on_face, this % elements % order, top)
+             formed = .true.
+          end if
+          if (faces % num_cells() == 0) then
+             error stop 'operation_lagrangian: a natural condition enters the law''s rows through a quadrature of &
+                  &the face, which the method states none of'
+          end if
+          ! the flux the condition states: of a group differentiated
+          ! along the face's normal axis, or a derivative of it below
+          ! the order of that differentiation
+          position = positions(:, graph % vertex_of(1, on_face(1)))
+          position(size(position) - this % points % dimension + 1:) = faces % position(:, 1, 1)
+          call affine_part(condition, values, position, slopes, given, leaves)
+          found = .false.
+          do g = 1, size(this % tested, 2)
+             if (this % tested(2, g) < 1 .or. this % tested(2, g) > this % points % dimension * top) cycle
+             a = (this % tested(2, g) - 1) / top + 1
+             o = this % tested(2, g) - (a - 1) * top
+             if (start + a - 1 /= face_axis) cycle
+             stated_flux = this % rule_laws(g)
+             do mm = 0, o - 1
+                if (mm > 0) stated_flux = total_derivative(stated_flux, face_axis)
+                call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
+                if (proportional(leaves, slopes, flux_leaves, flux_slopes, alpha)) then
+                   found = .true.
+                   exit
+                end if
+             end do
+             if (found) exit
+          end do
+          if (.not. found) then
+             error stop 'operation_lagrangian: a natural condition states on its face a flux the law differentiates &
+                  &along the face''s normal, or a derivative of that flux below the order of the differentiation; &
+                  &this condition states neither'
+          end if
+          if (reads_design(condition) .or. reads_design(stated_flux)) then
+             error stop 'operation_lagrangian: the data of a natural condition and the flux it states read no &
+                  &design coordinate: the design rate of the load on the face is not formed'
+          end if
+          f    = this % tested(1, g)
+          kk   = o - 1 - mm
+          dk   = merge(0, (a - 1) * top + kk, kk == 0)
+          sign = real((-1)**(o + kk), dp)
+          do m = 1, nm
+             if (moment_kind(m, first, depth, instant_moment, implicit_moment) == MOMENT_HISTORY) cycle
+             do s = 1, faces % num_cells()
+                ! the moment's time, the site's place
+                position = positions(:, graph % vertex_of(m, 1))
+                position(size(position) - this % points % dimension + 1:) = faces % position(:, 1, s)
+                call affine_part(condition, values, position, slopes, given, leaves)
+                call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
+                data = given / alpha - flux_given
+                do c = 1, faces % num_nodes()
+                   node = faces % node(c, s)
+                   do k = 0, faces % num_coefficients() - 1
+                      load_point = [load_point, graph % vertex_of(m, node)]
+                      load_row   = [load_row, projected % coefficient_row(k, f)]
+                      load_value = [load_value, sign * faces % normal(a, s) * faces % weight(1, s) &
+                           & * faces % basis(dk, k, c, 1, s) / this % elements % moment(k, node) * data]
+                   end do
+                end do
+             end do
+          end do
+       end do
+    end do
+    if (size(load_point) > 0) then
+       projected % load_point = load_point
+       projected % load_row   = load_row
+       projected % load_value = load_value
+    end if
+
+  contains
+
+    ! whether two affine parts read the same components with slopes in
+    ! one ratio alpha, r = alpha G
+    logical function proportional(leaves, slopes, flux_leaves, flux_slopes, alpha)
+      integer , intent(in)  :: leaves(:,:), flux_leaves(:,:)
+      real(dp), intent(in)  :: slopes(:), flux_slopes(:)
+      real(dp), intent(out) :: alpha
+      real(dp)              :: scale
+      integer               :: p, q, hit
+      proportional = .false.
+      alpha        = 0.0_dp
+      scale        = max(maxval(abs(slopes)), tiny(1.0_dp))
+      do p = 1, size(slopes)
+         if (abs(slopes(p)) <= 1.0e-12_dp * scale) cycle
+         hit = 0
+         do q = 1, size(flux_slopes)
+            if (all(flux_leaves(:, q) == leaves(:, p))) hit = q
+         end do
+         if (hit == 0) return
+         if (abs(flux_slopes(hit)) <= tiny(1.0_dp)) return
+         if (alpha == 0.0_dp) alpha = slopes(p) / flux_slopes(hit)
+         if (abs(slopes(p) - alpha * flux_slopes(hit)) > 1.0e-10_dp * scale) return
+      end do
+      if (alpha == 0.0_dp) return
+      do q = 1, size(flux_slopes)
+         if (abs(alpha * flux_slopes(q)) <= 1.0e-12_dp * scale) cycle
+         hit = 0
+         do p = 1, size(slopes)
+            if (all(flux_leaves(:, q) == leaves(:, p))) hit = p
+         end do
+         if (hit == 0) return
+      end do
+      proportional = .true.
+    end function proportional
+
+    ! whether an expression reads a design coordinate
+    logical function reads_design(x)
+      type(expression), intent(in)         :: x
+      type(expression_vertex), allocatable :: v(:)
+      integer                              :: p
+      v = x % vertices()
+      reads_design = .false.
+      do p = 1, size(v)
+         if (v(p) % kind == VERTEX_LEAF .and. v(p) % position == ARGUMENT_DESIGN) reads_design = .true.
+      end do
+    end function reads_design
+
+  end subroutine natural_load
 
   !===================================================================!
   ! Returns the disagreement of another representation with a solution:
@@ -10917,40 +11114,67 @@ contains
     real(dp), allocatable     , intent(out) :: slopes(:)
     real(dp)                  , intent(out) :: given
 
-    type(expression)                     :: g
+    integer :: k
+
+    call affine_part(equation % graph(1), values, position, slopes, given, leaves)
+    if (size(slopes) < 1) then
+       error stop 'operation_lagrangian: a condition on a face reads a component of the unknowns'
+    end if
+    allocate(columns(size(slopes)))
+    do k = 1, size(slopes)
+       columns(k) = -1
+       if (leaves(2, k) == FIRST_COORDINATE .or. (leaves(2, k) <= this % rule % num_coordinates() .and. &
+            & leaves(3, k) <= this % rule % degree_along(leaves(2, k)) .and. &
+            & leaves(4, k) <= this % rule % mixed_degree(leaves(1, k)))) &
+            & columns(k) = this % rule % component_at(leaves(2, k), leaves(3, k), leaves(1, k), leaves(4, k))
+    end do
+
+  end subroutine condition_relation
+
+  !===================================================================!
+  ! Returns an expression as an affine function of the components of
+  ! the unknowns it reads at one point, at zero state, given = -x
+  ! there:
+  !
+  !      slopes(1) q_1 + slopes(2) q_2 + ...  - given
+  !
+  ! leaves(:, k) the field, the coordinate and the order of the
+  ! component k, and its order along the first coordinate too for a
+  ! derivative along space; in the order of the expression's own tuple
+  !===================================================================!
+
+  subroutine affine_part(g, values, position, slopes, given, leaves)
+
+    type(expression)          , intent(in)  :: g
+    real(dp)                  , intent(in)  :: values(:), position(:)
+    real(dp), allocatable     , intent(out) :: slopes(:)
+    real(dp)                  , intent(out) :: given
+    integer , allocatable     , intent(out) :: leaves(:,:)
+
     type(expression_vertex), allocatable :: v(:)
     integer , allocatable                :: reads(:)
     real(dp), allocatable                :: q(:), grad(:)
     real(dp)                             :: value
     integer                              :: k, i, along
 
-    g = equation % graph(1)
     call g % read_components(reads)
-    if (size(reads) < 1) then
-       error stop 'operation_lagrangian: a condition on a face reads a component of the unknowns'
-    end if
     allocate(q(0:g % num_components() - 1), grad(0:g % num_components() - 1), source=0.0_dp)
     call g % gradient_at(q, values, value, grad, position)
     given  = -value
     slopes = grad(reads)
     v = g % vertices()
-    allocate(columns(size(reads)), leaves(4, size(reads)))
+    allocate(leaves(4, size(reads)))
     do k = 1, size(reads)
        do i = 1, size(v)
           if (v(i) % kind /= VERTEX_LEAF .or. v(i) % position /= ARGUMENT_STATE) cycle
           along = merge(FIRST_COORDINATE, v(i) % along, v(i) % order == 0)
           if (g % component_at(along, v(i) % order, v(i) % field, v(i) % mixed_order) /= reads(k)) cycle
           leaves(:, k) = [v(i) % field, along, v(i) % order, v(i) % mixed_order]
-          columns(k)   = -1
-          if (along == FIRST_COORDINATE .or. (along <= this % rule % num_coordinates() .and. &
-               & v(i) % order <= this % rule % degree_along(along) .and. &
-               & v(i) % mixed_order <= this % rule % mixed_degree(v(i) % field))) &
-               & columns(k) = this % rule % component_at(along, v(i) % order, v(i) % field, v(i) % mixed_order)
           exit
        end do
     end do
 
-  end subroutine condition_relation
+  end subroutine affine_part
 
   !===================================================================!
   ! Returns a condition on a face of the region as that relation, with

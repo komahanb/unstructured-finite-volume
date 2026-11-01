@@ -12,8 +12,18 @@
 ! the moment D u_xx, or D times the laplacian, the flux the law
 ! differentiates twice, the flexural rigidity D one,
 !
-! u and its derivative along the normal on every face, and u at t = 0,
-! the exact solution's, T = 1/10, f the law applied to it,
+! u and its derivative along the normal on every face but x = 1, and u
+! at t = 0, the exact solution's; on the face x = 1 the beam's moment
+! and shear, the flux the law differentiates twice along x and its
+! first derivative, D u_xx and (D u_xx)_x, the free end of a
+! cantilever under its load, and the plate's value and moment D lap u,
+! an edge simply supported under its moment, the exact solution's, the
+! moment and the shear natural conditions entering the law's rows by
+! their work on the face (natural_load). The plate's shear on the face,
+! (D lap u)_x, reads u_xyy, a derivative along two coordinates of
+! space, which the jet of a point does not hold: the expression's leaf
+! is a derivative along one coordinate. T = 1/10, f the law applied to
+! it,
 !
 !      u = sin(1.3 x + 0.4) + x^2 / 2 + sin(pi x)^2 cos(t)              beam
 !      u = cos(0.7 x + 0.4) sin(0.9 y + 0.5) + x y^2 / 2
@@ -113,6 +123,7 @@ contains
     type(continuous_manifold) :: omega, initial
     type(discrete_manifold)   :: omega_h
     type(continuous_field)    :: t, x, y, u, u_exact, exact, square, law, law_exact, moment, moment_exact
+    type(continuous_field)    :: shear, shear_exact
     type(continuous_residual) :: residual
     type(discrete_field)      :: estimate, solution, functional
     type(discrete_residual)   :: R_h
@@ -139,13 +150,15 @@ contains
        moment_exact = rigidity * u_exact % derivative([x, x])
        law          = u % derivative([t]) + moment % derivative([x, x])
        law_exact    = u_exact % derivative([t]) + moment_exact % derivative([x, x])
-       ! the value and the slope on each face, the exact solution's
+       ! the value and the slope at x = 0, the moment and the shear at
+       ! x = 1, the exact solution's
+       shear        = moment % derivative([x])
+       shear_exact  = moment_exact % derivative([x])
        residual     = continuous_residual(omega, [law - law_exact]) &
             &       + continuous_residual(initial, [u - u_exact]) &
             &       + continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact, &
             &                             u % derivative([x]) - u_exact % derivative([x])]) &
-            &       + continuous_residual(omega % boundary(x, 1.0_dp), [u - u_exact, &
-            &                             u % derivative([x]) - u_exact % derivative([x])])
+            &       + continuous_residual(omega % boundary(x, 1.0_dp), [moment - moment_exact, shear - shear_exact])
     else
        y         = omega % coordinate('y')
        u_exact      = cos(0.7_dp * x + 0.4_dp) * sin(0.9_dp * y + 0.5_dp) + x * y**2 / 2.0_dp &
@@ -155,14 +168,13 @@ contains
        moment_exact = rigidity * (u_exact % derivative([x, x]) + u_exact % derivative([y, y]))
        law          = u % derivative([t]) + moment % derivative([x, x]) + moment % derivative([y, y])
        law_exact    = u_exact % derivative([t]) + moment_exact % derivative([x, x]) + moment_exact % derivative([y, y])
-       ! the value and the derivative along the normal on each face, the
-       ! exact solution's
+       ! the value and the derivative along the normal on each face but
+       ! x = 1, the value and the moment there, the exact solution's
        residual     = continuous_residual(omega, [law - law_exact]) &
             &       + continuous_residual(initial, [u - u_exact]) &
             &       + continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact, &
             &                             u % derivative([x]) - u_exact % derivative([x])]) &
-            &       + continuous_residual(omega % boundary(x, 1.0_dp), [u - u_exact, &
-            &                             u % derivative([x]) - u_exact % derivative([x])]) &
+            &       + continuous_residual(omega % boundary(x, 1.0_dp), [u - u_exact, moment - moment_exact]) &
             &       + continuous_residual(omega % boundary(y, 0.0_dp), [u - u_exact, &
             &                             u % derivative([y]) - u_exact % derivative([y])]) &
             &       + continuous_residual(omega % boundary(y, 1.0_dp), [u - u_exact, &

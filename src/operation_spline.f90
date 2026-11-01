@@ -628,16 +628,18 @@ contains
   ! Returns the basis at the parameters u, as mapped returns it at a
   ! point of a rule: jet(b, c) the derivative beta(:, b) along x of
   ! the function of the control point global(c), the functions not
-  ! zero on the span holding u along each parameter
+  ! zero on the span holding u along each parameter, and the tangent
+  ! dx/du there where given
   !===================================================================!
 
-  subroutine jets_at(this, u, beta, jet, global)
+  subroutine jets_at(this, u, beta, jet, global, tangent)
 
-    class(spline_patch)  , intent(in)  :: this
-    real(dp)             , intent(in)  :: u(:)
-    integer              , intent(in)  :: beta(:,:)
-    real(dp), allocatable, intent(out) :: jet(:,:)
-    integer , allocatable, intent(out) :: global(:)
+    class(spline_patch)  , intent(in)            :: this
+    real(dp)             , intent(in)            :: u(:)
+    integer              , intent(in)            :: beta(:,:)
+    real(dp), allocatable, intent(out)           :: jet(:,:)
+    integer , allocatable, intent(out)           :: global(:)
+    real(dp), allocatable, intent(out), optional :: tangent(:,:)
 
     real(dp), allocatable :: t(:,:), h(:,:), position(:)
     real(dp)              :: v(3), weight
@@ -657,6 +659,7 @@ contains
     global = functions_of(this, knot)
     allocate(jet(size(beta, 2), size(global)), position(n), t(n, d), h(n, d * (d + 1) / 2))
     call point_jets(this, knot, v, global, beta, 1.0_dp, weight, position, jet, t, h)
+    if (present(tangent)) tangent = t
 
   end subroutine jets_at
 

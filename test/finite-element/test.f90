@@ -37,6 +37,13 @@
 !                 space is its projection on the tangent plane, normal
 !                 to the normal; on a plane tilted in space the Hessian
 !                 of a quadratic is its projection on the plane
+!   faces         the faces of each kind of cell, each a cell of one
+!                 dimension lower: their measures sum to the measure of
+!                 the reference cell's boundary, and on a cell of each
+!                 kind under an affine map the divergence theorem holds,
+!                 the integral of a derivative of a quadratic over the
+!                 cell the sum over its faces of the quadratic times the
+!                 outward normal (face_rule, conormal)
 !   kinds         cells of different kinds meet conformingly: a
 !                 triangle and a quadrangle along an edge, a
 !                 tetrahedron and a prism and a prism and a hexahedron
@@ -79,7 +86,8 @@ program test_finite_element
   use view_directed_stored       , only : stored_directed_graph
   use view_directed_product      , only : product_graph
   use operation_reference_element, only : reference_element, quadrature_rule, element_table, numbered_cells, &
-       & CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID
+       & conormal, CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, &
+       & CELL_PYRAMID
   use operation_spline           , only : knot_vector, spline_patch
 
   implicit none
@@ -147,6 +155,7 @@ program test_finite_element
   call check_projection(reference_element(CELL_PRISM, 0, degree=2), [4, 7], nfail)
   call check_projection(reference_element(CELL_PYRAMID, 0), [4, 8], nfail)
   call check_mixed_projection(nfail)
+  call check_faces(nfail)
   call check_splines(nfail)
 
   if (nfail == 0) then
@@ -1126,6 +1135,106 @@ contains
     end do
 
   end function kinds_misfit
+
+  !===================================================================!
+  ! Faces: the measures of the faces of each kind of reference cell sum
+  ! to its boundary's, and under an affine map the divergence theorem,
+  !
+  !      integral over the cell of d phi / dx_a
+  !          =  sum over its faces of the integral of phi n_a,
+  !
+  ! for phi = 0.3 + x - 0.5 y^2 + 0.2 x z, each face's rule of 4 points
+  ! along each axis, the cell's of 4
+  !===================================================================!
+
+  subroutine check_faces(nfail)
+
+    integer, intent(inout) :: nfail
+
+    integer , parameter :: kinds(7) = [CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, &
+         & CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID]
+    real(dp), parameter :: boundary(7) = [2.0_dp, 2.0_dp + sqrt(2.0_dp), 4.0_dp, 1.5_dp + sqrt(3.0_dp) / 2.0_dp, &
+         & 6.0_dp, 3.0_dp + sqrt(2.0_dp), 2.0_dp + sqrt(2.0_dp)]
+    type(reference_element) :: el
+    type(element_table)     :: table
+    real(dp), allocatable   :: weight(:), position(:,:), jet(:,:,:), tangent(:,:,:), corners(:,:), middle(:)
+    real(dp)                :: measure, normal(3), map(3, 3), total, volume_side(3), face_side(3), misfit, boundary_misfit
+    integer , allocatable   :: beta(:,:)
+    integer                 :: k, d, f, q, a
+    character(len=120)      :: line
+
+    ! an affine map, x = A xi + b, of a positive determinant
+    map = reshape([1.1_dp, 0.2_dp, -0.1_dp, 0.3_dp, 0.9_dp, 0.15_dp, -0.2_dp, 0.1_dp, 1.3_dp], [3, 3])
+    misfit    = 0.0_dp
+    boundary_misfit = 0.0_dp
+    do k = 1, size(kinds)
+       el = reference_element(kinds(k), 0)
+       d  = el % dimension
+       allocate(beta(d, 1), source=0)
+       ! the faces' measures on the reference cell
+       total = 0.0_dp
+       do f = 1, el % num_faces()
+          table = el % tabulated(el % face_rule(f, 4), beta)
+          call table % mapped(el % vertex, weight, position, jet, tangent)
+          do q = 1, size(weight)
+             call conormal(tangent(:, :, q), el % face_tangents(f), position(:, q) - el % centre, measure, normal(1:d))
+             total = total + table % rule % weight(q) * measure
+          end do
+       end do
+       boundary_misfit = max(boundary_misfit, abs(total - boundary(k)))
+       ! the divergence theorem on the mapped cell
+       corners = matmul(map(1:d, 1:d), el % vertex)
+       do a = 1, d
+          corners(a, :) = corners(a, :) + 0.1_dp * real(a, dp)
+       end do
+       middle = sum(corners, dim=2) / real(el % num_vertices(), dp)
+       table  = el % tabulated(quadrature_rule(kinds(k), 4), beta)
+       call table % mapped(corners, weight, position, jet)
+       volume_side = 0.0_dp
+       do q = 1, size(weight)
+          volume_side(1:d) = volume_side(1:d) + weight(q) * gradient_phi(position(:, q))
+       end do
+       face_side = 0.0_dp
+       do f = 1, el % num_faces()
+          table = el % tabulated(el % face_rule(f, 4), beta)
+          call table % mapped(corners, weight, position, jet, tangent)
+          do q = 1, size(weight)
+             call conormal(tangent(:, :, q), el % face_tangents(f), position(:, q) - middle, measure, normal(1:d))
+             face_side(1:d) = face_side(1:d) + table % rule % weight(q) * measure * phi(position(:, q)) * normal(1:d)
+          end do
+       end do
+       misfit = max(misfit, maxval(abs(volume_side(1:d) - face_side(1:d))))
+       deallocate(beta)
+    end do
+    write(line,'(a,es8.1)') 'faces: the measures of the faces sum to the boundary''s on every kind of cell, misfit ', &
+         & boundary_misfit
+    call report(boundary_misfit < 1.0e-13_dp, trim(line), nfail)
+    write(line,'(a,es8.1)') 'faces: the divergence theorem on every kind of cell mapped affinely, misfit ', misfit
+    call report(misfit < 1.0e-12_dp, trim(line), nfail)
+
+  end subroutine check_faces
+
+  !===================================================================!
+  ! Returns phi = 0.3 + x - 0.5 y^2 + 0.2 x z at a point of one, two or
+  ! three coordinates, and its gradient
+  !===================================================================!
+
+  pure real(dp) function phi(x)
+    real(dp), intent(in) :: x(:)
+    real(dp)             :: p(3)
+    p = 0.0_dp
+    p(1:size(x)) = x
+    phi = 0.3_dp + p(1) - 0.5_dp * p(2)**2 + 0.2_dp * p(1) * p(3)
+  end function phi
+
+  pure function gradient_phi(x) result(g)
+    real(dp), intent(in) :: x(:)
+    real(dp)             :: g(size(x)), p(3), full(3)
+    p = 0.0_dp
+    p(1:size(x)) = x
+    full = [1.0_dp + 0.2_dp * p(3), -p(2), 0.2_dp * p(1)]
+    g = full(1:size(x))
+  end function gradient_phi
 
   !===================================================================!
   ! Splines: the laws of the B-splines and of the NURBS patches

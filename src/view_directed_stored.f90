@@ -252,12 +252,19 @@ contains
   ! A head of zero (or anything outside 1..nv) means the edge has no
   ! head: a boundary face. Tags are optional; an untagged graph returns
   ! an empty set for every tagged query.
+  !
+  ! Given vertices_of, the graph is on that graph's vertices: the same
+  ! vertex carrier, by identity, with another incidence on it, so that
+  ! a field on the one graph's vertices is a field on the other's.
+  !
+  !      vertices_of    1 -- 2 -- 3        one carrier V
+  !      this graph     1 ------> 3        another edge set on V
   !===================================================================!
 
   type(stored_directed_graph) function create(nv, tails, heads, vtags, etags, &
        &                             number, vglobal, vowner, eglobal, &
        &                             eowner, num_parts, whole_vertices, whole_edges, &
-       &                             num_whole_vertices, num_whole_edges) result(this)
+       &                             num_whole_vertices, num_whole_edges, vertices_of) result(this)
 
     integer         , intent(in)           :: nv
     integer         , intent(in)           :: tails(:)
@@ -290,6 +297,9 @@ contains
 
     type(graph)     , intent(in), optional :: whole_vertices, whole_edges
     integer         , intent(in), optional :: num_whole_vertices, num_whole_edges
+
+    ! The graph whose vertices are this graph's, of nv vertices
+    class(directed_graph), intent(in), optional :: vertices_of
 
     integer            :: e, np, part_number, nwv, nwe
     type(token)        :: whole_identity
@@ -434,8 +444,19 @@ contains
     this % ne = size(tails)
 
     ! Declare the two domains once, here, so every later result has one
-    ! identity per side for this graph's whole lifetime
-    call this % vset % declare()
+    ! identity per side for this graph's whole lifetime; on another
+    ! graph's vertices, the vertex domain is that graph's
+    if (present(vertices_of)) then
+       if (vertices_of % num_vertices() /= nv) then
+          write(message,'(a,i0,a,i0)') 'stored_directed_graph: a graph on another graph''s vertices &
+               &has as many vertices; nv = ', nv, ', vertices_of % num_vertices() = ', &
+               & vertices_of % num_vertices()
+          error stop trim(message)
+       end if
+       this % vset = vertices_of % vertex_set()
+    else
+       call this % vset % declare()
+    end if
     call this % eset % declare()
 
     if (present(number)) this % number = number

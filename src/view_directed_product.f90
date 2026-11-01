@@ -43,6 +43,11 @@
 !      unknowns   (1,1) -- (2,1)        onto the points    1 -- 2
 !                 (1,2)    (2,2)
 !
+! The projection is a graph on the factor's own vertices, its vertex
+! carrier the factor's by identity: a field on the points of a block
+! is a field on the coupling of its points, and the partitioner that
+! cuts the coupling restricts the field along the same relation.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -73,6 +78,10 @@ module view_directed_product
      integer, private :: num_b  = 0
      integer, private :: edges_a = 0
      integer, private :: edges_b = 0
+
+     ! The vertices of each factor, a graph without edges on the
+     ! factor's vertex carrier, on which a projection is formed
+     type(stored_directed_graph), private :: factor_vertices(2)
 
    contains
 
@@ -138,6 +147,10 @@ contains
     this % num_b   = nb
     this % edges_a = nea
     this % edges_b = neb
+    this % factor_vertices(FIRST_FACTOR)  = stored_directed_graph(na, tails=[integer ::], heads=[integer ::], &
+         & vertices_of=a)
+    this % factor_vertices(SECOND_FACTOR) = stored_directed_graph(nb, tails=[integer ::], heads=[integer ::], &
+         & vertices_of=b)
 
   end function create
 
@@ -298,7 +311,8 @@ contains
        tails(n) = tail
        heads(n) = head
     end do
-    projected = stored_directed_graph(this % num_factor_vertices(factor), tails=tails(1:n), heads=heads(1:n))
+    projected = stored_directed_graph(this % num_factor_vertices(factor), tails=tails(1:n), heads=heads(1:n), &
+         & vertices_of=this % factor_vertices(factor))
 
   end function projection
 

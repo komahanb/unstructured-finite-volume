@@ -724,11 +724,14 @@ contains
   ! Solves a system by its minimizer M_b, from q. M_b is stated on the
   ! rows, with their design as the stored input. With owners, over
   ! several images each image solves its part of the rows, the
-  ! partitioner's cut of the rows' coupling, and the parts' owned
-  ! entries are assembled whole. inputs present, the rows' inputs at
-  ! the solution, from which their jacobian there is formed.
+  ! partitioner's cut of the coupling of the rows' points, and the
+  ! parts' owned entries are assembled whole: the state and the design,
+  ! fields on the points, reach the part along the relation the cut
+  ! wrote, and the state returns along it. inputs present, the rows'
+  ! inputs at the solution, from which their jacobian there is formed.
   !
   !      q (whole) --restriction--> local --solve--> local --assembled--> q
+  !      design    --restricted---> the part's design
   !===================================================================!
 
   subroutine system_solution(M_b, rows, design, q, converged, owners, inputs)
@@ -750,14 +753,14 @@ contains
 
     allocate(solver, source=M_b)
     if (present(owners)) then
-       whole = exchange(owners, width=rows % degrees)
-       part  = whole % part(rows % coupling())
+       whole = exchange(owners, width=rows % stride())
+       part  = whole % part(rows % coupling(), rows % point_domain())
        sub   = rows % part_of(part)
        select type (solver)
        type is (newton)
           solver % distribution = part
        end select
-       call stated(solver, sub, design)
+       call stated(solver, sub, part % restricted(design))
        local = part % restriction(q)
        call solver % solve(spread(0.0_dp, 1, size(local)), local, achieved)
        q = part % assembled(local)

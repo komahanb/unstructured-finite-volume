@@ -6,7 +6,7 @@
 ! image has every entry; those it owns are its own, and every other is
 ! stale until a gather. Of a part, it serves vectors of the part's
 ! length: the part the partitioner cuts from the coupling of the
-! blocks, in the part's own numbering, the owned unknowns first and the
+! points, in the part's own numbering, the owned unknowns first and the
 ! halo after them.
 !
 !      of the whole   [ owned by 1 | owned by 2 | owned by 3 ]   on every
@@ -21,18 +21,39 @@
 !                      its owner's value
 !      total(s)        the sum of s over the images
 !      maximum(s)      the largest s over the images
-!      part(coupling)  the part of this image, of the whole's ownership
+!      part(coupling, points)
+!                      the part of this image, of the whole's ownership
+!      restricted(f)   a field on the whole's points, on the part's
 !      restriction(x)  the part's entries of a whole vector
 !      assembled(x)    the whole vector of the parts' owned entries
 !      add_summed_rows(x, y)
 !                      a summed row's owner adds to y the other parts'
 !                      terms of the row at x
 !
-! Blocks and neighbours. The ownership is given per unknown and is the
-! same for every unknown of a block, so the part is cut from the
-! coupling of the blocks and consists of whole blocks. The neighbours
-! of a part are the owners of its halo; the relation is symmetric, the
-! adjacency of the blocks being so.
+! Points and neighbours. The unknowns are the product of the points
+! and the components of a point's tuple, a block of the width. The
+! ownership is given per unknown and is the same for every unknown of
+! a point, so the part is cut from the coupling of the points, the
+! projection of the unknowns' coupling onto them, and consists of whole
+! points. The neighbours of a part are the owners of its halo; the
+! relation is symmetric, the adjacency of the points being so.
+!
+! One transport. The coupling of the points is a graph on the points
+! themselves, the same vertex carrier, so that a field on the points
+! (the design, the positions, the state as a tuple per point) is a
+! field on the graph the partitioner cuts. Every such field reaches the
+! part by partition_data and returns by assemble_data, along the one
+! relation the cut wrote; the vectors of the unknowns are such fields,
+! a point's tuple its components.
+!
+!      field on P  --partition_data, r-->  field on P_p
+!      field on P  <--assemble_data, r--   field on P_p, owned values,
+!                                          summed over the images
+!
+! What is not a transport: the gather, communication between
+! neighbours, and the restriction of an operator to the rows a part
+! owns (restricted_triples), the rows of an operator and not the values
+! of a field.
 !
 ! Segments. The part sends to each neighbour the unknowns of its owned
 ! blocks adjacent to that neighbour's, one segment per neighbour in
@@ -96,8 +117,12 @@ module operation_exchange
   use view_directed_product, only : product_graph, FIRST_FACTOR
   use relation_partition   , only : partition_relation
   use transform_partitioner, only : partitioner, PARTITION_ADOPTED
+  use transform_assembler  , only : assembler
   use operation_traversal  , only : traversal, TRAVERSAL_COLOURING
   use field_calculus       , only : field
+  use field_stored         , only : stored_field
+  use map_set_store        , only : set_store
+  use map_set_representation, only : counted_set_representation
 
   implicit none
 
@@ -128,6 +153,12 @@ module operation_exchange
      ! Of a part: the whole's index of each entry, owned first
      integer, allocatable :: whole_index(:)
 
+     ! Of a part: the coupling of the whole's points, a graph on the
+     ! points, the part's points cut from it, and the relation the cut
+     ! wrote between them
+     type(stored_directed_graph) :: points, part_points
+     type(partition_relation)    :: rel
+
      ! Of a part: the colour of each of its blocks in the colouring of
      ! the whole blocks, and the number of colours
      integer, allocatable :: block_colour(:)
@@ -157,8 +188,11 @@ module operation_exchange
      procedure :: total
      procedure :: maximum
 
-     ! The part, and the passage of vectors and operators to it
+     ! The part, and the passage of fields and operators to it
      procedure :: part
+     procedure :: num_part_points
+     procedure :: whole_point
+     procedure :: restricted
      procedure :: restriction
      procedure :: assembled
      procedure :: restricted_triples
@@ -226,25 +260,30 @@ contains
 
   !===================================================================!
   ! Returns the part of this image, cut by the partitioner from the
-  ! coupling of the blocks with the whole's ownership adopted: whole
-  ! blocks, the owned first; and the segments sent to and received from
-  ! each neighbour, from one pass over the adjacency of the blocks.
+  ! coupling of the points with the whole's ownership adopted: whole
+  ! points, the owned first; and the segments sent to and received from
+  ! each neighbour, from one pass over the adjacency of the points.
   ! Every image calls this at once: the outbox is allocated here. A
-  ! coupling of another vertex count than the ownership, or a block
-  ! whose unknowns have several owners, is invalid input.
+  ! coupling of another vertex count than the ownership, points of
+  ! another count than the unknowns' blocks, or a point whose unknowns
+  ! have several owners, is invalid input.
   !
   !      unknowns  1 2 | 3 4 | 5 6 | ...      width 2
-  !      blocks     1     2     3    ...      block_owner(b) = owner of
+  !      points     1     2     3    ...      block_owner(b) = owner of
   !                                           its first unknown
   !
-  ! The unknowns are the product of the blocks and a block's width:
-  ! the unknown j of block b the vertex of the pair (b, j).
+  ! The unknowns are the product of the points and a tuple's
+  ! components: the unknown j of point b the vertex of the pair (b, j).
+  ! The coupling of the points is the projection of the unknowns'
+  ! coupling onto the points, a graph on the points given.
   !===================================================================!
 
-  function part(this, coupling) result(local)
+  function part(this, coupling, points) result(local)
 
     class(exchange)      , intent(in) :: this
     class(directed_graph), intent(in) :: coupling
+    ! the points the unknowns are the tuples of
+    class(directed_graph), intent(in) :: points
     type(exchange)                    :: local
 
     type(stored_directed_graph)        :: blocks
@@ -265,7 +304,13 @@ contains
             &vertices = ', coupling % num_vertices(), ', unknowns = ', size(this % owner)
        error stop trim(message)
     end if
-    unknowns    = product_of(nb, w)
+    if (points % num_vertices() /= nb) then
+       write(message,'(a,i0,a,i0)') 'operation_exchange: the unknowns are the tuples of the points; &
+            &points = ', points % num_vertices(), ', tuples = ', nb
+       error stop trim(message)
+    end if
+    unknowns    = product_graph(stored_directed_graph(nb, tails=[integer ::], heads=[integer ::], &
+         & vertices_of=points), stored_directed_graph(w, tails=[integer ::], heads=[integer ::]))
     block_owner = [(this % owner(unknowns % vertex_of(b, 1)), b = 1, nb)]
     do b = 1, nb
        if (any([(this % owner(unknowns % vertex_of(b, j)), j = 1, w)] /= block_owner(b))) then
@@ -273,7 +318,8 @@ contains
           error stop trim(message)
        end if
     end do
-    blocks = blocked(coupling, w)
+    ! the coupling of the points, on the points
+    blocks = unknowns % projection(coupling, FIRST_FACTOR)
     colouring = traversal(TRAVERSAL_COLOURING)
     call colouring % apply(blocks, output=coloured)
     call coloured % integer_vector(colours)
@@ -283,6 +329,12 @@ contains
     call cut % partition_graph(blocks, cut_part, rel)
     owned_blocks = count(block_owner == this % image)
     local_blocks = [(rel % global_vertex_index(i), i = 1, cut_part % num_vertices())]
+    local % points = blocks
+    local % rel    = rel
+    select type (cut_part)
+    type is (stored_directed_graph)
+       local % part_points = cut_part
+    end select
 
     local % image  = this % image
     local % images = this % images
@@ -546,7 +598,61 @@ contains
   end subroutine gather
 
   !===================================================================!
-  ! Returns the part's entries of a whole vector
+  ! Returns the count of the part's points, the owned first
+  !===================================================================!
+
+  pure integer function num_part_points(this)
+
+    class(exchange), intent(in) :: this
+
+    num_part_points = this % part_points % num_vertices()
+
+  end function num_part_points
+
+  !===================================================================!
+  ! Returns the whole's point that the part's point i is, the relation
+  ! the cut wrote read forward
+  !===================================================================!
+
+  integer function whole_point(this, i)
+
+    class(exchange), intent(in) :: this
+    integer        , intent(in) :: i
+
+    whole_point = this % rel % global_vertex_index(i)
+
+  end function whole_point
+
+  !===================================================================!
+  ! Returns a field on the whole's points restricted to the part's, by
+  ! partition_data along the relation the cut wrote: the field's every
+  ! component at every point of the part, the halo's too
+  !===================================================================!
+
+  function restricted(this, whole) result(local)
+
+    class(exchange)   , intent(in) :: this
+    type(stored_field), intent(in) :: whole
+    type(stored_field)             :: local
+
+    type(partitioner)         :: cut
+    type(set_store)           :: sets
+    class(field), allocatable :: part_data
+
+    call carriers_described(this, sets)
+    cut = partitioner(PARTITION_ADOPTED, this % images, part=this % image, adopted=this % owner(1::this % width))
+    call cut % partition_data(this % rel, this % points, whole, this % part_points, sets, part_data)
+    select type (part_data)
+    type is (stored_field)
+       local = part_data
+    end select
+
+  end function restricted
+
+  !===================================================================!
+  ! Returns the part's entries of a whole vector of the unknowns: the
+  ! vector a field on the whole's points with a tuple's components,
+  ! restricted to the part's points
   !===================================================================!
 
   function restriction(this, x) result(y)
@@ -555,13 +661,21 @@ contains
     real(dp)             , intent(in) :: x(:)
     real(dp), allocatable             :: y(:)
 
-    y = x(this % whole_index)
+    type(stored_field) :: whole, local
+
+    whole = stored_field('unknowns', this % points % vertex_set(), this % points % num_vertices(), &
+         & num_components=this % width)
+    call whole % set_real_vector(x)
+    local = this % restricted(whole)
+    call local % real_vector(y)
 
   end function restriction
 
   !===================================================================!
-  ! Returns the whole vector of the parts' owned entries, by one sum
-  ! over the images
+  ! Returns the whole vector of the parts' owned entries: each part's
+  ! vector a field on its points, its owned values on the whole's
+  ! points by assemble_data along the relation the cut wrote, and the
+  ! parts' fields summed over the images
   !===================================================================!
 
   function assembled(this, x) result(y)
@@ -570,11 +684,40 @@ contains
     real(dp)             , intent(in) :: x(:)
     real(dp), allocatable             :: y(:)
 
-    allocate(y(size(this % owner)), source=0.0_dp)
-    y(this % whole_index(this % owned)) = x(this % owned)
+    type(assembler)           :: restore
+    type(set_store)           :: sets
+    type(stored_field)        :: local
+    class(field), allocatable :: whole
+
+    call carriers_described(this, sets)
+    local = stored_field('unknowns', this % part_points % vertex_set(), this % part_points % num_vertices(), &
+         & num_components=this % width)
+    call local % set_real_vector(x)
+    restore = assembler()
+    call restore % assemble_data(this % rel, this % part_points, local, this % points, sets, whole)
+    call whole % real_vector(y)
     if (this % images > 1) call co_sum(y)
 
   end function assembled
+
+  !===================================================================!
+  ! Describes the carriers of the whole's points and the part's, the
+  ! domains a field on either is placed on, in a set store
+  !===================================================================!
+
+  subroutine carriers_described(this, sets)
+
+    class(exchange), intent(in)    :: this
+    type(set_store), intent(inout) :: sets
+
+    call sets % bind(this % points % vertex_set(), counted_set_representation(this % points % num_vertices()))
+    call sets % bind(this % points % edge_set(), counted_set_representation(this % points % num_edges()))
+    call sets % bind(this % part_points % vertex_set(), &
+         & counted_set_representation(this % part_points % num_vertices()))
+    call sets % bind(this % part_points % edge_set(), &
+         & counted_set_representation(this % part_points % num_edges()))
+
+  end subroutine carriers_described
 
   !===================================================================!
   ! Returns the triples of an operator on the whole restricted to the

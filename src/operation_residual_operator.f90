@@ -135,12 +135,17 @@ module operation_residual_operator
      type(stencil)              , allocatable , private :: connected_law
      type(expression)           , allocatable , private :: physics
      type(expression)           , allocatable           :: rules(:)
-     ! The points and the unknowns, each a graph without edges
+     ! The points, a graph on them (the block of a march, or the points
+     ! a part is cut to), and the unknowns, a graph without edges
      type(stored_directed_graph)                        :: points
      type(stored_directed_graph)              , private :: unknown_vertices
      ! The offset of each point's tuple, and the fixed rows with their
      ! values and design rates
      integer                    , allocatable           :: at(:)
+     ! The points at which the physics is stated, every point when not
+     ! allocated: a part states its laws at the points it owns, and
+     ! reads its halo's tuples alone
+     logical                    , allocatable , private :: stated(:)
      integer                    , allocatable , private :: fixed_rows(:)
      real(dp)                   , allocatable , private :: fixed(:)
      real(dp)                   , allocatable , private :: fixed_rate(:)
@@ -245,6 +250,7 @@ module operation_residual_operator
      procedure, private :: physics_tangent
      procedure, private :: physics_variation
      procedure, private :: placed
+     procedure, private :: stated_at
      procedure, private :: placed_output
      procedure, private :: point_inputs
      procedure          :: point_of
@@ -411,6 +417,8 @@ contains
   !                        the block of a march is the product of its
   !                        moments and its cells; without one the points
   !                        alone, no edges
+  !      stated            the points at which the physics is stated;
+  !                        absent, every point
   !
   ! Invalid input: a fixed row without a value to match, an evaluation
   ! point whose components run past the unknowns, a fixed row outside
@@ -418,7 +426,8 @@ contains
   !===================================================================!
 
   function create(primary_law, rule, at, unknowns, degrees, primary, fixed_rows, fixed, &
-       & connected_law, fixed_rate, prescribed, positions, summed_rows, projected, tying, laws, graph) result(this)
+       & connected_law, fixed_rate, prescribed, positions, summed_rows, projected, tying, laws, graph, &
+       & stated) result(this)
 
     type(stencil)   , intent(in)           :: primary_law
     type(expression), intent(in), optional :: rule
@@ -434,6 +443,7 @@ contains
     logical         , intent(in), optional :: tying(:)
     type(expression), intent(in), optional :: laws(:)
     type(stored_directed_graph), intent(in), optional :: graph
+    logical         , intent(in), optional :: stated(:)
     type(residual_operator)                :: this
 
     type(continuous_domain) :: domain
@@ -542,6 +552,14 @@ contains
        this % points = graph
     else
        this % points = stored_directed_graph(size(at), tails=[integer ::], heads=[integer ::])
+    end if
+    if (present(stated)) then
+       if (size(stated) /= size(at)) then
+          write(message,'(a,i0,a,i0)') 'operation_lagrangian: the points at which the physics is stated &
+               &are marked one per point; marks = ', size(stated), ', points = ', size(at)
+          error stop trim(message)
+       end if
+       this % stated = stated
     end if
     this % unknown_vertices = stored_directed_graph(unknowns, tails=[integer ::], heads=[integer ::])
     ! the positions of the points, one column per point
@@ -785,13 +803,19 @@ contains
   !===================================================================!
   ! Returns the part of the residual an image forms: the rows of the
   ! points the part owns, over the unknowns of the part in its own
-  ! numbering, the owned first and the halo after. The physics is
-  ! stated at the owned points, each stencil restricted to the owned
-  ! rows, and the fixed rows the part owns.
+  ! numbering, the owned first and the halo after. The part's points
+  ! are those the partitioner cut from the coupling of this residual's
+  ! points, owned and halo, a graph on them; every field on the points
+  ! (the positions, a stencil's constants, and outside, the design) is
+  ! restricted to them along the relation the cut wrote. The laws are
+  ! stated where the part owns: the physics at its owned points, a
+  ! projection's instances on them, each stencil's rows and the fixed
+  ! rows it owns.
   !
   !      whole     1 2 3 4 5 6 7 8
   !      part      owned [3 4 5 6] | halo [2 7]
   !      numbering        1 2 3 4  |      5 6
+  !      stated           x x x x  |
   !
   ! Invalid input: the points' tuples not in the order of the unknowns.
   !===================================================================!
@@ -804,23 +828,34 @@ contains
     type(residual_operator)                 :: sub
 
     type(stencil), allocatable :: connected, prescribed
+    type(stored_field)         :: whole_positions, part_positions
     integer      , allocatable :: points(:), at(:), place_of(:), fixed_rows(:), summed(:), heads(:), tails(:)
     integer      , allocatable :: point_place(:)
-    real(dp)     , allocatable :: fixed(:), rate(:), weights(:)
+    real(dp)     , allocatable :: fixed(:), rate(:), weights(:), values(:), positions(:,:)
     logical      , allocatable :: owned_fixed(:), owned_point(:)
-    integer                    :: w, npts, i
+    integer                    :: w, npts, i, coordinates
 
     w = this % stride()
     if (any(this % at /= [((i - 1) * w, i = 1, size(this % at))])) then
        error stop 'operation_lagrangian: a residual is cut into parts when its points'' tuples follow &
             &one another in the order of the unknowns'
     end if
-    npts   = size(part % owned) / w
-    ! a projected law reads the halo's tuples too: its points are the
-    ! part's every point, the owned first
-    if (allocated(this % projected)) npts = size(part % whole_index) / w
-    points = [((part % whole_index((i - 1) * w + 1) - 1) / w + 1, i = 1, npts)]
-    at     = [((i - 1) * w, i = 1, npts)]
+    npts        = part % num_part_points()
+    points      = [(part % whole_point(i), i = 1, npts)]
+    at          = [((i - 1) * w, i = 1, npts)]
+    owned_point = [(part % is_owned((i - 1) * w + 1), i = 1, npts)]
+    ! the positions, a field on the points, one component per coordinate
+    coordinates = size(this % point_positions, 1)
+    if (coordinates > 0) then
+       whole_positions = stored_field('positions', this % points % vertex_set(), size(this % at), &
+            & num_components=coordinates)
+       call whole_positions % set_real_vector(reshape(this % point_positions, [coordinates * size(this % at)]))
+       part_positions = part % restricted(whole_positions)
+       call part_positions % real_vector(values)
+       positions = reshape(values, [coordinates, npts])
+    else
+       allocate(positions(0, npts))
+    end if
     allocate(place_of(this % unknowns), source=0)
     place_of(part % whole_index) = [(i, i = 1, size(part % whole_index))]
     owned_fixed = this % fixed_rows > 0
@@ -840,22 +875,21 @@ contains
     if (allocated(this % projected)) then
        allocate(point_place(size(this % at)), source=0)
        point_place(points) = [(i, i = 1, npts)]
-       owned_point = [(part % is_owned((i - 1) * w + 1), i = 1, npts)]
        sub = residual_operator(part_stencil(this % primary_law, part, summed), this % physics, at, &
             & size(part % whole_index), this % degrees, this % primary, fixed_rows, fixed, &
-            & connected_law=connected, fixed_rate=rate, prescribed=prescribed, &
-            & positions=this % point_positions(:, points), &
-            & projected=this % projected_part(point_place, owned_point), laws=this % rules(1:this % laws))
+            & connected_law=connected, fixed_rate=rate, prescribed=prescribed, positions=positions, &
+            & projected=this % projected_part(point_place, owned_point), laws=this % rules(1:this % laws), &
+            & graph=part % part_points, stated=owned_point)
     else if (allocated(this % physics)) then
        sub = residual_operator(part_stencil(this % primary_law, part, summed), this % physics, at, &
             & size(part % whole_index), this % degrees, this % primary, fixed_rows, fixed, &
-            & connected_law=connected, fixed_rate=rate, prescribed=prescribed, &
-            & positions=this % point_positions(:, points), laws=this % rules(1:this % laws))
+            & connected_law=connected, fixed_rate=rate, prescribed=prescribed, positions=positions, &
+            & laws=this % rules(1:this % laws), graph=part % part_points, stated=owned_point)
     else
        sub = residual_operator(part_stencil(this % primary_law, part, summed), at=at, &
             & unknowns=size(part % whole_index), degrees=this % degrees, primary=this % primary, &
             & fixed_rows=fixed_rows, fixed=fixed, connected_law=connected, fixed_rate=rate, &
-            & prescribed=prescribed, positions=this % point_positions(:, points))
+            & prescribed=prescribed, positions=positions, graph=part % part_points)
     end if
     sub % summed_by = part
 
@@ -863,7 +897,8 @@ contains
 
   !===================================================================!
   ! Returns a stencil's rows the part owns, in the part's numbering,
-  ! with their constants
+  ! with their constants, a vector of the unknowns restricted to the
+  ! part and zero off its owned rows
   !===================================================================!
 
   function part_stencil(op, part, summed) result(sub)
@@ -879,7 +914,7 @@ contains
     call op % entries(heads, tails, w)
     call op % constants % real_vector(constants)
     call part % restricted_triples(heads, tails, w, rows, columns, weights, summed)
-    sub = stencil(rows, columns, weights, merge(constants(part % whole_index), 0.0_dp, part % is_owned), &
+    sub = stencil(rows, columns, weights, merge(part % restriction(constants), 0.0_dp, part % is_owned), &
          & label=op % name())
 
   end function part_stencil
@@ -1412,12 +1447,27 @@ contains
     end if
     do j = 1, this % laws
        do p = 1, size(this % at)
+          if (.not. this % stated_at(p)) cycle
           r(this % at(p) + this % primary(j) + 1) = &
                & r(this % at(p) + this % primary(j) + 1) + governing(p, j)
        end do
     end do
 
   end subroutine placed
+
+  !===================================================================!
+  ! Returns whether the physics is stated at point p
+  !===================================================================!
+
+  pure logical function stated_at(this, p)
+
+    class(residual_operator), intent(in) :: this
+    integer                 , intent(in) :: p
+
+    stated_at = .true.
+    if (allocated(this % stated)) stated_at = this % stated(p)
+
+  end function stated_at
 
   !===================================================================!
   ! Returns every rule evaluated at the points, or at the sites of a
@@ -1920,6 +1970,7 @@ contains
        call this % rules(j) % read_components(reads)
        do p = 1, npts
           if (is_fixed(this % at(p) + this % primary(j) + 1)) cycle
+          if (.not. this % stated_at(p)) cycle
           call this % rules(j) % gradient_at(xs((p - 1) * deg + 1:p * deg), &
                & nu((p - 1) * this % designs + 1:p * this % designs), value, g, this % point_positions(:, p))
           call place(reads)
@@ -2220,6 +2271,7 @@ contains
             & this % degrees, this % primary, fixed_rows(1:ncar), fixed(1:ncar), &
             & fixed_rate=rate(1:ncar), positions=this % point_positions(:, points), laws=this % rules(1:this % laws))
     end if
+    if (allocated(this % stated)) sub % stated = this % stated(points)
 
     if (allocated(this % summed_rows)) sub % summed_rows = pack(sub_of(this % summed_rows), sub_of(this % summed_rows) > 0)
 

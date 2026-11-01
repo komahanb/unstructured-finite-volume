@@ -17,7 +17,8 @@
 !               at two parts every vertex is owned by exactly one
 !   projection  the product's own edges projected onto A are A's
 !               edges, each once per member of B, in order, the edges
-!               of B dropped as edges within one member of A
+!               of B dropped as edges within one member of A; and the
+!               projection is on A's own vertices, the same carrier
 !
 ! A is a chain of three moments with an edge without a head, B a
 ! diamond with a boundary edge and an isolated vertex; the transpose
@@ -34,6 +35,7 @@ program test_graph_product
   use transform_partitioner, only : partitioner, PARTITION_LINEAR, PARTITION_BREADTH_FIRST
   use transform_assembler  , only : assembler
   use relation_partition   , only : partition_relation
+  use graph_fractal        , only : graph
 
   implicit none
 
@@ -226,6 +228,7 @@ contains
     type(stored_directed_graph), intent(in)    :: a, b
     integer                    , intent(inout) :: nfail
     type(stored_directed_graph) :: p
+    type(graph)                 :: pv, av, bv
     integer                     :: e, v, k
     logical                     :: satisfied
     p = g % projection(g, FIRST_FACTOR)
@@ -242,6 +245,15 @@ contains
     end do
     satisfied = satisfied .and. p % num_edges() .eq. k
     call report(satisfied, "projection: A x B onto A gives A's edges once per member of B, B's edges dropped", nfail)
+    pv = p % vertex_set()
+    av = a % vertex_set()
+    bv = b % vertex_set()
+    call report(pv % same_as(av) .and. .not. pv % same_as(bv), &
+         & "projection: on A's own vertices, the same carrier, not B's", nfail)
+    p  = g % projection(g, SECOND_FACTOR)
+    pv = p % vertex_set()
+    call report(pv % same_as(bv) .and. .not. pv % same_as(av), &
+         & "projection: onto B, on B's own vertices", nfail)
   end subroutine check_projection
 
   subroutine report(passes, label, nfail)

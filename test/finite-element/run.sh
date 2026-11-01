@@ -2,7 +2,8 @@
 # build the library, the element suite and its two programs; run the
 # laws, then the heat equation on the new bases, its meshes made by
 # gmsh from the square of graph-scheme and from mixed.geo, then the
-# clamped beam and plate by splines, then the naming law.
+# clamped beam and plate by splines and by the Hermite cubic, then the
+# naming law.
 set -e
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -25,6 +26,6 @@ for n in 2 4; do
     gmsh -3 "$here/mixed.geo" -setnumber n $n -setnumber solid 1 -o mixed_c$n.msh > /dev/null
 done
 ./run_transient
-./run_plate
+./run_fourth
 
 bash "$here/../../check_naming.sh" "$here/../.."

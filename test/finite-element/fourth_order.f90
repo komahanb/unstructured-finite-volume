@@ -1,9 +1,11 @@
 !=====================================================================!
-! THE CLAMPED BEAM AND THE CLAMPED PLATE BY SPLINES: laws of the fourth
-! order along space solved through the isogeometric method, whose
-! basis is C^(p-1) across its spans, so that the law is tested with the
-! second derivatives of its test functions with no derivative among
-! the coefficients, converging at the order p + 1.
+! THE CLAMPED BEAM AND THE CLAMPED PLATE: laws of the fourth order
+! along space solved through the isogeometric method, whose basis is
+! C^(p-1) across its spans, so that the law is tested with the second
+! derivatives of its test functions with no derivative among the
+! coefficients, and the beam through the finite element method's
+! Hermite cubic, the vertex jets of order one, the value and the slope
+! at each point, C1 across its cells, converging at the order p + 1.
 !
 !      u_t + (D u_xx)_xx - f = 0              on [0, T] x [0, 1]
 !      u_t + (D (u_xx + u_yy))_xx
@@ -51,11 +53,19 @@
 !      omega_h = omega % discretize(time=..., space=control_points(patch))
 !      R_h     = residual % discretize(omega_h, time=..., space=isogeometric(patch))
 !
-! The error in L2 at T falls at the order p + 1 as the spans are
-! halved, for p = 3 and 4; each case prints its errors and its rate.
+! The Hermite beam reads the n + 1 points of the line, its moment and
+! its shear on the face x = 1 entering the rows of the values and of
+! the slopes, the cantilever of the rotor's blades,
+!
+!      omega_h = omega % discretize(time=..., space=points(n + 1))
+!      R_h     = residual % discretize(omega_h, time=..., space=finite_element(degree=3))
+!
+! The error in L2 at T falls at the order p + 1 as the spans or the
+! cells are halved, for p = 3 and 4; each case prints its errors and
+! its rate.
 !=====================================================================!
 
-program plate_splines
+program fourth_order
 
   use util_precision      , only : dp
   use operation_manifold  , only : continuous_manifold, discrete_manifold, interval, region, points, &
@@ -65,6 +75,7 @@ program plate_splines
   use operation_lagrangian, only : continuous_residual, discrete_residual, operator(+)
   use operation_family    , only : dirk, chain
   use operation_isogeometric, only : isogeometric
+  use operation_finite_element, only : finite_element
   use operation_spline    , only : knot_vector, spline_patch
 
   implicit none
@@ -74,21 +85,22 @@ program plate_splines
   integer :: nfail
 
   nfail = 0
-  call converges('the clamped beam, B-splines of degree 3', 1, 3, [8, 16], nfail)
-  call converges('the clamped beam, B-splines of degree 4', 1, 4, [8, 16], nfail)
-  call converges('the clamped plate, B-splines of degree 3', 2, 3, [8, 16], nfail)
-  call converges('the clamped plate, B-splines of degree 4', 2, 4, [8, 16], nfail)
+  call converges('the clamped beam, B-splines of degree 3', 's', 1, 3, [8, 16], nfail)
+  call converges('the clamped beam, B-splines of degree 4', 's', 1, 4, [8, 16], nfail)
+  call converges('the clamped beam, the Hermite cubic', 'h', 1, 3, [8, 16], nfail)
+  call converges('the clamped plate, B-splines of degree 3', 's', 2, 3, [8, 16], nfail)
+  call converges('the clamped plate, B-splines of degree 4', 's', 2, 4, [8, 16], nfail)
   if (nfail > 0) error stop 1
 
 contains
 
   !===================================================================!
-  ! Reports the rate of the error of a patch between two divisions
+  ! Reports the rate of the error of a basis between two divisions
   !===================================================================!
 
-  subroutine converges(label, dimension, p, divisions, nfail)
+  subroutine converges(label, method, dimension, p, divisions, nfail)
 
-    character(len=*), intent(in)    :: label
+    character(len=*), intent(in)    :: label, method
     integer         , intent(in)    :: dimension, p, divisions(2)
     integer         , intent(inout) :: nfail
 
@@ -96,7 +108,7 @@ contains
     integer  :: k
 
     do k = 1, 2
-       error(k) = clamped_error(dimension, p, divisions(k))
+       error(k) = clamped_error(method, dimension, p, divisions(k))
     end do
     rate = log(error(1) / error(2)) / log(real(divisions(2), dp) / real(divisions(1), dp))
     if (abs(rate - real(p + 1, dp)) < 0.3_dp) then
@@ -112,13 +124,15 @@ contains
 
   !===================================================================!
   ! Returns the error in L2 at T of the clamped beam (dimension 1) or
-  ! the clamped plate (dimension 2) on a patch of degree p of n spans
-  ! a side
+  ! the clamped plate (dimension 2) by the basis of the method: 's', a
+  ! patch of degree p of n spans a side; 'h', the Hermite cubic on the
+  ! n segments of a line
   !===================================================================!
 
-  real(dp) function clamped_error(dimension, p, n) result(error)
+  real(dp) function clamped_error(method, dimension, p, n) result(error)
 
-    integer, intent(in) :: dimension, p, n
+    character(len=*), intent(in) :: method
+    integer         , intent(in) :: dimension, p, n
 
     type(continuous_manifold) :: omega, initial
     type(discrete_manifold)   :: omega_h
@@ -132,13 +146,17 @@ contains
     real(dp)                  :: J(1)
     integer                   :: k
 
-    patch = moved_patch(dimension, p, n)
     if (dimension == 1) then
        omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region(interval(0.0_dp, 1.0_dp)))
     else
        omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('square.geo'))
     end if
-    omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
+    if (method == 'h') then
+       omega_h = omega % discretize(time=points(num_instants), space=points(n + 1))
+    else
+       patch   = moved_patch(dimension, p, n)
+       omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
+    end if
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     initial = omega % boundary(t, 0.0_dp)
@@ -185,7 +203,11 @@ contains
 
     schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
     estimate = exact % discretize(omega_h)
-    R_h      = residual % discretize(omega_h, time=schemes, space=isogeometric(patch))
+    if (method == 'h') then
+       R_h = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
+    else
+       R_h = residual % discretize(omega_h, time=schemes, space=isogeometric(patch))
+    end if
     call R_h % minimize(estimate, solution)
     functional = square % at(solution)
     call functional % values(J)
@@ -233,4 +255,4 @@ contains
 
   end function moved_patch
 
-end program plate_splines
+end program fourth_order

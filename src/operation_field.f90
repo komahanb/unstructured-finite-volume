@@ -2000,13 +2000,16 @@ contains
   ! Returns the stationarity along several coordinates: the partial in
   ! the value, and for each coordinate and each order o the density
   ! reads along it, (-1)^o times the o-th derivative along it of the
-  ! partial in the component of that order, each derivative an
-  ! operator of the field, replaced when the law is discretized, so
-  ! that a projection on the cells reads the outer derivatives along
-  ! space as fluxes.
+  ! partial in the component of that order; then for each component
+  ! the density reads along several of the coordinates, of the
+  ! multi-index alpha, (-1)^|alpha| times the derivative of alpha of
+  ! the partial in it. Each derivative is an operator of the field,
+  ! replaced when the law is discretized, so that a projection on the
+  ! cells reads the outer derivatives along space as fluxes.
   !
-  !      along [t, x]   df/du - D_t (df/du_t) - D_x (df/du_x)
-  !                           + D_x D_x (df/du_xx) + ...
+  !      along [t, x]      df/du - D_t (df/du_t) - D_x (df/du_x)
+  !                              + D_x D_x (df/du_xx) + ...
+  !      along [x, y]      ... + D_x D_y (df/du_xy)
   !
   ! Invalid input as for one coordinate.
   !===================================================================!
@@ -2017,9 +2020,11 @@ contains
     type(continuous_field) , intent(in) :: in, along(:)
     type(continuous_field)              :: d
 
-    type(continuous_field) :: term
-    type(expression)       :: form
-    integer                :: k, o, top
+    type(continuous_field)              :: term
+    type(continuous_field), allocatable :: entries(:)
+    type(expression)                    :: form
+    integer, allocatable                :: indices(:,:)
+    integer                             :: k, o, top, j, c, n
 
     if (size(this % component) /= 1) then
        error stop 'operation_field: the stationarity is of a scalar field'
@@ -2043,6 +2048,27 @@ contains
              d = d - term
           end if
        end do
+    end do
+    ! along several of the coordinates
+    indices = form % read_indices(in % index(1))
+    do j = 1, size(indices, 2)
+       if (count(indices(:, j) > 0) < 2) cycle
+       if (any([(indices(c, j) > 0 .and. .not. any([(along(k) % coordinate == c, k = 1, size(along))]), &
+            & c = 1, size(indices, 1))])) cycle
+       allocate(entries(0))
+       do c = 1, size(indices, 1)
+          n = indices(c, j)
+          if (n == 0) cycle
+          entries = [entries, spread(along(findloc([(along(k) % coordinate, k = 1, size(along))], c, dim=1)), 1, n)]
+       end do
+       term = this % partial(in % derivative(entries))
+       term = term % derivative(entries)
+       if (mod(size(entries), 2) == 0) then
+          d = d + term
+       else
+          d = d - term
+       end if
+       deallocate(entries)
     end do
 
   end function field_stationarity_along

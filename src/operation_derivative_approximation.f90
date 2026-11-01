@@ -11,7 +11,10 @@
 !                     the cells it reads, exact on the polynomials of
 !                     a degree set by the order of accuracy. Finite
 !                     differences fit a polynomial at the cell; finite
-!                     volumes integrate over the faces of the cell.
+!                     volumes integrate over the faces of the cell. A
+!                     derivative along several axes (index_rows) is
+!                     the product of the rows along each, unless the
+!                     method forms it itself, as a fit does.
 !   projects          whether the law is tested against a basis on
 !                     the cells, or at the points.
 !   elements          the cells as finite elements, for a method that
@@ -48,7 +51,7 @@ module operation_derivative_approximation
 
   use util_precision   , only : dp
   use view_mesh        , only : mesh
-  use operation_stencil, only : stencil
+  use operation_stencil, only : stencil, triple_list
 
   implicit none
 
@@ -150,6 +153,7 @@ module operation_derivative_approximation
      procedure(derivative_rows_interface), deferred :: derivative_rows
 
      ! Provided procedures
+     procedure :: index_rows
      procedure :: projects
      procedure :: elements
      procedure :: face_rows
@@ -178,6 +182,118 @@ module operation_derivative_approximation
   end interface
 
 contains
+
+  !===================================================================!
+  ! Returns the rows of the derivative of a multi-index along the axes,
+  ! at every cell: along one axis the method's own rows, along several
+  ! the product of the rows along each, the derivatives commuting, so
+  ! that the product is exact on the products of the polynomials each
+  ! factor is exact on. Invalid input: a multi-index of order zero.
+  !
+  !      D_xy = D_x D_y,   (D_x D_y)(i, k) = sum over j of D_x(i, j) D_y(j, k)
+  !===================================================================!
+
+  function index_rows(this, cells, index) result(rows)
+
+    class(derivative_approximation), intent(in) :: this
+    type(mesh)                     , intent(in) :: cells
+    integer                        , intent(in) :: index(:)
+    type(stencil)                               :: rows
+
+    integer :: a
+    logical :: formed
+
+    formed = .false.
+    do a = 1, size(index)
+       if (index(a) == 0) cycle
+       if (formed) then
+          rows = product_of(rows, this % derivative_rows(cells, a, index(a)))
+       else
+          rows   = this % derivative_rows(cells, a, index(a))
+          formed = .true.
+       end if
+    end do
+    if (.not. formed) error stop 'operation_derivative_approximation: a derivative is of order one at least'
+
+  end function index_rows
+
+  !===================================================================!
+  ! Returns the product of two stencils over the same cells, a applied
+  ! to the result of b, its rows a's: entry (i, k) the sum over j of
+  ! a(i, j) b(j, k), each row's columns in the order first reached
+  !===================================================================!
+
+  function product_of(a, b) result(c)
+
+    type(stencil), intent(in) :: a, b
+    type(stencil)             :: c
+
+    type(triple_list)     :: triples
+    real(dp), allocatable :: wa(:), wb(:), row(:), weights(:)
+    integer , allocatable :: a_start(:), a_edge(:), b_start(:), b_edge(:), touched(:), rows(:), columns(:)
+    logical , allocatable :: reached(:)
+    integer               :: n, i, j, k, ea, eb, t, nt
+
+    n = a % pattern % num_vertices()
+    call a % weights % real_vector(wa)
+    call b % weights % real_vector(wb)
+    call by_row(a, a_start, a_edge)
+    call by_row(b, b_start, b_edge)
+    allocate(row(n), source=0.0_dp)
+    allocate(reached(n), source=.false.)
+    allocate(touched(n))
+    do i = 1, n
+       nt = 0
+       do ea = a_start(i), a_start(i + 1) - 1
+          j = a % pattern % edge_tail(a_edge(ea))
+          do eb = b_start(j), b_start(j + 1) - 1
+             k = b % pattern % edge_tail(b_edge(eb))
+             if (.not. reached(k)) then
+                reached(k)  = .true.
+                nt          = nt + 1
+                touched(nt) = k
+             end if
+             row(k) = row(k) + wa(a_edge(ea)) * wb(b_edge(eb))
+          end do
+       end do
+       do t = 1, nt
+          k = touched(t)
+          call triples % assign(i, k, row(k))
+          row(k)     = 0.0_dp
+          reached(k) = .false.
+       end do
+    end do
+    call triples % entries(rows, columns, weights)
+    c = stencil(rows, columns, weights, spread(0.0_dp, 1, n), 'product of rows')
+
+  contains
+
+    ! the edges of a stencil by their row, the head: those of row i at
+    ! edge(start(i) .. start(i + 1) - 1), in their order
+    subroutine by_row(s, start, edge)
+      type(stencil)       , intent(in)  :: s
+      integer, allocatable, intent(out) :: start(:), edge(:)
+      integer, allocatable              :: filled(:)
+      integer                           :: e, h
+      allocate(start(n + 1), source=0)
+      do e = 1, s % pattern % num_edges()
+         h = s % pattern % edge_head(e)
+         start(h + 1) = start(h + 1) + 1
+      end do
+      start(1) = 1
+      do h = 1, n
+         start(h + 1) = start(h + 1) + start(h)
+      end do
+      allocate(edge(s % pattern % num_edges()))
+      filled = start(1:n)
+      do e = 1, s % pattern % num_edges()
+         h = s % pattern % edge_head(e)
+         edge(filled(h)) = e
+         filled(h) = filled(h) + 1
+      end do
+    end subroutine by_row
+
+  end function product_of
 
   !===================================================================!
   ! Returns whether the method projects the law on the cells. A method

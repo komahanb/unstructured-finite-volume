@@ -21,11 +21,26 @@
 ! cantilever under its load, and the plate's value and moment D lap u,
 ! an edge simply supported under its moment, the exact solution's, the
 ! moment and the shear natural conditions entering the law's rows by
-! their work on the face (natural_load). The plate's shear on the face,
-! (D lap u)_x, reads u_xyy, a derivative along two coordinates of
-! space, which the jet of a point does not hold: the expression's leaf
-! is a derivative along one coordinate. T = 1/10, f the law applied to
-! it,
+! their work on the face (natural_load). The plate in this form is
+! Kirchhoff's of Poisson's ratio one, whose energy, (D lap u)^2 / 2, is
+! not coercive on a free edge; a free edge is the plate's below.
+!
+! The plate of Kirchhoff, of the moments M = D kappa, kappa = (u_xx,
+! u_yy, 2 u_xy), D the symmetric matrix of the rigidities,
+!
+!      u_t + M_xx,xx + 2 M_xy,xy + M_yy,yy - f = 0,
+!
+! isotropic of Poisson's ratio nu = 0.3, D11 = D22 = 1, D12 = nu,
+! D66 = (1 - nu) / 2, or a laminate's, D16 and D26 not zero, free at
+! x = 1 under its moment M_xx and its effective shear
+! V_x = M_xx,x + 2 M_xy,y, the forces conjugate there to the slope
+! and to the value of the multiplier: the law tests 2 M_xy with the
+! multiplier's derivative along x and y, and integrated by parts along
+! the face's normal first its work on the face is the value's times
+! 2 M_xy,y beside the value's times M_xx,x. T = 1/10, f the law applied
+! to the exact solution, a function of the coordinates (jet_form), so
+! that the law's fluxes are the unknown's alone and the moment and the
+! shear on a free edge are loads of the exact solution's values there,
 !
 !      u = sin(1.3 x + 0.4) + x^2 / 2 + sin(pi x)^2 cos(t)              beam
 !      u = cos(0.7 x + 0.4) sin(0.9 y + 0.5) + x y^2 / 2
@@ -53,6 +68,15 @@
 !      omega_h = omega % discretize(time=..., space=control_points(patch))
 !      R_h     = residual % discretize(omega_h, time=..., space=isogeometric(patch))
 !
+! Kirchhoff's plate free at x = 1 reads the element of Bogner, Fox and
+! Schmit too, the vertex jets of order one on the square's quadrangles,
+! its corners the points: at each the value, the two slopes and the
+! twist u_xy, a clamped face fixing the four with the derivatives of
+! its data along the face,
+!
+!      omega_h = omega % discretize(time=..., space=corners(mesh(file)))
+!      R_h     = residual % discretize(omega_h, time=..., space=finite_element(degree=3))
+!
 ! The Hermite beam reads the n + 1 points of the line, its moment and
 ! its shear on the face x = 1 entering the rows of the values and of
 ! the slopes, the cantilever of the rotor's blades,
@@ -69,7 +93,7 @@ program fourth_order
 
   use util_precision      , only : dp
   use operation_manifold  , only : continuous_manifold, discrete_manifold, interval, region, points, &
-       &                           control_points
+       &                           control_points, corners, mesh
   use operation_field     , only : continuous_field, discrete_field, integral
   use operation_field     , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian, only : continuous_residual, discrete_residual, operator(+)
@@ -90,6 +114,14 @@ program fourth_order
   call converges('the clamped beam, the Hermite cubic', 'h', 1, 3, [8, 16], nfail)
   call converges('the clamped plate, B-splines of degree 3', 's', 2, 3, [8, 16], nfail)
   call converges('the clamped plate, B-splines of degree 4', 's', 2, 4, [8, 16], nfail)
+  call converges('Kirchhoff''s plate, nu = 0.3, free at x = 1, B-splines of degree 3', 's', 2, 3, [8, 16], nfail, &
+       & edge='kirchhoff')
+  call converges('Kirchhoff''s plate, nu = 0.3, free at x = 1, B-splines of degree 4', 's', 2, 4, [8, 16], nfail, &
+       & edge='kirchhoff')
+  call converges('a laminate, D16 and D26 not zero, free at x = 1, B-splines of degree 3', 's', 2, 3, [8, 16], &
+       & nfail, edge='laminate')
+  call converges('Kirchhoff''s plate, nu = 0.3, free at x = 1, the vertex jets of Bogner, Fox and Schmit', 'b', 2, &
+       & 3, [8, 16], nfail, edge='kirchhoff')
   if (nfail > 0) error stop 1
 
 contains
@@ -98,17 +130,22 @@ contains
   ! Reports the rate of the error of a basis between two divisions
   !===================================================================!
 
-  subroutine converges(label, method, dimension, p, divisions, nfail)
+  subroutine converges(label, method, dimension, p, divisions, nfail, edge)
 
-    character(len=*), intent(in)    :: label, method
-    integer         , intent(in)    :: dimension, p, divisions(2)
-    integer         , intent(inout) :: nfail
+    character(len=*), intent(in)           :: label, method
+    integer         , intent(in)           :: dimension, p, divisions(2)
+    integer         , intent(inout)        :: nfail
+    character(len=*), intent(in), optional :: edge
 
     real(dp) :: error(2), rate
     integer  :: k
 
     do k = 1, 2
-       error(k) = clamped_error(method, dimension, p, divisions(k))
+       if (present(edge)) then
+          error(k) = clamped_error(method, dimension, p, divisions(k), edge)
+       else
+          error(k) = clamped_error(method, dimension, p, divisions(k), 'simple')
+       end if
     end do
     rate = log(error(1) / error(2)) / log(real(divisions(2), dp) / real(divisions(1), dp))
     if (abs(rate - real(p + 1, dp)) < 0.3_dp) then
@@ -126,18 +163,23 @@ contains
   ! Returns the error in L2 at T of the clamped beam (dimension 1) or
   ! the clamped plate (dimension 2) by the basis of the method: 's', a
   ! patch of degree p of n spans a side; 'h', the Hermite cubic on the
-  ! n segments of a line
+  ! n segments of a line; 'b', the vertex jets of order one on the
+  ! quadrangles of n cells a side. The plate's edge x = 1: 'simple', its
+  ! value and moment; 'kirchhoff' and 'laminate', Kirchhoff's plate free
+  ! there, its moment M_xx and its effective shear.
   !===================================================================!
 
-  real(dp) function clamped_error(method, dimension, p, n) result(error)
+  real(dp) function clamped_error(method, dimension, p, n, edge) result(error)
 
-    character(len=*), intent(in) :: method
+    character(len=*), intent(in) :: method, edge
     integer         , intent(in) :: dimension, p, n
 
     type(continuous_manifold) :: omega, initial
     type(discrete_manifold)   :: omega_h
     type(continuous_field)    :: t, x, y, u, u_exact, exact, square, law, law_exact, moment, moment_exact
-    type(continuous_field)    :: shear, shear_exact
+    type(continuous_field)    :: shear, shear_exact, m(3), m_exact(3), at_edge(2), at_edge_exact(2), clamped(4)
+    real(dp)                  :: rigidities(6)
+    character(len=32)         :: file
     type(continuous_residual) :: residual
     type(discrete_field)      :: estimate, solution, functional
     type(discrete_residual)   :: R_h
@@ -153,6 +195,9 @@ contains
     end if
     if (method == 'h') then
        omega_h = omega % discretize(time=points(num_instants), space=points(n + 1))
+    else if (method == 'b') then
+       write(file,'(a,i0,a)') 'square_q', n, '.msh'
+       omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))))
     else
        patch   = moved_patch(dimension, p, n)
        omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
@@ -172,7 +217,7 @@ contains
        ! x = 1, the exact solution's
        shear        = moment % derivative([x])
        shear_exact  = moment_exact % derivative([x])
-       residual     = continuous_residual(omega, [law - law_exact]) &
+       residual     = continuous_residual(omega, [law - law_exact % jet_form()]) &
             &       + continuous_residual(initial, [u - u_exact]) &
             &       + continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact, &
             &                             u % derivative([x]) - u_exact % derivative([x])]) &
@@ -181,29 +226,65 @@ contains
        y         = omega % coordinate('y')
        u_exact      = cos(0.7_dp * x + 0.4_dp) * sin(0.9_dp * y + 0.5_dp) + x * y**2 / 2.0_dp &
             &       + sin(pi * x)**2 * sin(pi * y)**2 * cos(t)
-       ! the moment, the flexural rigidity times the laplacian
-       moment       = rigidity * (u % derivative([x, x]) + u % derivative([y, y]))
-       moment_exact = rigidity * (u_exact % derivative([x, x]) + u_exact % derivative([y, y]))
-       law          = u % derivative([t]) + moment % derivative([x, x]) + moment % derivative([y, y])
-       law_exact    = u_exact % derivative([t]) + moment_exact % derivative([x, x]) + moment_exact % derivative([y, y])
+       if (edge == 'kirchhoff' .or. edge == 'laminate') then
+          ! the moments of the curvatures, the rigidities D11, D22, D12,
+          ! D66, D16 and D26
+          if (edge == 'kirchhoff') then
+             rigidities = [1.0_dp, 1.0_dp, 0.3_dp, 0.35_dp, 0.0_dp, 0.0_dp]
+          else
+             rigidities = [1.0_dp, 0.8_dp, 0.3_dp, 0.35_dp, 0.1_dp, 0.05_dp]
+          end if
+          m       = moments(u, x, y, rigidities)
+          m_exact = moments(u_exact, x, y, rigidities)
+          law       = u % derivative([t]) + m(1) % derivative([x, x]) + 2.0_dp * m(3) % derivative([x, y]) &
+               &    + m(2) % derivative([y, y])
+          law_exact = u_exact % derivative([t]) + m_exact(1) % derivative([x, x]) &
+               &    + 2.0_dp * m_exact(3) % derivative([x, y]) + m_exact(2) % derivative([y, y])
+          ! free at x = 1: the moment M_xx and the effective shear
+          ! M_xx,x + 2 M_xy,y
+          at_edge       = [m(1), m(1) % derivative([x]) + 2.0_dp * m(3) % derivative([y])]
+          at_edge_exact = [m_exact(1), m_exact(1) % derivative([x]) + 2.0_dp * m_exact(3) % derivative([y])]
+       else
+          ! the moment, the flexural rigidity times the laplacian
+          moment       = rigidity * (u % derivative([x, x]) + u % derivative([y, y]))
+          moment_exact = rigidity * (u_exact % derivative([x, x]) + u_exact % derivative([y, y]))
+          law          = u % derivative([t]) + moment % derivative([x, x]) + moment % derivative([y, y])
+          law_exact    = u_exact % derivative([t]) + moment_exact % derivative([x, x]) + moment_exact % derivative([y, y])
+          ! the value and the moment
+          at_edge       = [u, moment]
+          at_edge_exact = [u_exact, moment_exact]
+       end if
        ! the value and the derivative along the normal on each face but
-       ! x = 1, the value and the moment there, the exact solution's
-       residual     = continuous_residual(omega, [law - law_exact]) &
-            &       + continuous_residual(initial, [u - u_exact]) &
-            &       + continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact, &
-            &                             u % derivative([x]) - u_exact % derivative([x])]) &
-            &       + continuous_residual(omega % boundary(x, 1.0_dp), [u - u_exact, moment - moment_exact]) &
-            &       + continuous_residual(omega % boundary(y, 0.0_dp), [u - u_exact, &
-            &                             u % derivative([y]) - u_exact % derivative([y])]) &
-            &       + continuous_residual(omega % boundary(y, 1.0_dp), [u - u_exact, &
-            &                             u % derivative([y]) - u_exact % derivative([y])])
+       ! x = 1, the edge's conditions there, the exact solution's; the
+       ! vertex jets of a clamped face fix its tangential slope and its
+       ! twist too, the derivatives of its data along the face
+       clamped = [u - u_exact, u % derivative([x]) - u_exact % derivative([x]), &
+            &     u % derivative([y]) - u_exact % derivative([y]), &
+            &     u % derivative([x, y]) - u_exact % derivative([x, y])]
+       if (method == 'b') then
+          residual = continuous_residual(omega, [law - law_exact % jet_form()]) &
+               &   + continuous_residual(initial, [u - u_exact]) &
+               &   + continuous_residual(omega % boundary(x, 0.0_dp), clamped) &
+               &   + continuous_residual(omega % boundary(x, 1.0_dp), [at_edge(1) - at_edge_exact(1), &
+               &                         at_edge(2) - at_edge_exact(2)]) &
+               &   + continuous_residual(omega % boundary(y, 0.0_dp), clamped([1, 3, 2, 4])) &
+               &   + continuous_residual(omega % boundary(y, 1.0_dp), clamped([1, 3, 2, 4]))
+       else
+          residual = continuous_residual(omega, [law - law_exact % jet_form()]) &
+               &   + continuous_residual(initial, [u - u_exact]) &
+               &   + continuous_residual(omega % boundary(x, 0.0_dp), clamped(1:2)) &
+               &   + continuous_residual(omega % boundary(x, 1.0_dp), [at_edge(1) - at_edge_exact(1), &
+               &                         at_edge(2) - at_edge_exact(2)]) &
+               &   + continuous_residual(omega % boundary(y, 0.0_dp), clamped([1, 3])) &
+               &   + continuous_residual(omega % boundary(y, 1.0_dp), clamped([1, 3]))
+       end if
     end if
     exact  = continuous_field(omega, [u_exact])
     square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
 
     schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
     estimate = exact % discretize(omega_h)
-    if (method == 'h') then
+    if (method == 'h' .or. method == 'b') then
        R_h = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
     else
        R_h = residual % discretize(omega_h, time=schemes, space=isogeometric(patch))
@@ -214,6 +295,27 @@ contains
     error = sqrt(2.0_dp * J(1))
 
   end function clamped_error
+
+  !===================================================================!
+  ! Returns the moments M_xx, M_yy and M_xy of a field's curvatures
+  ! u_xx, u_yy and 2 u_xy along x and y, the rigidities D11, D22, D12,
+  ! D66, D16 and D26
+  !===================================================================!
+
+  function moments(w, x, y, d) result(mo)
+
+    type(continuous_field), intent(in) :: w, x, y
+    real(dp)              , intent(in) :: d(6)
+    type(continuous_field)             :: mo(3)
+
+    type(continuous_field) :: curvature(3)
+
+    curvature = [w % derivative([x, x]), w % derivative([y, y]), 2.0_dp * w % derivative([x, y])]
+    mo(1) = d(1) * curvature(1) + d(3) * curvature(2) + d(5) * curvature(3)
+    mo(2) = d(3) * curvature(1) + d(2) * curvature(2) + d(6) * curvature(3)
+    mo(3) = d(5) * curvature(1) + d(6) * curvature(2) + d(4) * curvature(3)
+
+  end function moments
 
   !===================================================================!
   ! Returns the B-spline patch of degree p and n spans a side on the

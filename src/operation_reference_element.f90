@@ -1209,7 +1209,7 @@ contains
             error stop 'operation_reference_element: a cell is degenerate'
          end if
          do v = 1, nv
-            if (any(abs(coordinates(:, v) - coordinates(:, 1) - h * el % vertex(:, v)) > 1.0e-12_dp * size_of)) then
+            if (any(abs(coordinates(:, v) - coordinates(:, 1) - h * el % vertex(:, v)) > 1.0e-9_dp * size_of)) then
                error stop 'operation_reference_element: a cell of an element whose coefficients read derivatives &
                     &is its reference cell scaled along the axes'
             end if

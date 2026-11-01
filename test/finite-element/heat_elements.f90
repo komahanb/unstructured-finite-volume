@@ -6,7 +6,11 @@
 !
 ! B the unit square, u at t = 0 and on its faces x = 0, y = 0 and y = 1
 ! the exact solution's, and on the face x = 1 its flux (1 + x/2) u_x, a
-! natural condition, T = 1/2, f the law applied to the exact solution
+! natural condition, T = 1/2, f the law applied to the exact solution,
+! a function of the coordinates (forcing), so that the law's fluxes are
+! the unknown's alone and the flux on x = 1 is a load of the exact
+! solution's value there; a forcing written in flux form, its own
+! fluxes beside the unknown's, would leave the face's data zero
 !
 !      u = cos(0.7 x + 0.4) sin(0.9 y + 0.5) + sin(pi x / 2) sin(pi y) cos(t),
 !
@@ -53,11 +57,27 @@
 !
 !      omega_h = omega % discretize(time=..., space=nodes(points(n + 1), p))
 !
+! A law that reads a derivative along two coordinates of space,
+!
+!      u_t - (u_xx + u_yy + u_xy / 2) - f = 0,
+!
+! elliptic in space, on the periodic square of side 2 pi (periodic.geo)
+! with u = cos(x + 0.4) sin(y + 0.5) + sin(x) cos(y) cos(t), is solved
+! through the finite differences of the order p at the centres of its
+! quadrangles, u_xy the fit's derivative of the multi-index (1, 1)
+! (index_rows),
+!
+!      omega_h = omega % discretize(time=..., space=mesh(file))
+!      R_h     = residual % discretize(omega_h, time=..., space=finite_difference(order=p))
+!
+! its error falling at the order p.
+!
 ! The error falls at the order p + 1 as the cells or the spans are
 ! halved; each case prints its errors and its rate, the splines from 8
 ! spans, where their rates have settled. run.sh makes the meshes,
-! square_q*.msh and square_t*.msh from the square of graph-scheme and
-! mixed_s*.msh and mixed_c*.msh from mixed.geo.
+! square_q*.msh and square_t*.msh from the square of graph-scheme,
+! mixed_s*.msh and mixed_c*.msh from mixed.geo and periodic_*.msh from
+! periodic.geo.
 !=====================================================================!
 
 program heat_elements
@@ -71,6 +91,7 @@ program heat_elements
   use operation_family        , only : dirk, chain
   use operation_finite_element, only : finite_element
   use operation_isogeometric  , only : isogeometric
+  use operation_finite_difference, only : finite_difference
   use operation_spline        , only : knot_vector, spline_patch
 
   implicit none
@@ -90,6 +111,7 @@ program heat_elements
   call converges('the values of degree 3 on a line', 'l', 3, [8, 16], nfail)
   call converges('B-splines of degree 2', 's', 2, [8, 16], nfail)
   call converges('B-splines of degree 3', 's', 3, [8, 16], nfail)
+  call converges('finite differences of order 2, reading u_xy', 'd', 2, [16, 32], nfail, expected=2)
   if (nfail > 0) error stop 1
 
 contains
@@ -98,31 +120,36 @@ contains
   ! Reports the rate of the error of a basis between two divisions
   !===================================================================!
 
-  subroutine converges(label, method, p, divisions, nfail)
+  subroutine converges(label, method, p, divisions, nfail, expected)
 
-    character(len=*), intent(in)    :: label, method
-    integer         , intent(in)    :: p, divisions(2)
-    integer         , intent(inout) :: nfail
+    character(len=*), intent(in)           :: label, method
+    integer         , intent(in)           :: p, divisions(2)
+    integer         , intent(inout)        :: nfail
+    integer         , intent(in), optional :: expected
 
     real(dp) :: error(2), rate
-    integer  :: k
+    integer  :: k, order
 
+    order = p + 1
+    if (present(expected)) order = expected
     do k = 1, 2
        if (method == 'l') then
           error(k) = line_error(p, divisions(k))
        else if (method == 'c') then
           error(k) = solid_error(p, divisions(k))
+       else if (method == 'd') then
+          error(k) = cross_error(p, divisions(k))
        else
           error(k) = heat_error(method, p, divisions(k))
        end if
     end do
     rate = log(error(1) / error(2)) / log(real(divisions(2), dp) / real(divisions(1), dp))
-    if (abs(rate - real(p + 1, dp)) < 0.3_dp) then
+    if (abs(rate - real(order, dp)) < 0.3_dp) then
        write(*,'(1x,a,a,a,2es10.2,a,f5.2,a,i0)') 'PASS : heat: ', label, ', errors ', error, ', rate ', rate, &
-            & ', expected ', p + 1
+            & ', expected ', order
     else
        write(*,'(1x,a,a,a,2es10.2,a,f5.2,a,i0)') 'FAIL : heat: ', label, ', errors ', error, ', rate ', rate, &
-            & ', expected ', p + 1
+            & ', expected ', order
        nfail = nfail + 1
     end if
 
@@ -176,7 +203,7 @@ contains
     q_exact(2) = (1.0_dp + x / 2.0_dp) * u_exact % derivative([y])
     flux_law   = q(1) % derivative([x]) + q(2) % derivative([y])
     flux_exact = q_exact(1) % derivative([x]) + q_exact(2) % derivative([y])
-    r  = continuous_residual(omega, [u % derivative([t]) - flux_law - (u_exact % derivative([t]) - flux_exact)])
+    r  = continuous_residual(omega, [u % derivative([t]) - flux_law - forcing(u_exact % derivative([t]) - flux_exact)])
     ic = continuous_residual(initial, [u - u_exact])
     residual = r + ic + continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact]) &
          &   + continuous_residual(omega % boundary(x, 1.0_dp), [q(1) - q_exact(1)]) &
@@ -241,7 +268,7 @@ contains
     q_exact(3) = (1.0_dp + x / 2.0_dp) * u_exact % derivative([z])
     flux_law   = q(1) % derivative([x]) + q(2) % derivative([y]) + q(3) % derivative([z])
     flux_exact = q_exact(1) % derivative([x]) + q_exact(2) % derivative([y]) + q_exact(3) % derivative([z])
-    residual = continuous_residual(omega, [u % derivative([t]) - flux_law - (u_exact % derivative([t]) - flux_exact)]) &
+    residual = continuous_residual(omega, [u % derivative([t]) - flux_law - forcing(u_exact % derivative([t]) - flux_exact)]) &
          &   + continuous_residual(initial, [u - u_exact]) &
          &   + continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact]) &
          &   + continuous_residual(omega % boundary(x, 1.0_dp), [q(1) - q_exact(1)]) &
@@ -260,6 +287,53 @@ contains
     error = sqrt(2.0_dp * J(1))
 
   end function solid_error
+
+  !===================================================================!
+  ! Returns the error in L2 over the periodic square at T of the law
+  ! reading u_xy by the finite differences of the order p at the centres
+  ! of its quadrangles, n a side
+  !===================================================================!
+
+  real(dp) function cross_error(p, n) result(error)
+
+    integer, intent(in) :: p, n
+
+    type(continuous_manifold) :: omega
+    type(discrete_manifold)   :: omega_h
+    type(continuous_field)    :: t, x, y, u, u_exact, exact, square, law, law_exact
+    type(continuous_residual) :: residual
+    type(discrete_field)      :: estimate, solution, functional
+    type(discrete_residual)   :: R_h
+    type(chain)               :: schemes
+    real(dp)                  :: J(1)
+    integer                   :: k
+    character(len=32)         :: file
+
+    omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('periodic.geo'))
+    write(file,'(a,i0,a)') 'periodic_', n, '.msh'
+    omega_h = omega % discretize(time=points(num_instants), space=mesh(trim(file)))
+    t       = omega % coordinate('t')
+    x       = omega % coordinate('x')
+    y       = omega % coordinate('y')
+    u_exact = cos(x + 0.4_dp) * sin(y + 0.5_dp) + sin(x) * cos(y) * cos(t)
+    exact   = continuous_field(omega, [u_exact])
+    u       = omega % unknown('u')
+
+    law       = u % derivative([x, x]) + u % derivative([y, y]) + u % derivative([x, y]) / 2.0_dp
+    law_exact = u_exact % derivative([x, x]) + u_exact % derivative([y, y]) + u_exact % derivative([x, y]) / 2.0_dp
+    residual = continuous_residual(omega, [u % derivative([t]) - law - forcing(u_exact % derivative([t]) - law_exact)]) &
+         &   + continuous_residual(omega % boundary(t, 0.0_dp), [u - u_exact])
+    square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
+
+    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    estimate = exact % discretize(omega_h)
+    R_h      = residual % discretize(omega_h, time=schemes, space=finite_difference(order=p))
+    call R_h % minimize(estimate, solution)
+    functional = square % at(solution)
+    call functional % values(J)
+    error = sqrt(2.0_dp * J(1))
+
+  end function cross_error
 
   !===================================================================!
   ! Returns the error in L2 over the line at T of the heat equation by
@@ -294,7 +368,7 @@ contains
     q_exact    = (1.0_dp + x / 2.0_dp) * u_exact % derivative([x])
     flux_law   = q % derivative([x])
     flux_exact = q_exact % derivative([x])
-    residual = continuous_residual(omega, [u % derivative([t]) - flux_law - (u_exact % derivative([t]) - flux_exact)]) &
+    residual = continuous_residual(omega, [u % derivative([t]) - flux_law - forcing(u_exact % derivative([t]) - flux_exact)]) &
          &   + continuous_residual(initial, [u - u_exact]) &
          &   + continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact]) &
          &   + continuous_residual(omega % boundary(x, 1.0_dp), [q - q_exact])
@@ -309,6 +383,21 @@ contains
     error = sqrt(2.0_dp * J(1))
 
   end function line_error
+
+  !===================================================================!
+  ! Returns the forcing of a law, its value at the exact solution, as a
+  ! function of the coordinates: every derivative of the exact solution
+  ! taken, so that no flux of it is a flux of the law
+  !===================================================================!
+
+  function forcing(at_exact) result(f)
+
+    type(continuous_field), intent(in) :: at_exact
+    type(continuous_field)             :: f
+
+    f = at_exact % jet_form()
+
+  end function forcing
 
   !===================================================================!
   ! Returns the B-spline patch of degree p and n spans a side on the

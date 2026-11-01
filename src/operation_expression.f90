@@ -263,9 +263,12 @@ module operation_expression
      procedure :: num_components
      procedure :: component_at
      procedure :: indexed_at
+     procedure :: stores_index
      procedure :: cross_indices
      procedure :: leaf_orders
      procedure :: highest_degree_along
+     procedure :: total_order_from
+     procedure :: read_indices
      procedure :: highest_order_read
      procedure :: read_components
      procedure :: root
@@ -1549,64 +1552,62 @@ contains
   !===================================================================!
   ! Returns the flux form of a law tested against its multiplier. The
   ! law is a sum of terms, each times a constant; a term is the
-  ! derivative of some order along one coordinate of space of a flux,
-  ! any expression but a bare leaf, or any other expression.
+  ! derivative of a multi-index along the coordinates of space of a
+  ! flux, any expression but a bare leaf, or any other expression.
   ! Integrated by parts, the pairing of the multiplier with the
-  ! derivative of order o of a flux is (-1)^o times the pairing of the
-  ! multiplier's derivative of that order with the flux. The terms are
-  ! grouped by the derivative of the multiplier that tests them, of
-  ! order(g) along coordinate(g), the order zero the multiplier itself;
-  ! flux(g) is the jet form of the sum of the group's terms with their
-  ! signs. The terms of the integration by parts on the faces are left
-  ! to the conditions there. space is the first coordinate of space. A
-  ! derivative of a bare unknown is not a flux and stays on the
-  ! unknown.
+  ! derivative of a multi-index alpha of a flux is (-1)^|alpha| times
+  ! the pairing of the multiplier's derivative of alpha with the flux,
+  ! the derivatives commuting. The terms are grouped by the derivative
+  ! of the multiplier that tests them, index(:, g) its order along each
+  ! coordinate, the first coordinate's first, zero the multiplier
+  ! itself; flux(g) is the jet form of the sum of the group's terms with
+  ! their signs. The terms of the integration by parts on the faces are
+  ! left to the conditions there. space is the first coordinate of
+  ! space. A derivative of a bare unknown is not a flux and stays on
+  ! the unknown.
   !
-  !      law     q_tt - D_x (k q_x) + f
+  !      law     q_tt - D_x (k q_x) + 2 D_x D_y m
   !
   !      g   tested by       flux(g)
-  !      1   lambda          q_tt + f
+  !      1   lambda          q_tt
   !      2   D_x lambda      k q_x       (-1)^1 times the term's -1
+  !      3   D_xy lambda     2 m         (-1)^2 times the term's 2
   !
-  !      lambda law = lambda (q_tt + f) + D_x lambda (k q_x),
+  !      lambda law = lambda q_tt + D_x lambda (k q_x) + D_xy lambda (2 m),
   !                   less the terms on the faces
-  !
-  ! Invalid input: a flux differentiated along two coordinates.
   !===================================================================!
 
-  subroutine flux_form(x, space, coordinate, order, flux)
+  subroutine flux_form(x, space, index, flux)
 
     type(expression), intent(in)               :: x
     integer         , intent(in)               :: space
-    integer         , allocatable, intent(out) :: coordinate(:), order(:)
+    integer         , allocatable, intent(out) :: index(:,:)
     type(expression), allocatable, intent(out) :: flux(:)
 
-    integer , allocatable :: term(:), along(:), times(:)
+    integer , allocatable :: term(:), peeled(:,:)
     real(dp), allocatable :: factor(:)
     type(expression)      :: group
-    integer               :: k, g
+    integer               :: k, g, n
 
-    allocate(term(0), along(0), times(0), factor(0))
+    ! the coordinates a derivative or a leaf names
+    n = max(x % num_coordinates(), maxval(x % along, mask=x % kind == VERTEX_DERIVATIVE, dim=1))
+    allocate(term(0), peeled(n, 0), factor(0))
     call collect(x % root(), 1.0_dp)
 
     ! the groups in the order their first term appears, the
     ! multiplier itself first
-    allocate(coordinate(0), order(0))
-    if (any(times == 0)) then
-       coordinate = [0]
-       order      = [0]
-    end if
+    allocate(index(n, 0))
+    if (any(sum(peeled, dim=1) == 0)) index = reshape([(0, k = 1, n)], [n, 1])
     do k = 1, size(term)
-       if (times(k) == 0) cycle
-       if (any(coordinate == along(k) .and. order == times(k))) cycle
-       coordinate = [coordinate, along(k)]
-       order      = [order, times(k)]
+       if (sum(peeled(:, k)) == 0) cycle
+       if (any([(all(index(:, g) == peeled(:, k)), g = 1, size(index, 2))])) cycle
+       index = reshape([index, peeled(:, k)], [n, size(index, 2) + 1])
     end do
-    allocate(flux(size(order)))
-    do g = 1, size(order)
+    allocate(flux(size(index, 2)))
+    do g = 1, size(index, 2)
        group = constant(0.0_dp)
        do k = 1, size(term)
-          if (times(k) /= order(g) .or. (times(k) > 0 .and. along(k) /= coordinate(g))) cycle
+          if (any(peeled(:, k) /= index(:, g))) cycle
           group = sum_of(group, product_of(constant(factor(k)), subtree(x, term(k), resolved=.true.)))
        end do
        flux(g) = group
@@ -1617,7 +1618,7 @@ contains
     !-----------------------------------------------------------------!
     ! Collects the terms of the subtree at i, each times c: through
     ! sums, differences and products by a constant, and then each
-    ! term's derivatives along one coordinate of space peeled off its
+    ! term's derivatives along the coordinates of space peeled off its
     ! flux
     !-----------------------------------------------------------------!
 
@@ -1626,7 +1627,8 @@ contains
       integer , intent(in) :: i
       real(dp), intent(in) :: c
 
-      integer :: j, a, o
+      integer :: j, o
+      integer :: alpha(n)
 
       select case (x % kind(i))
       case (VERTEX_SUM)
@@ -1647,29 +1649,22 @@ contains
             return
          end if
       end select
-      ! the derivatives along one coordinate of space, peeled
+      ! the derivatives along the coordinates of space, peeled
       j = i
-      a = 0
-      o = 0
+      alpha = 0
       do while (x % kind(j) == VERTEX_DERIVATIVE)
          if (x % along(j) < space) exit
-         if (a /= 0 .and. x % along(j) /= a) then
-            error stop 'operation_expression: a flux is differentiated along one coordinate of space; &
-                 &a law in flux form is a sum of derivatives of fluxes, each along one coordinate'
-         end if
-         a = x % along(j)
-         o = o + x % order(j)
+         alpha(x % along(j)) = alpha(x % along(j)) + x % order(j)
          j = x % first(j)
       end do
+      o = sum(alpha)
       if (o > 0 .and. .not. (x % kind(j) == VERTEX_LEAF .and. x % position(j) == ARGUMENT_STATE)) then
          term   = [term, j]
-         along  = [along, a]
-         times  = [times, o]
+         peeled = reshape([peeled, alpha], [n, size(term)])
          factor = [factor, c * real((-1)**o, dp)]
       else
          term   = [term, i]
-         along  = [along, 0]
-         times  = [times, 0]
+         peeled = reshape([peeled, spread(0, 1, n)], [n, size(term)])
          factor = [factor, c]
       end if
 
@@ -1684,8 +1679,10 @@ contains
   ! coordinate of space from space to last the orders one to order,
   ! each with every order along time, the coefficient's own jet in
   ! time. Without time: the orders zero to order along the first
-  ! coordinate and one to order along the others. Its layout is the
-  ! tuple of a node.
+  ! coordinate and one to order along the others. Then the derivatives
+  ! along several coordinates of space, each order one to order, the
+  ! vertex jets of the order, the twist u_xy at order one in the plane.
+  ! Its layout is the tuple of a node.
   !
   !      time and x, order 2, u of degree 1 in t
   !      reads   u, u_t, u_x, u_tx, u_xx, u_txx
@@ -1698,7 +1695,8 @@ contains
     integer         , intent(in) :: space, last, order
     type(expression)             :: this
 
-    integer :: f, a, c, k, top
+    integer, allocatable :: gamma(:), index(:)
+    integer              :: f, a, c, k, top
 
     this = constant(0.0_dp)
     do f = 1, x % fields
@@ -1719,6 +1717,29 @@ contains
              end do
           end do
        end do
+       ! along several coordinates of space: gamma over space .. last,
+       ! each order at most order, two of them at least
+       if (order < 1 .or. last - space < 1) cycle
+       allocate(gamma(last - space + 1), source=0)
+       do
+          k = size(gamma)
+          do while (k >= 1)
+             if (gamma(k) < order) exit
+             gamma(k) = 0
+             k = k - 1
+          end do
+          if (k < 1) exit
+          gamma(k) = gamma(k) + 1
+          if (count(gamma > 0) < 2) cycle
+          do a = 0, top
+             allocate(index(last), source=0)
+             index(space:last) = gamma
+             if (space > FIRST_COORDINATE) index(FIRST_COORDINATE) = a
+             this = this + leaf_of(f, index)
+             deallocate(index)
+          end do
+       end do
+       deallocate(gamma)
     end do
 
   end function coefficient_form
@@ -2783,6 +2804,61 @@ contains
   end function highest_degree_along
 
   !===================================================================!
+  ! Returns the highest total order along the coordinates from first
+  ! on of a state leaf, zero when none is differentiated along them
+  !
+  !      u_t + u_xx + u_xyy, first 2     3
+  !===================================================================!
+
+  pure integer function total_order_from(this, first) result(top)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: first
+
+    integer, allocatable :: index(:)
+    integer              :: i
+
+    top = 0
+    do i = 1, this % num_vertices()
+       if (this % kind(i) /= VERTEX_LEAF .or. this % position(i) /= ARGUMENT_STATE) cycle
+       index = this % leaf_index(i, first)
+       top   = max(top, sum(index(first:)))
+    end do
+
+  end function total_order_from
+
+  !===================================================================!
+  ! Returns the multi-indices at which the rule reads a field, each
+  ! once, one column each over every coordinate, the first
+  ! coordinate's first, in the order of the leaves
+  !===================================================================!
+
+  pure function read_indices(this, field) result(set)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: field
+    integer          , allocatable :: set(:,:)
+
+    integer, allocatable :: index(:)
+    integer              :: i, k, n
+    logical              :: known
+
+    n = this % num_coordinates()
+    allocate(set(n, 0))
+    do i = 1, this % num_vertices()
+       if (this % kind(i) /= VERTEX_LEAF .or. this % position(i) /= ARGUMENT_STATE) cycle
+       if (this % field(i) /= field) cycle
+       index = this % leaf_index(i, n)
+       known = .false.
+       do k = 1, size(set, 2)
+          if (all(set(:, k) == index(1:n))) known = .true.
+       end do
+       if (.not. known) set = reshape([set, index(1:n)], [n, size(set, 2) + 1])
+    end do
+
+  end function read_indices
+
+  !===================================================================!
   ! Returns the highest order along the first coordinate at which this
   ! rule reads a field (a component along a later coordinate at the
   ! order along the first it is mixed with), and minus one when it
@@ -2943,6 +3019,37 @@ contains
     end select
 
   end function indexed_at
+
+  !===================================================================!
+  ! Returns whether the tuple stores the component of a field that a
+  ! multi-index names, as indexed_at names it
+  !===================================================================!
+
+  pure logical function stores_index(this, index, field) result(stored)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: index(:), field
+
+    integer :: c, k
+
+    stored = .false.
+    if (field < 1 .or. field > this % fields) return
+    select case (count(index(FIRST_COORDINATE + 1:) > 0))
+    case (0)
+       stored = index(FIRST_COORDINATE) <= this % field_degree(field)
+    case (1)
+       c = FIRST_COORDINATE + findloc(index(FIRST_COORDINATE + 1:) > 0, .true., dim=1)
+       if (c > size(this % degrees)) return
+       stored = index(c) <= this % degrees(c) .and. index(FIRST_COORDINATE) <= this % mixed_degree_of_field(field)
+    case default
+       if (.not. allocated(this % cross_set)) return
+       do k = 1, size(this % cross_set, 2)
+          if (same_orders(this % cross_set(:, k), index(FIRST_COORDINATE + 1:))) &
+               & stored = index(FIRST_COORDINATE) <= this % mixed_degree_of_field(field)
+       end do
+    end select
+
+  end function stores_index
 
   !===================================================================!
   ! Returns the multi-indices along the coordinates after the first

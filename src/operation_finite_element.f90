@@ -57,6 +57,15 @@
 ! product of Gauss-Legendre rules of three points at degree one and of
 ! p + 2 above, collapsed onto a simplex and a pyramid.
 !
+! On a mesh of quadrangles or hexahedra, each the reference cell scaled
+! along the axes, its corners the points (corners(mesh(file))), a law
+! that determines coefficients of the order r reads the vertex jets of
+! that order, the degree 2r + 1: at each corner every derivative of an
+! order to r along each axis, the element of Bogner, Fox and Schmit at
+! r = 1 in the plane, the value, the two slopes and the twist u_xy,
+! continuous with its slopes across the cells, the C1 element of a
+! plate on a rectangle.
+!
 ! The coefficients of a node are independent unknowns, each determined
 ! by the law tested with its own basis function, so the method states
 ! no relation among the components a point stores. A condition on a
@@ -79,7 +88,7 @@ module operation_finite_element
   use view_mesh                         , only : mesh, values_of
   use operation_stencil                 , only : stencil
   use operation_reference_element       , only : reference_element, quadrature_rule, element_table, CELL_SEGMENT, &
-       & conormal
+       & CELL_QUADRANGLE, CELL_HEXAHEDRON, conormal
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested, jet_indices
 
   implicit none
@@ -199,6 +208,10 @@ contains
     integer                 :: ncells, nq, e, q, i, k, o
     character(len=250)      :: message
 
+    if ((cells % dimension > 1 .or. cells % has_corners()) .and. order > 0) then
+       set = jet_elements(this, cells, order, derivatives)
+       return
+    end if
     if (cells % dimension > 1 .or. cells % has_corners()) then
        set = corner_elements(this, cells, order, derivatives)
        return
@@ -364,6 +377,144 @@ contains
   end function corner_elements
 
   !===================================================================!
+  ! Returns the elements of a mesh of quadrangles or of hexahedra, its
+  ! corners its points: the vertex jets of the order on each cell, the
+  ! reference cell scaled along the axes, the coefficient alpha of a
+  ! corner its derivative of that multi-index there, the twist among
+  ! them, at the product of p + 1 Gauss-Legendre points along each axis,
+  ! the jet of the basis to the derivatives named. Invalid input: a
+  ! degree other than 2 order + 1, cells of another kind, or a cell
+  ! that is not its reference cell scaled along the axes.
+  !===================================================================!
+
+  function jet_elements(this, cells, order, derivatives) result(set)
+
+    class(finite_element), intent(in) :: this
+    type(mesh)           , intent(in) :: cells
+    integer              , intent(in) :: order, derivatives
+    type(element_quadrature)          :: set
+
+    type(reference_element) :: element
+    type(element_table)     :: table
+    real(dp), allocatable   :: centre(:), weight(:), position(:,:), jet(:,:,:)
+    integer , allocatable   :: place(:,:)
+    integer                 :: d, kind, ne, nv, nq, e, q, i, k, b, c
+
+    d = cells % dimension
+    call jet_element(this, cells, order, kind, element, place)
+    ne = size(cells % num_cell_corners)
+    nv = element % num_vertices()
+    set % dimension   = d
+    set % order       = order
+    set % derivatives = derivatives
+    call set % indexed()
+    table = element % tabulated(quadrature_rule(kind, this % degree + 1), set % beta)
+    nq    = table % rule % num_points()
+    allocate(set % node(nv, ne), set % weight(nq, ne), set % position(d, nq, ne))
+    allocate(set % basis(0:set % num_derivatives() - 1, 0:set % num_coefficients() - 1, nv, nq, ne))
+    do e = 1, ne
+       set % node(:, e) = box_corners(cells, e, element)
+       call table % mapped(cells % corners(1:d, set % node(:, e)), weight, position, jet)
+       set % weight(:, e)      = weight
+       set % position(:, :, e) = position
+       do q = 1, nq
+          do i = 1, nv
+             do k = 0, set % num_coefficients() - 1
+                c = place(k, i)
+                do b = 1, set % num_derivatives()
+                   set % basis(b - 1, k, i, q, e) = jet(b, c, q)
+                end do
+             end do
+          end do
+       end do
+    end do
+    call values_of(cells % cell_centres, centre)
+    call tested(set, centre)
+
+  end function jet_elements
+
+  !===================================================================!
+  ! Returns the element of the vertex jets of the order on the boxes of
+  ! a mesh, its kind, and place(k, i) its coefficient of the node's
+  ! coefficient k (jet_indices) at its vertex i. Invalid input: a
+  ! degree other than 2 order + 1, or cells other than quadrangles in
+  ! the plane or hexahedra in space.
+  !===================================================================!
+
+  subroutine jet_element(this, cells, order, kind, element, place)
+
+    class(finite_element)  , intent(in)  :: this
+    type(mesh)             , intent(in)  :: cells
+    integer                , intent(in)  :: order
+    integer                , intent(out) :: kind
+    type(reference_element), intent(out) :: element
+    integer, allocatable   , intent(out) :: place(:,:)
+
+    integer, allocatable :: alpha(:,:)
+    integer              :: d, c, k
+    character(len=250)   :: message
+
+    d = cells % dimension
+    if (this % degree /= 2 * order + 1) then
+       write(message,'(a,i0,a,i0,a,i0)') 'operation_finite_element: the coefficients of order ', order, &
+            & ' at the corners of a box determine the polynomials of degree ', 2 * order + 1, ' along each axis; &
+            &degree = ', this % degree
+       error stop trim(message)
+    end if
+    kind = merge(CELL_QUADRANGLE, CELL_HEXAHEDRON, d == 2)
+    if (.not. cells % has_corners() .or. (d /= 2 .and. d /= 3) .or. any(cells % cell_kinds /= kind)) then
+       error stop 'operation_finite_element: the vertex jets of an order above zero are the elements of a mesh of &
+            &quadrangles in the plane or hexahedra in space, its corners the points: corners(mesh(file))'
+    end if
+    element = reference_element(kind, order)
+    alpha   = jet_indices(d, d * order, order)
+    allocate(place(0:size(alpha, 2) - 1, element % num_vertices()), source=0)
+    do c = 1, element % num_coefficients()
+       do k = 1, size(alpha, 2)
+          if (all(alpha(:, k) == element % alpha(:, c))) place(k - 1, element % at(c)) = c
+       end do
+    end do
+
+  end subroutine jet_element
+
+  !===================================================================!
+  ! Returns the corners of the box e of a mesh in the order of its
+  ! element's reference vertices: the corner at the cell's lower end
+  ! along an axis where the vertex's coordinate is zero, at its upper
+  ! end where it is one, whatever the order the mesh stores them in.
+  ! Invalid input: a cell that is not a box along the axes.
+  !===================================================================!
+
+  function box_corners(cells, e, element) result(node)
+
+    type(mesh)             , intent(in) :: cells
+    integer                , intent(in) :: e
+    type(reference_element), intent(in) :: element
+    integer                             :: node(element % num_vertices())
+
+    real(dp), allocatable :: corner(:,:), lower(:), upper(:), target(:)
+    integer               :: d, nv, v, c
+
+    d      = cells % dimension
+    nv     = element % num_vertices()
+    corner = cells % corners(1:d, cells % cell_corners(1:nv, e))
+    lower  = minval(corner, dim=2)
+    upper  = maxval(corner, dim=2)
+    node   = 0
+    do v = 1, nv
+       target = lower + (upper - lower) * element % vertex(:, v)
+       do c = 1, nv
+          if (all(abs(corner(:, c) - target) <= 1.0e-9_dp * maxval(upper - lower))) &
+               & node(v) = cells % cell_corners(c, e)
+       end do
+    end do
+    if (any(node == 0)) then
+       error stop 'operation_finite_element: a cell of the vertex jets is a box along the axes'
+    end if
+
+  end function box_corners
+
+  !===================================================================!
   ! Returns the elements of a mesh of the lattice values, one per kind
   ! of its cells, of(e) the element of cell e, and vertex_node(:, k)
   ! the coefficients of element k at its vertices, the nodes that map
@@ -501,6 +652,13 @@ contains
        return
     end if
 
+    ! the vertex jets on boxes: each face of a cell with its corners on
+    ! the region's face, at a rule of p + 1 points along each axis
+    if (order > 0) then
+       set = jet_face_quadrature(this, cells, on, order, derivatives)
+       return
+    end if
+
     ! the lattice values: each face of a cell with its vertices on the
     ! region's face, a cell of fewer coefficients repeating its first
     ! node past its own as its elements do
@@ -560,5 +718,79 @@ contains
     end do
 
   end function face_quadrature
+
+  !===================================================================!
+  ! Returns the quadrature of a face of the region on a mesh of the
+  ! vertex jets of the order (jet_elements): each face of a cell whose
+  ! corners are all on the region's face, on(p) whether point p is, at
+  ! its rule of p + 1 points along each axis, a site over the cell's
+  ! corners with the face's measure and the cell's outward normal
+  !===================================================================!
+
+  function jet_face_quadrature(this, cells, on, order, derivatives) result(set)
+
+    class(finite_element), intent(in) :: this
+    type(mesh)           , intent(in) :: cells
+    logical              , intent(in) :: on(:)
+    integer              , intent(in) :: order, derivatives
+    type(element_quadrature)          :: set
+
+    type(reference_element) :: element
+    type(element_table)     :: table
+    type(quadrature_rule)   :: rule
+    real(dp), allocatable   :: weight(:), position(:,:), jet(:,:,:), tangent(:,:,:), e_face(:,:), corner(:,:)
+    real(dp), allocatable   :: site_weight(:), site_position(:,:), site_normal(:,:), site_jet(:,:,:), middle(:)
+    integer , allocatable   :: place(:,:), site_node(:,:), fv(:), node(:)
+    real(dp)                :: measure, normal(3)
+    integer                 :: d, kind, ne, nv, e, f, q, i, k, ns, nk, nb
+
+    d = cells % dimension
+    call jet_element(this, cells, order, kind, element, place)
+    set % dimension   = d
+    set % order       = order
+    set % derivatives = derivatives
+    call set % indexed()
+    ne = size(cells % num_cell_corners)
+    nv = element % num_vertices()
+    nk = set % num_coefficients()
+    nb = set % num_derivatives()
+    allocate(site_node(nv, 0), site_weight(0), site_position(d, 0), site_normal(d, 0), site_jet(nb, nk * nv, 0))
+    do f = 1, element % num_faces()
+       fv     = element % face_vertices(f)
+       e_face = element % face_tangents(f)
+       rule   = element % face_rule(f, this % degree + 1)
+       table  = element % tabulated(rule, set % beta)
+       do e = 1, ne
+          node = box_corners(cells, e, element)
+          if (.not. all(on(node(fv)))) cycle
+          corner = cells % corners(1:d, node)
+          call table % mapped(corner, weight, position, jet, tangent)
+          middle = sum(corner, dim=2) / real(nv, dp)
+          do q = 1, rule % num_points()
+             call conormal(tangent(:, :, q), e_face, position(:, q) - middle, measure, normal(1:d))
+             site_node     = reshape([site_node, node], [nv, size(site_weight) + 1])
+             site_weight   = [site_weight, rule % weight(q) * measure]
+             site_position = reshape([site_position, position(:, q)], [d, size(site_weight)])
+             site_normal   = reshape([site_normal, normal(1:d)], [d, size(site_weight)])
+             site_jet      = reshape([site_jet, jet(:, :, q)], [nb, nk * nv, size(site_weight)])
+          end do
+       end do
+    end do
+    ns = size(site_weight)
+    allocate(set % node(nv, ns), set % weight(1, ns), set % position(d, 1, ns), set % normal(d, ns))
+    allocate(set % basis(0:nb - 1, 0:nk - 1, nv, 1, ns))
+    set % node              = site_node
+    set % weight(1, :)      = site_weight
+    set % position(:, 1, :) = site_position
+    set % normal            = site_normal
+    do e = 1, ns
+       do i = 1, nv
+          do k = 0, nk - 1
+             set % basis(:, k, i, 1, e) = site_jet(:, place(k, i), e)
+          end do
+       end do
+    end do
+
+  end function jet_face_quadrature
 
 end module operation_finite_element

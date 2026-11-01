@@ -69,6 +69,7 @@ module operation_lagrangian
   use operation_expression              , only : flux_form, coefficient_form, on_domain, paired
   use operation_expression              , only : operator(+), operator(-), operator(*), unknown, partial_derivative
   use operation_expression              , only : expression_vertex, VERTEX_LEAF, ARGUMENT_STATE, FIRST_COORDINATE
+  use operation_expression              , only : ALONG_SEVERAL, orders_of
   use operation_expression              , only : ARGUMENT_DESIGN, total_derivative
   use operation_domain                  , only : continuous_domain, discrete_domain
   use util_derivative_terms             , only : max_subset_width, derivative_terms, mixed_partial, coefficient, symmetric_terms
@@ -476,7 +477,8 @@ module operation_lagrangian
      procedure, private :: wavefront_adjoint
      procedure, private :: wavefront_expansion
      procedure, private :: coefficient_component
-     procedure, private :: along_coefficient
+     procedure, private :: leaf_axes
+     procedure, private :: leaf_time_order
      procedure, private :: formed_components
      procedure, private :: points_on_face
      procedure, private :: stored_order
@@ -5921,7 +5923,9 @@ contains
   !===================================================================!
   ! Returns the difference rows along each space axis and order, once:
   ! rows_along(c, o) the stencil of the derivative of order o along
-  ! axis c, empty without differences
+  ! axis c, and past the axes rows_along(dimension + j, 1) that of the
+  ! j-th multi-index along several axes (cross_indices); empty without
+  ! differences
   !===================================================================!
 
   function space_rows(this) result(rows_along)
@@ -5929,7 +5933,8 @@ contains
     class(discretization)     , intent(in) :: this
     type(stencil), allocatable             :: rows_along(:,:)
 
-    integer :: top, c, o
+    integer, allocatable :: set(:,:), index(:)
+    integer              :: top, c, o, j
 
     if (.not. this % with_differences) then
        allocate(rows_along(0, 0))
@@ -5939,13 +5944,20 @@ contains
     do c = 2, this % rule % num_coordinates()
        top = max(top, this % rule % degree_along(c))
     end do
-    allocate(rows_along(this % points % dimension, top))
+    set = this % rule % cross_indices()
+    allocate(rows_along(this % points % dimension + size(set, 2), top))
     do c = 1, this % points % dimension
        do o = 1, top
           if (c + 1 > this % rule % num_coordinates()) cycle
           if (o > this % rule % degree_along(c + 1)) cycle
           rows_along(c, o) = this % differences % derivative_rows(this % points % cells, c, o)
        end do
+    end do
+    do j = 1, size(set, 2)
+       allocate(index(this % points % dimension), source=0)
+       index(1:size(set, 1)) = set(:, j)
+       rows_along(this % points % dimension + j, 1) = this % differences % index_rows(this % points % cells, index)
+       deallocate(index)
     end do
 
   end function space_rows
@@ -6195,7 +6207,7 @@ contains
     logical                   , intent(in)  :: solved_stages
     type(chain_block)         , intent(out) :: blk
 
-    integer , allocatable         :: at(:), instant_moment(:), primary(:)
+    integer , allocatable         :: at(:), instant_moment(:), primary(:), cross(:,:), stated(:,:)
     type(stencil)                 :: relations, gauge
     type(connectivity_graph)      :: connectivity, moments
     type(product_graph)           :: block_graph, instances, unknowns_graph
@@ -6288,12 +6300,17 @@ contains
        end do
     end do
     if (this % with_differences) then
+       cross = this % rule % cross_indices()
        do f = 1, nf
           do c = 2, this % rule % num_coordinates()
              do o = 1, this % rule % degree_along(c)
                 count = count + rows_along(c - 1, o) % pattern % num_edges() * nm &
                      & * (1 + this % rule % mixed_degree(f))
              end do
+          end do
+          do j = 1, size(cross, 2)
+             count = count + rows_along(this % points % dimension + j, 1) % pattern % num_edges() * nm &
+                  & * (1 + this % rule % mixed_degree(f))
           end do
        end do
     end if
@@ -6399,32 +6416,42 @@ contains
     ! the mixed component of order a along time and o along space is
     ! the space derivative of order o of the time component of order
     ! a, the path along space chosen by the concretion; a = 0 is the
-    ! pure space derivative of the values
+    ! pure space derivative of the values. stated(:, k) is a component,
+    ! along one axis or along several, and the place of its rows in
+    ! rows_along.
     if (this % with_differences) then
        do f = 1, nf
           do a = 0, this % rule % mixed_degree(f)
+             allocate(stated(3, 0))
              do c = 2, this % rule % num_coordinates()
-                axis = c - 1
                 do o = 1, this % rule % degree_along(c)
-                   comp = this % rule % component_at(c, o, f, a)
-                   associate (op => rows_along(axis, o))
-                     call op % weights % real_vector(w)
-                     ne = op % pattern % num_edges()
-                     do m = 1, nm
-                        ! on an open line the segment relations state the
-                        ! derivatives at the implicit moments
-                        if (open_line .and. implicit_moment(m)) cycle
-                        do j = 1, ne
-                           e = e + 1
-                           determined(e) = at(block_graph % vertex_of(m, op % pattern % edge_head(j))) + comp + 1
-                           source(e)     = at(block_graph % vertex_of(m, op % pattern % edge_tail(j))) &
-                                & + this % rule % offset_of_field(f) + a + 1
-                           weight(e)     = w(j)
-                        end do
-                     end do
-                   end associate
+                   stated = reshape([stated, this % rule % component_at(c, o, f, a), c - 1, o], [3, size(stated, 2) + 1])
                 end do
              end do
+             do j = 1, size(cross, 2)
+                stated = reshape([stated, this % rule % indexed_at([a, cross(:, j)], f), this % points % dimension + j, 1], &
+                     & [3, size(stated, 2) + 1])
+             end do
+             do k = 1, size(stated, 2)
+                comp = stated(1, k)
+                associate (op => rows_along(stated(2, k), stated(3, k)))
+                  call op % weights % real_vector(w)
+                  ne = op % pattern % num_edges()
+                  do m = 1, nm
+                     ! on an open line the segment relations state the
+                     ! derivatives at the implicit moments
+                     if (open_line .and. implicit_moment(m)) cycle
+                     do j = 1, ne
+                        e = e + 1
+                        determined(e) = at(block_graph % vertex_of(m, op % pattern % edge_head(j))) + comp + 1
+                        source(e)     = at(block_graph % vertex_of(m, op % pattern % edge_tail(j))) &
+                             & + this % rule % offset_of_field(f) + a + 1
+                        weight(e)     = w(j)
+                     end do
+                  end do
+                end associate
+             end do
+             deallocate(stated)
           end do
        end do
     end if
@@ -8754,9 +8781,9 @@ contains
 
     type(expression), allocatable :: flux(:), groups(:), over_region(:)
     type(expression)              :: law, region_part
-    integer, allocatable          :: coordinate(:), order(:), group(:,:)
+    integer, allocatable          :: index(:,:), group(:,:), axes(:)
     logical, allocatable          :: with_region(:)
-    integer                       :: first, last, j, g, m, c, top
+    integer                       :: first, last, j, g, m, top, n
     real(dp)                      :: volume
     logical                       :: reads_region
 
@@ -8766,7 +8793,10 @@ contains
        error stop 'operation_lagrangian: under a projection on the cells the basis states the representation &
             &laws along space; none is stated'
     end if
-    allocate(group(3, 0), groups(0), over_region(0), with_region(0))
+    ! group(:, g) the law of the group g and the multi-index along the
+    ! axes of the derivative of the multiplier that tests it
+    allocate(group(1 + points % dimension, 0), groups(0), over_region(0), with_region(0))
+    allocate(axes(points % dimension))
     m   = 0
     top = 0
     do j = 1, size(physics % equation)
@@ -8788,14 +8818,13 @@ contains
             else
                flux = [jet_form(equation % graph(1))]
             end if
-            coordinate = [first]
-            order      = [0]
+            index = reshape([(0, n = 1, last)], [last, 1])
          else
             if (allocated(equation % integrand)) then
                error stop 'operation_lagrangian: an integral over the region is a term of the equation of an &
                     &unknown of time alone'
             end if
-            call flux_form(equation % graph(1), first, coordinate, order, flux)
+            call flux_form(equation % graph(1), first, index, flux)
          end if
        end associate
        do g = 1, size(flux)
@@ -8803,11 +8832,14 @@ contains
           groups      = [groups, flux(g)]
           over_region = [over_region, region_part]
           with_region = [with_region, reads_region]
-          group       = reshape([group, j, coordinate(g), order(g)], [3, m])
-          top         = max(top, order(g))
-          do c = first, last
-             top = max(top, flux(g) % highest_degree_along(c), region_part % highest_degree_along(c))
-          end do
+          axes = 0
+          n    = min(size(index, 1), last) - first + 1
+          if (n > 0) axes(1:n) = index(first:first + n - 1, g)
+          if (any(index(last + 1:, g) /= 0)) then
+             error stop 'operation_lagrangian: a flux is differentiated along a coordinate the region does not have'
+          end if
+          group       = reshape([group, j, axes], [1 + points % dimension, m])
+          top         = max(top, sum(axes), flux(g) % total_order_from(first), region_part % total_order_from(first))
        end do
     end do
     image % elements = space % elements(points % cells, max(top - 1, 0), top)
@@ -8818,8 +8850,7 @@ contains
     do g = 1, m
        image % tested(1, g) = group(1, g)
        image % tested(2, g) = 0
-       if (group(3, g) > 0) image % tested(2, g) = image % elements % derivative_index( &
-            & single_axis(group(2, g) - first + 1, group(3, g), image % elements % dimension))
+       if (any(group(2:, g) > 0)) image % tested(2, g) = image % elements % derivative_index(group(2:, g))
        if (image % manifold % of_time_alone(group(1, g))) then
           ! tested with the weight alone, at the first point of each
           ! moment, over the measure of the region: its terms of time
@@ -8926,24 +8957,56 @@ contains
   end function single_axis
 
   !===================================================================!
-  ! Returns the coefficient of a node of the derivative of the order
-  ! along(2) along the coordinate along(1), the value for the order
-  ! zero
+  ! Returns the multi-index along the axes of space of a condition's
+  ! leaf (affine_part): with time its derivatives along the
+  ! coordinates after the first, without time along every coordinate,
+  ! the first the first axis
   !===================================================================!
 
-  pure integer function along_coefficient(this, along) result(k)
+  pure function leaf_axes(this, leaf) result(alpha)
 
     class(discretization)     , intent(in) :: this
-    integer                   , intent(in) :: along(2)
+    integer                   , intent(in) :: leaf(:)
+    integer                                :: alpha(this % points % dimension)
 
-    integer :: first
+    integer :: start, r
 
-    k = 0
-    if (along(2) == 0) return
-    first = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
-    k = this % elements % coefficient_index(single_axis(along(1) - first + 1, along(2), this % elements % dimension))
+    start = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
+    alpha = 0
+    select case (leaf(2))
+    case (ALONG_SEVERAL)
+       do r = 1, size(leaf) - 4
+          if (leaf(4 + r) > 0) alpha(FIRST_COORDINATE + r - start + 1) = leaf(4 + r)
+       end do
+       if (.not. this % manifold % with_time) alpha(1) = leaf(4)
+    case (FIRST_COORDINATE)
+       if (.not. this % manifold % with_time) alpha(1) = leaf(3)
+    case default
+       if (leaf(3) > 0) alpha(leaf(2) - start + 1) = leaf(3)
+       if (.not. this % manifold % with_time) alpha(1) = alpha(1) + leaf(4)
+    end select
 
-  end function along_coefficient
+  end function leaf_axes
+
+  !===================================================================!
+  ! Returns the order along time of a condition's leaf (affine_part),
+  ! zero without time
+  !===================================================================!
+
+  pure integer function leaf_time_order(this, leaf) result(order)
+
+    class(discretization)     , intent(in) :: this
+    integer                   , intent(in) :: leaf(:)
+
+    order = 0
+    if (.not. this % manifold % with_time) return
+    if (leaf(2) == FIRST_COORDINATE) then
+       order = leaf(3)
+    else
+       order = leaf(4)
+    end if
+
+  end function leaf_time_order
 
   !===================================================================!
   ! Returns the field and the order along time of a component of a
@@ -9418,12 +9481,15 @@ contains
     integer , allocatable :: column_of(:)
     real(dp), allocatable :: slopes(:), position(:)
     real(dp)              :: given
+    integer , allocatable :: axes(:)
     integer               :: along(2), coefficient, order
 
     position = this % points % position(1)
-    call this % space_face_relation(this % condition(j) % equation(i), position, column_of, slopes, given, field, along)
-    coefficient = this % along_coefficient(along)
+    call this % space_face_relation(this % condition(j) % equation(i), position, column_of, slopes, given, field, along, &
+         & axes)
+    coefficient = this % elements % coefficient_index(axes)
     component = -1
+    if (coefficient < 0) return
     order = this % placed_order(j, field, this % face_order(j, i, field), kind, &
          & law=equation_row(field) - this % rule % offset_of_field(field))
     if (order >= 0) component = this % coefficient_component(field, coefficient, order)
@@ -9888,7 +9954,7 @@ contains
     integer , allocatable :: column_of(:), target(:), row_point(:), row_offset(:), field(:), determined(:,:)
     real(dp), allocatable :: slopes(:), w(:)
     real(dp)              :: given
-    integer               :: ncells, j, i, m, k, e, face_point, row, space, f, along(2), bound, entries, instant, base
+    integer               :: ncells, j, i, m, k, e, face_point, row, space, f, along(2), bound, entries, instant, base, o
     logical               :: acting
     logical, allocatable  :: taken(:), claimed(:)
 
@@ -9981,7 +10047,12 @@ contains
                 ! the difference relation of the derivative at the face's
                 ! point, moved to the physics row of the target point
                 space = determined(1, i) - merge(1, 0, this % manifold % with_time)
-                associate (op => rows_along(space, determined(2, i)))
+                o     = determined(2, i)
+                if (determined(1, i) == ALONG_SEVERAL) then
+                   space = this % points % dimension + determined(2, i)
+                   o     = 1
+                end if
+                associate (op => rows_along(space, o))
                   call op % weights % real_vector(w)
                   call add(at(graph % vertex_of(m, target(i))) + primary(field(i)) + 1, row, 1.0_dp, 0.0_dp)
                   do e = 1, op % pattern % num_edges()
@@ -10127,7 +10198,7 @@ contains
 
       integer, intent(in) :: j
 
-      integer , allocatable :: on_face(:), leaves(:,:), read_as(:), time_order(:), row_node(:), nodes(:,:)
+      integer , allocatable :: on_face(:), leaves(:,:), read_as(:), time_order(:), row_node(:), nodes(:,:), axes(:)
       real(dp), allocatable :: through(:,:,:)
       integer               :: i, m, n, c, l, coefficient, start_space, kind, order, highest
 
@@ -10163,13 +10234,13 @@ contains
                   cycle
                end if
                call this % space_face_relation(this % condition(j) % equation(i), &
-                    & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, f, along)
-               if (along(2) > this % elements % order) then
+                    & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, f, along, axes)
+               coefficient = this % elements % coefficient_index(axes)
+               if (coefficient < 0) then
                   error stop 'operation_lagrangian: under a projection on the cells a condition on a face fixes a &
                        &coefficient of the element, the value or a derivative to its order; a condition on a &
                        &higher derivative is natural and is not stated'
                end if
-               coefficient = this % along_coefficient(along)
                order = this % placed_order(j, f, this % face_order(j, i, f), kind, &
                     & law=primary(f) - this % rule % offset_of_field(f))
                if (order < 0) cycle
@@ -10214,15 +10285,12 @@ contains
       nb      = 0
       highest = 0
       do c = 1, size(column_of)
-         alpha = 0
-         if (leaves(3, c) == 0 .or. (this % manifold % with_time .and. leaves(2, c) == FIRST_COORDINATE)) then
-            ! the value along space, at its order along time
-            time_order(c) = merge(leaves(3, c), 0, this % manifold % with_time .and. leaves(2, c) == FIRST_COORDINATE)
-         else
-            alpha(leaves(2, c) - start_space + 1) = leaves(3, c)
-            time_order(c) = leaves(4, c)
-            highest       = max(highest, leaves(3, c))
-         end if
+         alpha = this % leaf_axes(leaves(:, c))
+         time_order(c) = this % leaf_time_order(leaves(:, c))
+         ! a derivative a node stores as a coefficient is fixed in its
+         ! row; any other is read through the basis, or is natural
+         ! above the order the law determines
+         if (this % elements % coefficient_index(alpha) < 0) highest = max(highest, sum(alpha))
          read_as(c) = 0
          do b = 1, nb
             if (all(beta(:, b) == alpha)) read_as(c) = b
@@ -10248,7 +10316,7 @@ contains
 
     subroutine taken_at_first_instant()
 
-      integer , allocatable :: on_face(:), read_as(:), time_order(:), row_node(:), nodes(:,:), leaves(:,:)
+      integer , allocatable :: on_face(:), read_as(:), time_order(:), row_node(:), nodes(:,:), leaves(:,:), axes(:)
       real(dp), allocatable :: through(:,:,:)
       integer               :: jj, ii, n, coefficient, start_space, m1, highest, node
 
@@ -10271,8 +10339,8 @@ contains
                   node = row_node(n)
                else
                   call this % space_face_relation(this % condition(jj) % equation(ii), &
-                       & positions(:, graph % vertex_of(m1, on_face(n))), column_of, slopes, given, f, along)
-                  coefficient = this % along_coefficient(along)
+                       & positions(:, graph % vertex_of(m1, on_face(n))), column_of, slopes, given, f, along, axes)
+                  coefficient = this % elements % coefficient_index(axes)
                end if
                taken(at(graph % vertex_of(m1, node)) + this % coefficient_component(f, coefficient, &
                     & this % placed_order(jj, f, this % face_order(jj, ii, f), MOMENT_FIRST, &
@@ -10288,34 +10356,41 @@ contains
   !===================================================================!
   ! Returns the load of the natural conditions of a block projected on
   ! the cells. The law in flux form tests each flux G_g, differentiated
-  ! o times along the coordinate c, with the o-th derivative of the
+  ! by a multi-index alpha, with the derivative alpha of the
   ! multiplier, and drops the terms its integration by parts leaves on
-  ! the faces:
+  ! the faces. On the face normal to the axis a, integrated along the
+  ! normal first, they are
   !
-  !      integral of lambda d_c^o G   =   integral of d_c^o lambda G
-  !          + sum over k < o of (-1)^(o + k) on the faces of
-  !            n_c d_c^k lambda d_c^(o - 1 - k) G
+  !      sum over k < alpha_a of (-1)^k on the face of
+  !          n_a d_a^k lambda d_a^(alpha_a - 1 - k) d^alpha' G
   !
-  ! with the law's own sign of the flux form. A condition on a face on
-  ! a derivative above the order the law determines states one of those
-  ! fluxes, d_c^m G = D, m < o, c the face's normal axis; on that face
-  ! the term of k = o - 1 - m is the condition's work, its data D
-  ! tested with d_c^k lambda, in the rows of the multiplier's
-  ! coefficients at every moment after the history:
+  ! alpha' the group's derivatives along the other axes, with the
+  ! law's own sign of the flux form. Summed over the groups of a law,
+  ! the term of each k is the force the face exerts conjugate to the
+  ! multiplier's derivative of the order k along the normal,
   !
-  !      r(node i, coefficient k)  +=  (-1)^(o + k) n_c w_s
-  !                                    d_c^k phi_i(x_s) / moment D(t, x_s)
+  !      F_k = sum over g of (-1)^(k + |alpha|) d_a^(alpha_a - 1 - k) d^alpha' flux(g),
+  !
+  ! of Kirchhoff's plate on x = const, its groups M_xx tested by
+  ! lambda_xx and 2 M_xy by lambda_xy, F_0 = M_xx,x + 2 M_xy,y the
+  ! effective shear and F_1 = -M_xx the moment. A condition on a face
+  ! on a derivative above the order the law determines, and not a
+  ! coefficient of a node, states one of those forces, F_k = D; it is
+  ! that term's work, its data D tested with d_a^k lambda, in the rows
+  ! of the multiplier's coefficients at every moment after the history:
+  !
+  !      r(node i, coefficient c)  +=  n_a w_s d_a^k phi_i(x_s) / moment D(t, x_s)
   !
   ! over the sites s of the face's quadrature (face_quadrature), the
   ! same test function the law's rows divide by their moment. The
-  ! condition r states the flux to a factor alpha, r = alpha (d_c^m G
-  ! - D): the two read the same components with proportional slopes,
-  ! and D = d_c^m G(0) - r(0) / alpha at zero state. Where no face
-  ! condition states a flux, its term is zero: the flux is zero there,
-  ! the homogeneous natural condition. Invalid input: a natural
-  ! condition that states none of the law's fluxes along its face's
-  ! normal, a method without a quadrature of the faces, or data that
-  ! read a design coordinate, whose design rate the load does not form.
+  ! condition r states the force to a factor alpha, r = alpha (F_k - D):
+  ! the two read the same components with proportional slopes, and
+  ! D = F_k(0) - r(0) / alpha at zero state. Where no face condition
+  ! states a force, it is zero there, the homogeneous natural
+  ! condition. Invalid input: a natural condition that states none of
+  ! the forces on its face, a method without a quadrature of the faces,
+  ! or data that read a design coordinate, whose design rate the load
+  ! does not form.
   !===================================================================!
 
   subroutine natural_load(this, first, depth, nm, instant_moment, implicit_moment, graph, positions, projected)
@@ -10328,12 +10403,12 @@ contains
     type(projection)     , intent(inout) :: projected
 
     type(element_quadrature) :: faces
-    type(expression)         :: stated_flux, condition
-    integer , allocatable    :: on_face(:), leaves(:,:), flux_leaves(:,:), load_point(:), load_row(:)
+    type(expression)         :: stated_flux, condition, term
+    integer , allocatable    :: on_face(:), leaves(:,:), flux_leaves(:,:), load_point(:), load_row(:), index(:)
     real(dp), allocatable    :: slopes(:), flux_slopes(:), values(:), position(:), load_value(:)
-    real(dp)                 :: given, flux_given, alpha, data, sign
-    integer                  :: j, i, g, a, o, mm, kk, dk, start, top, face_axis, m, s, node, k, f, highest, c
-    logical                  :: found, formed
+    real(dp)                 :: given, flux_given, alpha, data
+    integer                  :: j, i, g, a, b, r, kk, dk, start, top, face_axis, m, s, node, k, f, highest, c
+    logical                  :: found, formed, summed
 
     allocate(load_point(0), load_row(0), load_value(0))
     start  = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
@@ -10349,8 +10424,8 @@ contains
           call affine_part(condition, values, positions(:, graph % vertex_of(1, on_face(1))), slopes, given, leaves)
           highest = 0
           do c = 1, size(slopes)
-             if (leaves(3, c) == 0 .or. (this % manifold % with_time .and. leaves(2, c) == FIRST_COORDINATE)) cycle
-             highest = max(highest, leaves(3, c))
+             if (this % elements % coefficient_index(this % leaf_axes(leaves(:, c))) >= 0) cycle
+             highest = max(highest, sum(this % leaf_axes(leaves(:, c))))
           end do
           if (highest <= this % elements % stated) cycle
           if (.not. formed) then
@@ -10361,22 +10436,47 @@ contains
              error stop 'operation_lagrangian: a natural condition enters the law''s rows through a quadrature of &
                   &the face, which the method states none of'
           end if
-          ! the flux the condition states: of a group differentiated
-          ! along the face's normal axis, or a derivative of it below
-          ! the order of that differentiation
+          ! the force the condition states: of the multiplier of a law,
+          ! the one conjugate to its derivative of an order kk along the
+          ! face's normal axis a, the sum over the law's groups tested by
+          ! a derivative alpha along a above kk of their fluxes
+          ! integrated by parts along the normal first,
+          !
+          !      F_kk = sum over g of (-1)^(kk + |alpha|) d_a^(alpha_a - 1 - kk) d^alpha' G_g,
+          !
+          ! alpha' the group's derivative along the other axes
           position = positions(:, graph % vertex_of(1, on_face(1)))
           position(size(position) - this % points % dimension + 1:) = faces % position(:, 1, 1)
           call affine_part(condition, values, position, slopes, given, leaves)
+          a     = face_axis - start + 1
           found = .false.
-          do g = 1, size(this % tested, 2)
-             if (this % tested(2, g) < 1 .or. this % tested(2, g) >= this % elements % num_derivatives()) cycle
-             if (count(this % elements % beta(:, this % tested(2, g) + 1) > 0) /= 1) cycle
-             a = findloc(this % elements % beta(:, this % tested(2, g) + 1) > 0, .true., dim=1)
-             o = this % elements % beta(a, this % tested(2, g) + 1)
-             if (start + a - 1 /= face_axis) cycle
-             stated_flux = this % rule_laws(g)
-             do mm = 0, o - 1
-                if (mm > 0) stated_flux = total_derivative(stated_flux, face_axis)
+          do f = 1, maxval(this % tested(1, :))
+             do kk = 0, top - 1
+                summed = .false.
+                do g = 1, size(this % tested, 2)
+                   if (this % tested(1, g) /= f) cycle
+                   if (this % tested(2, g) < 1 .or. this % tested(2, g) >= this % elements % num_derivatives()) cycle
+                   index = this % elements % beta(:, this % tested(2, g) + 1)
+                   if (index(a) <= kk) cycle
+                   term = this % rule_laws(g)
+                   do b = 1, size(index)
+                      if (b == a) cycle
+                      do r = 1, index(b)
+                         term = total_derivative(term, start + b - 1)
+                      end do
+                   end do
+                   do r = 1, index(a) - 1 - kk
+                      term = total_derivative(term, face_axis)
+                   end do
+                   if (mod(kk + sum(index), 2) == 1) term = -term
+                   if (summed) then
+                      stated_flux = stated_flux + term
+                   else
+                      stated_flux = term
+                      summed      = .true.
+                   end if
+                end do
+                if (.not. summed) cycle
                 call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
                 if (proportional(leaves, slopes, flux_leaves, flux_slopes, alpha)) then
                    found = .true.
@@ -10386,18 +10486,15 @@ contains
              if (found) exit
           end do
           if (.not. found) then
-             error stop 'operation_lagrangian: a natural condition states on its face a flux the law differentiates &
-                  &along the face''s normal, or a derivative of that flux below the order of the differentiation; &
-                  &this condition states neither'
+             error stop 'operation_lagrangian: a natural condition states on its face the force a law''s fluxes &
+                  &differentiated along the face''s normal exert there, conjugate to a derivative of the multiplier &
+                  &along the normal; this condition states none'
           end if
           if (reads_design(condition) .or. reads_design(stated_flux)) then
              error stop 'operation_lagrangian: the data of a natural condition and the flux it states read no &
                   &design coordinate: the design rate of the load on the face is not formed'
           end if
-          f    = this % tested(1, g)
-          kk   = o - 1 - mm
-          dk   = faces % derivative_index(single_axis(a, kk, faces % dimension))
-          sign = real((-1)**(o + kk), dp)
+          dk = faces % derivative_index(single_axis(a, kk, faces % dimension))
           do m = 1, nm
              if (moment_kind(m, first, depth, instant_moment, implicit_moment) == MOMENT_HISTORY) cycle
              do s = 1, faces % num_cells()
@@ -10412,7 +10509,7 @@ contains
                    do k = 0, faces % num_coefficients() - 1
                       load_point = [load_point, graph % vertex_of(m, node)]
                       load_row   = [load_row, projected % coefficient_row(k, f)]
-                      load_value = [load_value, sign * faces % normal(a, s) * faces % weight(1, s) &
+                      load_value = [load_value, faces % normal(a, s) * faces % weight(1, s) &
                            & * faces % basis(dk, k, c, 1, s) / this % elements % moment(k, node) * data]
                    end do
                 end do
@@ -10443,7 +10540,7 @@ contains
          if (abs(slopes(p)) <= 1.0e-12_dp * scale) cycle
          hit = 0
          do q = 1, size(flux_slopes)
-            if (all(flux_leaves(:, q) == leaves(:, p))) hit = q
+            if (same_leaf(flux_leaves(:, q), leaves(:, p))) hit = q
          end do
          if (hit == 0) return
          if (abs(flux_slopes(hit)) <= tiny(1.0_dp)) return
@@ -10455,12 +10552,22 @@ contains
          if (abs(alpha * flux_slopes(q)) <= 1.0e-12_dp * scale) cycle
          hit = 0
          do p = 1, size(slopes)
-            if (all(flux_leaves(:, q) == leaves(:, p))) hit = p
+            if (same_leaf(flux_leaves(:, q), leaves(:, p))) hit = p
          end do
          if (hit == 0) return
       end do
       proportional = .true.
     end function proportional
+
+    ! whether two leaves are one component: the field, the coordinate,
+    ! the orders, and the orders along several coordinates, the absent
+    ! ones zero
+    pure logical function same_leaf(u, v)
+      integer, intent(in) :: u(:), v(:)
+      integer             :: n
+      n = min(size(u), size(v))
+      same_leaf = all(u(1:n) == v(1:n)) .and. all(u(n + 1:) == 0) .and. all(v(n + 1:) == 0)
+    end function same_leaf
 
     ! whether an expression reads a design coordinate
     logical function reads_design(x)
@@ -11051,7 +11158,7 @@ contains
     integer                   , intent(out) :: face_point
     integer , allocatable     , intent(out) :: target(:), row_point(:), row_offset(:), field(:), determined(:,:)
 
-    integer , allocatable :: nearest(:), column_of(:)
+    integer , allocatable :: nearest(:), column_of(:), cross(:,:)
     real(dp), allocatable :: distance(:), slopes(:)
     logical , allocatable :: taken(:)
     real(dp)              :: given
@@ -11132,6 +11239,10 @@ contains
           if (along(2) == 0) then
              row_point(i)  = target(i)
              row_offset(i) = primary(f)
+          else if (along(1) == ALONG_SEVERAL) then
+             row_point(i)  = face_point
+             cross         = this % rule % cross_indices()
+             row_offset(i) = this % rule % indexed_at([0, cross(:, along(2))], f)
           else
              row_point(i)  = face_point
              row_offset(i) = this % rule % component_at(along(1), along(2), f)
@@ -11176,6 +11287,11 @@ contains
     allocate(columns(size(slopes)))
     do k = 1, size(slopes)
        columns(k) = -1
+       if (leaves(2, k) == ALONG_SEVERAL) then
+          if (this % rule % stores_index([leaves(4, k), leaves(5:, k)], leaves(1, k))) &
+               & columns(k) = this % rule % indexed_at([leaves(4, k), leaves(5:, k)], leaves(1, k))
+          cycle
+       end if
        if (leaves(2, k) == FIRST_COORDINATE .or. (leaves(2, k) <= this % rule % num_coordinates() .and. &
             & leaves(3, k) <= this % rule % degree_along(leaves(2, k)) .and. &
             & leaves(4, k) <= this % rule % mixed_degree(leaves(1, k)))) &
@@ -11193,7 +11309,10 @@ contains
   !
   ! leaves(:, k) the field, the coordinate and the order of the
   ! component k, and its order along the first coordinate too for a
-  ! derivative along space; in the order of the expression's own tuple
+  ! derivative along space; for a derivative along several coordinates
+  ! after the first (ALONG_SEVERAL) its total order and then its orders
+  ! along them, leaves(5:, k); in the order of the expression's own
+  ! tuple
   !===================================================================!
 
   subroutine affine_part(g, values, position, slopes, given, leaves)
@@ -11216,13 +11335,19 @@ contains
     given  = -value
     slopes = grad(reads)
     v = g % vertices()
-    allocate(leaves(4, size(reads)))
+    allocate(leaves(4 + max(g % num_coordinates() - FIRST_COORDINATE, 0), size(reads)), source=0)
     do k = 1, size(reads)
        do i = 1, size(v)
           if (v(i) % kind /= VERTEX_LEAF .or. v(i) % position /= ARGUMENT_STATE) cycle
+          if (v(i) % along == ALONG_SEVERAL) then
+             if (g % indexed_at(orders_of(v(i), g % num_coordinates()), v(i) % field) /= reads(k)) cycle
+             leaves(1:4, k) = [v(i) % field, ALONG_SEVERAL, v(i) % order, v(i) % mixed_order]
+             leaves(5:4 + size(v(i) % cross), k) = v(i) % cross
+             exit
+          end if
           along = merge(FIRST_COORDINATE, v(i) % along, v(i) % order == 0)
           if (g % component_at(along, v(i) % order, v(i) % field, v(i) % mixed_order) /= reads(k)) cycle
-          leaves(:, k) = [v(i) % field, along, v(i) % order, v(i) % mixed_order]
+          leaves(1:4, k) = [v(i) % field, along, v(i) % order, v(i) % mixed_order]
           exit
        end do
     end do
@@ -11233,21 +11358,24 @@ contains
   ! Returns a condition on a face of the region as that relation, with
   ! the field of its last component, and the coordinate and the order
   ! of the space derivative of highest order it reads (the order zero
-  ! when it reads none)
+  ! when it reads none), for a derivative along several coordinates
+  ! ALONG_SEVERAL and its place among the rule's cross_indices; axes
+  ! its multi-index along the axes of space
   !===================================================================!
 
-  subroutine space_face_relation(this, equation, position, columns, slopes, given, field, determined)
+  subroutine space_face_relation(this, equation, position, columns, slopes, given, field, determined, axes)
 
-    class(discretization)     , intent(in)  :: this
-    type(continuous_field)    , intent(in)  :: equation
-    real(dp)                  , intent(in)  :: position(:)
-    integer , allocatable     , intent(out) :: columns(:)
-    real(dp), allocatable     , intent(out) :: slopes(:)
-    real(dp)                  , intent(out) :: given
-    integer                   , intent(out) :: field, determined(2)
+    class(discretization)     , intent(in)            :: this
+    type(continuous_field)    , intent(in)            :: equation
+    real(dp)                  , intent(in)            :: position(:)
+    integer , allocatable     , intent(out)           :: columns(:)
+    real(dp), allocatable     , intent(out)           :: slopes(:)
+    real(dp)                  , intent(out)           :: given
+    integer                   , intent(out)           :: field, determined(2)
+    integer , allocatable     , intent(out), optional :: axes(:)
 
-    integer, allocatable :: leaves(:,:)
-    integer              :: k
+    integer, allocatable :: leaves(:,:), cross(:,:)
+    integer              :: k, top_leaf
 
     call this % condition_relation(equation, this % points % expansion % values(), position, columns, slopes, given, &
          & leaves)
@@ -11257,10 +11385,25 @@ contains
     end if
     field      = leaves(1, size(columns))
     determined = [FIRST_COORDINATE, 0]
+    top_leaf   = 0
     do k = 1, size(columns)
        if (leaves(2, k) == FIRST_COORDINATE .and. this % manifold % with_time) cycle
-       if (leaves(3, k) > determined(2)) determined = leaves(2:3, k)
+       if (leaves(3, k) > determined(2)) then
+          determined = leaves(2:3, k)
+          top_leaf   = k
+       end if
     end do
+    if (determined(1) == ALONG_SEVERAL) then
+       cross = this % rule % cross_indices()
+       do k = 1, size(cross, 2)
+          if (all(cross(:, k) == [leaves(5:, top_leaf), spread(0, 1, size(cross, 1) - size(leaves(5:, top_leaf)))])) &
+               & determined(2) = k
+       end do
+    end if
+    if (present(axes)) then
+       allocate(axes(this % points % dimension), source=0)
+       if (top_leaf > 0) axes = this % leaf_axes(leaves(:, top_leaf))
+    end if
 
   end subroutine space_face_relation
 

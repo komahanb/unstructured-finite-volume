@@ -36,6 +36,12 @@
 ! Measured: at order 3, as a plain cubic fit, every linear solve
 ! reaches its cycle limit with the residual unreduced.
 !
+! A derivative along several axes, u_xy or u_xyy, is the fit's
+! derivative of that multi-index (index_rows), of the full form of the
+! order rounded up to even, its mixed members among the powers: the
+! pure powers alone have no xy, and on a one-sided neighbourhood the
+! product of the rows along each axis is not exact on it.
+!
 ! At degree two the form is restricted to the pure powers 1, x, x^2,
 ! y, y^2. On a cell and its face neighbours their second derivatives
 ! are the central differences, and the laplacian's kernel is the
@@ -75,6 +81,7 @@ module operation_finite_difference
    contains
 
      procedure :: derivative_rows
+     procedure :: index_rows
 
   end type finite_difference
 
@@ -151,5 +158,38 @@ contains
     rows = fitted_derivative_stencil(cells, shape, orders)
 
   end function derivative_rows
+
+  !===================================================================!
+  ! Returns the rows of the derivative of a multi-index along the axes,
+  ! at every cell: along one axis the rows of derivative_rows, along
+  ! several the fit's derivative of the multi-index, of the full form
+  ! of the order rounded up to even. Invalid input: an index of another
+  ! length than the mesh's dimension, or one of a total order outside
+  ! one to the order.
+  !===================================================================!
+
+  function index_rows(this, cells, index) result(rows)
+
+    class(finite_difference), intent(in) :: this
+    type(mesh)              , intent(in) :: cells
+    integer                 , intent(in) :: index(:)
+    type(stencil)                        :: rows
+
+    integer            :: a
+    character(len=250) :: message
+
+    if (size(index) /= cells % dimension .or. sum(index) < 1 .or. sum(index) > this % order .or. any(index < 0)) then
+       write(message,'(a,i0,a,i0)') 'operation_finite_difference: the derivative is of the mesh''s axes, of a &
+            &total order within the order; total order = ', sum(index), ', order = ', this % order
+       error stop trim(message)
+    end if
+    if (count(index > 0) == 1) then
+       a    = findloc(index > 0, .true., dim=1)
+       rows = this % derivative_rows(cells, a, index(a))
+       return
+    end if
+    rows = fitted_derivative_stencil(cells, polynomial_form(this % order + mod(this % order, 2), cells % dimension), index)
+
+  end function index_rows
 
 end module operation_finite_difference

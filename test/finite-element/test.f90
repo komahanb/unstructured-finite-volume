@@ -81,6 +81,13 @@
 !                 its partial in u_xy is u_t; the elements' tables list
 !                 every derivative to a total order, and the vertex
 !                 jets of an order the twist among them
+!   rows          on the corners of the square of 8 quadrangles a
+!                 side, the finite differences of orders 2 and 4 fit
+!                 u_xy and u_xyy exact on the polynomials of the fit's
+!                 degree at every point, the corners among them; the
+!                 product of the finite volumes' rows along each axis,
+!                 a derivative along several, is the rows applied in
+!                 turn
 !
 ! The vertices of a structured mesh are numbered as the product of the
 ! chains of points along its axes, and the coefficients of a mesh by
@@ -101,6 +108,11 @@ program test_finite_element
   use operation_expression       , only : jet_form, total_derivative, partial_in_component, operator(*), operator(-)
   use view_expression            , only : expression_view
   use operation_derivative_approximation, only : jet_indices
+  use view_mesh                  , only : mesh, values_of
+  use view_mesh_builder          , only : mesh_from_gmsh, mesh_of_corners
+  use operation_stencil          , only : stencil
+  use operation_finite_difference, only : finite_difference
+  use operation_finite_volume    , only : finite_volume
 
   implicit none
 
@@ -115,6 +127,7 @@ program test_finite_element
 
   call check_quadrature(nfail)
   call check_jet(nfail)
+  call check_rows(nfail)
   ! the vertex jets
   call check_element(reference_element(CELL_SEGMENT, 0), nfail)
   call check_element(reference_element(CELL_SEGMENT, 1), nfail)
@@ -271,6 +284,108 @@ contains
          & "jet: every derivative to a total order, and the vertex jets of order one with the twist", nfail)
 
   end subroutine check_jet
+
+  !===================================================================!
+  ! The rows of a derivative along several axes. On the corners of
+  ! square_q8.msh the finite differences of the order p fit D_xy, and
+  ! D_xyy at the order 4, from the full form of the degree p, exact on
+  ! x^a y^b, a + b <= p, at every point, whatever its neighbourhood; on
+  ! its cells the finite volumes, which form no derivative along
+  ! several axes themselves, give D_xy as the product of their rows
+  ! along x and along y, the same numbers as the rows along y applied
+  ! and then those along x.
+  !===================================================================!
+
+  subroutine check_rows(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(mesh)              :: square, corners
+    type(finite_difference) :: differences
+    type(finite_volume)     :: volumes
+    type(stencil)           :: rows
+    real(dp), allocatable   :: centre(:), f(:), d(:), turn(:)
+    real(dp)                :: misfit
+    integer                 :: p, a, b, k, i, nv
+    integer                 :: index(2, 2)
+
+    square  = mesh_from_gmsh('square_q8.msh')
+    corners = mesh_of_corners(square)
+    call values_of(corners % cell_centres, centre)
+    nv = corners % num_vertices()
+    index = reshape([1, 1, 1, 2], [2, 2])
+    misfit = 0.0_dp
+    do p = 2, 4, 2
+       differences = finite_difference(order=p)
+       do k = 1, merge(1, 2, p == 2)
+          rows = differences % index_rows(corners, index(:, k))
+          do a = 0, p
+             do b = 0, p - a
+                f = [(centre(2 * i - 1)**a * centre(2 * i)**b, i = 1, nv)]
+                d = applied(rows, f)
+                do i = 1, nv
+                   misfit = max(misfit, abs(d(i) - monomial_derivative(a, index(1, k)) * monomial_derivative(b, &
+                        & index(2, k)) * centre(2 * i - 1)**max(a - index(1, k), 0) &
+                        & * centre(2 * i)**max(b - index(2, k), 0)))
+                end do
+             end do
+          end do
+       end do
+    end do
+    call report(misfit < 1.0e-9_dp, "rows: the finite differences fit D_xy and D_xyy exact on the polynomials of &
+         &their degree at every point", nfail)
+
+    volumes = finite_volume(order=2)
+    call values_of(square % cell_centres, centre)
+    nv = square % num_vertices()
+    f = [(sin(1.3_dp * centre(2 * i - 1)) * cos(0.7_dp * centre(2 * i)), i = 1, nv)]
+    d = applied(volumes % index_rows(square, [1, 1]), f)
+    turn = applied(volumes % derivative_rows(square, 1, 1), applied(volumes % derivative_rows(square, 2, 1), f))
+    call report(maxval(abs(d - turn)) < 1.0e-12_dp * maxval(abs(turn)), "rows: the product of the rows along each &
+         &axis is the rows applied in turn", nfail)
+
+  end subroutine check_rows
+
+  !===================================================================!
+  ! Returns a stencil applied to values at the cells: y(head) +=
+  ! w q(tail), its constants aside
+  !===================================================================!
+
+  function applied(rows, q) result(y)
+
+    type(stencil), intent(in) :: rows
+    real(dp)     , intent(in) :: q(:)
+    real(dp), allocatable     :: y(:)
+
+    real(dp), allocatable :: w(:)
+    integer               :: e
+
+    call rows % weights % real_vector(w)
+    allocate(y(rows % pattern % num_vertices()), source=0.0_dp)
+    do e = 1, rows % pattern % num_edges()
+       y(rows % pattern % edge_head(e)) = y(rows % pattern % edge_head(e)) + w(e) * q(rows % pattern % edge_tail(e))
+    end do
+
+  end function applied
+
+  !===================================================================!
+  ! Returns the factor of the derivative of order k of x^a, a!/(a-k)!,
+  ! zero for k above a
+  !===================================================================!
+
+  pure real(dp) function monomial_derivative(a, k) result(factor)
+
+    integer, intent(in) :: a, k
+    integer             :: m
+
+    factor = 0.0_dp
+    if (k > a) return
+    factor = 1.0_dp
+    do m = a - k + 1, a
+       factor = factor * real(m, dp)
+    end do
+
+  end function monomial_derivative
 
   !===================================================================!
   ! Returns the derivative of the multi-index along t, x and y at a

@@ -329,6 +329,9 @@ module operation_residual_operator
      type(product_graph)             :: graph
      integer , allocatable           :: instant_moment(:)
      integer , allocatable           :: stage_moment(:,:)
+     ! The moments at which a relation of the family reads a component
+     ! of the same moment
+     logical , allocatable           :: implicit_moment(:)
      integer                         :: first = 1, last = 1, depth = 0
      integer                         :: num_stages = 0
      integer                         :: num_cells  = 1

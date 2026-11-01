@@ -130,6 +130,13 @@ module operation_lagrangian
   ! The iterations of Newton's method on a free design
   integer, parameter :: MAX_DESIGN_ITERATIONS = 50
 
+  ! The kinds of a moment of a block, by which the placement of a
+  ! condition chooses its row (placed_order): a moment of the history,
+  ! the manifold's first instant as the block's own, a moment at which
+  ! a relation of the family reads a component of the same moment, and
+  ! any other
+  integer, parameter :: MOMENT_HISTORY = 0, MOMENT_FIRST = 1, MOMENT_IMPLICIT = 2, MOMENT_EXPLICIT = 3
+
   !-------------------------------------------------------------------!
   ! Type that models the continuous residual: one or more conditions,
   ! each a list of equations, each a scalar field, on one manifold. A
@@ -470,7 +477,7 @@ module operation_lagrangian
      procedure, private :: formed_components
      procedure, private :: points_on_face
      procedure, private :: stored_order
-     procedure, private :: first_datum_order
+     procedure, private :: placed_order
      procedure, private :: face_order
      procedure, private :: projected_nodes
      procedure, private :: site_jet
@@ -6591,6 +6598,7 @@ contains
        end if
     end if
     call move_alloc(instant_moment, blk % instant_moment)
+    blk % implicit_moment = implicit_moment
     blk % graph        = block_graph
     blk % stage_moment = stage_moment
 
@@ -7039,7 +7047,7 @@ contains
           ! integral of the derivative of the condition's against the
           ! row's basis function
           do i = 1, size(this % condition(j) % equation)
-             call this % projected_datum(this % condition(j) % equation(i), instant, m, values, seed, blk, rhs)
+             call this % projected_datum(j, this % condition(j) % equation(i), instant, m, values, seed, blk, rhs)
           end do
           cycle
        end if
@@ -7732,7 +7740,7 @@ contains
     real(dp), allocatable :: position(:)
     logical , allocatable :: attributed(:)
     real(dp)              :: tau
-    integer               :: node, el_cell, qp, i0, k0, row_field, row_order, kd, placed
+    integer               :: node, el_cell, qp, i0, k0, row_field, row_order, kd
 
     stride = this % rule % num_components()
     nf     = this % manifold % num_unknowns
@@ -7774,14 +7782,10 @@ contains
           do i = 1, size(this % condition(j) % equation)
              do m = 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
                 do node = 1, size(on_face)
-                   row = blk % tuple_at(m, on_face(node)) + this % fixed_coefficient(j, i, f, &
-                        & equation_row) + 1
-                   ! at the manifold's first instant, the row of the
-                   ! component the condition determines (face_rows_of)
-                   if (blk % first == 1 .and. blk % depth == 0 .and. m == blk % instant_moment(1)) then
-                      row = blk % tuple_at(m, on_face(node)) + this % fixed_coefficient(j, i, f, equation_row, &
-                           & own=.true.) + 1
-                   end if
+                   row = this % fixed_coefficient(j, i, f, equation_row, moment_kind(m, blk % first, blk % depth, &
+                        & blk % instant_moment, blk % implicit_moment))
+                   if (row < 0) cycle
+                   row = blk % tuple_at(m, on_face(node)) + row + 1
                    if (blk % rows % prescribed_row(row)) occupied(row) = .true.
                 end do
              end do
@@ -7884,12 +7888,10 @@ contains
                 do mm = 1, size(moments_of_step)
                    m = moments_of_step(mm)
                    do node = 1, size(on_face)
-                      if (first + k - 1 == 1 .and. depth == 0) then
-                         row = blk % tuple_at(m, on_face(node)) + this % fixed_coefficient(j, i, f, equation_row, &
-                              & own=.true.) + 1
-                      else
-                         row = blk % tuple_at(m, on_face(node)) + this % fixed_coefficient(j, i, f, equation_row) + 1
-                      end if
+                      row = this % fixed_coefficient(j, i, f, equation_row, moment_kind(m, first, depth, &
+                           & blk % instant_moment, blk % implicit_moment))
+                      if (row < 0) cycle
+                      row = blk % tuple_at(m, on_face(node)) + row + 1
                       if (.not. blk % rows % prescribed_row(row) .or. attributed(row)) cycle
                       attributed(row) = .true.
                       gauge(first + k - 1, g, column) = gauge(first + k - 1, g, column) + mu(row, o)
@@ -7924,13 +7926,10 @@ contains
           do c = 1, ncells
              call this % face_relation(this % condition(j) % equation(i), values, &
                   & this % points % position(this % points % point_of(instant, c)), columns, slopes, given, row)
-             ! projected, at the manifold's first instant: the row the
-             ! datum takes (first_datum_order)
-             if (allocated(this % elements) .and. first == 1 .and. depth == 0 .and. instant == 1) then
-                call this % stored_order(row, row_field, row_order)
-                if (c == 1) placed = this % first_datum_order(row_field, row_order)
-                row = this % rule % offset_of_field(row_field) + placed
-             end if
+             ! the row the datum takes (placed_order)
+             call this % stored_order(row, row_field, row_order)
+             row = this % rule % offset_of_field(row_field) + this % placed_order(j, row_field, row_order, &
+                  & moment_kind(m, first, depth, blk % instant_moment, blk % implicit_moment))
              reaction(c, e, column) = mu(blk % tuple_at(m, c) + row + 1, o)
           end do
        end do
@@ -7980,10 +7979,8 @@ contains
                      call this % face_relation(this % condition(j) % equation(i), values, position, columns, slopes, &
                           & given, row)
                      call this % stored_order(row, row_field, row_order)
-                     if (first == 1 .and. depth == 0 .and. instant == 1) then
-                        if (el_cell == 1 .and. qp == 1) placed = this % first_datum_order(row_field, row_order)
-                        row_order = placed
-                     end if
+                     row_order = this % placed_order(j, row_field, row_order, &
+                          & moment_kind(m, first, depth, blk % instant_moment, blk % implicit_moment))
                      do kd = 1, ni
                         slope = stated_partial_jet(this % condition(j) % equation(i), kd, seed, o, values, position)
                         do i0 = 1, el % num_nodes()
@@ -8489,6 +8486,7 @@ contains
     blk % rows = residual_operator(relations, this % rule, [0], stride, stride, primary, [integer ::], [real(dp) ::])
     blk % q    = tuple(:, 1, 1)
     blk % instant_moment = [1]
+    blk % implicit_moment = [.false.]
     blk % graph = product_graph(stored_directed_graph(1, tails=[integer ::], heads=[integer ::]), &
          & stored_directed_graph(1, tails=[integer ::], heads=[integer ::]))
 
@@ -8939,50 +8937,113 @@ contains
   end subroutine stored_order
 
   !===================================================================!
-  ! Returns the order along time of the row a datum on the field f
-  ! takes at the manifold's first instant, under a projection on the
-  ! cells: the order o it determines, unless the first family states
-  ! the law of f in that row, then the lowest order of f that no datum
-  ! determines, so that the datum and the law each have a row and the
-  ! law determines that order. The rows, the expansion's side and the
-  ! reverse sweep's partials of the data read the same row. Data on the
-  ! rate and the acceleration of a field leave its value to its law: a
-  ! body at rest in its frame and not accelerated there takes its
-  ! equilibrium.
+  ! Returns the order along time of the component of the field f whose
+  ! row the j-th condition takes at a moment of the kind given, the
+  ! condition determining the component of order determined; -1 where
+  ! it takes none. The placement of every condition: the face rows, the
+  ! data's reactions, the expansion's side and the reverse sweep's
+  ! partials of the data read it.
+  !
+  ! A row is named by the component it determines, and at each moment
+  ! the family's relations determine the components below the one it
+  ! leaves free, where the law is stated (law, the order of the law's
+  ! row of f). A condition takes the row of the component it
+  ! determines where nothing else determines it, and otherwise the
+  ! free one it reaches:
+  !
+  !      moment          a datum (a time face)       a condition on a face of the region
+  !      first instant   its component; projected,   projected, its component, in
+  !                      where the first family      place of the datum's there;
+  !                      states the law of f in      at the points, none
+  !                      that row, the lowest order
+  !                      of f no datum fixes
+  !      implicit        its component               the law's, which it displaces
+  !      explicit        its component               projected, the law's, by the
+  !                                                  condition's derivative along
+  !                                                  time; at the points, none
+  !      history         its component               none
+  !
+  ! A datum at another instant than the first, the two-point problem,
+  ! takes its own component at the rows of the block's first instant
+  ! (face_row_moment). Data on the rate and the acceleration of a field
+  ! leave its value to its law: a body at rest in its frame and not
+  ! accelerated there takes its equilibrium.
   !===================================================================!
 
-  integer function first_datum_order(this, f, o) result(order)
+  integer function placed_order(this, j, f, determined, kind, law) result(order)
 
-    class(discretization), intent(in) :: this
-    integer              , intent(in) :: f, o
+    class(discretization), intent(in)           :: this
+    integer              , intent(in)           :: j, f, determined, kind
+    ! the order of the law's row of f at the moment, a condition on a
+    ! face of the region's
+    integer              , intent(in), optional :: law
 
     integer , allocatable :: columns(:)
     real(dp), allocatable :: slopes(:)
     logical , allocatable :: fixed(:)
     real(dp)              :: given
-    integer               :: j, i, row, rf, ro, k, degree
+    integer               :: jj, i, row, rf, ro, k, degree
 
-    order  = o
-    degree = this % rule % degree_of_field(f)
-    if (o /= this % schemes % scheme(1) % primary_degree(degree)) return
-    allocate(fixed(0:degree), source=.false.)
-    do j = 1, size(this % condition)
-       if (.not. this % condition(j) % manifold % is_time_face()) cycle
-       if (this % face_instant(this % condition(j) % manifold % face_value) /= 1) cycle
-       do i = 1, size(this % condition(j) % equation)
-          call this % face_relation(this % condition(j) % equation(i), this % points % expansion % values(), &
-               & this % points % position(this % points % point_of(1, 1)), columns, slopes, given, row)
-          call this % stored_order(row, rf, ro)
-          if (rf == f) fixed(ro) = .true.
-       end do
-    end do
-    do k = 0, degree
-       if (fixed(k)) cycle
-       order = k
-       return
-    end do
+    order = -1
+    associate (face => this % condition(j) % manifold)
+      if (face % is_time_face()) then
+         order = determined
+         if (kind /= MOMENT_FIRST .or. .not. allocated(this % elements)) return
+         if (this % face_instant(face % face_value) /= 1) return
+         degree = this % rule % degree_of_field(f)
+         if (determined /= this % schemes % scheme(1) % primary_degree(degree)) return
+         ! the orders of f the data at the first instant fix
+         allocate(fixed(0:degree), source=.false.)
+         do jj = 1, size(this % condition)
+            if (.not. this % condition(jj) % manifold % is_time_face()) cycle
+            if (this % face_instant(this % condition(jj) % manifold % face_value) /= 1) cycle
+            do i = 1, size(this % condition(jj) % equation)
+               call this % face_relation(this % condition(jj) % equation(i), this % points % expansion % values(), &
+                    & this % points % position(this % points % point_of(1, 1)), columns, slopes, given, row)
+               call this % stored_order(row, rf, ro)
+               if (rf == f) fixed(ro) = .true.
+            end do
+         end do
+         do k = 0, degree
+            if (fixed(k)) cycle
+            order = k
+            return
+         end do
+      else if (face % is_space_face()) then
+         select case (kind)
+         case (MOMENT_FIRST)
+            if (allocated(this % elements)) order = determined
+         case (MOMENT_IMPLICIT)
+            order = law
+         case (MOMENT_EXPLICIT)
+            if (allocated(this % elements)) order = law
+         end select
+      end if
+    end associate
 
-  end function first_datum_order
+  end function placed_order
+
+  !===================================================================!
+  ! Returns the kind of the moment m of a block, of its first instant,
+  ! its history and its implicit moments
+  !===================================================================!
+
+  pure integer function moment_kind(m, first, depth, instant_moment, implicit_moment) result(kind)
+
+    integer, intent(in) :: m, first, depth, instant_moment(:)
+    logical, intent(in) :: implicit_moment(:)
+
+    if (any(instant_moment(1:depth) == m)) then
+       kind = MOMENT_HISTORY
+    else if (first == 1 .and. instant_moment(1) == m) then
+       kind = merge(MOMENT_FIRST, MOMENT_HISTORY, depth == 0)
+    else if (implicit_moment(m)) then
+       kind = MOMENT_IMPLICIT
+    else
+       kind = MOMENT_EXPLICIT
+    end if
+
+  end function moment_kind
 
   !===================================================================!
   ! Returns how the tuple the flux form reads is formed at a quadrature
@@ -9264,32 +9325,33 @@ contains
 
   !===================================================================!
   ! Returns the component a condition on a face of the region fixes
-  ! under a projection, within a node's tuple: of the field of equation
-  ! i of condition j, the coefficient it determines, at the order along
-  ! time of the equations' rows (equation_row less the field's offset)
+  ! under a projection, within a node's tuple, at a moment of the kind
+  ! given: of the field of equation i of condition j, the coefficient it
+  ! determines, at the order along time placed_order gives, the law's
+  ! row that of the equations (equation_row less the field's offset);
+  ! -1 where it fixes none
   !===================================================================!
 
-  integer function fixed_coefficient(this, j, i, field, equation_row, own) result(component)
+  integer function fixed_coefficient(this, j, i, field, equation_row, kind) result(component)
 
     class(discretization)     , intent(in)  :: this
-    integer                   , intent(in)  :: j, i, equation_row(:)
-    logical                   , intent(in), optional :: own
+    integer                   , intent(in)  :: j, i, equation_row(:), kind
     integer                   , intent(out) :: field
 
     integer , allocatable :: column_of(:)
     real(dp), allocatable :: slopes(:), position(:)
     real(dp)              :: given
-    integer               :: along(2), coefficient, first
+    integer               :: along(2), coefficient, first, order
 
     first    = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
     position = this % points % position(1)
     call this % space_face_relation(this % condition(j) % equation(i), position, column_of, slopes, given, field, along)
     coefficient = 0
     if (along(2) > 0) coefficient = (along(1) - first) * this % elements % order + along(2)
-    component = this % coefficient_component(field, coefficient, equation_row(field) - this % rule % offset_of_field(field))
-    if (present(own)) then
-       if (own) component = this % coefficient_component(field, coefficient, this % face_order(j, i, field))
-    end if
+    component = -1
+    order = this % placed_order(j, field, this % face_order(j, i, field), kind, &
+         & law=equation_row(field) - this % rule % offset_of_field(field))
+    if (order >= 0) component = this % coefficient_component(field, coefficient, order)
 
   end function fixed_coefficient
 
@@ -9325,9 +9387,10 @@ contains
   ! occupies in the block
   !===================================================================!
 
-  subroutine projected_datum(this, equation, instant, m, values, seed, blk, rhs)
+  subroutine projected_datum(this, j, equation, instant, m, values, seed, blk, rhs)
 
     class(discretization)     , intent(in)    :: this
+    integer                   , intent(in)    :: j
     type(continuous_field)    , intent(in)    :: equation
     integer                   , intent(in)    :: instant, m
     real(dp)                  , intent(in)    :: values(:), seed(:)
@@ -9337,7 +9400,7 @@ contains
     integer , allocatable :: columns(:)
     real(dp), allocatable :: slopes(:), position(:)
     real(dp)              :: given, stated
-    integer               :: e, q, i0, k0, row, row_field, row_order, moment, r, placed
+    integer               :: e, q, i0, k0, row, row_field, row_order, moment, r
     logical , allocatable :: written(:)
 
     moment = this % face_row_moment(instant, blk % first, blk % last, blk % depth, blk % instant_moment)
@@ -9349,10 +9412,8 @@ contains
             position(size(position) - el % dimension + 1:) = el % position(:, q, e)
             call this % face_relation(equation, values, position, columns, slopes, given, row)
             call this % stored_order(row, row_field, row_order)
-            if (blk % first == 1 .and. blk % depth == 0 .and. instant == 1) then
-               if (e == 1 .and. q == 1) placed = this % first_datum_order(row_field, row_order)
-               row_order = placed
-            end if
+            row_order = this % placed_order(j, row_field, row_order, moment_kind(moment, blk % first, blk % depth, &
+                 & blk % instant_moment, blk % implicit_moment))
             stated = stated_derivative(equation, m, values, seed, position)
             do i0 = 1, el % num_nodes()
                do k0 = 0, el % num_coefficients() - 1
@@ -9809,7 +9870,7 @@ contains
                 end do
                 cycle
              end if
-             call projected_condition(this % condition(j) % equation(i), instant, &
+             call projected_condition(j, this % condition(j) % equation(i), instant, &
                   & instant_moment(instant - first + 1), m)
           end do
           cycle
@@ -9839,11 +9900,8 @@ contains
              ! first instant aside: at an explicit moment the family's
              ! quadrature of the moments before, which satisfy the
              ! condition, satisfies it too
-             acting = implicit_moment(m)
-             do k = 1, depth
-                if (instant_moment(k) == m) acting = .false.
-             end do
-             if (first == 1 .and. instant_moment(1) == m) acting = .false.
+             acting = this % placed_order(j, field(i), 0, moment_kind(m, first, depth, instant_moment, &
+                  & implicit_moment), law=primary(field(i)) - this % rule % offset_of_field(field(i))) >= 0
              if (.not. acting) cycle
              call this % space_face_relation(this % condition(j) % equation(i), &
                   & positions(:, graph % vertex_of(m, face_point)), column_of, slopes, given, f, along)
@@ -9918,7 +9976,7 @@ contains
     ! coefficient's basis function times the condition, in place of
     ! the row of that coefficient at the order along time the
     ! condition determines, at the manifold's first instant as
-    ! first_datum_order places it; the condition's jet at each quadrature
+    ! placed_order places it; the condition's jet at each quadrature
     ! point formed by the basis from the coefficients at the face's
     ! instant. The constant of a row is the integral of the basis
     ! function times the condition at zero state, written on each of
@@ -9927,14 +9985,14 @@ contains
     ! being the manifold's instant.
     !-----------------------------------------------------------------!
 
-    subroutine projected_condition(equation, instant, columns_moment, rows_moment)
+    subroutine projected_condition(j, equation, instant, columns_moment, rows_moment)
 
+      integer               , intent(in) :: j
       type(continuous_field), intent(in) :: equation
       integer               , intent(in) :: instant, columns_moment, rows_moment
 
       real(dp), allocatable :: position(:), constant_of(:)
       integer               :: e, q, i0, k0, i, k, r, cr, row_field, row_order, column_field, column_order, start, row
-      integer               :: placed
       real(dp)              :: tau
 
       allocate(constant_of(maxval(at) + this % rule % num_components()), source=0.0_dp)
@@ -9947,10 +10005,8 @@ contains
               call this % face_relation(equation, this % points % expansion % values(), position, column_of, &
                    & slopes, given, row)
               call this % stored_order(row, row_field, row_order)
-              if (first == 1 .and. depth == 0 .and. instant == 1) then
-                 if (e == 1 .and. q == 1) placed = this % first_datum_order(row_field, row_order)
-                 row_order = placed
-              end if
+              row_order = this % placed_order(j, row_field, row_order, &
+                   & moment_kind(rows_moment, first, depth, instant_moment, implicit_moment))
               do i0 = 1, el % num_nodes()
                  do k0 = 0, el % num_coefficients() - 1
                     tau = el % test(0, k0, i0, q, e)
@@ -10000,22 +10056,18 @@ contains
       integer, intent(in) :: j
 
       integer, allocatable :: on_face(:)
-      integer              :: i, m, k, n, c, coefficient, start_space
-      logical              :: initial, history, explicit
+      integer              :: i, m, n, c, coefficient, start_space, kind, order
 
       start_space = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
       on_face = this % points_on_face(j)
       do i = 1, size(this % condition(j) % equation)
          do m = 1, nm
-            history = any(instant_moment(1:depth) == m)
-            ! the manifold's first instant, the block's own
-            initial  = first == 1 .and. depth == 0 .and. instant_moment(1) == m
-            acting   = (implicit_moment(m) .and. .not. history) .or. initial
-            explicit = .not. (acting .or. history .or. (first == 1 .and. instant_moment(1) == m))
-            if (.not. (acting .or. explicit)) cycle
+            kind = moment_kind(m, first, depth, instant_moment, implicit_moment)
+            if (kind == MOMENT_HISTORY) cycle
             do n = 1, size(on_face)
                call this % space_face_relation(this % condition(j) % equation(i), &
-                    & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, f, along, explicit)
+                    & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, f, along, &
+                    & kind == MOMENT_EXPLICIT)
                if (along(2) > this % elements % order) then
                   error stop 'operation_lagrangian: under a projection on the cells a condition on a face fixes a &
                        &coefficient of the element, the value or a derivative to its order; a condition on a &
@@ -10023,17 +10075,10 @@ contains
                end if
                coefficient = 0
                if (along(2) > 0) coefficient = (along(1) - start_space) * this % elements % order + along(2)
-               ! at the first instant, where the family relates no
-               ! components, the row of the component the condition
-               ! determines, in place of the datum's projection there;
-               ! elsewhere the row of the law
-               if (initial) then
-                  row = at(graph % vertex_of(m, on_face(n))) &
-                       & + this % coefficient_component(f, coefficient, this % face_order(j, i, f)) + 1
-               else
-                  row = at(graph % vertex_of(m, on_face(n))) + this % coefficient_component(f, coefficient, &
-                       & primary(f) - this % rule % offset_of_field(f)) + 1
-               end if
+               order = this % placed_order(j, f, this % face_order(j, i, f), kind, &
+                    & law=primary(f) - this % rule % offset_of_field(f))
+               if (order < 0) cycle
+               row = at(graph % vertex_of(m, on_face(n))) + this % coefficient_component(f, coefficient, order) + 1
                if (claimed(row)) cycle
                claimed(row) = .true.
                do c = 1, size(column_of)
@@ -10067,8 +10112,9 @@ contains
                     & positions(:, graph % vertex_of(m1, on_face(n))), column_of, slopes, given, f, along)
                coefficient = 0
                if (along(2) > 0) coefficient = (along(1) - start_space) * this % elements % order + along(2)
-               taken(at(graph % vertex_of(m1, on_face(n))) &
-                    & + this % coefficient_component(f, coefficient, this % face_order(jj, ii, f)) + 1) = .true.
+               taken(at(graph % vertex_of(m1, on_face(n))) + this % coefficient_component(f, coefficient, &
+                    & this % placed_order(jj, f, this % face_order(jj, ii, f), MOMENT_FIRST, &
+                    & law=primary(f) - this % rule % offset_of_field(f))) + 1) = .true.
             end do
          end do
       end do

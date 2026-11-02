@@ -77,6 +77,7 @@ module operation_lagrangian
   use util_derivative_terms             , only : operator(*)
   use token_identity                    , only : token
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR
+  use operation_field                   , only : shared_sum
   use view_expression                   , only : expression_view
   use operation_manifold                , only : continuous_manifold, discrete_manifold
   use operation_pairing                 , only : residual_term, integrated_pairing
@@ -7469,7 +7470,7 @@ contains
           source(row) = -mixed_partial(r)
        end do
     end do
-    if (any(owner /= this_image())) call co_sum(source)
+    if (shared_sum(any(owner /= this_image()))) call co_sum(source)
     b = b + source
 
   end subroutine design_source
@@ -8233,7 +8234,7 @@ contains
           end do
        end do
     end do
-    if (any(owner /= this_image())) call co_sum(source)
+    if (shared_sum(any(owner /= this_image()))) call co_sum(source)
     rhs = rhs + source
 
   end subroutine adjoint_source
@@ -8286,7 +8287,7 @@ contains
              total = total + mu(row, 0) * gd
           end do
        end do
-       if (any(owner /= this_image())) call co_sum(total)
+       if (shared_sum(any(owner /= this_image()))) call co_sum(total)
        return
     end if
     allocate(partial(0:o), q(0:deg - 1))
@@ -8310,7 +8311,7 @@ contains
           end do
        end do
     end do
-    if (any(owner /= this_image())) call co_sum(total)
+    if (shared_sum(any(owner /= this_image()))) call co_sum(total)
 
   end function design_products
 
@@ -8406,7 +8407,7 @@ contains
          end if
       end if
     end associate
-    if (any(owner /= this_image())) call co_sum(source)
+    if (shared_sum(any(owner /= this_image()))) call co_sum(source)
     b = b + source
 
   end subroutine projected_design_source
@@ -8503,7 +8504,7 @@ contains
          end do
       end do
     end associate
-    if (any(owner /= this_image())) call co_sum(source)
+    if (shared_sum(any(owner /= this_image()))) call co_sum(source)
     rhs = rhs + source
 
   end subroutine projected_adjoint_source
@@ -8608,7 +8609,7 @@ contains
          end do
       end if
     end associate
-    if (any(owner /= this_image())) call co_sum(total)
+    if (shared_sum(any(owner /= this_image()))) call co_sum(total)
 
   end function projected_design_products
 

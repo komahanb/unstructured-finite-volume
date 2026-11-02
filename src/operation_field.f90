@@ -49,6 +49,7 @@ module operation_field
   public :: continuous_field, discrete_field
   public :: unknown_field, coordinate_field, integral, maximum, representation
   public :: WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
+  public :: shared_sum
 
   ! The parts a support can be of another
   !
@@ -983,7 +984,7 @@ contains
     end do
     ! the sums over the owned nodes, summed over the images once
     if (over_nodes) then
-       if (any(solution % node_image /= this_image())) then
+       if (shared_sum(any(solution % node_image /= this_image()))) then
           call co_sum(total)
           call co_sum(gradient)
           call co_sum(partial)
@@ -1179,7 +1180,7 @@ contains
        end do
     end do
     if (over_nodes) then
-       if (any(solution % node_image /= this_image())) then
+       if (shared_sum(any(solution % node_image /= this_image()))) then
           call co_max(m)
           call co_sum(volume)
        end if
@@ -2927,5 +2928,33 @@ contains
     this = composed(a, heaviside(a % component(1)))
 
   end function step_of
+
+  !===================================================================!
+  ! Returns whether a sum over points is divided among the images, one
+  ! result on every image: on several images, whether any image
+  ! has a point another image owns, foreign on that image, a reduction
+  ! that every image takes; on one image false. Each image's sum over
+  ! its own points is then summed over the images by every image, the
+  ! one that owns every point among them, so that no image leaves the
+  ! sum the others enter.
+  !
+  !      image 1 owns every point     foreign  F       T  image 2
+  !      the reduction                max      1       1
+  !      the sum over the images      taken by both images
+  !===================================================================!
+
+  logical function shared_sum(foreign) result(shared)
+
+    logical, intent(in) :: foreign
+
+    integer :: count
+
+    shared = .false.
+    if (num_images() == 1) return
+    count = merge(1, 0, foreign)
+    call co_max(count)
+    shared = count > 0
+
+  end function shared_sum
 
 end module operation_field

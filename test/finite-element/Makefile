@@ -21,16 +21,17 @@ LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
 all: run run_transient run_fourth run_sixth
 
-run: test.o
+# each program relinked when the library is newer
+run: test.o $(LIB)/libufvm.a
 	$(F90) test.o -o $@ $(LDFLAGS)
 
-run_transient: heat_elements.o
+run_transient: heat_elements.o $(LIB)/libufvm.a
 	$(F90) heat_elements.o -o $@ $(LDFLAGS)
 
-run_fourth: fourth_order.o
+run_fourth: fourth_order.o $(LIB)/libufvm.a
 	$(F90) fourth_order.o -o $@ $(LDFLAGS)
 
-run_sixth: sixth_order.o
+run_sixth: sixth_order.o $(LIB)/libufvm.a
 	$(F90) sixth_order.o -o $@ $(LDFLAGS)
 
 clean:

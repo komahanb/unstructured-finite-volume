@@ -100,7 +100,17 @@
 !                 degree at every point, the corners among them; the
 !                 product of the finite volumes' rows along each axis,
 !                 a derivative along several, is the rows applied in
-!                 turn
+!                 turn; on the square of 32 a side the second
+!                 derivative of the order 4, and its rows of Hermite
+!                 reading the slope on x = 1, are exact on degree 4
+!   joined        two patches sharing a face share its control points;
+!                 the joined basis sums to one, reproduces a linear
+!                 function, and a face of the region made of a face of
+!                 each integrates it, its corner reads it
+!   bell          Bell's triangle reproduces a quartic with its
+!                 derivatives to the order three from its 2-jets at
+!                 the vertices, and any 2-jets give one value and one
+!                 gradient on both sides of an edge two cells share, C1
 !
 ! The vertices of a structured mesh are numbered as the product of the
 ! chains of points along its axes, and the coefficients of a mesh by
@@ -115,8 +125,8 @@ program test_finite_element
   use view_directed_product      , only : product_graph
   use operation_reference_element, only : reference_element, quadrature_rule, element_table, numbered_cells, &
        & conormal, CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, &
-       & CELL_PYRAMID, composed_jets, taylor_indices, factorial_of
-  use operation_spline           , only : knot_vector, spline_patch
+       & CELL_PYRAMID, composed_jets, taylor_indices, factorial_of, bell_basis
+  use operation_spline           , only : knot_vector, spline_patch, joined_points
   use operation_expression       , only : expression, unknown, component, component_along, component_of, derivative
   use operation_expression       , only : jet_form, total_derivative, partial_in_component, operator(*), operator(-)
   use view_expression            , only : expression_view
@@ -125,7 +135,7 @@ program test_finite_element
   use view_mesh_builder          , only : mesh_from_gmsh, mesh_of_corners, mesh_of_nodes
   use operation_finite_element   , only : finite_element
   use operation_isogeometric     , only : isogeometric
-  use view_mesh_builder          , only : mesh_of_patch
+  use view_mesh_builder          , only : mesh_of_patch, mesh_of_patches
   use operation_derivative_approximation, only : element_quadrature
   use operation_stencil          , only : stencil
   use operation_finite_difference, only : finite_difference
@@ -146,6 +156,8 @@ program test_finite_element
   call check_jet(nfail)
   call check_rows(nfail)
   call check_intersections(nfail)
+  call check_joined(nfail)
+  call check_bell(nfail)
   ! the vertex jets
   call check_element(reference_element(CELL_SEGMENT, 0), nfail)
   call check_element(reference_element(CELL_SEGMENT, 1), nfail)
@@ -315,7 +327,10 @@ contains
   ! its cells the finite volumes, which form no derivative along
   ! several axes themselves, give D_xy as the product of their rows
   ! along x and along y, the same numbers as the rows along y applied
-  ! and then those along x.
+  ! and then those along x. On the corners of square_q32.msh the second
+  ! derivative along x of the order 4 is exact on the polynomials of
+  ! degree 4, and so are its rows of Hermite at the points of x = 1,
+  ! the slope there a datum (datum_rows).
   !===================================================================!
 
   subroutine check_rows(nfail)
@@ -325,8 +340,9 @@ contains
     type(mesh)              :: square, corners
     type(finite_difference) :: differences
     type(finite_volume)     :: volumes
-    type(stencil)           :: rows
-    real(dp), allocatable   :: centre(:), f(:), d(:), turn(:)
+    type(stencil)           :: rows, hermite
+    real(dp), allocatable   :: centre(:), f(:), d(:), turn(:), datum(:)
+    integer , allocatable   :: face(:)
     real(dp)                :: misfit
     integer                 :: p, a, b, k, i, nv
     integer                 :: index(2, 2)
@@ -357,6 +373,37 @@ contains
     call report(misfit < 1.0e-9_dp, "rows: the finite differences fit D_xy and D_xyy exact on the polynomials of &
          &their degree at every point", nfail)
 
+    ! on the corners of square_q32.msh, where the members' values span
+    ! h^0 to h^4, the second derivative along x of the order 4 and its
+    ! rows of Hermite at the points of x = 1, the slope there a datum
+    square  = mesh_from_gmsh('square_q32.msh')
+    corners = mesh_of_corners(square)
+    call values_of(corners % cell_centres, centre)
+    nv = corners % num_vertices()
+    differences = finite_difference(order=4)
+    rows = differences % derivative_rows(corners, 1, 2)
+    face = pack([(i, i = 1, nv)], [(abs(centre(2 * i - 1) - 1.0_dp) < 1.0e-9_dp, i = 1, nv)])
+    hermite = differences % datum_rows(corners, 1, 2, [1, 0], face, datum)
+    misfit = 0.0_dp
+    do a = 0, 4
+       do b = 0, 4 - a
+          f = [(centre(2 * i - 1)**a * centre(2 * i)**b, i = 1, nv)]
+          d = applied(rows, f)
+          do i = 1, nv
+             misfit = max(misfit, abs(d(i) - monomial_derivative(a, 2) * centre(2 * i - 1)**max(a - 2, 0) &
+                  & * centre(2 * i)**b))
+          end do
+          d = applied(hermite, f)
+          do k = 1, size(face)
+             i = face(k)
+             misfit = max(misfit, abs(d(i) + datum(k) * monomial_derivative(a, 1) * centre(2 * i - 1)**max(a - 1, 0) &
+                  & * centre(2 * i)**b - monomial_derivative(a, 2) * centre(2 * i - 1)**max(a - 2, 0) * centre(2 * i)**b))
+          end do
+       end do
+    end do
+    call report(misfit < 1.0e-7_dp, "rows: on the square of 32 a side the second derivative of the order 4, and its &
+         &rows of Hermite reading the slope on x = 1, are exact on the polynomials of degree 4", nfail)
+
     volumes = finite_volume(order=2)
     call values_of(square % cell_centres, centre)
     nv = square % num_vertices()
@@ -367,6 +414,187 @@ contains
          &axis is the rows applied in turn", nfail)
 
   end subroutine check_rows
+
+  !===================================================================!
+  ! Bell's triangle: on the triangle (0, 0), (1, 0.2), (0.3, 0.9) its
+  ! basis reproduces the quartic
+  !
+  !      q = 1 + x - 2 y + x y - 3 x^2 y^2 + 2 x^4 + x y^3
+  !
+  ! from its 2-jets at the vertices, every derivative to the order three
+  ! at five points inside; and with the triangle (1, 0.2), (1.1, 1),
+  ! (0.3, 0.9) beside it, any 2-jets at the four vertices give one value
+  ! and one gradient on both sides of the edge they share, C1
+  !===================================================================!
+
+  subroutine check_bell(nfail)
+
+    integer, intent(inout) :: nfail
+
+    integer , allocatable :: alpha(:,:), beta(:,:), slopes(:,:)
+    real(dp), allocatable :: jet(:,:,:,:), other_jet(:,:,:,:), c(:,:)
+    real(dp)              :: corner(2, 3), other(2, 3), points(2, 5), edge(2, 4), reproduced, joined, value
+    integer               :: i, k, b, q
+
+    alpha  = jet_indices(2, 2, 2)
+    beta   = jet_indices(2, 3, 3)
+    corner = reshape([0.0_dp, 0.0_dp, 1.0_dp, 0.2_dp, 0.3_dp, 0.9_dp], [2, 3])
+    do q = 1, 5
+       points(:, q) = (real(q, dp) * corner(:, 1) + 2.0_dp * corner(:, 2) + real(6 - q, dp) * corner(:, 3)) / 8.0_dp
+    end do
+    jet = bell_basis(corner, alpha, beta, points)
+    allocate(c(size(alpha, 2), 4))
+    do i = 1, 3
+       do k = 1, size(alpha, 2)
+          c(k, i) = quartic(alpha(:, k), corner(:, i))
+       end do
+    end do
+    reproduced = 0.0_dp
+    do q = 1, 5
+       do b = 1, size(beta, 2)
+          value = sum([((jet(b, k, i, q) * c(k, i), k = 1, size(alpha, 2)), i = 1, 3)])
+          reproduced = max(reproduced, abs(value - quartic(beta(:, b), points(:, q))))
+       end do
+    end do
+    ! the triangle beside it over the edge from (1, 0.2) to (0.3, 0.9),
+    ! its vertices 2, 4 and 3 of the four
+    other = reshape([1.0_dp, 0.2_dp, 1.1_dp, 1.0_dp, 0.3_dp, 0.9_dp], [2, 3])
+    do q = 1, 4
+       edge(:, q) = corner(:, 2) + real(q, dp) / 5.0_dp * (corner(:, 3) - corner(:, 2))
+    end do
+    do i = 1, 4
+       do k = 1, size(alpha, 2)
+          c(k, i) = sin(1.7_dp * real(i, dp) + 0.9_dp * real(k, dp))
+       end do
+    end do
+    slopes    = jet_indices(2, 1, 1)
+    jet       = bell_basis(corner, alpha, slopes, edge)
+    other_jet = bell_basis(other, alpha, slopes, edge)
+    joined = 0.0_dp
+    do q = 1, 4
+       ! the value and the two slopes
+       do b = 1, 3
+          value  = sum([((jet(b, k, i, q) * c(k, i), k = 1, size(alpha, 2)), i = 1, 3)])
+          value  = value - sum([(other_jet(b, k, 1, q) * c(k, 2) + other_jet(b, k, 2, q) * c(k, 4) &
+               & + other_jet(b, k, 3, q) * c(k, 3), k = 1, size(alpha, 2))])
+          joined = max(joined, abs(value))
+       end do
+    end do
+    call report(reproduced < 1.0e-10_dp .and. joined < 1.0e-10_dp, "bell: the basis reproduces a quartic with &
+         &its derivatives to the order three, and any 2-jets give one value and gradient on both sides of an edge", &
+         & nfail)
+
+
+  end subroutine check_bell
+
+  !===================================================================!
+  ! Returns the derivative d at x of the quartic of check_bell,
+  ! q = 1 + x - 2 y + x y - 3 x^2 y^2 + 2 x^4 + x y^3
+  !===================================================================!
+
+  real(dp) function quartic(d, x)
+
+    integer , intent(in) :: d(:)
+    real(dp), intent(in) :: x(:)
+
+    real(dp), parameter :: terms(3, 7) = reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, &
+         & -2.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp, -3.0_dp, 2.0_dp, 2.0_dp, 2.0_dp, 4.0_dp, 0.0_dp, &
+         & 1.0_dp, 1.0_dp, 3.0_dp], [3, 7])
+    integer  :: j, a(2), f
+    real(dp) :: term
+
+    quartic = 0.0_dp
+    do j = 1, size(terms, 2)
+       a = nint(terms(2:3, j))
+       if (any(d(1:2) > a)) cycle
+       term = terms(1, j)
+       do f = 0, d(1) - 1
+          term = term * real(a(1) - f, dp)
+       end do
+       do f = 0, d(2) - 1
+          term = term * real(a(2) - f, dp)
+       end do
+       quartic = quartic + term * x(1)**(a(1) - d(1)) * x(2)**(a(2) - d(2))
+    end do
+
+  end function quartic
+
+  !===================================================================!
+  ! Two patches joined: the unit square as [0, 1/2] x [0, 1] and
+  ! [1/2, 1] x [0, 1], of degree 2 and two spans a side each, the
+  ! control points at their Greville abscissae, share the 4 points of
+  ! the face x = 1/2, 28 points in all; the joined basis sums to one at
+  ! every quadrature point of the spans and reproduces q = 1 + x + 2 y
+  ! from its values at the control points; the face y = 0, a face of
+  ! each patch, integrates q to 3/2, and the corner (1, 0) reads 2
+  !===================================================================!
+
+  subroutine check_joined(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(spline_patch)       :: patches(2)
+    type(knot_vector)        :: axis(2)
+    type(isogeometric)       :: splines
+    type(mesh)               :: nodes
+    type(element_quadrature) :: set, sites
+    real(dp), allocatable    :: q(:), gx(:), gy(:), point(:,:), place(:,:)
+    integer , allocatable    :: global(:,:), on(:)
+    real(dp)                 :: unity, linear, face, corner, value, x(2)
+    integer                  :: b, i, j, e, k, s, p, mx, my
+
+    axis(2) = knot_vector(2, [0.0_dp, 0.0_dp, 0.0_dp, 0.5_dp, 1.0_dp, 1.0_dp, 1.0_dp])
+    gy = axis(2) % greville()
+    my = size(gy)
+    do b = 1, 2
+       axis(1) = knot_vector(2, 0.5_dp * (b - 1) + [0.0_dp, 0.0_dp, 0.0_dp, 0.25_dp, 0.5_dp, 0.5_dp, 0.5_dp])
+       gx = axis(1) % greville()
+       mx = size(gx)
+       allocate(point(2, mx * my))
+       do i = 1, mx
+          do j = 1, my
+             point(:, (i - 1) * my + j) = [gx(i), gy(j)]
+          end do
+       end do
+       patches(b) = spline_patch(axis, point)
+       deallocate(point)
+    end do
+    global  = joined_points(patches)
+    splines = isogeometric(patches)
+    nodes   = mesh_of_patches(patches)
+    allocate(q(maxval(global)), place(2, maxval(global)))
+    do b = 1, 2
+       do i = 1, patches(b) % num_points()
+          place(:, global(i, b)) = patches(b) % point(:, i)
+          q(global(i, b)) = 1.0_dp + patches(b) % point(1, i) + 2.0_dp * patches(b) % point(2, i)
+       end do
+    end do
+    set    = splines % elements(nodes, 0, 1)
+    unity  = 0.0_dp
+    linear = 0.0_dp
+    do e = 1, set % num_cells()
+       do k = 1, set % num_quadrature_points()
+          value  = sum(set % basis(0, 0, :, k, e) * q(set % node(:, e)))
+          x      = set % position(:, k, e)
+          unity  = max(unity, abs(sum(set % basis(0, 0, :, k, e)) - 1.0_dp))
+          linear = max(linear, abs(value - (1.0_dp + x(1) + 2.0_dp * x(2))))
+       end do
+    end do
+    on    = pack([(p, p = 1, size(q))], [(abs(place(2, p)) < 1.0e-12_dp, p = 1, size(q))])
+    sites = splines % face_quadrature(nodes, on, 0, 1)
+    face  = 0.0_dp
+    do s = 1, sites % num_cells()
+       face = face + sites % weight(1, s) * sum(sites % basis(0, 0, :, 1, s) * q(sites % node(:, s)))
+    end do
+    on     = pack(on, [(abs(place(1, on(p)) - 1.0_dp) < 1.0e-12_dp, p = 1, size(on))])
+    sites  = splines % face_quadrature(nodes, on, 0, 1, codimension=2)
+    corner = sum(sites % basis(0, 0, :, 1, 1) * q(sites % node(:, 1)))
+    call report(maxval(global) == 28 .and. unity < 1.0e-12_dp .and. linear < 1.0e-12_dp .and. &
+         & abs(face - 1.5_dp) < 1.0e-12_dp .and. abs(corner - 2.0_dp) < 1.0e-12_dp .and. sites % num_cells() == 1, &
+         & "joined: two patches share the points of their face, 28 in all; the joined basis sums to one and &
+         &reproduces a linear function, the face y = 0 of both integrates it, the corner reads it", nfail)
+
+  end subroutine check_joined
 
   !===================================================================!
   ! The quadrature of an intersection of faces of a region: on the

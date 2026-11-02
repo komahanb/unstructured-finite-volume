@@ -36,6 +36,20 @@
 ! by the chain rule of the elements (mapped_point), its basis its own
 ! geometry.
 !
+! Several patches. Patches that share faces are joined there: a
+! control point of a later patch at the place of an earlier patch's,
+! both on the boundary of their nets, is the same point of the region
+! (joined_points), so that the basis joined from the patches' bases is
+! continuous across the shared face, C0, where the shared control
+! points are a face, an edge or a corner of each net with the same
+! weights, the two traces one spline.
+!
+!      patch 1          patch 2
+!      o----o----o      o----o----o         o----o----@----o----o
+!      |    |    |  +   |    |    |   =     |    |    |    |    |
+!      o----o----@      @----o----o         o----o----@----o----o
+!                                           @ the shared face's points
+!
 ! Refinement. A patch is the same geometry in any space that contains
 ! its own: knots inserted, the degree raised with every knot's
 ! multiplicity, or both. Its control points there are its projection in
@@ -59,7 +73,7 @@ module operation_spline
 
   private
 
-  public :: knot_vector, spline_patch
+  public :: knot_vector, spline_patch, joined_points
 
   !-------------------------------------------------------------------!
   ! Type that models a knot vector of a degree: the knots u_0 .. u_m
@@ -1037,5 +1051,106 @@ contains
     end function line_index
 
   end function refined
+
+  !===================================================================!
+  ! Returns the points of patches joined along the faces they share,
+  ! global(i, b) the point of the region of the control point i of patch
+  ! b: the first patch's control points in order, then each later
+  ! patch's own, a control point on the boundary of its net at the
+  ! place of an earlier patch's on the boundary of its own the same
+  ! point. The joined basis is continuous there where the points two
+  ! patches share are a face, an edge or a corner of each net, with
+  ! the same weights. Invalid input: shared points of other weights, or
+  ! that are not a face, an edge or a corner of each net.
+  !===================================================================!
+
+  function joined_points(patches) result(global)
+
+    type(spline_patch), intent(in) :: patches(:)
+    integer, allocatable           :: global(:,:)
+
+    real(dp)             :: tolerance, extent
+    integer              :: a, b, i, j, next
+    logical, allocatable :: shared(:)
+
+    allocate(global(maxval([(patches(b) % num_points(), b = 1, size(patches))]), size(patches)), source=0)
+    extent = 0.0_dp
+    do b = 1, size(patches)
+       extent = max(extent, maxval(maxval(patches(b) % point, 2) - minval(patches(b) % point, 2)))
+    end do
+    tolerance = 1.0e-10_dp * max(extent, 1.0_dp)
+    next = 0
+    do b = 1, size(patches)
+       do i = 1, patches(b) % num_points()
+          if (on_boundary(patches(b), i)) then
+             do a = 1, b - 1
+                do j = 1, patches(a) % num_points()
+                   if (.not. on_boundary(patches(a), j)) cycle
+                   if (maxval(abs(patches(a) % point(:, j) - patches(b) % point(:, i))) > tolerance) cycle
+                   if (abs(patches(a) % weight(j) - patches(b) % weight(i)) > 1.0e-12_dp * patches(a) % weight(j)) then
+                      error stop 'operation_spline: patches joined at a control point have the same weight there'
+                   end if
+                   global(i, b) = global(j, a)
+                   exit
+                end do
+                if (global(i, b) > 0) exit
+             end do
+          end if
+          if (global(i, b) == 0) then
+             next = next + 1
+             global(i, b) = next
+          end if
+       end do
+    end do
+    ! the points each two patches share, a face, an edge or a corner of
+    ! each net
+    do b = 2, size(patches)
+       do a = 1, b - 1
+          shared = [(any(global(1:patches(a) % num_points(), a) == global(i, b)), i = 1, patches(b) % num_points())]
+          call require_subnet(patches(b), shared)
+          shared = [(any(global(1:patches(b) % num_points(), b) == global(j, a)), j = 1, patches(a) % num_points())]
+          call require_subnet(patches(a), shared)
+       end do
+    end do
+
+  contains
+
+    ! whether the control point v is at one end of the net along a
+    ! parameter
+    pure logical function on_boundary(patch, v)
+      type(spline_patch), intent(in) :: patch
+      integer           , intent(in) :: v
+      integer                        :: index(3), c
+      index = patch % net_indices(v)
+      on_boundary = any([(index(c) == 1 .or. index(c) == patch % axis(c) % num_functions(), c = 1, patch % dimension)])
+    end function on_boundary
+
+    ! stops unless the control points marked are none, or every point
+    ! of the net with some parameters each at one end of it
+    subroutine require_subnet(patch, marked)
+      type(spline_patch), intent(in) :: patch
+      logical           , intent(in) :: marked(:)
+      integer , allocatable          :: index(:,:)
+      integer                        :: c, v, expected, fixed
+      if (.not. any(marked)) return
+      index = reshape([(patch % net_indices(v), v = 1, patch % num_points())], [3, patch % num_points()])
+      expected = 1
+      fixed    = 0
+      do c = 1, patch % dimension
+         associate (last => patch % axis(c) % num_functions())
+           if (all(pack(index(c, :), marked) == 1) .or. all(pack(index(c, :), marked) == last)) then
+              fixed = fixed + 1
+           else
+              expected = expected * last
+           end if
+         end associate
+      end do
+      if (fixed == 0 .or. count(marked) /= expected) then
+         error stop 'operation_spline: patches are joined along a face, an edge or a corner of each net, all of its &
+              &control points at the same places'
+      end if
+    end subroutine require_subnet
+
+  end function joined_points
 
 end module operation_spline

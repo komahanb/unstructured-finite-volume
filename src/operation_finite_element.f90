@@ -67,7 +67,11 @@
 ! order to r along each axis, the element of Bogner, Fox and Schmit at
 ! r = 1 in the plane, the value, the two slopes and the twist u_xy,
 ! continuous with its slopes across the cells, the C1 element of a
-! plate on a rectangle.
+! plate on a rectangle. On a mesh of triangles of the plane a law that
+! determines coefficients of the order one reads Bell's element, of
+! degree 5 (bell_elements): at each corner the derivatives to the total
+! order two, C1 across triangles of any shapes, its basis formed on each
+! cell in the coordinates of the plane.
 !
 ! The coefficients of a node are independent unknowns, each determined
 ! by the law tested with its own basis function, so the method states
@@ -91,7 +95,7 @@ module operation_finite_element
   use view_mesh                         , only : mesh, values_of
   use operation_stencil                 , only : stencil
   use operation_reference_element       , only : reference_element, quadrature_rule, element_table, CELL_SEGMENT, &
-       & CELL_QUADRANGLE, CELL_HEXAHEDRON, conormal
+       & CELL_TRIANGLE, CELL_QUADRANGLE, CELL_HEXAHEDRON, conormal, bell_basis
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested, jet_indices
 
   implicit none
@@ -381,7 +385,8 @@ contains
 
   !===================================================================!
   ! Returns the elements of a mesh of quadrangles or of hexahedra, its
-  ! corners its points: the vertex jets of the order on each cell, the
+  ! corners its points, or of triangles (bell_elements): the vertex jets
+  ! of the order on each cell, the
   ! reference cell scaled along the axes, the coefficient alpha of a
   ! corner its derivative of that multi-index there, the twist among
   ! them, at the product of p + 1 Gauss-Legendre points along each axis,
@@ -403,6 +408,10 @@ contains
     integer , allocatable   :: place(:,:)
     integer                 :: d, kind, ne, nv, nq, e, q, i, k, b, c
 
+    if (triangles(cells)) then
+       set = bell_elements(this, cells, order, derivatives)
+       return
+    end if
     d = cells % dimension
     call jet_element(this, cells, order, kind, element, place)
     ne = size(cells % num_cell_corners)
@@ -766,6 +775,10 @@ contains
        error stop 'operation_finite_element: an intersection of faces of the region is its corners or, in a solid, &
             &its edges'
     end if
+    if (order > 0 .and. triangles(cells)) then
+       set = bell_corners(this, cells, on, derivatives)
+       return
+    end if
     set % dimension   = d
     set % order       = order
     set % derivatives = derivatives
@@ -910,6 +923,10 @@ contains
     real(dp)                :: measure, normal(3)
     integer                 :: d, kind, ne, nv, e, f, q, i, k, ns, nk, nb
 
+    if (triangles(cells)) then
+       set = bell_face_quadrature(this, cells, on, derivatives)
+       return
+    end if
     d = cells % dimension
     call jet_element(this, cells, order, kind, element, place)
     set % dimension   = d
@@ -958,5 +975,247 @@ contains
     end do
 
   end function jet_face_quadrature
+
+
+  !===================================================================!
+  ! Returns whether the cells of a mesh are triangles of the plane, its
+  ! corners its points
+  !===================================================================!
+
+  logical function triangles(cells)
+    type(mesh), intent(in) :: cells
+    triangles = cells % dimension == 2 .and. cells % has_corners()
+    if (triangles) triangles = all(cells % cell_kinds == CELL_TRIANGLE)
+  end function triangles
+
+  !===================================================================!
+  ! Returns the elements of a mesh of triangles, its corners its points,
+  ! under a law that determines coefficients of the order one: Bell's
+  ! element, its coefficients at each vertex the derivatives to the
+  ! total order two, u, u_x, u_xx, u_y, u_yy and u_xy, its space the
+  ! polynomials of degree 5 whose derivative along the normal of each
+  ! edge is a cubic along it, 18 members, P4 among them. Along an edge
+  ! a member is a quintic and its normal derivative a cubic, each read
+  ! from the jets at the edge's ends alone, so that the basis is C1
+  ! across the cells, whatever their shapes:
+  !
+  !            3           at each vertex   u  u_x  u_xx  u_y  u_yy  u_xy
+  !           / \
+  !          /   \         along an edge    u: P5 from u, u_t, u_tt
+  !         /     \                         u_n: P3 from u_n, u_nt
+  !        1 ----- 2       at both ends
+  !
+  ! Its basis is formed on each cell in the coordinates of the plane
+  ! (bell_basis), at the rule of 5 points along each axis collapsed onto
+  ! the triangle, exact on the polynomials of degree 8, the products of
+  ! its second derivatives among them, with every derivative the law
+  ! reads. Invalid input: a
+  ! degree other than 5, or a law that determines coefficients of
+  ! another order than one.
+  !===================================================================!
+
+  function bell_elements(this, cells, order, derivatives) result(set)
+
+    class(finite_element), intent(in) :: this
+    type(mesh)           , intent(in) :: cells
+    integer              , intent(in) :: order, derivatives
+    type(element_quadrature)          :: set
+
+    type(quadrature_rule) :: rule
+    real(dp), allocatable :: centre(:), corner(:,:), points(:,:), jet(:,:,:,:)
+    integer               :: ne, nq, e, q, i, k, b
+
+    call require_bell(this, order)
+    ne = size(cells % num_cell_corners)
+    call bell_set(set, derivatives)
+    rule = quadrature_rule(CELL_TRIANGLE, this % degree)
+    nq   = rule % num_points()
+    allocate(set % node(3, ne), set % weight(nq, ne), set % position(2, nq, ne), points(2, nq))
+    allocate(set % basis(0:set % num_derivatives() - 1, 0:set % num_coefficients() - 1, 3, nq, ne))
+    do e = 1, ne
+       set % node(:, e) = cells % cell_corners(1:3, e)
+       corner = cells % corners(1:2, set % node(:, e))
+       do q = 1, nq
+          points(:, q) = corner(:, 1) + rule % point(1, q) * (corner(:, 2) - corner(:, 1)) &
+               &       + rule % point(2, q) * (corner(:, 3) - corner(:, 1))
+       end do
+       set % weight(:, e)      = rule % weight * 2.0_dp * area_of(corner)
+       set % position(:, :, e) = points
+       jet = bell_basis(corner, set % alpha, set % beta, points)
+       do q = 1, nq
+          do i = 1, 3
+             do k = 1, set % num_coefficients()
+                do b = 1, set % num_derivatives()
+                   set % basis(b - 1, k - 1, i, q, e) = jet(b, k, i, q)
+                end do
+             end do
+          end do
+       end do
+    end do
+    call values_of(cells % cell_centres, centre)
+    call tested(set, centre)
+
+  end function bell_elements
+
+  !===================================================================!
+  ! Returns the quadrature of a face of the region on a mesh of Bell's
+  ! triangles: each edge of a cell whose ends are on the region's face,
+  ! on(p) whether point p is, at a rule of p + 2 points along it, a
+  ! site over the cell's corners with the edge's length and the cell's
+  ! outward normal, away from its third vertex
+  !===================================================================!
+
+  function bell_face_quadrature(this, cells, on, derivatives) result(set)
+
+    class(finite_element), intent(in) :: this
+    type(mesh)           , intent(in) :: cells
+    logical              , intent(in) :: on(:)
+    integer              , intent(in) :: derivatives
+    type(element_quadrature)          :: set
+
+    type(quadrature_rule) :: along
+    real(dp), allocatable :: corner(:,:), points(:,:), jet(:,:,:,:), weights(:), normals(:,:), positions(:,:)
+    real(dp), allocatable :: jets(:,:,:,:)
+    integer , allocatable :: nodes(:,:), node(:)
+    real(dp)              :: tangent(2), normal(2), length
+    integer               :: e, a, v, w, u, q, ns, nk, nb
+
+    call bell_set(set, derivatives)
+    nk    = set % num_coefficients()
+    nb    = set % num_derivatives()
+    along = quadrature_rule(CELL_SEGMENT, this % degree + 2)
+    allocate(nodes(3, 0), weights(0), normals(2, 0), positions(2, 0), jets(nb, nk, 3, 0))
+    allocate(points(2, along % num_points()))
+    do e = 1, size(cells % num_cell_corners)
+       node   = cells % cell_corners(1:3, e)
+       corner = cells % corners(1:2, node)
+       do a = 1, 3
+          v = a
+          w = mod(a, 3) + 1
+          u = mod(a + 1, 3) + 1
+          if (.not. (on(node(v)) .and. on(node(w)))) cycle
+          length  = norm2(corner(:, w) - corner(:, v))
+          tangent = (corner(:, w) - corner(:, v)) / length
+          normal  = [tangent(2), -tangent(1)]
+          if (dot_product(normal, corner(:, u) - corner(:, v)) > 0.0_dp) normal = -normal
+          do q = 1, along % num_points()
+             points(:, q) = corner(:, v) + along % point(1, q) * (corner(:, w) - corner(:, v))
+          end do
+          jet = bell_basis(corner, set % alpha, set % beta, points)
+          do q = 1, along % num_points()
+             nodes     = reshape([nodes, node], [3, size(weights) + 1])
+             weights   = [weights, along % weight(q) * length]
+             normals   = reshape([normals, normal], [2, size(weights)])
+             positions = reshape([positions, points(:, q)], [2, size(weights)])
+             jets      = reshape([jets, jet(:, :, :, q)], [nb, nk, 3, size(weights)])
+          end do
+       end do
+    end do
+    ns = size(weights)
+    allocate(set % node(3, ns), set % weight(1, ns), set % position(2, 1, ns), set % normal(2, ns))
+    allocate(set % basis(0:nb - 1, 0:nk - 1, 3, 1, ns))
+    set % node              = nodes
+    set % weight(1, :)      = weights
+    set % position(:, 1, :) = positions
+    set % normal            = normals
+    do q = 1, ns
+       set % basis(:, :, :, 1, q) = jets(:, :, :, q)
+    end do
+
+  end function bell_face_quadrature
+
+  !===================================================================!
+  ! Returns the quadrature of the corners of the region on a mesh of
+  ! Bell's triangles, on(p) whether point p is one: each a site at the
+  ! vertex of one cell there, of weight one, without a normal
+  !===================================================================!
+
+  function bell_corners(this, cells, on, derivatives) result(set)
+
+    class(finite_element), intent(in) :: this
+    type(mesh)           , intent(in) :: cells
+    logical              , intent(in) :: on(:)
+    integer              , intent(in) :: derivatives
+    type(element_quadrature)          :: set
+
+    real(dp), allocatable :: corner(:,:), jet(:,:,:,:), positions(:,:), jets(:,:,:,:)
+    integer , allocatable :: nodes(:,:), node(:)
+    logical , allocatable :: used(:)
+    integer               :: e, v, ns, nk, nb
+
+    associate (u1 => this); end associate
+    call bell_set(set, derivatives)
+    nk = set % num_coefficients()
+    nb = set % num_derivatives()
+    allocate(nodes(3, 0), positions(2, 0), jets(nb, nk, 3, 0), used(size(on)))
+    used = .false.
+    do e = 1, size(cells % num_cell_corners)
+       node   = cells % cell_corners(1:3, e)
+       corner = cells % corners(1:2, node)
+       do v = 1, 3
+          if (.not. on(node(v)) .or. used(node(v))) cycle
+          used(node(v)) = .true.
+          jet       = bell_basis(corner, set % alpha, set % beta, corner(:, v:v))
+          nodes     = reshape([nodes, node], [3, size(nodes, 2) + 1])
+          positions = reshape([positions, corner(:, v)], [2, size(nodes, 2)])
+          jets      = reshape([jets, jet(:, :, :, 1)], [nb, nk, 3, size(nodes, 2)])
+       end do
+    end do
+    ns = size(nodes, 2)
+    allocate(set % node(3, ns), set % weight(1, ns), set % position(2, 1, ns), set % normal(2, ns))
+    allocate(set % basis(0:nb - 1, 0:nk - 1, 3, 1, ns))
+    set % node              = nodes
+    set % weight            = 1.0_dp
+    set % position(:, 1, :) = positions
+    set % normal            = 0.0_dp
+    do v = 1, ns
+       set % basis(:, :, :, 1, v) = jets(:, :, :, v)
+    end do
+
+  end function bell_corners
+
+  !===================================================================!
+  ! Sets the tables of Bell's element: in the plane, the coefficients
+  ! the derivatives to the total order two, the jet to derivatives
+  !===================================================================!
+
+  subroutine bell_set(set, derivatives)
+    type(element_quadrature), intent(inout) :: set
+    integer                 , intent(in)    :: derivatives
+    set % dimension   = 2
+    set % order       = 2
+    set % total       = 2
+    set % derivatives = derivatives
+    call set % indexed()
+  end subroutine bell_set
+
+  !===================================================================!
+  ! Stops unless the method is Bell's: of degree 5, under a law that
+  ! determines coefficients of the order one, C1 across the cells
+  !===================================================================!
+
+  subroutine require_bell(this, order)
+    class(finite_element), intent(in) :: this
+    integer              , intent(in) :: order
+    character(len=250)                :: message
+    if (this % degree /= 5 .or. order /= 1) then
+       write(message,'(a,i0,a,i0)') 'operation_finite_element: on triangles the vertex jets are Bell''s element, &
+            &of degree 5, C1 across the cells, under a law that determines coefficients of the order one; order = ', &
+            & order, ', degree = ', this % degree
+       error stop trim(message)
+    end if
+  end subroutine require_bell
+
+  !===================================================================!
+  ! Returns the area of a triangle of the plane, its corners the
+  ! columns
+  !===================================================================!
+
+  pure real(dp) function area_of(corner)
+    real(dp), intent(in) :: corner(:,:)
+    area_of = 0.5_dp * abs((corner(1, 2) - corner(1, 1)) * (corner(2, 3) - corner(2, 1)) &
+         &                - (corner(1, 3) - corner(1, 1)) * (corner(2, 2) - corner(2, 1)))
+  end function area_of
+
 
 end module operation_finite_element

@@ -22,6 +22,9 @@ for n in 4 8 16; do
     gmsh -2 "$here/../graph-scheme/square.geo" -setnumber n $n -setnumber quadrangles 0 -o square_t$n.msh > /dev/null
     gmsh -2 "$here/mixed.geo" -setnumber n $n -o mixed_s$n.msh > /dev/null
 done
+for n in 32 64; do
+    gmsh -2 "$here/../graph-scheme/square.geo" -setnumber n $n -setnumber quadrangles 1 -o square_q$n.msh > /dev/null
+done
 for n in 2 4; do
     gmsh -3 "$here/mixed.geo" -setnumber n $n -setnumber solid 1 -o mixed_c$n.msh > /dev/null
     python3 "$here/hybrid.py" $n hybrid_$n.msh

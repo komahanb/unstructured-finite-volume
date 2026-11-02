@@ -72,7 +72,8 @@ module operation_manifold
   use operation_field    , only : unknown_field, coordinate_field
   use operation_field    , only : WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
   use view_mesh          , only : mesh, values_of
-  use view_mesh_builder  , only : mesh_from_gmsh, mesh_from_points, mesh_of_corners, mesh_of_nodes, mesh_of_patch
+  use view_mesh_builder  , only : mesh_from_gmsh, mesh_from_points, mesh_of_corners, mesh_of_nodes, mesh_of_patch, &
+       &                         mesh_of_patches
   use operation_spline   , only : spline_patch
   use view_directed_stored , only : stored_directed_graph
   use view_directed_product, only : product_graph, FIRST_FACTOR, SECOND_FACTOR
@@ -152,10 +153,11 @@ module operation_manifold
      module procedure nodes_of_points
   end interface nodes
 
-  ! The control points of a spline patch as the points of a region, the
-  ! spans its cells
+  ! The control points of a spline patch, or of patches joined along the
+  ! faces they share, as the points of a region, the spans its cells
   interface control_points
      module procedure control_points_of
+     module procedure control_points_of_patches
   end interface control_points
 
   !-------------------------------------------------------------------!
@@ -433,6 +435,20 @@ contains
     points = mesh_of_patch(patch)
 
   end function control_points_of
+
+  !===================================================================!
+  ! Returns the control points of patches joined along the faces they
+  ! share as the points of a region (mesh_of_patches)
+  !===================================================================!
+
+  function control_points_of_patches(patches) result(points)
+
+    type(spline_patch), intent(in) :: patches(:)
+    type(mesh)                     :: points
+
+    points = mesh_of_patches(patches)
+
+  end function control_points_of_patches
 
   !===================================================================!
   ! Creates a design parameter, named as a coordinate is, other than t,

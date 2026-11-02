@@ -18,6 +18,20 @@
 !      omega_h = omega % discretize(time=points(n), space=control_points(patch))
 !      L_h     = L % discretize(omega_h, time=..., space=isogeometric(patch))
 !
+! A region of several patches is discretized at their control points
+! joined along the faces they share (joined_points, operation_spline),
+! control_points(patches) and isogeometric(patches), each patch's spans
+! cells of the region and its basis joined continuous across the shared
+! faces, C0: the space of a law of the second order. A law that reads
+! derivatives across the cells, of the fourth order or above, reads
+! one patch, whose knots give its continuity; patches meeting smoothly
+! are one patch with a knot of the multiplicity the law permits.
+!
+!      patch 1   patch 2       a face of the region is faces of the
+!      +----+----@----+----+   patches, each condition stated in the
+!      |    |    @    |    |   patch whose face contains its point
+!      +----+----@----+----+
+!
 ! A coefficient is a value, the law's components formed from the
 ! control values by the basis's derivatives, its continuity the
 ! basis's across the spans: a law tested with the derivatives of the
@@ -35,9 +49,10 @@
 ! condition on the value takes the row of the face's point, on a
 ! derivative of the order o the row of the control point o places
 ! inward, the clamped edge of a plate its two outer layers. A
-! condition on a derivative above the order the law determines states
-! a flux, a natural condition, and enters the law's rows by its work on
-! the face, at the patch's rule on the face's spans (face_quadrature).
+! condition reading a derivative of an order along the face's normal
+! above the order the law determines states a flux, a natural
+! condition, and enters the law's rows by its work on the face, at the
+! patch's rule on the face's spans (face_quadrature).
 !
 !      face   o----o----o----o      u   = g   the row of the face's point
 !             |    |    |    |      u_n = g'  the row of the point
@@ -53,7 +68,7 @@ module operation_isogeometric
   use operation_stencil                 , only : stencil
   use operation_reference_element       , only : quadrature_rule, conormal, CELL_SEGMENT, CELL_QUADRANGLE, &
        & CELL_HEXAHEDRON
-  use operation_spline                  , only : spline_patch
+  use operation_spline                  , only : spline_patch, joined_points
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested, jet_indices
 
   implicit none
@@ -63,12 +78,15 @@ module operation_isogeometric
   public :: isogeometric
 
   !-------------------------------------------------------------------!
-  ! Type that models the isogeometric method of a patch
+  ! Type that models the isogeometric method of patches joined along the
+  ! faces they share: global(i, b) the point of the region of the
+  ! control point i of patch b
   !-------------------------------------------------------------------!
 
   type, extends(derivative_approximation) :: isogeometric
 
-     type(spline_patch) :: patch
+     type(spline_patch), allocatable :: patches(:)
+     integer           , allocatable :: global(:,:)
 
    contains
 
@@ -82,6 +100,7 @@ module operation_isogeometric
 
   interface isogeometric
      module procedure create
+     module procedure create_joined
   end interface isogeometric
 
 contains
@@ -96,12 +115,28 @@ contains
     type(spline_patch), intent(in) :: patch
     type(isogeometric)             :: this
 
-    integer :: a
-
-    this % patch = patch
-    this % order = maxval([(patch % axis(a) % degree, a = 1, patch % dimension)]) + 1
+    this = create_joined([patch])
 
   end function create
+
+  !===================================================================!
+  ! Creates the method of patches joined along the faces they share; its
+  ! order is one more than the highest degree of any
+  !===================================================================!
+
+  function create_joined(patches) result(this)
+
+    type(spline_patch), intent(in) :: patches(:)
+    type(isogeometric)             :: this
+
+    integer :: a, b
+
+    this % patches = patches
+    this % global  = joined_points(patches)
+    this % order   = maxval([((patches(b) % axis(a) % degree, a = 1, patches(b) % dimension), &
+         &                    b = 1, size(patches))]) + 1
+
+  end function create_joined
 
   !===================================================================!
   ! Returns no relation among the components a point stores: a stencil
@@ -139,15 +174,18 @@ contains
   end function projects
 
   !===================================================================!
-  ! Returns the spans of the patch as the elements: each over the
-  ! control points of its functions, a value at each, at the product of
+  ! Returns the spans of the patches as the elements: each over the
+  ! points of its functions, a value at each, at the product of
   ! Gauss-Legendre rules of p + 1 points, the basis's value and its
-  ! pure derivatives along each axis of the space to the order named.
-  ! The law determines coefficients of the order k, its derivatives to
-  ! that order continuous across the cells: the basis has them where
-  ! it is C^k across every span, and the coefficients are the values.
-  ! Invalid input: a patch less smooth across a knot than the law
-  ! reads, or a region of other points than the patch's control points.
+  ! derivatives along the axes of the space to the order named; a span
+  ! of fewer functions than another repeats its first point past its
+  ! own, with no basis there. The law determines coefficients of the
+  ! order k, its derivatives to that order continuous across the cells:
+  ! the basis has them where it is C^k across every span, and the
+  ! coefficients are the values. Invalid input: a patch less smooth
+  ! across a knot than the law reads, patches joined C0 under a law that
+  ! reads derivatives across the cells, or a region of other points
+  ! than the patches' control points.
   !===================================================================!
 
   function elements(this, cells, order, derivatives) result(set)
@@ -160,55 +198,66 @@ contains
     type(quadrature_rule) :: rule
     real(dp), allocatable :: centre(:), weight(:), position(:,:), jet(:,:,:)
     integer , allocatable :: beta(:,:), global(:)
-    integer               :: n, d, nl, ne, nq, e, b, a, o, kind, k
+    integer               :: n, d, nl, ne, nq, e, b, a, kind, k, c, m
     character(len=250)    :: message
 
-    associate (patch => this % patch)
-      ! the basis C^(p - m) across a knot of multiplicity m
-      do a = 1, patch % dimension
-         associate (axis => patch % axis(a))
-           do k = axis % degree + 1, axis % num_functions() - 1
-              if (axis % knot(k) == axis % knot(k - 1) .or. axis % knot(k) <= axis % knot(axis % degree) .or. &
-                   & axis % knot(k) >= axis % knot(axis % num_functions())) cycle
-              if (axis % degree - count(axis % knot == axis % knot(k)) < order) then
-                 write(message,'(a,i0,a,i0,a,i0)') 'operation_isogeometric: the law reads the derivatives of the &
-                      &order ', order, ' across the spans; along the parameter ', a, ' the basis is C^', &
-                      & axis % degree - count(axis % knot == axis % knot(k))
-                 error stop trim(message)
-              end if
-           end do
-         end associate
-      end do
-      if (cells % num_vertices() /= patch % num_points()) then
-         error stop 'operation_isogeometric: the region is discretized at the control points of the patch, &
-              &control_points(patch)'
-      end if
-      n  = size(patch % point, 1)
-      d  = patch % dimension
-      nl = patch % num_local()
-      ne = patch % num_cells()
-      kind = merge(CELL_SEGMENT, merge(CELL_QUADRANGLE, CELL_HEXAHEDRON, d == 2), d == 1)
-      rule = quadrature_rule(kind, this % order)
-      nq   = rule % num_points()
-      ! the value, then the derivatives of the orders 1 .. derivatives
-      ! along each axis in turn, then those along several axes
-      beta = jet_indices(n, derivatives, derivatives)
-      set % dimension   = n
-      set % order       = 0
-      set % derivatives = derivatives
-      call set % indexed()
-      allocate(set % node(nl, ne), set % weight(nq, ne), set % position(n, nq, ne))
-      allocate(set % basis(0:size(beta, 2) - 1, 0:0, nl, nq, ne))
-      do e = 1, ne
-         call patch % mapped(e, rule, beta, weight, position, jet, global)
-         set % node(:, e)        = global
-         set % weight(:, e)      = weight
-         set % position(:, :, e) = position
-         do b = 1, size(beta, 2)
-            set % basis(b - 1, 0, :, :, e) = jet(b, :, :)
+    ! the basis C^(p - m) across a knot of multiplicity m
+    do b = 1, size(this % patches)
+       associate (patch => this % patches(b))
+         do a = 1, patch % dimension
+            associate (axis => patch % axis(a))
+              do k = axis % degree + 1, axis % num_functions() - 1
+                 if (axis % knot(k) == axis % knot(k - 1) .or. axis % knot(k) <= axis % knot(axis % degree) .or. &
+                      & axis % knot(k) >= axis % knot(axis % num_functions())) cycle
+                 if (axis % degree - count(axis % knot == axis % knot(k)) < order) then
+                    write(message,'(a,i0,a,i0,a,i0)') 'operation_isogeometric: the law reads the derivatives of &
+                         &the order ', order, ' across the spans; along the parameter ', a, ' the basis is C^', &
+                         & axis % degree - count(axis % knot == axis % knot(k))
+                    error stop trim(message)
+                 end if
+              end do
+            end associate
          end do
-      end do
-    end associate
+       end associate
+    end do
+    if (order > 0 .and. shares_faces(this)) then
+       write(message,'(a,i0,a)') 'operation_isogeometric: the law reads the derivatives of the order ', order, &
+            & ' across the cells; patches joined at their shared control points are C^0 across the faces they &
+            &share, and such a law reads one patch'
+       error stop trim(message)
+    end if
+    call require_points(this, cells)
+    n  = size(this % patches(1) % point, 1)
+    d  = this % patches(1) % dimension
+    nl = maxval([(this % patches(b) % num_local(), b = 1, size(this % patches))])
+    ne = sum([(this % patches(b) % num_cells(), b = 1, size(this % patches))])
+    kind = merge(CELL_SEGMENT, merge(CELL_QUADRANGLE, CELL_HEXAHEDRON, d == 2), d == 1)
+    rule = quadrature_rule(kind, this % order)
+    nq   = rule % num_points()
+    ! the value, then the derivatives of the orders 1 .. derivatives
+    ! along each axis in turn, then those along several axes
+    beta = jet_indices(n, derivatives, derivatives)
+    set % dimension   = n
+    set % order       = 0
+    set % derivatives = derivatives
+    call set % indexed()
+    allocate(set % node(nl, ne), set % weight(nq, ne), set % position(n, nq, ne))
+    allocate(set % basis(0:size(beta, 2) - 1, 0:0, nl, nq, ne), source=0.0_dp)
+    e = 0
+    do b = 1, size(this % patches)
+       do c = 1, this % patches(b) % num_cells()
+          call this % patches(b) % mapped(c, rule, beta, weight, position, jet, global)
+          e = e + 1
+          m = size(global)
+          set % node(1:m, e)      = this % global(global, b)
+          set % node(m + 1:, e)   = this % global(global(1), b)
+          set % weight(:, e)      = weight
+          set % position(:, :, e) = position
+          do k = 1, size(beta, 2)
+             set % basis(k - 1, 0, 1:m, :, e) = jet(k, :, :)
+          end do
+       end do
+    end do
     call values_of(cells % cell_centres, centre)
     call tested(set, centre)
 
@@ -217,13 +266,13 @@ contains
   !===================================================================!
   ! Returns how a condition on a face of the region reads the field at
   ! the face's control points (face_rows, derivative_approximation):
-  ! the face is a face of the patch, its control points at one end of
+  ! the face is faces of the patches, each point's the face of the
+  ! first patch whose face contains it whole, its control points at one end of
   ! the net along a parameter; the row of the face's point k is the
   ! control point depth places inward along that parameter, and the
   ! derivatives beta at its point the basis's at its Greville
   ! abscissae, the point's place (control_points). Invalid input: a
-  ! face of the region that is not a face of the patch, or a depth past
-  ! the net.
+  ! point of the face on no face of a patch, or a depth past the net.
   !===================================================================!
 
   subroutine face_rows(this, cells, on_face, depth, beta, rows, nodes, weights)
@@ -234,68 +283,51 @@ contains
     integer , allocatable, intent(out) :: rows(:), nodes(:,:)
     real(dp), allocatable, intent(out) :: weights(:,:,:)
 
-    real(dp), allocatable :: jet(:,:), u(:), g(:,:)
-    integer , allocatable :: index(:,:), global(:)
-    integer               :: k, a, axis, last, inward
+    real(dp), allocatable :: jet(:,:), u(:), g(:)
+    integer , allocatable :: local(:,:), global(:), axis(:), face_end(:), patch_of(:)
+    integer               :: k, a, b, nl, index(3), m
 
-    associate (patch => this % patch)
-      if (cells % num_vertices() /= patch % num_points()) then
-         error stop 'operation_isogeometric: the region is discretized at the control points of the patch, &
-              &control_points(patch)'
-      end if
-      allocate(index(3, size(on_face)))
-      do k = 1, size(on_face)
-         index(:, k) = patch % net_indices(on_face(k))
-      end do
-      ! the parameter of the face: every point at one end of the net
-      ! along it
-      axis = 0
-      do a = 1, patch % dimension
-         last = patch % axis(a) % num_functions()
-         if (all(index(a, :) == 1) .or. all(index(a, :) == last)) then
-            axis = a
-            exit
+    call require_points(this, cells)
+    call contained_faces(this, on_face, local, axis, face_end, patch_of)
+    nl = maxval([(this % patches(b) % num_local(), b = 1, size(this % patches))])
+    allocate(rows(size(on_face)), nodes(nl, size(on_face)), weights(size(beta, 2), nl, size(on_face)))
+    weights = 0.0_dp
+    do k = 1, size(on_face)
+       b = patch_of(k)
+       associate (patch => this % patches(b))
+         if (depth >= patch % axis(axis(b)) % num_functions()) then
+            error stop 'operation_isogeometric: a condition on a derivative of the order o takes the row o places &
+                 &inward, within the net'
          end if
-      end do
-      if (axis == 0) then
-         error stop 'operation_isogeometric: a face of the region is a face of the patch, its control points at &
-              &one end of the net along a parameter'
-      end if
-      last   = patch % axis(axis) % num_functions()
-      inward = merge(1, -1, index(axis, 1) == 1)
-      if (depth >= last) then
-         error stop 'operation_isogeometric: a condition on a derivative of the order o takes the row o places &
-              &inward, within the net'
-      end if
-      ! the Greville abscissae along each parameter
-      allocate(g(maxval([(patch % axis(a) % num_functions(), a = 1, patch % dimension)]), patch % dimension))
-      do a = 1, patch % dimension
-         g(1:patch % axis(a) % num_functions(), a) = patch % axis(a) % greville()
-      end do
-      allocate(rows(size(on_face)), nodes(patch % num_local(), size(on_face)))
-      allocate(weights(size(beta, 2), patch % num_local(), size(on_face)), u(patch % dimension))
-      do k = 1, size(on_face)
+         index = patch % net_indices(local(k, b))
+         if (allocated(u)) deallocate(u)
+         allocate(u(patch % dimension))
          do a = 1, patch % dimension
-            u(a) = g(index(a, k), a)
+            g    = patch % axis(a) % greville()
+            u(a) = g(index(a))
          end do
          call patch % jets_at(u, beta, jet, global)
-         nodes(:, k)      = global
-         weights(:, :, k) = jet
-         index(axis, k)   = index(axis, k) + inward * depth
-         rows(k)          = patch % point_index(index(1:patch % dimension, k))
-      end do
-    end associate
+         m = size(global)
+         nodes(1:m, k)      = this % global(global, b)
+         nodes(m + 1:, k)   = this % global(global(1), b)
+         weights(:, 1:m, k) = jet
+         index(axis(b))     = index(axis(b)) + merge(1, -1, face_end(b) == 1) * depth
+         rows(k)            = this % global(patch % point_index(index(1:patch % dimension)), b)
+       end associate
+    end do
 
   end subroutine face_rows
 
   !===================================================================!
   ! Returns the quadrature of a face of the region (face_quadrature,
-  ! derivative_approximation): the face is a face of the patch, a
-  ! parameter a at one end of its domain; each span along it, at the
-  ! product of Gauss-Legendre rules of p + 1 points in the other
-  ! parameters, the patch's basis there (jets_at), the face's measure
-  ! and the outward normal (conormal), the span's tangents along the
-  ! other parameters its own
+  ! derivative_approximation): the faces of the patches that make it,
+  ! each a parameter a at one end of the patch's domain; each span
+  ! along it, at the product of Gauss-Legendre rules of p + 1 points in
+  ! the other parameters, the patch's basis there (jets_at), the face's
+  ! measure and the outward normal (conormal), the span's tangents
+  ! along the other parameters its own. An intersection of faces of the
+  ! region is the intersections of faces of the patches that hold it
+  ! (patch_intersection), a corner the first patch's.
   !===================================================================!
 
   function face_quadrature(this, cells, on_face, order, derivatives, codimension) result(set)
@@ -306,44 +338,69 @@ contains
     integer            , intent(in), optional :: codimension
     type(element_quadrature)                  :: set
 
+    type(element_quadrature), allocatable :: pieces(:)
+    integer , allocatable :: local(:,:), axis(:), face_end(:), patch_of(:), index(:,:), local_of(:)
+    integer               :: b, k, codim
+
+    associate (u1 => order); end associate
+    call require_points(this, cells)
+    codim = 1
+    if (present(codimension)) codim = codimension
+    allocate(pieces(0))
+    if (codim > 1) then
+       do b = 1, size(this % patches)
+          local_of = [(findloc(this % global(1:this % patches(b) % num_points(), b), on_face(k), dim=1), &
+               &   k = 1, size(on_face))]
+          if (any(local_of == 0)) then
+             ! a part of an edge: its points in the patch
+             local_of = pack(local_of, local_of > 0)
+             if (size(local_of) == 0 .or. codim == this % patches(b) % dimension) cycle
+          end if
+          index = reshape([(this % patches(b) % net_indices(local_of(k)), k = 1, size(local_of))], [3, size(local_of)])
+          if (.not. contains_intersection(this % patches(b), index, codim)) cycle
+          pieces = [pieces, patch_intersection(this, b, index, derivatives, codim)]
+          ! a corner, the first patch's
+          if (codim == this % patches(b) % dimension) exit
+       end do
+       if (size(pieces) == 0) then
+          error stop 'operation_isogeometric: an intersection of faces of the region is an intersection of faces &
+               &of the patches, its control points at one end of the net along each of its parameters'
+       end if
+       set = joined(pieces, derivatives)
+       return
+    end if
+    call contained_faces(this, on_face, local, axis, face_end, patch_of)
+    do b = 1, size(this % patches)
+       if (.not. any(patch_of == b)) cycle
+       pieces = [pieces, patch_face(this, b, axis(b), face_end(b), derivatives)]
+    end do
+    set = joined(pieces, derivatives)
+
+  end function face_quadrature
+
+  !===================================================================!
+  ! Returns the quadrature of the face of patch b at the end face_end
+  ! of the net along the parameter axis, its sites' nodes the points of
+  ! the region
+  !===================================================================!
+
+  function patch_face(this, b, axis, face_end, derivatives) result(set)
+
+    class(isogeometric), intent(in) :: this
+    integer            , intent(in) :: b, axis, face_end, derivatives
+    type(element_quadrature)        :: set
+
     type(quadrature_rule) :: rule
     real(dp), allocatable :: jet(:,:), tangent(:,:), e_face(:,:), u(:)
-    integer , allocatable :: index(:,:), global(:), beta(:,:), other(:), span(:)
+    integer , allocatable :: global(:), beta(:,:), other(:), span(:)
     real(dp)              :: measure, normal(3), width(3), end_value
-    integer               :: n, d, nl, a, k, b, o, axis, last, q, s, ns, nsites, i1, i2, inward
+    integer               :: n, d, nl, a, k, q, s, ns, nsites, i1, i2, inward, m
 
-    associate (u1 => order, patch => this % patch)
-      if (cells % num_vertices() /= patch % num_points()) then
-         error stop 'operation_isogeometric: the region is discretized at the control points of the patch, &
-              &control_points(patch)'
-      end if
+    associate (patch => this % patches(b))
       n  = size(patch % point, 1)
       d  = patch % dimension
       nl = patch % num_local()
-      ! the parameter of the face, as face_rows finds it
-      allocate(index(3, size(on_face)))
-      do k = 1, size(on_face)
-         index(:, k) = patch % net_indices(on_face(k))
-      end do
-      if (present(codimension)) then
-         if (codimension > 1) then
-            set = patch_intersection(this, index, derivatives, codimension)
-            return
-         end if
-      end if
-      axis = 0
-      do a = 1, d
-         last = patch % axis(a) % num_functions()
-         if (all(index(a, :) == 1) .or. all(index(a, :) == last)) then
-            axis = a
-            exit
-         end if
-      end do
-      if (axis == 0) then
-         error stop 'operation_isogeometric: a face of the region is a face of the patch, its control points at &
-              &one end of the net along a parameter'
-      end if
-      inward = merge(1, -1, index(axis, 1) == 1)
+      inward = merge(1, -1, face_end == 1)
       associate (along => patch % axis(axis))
         end_value = merge(along % knot(along % degree), along % knot(along % num_functions()), inward == 1)
       end associate
@@ -393,44 +450,44 @@ contains
                call patch % jets_at(u, beta, jet, global, tangent)
                call conormal(tangent, e_face, -real(inward, dp) * tangent(:, axis), measure, normal(1:n))
                ns = ns + 1
-               set % node(:, ns)        = global
+               m  = size(global)
+               set % node(:, ns)        = this % global(global, b)
                set % weight(1, ns)      = rule % weight(q) * measure
                set % position(:, 1, ns) = patch % position_at(u)
                set % normal(:, ns)      = normal(1:n)
-               do b = 1, size(beta, 2)
-                  set % basis(b - 1, 0, :, 1, ns) = jet(b, :)
+               do k = 1, size(beta, 2)
+                  set % basis(k - 1, 0, :, 1, ns) = jet(k, :)
                end do
             end do
          end do
       end do
     end associate
 
-  end function face_quadrature
+  end function patch_face
 
   !===================================================================!
-  ! Returns the quadrature of an intersection of faces of the patch, of
+  ! Returns the quadrature of an intersection of faces of patch b, of
   ! the codimension given, index(:, k) the net indices of its control
   ! points: the parameters at one end of the net for every one of them
   ! fixed there, the others' spans at the patch's rule, a corner a site
   ! of weight one at its parameters, an edge the spans along its free
   ! parameter, each weight times the length there. A site has no normal.
-  ! Invalid input: control points at the ends of fewer parameters than
-  ! the codimension.
   !===================================================================!
 
-  function patch_intersection(this, index, derivatives, codimension) result(set)
+  function patch_intersection(this, b, index, derivatives, codimension) result(set)
 
     class(isogeometric), intent(in) :: this
-    integer            , intent(in) :: index(:,:), derivatives, codimension
+    integer            , intent(in) :: b, index(:,:), derivatives, codimension
+
     type(element_quadrature)        :: set
 
     type(quadrature_rule) :: rule
     real(dp), allocatable :: jet(:,:), tangent(:,:), u(:), sites(:,:), lengths(:)
     integer , allocatable :: beta(:,:), global(:), fixed(:), free(:)
     real(dp)              :: width
-    integer               :: n, d, nl, a, s, q, ns, b
+    integer               :: n, d, nl, a, s, q, ns, k
 
-    associate (patch => this % patch)
+    associate (u1 => codimension, patch => this % patches(b))
       n  = size(patch % point, 1)
       d  = patch % dimension
       nl = patch % num_local()
@@ -446,10 +503,6 @@ contains
            end if
          end associate
       end do
-      if (size(fixed) < codimension) then
-         error stop 'operation_isogeometric: an intersection of faces of the region is an intersection of faces of the &
-              &patch, its control points at one end of the net along each of its parameters'
-      end if
       free = pack([(a, a = 1, d)], [(.not. any(fixed == a), a = 1, d)])
       ! the parameters of the sites, and the length of each
       allocate(sites(d, 0), lengths(0))
@@ -459,8 +512,8 @@ contains
       else
          rule = quadrature_rule(CELL_SEGMENT, this % order)
          associate (along => patch % axis(free(1)))
-           do b = 1, along % num_spans()
-              s     = along % span_knot(b)
+           do k = 1, along % num_spans()
+              s     = along % span_knot(k)
               width = along % knot(s + 1) - along % knot(s)
               do q = 1, rule % num_points()
                  u(free(1)) = along % knot(s) + width * rule % point(1, q)
@@ -481,16 +534,170 @@ contains
       set % normal = 0.0_dp
       do q = 1, ns
          call patch % jets_at(sites(:, q), beta, jet, global, tangent)
-         set % node(:, q)        = global
+         set % node(:, q)        = this % global(global, b)
          set % weight(1, q)      = lengths(q)
          if (size(free) > 0) set % weight(1, q) = lengths(q) * norm2(tangent(:, free(1)))
          set % position(:, 1, q) = patch % position_at(sites(:, q))
-         do b = 1, size(beta, 2)
-            set % basis(b - 1, 0, :, 1, q) = jet(b, :)
+         do k = 1, size(beta, 2)
+            set % basis(k - 1, 0, :, 1, q) = jet(k, :)
          end do
       end do
     end associate
 
   end function patch_intersection
+
+  !===================================================================!
+  ! Returns whether control points of a patch, index(:, k) the net
+  ! indices of each, are an intersection of faces of its net of the
+  ! codimension given or less: at one end of the net along that many
+  ! parameters at least, every point of the net there
+  !===================================================================!
+
+  pure logical function contains_intersection(patch, index, codimension) result(contained)
+
+    type(spline_patch), intent(in) :: patch
+    integer           , intent(in) :: index(:,:), codimension
+
+    integer :: a, fixed, expected
+
+    fixed    = 0
+    expected = 1
+    do a = 1, patch % dimension
+       associate (last => patch % axis(a) % num_functions())
+         if (all(index(a, :) == 1) .or. all(index(a, :) == last)) then
+            fixed = fixed + 1
+         else
+            expected = expected * last
+         end if
+       end associate
+    end do
+    contained = fixed >= codimension .and. size(index, 2) == expected
+
+  end function contains_intersection
+
+  !===================================================================!
+  ! Returns the faces of the patches that a face of the region contains,
+  ! its points on_face: of patch b the face at the end face_end(b) of
+  ! the net along the parameter axis(b), zero where the face of the
+  ! region contains no face of the patch whole; local(k, b) the control
+  ! point of patch b at the k-th point of the face, zero where none,
+  ! and patch_of(k) the first patch whose face contains it. Invalid input:
+  ! a point of the face on no face of a patch.
+  !===================================================================!
+
+  subroutine contained_faces(this, on_face, local, axis, face_end, patch_of)
+
+    class(isogeometric) , intent(in)  :: this
+    integer             , intent(in)  :: on_face(:)
+    integer, allocatable, intent(out) :: local(:,:), axis(:), face_end(:), patch_of(:)
+
+    integer, allocatable :: index(:,:)
+    integer              :: b, k, a, side, last, expected, end_index, np, c
+
+    allocate(local(size(on_face), size(this % patches)), source=0)
+    allocate(axis(size(this % patches)), face_end(size(this % patches)), source=0)
+    allocate(patch_of(size(on_face)), source=0)
+    do b = 1, size(this % patches)
+       associate (patch => this % patches(b))
+         np = patch % num_points()
+         do k = 1, size(on_face)
+            local(k, b) = findloc(this % global(1:np, b), on_face(k), dim=1)
+         end do
+         if (.not. any(local(:, b) > 0)) cycle
+         allocate(index(3, size(on_face)), source=0)
+         do k = 1, size(on_face)
+            if (local(k, b) > 0) index(:, k) = patch % net_indices(local(k, b))
+         end do
+         search: do a = 1, patch % dimension
+            last     = patch % axis(a) % num_functions()
+            expected = product([(patch % axis(c) % num_functions(), c = 1, patch % dimension)]) / last
+            do side = 1, 2
+               end_index = merge(1, last, side == 1)
+               if (count(local(:, b) > 0 .and. index(a, :) == end_index) == expected) then
+                  axis(b)     = a
+                  face_end(b) = end_index
+                  where (index(a, :) /= end_index) local(:, b) = 0
+                  exit search
+               end if
+            end do
+         end do search
+         deallocate(index)
+         if (axis(b) == 0) then
+            local(:, b) = 0
+            cycle
+         end if
+         where (patch_of == 0 .and. local(:, b) > 0) patch_of = b
+       end associate
+    end do
+    if (any(patch_of == 0)) then
+       error stop 'operation_isogeometric: a face of the region is faces of the patches, its control points at one &
+            &end of a net along a parameter'
+    end if
+
+  end subroutine contained_faces
+
+  !===================================================================!
+  ! Returns the quadratures of faces or intersections as one, the sites
+  ! of each in turn, a site of fewer nodes repeating its first past its
+  ! own with no basis there
+  !===================================================================!
+
+  function joined(pieces, derivatives) result(set)
+
+    type(element_quadrature), intent(in) :: pieces(:)
+    integer                 , intent(in) :: derivatives
+    type(element_quadrature)             :: set
+
+    integer :: nl, ns, nb, n, p, s, m, at
+
+    n  = pieces(1) % dimension
+    nl = maxval([(size(pieces(p) % node, 1), p = 1, size(pieces))])
+    ns = sum([(size(pieces(p) % node, 2), p = 1, size(pieces))])
+    nb = size(pieces(1) % basis, 1)
+    set % dimension   = n
+    set % order       = 0
+    set % derivatives = derivatives
+    call set % indexed()
+    allocate(set % node(nl, ns), set % weight(1, ns), set % position(n, 1, ns), set % normal(n, ns))
+    allocate(set % basis(0:nb - 1, 0:0, nl, 1, ns), source=0.0_dp)
+    at = 0
+    do p = 1, size(pieces)
+       m = size(pieces(p) % node, 1)
+       do s = 1, size(pieces(p) % node, 2)
+          at = at + 1
+          set % node(1:m, at)               = pieces(p) % node(:, s)
+          set % node(m + 1:, at)            = pieces(p) % node(1, s)
+          set % weight(1, at)               = pieces(p) % weight(1, s)
+          set % position(:, 1, at)          = pieces(p) % position(:, 1, s)
+          set % normal(:, at)               = pieces(p) % normal(:, s)
+          set % basis(:, 0, 1:m, 1, at)     = pieces(p) % basis(:, 0, :, 1, s)
+       end do
+    end do
+
+  end function joined
+
+  !===================================================================!
+  ! Returns whether two of the patches share control points
+  !===================================================================!
+
+  pure logical function shares_faces(this)
+    class(isogeometric), intent(in) :: this
+    integer                         :: b
+    shares_faces = maxval(this % global) < sum([(this % patches(b) % num_points(), b = 1, size(this % patches))])
+  end function shares_faces
+
+  !===================================================================!
+  ! Stops unless the region is discretized at the patches' control
+  ! points (control_points)
+  !===================================================================!
+
+  subroutine require_points(this, cells)
+    class(isogeometric), intent(in) :: this
+    type(mesh)         , intent(in) :: cells
+    if (cells % num_vertices() /= maxval(this % global)) then
+       error stop 'operation_isogeometric: the region is discretized at the control points of the patches, &
+            &control_points(patch) or control_points(patches)'
+    end if
+  end subroutine require_points
 
 end module operation_isogeometric

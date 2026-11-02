@@ -82,6 +82,8 @@ module operation_finite_difference
 
      procedure :: derivative_rows
      procedure :: index_rows
+     procedure :: datum_rows
+     procedure :: fits_datum
 
   end type finite_difference
 
@@ -191,5 +193,52 @@ contains
     rows = fitted_derivative_stencil(cells, polynomial_form(this % order + mod(this % order, 2), cells % dimension), index)
 
   end function index_rows
+
+  !===================================================================!
+  ! Returns the rows of the derivative of one order along one axis at
+  ! the cells at, each fit of the degree derivative_rows reads and
+  ! reading the derivative datum at its cell beside the values (a fit
+  ! of Hermite), weights(k) the datum's weight in the row of at(k): the
+  ! second derivative along a face's normal at a point of the face
+  ! reads the slope a condition states there, and the point keeps its
+  ! law's row
+  !
+  !      u_xx(p) = sum over q of w_q u(q) + w_d u_x(p),   u_x(p) = g
+  !===================================================================!
+
+  function datum_rows(this, cells, axis, derivative, datum, at, weights) result(rows)
+
+    class(finite_difference), intent(in)  :: this
+    type(mesh)              , intent(in)  :: cells
+    integer                 , intent(in)  :: axis, derivative, datum(:), at(:)
+    real(dp), allocatable   , intent(out) :: weights(:)
+    type(stencil)                         :: rows
+
+    type(polynomial_form) :: shape
+    integer, allocatable  :: orders(:), pure(:)
+    integer               :: degree
+
+    degree = this % order
+    if (derivative >= 2) degree = degree + mod(degree, 2)
+    shape = polynomial_form(degree, cells % dimension)
+    if (degree == 2) then
+       call shape % pure_members(pure)
+       call shape % restrict(pure)
+    end if
+    allocate(orders(cells % dimension), source=0)
+    orders(axis) = derivative
+    rows = fitted_derivative_stencil(cells, shape, orders, datum=datum, at=at, datum_weight=weights)
+
+  end function datum_rows
+
+  !===================================================================!
+  ! Returns true: the method fits a derivative datum (datum_rows)
+  !===================================================================!
+
+  pure logical function fits_datum(this)
+    class(finite_difference), intent(in) :: this
+    associate (u1 => this); end associate
+    fits_datum = .true.
+  end function fits_datum
 
 end module operation_finite_difference

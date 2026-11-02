@@ -32,12 +32,31 @@
 !      (B W B^T) lambda = r         w = W B^T lambda
 !
 ! with W the diagonal of the point weights, the inverse squared
-! distances of the points from the target:
+! distances of the points from the target, raised to the order m of
+! the derivative where the points are more than the form's members:
 !
 !            x_1     x_2
 !               \   /             the positions x_j around the target at,
 !       x_4 ---- at ---- x_3      each weighted 1 / max(|x_j - at|^2,
-!                                 the nearest such distance)
+!                                 the nearest such distance)^m
+!
+! A datum. A fit may read, beside the values at the points, a
+! derivative of the function at the target, its multi-index the datum:
+! the last point is then the target itself, and its column of B is the
+! members' derivative there in place of their values, weighted as the
+! nearest point, so that a second derivative at a point on a face
+! reads the slope a condition states there (a fit of Hermite):
+!
+!      u_xx(at)  =  sum over j of w_j u(x_j)  +  w_d u_x(at)
+!
+! Where the points are as many as the members the weights are the one
+! fit and the weight chooses nothing. Where they are more, the weight
+! chooses the weights of least weighted norm, and a fitted second
+! derivative weighted by the inverse squared distance alone reaches the
+! far points enough that the laplacian's symbol on a uniform grid is
+! positive at its high wavenumbers, +2.03 / h^2 of degree 4 in the
+! plane, so that a march grows; weighted by its square, of degrees 4, 6
+! and 8, the symbol is not positive.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -82,6 +101,9 @@ module operation_fitting
      ! the derivative multi-index the fit reads, in place of the slope
      ! along the direction, when given
      integer, allocatable  :: orders(:)
+     ! the multi-index of a derivative at the target the fit reads as
+     ! its last point, when given
+     integer, allocatable  :: datum(:)
 
    contains
 
@@ -152,16 +174,17 @@ contains
   !===================================================================!
   ! Creates a fit of a form at the target, along a direction, with a
   ! scale and, when given, the multi-index of the derivative it reads
-  ! in place of the slope
+  ! in place of the slope, and that of a derivative at the target it
+  ! reads as its last point
   !===================================================================!
 
-  type(fit) function create_fit(shape, at, direction, scale, orders) result(this)
+  type(fit) function create_fit(shape, at, direction, scale, orders, datum) result(this)
 
     class(form), intent(in)           :: shape
     real(dp)   , intent(in)           :: at(:)
     real(dp)   , intent(in)           :: direction(3)
     real(dp)   , intent(in), optional :: scale
-    integer    , intent(in), optional :: orders(:)
+    integer    , intent(in), optional :: orders(:), datum(:)
 
     character(len=250) :: message
 
@@ -178,6 +201,7 @@ contains
        end if
        this % orders = orders
     end if
+    if (present(datum)) this % datum = datum
 
     ! One argument: the field the form is fitted to. Its entries are
     ! the points of the point set and its components are their
@@ -245,12 +269,12 @@ contains
     type(stencil)            :: dual
     type(conjugate_gradient) :: solver
     real(dp), allocatable    :: positions(:), w(:), b(:,:), bw(:,:)
-    real(dp), allocatable    :: g(:,:), r(:), lam(:), point_weight(:)
+    real(dp), allocatable    :: g(:,:), r(:), lam(:), point_weight(:), diagonal(:)
     integer , allocatable    :: member_list(:), axis(:)
     real(dp), allocatable    :: first(:)
     logical , allocatable    :: active(:)
     real(dp)                 :: achieved, d2, nearest
-    integer                  :: npts, nc, i, j, d
+    integer                  :: npts, nc, i, j, d, power
     character(len=250)       :: message
 
     npts = input_graph % num_vertices()
@@ -273,8 +297,10 @@ contains
        allocate(b(nc, npts), g(nc, nc), r(nc), lam(nc))
 
        ! The distance weight: a point's weight is the inverse of its
-       ! squared distance from the target; the target's own point, when
-       ! it is a member, is weighted as the nearest neighbour
+       ! squared distance from the target, raised to the derivative's
+       ! order where the points are more than the members; the target's
+       ! own point, when it is a member, is weighted as the nearest
+       ! neighbour
        allocate(point_weight(npts))
        nearest = huge(1.0_dp)
        do j = 1, npts
@@ -284,8 +310,17 @@ contains
           point_weight(j) = d2
           if (d2 > 0.0_dp) nearest = min(nearest, d2)
        end do
+       ! the datum, the last point: the members' derivative at the
+       ! target, weighted as the nearest point
+       if (allocated(this % datum)) then
+          call this % shape % derivatives(this % at, this % at, this % datum, b(:, npts))
+          point_weight(npts) = 0.0_dp
+       end if
+       power = 1
+       call this % shape % members(member_list)
+       if (allocated(this % orders) .and. npts > size(member_list)) power = max(1, sum(this % orders))
        do j = 1, npts
-          point_weight(j) = 1.0_dp / max(point_weight(j), nearest)
+          point_weight(j) = 1.0_dp / max(point_weight(j), nearest)**power
        end do
 
        ! The right side: the derivative given, or the slope along the
@@ -323,7 +358,12 @@ contains
           end if
        end do
 
-       ! The dual, B W B^T, the identity on the inactive members
+       ! The dual, B W B^T, the identity on the inactive members, scaled
+       ! by its diagonal: the members' values at the points span many
+       ! orders of the spacing, x^4 near h^4 beside 1, and the
+       ! conjugate gradient iteration on the dual as it is stops before
+       ! it converges; on D^-1/2 (B W B^T) D^-1/2 it converges, and
+       ! lambda is D^-1/2 times its solution
        allocate(bw(nc, npts))
        do j = 1, npts
           bw(:, j) = b(:, j) * point_weight(j)
@@ -332,6 +372,14 @@ contains
        do i = 1, nc
           if (.not. active(i)) g(i, i) = 1.0_dp
        end do
+       allocate(diagonal(nc))
+       do i = 1, nc
+          diagonal(i) = 1.0_dp / sqrt(max(g(i, i), tiny(1.0_dp)))
+       end do
+       do i = 1, nc
+          g(i, :) = g(i, :) * diagonal(i) * diagonal
+       end do
+       r = r * diagonal
 
        dual = stencil(g, label='fitting dual')
 
@@ -342,6 +390,7 @@ contains
 
        lam = 0.0_dp
        call solver % solve(r, lam, achieved)
+       lam = lam * diagonal
 
        ! The weights, w = W B^T lambda
        do j = 1, npts

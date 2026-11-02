@@ -3,16 +3,21 @@ include ../../Makefile.in
 #=====================================================================#
 # Four programs: the law suite of the elements and the splines, the
 # heat equation solved through the methods on the new bases, the
-# clamped beam and plate, laws of the fourth order, by splines and by
-# the Hermite cubic, and a law of the sixth order by splines on a
-# curved patch.
+# clamped beam and plate, laws of the fourth order, by splines, by the
+# Hermite cubic and by the vertex jets on quadrangles and on Bell's
+# triangles, and a law of the sixth order by splines on a curved patch.
 # -Wtarget-lifetime reports pointer targets going out of scope at
 # compile time.
 #=====================================================================#
 
-# Ufvm (-I../../lib for the .mod files)
-F90FLAGS += -I../../lib/ -I../../src/ -Wtarget-lifetime
-LDFLAGS += -L../../lib/ ../../lib/libufvm.a
+# Ufvm (-I../../lib for the .mod files; lib_par for COARRAY=lib,
+# whose link line Makefile.in supplies)
+LIB = ../../lib
+ifeq ($(COARRAY),lib)
+  LIB = ../../lib_par
+endif
+F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
+LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
 all: run run_transient run_fourth run_sixth
 

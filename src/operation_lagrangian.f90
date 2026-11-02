@@ -490,6 +490,8 @@ module operation_lagrangian
      procedure, private :: coefficient_derivative
      procedure, private :: fixed_coefficient
      procedure, private :: condition_rows
+     procedure, private :: natural_condition
+     procedure, private :: datum_sites
      procedure, private :: projected_datum
      ! The minimand, what the minimization reads
      procedure :: num_blocks           => march_blocks
@@ -6235,6 +6237,21 @@ contains
     real(dp), allocatable         :: derivative(:,:,:), table(:,:,:), instant_derivative(:,:,:,:), itable(:,:,:,:)
     integer , allocatable         :: relating(:)
     logical                       :: moving, pinned
+    ! the relations of Hermite at the points of faces that state a
+    ! derivative datum (datum_sites, datum_rows): of the field's
+    ! derivative of order along axis, at the points at, reading the
+    ! datum's order there with weight
+    type :: datum_relation
+       integer                :: field = 0, axis = 0, order = 0, datum = 0
+       integer , allocatable  :: at(:)
+       real(dp), allocatable  :: weight(:)
+       type(stencil)          :: rows
+    end type datum_relation
+    type(datum_relation), allocatable :: hermite(:)
+    type(datum_relation)              :: relation
+    integer , allocatable             :: sites(:,:)
+    logical , allocatable             :: at_site(:)
+    integer                           :: hh, od
 
     stride = this % rule % num_components()
     nf     = this % manifold % num_unknowns
@@ -6315,6 +6332,43 @@ contains
           end do
        end do
     end if
+    ! the relations of Hermite: at the points of a face that states a
+    ! derivative along an axis the method fits as a datum, the
+    ! relation of each higher derivative along it reads the datum
+    allocate(hermite(0))
+    if (this % with_differences) then
+       allocate(primary(nf))
+       do f = 1, nf
+          primary(f) = this % rule % offset_of_field(f) + scheme % primary_degree(this % rule % degree_of_field(f))
+       end do
+       call this % datum_sites(primary, sites)
+       deallocate(primary)
+       do f = 1, nf
+          do axis = 1, this % points % dimension
+             relation % at = pack(sites(4, :), sites(1, :) == f .and. sites(2, :) == axis)
+             if (size(relation % at) == 0) cycle
+             od = minval(pack(sites(3, :), sites(1, :) == f .and. sites(2, :) == axis))
+             if (any(pack(sites(3, :), sites(1, :) == f .and. sites(2, :) == axis) /= od)) then
+                error stop 'operation_lagrangian: the conditions on the faces of the region state derivatives of one &
+                     &order along an axis'
+             end if
+             if (axis + 1 > this % rule % num_coordinates()) cycle
+             do o = od + 1, this % rule % degree_along(axis + 1)
+                relation % field = f
+                relation % axis  = axis
+                relation % order = o
+                relation % datum = od
+                relation % rows  = this % differences % datum_rows(this % points % cells, axis, o, &
+                     & single_axis(axis, od, this % points % dimension), relation % at, relation % weight)
+                hermite = [hermite, relation]
+                count   = count + (relation % rows % pattern % num_edges() + size(relation % at)) * nm &
+                     & * (1 + this % rule % mixed_degree(f))
+             end do
+          end do
+       end do
+    end if
+    allocate(at_site(ncells))
+
     allocate(determined(count), source(count), weight(count))
     e = 0
 
@@ -6435,6 +6489,15 @@ contains
              end do
              do k = 1, size(stated, 2)
                 comp = stated(1, k)
+                ! the relation of Hermite of this derivative, where a
+                ! face states a datum along its axis
+                hh = 0
+                do j = 1, size(hermite)
+                   if (hermite(j) % field == f .and. hermite(j) % axis == stated(2, k) .and. &
+                        & hermite(j) % order == stated(3, k)) hh = j
+                end do
+                at_site = .false.
+                if (hh > 0) at_site(hermite(hh) % at) = .true.
                 associate (op => rows_along(stated(2, k), stated(3, k)))
                   call op % weights % real_vector(w)
                   ne = op % pattern % num_edges()
@@ -6443,11 +6506,35 @@ contains
                      ! derivatives at the implicit moments
                      if (open_line .and. implicit_moment(m)) cycle
                      do j = 1, ne
+                        if (at_site(op % pattern % edge_head(j))) cycle
                         e = e + 1
                         determined(e) = at(block_graph % vertex_of(m, op % pattern % edge_head(j))) + comp + 1
                         source(e)     = at(block_graph % vertex_of(m, op % pattern % edge_tail(j))) &
                              & + this % rule % offset_of_field(f) + a + 1
                         weight(e)     = w(j)
+                     end do
+                  end do
+                end associate
+                if (hh == 0) cycle
+                associate (op => hermite(hh) % rows)
+                  call op % weights % real_vector(w)
+                  ne = op % pattern % num_edges()
+                  do m = 1, nm
+                     do j = 1, ne
+                        e = e + 1
+                        determined(e) = at(block_graph % vertex_of(m, op % pattern % edge_head(j))) + comp + 1
+                        source(e)     = at(block_graph % vertex_of(m, op % pattern % edge_tail(j))) &
+                             & + this % rule % offset_of_field(f) + a + 1
+                        weight(e)     = w(j)
+                     end do
+                     ! the datum, the derivative of its order along the
+                     ! axis at the point itself
+                     do j = 1, size(hermite(hh) % at)
+                        e = e + 1
+                        determined(e) = at(block_graph % vertex_of(m, hermite(hh) % at(j))) + comp + 1
+                        source(e)     = at(block_graph % vertex_of(m, hermite(hh) % at(j))) &
+                             & + this % rule % component_at(stated(2, k) + 1, hermite(hh) % datum, f, a) + 1
+                        weight(e)     = hermite(hh) % weight(j)
                      end do
                   end do
                 end associate
@@ -7761,12 +7848,12 @@ contains
     ! function's result would have them from one
     real(dp)              :: slope(0:o)
     real(dp), allocatable :: products(:), slopes(:), values(:), seed(:)
-    integer , allocatable :: columns(:), target(:), row_point(:), row_offset(:), field(:), determined(:,:)
-    integer , allocatable :: moved(:), determined_degrees(:)
+    integer , allocatable :: columns(:), target(:,:), row_point(:,:), row_offset(:), field(:), determined(:,:)
+    integer , allocatable :: moved(:), determined_degrees(:), face_point(:)
     integer , allocatable :: moments_of_step(:)
     logical , allocatable :: occupied(:)
     real(dp)              :: given
-    integer               :: stride, nf, ncells, n, k, c, f, m, j, i, instant, degree, e, g, ni, face_point, row, mm
+    integer               :: stride, nf, ncells, n, k, c, f, m, j, i, instant, degree, e, g, ni, row, mm, kp
     integer               :: law(3), law_row, q, column, lo, first, last, depth, s
     logical               :: along_time
     integer , allocatable :: equation_row(:), on_face(:)
@@ -7828,13 +7915,17 @@ contains
           cycle
        end if
        call this % space_face_placement(j, blk % rows % primary, face_point, target, row_point, row_offset, field, determined)
-       do i = 1, size(this % condition(j) % equation)
-          do m = 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
-             row = blk % tuple_at(m, row_point(i)) + row_offset(i) + 1
-             if (.not. blk % rows % prescribed_row(row)) cycle
-             occupied(row) = .true.
-             if (target(i) > 0) occupied(blk % tuple_at(m, target(i)) + blk % rows % primary(field(i)) + 1) = .true.
-             if (determined(2, i) > 0) moved(row) = blk % tuple_at(m, target(i)) + blk % rows % primary(field(i)) + 1
+       do kp = 1, size(face_point)
+          do i = 1, size(this % condition(j) % equation)
+             if (row_point(i, kp) == 0) cycle
+             do m = 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
+                row = blk % tuple_at(m, row_point(i, kp)) + row_offset(i) + 1
+                if (.not. blk % rows % prescribed_row(row)) cycle
+                occupied(row) = .true.
+                if (target(i, kp) > 0) occupied(blk % tuple_at(m, target(i, kp)) + blk % rows % primary(field(i)) + 1) = .true.
+                if (determined(2, i) > 0 .and. target(i, kp) > 0) moved(row) = blk % tuple_at(m, target(i, kp)) &
+                     & + blk % rows % primary(field(i)) + 1
+             end do
           end do
        end do
     end do
@@ -7961,9 +8052,12 @@ contains
                 moments_of_step = blk % step_moments(k)
                 do mm = 1, size(moments_of_step)
                    m = moments_of_step(mm)
-                   row = blk % tuple_at(m, row_point(i)) + row_offset(i) + 1
-                   if (.not. blk % rows % prescribed_row(row)) cycle
-                   gauge(first + k - 1, g, column) = gauge(first + k - 1, g, column) + mu(row, o)
+                   do kp = 1, size(face_point)
+                      if (row_point(i, kp) == 0) cycle
+                      row = blk % tuple_at(m, row_point(i, kp)) + row_offset(i) + 1
+                      if (.not. blk % rows % prescribed_row(row)) cycle
+                      gauge(first + k - 1, g, column) = gauge(first + k - 1, g, column) + mu(row, o)
+                   end do
                 end do
              end do
           end do
@@ -8933,7 +9027,7 @@ contains
     ! the layout of the coefficients the elements store, which the law
     ! determines to the order top - 1 and a basis smooth to that order
     ! across the cells stores as values alone
-    image % rule = coefficient_form(law, first, last, image % elements % order)
+    image % rule = coefficient_form(law, first, last, image % elements % order, image % elements % total)
 
   end subroutine projected_form
 
@@ -9534,9 +9628,9 @@ contains
   ! the method's coefficients are the field's value and derivatives at
   ! its nodes; the value's, at the node the method names, where the
   ! method states the derivatives the condition reads through its basis
-  ! (face_rows). A natural condition, on a derivative above the order
-  ! the law determines, takes no row, its data a load in the law's
-  ! rows (natural_load): no node and the coefficient -1.
+  ! (face_rows). A natural condition (natural_condition) takes no row,
+  ! its data a load in the law's rows (natural_load): no node and the
+  ! coefficient -1.
   !===================================================================!
 
   subroutine condition_rows(this, j, i, row_node, coefficient, field)
@@ -9567,7 +9661,7 @@ contains
        nb          = nb + 1
        beta(:, nb) = alpha
     end do
-    if (highest > this % elements % stated) then
+    if (this % natural_condition(j, i)) then
        allocate(row_node(0))
        return
     end if
@@ -9607,6 +9701,47 @@ contains
     if (order >= 0) component = this % coefficient_component(field, coefficient, order)
 
   end function fixed_coefficient
+
+  !===================================================================!
+  ! Returns whether equation i of condition j, on a face of the region
+  ! or an intersection of faces, is natural under a projection: it
+  ! reads a derivative whose orders along the normals of its faces sum
+  ! to more than the order of the coefficients the law determines, k
+  ! or more for a law of the order 2k, the force of the law's fluxes
+  ! there (natural_load). Any other condition states the field's
+  ! traces, the derivatives of the orders below k along the normals
+  ! and of any order along the faces: fixed in the rows of the
+  ! coefficients a node stores, or read through the method's basis.
+  !
+  !      Kirchhoff's plate, k = 2:   u, u_x, u_y, u_xy on x = 1    traces
+  !                                  M_xx, V_x on x = 1            forces
+  !                                  2 M_xy at the corner (1, 1)   a force
+  !===================================================================!
+
+  logical function natural_condition(this, j, i) result(natural)
+
+    class(discretization), intent(in) :: this
+    integer              , intent(in) :: j, i
+
+    integer , allocatable :: column_of(:), leaves(:,:), meet(:), alpha(:)
+    real(dp), allocatable :: slopes(:)
+    real(dp)              :: given
+    integer               :: c, start
+
+    start = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
+    meet  = [this % condition(j) % manifold % face_axis - start + 1]
+    if (allocated(this % condition(j) % manifold % meets_axis)) then
+       meet = [meet, this % condition(j) % manifold % meets_axis - start + 1]
+    end if
+    call this % condition_relation(this % condition(j) % equation(i), this % points % expansion % values(), &
+         & this % points % position(1), column_of, slopes, given, leaves)
+    natural = .false.
+    do c = 1, size(column_of)
+       alpha = this % leaf_axes(leaves(:, c))
+       if (sum(alpha(meet)) > this % elements % stated) natural = .true.
+    end do
+
+  end function natural_condition
 
   !===================================================================!
   ! Returns the order along time of the component the i-th equation of
@@ -10073,10 +10208,11 @@ contains
     integer , allocatable     , intent(out) :: rows(:), columns(:)
     real(dp), allocatable     , intent(out) :: weights(:), constants(:)
 
-    integer , allocatable :: column_of(:), target(:), row_point(:), row_offset(:), field(:), determined(:,:)
+    integer , allocatable :: column_of(:), target(:,:), row_point(:,:), row_offset(:), field(:), determined(:,:)
+    integer , allocatable :: face_point(:)
     real(dp), allocatable :: slopes(:), w(:)
     real(dp)              :: given
-    integer               :: ncells, j, i, m, k, e, face_point, row, space, f, along(2), bound, entries, instant, base, o
+    integer               :: ncells, j, i, m, k, e, row, space, f, along(2), bound, entries, instant, base, o, kp
     logical               :: acting
     logical, allocatable  :: taken(:), claimed(:)
 
@@ -10153,7 +10289,9 @@ contains
           cycle
        end if
        call this % space_face_placement(j, primary, face_point, target, row_point, row_offset, field, determined)
+       do kp = 1, size(face_point)
        do i = 1, size(this % condition(j) % equation)
+          if (row_point(i, kp) == 0) cycle
           do m = 1, nm
              ! the implicit moments of the block after its history, the
              ! first instant aside: at an explicit moment the family's
@@ -10163,9 +10301,9 @@ contains
                   & instant_moment, implicit_moment), law=primary(field(i)) - this % rule % offset_of_field(field(i))) >= 0
              if (.not. acting) cycle
              call this % space_face_relation(this % condition(j) % equation(i), &
-                  & positions(:, graph % vertex_of(m, face_point)), column_of, slopes, given, f, along)
-             row = at(graph % vertex_of(m, row_point(i))) + row_offset(i) + 1
-             if (determined(2, i) > 0) then
+                  & positions(:, graph % vertex_of(m, face_point(kp))), column_of, slopes, given, f, along)
+             row = at(graph % vertex_of(m, row_point(i, kp))) + row_offset(i) + 1
+             if (determined(2, i) > 0 .and. target(i, kp) > 0) then
                 ! the difference relation of the derivative at the face's
                 ! point, moved to the physics row of the target point
                 space = determined(1, i) - merge(1, 0, this % manifold % with_time)
@@ -10176,19 +10314,20 @@ contains
                 end if
                 associate (op => rows_along(space, o))
                   call op % weights % real_vector(w)
-                  call add(at(graph % vertex_of(m, target(i))) + primary(field(i)) + 1, row, 1.0_dp, 0.0_dp)
+                  call add(at(graph % vertex_of(m, target(i, kp))) + primary(field(i)) + 1, row, 1.0_dp, 0.0_dp)
                   do e = 1, op % pattern % num_edges()
-                     if (op % pattern % edge_head(e) /= face_point) cycle
-                     call add(at(graph % vertex_of(m, target(i))) + primary(field(i)) + 1, &
+                     if (op % pattern % edge_head(e) /= face_point(kp)) cycle
+                     call add(at(graph % vertex_of(m, target(i, kp))) + primary(field(i)) + 1, &
                           & at(graph % vertex_of(m, op % pattern % edge_tail(e))) + this % rule % offset_of_field(field(i)) &
                           & + 1, -w(e), 0.0_dp)
                   end do
                 end associate
              end if
              do e = 1, size(column_of)
-                call add(row, at(graph % vertex_of(m, face_point)) + column_of(e) + 1, slopes(e), -given)
+                call add(row, at(graph % vertex_of(m, face_point(kp))) + column_of(e) + 1, slopes(e), -given)
              end do
           end do
+       end do
        end do
     end do
     rows      = rows(1:entries)
@@ -10300,20 +10439,19 @@ contains
     end subroutine projected_condition
 
     !-----------------------------------------------------------------!
-    ! A CONDITION ON A FACE OF THE REGION under a projection fixes, at
-    ! every node on the face, the coefficient it determines - the value,
-    ! or a derivative along space to the element's order - in the row
-    ! placed_order gives it at each moment. A
-    ! condition on a derivative above the order the law determines is
-    ! natural: it states a flux, the projection satisfies it through the
-    ! terms of the integration by parts, a load in the law's rows
-    ! (natural_load), and it is not stated as a row. A method whose
-    ! coefficients are not the field's value and derivatives at its
-    ! nodes states the derivatives the condition reads through its
-    ! basis (face_rows): at each node on the face the condition is the
-    ! sum of the coefficients of the nodes around it times the basis's
-    ! derivatives there, in the row of the node the method names, the
-    ! natural ones those above the order the law determines.
+    ! A CONDITION ON A FACE OF THE REGION under a projection that
+    ! states the field's traces fixes, at every node on the face, the
+    ! coefficient it determines - the value, or a derivative along
+    ! space the node stores - in the row placed_order gives it at each
+    ! moment. A natural condition (natural_condition) states a force,
+    ! which the projection satisfies through the terms of the
+    ! integration by parts, a load in the law's rows (natural_load),
+    ! and it is not stated as a row. A method whose coefficients are not
+    ! the field's value and derivatives at its nodes states the
+    ! derivatives the condition reads through its basis (face_rows): at
+    ! each node on the face the condition is the sum of the
+    ! coefficients of the nodes around it times the basis's derivatives
+    ! there, in the row of the node the method names.
     !-----------------------------------------------------------------!
 
     subroutine coefficient_condition(j)
@@ -10327,11 +10465,10 @@ contains
       start_space = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
       on_face = this % points_on_face(j)
       do i = 1, size(this % condition(j) % equation)
+         ! a natural condition states a force, a load in the law's rows
+         ! (natural_load), and takes no row of its own
+         if (this % natural_condition(j, i)) cycle
          call read_through(j, i, on_face, read_as, time_order, highest, row_node, nodes, through)
-         ! a condition on a derivative above the order the law
-         ! determines is natural: it states a flux, a load in the law's
-         ! rows (natural_load), and takes no row of its own
-         if (highest > this % elements % stated) cycle
          do m = 1, nm
             kind = moment_kind(m, first, depth, instant_moment, implicit_moment)
             if (kind == MOMENT_HISTORY) cycle
@@ -10359,9 +10496,9 @@ contains
                     & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, f, along, axes)
                coefficient = this % elements % coefficient_index(axes)
                if (coefficient < 0) then
-                  error stop 'operation_lagrangian: under a projection on the cells a condition on a face fixes a &
-                       &coefficient of the element, the value or a derivative to its order; a condition on a &
-                       &higher derivative is natural and is not stated'
+                  error stop 'operation_lagrangian: under a projection on the cells a condition on the traces of a &
+                       &field on a face fixes a coefficient the element stores, or reads a derivative through the &
+                       &method''s basis, which this method does not state (face_rows)'
                end if
                order = this % placed_order(j, f, this % face_order(j, i, f), kind, &
                     & law=primary(f) - this % rule % offset_of_field(f))
@@ -10410,8 +10547,7 @@ contains
          alpha = this % leaf_axes(leaves(:, c))
          time_order(c) = this % leaf_time_order(leaves(:, c))
          ! a derivative a node stores as a coefficient is fixed in its
-         ! row; any other is read through the basis, or is natural
-         ! above the order the law determines
+         ! row; any other is read through the basis
          if (this % elements % coefficient_index(alpha) < 0) highest = max(highest, sum(alpha))
          read_as(c) = 0
          do b = 1, nb
@@ -10423,8 +10559,6 @@ contains
             read_as(c)  = nb
          end if
       end do
-      ! a natural condition takes no row (natural_load)
-      if (highest > this % elements % stated) return
       call this % differences % face_rows(this % points % cells, on_face, highest, beta(:, 1:nb), row_node, nodes, &
            & through)
 
@@ -10448,8 +10582,8 @@ contains
          if (.not. this % condition(jj) % manifold % is_space_face()) cycle
          on_face = this % points_on_face(jj)
          do ii = 1, size(this % condition(jj) % equation)
+            if (this % natural_condition(jj, ii)) cycle
             call read_through(jj, ii, on_face, read_as, time_order, highest, row_node, nodes, through)
-            if (highest > this % elements % stated) cycle
             do n = 1, size(on_face)
                coefficient = 0
                node        = on_face(n)
@@ -10495,9 +10629,8 @@ contains
   !
   ! of Kirchhoff's plate on x = const, its groups M_xx tested by
   ! lambda_xx and 2 M_xy by lambda_xy, F_0 = M_xx,x + 2 M_xy,y the
-  ! effective shear and F_1 = -M_xx the moment. A condition on a face
-  ! on a derivative above the order the law determines, and not a
-  ! coefficient of a node, states one of those forces, F_k = D; it is
+  ! effective shear and F_1 = -M_xx the moment. A natural condition
+  ! (natural_condition) states one of those forces, F_k = D; it is
   ! that term's work, its data D tested with d_a^k lambda, in the rows
   ! of the multiplier's coefficients at every moment after the history:
   !
@@ -10583,13 +10716,7 @@ contains
        end if
        do i = 1, size(this % condition(j) % equation)
           condition = this % condition(j) % equation(i) % graph(1)
-          call affine_part(condition, values, positions(:, graph % vertex_of(1, on_face(1))), slopes, given, leaves)
-          highest = 0
-          do c = 1, size(slopes)
-             if (this % elements % coefficient_index(this % leaf_axes(leaves(:, c))) >= 0) cycle
-             highest = max(highest, sum(this % leaf_axes(leaves(:, c))))
-          end do
-          if (highest <= this % elements % stated) cycle
+          if (.not. this % natural_condition(j, i)) cycle
           if (.not. formed) then
              faces  = this % differences % face_quadrature(this % points % cells, on_face, this % elements % order, top, &
                   & codimension=size(meet))
@@ -11417,48 +11544,153 @@ contains
 
   !===================================================================!
   ! Returns where the conditions on one face of the region are stated:
-  ! the face's point, and for equation i of condition j the point whose
-  ! physics row it displaces, the point and the offset within its tuple
-  ! of the row the condition occupies, the field, and the space
-  ! derivative it determines (the order zero for a value). Conditions
-  ! on the value come first, on the face's own point; the conditions
-  ! stated before on the same face take the nearer points. Invalid
-  ! input: a face with no point on it, or more conditions on a face
-  ! than the region has points.
+  ! the face's points, and for equation i of condition j at the face's
+  ! point k the point whose physics row it displaces, target(i, k), and
+  ! the point and the offset within its tuple of the row the condition
+  ! occupies, row_point(i, k) (zero where it is not stated) and
+  ! row_offset(i), the field, and the space derivative it determines
+  ! (the order zero for a value). On a line the face is one point:
+  ! conditions on the value come first, on the face's own point, and the
+  ! conditions stated before on the same face take the nearer points. In
+  ! several coordinates every point of the face states the face's
+  ! conditions: a value at the point itself, in its physics row, unless
+  ! a face stated before takes it there, at a corner where two meet; a
+  ! derivative in the row of its component at the point. Where the
+  ! method fits a derivative as a datum (fits_datum) the point keeps
+  ! its law's row and the relations of the higher derivatives along the
+  ! axis there read the datum (datum_sites, the relations of Hermite of
+  ! block_rows), target zero; otherwise the derivative's difference
+  ! relation moves to the physics row of the nearest point along the
+  ! face's normal that no value of any face and no derivative stated
+  ! before takes, and nowhere when none is left, at a corner where the
+  ! faces' values fix the points near it. Invalid input: a face with no
+  ! point on it, or on a line more conditions on a face than the line
+  ! has points.
   !===================================================================!
 
-  subroutine space_face_placement(this, j, primary, face_point, target, row_point, row_offset, field, determined)
+  subroutine space_face_placement(this, j, primary, face_point, target, row_point, row_offset, field, &
+       & determined)
 
     class(discretization)     , intent(in)  :: this
     integer                   , intent(in)  :: j, primary(:)
-    integer                   , intent(out) :: face_point
-    integer , allocatable     , intent(out) :: target(:), row_point(:), row_offset(:), field(:), determined(:,:)
+    integer , allocatable     , intent(out) :: face_point(:), target(:,:), row_point(:,:), row_offset(:), field(:)
+    integer , allocatable     , intent(out) :: determined(:,:)
 
-    integer , allocatable :: nearest(:), column_of(:), cross(:,:)
+    integer , allocatable :: nearest(:), column_of(:), cross(:,:), on_face(:), line(:), owner(:,:)
     real(dp), allocatable :: distance(:), slopes(:)
-    logical , allocatable :: taken(:)
-    real(dp)              :: given
-    integer               :: ncells, d, n, i, k, used, axis, pass, f, along(2), top
+    logical , allocatable :: taken(:,:), past(:)
+    real(dp)              :: given, scale
+    integer               :: ncells, d, n, i, k, used, axis, pass, f, along(2), top, jj, q, c
 
     ncells = this % points % num_cells()
     d      = this % points % dimension
     n      = size(this % condition(j) % equation)
+    allocate(row_offset(n), field(n), determined(2, n))
+    if (d > 1 .and. .not. this % open_line()) then
+       ! every point of the face: the values of every face first, a point
+       ! and a field the first face's that states a value there; then the
+       ! derivatives of the faces in their order to this one, each at a
+       ! point of its face taking the nearest point along the normal that
+       ! no value and no derivative before takes
+       allocate(owner(ncells, size(primary)), source=0)
+       do jj = 1, size(this % condition)
+          if (.not. this % condition(jj) % manifold % is_space_face()) cycle
+          on_face = this % points_on_face(jj)
+          do i = 1, size(this % condition(jj) % equation)
+             call this % space_face_relation(this % condition(jj) % equation(i), &
+                  & this % points % position(on_face(1)), column_of, slopes, given, f, along)
+             if (along(2) /= 0) cycle
+             where (owner(on_face, f) == 0) owner(on_face, f) = jj
+          end do
+       end do
+       allocate(taken(ncells, size(primary)))
+       taken = owner > 0
+       scale = maxval(abs(this % points % centre))
+       do jj = 1, j
+          if (.not. this % condition(jj) % manifold % is_space_face()) cycle
+          on_face = this % points_on_face(jj)
+          if (jj == j) then
+             face_point = on_face
+             allocate(target(n, size(on_face)), row_point(n, size(on_face)), source=0)
+          end if
+          axis = this % condition(jj) % manifold % face_axis - merge(1, 0, this % manifold % with_time)
+          do pass = 1, 2
+             do i = 1, size(this % condition(jj) % equation)
+                call this % space_face_relation(this % condition(jj) % equation(i), &
+                     & this % points % position(on_face(1)), column_of, slopes, given, f, along)
+                if ((pass == 1) .neqv. (along(2) == 0)) cycle
+                if (jj == j) then
+                   field(i)         = f
+                   determined(:, i) = along
+                   if (along(2) == 0) then
+                      row_offset(i) = primary(f)
+                   else if (along(1) == ALONG_SEVERAL) then
+                      cross         = this % rule % cross_indices()
+                      row_offset(i) = this % rule % indexed_at([0, cross(:, along(2))], f)
+                   else
+                      row_offset(i) = this % rule % component_at(along(1), along(2), f)
+                   end if
+                end if
+                do k = 1, size(on_face)
+                   if (along(2) == 0) then
+                      if (jj == j .and. owner(on_face(k), f) == j) then
+                         target(i, k)    = on_face(k)
+                         row_point(i, k) = on_face(k)
+                      end if
+                      cycle
+                   end if
+                   ! a method that fits the derivative as a datum keeps the
+                   ! point's law's row (datum_sites); the condition takes
+                   ! the row of its component alone
+                   if (this % differences % fits_datum()) then
+                      if (jj == j) row_point(i, k) = on_face(k)
+                      cycle
+                   end if
+                   ! the points along the normal through the face's point,
+                   ! by their distance; where none is aligned with it, the
+                   ! nearest point
+                   line = normal_line(on_face(k), axis)
+                   c = 0
+                   do q = 1, size(line)
+                      if (.not. taken(line(q), f)) then
+                         c = line(q)
+                         exit
+                      end if
+                   end do
+                   if (c == 0 .and. size(line) == 1 .and. .not. all(taken(:, f))) then
+                      c = minloc([(norm2(this % points % centre(d * (q - 1) + 1:d * q) &
+                           & - this % points % centre(d * (on_face(k) - 1) + 1:d * on_face(k))), q = 1, ncells)], &
+                           & dim=1, mask=.not. taken(:, f))
+                   end if
+                   if (c == 0) cycle
+                   taken(c, f) = .true.
+                   if (jj == j) then
+                      target(i, k)    = c
+                      row_point(i, k) = on_face(k)
+                   end if
+                end do
+             end do
+          end do
+       end do
+       return
+    end if
+    allocate(face_point(1), target(n, 1), row_point(n, 1))
     associate (face => this % condition(j) % manifold)
       ! the points by their distance to the face along its axis, ties
       ! by index
       axis     = face % face_axis - merge(1, 0, this % manifold % with_time)
       distance = abs(this % points % centre(axis:d * ncells:d) - face % face_value)
       allocate(nearest(ncells))
-      allocate(taken(ncells), source=.false.)
+      allocate(past(ncells), source=.false.)
       do k = 1, ncells
-         nearest(k) = minloc(distance, dim=1, mask=.not. taken)
-         taken(nearest(k)) = .true.
+         nearest(k) = minloc(distance, dim=1, mask=.not. past)
+         past(nearest(k)) = .true.
       end do
       face_point = nearest(1)
       ! a point on the face, up to the rounding of the generated
       ! positions: the vertex-centred mesh of an interval has one at
       ! each end, a cell-centred mesh has none
-      if (distance(face_point) > 4.0_dp * epsilon(1.0_dp) * max(abs(face % face_value), distance(nearest(2)))) then
+      if (distance(face_point(1)) > 4.0_dp * epsilon(1.0_dp) * max(abs(face % face_value), distance(nearest(2)))) then
          error stop 'operation_lagrangian: a condition on a face of the region requires a point on the face; &
               &the region of an interval discretized by points has one at each end'
       end if
@@ -11474,7 +11706,6 @@ contains
          error stop 'operation_lagrangian: a face of the region has more conditions than the region has points'
       end if
     end associate
-    allocate(target(n), row_point(n), row_offset(n), field(n), determined(2, n))
     if (this % open_line()) then
        ! the segment relations leave the rows of the chain's components
        ! open at the line's lower point: the conditions of both faces
@@ -11494,11 +11725,11 @@ contains
        end if
        do i = 1, n
           call this % space_face_relation(this % condition(j) % equation(i), &
-               & this % points % position(face_point), column_of, slopes, given, f, along)
-          target(i)        = 0
+               & this % points % position(face_point(1)), column_of, slopes, given, f, along)
+          target(i, 1)     = 0
           field(i)         = f
           determined(:, i) = [axis, 0]
-          row_point(i)     = minloc(this % points % centre(1:ncells), dim=1)
+          row_point(i, 1)  = minloc(this % points % centre(1:ncells), dim=1)
           row_offset(i)    = this % rule % component_at(axis, used + i, f)
        end do
        return
@@ -11506,27 +11737,99 @@ contains
     do pass = 1, 2
        do i = 1, n
           call this % space_face_relation(this % condition(j) % equation(i), &
-               & this % points % position(face_point), column_of, slopes, given, f, along)
+               & this % points % position(face_point(1)), column_of, slopes, given, f, along)
           if ((pass == 1) .neqv. (along(2) == 0)) cycle
-          used            = used + 1
-          target(i)       = nearest(used)
-          field(i)        = f
+          used             = used + 1
+          target(i, 1)     = nearest(used)
+          field(i)         = f
           determined(:, i) = along
           if (along(2) == 0) then
-             row_point(i)  = target(i)
-             row_offset(i) = primary(f)
+             row_point(i, 1) = target(i, 1)
+             row_offset(i)   = primary(f)
           else if (along(1) == ALONG_SEVERAL) then
-             row_point(i)  = face_point
-             cross         = this % rule % cross_indices()
-             row_offset(i) = this % rule % indexed_at([0, cross(:, along(2))], f)
+             row_point(i, 1) = face_point(1)
+             cross           = this % rule % cross_indices()
+             row_offset(i)   = this % rule % indexed_at([0, cross(:, along(2))], f)
           else
-             row_point(i)  = face_point
-             row_offset(i) = this % rule % component_at(along(1), along(2), f)
+             row_point(i, 1) = face_point(1)
+             row_offset(i)   = this % rule % component_at(along(1), along(2), f)
           end if
        end do
     end do
 
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Returns the points along the normal of the axis through point p,
+    ! its tangential coordinates its own, by their distance from p, p
+    ! first
+    !-----------------------------------------------------------------!
+
+    function normal_line(p, axis) result(line)
+
+      integer, intent(in)  :: p, axis
+      integer, allocatable :: line(:)
+
+      real(dp), allocatable :: along_normal(:)
+      logical , allocatable :: aligned(:), placed(:)
+      integer               :: c, b, q
+
+      allocate(along_normal(ncells), aligned(ncells))
+      do c = 1, ncells
+         along_normal(c) = abs(this % points % centre(d * (c - 1) + axis) - this % points % centre(d * (p - 1) + axis))
+         aligned(c) = .true.
+         do b = 1, d
+            if (b == axis) cycle
+            if (abs(this % points % centre(d * (c - 1) + b) - this % points % centre(d * (p - 1) + b)) &
+                 & > 1.0e-9_dp * scale) aligned(c) = .false.
+         end do
+      end do
+      allocate(line(0), placed(ncells))
+      placed = .not. aligned
+      do q = 1, count(aligned)
+         c    = minloc(along_normal, dim=1, mask=.not. placed)
+         line = [line, c]
+         placed(c) = .true.
+      end do
+
+    end function normal_line
+
   end subroutine space_face_placement
+
+  !===================================================================!
+  ! Returns the points of the region's faces where a condition states a
+  ! derivative along one axis that the method fits as a datum
+  ! (datum_rows), in several coordinates: sites(:, k) the field, the
+  ! axis, the order and the point. None where the method fits no datum
+  ! or the region is a line.
+  !===================================================================!
+
+  subroutine datum_sites(this, primary, sites)
+
+    class(discretization), intent(in)  :: this
+    integer              , intent(in)  :: primary(:)
+    integer, allocatable , intent(out) :: sites(:,:)
+
+    integer, allocatable :: face_point(:), target(:,:), row_point(:,:), row_offset(:), field(:), determined(:,:)
+    integer              :: j, i, kp
+
+    allocate(sites(4, 0))
+    if (this % points % dimension < 2 .or. this % open_line()) return
+    if (.not. this % differences % fits_datum()) return
+    do j = 1, size(this % condition)
+       if (.not. this % condition(j) % manifold % is_space_face()) cycle
+       call this % space_face_placement(j, primary, face_point, target, row_point, row_offset, field, determined)
+       do i = 1, size(this % condition(j) % equation)
+          if (determined(2, i) == 0 .or. determined(1, i) == ALONG_SEVERAL) cycle
+          do kp = 1, size(face_point)
+             if (row_point(i, kp) == 0) cycle
+             sites = reshape([sites, field(i), determined(1, i) - merge(1, 0, this % manifold % with_time), &
+                  & determined(2, i), face_point(kp)], [4, size(sites, 2) + 1])
+          end do
+       end do
+    end do
+
+  end subroutine datum_sites
 
   !===================================================================!
   ! Returns a condition as an affine relation of the components of the

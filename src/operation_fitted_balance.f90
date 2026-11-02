@@ -225,21 +225,28 @@ contains
   !     o              o o o
   !   o c o    -->   o o c o o     grown while the members are
   !     o              o o o       dependent on the points
+  !
+  ! With a datum, the multi-index of a derivative at the cell, and the
+  ! cells at, the rows are those of the cells at alone, each fit
+  ! reading the datum at its cell beside the values (a fit of Hermite),
+  ! and datum_weight(k) the weight of the datum in the row of at(k).
   !===================================================================!
 
-  function fitted_derivative_stencil(m, shape, orders, rings) result(op)
+  function fitted_derivative_stencil(m, shape, orders, rings, datum, at, datum_weight) result(op)
 
-    type(mesh) , intent(in)           :: m
-    class(form), intent(in)           :: shape
-    integer    , intent(in)           :: orders(:)
-    integer    , intent(in), optional :: rings
+    type(mesh) , intent(in)                         :: m
+    class(form), intent(in)                         :: shape
+    integer    , intent(in)                         :: orders(:)
+    integer    , intent(in) , optional              :: rings
+    integer    , intent(in) , optional              :: datum(:), at(:)
+    real(dp)   , allocatable, intent(out), optional :: datum_weight(:)
 
     type(stencil)         :: op
     type(fit)             :: fitting
     real(dp), allocatable :: centres(:), pts(:), w(:), weights(:), offsets(:,:)
-    integer , allocatable :: rows(:), columns(:), cell_neighbourhood(:), active(:)
+    integer , allocatable :: rows(:), columns(:), cell_neighbourhood(:), active(:), cells(:)
     type(triple_list)     :: triples
-    integer               :: nv, c, j, npts, width, d, needed
+    integer               :: nv, c, j, npts, width, d, needed, k
     character(len=150)    :: message
 
     width = 0
@@ -263,7 +270,11 @@ contains
     ! its points: a cubic's x y^2 and x^2 y coincide with x y on the
     ! two-ring diamond of a cartesian grid
     call shape % members(active)
-    do c = 1, nv
+    cells = [(c, c = 1, nv)]
+    if (present(at)) cells = at
+    if (present(datum_weight)) allocate(datum_weight(size(cells)), source=0.0_dp)
+    do k = 1, size(cells)
+       c      = cells(k)
        needed = size(active)
        do
           call m % neighbourhood([c], width, needed, cell_neighbourhood, offsets)
@@ -283,9 +294,18 @@ contains
           end if
           needed = npts + 1
        end do
-       fitting = fit(shape, at=centres(d * c - d + 1 : d * c), &
-            & direction=[1.0_dp, 0.0_dp, 0.0_dp], orders=orders)
-       w = fitting % weights(pts)
+       if (present(datum)) then
+          ! the cell itself once more, the datum's point
+          pts     = [pts, centres(d * c - d + 1 : d * c)]
+          fitting = fit(shape, at=centres(d * c - d + 1 : d * c), &
+               & direction=[1.0_dp, 0.0_dp, 0.0_dp], orders=orders, datum=datum)
+          w = fitting % weights(pts)
+          if (present(datum_weight)) datum_weight(k) = w(npts + 1)
+       else
+          fitting = fit(shape, at=centres(d * c - d + 1 : d * c), &
+               & direction=[1.0_dp, 0.0_dp, 0.0_dp], orders=orders)
+          w = fitting % weights(pts)
+       end if
        do j = 1, npts
           call triples % assign(c, cell_neighbourhood(j), w(j))
        end do

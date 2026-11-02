@@ -33,7 +33,7 @@ module view_mesh_builder
   use view_mesh_geometry, only : element_dimension
   use operation_reference_element, only : reference_element, numbered_cells, quadrature_rule, &
        & CELL_SEGMENT, CELL_QUADRANGLE, CELL_HEXAHEDRON
-  use operation_spline   , only : spline_patch
+  use operation_spline   , only : spline_patch, joined_points
   use relation_binary  , only : transpose_padded
   use view_mesh_geometry, only : derive_faces, derive_face_cells, &
        & mesh_from_incidence
@@ -47,6 +47,7 @@ module view_mesh_builder
   public :: mesh_of_corners
   public :: mesh_of_nodes
   public :: mesh_of_patch
+  public :: mesh_of_patches
 
 contains
 
@@ -560,64 +561,88 @@ contains
 
     type(spline_patch), intent(in) :: patch
 
-    type(quadrature_rule) :: rule
-    real(dp), allocatable :: centre(:), volume(:), x(:), weight(:), position(:,:), jet(:,:,:), u(:)
-    integer , allocatable :: cells(:,:), global(:), beta(:,:)
-    integer               :: n, d, a, v, e, i1, i2, i3, index(3), extent(3), kind, top
+    c = mesh_of_patches([patch])
 
-    d = size(patch % point, 1)
-    n = patch % num_points()
+  end function mesh_of_patch
+
+  !===================================================================!
+  ! Returns the control points of patches joined along the faces they
+  ! share (joined_points) as the points of a mesh: each at its first
+  ! patch's image of its Greville abscissae, a shared point at the same
+  ! place in each, with a share of the measure of the spans of every
+  ! patch its function is not zero on, and the spans of every patch its
+  ! cells, each over the points of its functions
+  !===================================================================!
+
+  impure type(mesh) function mesh_of_patches(patches) result(c)
+
+    type(spline_patch), intent(in) :: patches(:)
+
+    type(quadrature_rule) :: rule
+    real(dp), allocatable :: centre(:), volume(:), x(:), weight(:), position(:,:), jet(:,:,:), u(:), g(:)
+    integer , allocatable :: cells(:,:), global(:), beta(:,:), joined(:,:), sizes(:), kinds(:)
+    logical , allocatable :: placed(:)
+    integer               :: n, d, a, v, e, b, ne, nl, i1, i2, i3, index(3), extent(3), kind, top
+
+    d     = size(patches(1) % point, 1)
+    joined = joined_points(patches)
+    n     = maxval(joined)
     allocate(centre(d * n), volume(n), source=0.0_dp)
-    ! each control point at the image of its Greville abscissae
-    extent = 1
-    do a = 1, patch % dimension
-       extent(a) = patch % axis(a) % num_functions()
-    end do
-    allocate(u(patch % dimension))
-    do i1 = 1, extent(1)
-       do i2 = 1, extent(2)
-          do i3 = 1, extent(3)
-             index = [i1, i2, i3]
-             do a = 1, patch % dimension
-                u(a) = abscissa(patch, a, index(a))
+    allocate(placed(n), source=.false.)
+    ! each control point at the image of its Greville abscissae in the
+    ! first patch it is a point of
+    do b = 1, size(patches)
+       if (size(patches(b) % point, 1) /= d .or. patches(b) % dimension /= patches(1) % dimension) then
+          error stop 'view_mesh_builder: joined patches have the dimension and the space of the first'
+       end if
+       extent = 1
+       do a = 1, patches(b) % dimension
+          extent(a) = patches(b) % axis(a) % num_functions()
+       end do
+       if (allocated(u)) deallocate(u)
+       allocate(u(patches(b) % dimension))
+       do i1 = 1, extent(1)
+          do i2 = 1, extent(2)
+             do i3 = 1, extent(3)
+                index = [i1, i2, i3]
+                v     = joined(patches(b) % point_index(index), b)
+                if (placed(v)) cycle
+                do a = 1, patches(b) % dimension
+                   g    = patches(b) % axis(a) % greville()
+                   u(a) = g(index(a))
+                end do
+                x = patches(b) % position_at(u)
+                centre(d * (v - 1) + 1:d * v) = x
+                placed(v) = .true.
              end do
-             x = patch % position_at(u)
-             v = patch % point_index(index)
-             centre(d * (v - 1) + 1:d * v) = x
           end do
        end do
     end do
-    ! the spans, each over the control points of its functions, each
-    ! span's measure shared among them
-    kind = merge(CELL_SEGMENT, merge(CELL_QUADRANGLE, CELL_HEXAHEDRON, patch % dimension == 2), patch % dimension == 1)
-    top  = maxval([(patch % axis(a) % degree, a = 1, patch % dimension)])
-    rule = quadrature_rule(kind, top + 1)
+    ! the spans of every patch, each over the points of its functions,
+    ! each span's measure shared among them
+    kind = merge(CELL_SEGMENT, merge(CELL_QUADRANGLE, CELL_HEXAHEDRON, patches(1) % dimension == 2), &
+         & patches(1) % dimension == 1)
+    ne = sum([(patches(b) % num_cells(), b = 1, size(patches))])
+    nl = maxval([(patches(b) % num_local(), b = 1, size(patches))])
+    allocate(cells(nl, ne), source=0)
+    allocate(sizes(ne), kinds(ne))
     allocate(beta(d, 1), source=0)
-    allocate(cells(patch % num_local(), patch % num_cells()))
-    do e = 1, patch % num_cells()
-       call patch % mapped(e, rule, beta, weight, position, jet, global)
-       cells(:, e) = global
-       volume(global) = volume(global) + sum(weight) / real(size(global), dp)
+    ne = 0
+    do b = 1, size(patches)
+       top  = maxval([(patches(b) % axis(a) % degree, a = 1, patches(b) % dimension)])
+       rule = quadrature_rule(kind, top + 1)
+       do e = 1, patches(b) % num_cells()
+          call patches(b) % mapped(e, rule, beta, weight, position, jet, global)
+          ne = ne + 1
+          cells(1:size(global), ne) = joined(global, b)
+          sizes(ne) = size(global)
+          kinds(ne) = kind
+          volume(joined(global, b)) = volume(joined(global, b)) + sum(weight) / real(size(global), dp)
+       end do
     end do
-    c = mesh_of_points(d, centre, volume, cells, spread(patch % num_local(), 1, patch % num_cells()), &
-         & spread(kind, 1, patch % num_cells()))
+    c = mesh_of_points(d, centre, volume, cells, sizes, kinds)
 
-  contains
-
-    !-----------------------------------------------------------------!
-    ! Returns the Greville abscissa of the function j along the
-    ! parameter a
-    !-----------------------------------------------------------------!
-
-    real(dp) function abscissa(patch, a, j)
-      type(spline_patch), intent(in) :: patch
-      integer           , intent(in) :: a, j
-      real(dp), allocatable          :: g(:)
-      g = patch % axis(a) % greville()
-      abscissa = g(j)
-    end function abscissa
-
-  end function mesh_of_patch
+  end function mesh_of_patches
 
   !===================================================================!
   ! Returns a mesh of the points given, their positions centre, d per

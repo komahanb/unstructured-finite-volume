@@ -45,6 +45,13 @@
 !      omega_h = omega % discretize(time=..., space=control_points(patch))
 !      R_h     = residual % discretize(omega_h, time=..., space=isogeometric(patch))
 !
+! or at the control points of four patches, one a quadrant, each moved
+! the same way and joined to its neighbours along the faces they share,
+! their control points there the same (joined_points),
+!
+!      omega_h = omega % discretize(time=..., space=control_points(patches))
+!      R_h     = residual % discretize(omega_h, time=..., space=isogeometric(patches))
+!
 ! In three coordinates B is the unit cube of hexahedra beside prisms,
 ! its layers along z (mixed.geo with solid = 1), or of hexahedra beside
 ! pyramids, each cube of its half x > 1/2 six of them about its centre
@@ -73,7 +80,12 @@
 !      omega_h = omega % discretize(time=..., space=mesh(file))
 !      R_h     = residual % discretize(omega_h, time=..., space=finite_difference(order=p))
 !
-! its error falling at the order p.
+! its error falling at the order p. The same finite differences at the
+! corners of the square's quadrangles solve u_t - lap u - f = 0 with
+! the values on the faces x = 0, y = 0 and y = 1 and on x = 1 the value
+! or the slope u_x; under the slope the second derivative along x at a
+! point of x = 1 is fitted with the slope as a datum (datum_rows), and
+! the point keeps its law's row, at the order p too.
 !
 ! The flux on x = 1 is also stated with a design, (1 + x/2) u_x
 ! - s q_exact - w = 0 at s = 0.9 and w = 0, its data a load whose rate
@@ -87,7 +99,8 @@
 ! The error falls at the order p + 1 as the cells or the spans are
 ! halved; each case prints its errors and its rate, the splines from 8
 ! spans, where their rates have settled. run.sh makes the meshes,
-! square_q*.msh and square_t*.msh from the square of graph-scheme,
+! square_q*.msh, to 64 a side, and square_t*.msh from the square of
+! graph-scheme,
 ! mixed_s*.msh and mixed_c*.msh from mixed.geo and periodic_*.msh from
 ! periodic.geo.
 !=====================================================================!
@@ -96,7 +109,7 @@ program heat_elements
 
   use util_precision          , only : dp
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, mesh, &
-       &                               nodes, control_points, parameter
+       &                               nodes, control_points, parameter, corners
   use operation_expansion     , only : expansion
   use operation_field         , only : continuous_field, discrete_field, integral
   use operation_field         , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
@@ -126,7 +139,14 @@ program heat_elements
   call converges('the values of degree 3 on a line', 'l', 3, [8, 16], nfail)
   call converges('B-splines of degree 2', 's', 2, [8, 16], nfail)
   call converges('B-splines of degree 3', 's', 3, [8, 16], nfail)
+  call converges('B-splines of degree 2 on four patches joined', 'g', 2, [8, 16], nfail)
+  call converges('B-splines of degree 3 on four patches joined', 'g', 3, [8, 16], nfail)
   call converges('finite differences of order 2, reading u_xy', 'd', 2, [16, 32], nfail, expected=2)
+  call converges('finite differences of order 4, reading u_xy', 'd', 4, [16, 32], nfail, expected=4)
+  call converges('finite differences of order 2, the values on every face', 'v', 2, [16, 32], nfail, expected=2)
+  call converges('finite differences of order 4, the values on every face', 'v', 4, [32, 64], nfail, expected=4)
+  call converges('finite differences of order 2, the slope on x = 1', 'n', 2, [16, 32], nfail, expected=2)
+  call converges('finite differences of order 4, the slope on x = 1', 'n', 4, [16, 32], nfail, expected=4)
   call design_rate(nfail)
   if (nfail > 0) error stop 1
 
@@ -283,6 +303,8 @@ contains
           error(k) = solid_error(method, p, divisions(k))
        else if (method == 'd') then
           error(k) = cross_error(p, divisions(k))
+       else if (method == 'v' .or. method == 'n') then
+          error(k) = difference_face_error(method, p, divisions(k))
        else
           error(k) = heat_error(method, p, divisions(k))
        end if
@@ -303,7 +325,8 @@ contains
   ! Returns the error in L2 over the square at T of the heat equation
   ! by the basis of the method ('q', 't' or 'm', the lattice values of
   ! degree p on the mesh of n cells a side of quadrangles, triangles or
-  ! both; 's', a B-spline patch of degree p of n spans a side)
+  ! both; 's', a B-spline patch of degree p of n spans a side; 'g',
+  ! four patches of degree p joined, n spans a side in all)
   !===================================================================!
 
   real(dp) function heat_error(method, p, n) result(error)
@@ -318,7 +341,7 @@ contains
     type(discrete_field)      :: estimate, solution, functional
     type(discrete_residual)   :: R_h
     type(chain)               :: schemes
-    type(spline_patch)        :: patch
+    type(spline_patch)        :: patch, patches(4)
     real(dp)                  :: J(1)
     integer                   :: k
     character(len=32)         :: file
@@ -327,6 +350,9 @@ contains
     if (method == 's') then
        patch   = moved_square(p, n)
        omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
+    else if (method == 'g') then
+       patches = moved_quadrants(p, n)
+       omega_h = omega % discretize(time=points(num_instants), space=control_points(patches))
     else
        write(file,'(a,a,i0,a)') 'square_', method, n, '.msh'
        if (method == 'm') write(file,'(a,i0,a)') 'mixed_s', n, '.msh'
@@ -359,6 +385,8 @@ contains
     estimate = exact % discretize(omega_h)
     if (method == 's') then
        R_h = residual % discretize(omega_h, time=schemes, space=isogeometric(patch))
+    else if (method == 'g') then
+       R_h = residual % discretize(omega_h, time=schemes, space=isogeometric(patches))
     else
        R_h = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
     end if
@@ -482,6 +510,73 @@ contains
   end function cross_error
 
   !===================================================================!
+  ! Returns the error in L2 over the square at T of u_t - lap u - f = 0
+  ! by the finite differences of the order p at the corners of its
+  ! quadrangles, n a side: the values on the faces x = 0, y = 0 and
+  ! y = 1, and on x = 1 the value ('v') or the slope u_x ('n'), the
+  ! second derivative along x at a point of that face fitted with the
+  ! slope as a datum (datum_rows), the point keeping its law's row. The
+  ! data on the faces are constant in time: the part of u varying in
+  ! time is sin(pi x / 2) sin(pi y) cos(t) under the slope, zero with
+  ! its slope on x = 1, and sin(pi x) sin(pi y) cos(t) under the
+  ! values.
+  !===================================================================!
+
+  real(dp) function difference_face_error(method, p, n) result(error)
+
+    character(len=*), intent(in) :: method
+    integer         , intent(in) :: p, n
+
+    type(continuous_manifold) :: omega
+    type(discrete_manifold)   :: omega_h
+    type(continuous_field)    :: t, x, y, u, u_exact, exact, square, law, law_exact, at_x1
+    type(continuous_residual) :: residual
+    type(discrete_field)      :: estimate, solution, functional
+    type(discrete_residual)   :: R_h
+    type(chain)               :: schemes
+    real(dp)                  :: J(1)
+    integer                   :: k
+    character(len=32)         :: file
+
+    omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('square.geo'))
+    write(file,'(a,i0,a)') 'square_q', n, '.msh'
+    omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))))
+    t       = omega % coordinate('t')
+    x       = omega % coordinate('x')
+    y       = omega % coordinate('y')
+    u_exact = cos(0.7_dp * x + 0.4_dp) * sin(0.9_dp * y + 0.5_dp) + sin(pi * x / 2.0_dp) * sin(pi * y) * cos(t)
+    exact   = continuous_field(omega, [u_exact])
+    ! values on every face: the part varying in time zero on each
+    if (method == 'v') u_exact = cos(0.7_dp * x + 0.4_dp) * sin(0.9_dp * y + 0.5_dp) &
+         &                     + sin(pi * x) * sin(pi * y) * cos(t)
+    exact   = continuous_field(omega, [u_exact])
+    u       = omega % unknown('u')
+    law       = u % derivative([x, x]) + u % derivative([y, y])
+    law_exact = u_exact % derivative([x, x]) + u_exact % derivative([y, y])
+    if (method == 'n') then
+       at_x1 = u % derivative([x]) - forcing(u_exact % derivative([x]))
+    else
+       at_x1 = u - u_exact
+    end if
+    residual = continuous_residual(omega, [u % derivative([t]) - law - forcing(u_exact % derivative([t]) - law_exact)]) &
+         &   + continuous_residual(omega % boundary(t, 0.0_dp), [u - u_exact]) &
+         &   + continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact]) &
+         &   + continuous_residual(omega % boundary(x, 1.0_dp), [at_x1]) &
+         &   + continuous_residual(omega % boundary(y, 0.0_dp), [u - u_exact]) &
+         &   + continuous_residual(omega % boundary(y, 1.0_dp), [u - u_exact])
+    square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
+
+    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    estimate = exact % discretize(omega_h)
+    R_h      = residual % discretize(omega_h, time=schemes, space=finite_difference(order=p))
+    call R_h % minimize(estimate, solution)
+    functional = square % at(solution)
+    call functional % values(J)
+    error = sqrt(2.0_dp * J(1))
+
+  end function difference_face_error
+
+  !===================================================================!
   ! Returns the error in L2 over the line at T of the heat equation by
   ! the lattice values of degree p on n segments
   !===================================================================!
@@ -576,5 +671,54 @@ contains
     patch = patch % refined(2, patch % axis(2) % inserted(knots))
 
   end function moved_square
+
+  !===================================================================!
+  ! Returns the unit square as four patches of degree p, one a quadrant,
+  ! n / 2 spans a side each, n a multiple of 4: each quadrant's geometry
+  ! on two spans, open knots, the control points at their Greville
+  ! abscissae moved by 0.03 sin(2 pi g) along each axis, zero on the
+  ! quadrants' shared faces, then the knots k / n inserted; the patches
+  ! share the control points of the faces between them
+  !
+  !      +-----+-----+
+  !      |  3  |  4  |
+  !      +-----+-----+
+  !      |  1  |  2  |
+  !      +-----+-----+
+  !===================================================================!
+
+  function moved_quadrants(p, n) result(patches)
+
+    integer, intent(in) :: p, n
+    type(spline_patch)  :: patches(4)
+
+    type(knot_vector)     :: axis(2)
+    real(dp), allocatable :: gx(:), gy(:), point(:,:), knots(:)
+    real(dp)              :: low(2)
+    integer               :: b, i, j, m, a
+
+    do b = 1, 4
+       low = 0.5_dp * [real(mod(b - 1, 2), dp), real((b - 1) / 2, dp)]
+       do a = 1, 2
+          axis(a) = knot_vector(p, [spread(low(a), 1, p + 1), [low(a) + 0.25_dp], spread(low(a) + 0.5_dp, 1, p + 1)])
+       end do
+       gx = axis(1) % greville()
+       gy = axis(2) % greville()
+       m  = size(gx)
+       if (allocated(point)) deallocate(point)
+       allocate(point(2, m * m))
+       do i = 1, m
+          do j = 1, m
+             point(:, (i - 1) * m + j) = [gx(i), gy(j)] + 0.03_dp * [sin(2.0_dp * pi * gx(i)), sin(2.0_dp * pi * gy(j))]
+          end do
+       end do
+       patches(b) = spline_patch(axis, point)
+       do a = 1, 2
+          knots = pack([(low(a) + real(i, dp) / n, i = 1, n / 2 - 1)], [(4 * i /= n, i = 1, n / 2 - 1)])
+          patches(b) = patches(b) % refined(a, patches(b) % axis(a) % inserted(knots))
+       end do
+    end do
+
+  end function moved_quadrants
 
 end program heat_elements

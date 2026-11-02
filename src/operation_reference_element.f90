@@ -46,6 +46,17 @@
 !        |             |
 !      1 o-------------o 2
 !
+! Bell's triangle. On a triangle of the plane the vertex jets of the
+! total order two, u, u_x, u_xx, u_y, u_yy and u_xy at each vertex,
+! read the polynomials of degree 5 whose derivative along the normal of
+! each edge is a cubic along it, 18 members, P4 among them: along an
+! edge a member is a quintic read from u, u_t and u_tt at its ends, and
+! its normal derivative a cubic read from u_n and u_nt there, so that
+! the basis is C1 across cells of any shapes. It is not the image of a
+! reference element under the map, the normal's direction not preserved;
+! its basis is formed on each cell in the coordinates of the plane
+! (bell_basis).
+!
 ! The lattice values. The coefficients of degree p are the values at
 ! the nodes of a lattice of the cell, at its vertices, along its edges,
 ! on its faces and inside it: on a segment and a box the product of
@@ -152,6 +163,7 @@ module operation_reference_element
   public :: quadrature_rule, reference_element, element_table
   public :: CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID
   public :: numbered_cells, mapped_point, conormal, composed_jets, taylor_indices, taylor_product, factorial_of
+  public :: bell_basis
 
   ! The kinds of a cell, numbered as a mesh file numbers them
   integer, parameter :: CELL_SEGMENT = 1, CELL_TRIANGLE = 2, CELL_QUADRANGLE = 3, CELL_TETRAHEDRON = 4
@@ -1947,5 +1959,120 @@ contains
        inverse(3, 3) = (j(1, 1) * j(2, 2) - j(1, 2) * j(2, 1)) / determinant
     end if
   end subroutine inverted
+
+  !===================================================================!
+  ! Returns Bell's basis on the triangle of the corners given, at the
+  ! points given: jet(b, k, i, q) the derivative beta(:, b) along x at
+  ! point q of the basis function of the coefficient alpha(:, k) at the
+  ! vertex i. The space is spanned by the 21 monomials xi^a eta^b,
+  ! a + b <= 5, in xi = (x - x_c) / h about the centroid, h the longest
+  ! edge; the basis is dual to the 18 coefficients at the vertices, and
+  ! each member's normal derivative along each edge has no part of the
+  ! Legendre polynomial of degree 4 along it, P4(2s - 1), so that it is
+  ! a cubic there:
+  !
+  !      A(r, m) = L_r(xi^a eta^b),   r the 18 coefficients, then the
+  !                                   3 edges' parts of degree 4
+  !      A C = [I; 0],   phi_k = sum over m of C(m, k) xi^a eta^b
+  !
+  ! Invalid input: a degenerate triangle.
+  !===================================================================!
+
+  function bell_basis(corner, alpha, beta, points) result(jet)
+
+    real(dp), intent(in)  :: corner(:,:), points(:,:)
+    integer , intent(in)  :: alpha(:,:), beta(:,:)
+    real(dp), allocatable :: jet(:,:,:,:)
+
+    type(dense_factorisation) :: factors
+    type(quadrature_rule)     :: along
+    real(dp), allocatable     :: a(:,:), unit(:), c(:,:), column(:), monomials(:)
+    integer , allocatable     :: power(:,:)
+    real(dp)                  :: centre(2), h, xi(2), tangent(2), normal(2), s
+    integer                   :: m, i, k, r, e, w, q, b, nm, nk, p
+
+    allocate(power(2, 0))
+    do p = 0, 5
+       do m = 0, 5 - p
+          power = reshape([power, p, m], [2, size(power, 2) + 1])
+       end do
+    end do
+    nm     = size(power, 2)
+    nk     = size(alpha, 2)
+    centre = sum(corner(1:2, 1:3), dim=2) / 3.0_dp
+    h      = maxval([(norm2(corner(1:2, mod(i, 3) + 1) - corner(1:2, i)), i = 1, 3)])
+    allocate(a(nm, nm), source=0.0_dp)
+    r = 0
+    do i = 1, 3
+       xi = (corner(1:2, i) - centre) / h
+       do k = 1, nk
+          r = r + 1
+          do m = 1, nm
+             a(r, m) = monomial(power(:, m), alpha(:, k), xi) / h**sum(alpha(:, k))
+          end do
+       end do
+    end do
+    along = quadrature_rule(CELL_SEGMENT, 5)
+    do e = 1, 3
+       w       = mod(e, 3) + 1
+       tangent = (corner(1:2, w) - corner(1:2, e)) / norm2(corner(1:2, w) - corner(1:2, e))
+       normal  = [tangent(2), -tangent(1)]
+       r       = r + 1
+       do q = 1, along % num_points()
+          s  = 2.0_dp * along % point(1, q) - 1.0_dp
+          xi = (corner(1:2, e) + along % point(1, q) * (corner(1:2, w) - corner(1:2, e)) - centre) / h
+          do m = 1, nm
+             a(r, m) = a(r, m) + along % weight(q) * (35.0_dp * s**4 - 30.0_dp * s**2 + 3.0_dp) / 8.0_dp &
+                  & * (normal(1) * monomial(power(:, m), [1, 0], xi) + normal(2) * monomial(power(:, m), [0, 1], xi))
+          end do
+       end do
+    end do
+    call factors % factorise(a, 0.0_dp)
+    if (factors % singular()) then
+       error stop 'operation_reference_element: Bell''s element on a degenerate triangle'
+    end if
+    allocate(c(nm, 3 * nk), unit(nm), monomials(nm))
+    do k = 1, 3 * nk
+       unit    = 0.0_dp
+       unit(k) = 1.0_dp
+       call factors % substitute(unit, column, transposed=.false.)
+       c(:, k) = column
+    end do
+    allocate(jet(size(beta, 2), nk, 3, size(points, 2)))
+    do q = 1, size(points, 2)
+       xi = (points(1:2, q) - centre) / h
+       do b = 1, size(beta, 2)
+          do m = 1, nm
+             monomials(m) = monomial(power(:, m), beta(:, b), xi) / h**sum(beta(:, b))
+          end do
+          do i = 1, 3
+             do k = 1, nk
+                jet(b, k, i, q) = dot_product(c(:, (i - 1) * nk + k), monomials)
+             end do
+          end do
+       end do
+    end do
+
+  contains
+
+    ! the derivative of the orders d of xi^p(1) eta^p(2) at xi
+    pure real(dp) function monomial(p, d, at)
+      integer , intent(in) :: p(:), d(:)
+      real(dp), intent(in) :: at(:)
+      integer              :: j, f
+      monomial = 1.0_dp
+      do j = 1, 2
+         if (d(j) > p(j)) then
+            monomial = 0.0_dp
+            return
+         end if
+         do f = 0, d(j) - 1
+            monomial = monomial * real(p(j) - f, dp)
+         end do
+         monomial = monomial * at(j)**(p(j) - d(j))
+      end do
+    end function monomial
+
+  end function bell_basis
 
 end module operation_reference_element

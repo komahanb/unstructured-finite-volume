@@ -80,8 +80,8 @@ module operation_derivative_approximation
   ! axes, by total order. stated is the highest order of the
   ! derivatives along space that a condition on a face states as a
   ! row, the order of the coefficients the law determines, one below
-  ! the highest order of its flux form; a condition on a higher
-  ! derivative is natural:
+  ! the highest order of its flux form; a condition reading a
+  ! derivative of a higher order along its face's normals is natural:
   !
   !   beta, two axes,    0      1    2     3    4     5
   !   derivatives 2      value  d_x  d_xx  d_y  d_yy  d_xy
@@ -113,6 +113,9 @@ module operation_derivative_approximation
      integer :: order       = 0
      integer :: derivatives = 0
      integer :: stated      = 0
+     ! the highest total order of the coefficients, as Bell's 2-jets;
+     ! zero for every derivative of an order to order along each axis
+     integer :: total       = 0
      integer , allocatable :: node(:,:)
      real(dp), allocatable :: weight(:,:)
      real(dp), allocatable :: position(:,:,:)
@@ -158,6 +161,8 @@ module operation_derivative_approximation
      procedure :: elements
      procedure :: face_rows
      procedure :: face_quadrature
+     procedure :: datum_rows
+     procedure :: fits_datum
 
   end type derivative_approximation
 
@@ -349,6 +354,36 @@ contains
   end subroutine face_rows
 
   !===================================================================!
+  ! Returns the rows of the derivative of one order along one axis at
+  ! the cells at alone, each fit reading beside the values the
+  ! derivative datum (a multi-index) at its cell, a slope a condition
+  ! on a face states there: weights(k) the datum's weight in the row of
+  ! at(k). A method that fits no datum returns none, weights
+  ! unallocated: a condition on a derivative then moves its difference
+  ! relation into a law's row.
+  !===================================================================!
+
+  function datum_rows(this, cells, axis, derivative, datum, at, weights) result(rows)
+    class(derivative_approximation), intent(in)  :: this
+    type(mesh)                     , intent(in)  :: cells
+    integer                        , intent(in)  :: axis, derivative, datum(:), at(:)
+    real(dp), allocatable          , intent(out) :: weights(:)
+    type(stencil)                                :: rows
+    associate (u1 => this, u2 => cells, u3 => axis, u4 => derivative, u5 => datum, u6 => at); end associate
+    rows = stencil([integer ::], [integer ::], [real(dp) ::], spread(0.0_dp, 1, cells % num_vertices()), 'no datum')
+  end function datum_rows
+
+  !===================================================================!
+  ! Returns whether the method fits a derivative datum (datum_rows)
+  !===================================================================!
+
+  pure logical function fits_datum(this)
+    class(derivative_approximation), intent(in) :: this
+    associate (u1 => this); end associate
+    fits_datum = .false.
+  end function fits_datum
+
+  !===================================================================!
   ! Returns the quadrature of a face of the region, the nodes on_face on
   ! it: each point of the face's rule a site, an element of one
   ! quadrature point over the nodes of the cell it lies on, of the
@@ -432,7 +467,8 @@ contains
 
   pure subroutine indexed(this)
     class(element_quadrature), intent(inout) :: this
-    this % alpha = jet_indices(this % dimension, this % dimension * this % order, this % order)
+    this % alpha = jet_indices(this % dimension, merge(this % total, this % dimension * this % order, &
+         & this % total > 0), this % order)
     this % beta  = jet_indices(this % dimension, this % derivatives, this % derivatives)
   end subroutine indexed
 

@@ -1681,19 +1681,21 @@ contains
   ! time. Without time: the orders zero to order along the first
   ! coordinate and one to order along the others. Then the derivatives
   ! along several coordinates of space, each order one to order, the
-  ! vertex jets of the order, the twist u_xy at order one in the plane.
-  ! Its layout is the tuple of a node.
+  ! vertex jets of the order, the twist u_xy at order one in the plane;
+  ! where total is given, those of a total order to total alone, u_xy
+  ! among Bell's 2-jets. Its layout is the tuple of a node.
   !
   !      time and x, order 2, u of degree 1 in t
   !      reads   u, u_t, u_x, u_tx, u_xx, u_txx
   !      tuple   [ u  u_t | u_x  u_xx | u_tx  u_txx ]
   !===================================================================!
 
-  function coefficient_form(x, space, last, order) result(this)
+  function coefficient_form(x, space, last, order, total) result(this)
 
-    type(expression), intent(in) :: x
-    integer         , intent(in) :: space, last, order
-    type(expression)             :: this
+    type(expression), intent(in)           :: x
+    integer         , intent(in)           :: space, last, order
+    integer         , intent(in), optional :: total
+    type(expression)                       :: this
 
     integer, allocatable :: gamma(:), index(:)
     integer              :: f, a, c, k, top
@@ -1731,6 +1733,9 @@ contains
           if (k < 1) exit
           gamma(k) = gamma(k) + 1
           if (count(gamma > 0) < 2) cycle
+          if (present(total)) then
+             if (total > 0 .and. sum(gamma) > total) cycle
+          end if
           do a = 0, top
              allocate(index(last), source=0)
              index(space:last) = gamma

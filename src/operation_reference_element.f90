@@ -15,8 +15,11 @@
 !      space         polynomials: P_p on a simplex; on a segment and a
 !                    box Q_n, every product of powers each at most n;
 !                    on a prism P_p of the triangle times P_p of the
-!                    segment; on a pyramid 1, x, y, z and the rational
-!                    x y / (1 - z), its values at the vertices
+!                    segment; on a pyramid the rational space of
+!                    Bergot, Cohen and Durufle, x^i y^j z^m /
+!                    (1 - z)^min(i, j) with i, j <= p and
+!                    m <= p - max(i, j), P_p within it, at degree one
+!                    1, x, y, z and x y / (1 - z)
 !      functionals   the coefficients: L_c(f) = d^alpha_c f at the
 !                    vertex v_c
 !
@@ -50,8 +53,14 @@
 ! spectral element; on a simplex the lattice of the barycentric indices
 ! summing to p, each node placed by its support alone, the
 ! Gauss-Lobatto points along every edge (simplex_node), the space P_p;
-! on a prism the triangle's lattice times the segment's. Degree one is
-! the values at the vertices.
+! on a prism the triangle's lattice times the segment's; on a pyramid
+! by levels along z, the base the square's lattice, the slanted faces
+! and edges the simplex's, and inside at the height of the k-th
+! Gauss-Lobatto point the lattice of the square of degree p - k scaled
+! by 1 - z, (p + 1)(p + 2)(2p + 3) / 6 nodes, as many as the space has
+! members, a member's value at the apex its limit. The pyramid's space
+! is in H1, its second derivatives of the order 1 / (1 - z) toward the
+! apex. Degree one is the values at the vertices.
 !
 !      quadrangle, degree 3            triangle, degree 3
 !
@@ -101,7 +110,13 @@
 ! space among them: with J = dx / dxi, the metric G = J^T J, the
 ! measure sqrt(det G), P = J G^-1 and the connection P^T d2x/dxi2, the
 ! gradient along the cell P dphi/dxi and the Hessian P (d2phi/dxi2 -
-! Gamma^k dphi/dxi_k) P^T (mapped, mapped_point). An element whose
+! Gamma^k dphi/dxi_k) P^T (mapped, mapped_point). Above the second
+! order, in a space of the cell's own dimension, the derivatives along
+! x are the Taylor jets': the map's jet about the point reversed as a
+! series to xi(x), and each basis function's jet composed with it
+! (composed_jets), so that a law of the sixth order is tested with the
+! third derivatives of its test functions through a curved map. An
+! element whose
 ! coefficients read derivatives keeps the family of its functionals
 ! only under a scaling along the axes, x = x_1 + h xi componentwise, so
 ! its cell is the reference cell scaled (on a line every cell is), and
@@ -136,7 +151,7 @@ module operation_reference_element
 
   public :: quadrature_rule, reference_element, element_table
   public :: CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID
-  public :: numbered_cells, mapped_point, conormal
+  public :: numbered_cells, mapped_point, conormal, composed_jets, taylor_indices, taylor_product, factorial_of
 
   ! The kinds of a cell, numbered as a mesh file numbers them
   integer, parameter :: CELL_SEGMENT = 1, CELL_TRIANGLE = 2, CELL_QUADRANGLE = 3, CELL_TETRAHEDRON = 4
@@ -445,10 +460,6 @@ contains
             &products of the segment''s, are of a segment or a box; order = ', order
        error stop trim(message)
     end if
-    if (kind == CELL_PYRAMID .and. this % degree > 1) then
-       error stop 'operation_reference_element: the pyramid is of degree one, its space rational, 1, x, y, z and &
-            &x y / (1 - z); the conforming spaces of a higher degree are rational families of their own'
-    end if
     d  = size(this % vertex, 1)
     nv = size(this % vertex, 2)
     this % dimension = d
@@ -485,11 +496,36 @@ contains
     ! of a polynomial form of every power at most p, the degree of the
     ! space along an axis
     top = this % degree_of_space()
-    if (kind == CELL_PYRAMID) then
+    if (kind == CELL_PYRAMID .and. this % degree == 1) then
        ! the polynomials of the pyramid's space, P1; its basis is the
        ! rational one of pyramid_jet, beside them x y / (1 - z)
        this % shape  = polynomial_form(1, d)
        this % active = [(j, j = 1, d + 1)]
+       return
+    else if (kind == CELL_PYRAMID) then
+       ! the polynomials of the pyramid's space, P_p; the space itself
+       ! is rational (pyramid_members), its basis dual to the values at
+       ! the lattice's nodes
+       this % shape  = polynomial_form(top, d)
+       this % active = [(j, j = 1, this % shape % num_members())]
+       np = size(this % at)
+       allocate(a(np, np), unit(np), this % dual(np, np))
+       do c = 1, np
+          a(c, :) = pyramid_members(this % node(:, c), [0, 0, 0], top)
+       end do
+       if (size(a, 2) /= np) then
+          error stop 'operation_reference_element: the pyramid''s space has as many members as its lattice has nodes'
+       end if
+       call factors % factorise(a, 0.0_dp)
+       if (factors % singular()) then
+          error stop 'operation_reference_element: the values at the pyramid''s nodes do not determine its space'
+       end if
+       do c = 1, np
+          unit    = 0.0_dp
+          unit(c) = 1.0_dp
+          call factors % substitute(unit, coefficients, transposed=.false.)
+          this % dual(:, c) = coefficients
+       end do
        return
     else if (this % simplex()) then
        this % shape  = polynomial_form(top, d)
@@ -559,6 +595,8 @@ contains
        nf = merge((p + 1) * (p + 2) / 2, (p + 1) * (p + 2) * (p + 3) / 6, d == 2)
     case (CELL_PRISM)
        nf = (p + 1) * (p + 2) / 2 * (p + 1)
+    case (CELL_PYRAMID)
+       nf = (p + 1) * (p + 2) * (2 * p + 3) / 6
     case default
        nf = (p + 1)**d
     end select
@@ -604,6 +642,39 @@ contains
              do v = 1, 3
                 this % support(v, c)     = triangle(v, t) * (p - k)
                 this % support(v + 3, c) = triangle(v, t) * k
+             end do
+          end do
+       end do
+    case (CELL_PYRAMID)
+       ! level k of p + 1 - k by p + 1 - k nodes (i, j): the base the
+       ! square's Gauss-Lobatto product, the apex at the top; a node of
+       ! the triangles or their edges placed by its support as the
+       ! simplices place theirs, its support on (V1, ..., V5)
+       ! ((p-k-i)(p-k-j), i(p-k-j), i j, (p-k-i) j, k(p-k)) over p - k;
+       ! inside, at the Gauss-Lobatto point k along z, the level's own
+       ! product of p + 1 - k points scaled by 1 - z
+       c = 0
+       do z = 0, p
+          do b = 0, p - z
+             do a = 0, p - z
+                c = c + 1
+                if (z == p) then
+                   this % support(:, c) = [0, 0, 0, 0, 1]
+                   this % node(:, c)    = this % vertex(:, 5)
+                   cycle
+                end if
+                this % support(:, c) = [(p - z - a) * (p - z - b), a * (p - z - b), a * b, (p - z - a) * b, z * (p - z)]
+                if (z == 0) then
+                   this % node(:, c) = [lobatto(a + 1), lobatto(b + 1), 0.0_dp]
+                else if (count(this % support(:, c) > 0) <= 3) then
+                   lambda = this % support(:, c) / (p - z)
+                   place  = simplex_node(pack(lambda, lambda > 0), lobatto)
+                   this % node(:, c) = matmul(this % vertex(:, pack([(v, v = 1, 5)], lambda > 0)), place)
+                else
+                   place = lobatto_nodes(p - z)
+                   this % node(:, c) = [(1.0_dp - lobatto(z + 1)) * place(a + 1), &
+                        & (1.0_dp - lobatto(z + 1)) * place(b + 1), lobatto(z + 1)]
+                end if
              end do
           end do
        end do
@@ -958,8 +1029,16 @@ contains
     real(dp), allocatable :: dphi(:)
     integer               :: c
 
-    if (this % kind == CELL_PYRAMID) then
+    if (this % kind == CELL_PYRAMID .and. this % degree == 1) then
        values = pyramid_jet(xi, beta)
+       return
+    end if
+    if (this % kind == CELL_PYRAMID) then
+       dphi = pyramid_members(xi, beta, this % degree)
+       allocate(values(this % num_coefficients()))
+       do c = 1, this % num_coefficients()
+          values(c) = dot_product(this % dual(:, c), dphi)
+       end do
        return
     end if
     allocate(dphi(this % shape % num_members()), values(this % num_coefficients()))
@@ -971,6 +1050,90 @@ contains
   end function jet
 
   !===================================================================!
+  ! Returns the derivative beta at xi of every member of the pyramid's
+  ! space of degree p, that of Bergot, Cohen and Durufle,
+  !
+  !      x^i y^j z^m / (1 - z)^min(i, j),   0 <= i, j <= p,  0 <= m <= p - max(i, j),
+  !
+  ! i outer, then j, then m: in the cube's coordinates a = x / (1 - z),
+  ! b = y / (1 - z), c = z the products a^i b^j (1 - c)^max(i, j) c^m,
+  ! of dimension (p + 1)(p + 2)(2p + 3) / 6, P_p within it, its traces
+  ! Q_p on the square and P_p on each triangle, so that it meets the
+  ! hexahedra and the tetrahedra beside it, rational and in H1, its
+  ! gradients bounded and its second derivatives of the order
+  ! 1 / (1 - z). At the apex a member's value is its limit, one for
+  ! i = j = 0 and zero otherwise; a derivative there has none.
+  ! Along z, d^n (1 - z)^-r = r (r + 1) ... (r + n - 1) (1 - z)^-(r + n).
+  !===================================================================!
+
+  pure function pyramid_members(xi, beta, p) result(values)
+
+    real(dp), intent(in)  :: xi(:)
+    integer , intent(in)  :: beta(:), p
+    real(dp), allocatable :: values(:)
+
+    real(dp) :: s, along_x, along_y, along_z, term, rising
+    integer  :: i, j, m, r, l, k, c
+
+    allocate(values((p + 1) * (p + 2) * (2 * p + 3) / 6))
+    s = 1.0_dp - xi(3)
+    c = 0
+    do i = 0, p
+       do j = 0, p
+          do m = 0, p - max(i, j)
+             c = c + 1
+             if (s <= 0.0_dp) then
+                if (any(beta /= 0)) error stop 'operation_reference_element: a derivative of the pyramid''s space &
+                     &at its apex has no value'
+                values(c) = merge(1.0_dp, 0.0_dp, i == 0 .and. j == 0)
+                cycle
+             end if
+             r = min(i, j)
+             along_x = monomial(xi(1), i, beta(1))
+             along_y = monomial(xi(2), j, beta(2))
+             ! d^beta3 (z^m s^-r), by Leibniz
+             along_z = 0.0_dp
+             do l = 0, min(beta(3), m)
+                rising = 1.0_dp
+                do k = 0, beta(3) - l - 1
+                   rising = rising * real(r + k, dp)
+                end do
+                term = binomial(beta(3), l) * monomial(xi(3), m, l) * rising * s**(-r - (beta(3) - l))
+                along_z = along_z + term
+             end do
+             values(c) = along_x * along_y * along_z
+          end do
+       end do
+    end do
+
+  contains
+
+    ! the derivative of order n of t^e
+    pure real(dp) function monomial(t, e, n)
+      real(dp), intent(in) :: t
+      integer , intent(in) :: e, n
+      integer              :: q
+      monomial = 0.0_dp
+      if (n > e) return
+      monomial = t**(e - n)
+      do q = e - n + 1, e
+         monomial = monomial * real(q, dp)
+      end do
+    end function monomial
+
+    ! the binomial coefficient
+    pure real(dp) function binomial(n, q)
+      integer, intent(in) :: n, q
+      integer             :: t
+      binomial = 1.0_dp
+      do t = 1, q
+         binomial = binomial * real(n - q + t, dp) / real(t, dp)
+      end do
+    end function binomial
+
+  end function pyramid_members
+
+  !===================================================================!
   ! Returns the derivative beta of the basis of the pyramid of the unit
   ! square and the apex (0, 0, 1) at xi, its values at the vertices: with
   ! s = 1 - z and q = x y / s,
@@ -979,7 +1142,8 @@ contains
   !      psi_4 = y - q            psi_5 = z
   !
   ! linear on each triangular face and bilinear on the square, so that it
-  ! meets the tetrahedra and the hexahedra beside it; the derivative of
+  ! meets the tetrahedra and the hexahedra beside it, q zero at the apex,
+  ! its limit there; the derivative of
   ! q of the orders (a, b, c) is that of x^a, of y^b and of s^-1, c! s^-(c+1)
   ! along z, times one another
   !===================================================================!
@@ -995,9 +1159,13 @@ contains
 
     s     = 1.0_dp - xi(3)
     order = sum(beta)
-    ! the derivative of q
+    ! the derivative of q; at the apex q's value is its limit, zero,
+    ! and a derivative there has none
     q = 0.0_dp
-    if (beta(1) <= 1 .and. beta(2) <= 1) then
+    if (s <= 0.0_dp .and. order > 0) then
+       error stop 'operation_reference_element: a derivative of the pyramid''s basis at its apex has no value'
+    end if
+    if (s > 0.0_dp .and. beta(1) <= 1 .and. beta(2) <= 1) then
        q = merge(1.0_dp, xi(1), beta(1) == 1) * merge(1.0_dp, xi(2), beta(2) == 1)
        do k = 1, beta(3)
           q = q * real(k, dp)
@@ -1150,9 +1318,11 @@ contains
     real(dp), allocatable, intent(out)           :: weight(:), position(:,:), jet(:,:,:)
     real(dp), allocatable, intent(out), optional :: tangent(:,:,:), curvature(:,:,:)
 
-    real(dp), allocatable :: h(:), tangent_at(:,:), curvature_at(:,:)
+    real(dp), allocatable :: h(:), tangent_at(:,:), curvature_at(:,:), low_jet(:,:), high_jet(:,:)
+    real(dp), allocatable :: basis_taylor(:,:), geometry_taylor(:,:)
+    integer , allocatable :: low(:), high(:), set(:,:)
     real(dp)              :: scale, size_of
-    integer               :: d, n, nv, ng, nf, nq, nb, nh, q, b, c, ax, v
+    integer               :: d, n, nv, ng, nf, nq, nb, nh, q, b, c, ax, v, k
     logical               :: scaling
 
     associate (el => this % element, rule => this % rule)
@@ -1179,17 +1349,34 @@ contains
 
       if (.not. scaling) then
 
-         ! By the geometry
-         if (any(sum(this % beta, dim=1) > 2)) then
-            error stop 'operation_reference_element: a cell mapped by its geometry has the derivatives of the &
-                 &basis to the second'
+         ! By the geometry: the derivatives to the second by the chain
+         ! rule, those above by the Taylor jets (composed_jets)
+         low  = pack([(b, b = 1, nb)], sum(this % beta, dim=1) <= 2)
+         high = pack([(b, b = 1, nb)], sum(this % beta, dim=1) > 2)
+         if (size(high) > 0 .and. n /= d) then
+            error stop 'operation_reference_element: a cell in a space of a higher dimension than its own has the &
+                 &derivatives of its basis along it to the second; above, they are covariant derivatives, which the &
+                 &map does not form'
          end if
-         allocate(tangent_at(n, d), curvature_at(n, nh))
+         if (size(high) > 0) then
+            set = taylor_indices(d, maxval(sum(this % beta, dim=1)))
+            allocate(basis_taylor(size(set, 2), nf), geometry_taylor(size(set, 2), ng), high_jet(size(high), nf))
+         end if
+         allocate(tangent_at(n, d), curvature_at(n, nh), low_jet(size(low), nf))
          do q = 1, nq
             call mapped_point(coordinates, rule % weight(q), this % value(:, q), this % slope(:, :, q), &
                  & this % second(:, :, q), this % geometry_value(:, q), this % geometry_slope(:, :, q), &
-                 & this % geometry_second(:, :, q), this % beta, weight(q), position(:, q), jet(:, :, q), &
+                 & this % geometry_second(:, :, q), this % beta(:, low), weight(q), position(:, q), low_jet, &
                  & tangent_at, curvature_at)
+            jet(low, :, q) = low_jet
+            if (size(high) > 0) then
+               do k = 1, size(set, 2)
+                  basis_taylor(k, :)    = el % jet(rule % point(:, q), set(:, k)) / factorial_of(set(:, k))
+                  geometry_taylor(k, :) = this % geometry % jet(rule % point(:, q), set(:, k)) / factorial_of(set(:, k))
+               end do
+               call composed_jets(coordinates, basis_taylor, geometry_taylor, set, this % beta(:, high), high_jet)
+               jet(high, :, q) = high_jet
+            end if
             if (present(tangent)) tangent(:, :, q) = tangent_at
             if (present(curvature)) curvature(:, :, q) = curvature_at
          end do
@@ -1415,6 +1602,202 @@ contains
     end do
     if (dot_product(normal, outward) < 0.0_dp) normal = -normal
   end subroutine conormal
+
+  !===================================================================!
+  ! Returns the multi-indices of d axes of a total order to top, one
+  ! column each, by total order and within one the first axis's order
+  ! the highest: the places of a Taylor jet's coefficients
+  !
+  !      d 2, top 2     (0,0) (1,0) (0,1) (2,0) (1,1) (0,2)
+  !===================================================================!
+
+  pure function taylor_indices(d, top) result(set)
+
+    integer, intent(in)  :: d, top
+    integer, allocatable :: set(:,:)
+
+    integer, allocatable :: gamma(:)
+    integer              :: s, k
+
+    allocate(set(d, 0))
+    do s = 0, top
+       allocate(gamma(d), source=0)
+       gamma(1) = s
+       do
+          set = reshape([set, gamma], [d, size(set, 2) + 1])
+          ! the next of total order s: move one order from the last
+          ! axis that has one, after the first, to its right
+          k = d - 1
+          do while (k >= 1)
+             if (gamma(k) > 0) exit
+             k = k - 1
+          end do
+          if (k < 1) exit
+          gamma(k)     = gamma(k) - 1
+          gamma(k + 1) = sum(gamma(k + 1:)) + 1
+          gamma(k + 2:) = 0
+       end do
+       deallocate(gamma)
+    end do
+
+  end function taylor_indices
+
+  !===================================================================!
+  ! Returns the product of two Taylor jets of the multi-indices given,
+  ! truncated past the highest total order
+  !===================================================================!
+
+  pure function taylor_product(a, b, set) result(c)
+
+    real(dp), intent(in) :: a(:), b(:)
+    integer , intent(in) :: set(:,:)
+    real(dp)             :: c(size(a))
+
+    integer :: i, j, k, top
+
+    top = maxval(sum(set, dim=1))
+    c = 0.0_dp
+    do i = 1, size(a)
+       if (a(i) == 0.0_dp) cycle
+       do j = 1, size(b)
+          if (b(j) == 0.0_dp) cycle
+          if (sum(set(:, i)) + sum(set(:, j)) > top) cycle
+          do k = 1, size(set, 2)
+             if (all(set(:, k) == set(:, i) + set(:, j))) then
+                c(k) = c(k) + a(i) * b(j)
+                exit
+             end if
+          end do
+       end do
+    end do
+
+  end function taylor_product
+
+  !===================================================================!
+  ! Maps the derivatives of any order of a basis at one point by a
+  ! geometry in a space of the cell's own dimension, through Taylor
+  ! jets: basis(k, c) and geometry(k, i) the coefficients
+  ! d^gamma f / gamma! about the point of the basis function c and of
+  ! the geometry's coefficient i, gamma = set(:, k) (taylor_indices);
+  ! the geometry's jet x(xi) inverted to xi(x) by the reversion of its
+  ! series, and each basis function's jet composed with it. Returns
+  ! jet(b, c), the derivative beta(:, b) along x of the function c.
+  !
+  !      x - x0  = J dxi + sum over |gamma| >= 2 of X_gamma dxi^gamma
+  !      dxi     = J^-1 (dx - sum over |gamma| >= 2 of X_gamma dxi^gamma),  top - 1 times
+  !      phi     = sum over gamma of Phi_gamma dxi^gamma,   d^beta phi = beta! [dx^beta] phi
+  !
+  ! Invalid input: a degenerate map.
+  !===================================================================!
+
+  subroutine composed_jets(coordinates, basis, geometry, set, beta, jet)
+
+    real(dp), intent(in)  :: coordinates(:,:), basis(:,:), geometry(:,:)
+    integer , intent(in)  :: set(:,:), beta(:,:)
+    real(dp), intent(out) :: jet(:,:)
+
+    real(dp), allocatable :: x(:,:), dxi(:,:), power(:,:), image(:,:), composed(:)
+    real(dp)              :: jacobian(3, 3), inverse(3, 3), determinant, factorial
+    integer               :: d, nk, top, k, a, r, i, c, b, m, from, kb
+
+    d   = size(set, 1)
+    nk  = size(set, 2)
+    top = maxval(sum(set, dim=1))
+    ! the geometry's jet, and its jacobian
+    x = matmul(coordinates(1:d, :), transpose(geometry))
+    jacobian = 0.0_dp
+    do r = 1, d
+       jacobian(1:d, r) = x(:, place(unit_vector(r, d)))
+    end do
+    call inverted(jacobian, d, inverse, determinant)
+    if (abs(determinant) <= epsilon(1.0_dp) * maxval(abs(jacobian(1:d, 1:d)))**d) then
+       error stop 'operation_reference_element: a cell is degenerate'
+    end if
+    ! the reversion: dxi(:, k) the jet of the k-th parameter in dx
+    allocate(dxi(nk, d), image(nk, d), power(nk, nk))
+    dxi = 0.0_dp
+    do k = 1, d
+       do a = 1, d
+          dxi(place(unit_vector(a, d)), k) = inverse(k, a)
+       end do
+    end do
+    do m = 2, top
+       call powers()
+       ! dx less the geometry's terms of the second order and above
+       image = 0.0_dp
+       do a = 1, d
+          image(place(unit_vector(a, d)), a) = 1.0_dp
+       end do
+       do i = 1, nk
+          if (sum(set(:, i)) < 2) cycle
+          do a = 1, d
+             image(:, a) = image(:, a) - x(a, i) * power(:, i)
+          end do
+       end do
+       dxi = matmul(image, transpose(inverse(1:d, 1:d)))
+    end do
+    call powers()
+    ! each basis function's jet composed with the parameters' jets
+    allocate(composed(nk))
+    do c = 1, size(basis, 2)
+       composed = matmul(power, basis(:, c))
+       do b = 1, size(beta, 2)
+          kb = place(beta(1:d, b))
+          factorial = 1.0_dp
+          do a = 1, d
+             do i = 2, beta(a, b)
+                factorial = factorial * real(i, dp)
+             end do
+          end do
+          jet(b, c) = 0.0_dp
+          if (kb > 0) jet(b, c) = factorial * composed(kb)
+       end do
+    end do
+
+  contains
+
+    ! the place of a multi-index among set's, zero for none
+    pure integer function place(gamma)
+      integer, intent(in) :: gamma(:)
+      integer             :: j
+      place = 0
+      do j = 1, nk
+         if (all(set(:, j) == gamma)) then
+            place = j
+            return
+         end if
+      end do
+    end function place
+
+    ! power(:, k) the jet of dxi^set(:, k), from the powers of lower
+    ! total order times one parameter's jet
+    subroutine powers()
+      integer :: j, q
+      power = 0.0_dp
+      power(1, 1) = 1.0_dp
+      do j = 2, nk
+         q    = findloc(set(:, j) > 0, .true., dim=1)
+         from = place(set(:, j) - unit_vector(q, d))
+         power(:, j) = taylor_product(power(:, from), dxi(:, q), set)
+      end do
+    end subroutine powers
+
+  end subroutine composed_jets
+
+  !===================================================================!
+  ! Returns the factorial of a multi-index, the product of its orders'
+  !===================================================================!
+
+  pure real(dp) function factorial_of(gamma) result(f)
+    integer, intent(in) :: gamma(:)
+    integer             :: a, i
+    f = 1.0_dp
+    do a = 1, size(gamma)
+       do i = 2, gamma(a)
+          f = f * real(i, dp)
+       end do
+    end do
+  end function factorial_of
 
   !===================================================================!
   ! Maps the jets of a basis at one point by a geometry, the chain rule

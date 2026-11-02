@@ -70,7 +70,7 @@ module operation_lagrangian
   use operation_expression              , only : operator(+), operator(-), operator(*), unknown, partial_derivative
   use operation_expression              , only : expression_vertex, VERTEX_LEAF, ARGUMENT_STATE, FIRST_COORDINATE
   use operation_expression              , only : ALONG_SEVERAL, orders_of
-  use operation_expression              , only : ARGUMENT_DESIGN, total_derivative
+  use operation_expression              , only : ARGUMENT_DESIGN, total_derivative, partial_in_design
   use operation_domain                  , only : continuous_domain, discrete_domain
   use util_derivative_terms             , only : max_subset_width, derivative_terms, mixed_partial, coefficient, symmetric_terms
   use util_derivative_terms             , only : value
@@ -489,6 +489,7 @@ module operation_lagrangian
      procedure, private :: site_gradient
      procedure, private :: coefficient_derivative
      procedure, private :: fixed_coefficient
+     procedure, private :: condition_rows
      procedure, private :: projected_datum
      ! The minimand, what the minimization reads
      procedure :: num_blocks           => march_blocks
@@ -7772,7 +7773,9 @@ contains
     real(dp), allocatable :: position(:)
     logical , allocatable :: attributed(:)
     real(dp)              :: tau
-    integer               :: node, el_cell, qp, i0, k0, row_field, row_order, kd
+    integer               :: node, el_cell, qp, i0, k0, row_field, row_order, kd, l, coefficient
+    integer , allocatable :: row_node(:)
+    logical , allocatable :: is_fixed(:)
 
     stride = this % rule % num_components()
     nf     = this % manifold % num_unknowns
@@ -7810,15 +7813,15 @@ contains
        if (allocated(this % elements)) then
           ! projected: the rows of the coefficients the condition fixes at
           ! the nodes on the face
-          on_face = this % points_on_face(j)
           do i = 1, size(this % condition(j) % equation)
+             call this % condition_rows(j, i, row_node, coefficient, f)
              do m = 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
-                do node = 1, size(on_face)
-                   row = this % fixed_coefficient(j, i, f, equation_row, moment_kind(m, blk % first, blk % depth, &
-                        & blk % instant_moment, blk % implicit_moment))
-                   if (row < 0) cycle
-                   row = blk % tuple_at(m, on_face(node)) + row + 1
-                   if (blk % rows % prescribed_row(row)) occupied(row) = .true.
+                row = this % fixed_coefficient(j, i, f, coefficient, equation_row, moment_kind(m, blk % first, &
+                     & blk % depth, blk % instant_moment, blk % implicit_moment))
+                if (row < 0) cycle
+                do node = 1, size(row_node)
+                   q = blk % tuple_at(m, row_node(node)) + row + 1
+                   if (blk % rows % prescribed_row(q)) occupied(q) = .true.
                 end do
              end do
           end do
@@ -7910,23 +7913,42 @@ contains
        else if (this % condition(j) % manifold % is_space_face() .and. allocated(this % elements)) then
           ! projected: the multiplier of the row the condition takes at
           ! the nodes on the face, summed over the nodes; a node on
-          ! several faces belongs to the condition stated first
-          on_face = this % points_on_face(j)
+          ! several faces belongs to the condition stated first. A
+          ! natural condition takes no row: its multiplier is the sum
+          ! over its loads of the multiplier of each load's row times
+          ! the load's partial in the condition (natural_load), a row
+          ! another condition takes aside, whose load has no effect.
           if (.not. allocated(attributed)) allocate(attributed(size(mu, 1)), source=.false.)
           do i = 1, size(this % condition(j) % equation)
              g = g + 1
+             call this % condition_rows(j, i, row_node, coefficient, f)
              do k = depth + 1, n
                 moments_of_step = blk % step_moments(k)
                 do mm = 1, size(moments_of_step)
                    m = moments_of_step(mm)
-                   do node = 1, size(on_face)
-                      row = this % fixed_coefficient(j, i, f, equation_row, moment_kind(m, first, depth, &
-                           & blk % instant_moment, blk % implicit_moment))
-                      if (row < 0) cycle
-                      row = blk % tuple_at(m, on_face(node)) + row + 1
-                      if (.not. blk % rows % prescribed_row(row) .or. attributed(row)) cycle
-                      attributed(row) = .true.
-                      gauge(first + k - 1, g, column) = gauge(first + k - 1, g, column) + mu(row, o)
+                   if (coefficient < 0) then
+                      associate (pr => blk % rows % projected)
+                        if (allocated(pr % load_unit)) then
+                           if (.not. allocated(is_fixed)) is_fixed = blk % rows % fixed_indicator()
+                           do l = 1, size(pr % load_unit)
+                              if (pr % load_condition(l) /= j .or. pr % load_equation(l) /= i .or. &
+                                   & pr % load_moment(l) /= m) cycle
+                              q = blk % rows % at(pr % load_point(l)) + pr % load_row(l) + 1
+                              if (is_fixed(q)) cycle
+                              gauge(first + k - 1, g, column) = gauge(first + k - 1, g, column) + mu(q, o) * pr % load_unit(l)
+                           end do
+                        end if
+                      end associate
+                      cycle
+                   end if
+                   row = this % fixed_coefficient(j, i, f, coefficient, equation_row, moment_kind(m, first, depth, &
+                        & blk % instant_moment, blk % implicit_moment))
+                   if (row < 0) cycle
+                   do node = 1, size(row_node)
+                      q = blk % tuple_at(m, row_node(node)) + row + 1
+                      if (.not. blk % rows % prescribed_row(q) .or. attributed(q)) cycle
+                      attributed(q) = .true.
+                      gauge(first + k - 1, g, column) = gauge(first + k - 1, g, column) + mu(q, o)
                    end do
                 end do
              end do
@@ -8271,6 +8293,24 @@ contains
             end do
          end do
       end do
+      ! the natural loads along the design's direction: their rate at
+      ! the first order, none above where the data are affine in it
+      if (allocated(pr % load_rate)) then
+         if (m > 1 .and. .not. pr % load_affine .and. any(pr % load_rate /= 0.0_dp)) then
+            error stop 'operation_lagrangian: the design rate of a natural condition''s data not affine in the &
+                 &design is stated to first order, as a fixed value''s'
+         end if
+         if (m == 1) then
+            do n = 1, size(pr % load_point)
+               p = pr % load_point(n)
+               if (p < 1) cycle
+               if (owner(p) /= this_image()) cycle
+               row = rows % at(p) + pr % load_row(n) + 1
+               if (is_fixed(row)) cycle
+               source(row) = source(row) - dot_product(pr % load_rate(:, n), seed)
+            end do
+         end if
+      end if
     end associate
     if (any(owner /= this_image())) call co_sum(source)
     b = b + source
@@ -8450,6 +8490,29 @@ contains
             end do
          end do
       end do
+      ! the natural loads, of the design rates of their data: affine in
+      ! the design, a load's rate is the same along it at every order
+      if (allocated(pr % load_rate)) then
+         if (o > 0 .and. .not. pr % load_affine .and. any(pr % load_rate /= 0.0_dp)) then
+            error stop 'operation_lagrangian: the design rate of a natural condition''s data not affine in the &
+                 &design is stated to first order, as a fixed value''s'
+         end if
+         do n = 1, size(pr % load_point)
+            p = pr % load_point(n)
+            if (p < 1) cycle
+            if (owner(p) /= this_image()) cycle
+            row = rows % at(p) + pr % load_row(n) + 1
+            if (is_fixed(row)) cycle
+            if (o == 0) then
+               total = total + mu(row, 0) * pr % load_rate(:, n)
+            else
+               do l = 1, size(values)
+                  total(l) = total(l) + mixed_partial(symmetric_terms(mu(row, 0), mu(row, 1:o), o) &
+                       & * symmetric_terms(pr % load_rate(l, n), spread(0.0_dp, 1, o), o))
+               end do
+            end if
+         end do
+      end if
     end associate
     if (any(owner /= this_image())) call co_sum(total)
 
@@ -9464,30 +9527,79 @@ contains
   end subroutine site_gradient
 
   !===================================================================!
-  ! Returns the component a condition on a face of the region fixes
-  ! under a projection, within a node's tuple, at a moment of the kind
-  ! given: of the field of equation i of condition j, the coefficient it
-  ! determines, at the order along time placed_order gives, the law's
-  ! row that of the equations (equation_row less the field's offset);
-  ! -1 where it fixes none
+  ! Returns the nodes whose rows equation i of condition j on a face of
+  ! the region takes under a projection, row_node(n) for the n-th node
+  ! on the face (points_on_face), the coefficient it fixes there and
+  ! its field: the coefficient it determines at the node itself where
+  ! the method's coefficients are the field's value and derivatives at
+  ! its nodes; the value's, at the node the method names, where the
+  ! method states the derivatives the condition reads through its basis
+  ! (face_rows). A natural condition, on a derivative above the order
+  ! the law determines, takes no row, its data a load in the law's
+  ! rows (natural_load): no node and the coefficient -1.
   !===================================================================!
 
-  integer function fixed_coefficient(this, j, i, field, equation_row, kind) result(component)
+  subroutine condition_rows(this, j, i, row_node, coefficient, field)
 
-    class(discretization)     , intent(in)  :: this
-    integer                   , intent(in)  :: j, i, equation_row(:), kind
-    integer                   , intent(out) :: field
+    class(discretization), intent(in)  :: this
+    integer              , intent(in)  :: j, i
+    integer, allocatable , intent(out) :: row_node(:)
+    integer              , intent(out) :: coefficient, field
 
-    integer , allocatable :: column_of(:)
-    real(dp), allocatable :: slopes(:), position(:)
+    integer , allocatable :: on_face(:), column_of(:), leaves(:,:), beta(:,:), alpha(:), nodes(:,:), axes(:)
+    real(dp), allocatable :: slopes(:), position(:), through(:,:,:)
     real(dp)              :: given
-    integer , allocatable :: axes(:)
-    integer               :: along(2), coefficient, order
+    integer               :: c, b, nb, highest, along(2)
 
-    position = this % points % position(1)
+    coefficient = -1
+    on_face     = this % points_on_face(j)
+    position    = this % points % position(this % points % point_of(1, on_face(1)))
+    call this % condition_relation(this % condition(j) % equation(i), this % points % expansion % values(), position, &
+         & column_of, slopes, given, leaves)
+    field = leaves(1, size(column_of))
+    allocate(beta(this % points % dimension, size(column_of)))
+    nb      = 0
+    highest = 0
+    do c = 1, size(column_of)
+       alpha = this % leaf_axes(leaves(:, c))
+       if (this % elements % coefficient_index(alpha) < 0) highest = max(highest, sum(alpha))
+       if (any([(all(beta(:, b) == alpha), b = 1, nb)])) cycle
+       nb          = nb + 1
+       beta(:, nb) = alpha
+    end do
+    if (highest > this % elements % stated) then
+       allocate(row_node(0))
+       return
+    end if
+    call this % differences % face_rows(this % points % cells, on_face, highest, beta(:, 1:nb), row_node, nodes, &
+         & through)
+    if (allocated(row_node)) then
+       coefficient = 0
+       return
+    end if
     call this % space_face_relation(this % condition(j) % equation(i), position, column_of, slopes, given, field, along, &
          & axes)
     coefficient = this % elements % coefficient_index(axes)
+    row_node    = on_face
+
+  end subroutine condition_rows
+
+  !===================================================================!
+  ! Returns the component of a node's tuple that equation i of
+  ! condition j on a face of the region fixes under a projection at a
+  ! moment of the kind given, its coefficient of its field at the
+  ! order along time placed_order gives, the law's row that of the
+  ! equations (equation_row less the field's offset); -1 where it
+  ! fixes none
+  !===================================================================!
+
+  integer function fixed_coefficient(this, j, i, field, coefficient, equation_row, kind) result(component)
+
+    class(discretization), intent(in) :: this
+    integer              , intent(in) :: j, i, field, coefficient, equation_row(:), kind
+
+    integer :: order
+
     component = -1
     if (coefficient < 0) return
     order = this % placed_order(j, field, this % face_order(j, i, field), kind, &
@@ -10397,10 +10509,25 @@ contains
   ! the two read the same components with proportional slopes, and
   ! D = F_k(0) - r(0) / alpha at zero state. Where no face condition
   ! states a force, it is zero there, the homogeneous natural
-  ! condition. Invalid input: a natural condition that states none of
-  ! the forces on its face, a method without a quadrature of the faces,
-  ! or data that read a design coordinate, whose design rate the load
-  ! does not form.
+  ! condition. On the intersection of the faces of the axes A, an edge
+  ! or a corner, the integration by parts along each normal in turn
+  ! leaves the force conjugate to the product of the outward normals
+  ! times the multiplier's derivative of the orders i along A,
+  !
+  !      F_i = sum over g of (-1)^(|i| + |A| - 1 + |alpha|) d_A^(alpha_A - 1 - i) d^alpha' flux(g),
+  !
+  ! at the corner of Kirchhoff's plate -2 M_xy, conjugate to lambda.
+  ! Data that read a design coordinate nu have their rate in it, the
+  ! load's design partial, alpha's own rate among it,
+  !
+  !      dD/dnu = dF_k(0)/dnu - (dr(0)/dnu) / alpha + r(0) (dalpha/dnu) / alpha^2,
+  !
+  ! of every order where the data are affine in the design, and of the
+  ! first order otherwise, as a fixed value's. Each load's partial in
+  ! the condition's value, -n_a w_s d_a^k phi_i(x_s) / (moment alpha),
+  ! is what the condition's multiplier reads (multipliers_of_order).
+  ! Invalid input: a natural condition that states none of the forces
+  ! on its face, or a method without a quadrature of the faces.
   !===================================================================!
 
   subroutine natural_load(this, first, depth, nm, instant_moment, implicit_moment, graph, positions, projected)
@@ -10414,17 +10541,26 @@ contains
 
     type(element_quadrature) :: faces
     type(expression)         :: stated_flux, condition, term
+    type(expression), allocatable :: condition_rate(:), force_rate(:)
     integer , allocatable    :: on_face(:), leaves(:,:), flux_leaves(:,:), load_point(:), load_row(:), index(:)
-    integer , allocatable    :: meet(:), order(:), placed(:)
-    real(dp), allocatable    :: slopes(:), flux_slopes(:), values(:), position(:), load_value(:)
-    real(dp)                 :: given, flux_given, alpha, data, outward
+    integer , allocatable    :: load_condition(:), load_equation(:), load_moment(:)
+    real(dp), allocatable    :: load_unit(:)
+    integer , allocatable    :: meet(:), order(:), placed(:), rate_leaves(:,:), force_leaves(:,:)
+    real(dp), allocatable    :: slopes(:), flux_slopes(:), values(:), position(:), load_value(:), load_rate(:,:)
+    real(dp), allocatable    :: rate(:), rate_slopes(:), force_slopes(:)
+    real(dp)                 :: given, flux_given, alpha, data, outward, rate_given, force_given, alpha_rate, factor
+    integer                  :: reference, flux_reference
+    logical                  :: designed, affine
     integer                  :: j, i, g, a, b, r, q, dk, start, top, face_axis, m, s, node, k, f, highest, c
     logical                  :: found, formed, summed
 
-    allocate(load_point(0), load_row(0), load_value(0))
+    allocate(load_point(0), load_row(0), load_value(0), load_condition(0), load_equation(0), load_moment(0), &
+         & load_unit(0))
     start  = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
     top    = this % elements % derivatives
     values = this % points % expansion % values()
+    allocate(load_rate(size(values), 0), rate(size(values)))
+    affine = .true.
     do j = 1, size(this % condition)
        if (.not. this % condition(j) % manifold % is_space_face()) cycle
        face_axis = this % condition(j) % manifold % face_axis
@@ -10535,9 +10671,17 @@ contains
                   &differentiated along the face''s normal exert there, conjugate to a derivative of the multiplier &
                   &along the normal; this condition states none'
           end if
-          if (reads_design(condition) .or. reads_design(stated_flux)) then
-             error stop 'operation_lagrangian: the data of a natural condition and the flux it states read no &
-                  &design coordinate: the design rate of the load on the face is not formed'
+          ! the data's partials in the design coordinates, where the
+          ! condition or the force reads one
+          designed = reads_design(condition) .or. reads_design(stated_flux)
+          if (designed) then
+             allocate(condition_rate(size(values)), force_rate(size(values)))
+             do q = 1, size(values)
+                condition_rate(q) = partial_in_design(condition, q)
+                force_rate(q)     = partial_in_design(stated_flux, q)
+                if (reads_design(condition_rate(q)) .or. reads_design(force_rate(q)) .or. &
+                     & condition_rate(q) % reads_state() .or. force_rate(q) % reads_state()) affine = .false.
+             end do
           end if
           allocate(placed(faces % dimension), source=0)
           placed(meet) = order
@@ -10552,6 +10696,20 @@ contains
                 call affine_part(condition, values, position, slopes, given, leaves)
                 call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
                 data = given / alpha - flux_given
+                ! the data's design rate: D = given / alpha - F_given,
+                ! alpha the ratio of the two's slopes in a component
+                rate = 0.0_dp
+                if (designed) then
+                   call reference_slopes(leaves, slopes, flux_leaves, flux_slopes, reference, flux_reference)
+                   do q = 1, size(values)
+                      call affine_part(condition_rate(q), values, position, rate_slopes, rate_given, rate_leaves)
+                      call affine_part(force_rate(q), values, position, force_slopes, force_given, force_leaves)
+                      alpha_rate = (slope_of(rate_leaves, rate_slopes, leaves(:, reference)) &
+                           & - alpha * slope_of(force_leaves, force_slopes, flux_leaves(:, flux_reference))) &
+                           & / flux_slopes(flux_reference)
+                      rate(q) = rate_given / alpha - given * alpha_rate / alpha**2 - force_given
+                   end do
+                end if
                 do c = 1, faces % num_nodes()
                    node = faces % node(c, s)
                    do k = 0, faces % num_coefficients() - 1
@@ -10560,23 +10718,76 @@ contains
                       if (size(meet) == 1) then
                          load_value = [load_value, faces % normal(a, s) * faces % weight(1, s) &
                               & * faces % basis(dk, k, c, 1, s) / this % elements % moment(k, node) * data]
+                         factor = faces % normal(a, s) * faces % weight(1, s) * faces % basis(dk, k, c, 1, s) &
+                              & / this % elements % moment(k, node)
                       else
                          load_value = [load_value, outward * faces % weight(1, s) &
                               & * faces % basis(dk, k, c, 1, s) / this % elements % moment(k, node) * data]
+                         factor = outward * faces % weight(1, s) * faces % basis(dk, k, c, 1, s) &
+                              & / this % elements % moment(k, node)
                       end if
+                      load_rate = reshape([load_rate, factor * rate], [size(values), size(load_value)])
+                      ! the load's partial in the condition's value r, through
+                      ! D = given / alpha - F_given and given = -r at zero
+                      ! state
+                      load_condition = [load_condition, j]
+                      load_equation  = [load_equation, i]
+                      load_moment    = [load_moment, m]
+                      load_unit      = [load_unit, -factor / alpha]
                    end do
                 end do
              end do
           end do
+          if (allocated(condition_rate)) deallocate(condition_rate, force_rate)
        end do
     end do
     if (size(load_point) > 0) then
        projected % load_point = load_point
        projected % load_row   = load_row
        projected % load_value = load_value
+       projected % load_rate  = load_rate
+       projected % load_affine = affine
+       projected % load_condition = load_condition
+       projected % load_equation  = load_equation
+       projected % load_moment    = load_moment
+       projected % load_unit      = load_unit
     end if
 
   contains
+
+    ! the places of the condition's first component of a slope not zero
+    ! and of the same component among the force's: the slopes alpha
+    ! is the ratio of
+    subroutine reference_slopes(leaves, slopes, flux_leaves, flux_slopes, reference, flux_reference)
+      integer , intent(in)  :: leaves(:,:), flux_leaves(:,:)
+      real(dp), intent(in)  :: slopes(:), flux_slopes(:)
+      integer , intent(out) :: reference, flux_reference
+      integer               :: p, q
+      reference      = 0
+      flux_reference = 0
+      do p = 1, size(slopes)
+         if (abs(slopes(p)) <= 1.0e-12_dp * maxval(abs(slopes))) cycle
+         do q = 1, size(flux_slopes)
+            if (same_leaf(flux_leaves(:, q), leaves(:, p))) then
+               reference      = p
+               flux_reference = q
+               return
+            end if
+         end do
+      end do
+    end subroutine reference_slopes
+
+    ! the slope of an affine part in the component of a leaf, zero for
+    ! one it does not read
+    real(dp) function slope_of(of_leaves, of_slopes, leaf)
+      integer , intent(in) :: of_leaves(:,:), leaf(:)
+      real(dp), intent(in) :: of_slopes(:)
+      integer              :: p
+      slope_of = 0.0_dp
+      do p = 1, size(of_slopes)
+         if (same_leaf(of_leaves(:, p), leaf)) slope_of = of_slopes(p)
+      end do
+    end function slope_of
 
     ! whether two affine parts read the same components with slopes in
     ! one ratio alpha, r = alpha G

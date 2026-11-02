@@ -116,7 +116,12 @@ module operation_residual_operator
   ! The load of the natural conditions, the data a condition on a face
   ! states of a flux the law differentiates, tested on the face: the
   ! value load_value(l) added to the row at(load_point(l)) +
-  ! load_row(l) + 1 of the residual, independent of the state.
+  ! load_row(l) + 1 of the residual, independent of the state, its
+  ! rate in the design load_rate(:, l) in the residual's design
+  ! partial; it is equation load_equation(l) of condition
+  ! load_condition(l) at the block's moment load_moment(l), its partial
+  ! in the condition's value load_unit(l), which the condition's
+  ! multiplier reads.
   !-------------------------------------------------------------------!
 
   type :: projection
@@ -129,6 +134,14 @@ module operation_residual_operator
      integer , allocatable    :: load_point(:)
      integer , allocatable    :: load_row(:)
      real(dp), allocatable    :: load_value(:)
+     ! each load's rate in each design coordinate, and whether every
+     ! load's data are affine in the design
+     real(dp), allocatable    :: load_rate(:,:)
+     logical                  :: load_affine = .true.
+     integer , allocatable    :: load_condition(:)
+     integer , allocatable    :: load_equation(:)
+     integer , allocatable    :: load_moment(:)
+     real(dp), allocatable    :: load_unit(:)
   end type projection
 
   !-------------------------------------------------------------------!
@@ -251,6 +264,7 @@ module operation_residual_operator
 
      ! The evaluation at the points and at the sites of a projection
      procedure, private :: any_fixed_rate
+     procedure, private :: any_load_rate
      procedure, private :: discretized
      procedure, private :: gathered
      procedure, private :: governed
@@ -1725,6 +1739,21 @@ contains
   end function point_of
 
   !===================================================================!
+  ! Returns whether any natural load has a design rate
+  !===================================================================!
+
+  pure logical function any_load_rate(this) result(yes)
+
+    class(residual_operator), intent(in) :: this
+
+    yes = .false.
+    if (.not. allocated(this % projected)) return
+    if (.not. allocated(this % projected % load_rate)) return
+    yes = any(this % projected % load_rate /= 0.0_dp)
+
+  end function any_load_rate
+
+  !===================================================================!
   ! Returns whether any fixed value has a nonzero design rate
   !===================================================================!
 
@@ -2138,6 +2167,13 @@ contains
                   &only; a repeated design partial of a fixed row is not stated'
           end if
        end if
+       if (this % any_load_rate()) then
+          if (all([(variations(i) % argument_is(this % argument(2)), i = 1, size(variations))]) .and. &
+               & .not. this % projected % load_affine) then
+             error stop 'operation_lagrangian: the design rate of a natural condition''s data not affine in the &
+                  &design is stated to first order, as a fixed value''s'
+          end if
+       end if
        call this % physics_tangent(inputs, variations, x, governing)
        allocate(r(this % num_unknowns()), source=0.0_dp)
        call this % placed(governing, r)
@@ -2157,6 +2193,18 @@ contains
        allocate(r(this % num_unknowns()), source=0.0_dp)
        call this % physics_tangent(inputs, variations, x, governing)
        call this % placed(governing, r)
+       ! a natural load's partial along a design direction v is its rate
+       ! times v at its point
+       if (this % any_load_rate()) then
+          associate (pr => this % projected)
+            do i = 1, size(pr % load_point)
+               if (pr % load_point(i) < 1) cycle
+               r(this % at(pr % load_point(i)) + pr % load_row(i) + 1) = r(this % at(pr % load_point(i)) &
+                    & + pr % load_row(i) + 1) + dot_product(pr % load_rate(:, i), &
+                    & v((pr % load_point(i) - 1) * this % designs + 1:pr % load_point(i) * this % designs))
+            end do
+          end associate
+       end if
        ! a fixed row states x(row) - h(row); its partial along a design
        ! direction v is -dh(row)/dnu times v at the point of the row
        r(this % fixed_rows) = -this % fixed_rate * v([(this % point_of(this % fixed_rows(i)), i = 1, size(this % fixed_rows))])
@@ -2919,6 +2967,9 @@ contains
       ! the load on the rows of the points the part owns
       if (allocated(pr % load_point)) then
          allocate(sub % load_point(0), sub % load_row(0), sub % load_value(0))
+         allocate(sub % load_condition(0), sub % load_equation(0), sub % load_moment(0), sub % load_unit(0))
+         if (allocated(pr % load_rate)) allocate(sub % load_rate(size(pr % load_rate, 1), 0))
+         sub % load_affine = pr % load_affine
          do n = 1, size(pr % load_point)
             p = pr % load_point(n)
             if (place_of(p) == 0) cycle
@@ -2926,6 +2977,12 @@ contains
             sub % load_point = [sub % load_point, place_of(p)]
             sub % load_row   = [sub % load_row, pr % load_row(n)]
             sub % load_value = [sub % load_value, pr % load_value(n)]
+            sub % load_condition = [sub % load_condition, pr % load_condition(n)]
+            sub % load_equation  = [sub % load_equation, pr % load_equation(n)]
+            sub % load_moment    = [sub % load_moment, pr % load_moment(n)]
+            sub % load_unit      = [sub % load_unit, pr % load_unit(n)]
+            if (allocated(pr % load_rate)) sub % load_rate = reshape([sub % load_rate, pr % load_rate(:, n)], &
+                 & [size(pr % load_rate, 1), size(sub % load_value)])
          end do
       end if
     end associate

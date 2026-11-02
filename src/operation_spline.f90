@@ -52,7 +52,8 @@ module operation_spline
   use util_factorisation         , only : dense_factorisation
   use view_directed_stored       , only : stored_directed_graph
   use view_directed_product      , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
-  use operation_reference_element, only : quadrature_rule, mapped_point, CELL_SEGMENT
+  use operation_reference_element, only : quadrature_rule, mapped_point, CELL_SEGMENT, composed_jets, taylor_indices
+  use operation_reference_element, only : taylor_product, factorial_of
 
   implicit none
 
@@ -686,8 +687,10 @@ contains
     real(dp)          , intent(out) :: weight, position(:), jet(:,:), t(:,:), h(:,:)
 
     real(dp), allocatable :: ders(:,:,:), n0(:), n1(:,:), n2(:,:), r0(:), r1(:,:), r2(:,:), w(:)
+    real(dp), allocatable :: low_jet(:,:), high_jet(:,:), taylor(:,:), reciprocal(:), shift(:), term(:)
+    integer , allocatable :: low(:), high(:), set(:,:)
     real(dp)              :: big_w, big_w1(3), big_w2(6)
-    integer               :: d, nl, nh, a, b, k, pmax
+    integer               :: d, nl, nh, a, b, k, pmax, top, c
 
     d    = this % dimension
     nl   = size(global)
@@ -723,8 +726,73 @@ contains
                & / big_w**2 + 2.0_dp * n0 * big_w1(a) * big_w1(b) / big_w**3)
        end do
     end do
-    call mapped_point(this % point(:, global), rule_weight, r0, r1, r2, r0, r1, r2, beta, weight, position, jet, &
-         & t, h)
+    low  = pack([(k, k = 1, size(beta, 2))], sum(beta, dim=1) <= 2)
+    high = pack([(k, k = 1, size(beta, 2))], sum(beta, dim=1) > 2)
+    allocate(low_jet(size(low), nl))
+    call mapped_point(this % point(:, global), rule_weight, r0, r1, r2, r0, r1, r2, beta(:, low), weight, position, &
+         & low_jet, t, h)
+    jet(low, :) = low_jet
+    if (size(high) == 0) return
+    ! above the second, the Taylor jets: the rational basis's, w_i N_i
+    ! times the series of 1 / W, composed with the patch's own map
+    if (size(this % point, 1) /= d) then
+       error stop 'operation_spline: a patch in a space of a higher dimension than its own has the derivatives of &
+            &its basis along it to the second; above, they are covariant derivatives, which the map does not form'
+    end if
+    top = maxval(sum(beta, dim=1))
+    set = taylor_indices(d, top)
+    deallocate(ders)
+    allocate(ders(0:top, 0:pmax, 3), source=0.0_dp)
+    do a = 1, d
+       ders(:, 0:this % axis(a) % degree, a) = this % axis(a) % basis_jets(knot(a), u(a), top)
+    end do
+    allocate(taylor(size(set, 2), nl), reciprocal(size(set, 2)), shift(size(set, 2)), term(size(set, 2)))
+    do k = 1, size(set, 2)
+       taylor(k, :) = tensor_derivative(set(:, k)) / factorial_of(set(:, k))
+    end do
+    ! 1 / W = (1 / W0) sum over m of (-delta)^m, delta = W / W0 - 1
+    shift    = matmul(taylor, w) / dot_product(taylor(1, :), w)
+    shift(1) = 0.0_dp
+    term       = 0.0_dp
+    term(1)    = 1.0_dp
+    reciprocal = term
+    do k = 1, top
+       term       = -taylor_product(term, shift, set)
+       reciprocal = reciprocal + term
+    end do
+    reciprocal = reciprocal / dot_product(taylor(1, :), w)
+    do c = 1, nl
+       taylor(:, c) = w(c) * taylor_product(taylor(:, c), reciprocal, set)
+    end do
+    allocate(high_jet(size(high), nl))
+    call composed_jets(this % point(:, global), taylor, taylor, set, beta(:, high), high_jet)
+    jet(high, :) = high_jet
+
+  contains
+
+    ! the tensor product of the parameters' derivatives of the orders
+    ! gamma, of every local function, the first parameter outer
+    function tensor_derivative(gamma) result(values)
+      integer, intent(in)   :: gamma(:)
+      real(dp), allocatable :: values(:)
+      integer               :: extent(3), l1, l2, l3, i
+      extent = 1
+      do i = 1, d
+         extent(i) = this % axis(i) % degree + 1
+      end do
+      allocate(values(nl))
+      i = 0
+      do l1 = 0, extent(1) - 1
+         do l2 = 0, extent(2) - 1
+            do l3 = 0, extent(3) - 1
+               i = i + 1
+               values(i) = ders(gamma(1), l1, 1)
+               if (d >= 2) values(i) = values(i) * ders(gamma(2), l2, 2)
+               if (d >= 3) values(i) = values(i) * ders(gamma(3), l3, 3)
+            end do
+         end do
+      end do
+    end function tensor_derivative
 
   end subroutine point_jets
 

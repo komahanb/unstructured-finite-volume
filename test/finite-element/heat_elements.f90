@@ -46,7 +46,10 @@
 !      R_h     = residual % discretize(omega_h, time=..., space=isogeometric(patch))
 !
 ! In three coordinates B is the unit cube of hexahedra beside prisms,
-! its layers along z (mixed.geo with solid = 1), and
+! its layers along z (mixed.geo with solid = 1), or of hexahedra beside
+! pyramids, each cube of its half x > 1/2 six of them about its centre
+! and two tetrahedra on the face x = 1 (hybrid.py), the pyramids of
+! degree 2 those of Bergot, Cohen and Durufle, and
 ! u = cos(0.7 x + 0.4) sin(0.9 y + 0.5) cos(0.6 z + 0.2)
 !   + sin(pi x / 2) sin(pi y) sin(pi z) cos(t), its flux on x = 1 and
 ! its values on the other faces. On a line, the interval [0, 1], the
@@ -72,6 +75,15 @@
 !
 ! its error falling at the order p.
 !
+! The flux on x = 1 is also stated with a design, (1 + x/2) u_x
+! - s q_exact - w = 0 at s = 0.9 and w = 0, its data a load whose rate
+! in the design the residual's design partial reads (natural_load):
+! dJ/ds, J the integral of (u - u_exact)^2 / 2 over the manifold, by
+! the expansion along the design, by the adjoint, -kappa_s, and by the
+! central difference of J agree, and the flux condition's multiplier
+! integrated over time is kappa_w = -dJ/dw, the condition's reaction
+! to a shift of the flux at every point of its face.
+!
 ! The error falls at the order p + 1 as the cells or the spans are
 ! halved; each case prints its errors and its rate, the splines from 8
 ! spans, where their rates have settled. run.sh makes the meshes,
@@ -84,10 +96,12 @@ program heat_elements
 
   use util_precision          , only : dp
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, mesh, &
-       &                               nodes, control_points
+       &                               nodes, control_points, parameter
+  use operation_expansion     , only : expansion
   use operation_field         , only : continuous_field, discrete_field, integral
   use operation_field         , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian    , only : continuous_residual, discrete_residual, operator(+)
+  use operation_lagrangian    , only : continuous_residual, discrete_residual, continuous_lagrangian, &
+       &                               discrete_lagrangian, operator(+), operator(*)
   use operation_family        , only : dirk, chain
   use operation_finite_element, only : finite_element
   use operation_isogeometric  , only : isogeometric
@@ -107,14 +121,144 @@ program heat_elements
   call converges('the values of degree 2 on quadrangles beside triangles', 'm', 2, [4, 8], nfail)
   call converges('the values of degree 3 on quadrangles beside triangles', 'm', 3, [4, 8], nfail)
   call converges('the values of degree 2 on hexahedra beside prisms', 'c', 2, [2, 4], nfail)
+  call converges('the values of degree 2 on hexahedra, pyramids and tetrahedra', 'y', 2, [2, 4], nfail)
   call converges('the values of degree 2 on a line', 'l', 2, [8, 16], nfail)
   call converges('the values of degree 3 on a line', 'l', 3, [8, 16], nfail)
   call converges('B-splines of degree 2', 's', 2, [8, 16], nfail)
   call converges('B-splines of degree 3', 's', 3, [8, 16], nfail)
   call converges('finite differences of order 2, reading u_xy', 'd', 2, [16, 32], nfail, expected=2)
+  call design_rate(nfail)
   if (nfail > 0) error stop 1
 
 contains
+
+  !===================================================================!
+  ! Reports the design rates of a natural condition's data: the flux on
+  ! x = 1 stated as s times the exact solution's plus a shift w,
+  ! (1 + x/2) u_x - s q_exact - w = 0, by the values of degree 2 on the
+  ! quadrangles of 8 a side, J the integral of (u - u_exact)^2 / 2 over
+  ! the manifold, at s = 0.9 and w = 0. dJ/ds by the expansion of order
+  ! one along the design, by the adjoint, -kappa_s, and by the central
+  ! difference of J at s +- 1e-4 agree; and the condition's multiplier
+  ! mu, integrated over time by the measure of its rows, is the
+  ! condition's reaction to the shift, the work of a unit shift of the
+  ! flux at every point of the face,
+  !
+  !      integral of mu dt = kappa_w = -dJ/dw
+  !===================================================================!
+
+  subroutine design_rate(nfail)
+
+    integer, intent(inout) :: nfail
+
+    real(dp), parameter :: h = 1.0e-4_dp
+    real(dp)            :: plus(5), minus(5), at(5), central
+
+    plus    = flux_design(0.9_dp + h)
+    minus   = flux_design(0.9_dp - h)
+    at      = flux_design(0.9_dp)
+    central = (plus(1) - minus(1)) / (2.0_dp * h)
+    call reported('the design rate of the flux on x = 1, dJ/ds by the expansion, by the adjoint and by central &
+         &differences', abs(at(2) - at(3)) <= 1.0e-9_dp * abs(at(2)) .and. &
+         & abs(at(2) - central) <= 1.0e-6_dp * abs(at(2)), [at(2), at(3), central], nfail)
+    call reported('the multiplier of the flux on x = 1 integrated over time, and kappa_w = -dJ/dw', &
+         & abs(at(4) - at(5)) <= 1.0e-9_dp * abs(at(5)), [at(4), at(5)], nfail)
+
+  end subroutine design_rate
+
+  !===================================================================!
+  ! Prints a proposition of the heat program and its numbers
+  !===================================================================!
+
+  subroutine reported(label, passes, numbers, nfail)
+    character(len=*), intent(in)    :: label
+    logical         , intent(in)    :: passes
+    real(dp)        , intent(in)    :: numbers(:)
+    integer         , intent(inout) :: nfail
+    if (passes) then
+       write(*,'(1x,a,a,3es20.12)') 'PASS : heat: ', label, numbers
+    else
+       write(*,'(1x,a,a,3es20.12)') 'FAIL : heat: ', label, numbers
+       nfail = nfail + 1
+    end if
+  end subroutine reported
+
+  !===================================================================!
+  ! Returns at the design s0 of the heat equation whose flux on x = 1
+  ! is s times the exact solution's plus w: J, dJ/ds by the expansion,
+  ! dJ/ds by the adjoint, the integral over time of the flux
+  ! condition's multiplier and kappa_w
+  !===================================================================!
+
+  function flux_design(s0) result(rates)
+
+    real(dp), intent(in) :: s0
+    real(dp)             :: rates(5)
+
+    type(continuous_manifold)   :: omega, initial
+    type(discrete_manifold)     :: omega_h
+    type(continuous_field)      :: t, x, y, s, w, u, u_exact, exact, square, flux_law, flux_exact, q(2), q_exact(2)
+    type(continuous_field)      :: kappa
+    type(continuous_residual)   :: r, ic, design, faces(4)
+    type(continuous_lagrangian) :: Lagrangian
+    type(discrete_field)        :: estimate, solution, functional, kappa_h, mu_h, measure_h
+    type(discrete_lagrangian)   :: L_h
+    type(chain)                 :: schemes
+    real(dp)                    :: J(3)
+    integer                     :: k, p
+
+    omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region('square.geo'), &
+         &                        design=[parameter('s', s0), parameter('w', 0.0_dp)])
+    omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh('square_q8.msh'), 2), &
+         &                       design=expansion(order=1))
+    t       = omega % coordinate('t')
+    x       = omega % coordinate('x')
+    y       = omega % coordinate('y')
+    s       = omega % coordinate('s')
+    w       = omega % coordinate('w')
+    initial = omega % boundary(t, 0.0_dp)
+    u_exact = cos(0.7_dp * x + 0.4_dp) * sin(0.9_dp * y + 0.5_dp) + sin(pi * x / 2.0_dp) * sin(pi * y) * cos(t)
+    exact   = continuous_field(omega, [u_exact])
+    u       = omega % unknown('u')
+    q(1)       = (1.0_dp + x / 2.0_dp) * u % derivative([x])
+    q(2)       = (1.0_dp + x / 2.0_dp) * u % derivative([y])
+    q_exact(1) = (1.0_dp + x / 2.0_dp) * u_exact % derivative([x])
+    q_exact(2) = (1.0_dp + x / 2.0_dp) * u_exact % derivative([y])
+    flux_law   = q(1) % derivative([x]) + q(2) % derivative([y])
+    flux_exact = q_exact(1) % derivative([x]) + q_exact(2) % derivative([y])
+    r  = continuous_residual(omega, [u % derivative([t]) - flux_law - forcing(u_exact % derivative([t]) - flux_exact)])
+    ic = continuous_residual(initial, [u - u_exact])
+    faces(1) = continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact])
+    faces(2) = continuous_residual(omega % boundary(x, 1.0_dp), [q(1) - s * forcing(q_exact(1)) - w])
+    faces(3) = continuous_residual(omega % boundary(y, 0.0_dp), [u - u_exact])
+    faces(4) = continuous_residual(omega % boundary(y, 1.0_dp), [u - u_exact])
+    square = integral((u - u_exact)**2 / 2.0_dp, over=omega)
+    design = continuous_residual(omega % design(), [s - s0, w])
+    kappa  = design % multiplier('kappa')
+    Lagrangian = square + r % multiplier('adjoint') * r + ic % multiplier('lambda') * ic + kappa * design
+    do k = 1, 4
+       Lagrangian = Lagrangian + faces(k) % multiplier('mu_' // achar(iachar('0') + k)) * faces(k)
+    end do
+    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    estimate = exact % discretize(omega_h)
+    L_h      = Lagrangian % discretize(omega_h, time=schemes, space=finite_element(degree=2))
+    call L_h % minimize(estimate, solution)
+    functional = square % at(solution)
+    call functional % values(J)
+    kappa_h   = solution % fields(['kappa'])
+    ! the flux condition's multiplier, a function of time alone, the
+    ! same at every point of an instant
+    mu_h      = solution % fields(['mu_2'])
+    measure_h = L_h % measure('mu_2')
+    rates(1:3) = [J(1), J(2), -kappa_h % value(1, 1)]
+    rates(4)   = 0.0_dp
+    do k = 1, num_instants
+       p        = omega_h % point_of(k, 1)
+       rates(4) = rates(4) + measure_h % value(p, 1) * mu_h % value(p, 1)
+    end do
+    rates(5) = kappa_h % value(1, 2)
+
+  end function flux_design
 
   !===================================================================!
   ! Reports the rate of the error of a basis between two divisions
@@ -135,8 +279,8 @@ contains
     do k = 1, 2
        if (method == 'l') then
           error(k) = line_error(p, divisions(k))
-       else if (method == 'c') then
-          error(k) = solid_error(p, divisions(k))
+       else if (method == 'c' .or. method == 'y') then
+          error(k) = solid_error(method, p, divisions(k))
        else if (method == 'd') then
           error(k) = cross_error(p, divisions(k))
        else
@@ -228,12 +372,14 @@ contains
   !===================================================================!
   ! Returns the error in L2 over the cube at T of the heat equation by
   ! the lattice values of degree p on the hexahedra and prisms of n
-  ! cells a side
+  ! cells a side ('c'), or on the hexahedra of its half x < 1/2 and the
+  ! pyramids and tetrahedra of the other ('y')
   !===================================================================!
 
-  real(dp) function solid_error(p, n) result(error)
+  real(dp) function solid_error(method, p, n) result(error)
 
-    integer, intent(in) :: p, n
+    character(len=*), intent(in) :: method
+    integer         , intent(in) :: p, n
 
     type(continuous_manifold) :: omega, initial
     type(discrete_manifold)   :: omega_h
@@ -247,7 +393,7 @@ contains
     character(len=32)         :: file
 
     omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('cube.geo'))
-    write(file,'(a,i0,a)') 'mixed_c', n, '.msh'
+    write(file,'(a,i0,a)') merge('mixed_c', 'hybrid_', method == 'c'), n, '.msh'
     omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh(trim(file)), p))
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')

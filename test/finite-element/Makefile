@@ -1,10 +1,11 @@
 include ../../Makefile.in
 
 #=====================================================================#
-# Three programs: the law suite of the elements and the splines, the
-# heat equation solved through the methods on the new bases, and the
+# Four programs: the law suite of the elements and the splines, the
+# heat equation solved through the methods on the new bases, the
 # clamped beam and plate, laws of the fourth order, by splines and by
-# the Hermite cubic.
+# the Hermite cubic, and a law of the sixth order by splines on a
+# curved patch.
 # -Wtarget-lifetime reports pointer targets going out of scope at
 # compile time.
 #=====================================================================#
@@ -13,7 +14,7 @@ include ../../Makefile.in
 F90FLAGS += -I../../lib/ -I../../src/ -Wtarget-lifetime
 LDFLAGS += -L../../lib/ ../../lib/libufvm.a
 
-all: run run_transient run_fourth
+all: run run_transient run_fourth run_sixth
 
 run: test.o
 	$(F90) test.o -o $@ $(LDFLAGS)
@@ -24,8 +25,11 @@ run_transient: heat_elements.o
 run_fourth: fourth_order.o
 	$(F90) fourth_order.o -o $@ $(LDFLAGS)
 
+run_sixth: sixth_order.o
+	$(F90) sixth_order.o -o $@ $(LDFLAGS)
+
 clean:
-	@rm -f *.o *.mod *.so run run_transient run_fourth
+	@rm -f *.o *.mod *.so run run_transient run_fourth run_sixth
 
 .SUFFIXES: .f90 .o
 .PHONY: all clean

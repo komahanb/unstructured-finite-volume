@@ -50,8 +50,11 @@
 ! (nodes(mesh(file), degree)), each shared by the cells around it. The
 ! element is the values at its nodes, the polynomials of degree p on a
 ! simplex, of degree p along each axis on a box, the Gauss-Lobatto
-! points along each axis its nodes, the spectral element, on the
-! reference cell mapped to each cell by the values at its vertices. On
+! points along each axis its nodes, the spectral element, and on a
+! pyramid the rational space of Bergot, Cohen and Durufle, whose nodes
+! on its faces are the square's and the triangle's, so that it meets
+! the hexahedra and the tetrahedra beside it, on the reference cell
+! mapped to each cell by the values at its vertices. On
 ! a line the same element reads the nodes on the segments between the
 ! points, nodes(points(n), degree). The quadrature is the tensor
 ! product of Gauss-Legendre rules of three points at degree one and of

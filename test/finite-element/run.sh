@@ -1,10 +1,10 @@
 #!/bin/bash
-# build the library, the element suite and its two programs; make the
+# build the library, the element suite and its three programs; make the
 # meshes by gmsh from the square of graph-scheme, from mixed.geo and
-# from periodic.geo;
+# from periodic.geo, and by hybrid.py through gmsh's python api;
 # run the laws, then the heat equation on the new bases, then the
 # clamped beam and plate by splines and by the Hermite cubic, then the
-# naming law.
+# law of the sixth order by splines, then the naming law.
 set -e
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -24,6 +24,7 @@ for n in 4 8 16; do
 done
 for n in 2 4; do
     gmsh -3 "$here/mixed.geo" -setnumber n $n -setnumber solid 1 -o mixed_c$n.msh > /dev/null
+    python3 "$here/hybrid.py" $n hybrid_$n.msh
 done
 for n in 16 32; do
     gmsh -2 "$here/periodic.geo" -setnumber n $n -o periodic_$n.msh > /dev/null
@@ -31,5 +32,6 @@ done
 ./run
 ./run_transient
 ./run_fourth
+./run_sixth
 
 bash "$here/../../check_naming.sh" "$here/../.."

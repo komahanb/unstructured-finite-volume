@@ -33,6 +33,12 @@
 !                 annulus, an arc in the plane, and a cylinder and a
 !                 sphere in space, cells of a lower dimension than
 !                 their space
+!   composed      on a cell of the annulus mapped by its geometry of
+!                 degree 3, each coordinate x_a through the map has the
+!                 derivatives of x_a, its gradient e_a and every
+!                 derivative of the orders 2 to 4 zero: the map's jet
+!                 inverted and composed (composed_jets), which below the
+!                 third order reproduces the chain rule's derivatives
 !   tangential    on a cylinder the gradient of a linear function of
 !                 space is its projection on the tangent plane, normal
 !                 to the normal; on a plane tilted in space the Hessian
@@ -109,7 +115,7 @@ program test_finite_element
   use view_directed_product      , only : product_graph
   use operation_reference_element, only : reference_element, quadrature_rule, element_table, numbered_cells, &
        & conormal, CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, &
-       & CELL_PYRAMID
+       & CELL_PYRAMID, composed_jets, taylor_indices, factorial_of
   use operation_spline           , only : knot_vector, spline_patch
   use operation_expression       , only : expression, unknown, component, component_along, component_of, derivative
   use operation_expression       , only : jet_form, total_derivative, partial_in_component, operator(*), operator(-)
@@ -166,6 +172,8 @@ program test_finite_element
   call check_element(reference_element(CELL_PRISM, 0, degree=2), nfail)
   call check_element(reference_element(CELL_PRISM, 0, degree=3), nfail)
   call check_element(reference_element(CELL_PYRAMID, 0), nfail)
+  call check_element(reference_element(CELL_PYRAMID, 0, degree=2), nfail)
+  call check_element(reference_element(CELL_PYRAMID, 0, degree=3), nfail)
   call check_element(reference_element(CELL_TETRAHEDRON, 0, degree=4), nfail)
   call check_scaling(CELL_SEGMENT, 1, nfail)
   call check_scaling(CELL_QUADRANGLE, 1, nfail)
@@ -173,6 +181,7 @@ program test_finite_element
   call check_own_basis(nfail)
   call check_second(nfail)
   call check_curved(nfail)
+  call check_composed(nfail)
   call check_tangential(nfail)
   call check_numbering(nfail)
   call check_continuity(nfail)
@@ -192,6 +201,7 @@ program test_finite_element
   call check_projection(reference_element(CELL_PRISM, 0), [4, 8], nfail)
   call check_projection(reference_element(CELL_PRISM, 0, degree=2), [4, 7], nfail)
   call check_projection(reference_element(CELL_PYRAMID, 0), [4, 8], nfail)
+  call check_projection(reference_element(CELL_PYRAMID, 0, degree=2), [4, 7], nfail)
   call check_mixed_projection(nfail)
   call check_faces(nfail)
   call check_splines(nfail)
@@ -698,7 +708,11 @@ contains
        do q = 1, rule % num_points()
           point = rule % point(:, q)
           do b = 1, size(beta, 2)
-             if (el % simplex() .and. sum(beta(:, b)) > top) cycle
+             ! P_p's derivatives above p vanish; on a simplex, and on a
+             ! pyramid above degree one, whose rational basis grows as
+             ! (1 - z)^-(n + 1) along its n-th derivative, they are not
+             ! formed
+             if ((el % simplex() .or. (el % kind == CELL_PYRAMID .and. el % degree > 1)) .and. sum(beta(:, b)) > top) cycle
              psi = el % jet(point, beta(:, b))
              call el % shape % derivatives(point, spread(0.0_dp, 1, d), beta(:, b), dphi)
              value = dphi(el % active(m))
@@ -986,6 +1000,59 @@ contains
   end subroutine check_curved
 
   !===================================================================!
+  ! The derivatives of every order through a curved map: on the
+  ! annulus's quarter as one cell of the values of degree 3, its
+  ! geometry the same, the coordinates' own jets through the map are
+  ! the identity's, to the fourth order; and the composition of the
+  ! jets reproduces the chain rule's first and second derivatives.
+  !===================================================================!
+
+  subroutine check_composed(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(reference_element) :: el
+    type(element_table)     :: table
+    real(dp), allocatable   :: coordinates(:,:), weight(:), position(:,:), jet(:,:,:), u(:), taylor(:,:), low(:,:)
+    integer , allocatable   :: beta(:,:), set(:,:)
+    real(dp)                :: exact, misfit, agreement, expected
+    integer                 :: c, q, b, a, k
+
+    el    = reference_element(CELL_QUADRANGLE, 0, degree=3)
+    beta  = taylor_indices(2, 4)
+    table = el % tabulated(quadrature_rule(CELL_QUADRANGLE, 4), beta, geometry=el)
+    allocate(coordinates(2, el % num_coefficients()))
+    do c = 1, el % num_coefficients()
+       u = el % node(:, c)
+       coordinates(:, c) = image('annulus', u, exact)
+    end do
+    call table % mapped(coordinates, weight, position, jet)
+    misfit = 0.0_dp
+    do q = 1, size(weight)
+       do b = 2, size(beta, 2)
+          do a = 1, 2
+             expected = merge(1.0_dp, 0.0_dp, sum(beta(:, b)) == 1 .and. beta(a, b) == 1)
+             misfit = max(misfit, abs(dot_product(coordinates(a, :), jet(b, :, q)) - expected))
+          end do
+       end do
+    end do
+    ! the composition below the third order, against the chain rule
+    set = taylor_indices(2, 2)
+    allocate(taylor(size(set, 2), el % num_coefficients()), low(size(set, 2) - 1, el % num_coefficients()))
+    agreement = 0.0_dp
+    do q = 1, size(weight)
+       do k = 1, size(set, 2)
+          taylor(k, :) = el % jet(table % rule % point(:, q), set(:, k)) / factorial_of(set(:, k))
+       end do
+       call composed_jets(coordinates, taylor, taylor, set, set(:, 2:), low)
+       agreement = max(agreement, maxval(abs(low - jet(2:size(set, 2), :, q))) / maxval(abs(jet(2:size(set, 2), :, q))))
+    end do
+    call report(misfit < 1.0e-10_dp .and. agreement < 1.0e-12_dp, "composed: through a curved map the coordinates have &
+         &their own derivatives to the fourth order, and the composition is the chain rule below the third", nfail)
+
+  end subroutine check_composed
+
+  !===================================================================!
   ! Returns the measure of a curved region of n divisions per
   ! parametric axis, its cells' geometry the lattice values of degree
   ! g, and its exact measure: the annulus 1 < r < 2 of a quarter turn,
@@ -1179,6 +1246,7 @@ contains
     call numbering_counted(reference_element(CELL_QUADRANGLE, 1), 4, nfail)
     call numbering_counted(reference_element(CELL_PRISM, 0, degree=3), 3, nfail)
     call numbering_counted(reference_element(CELL_PYRAMID, 0), 3, nfail)
+    call numbering_counted(reference_element(CELL_PYRAMID, 0, degree=3), 2, nfail)
 
   end subroutine check_numbering
 
@@ -1191,7 +1259,7 @@ contains
     real(dp), allocatable :: points(:,:)
     integer , allocatable :: cells(:,:), global(:,:), support_size(:)
     logical , allocatable :: reached(:)
-    integer               :: count, expected, per_vertex, e
+    integer               :: count, expected, per_vertex, e, p
     logical               :: used
     character(len=120)    :: line
 
@@ -1199,10 +1267,17 @@ contains
     call el % numbered(cells, global, count, support_size)
     per_vertex = el % num_coefficients() / el % num_vertices()
     if (el % kind == CELL_PYRAMID) then
-       ! the grid's vertices and the cubes' centres, the apexes
+       ! the grid's vertices and the cubes' centres, the apexes; of the
+       ! degree p, p - 1 nodes on each edge of the grid and each of the 8
+       ! edges from a centre, (p - 1)^2 on each square, (p - 1)(p - 2) / 2
+       ! on each of a cube's 12 triangles, and (p - 1)(p - 2)(2p - 3) / 6
+       ! inside each pyramid
+       p = el % degree
+       expected = (n + 1)**3 + n**3 + (p - 1) * (3 * n * (n + 1)**2 + 8 * n**3) + (p - 1)**2 * 3 * n**2 * (n + 1) &
+            & + (p - 1) * (p - 2) / 2 * 12 * n**3 + (p - 1) * (p - 2) * (2 * p - 3) / 6 * 6 * n**3
        write(line,'(a,a,i0,a,i0,a)') trim(element_name(el)), ' on ', n, ' divisions: ', count, &
             & ' coefficients by their supports'
-       call report(count == (n + 1)**3 + n**3, "numbering: " // trim(line), nfail)
+       call report(count == expected, "numbering: " // trim(line), nfail)
        return
     end if
     allocate(reached(count), source=.false.)
@@ -1403,6 +1478,14 @@ contains
          &         [3, 4]), &
          & [1, 2, 3, 4, 5], [2, 3, 5, 6], on_a, on_b)
     call report(misfit < 1.0e-13_dp, "kinds: a pyramid and a tetrahedron sharing a face, C0", nfail)
+    misfit = kinds_misfit(reference_element(CELL_PYRAMID, 0, degree=3), reference_element(CELL_TETRAHEDRON, 0, &
+         & degree=3), &
+         & reshape([0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, &
+         &          0.5_dp, 0.5_dp, 0.6_dp], [3, 5]), &
+         & reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.5_dp, 0.5_dp, 0.6_dp, 1.4_dp, 0.6_dp, 0.5_dp], &
+         &         [3, 4]), &
+         & [1, 2, 3, 4, 5], [2, 3, 5, 6], on_a, on_b)
+    call report(misfit < 1.0e-12_dp, "kinds: a pyramid and a tetrahedron of degree 3 sharing a face, C0", nfail)
 
     ! a pyramid (1, 2, 3, 4, 5) and a hexahedron below its square
     ! (6, 7, 8, 9, 1, 2, 3, 4): on the pyramid xi = (s, t, 0), on the
@@ -1430,6 +1513,15 @@ contains
          &         [3, 8]), &
          & [1, 2, 3, 4, 5], [6, 7, 8, 9, 1, 2, 3, 4], on_a, on_b)
     call report(misfit < 1.0e-13_dp, "kinds: a pyramid and a hexahedron sharing its square, C0", nfail)
+    misfit = kinds_misfit(reference_element(CELL_PYRAMID, 0, degree=3), reference_element(CELL_HEXAHEDRON, 0, &
+         & degree=3), &
+         & reshape([0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, &
+         &          0.5_dp, 0.5_dp, 0.6_dp], [3, 5]), &
+         & reshape([0.0_dp, 0.0_dp, -1.0_dp, 1.0_dp, 0.0_dp, -1.1_dp, 1.0_dp, 1.0_dp, -1.0_dp, 0.0_dp, 1.0_dp, -0.9_dp, &
+         &          0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp], &
+         &         [3, 8]), &
+         & [1, 2, 3, 4, 5], [6, 7, 8, 9, 1, 2, 3, 4], on_a, on_b)
+    call report(misfit < 1.0e-12_dp, "kinds: a pyramid and a hexahedron of degree 3 sharing its square, C0", nfail)
 
   end subroutine check_kinds
 

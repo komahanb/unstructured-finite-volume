@@ -37,7 +37,8 @@
 
 module operation_segment_trapezoid
 
-  use view_mesh                         , only : mesh
+  use util_precision                    , only : dp
+  use view_mesh                         , only : mesh, values_of
   use operation_stencil                 , only : stencil
   use operation_derivative_approximation, only : derivative_approximation
   use operation_finite_difference       , only : finite_difference
@@ -58,6 +59,8 @@ module operation_segment_trapezoid
      type(finite_difference) :: closed
    contains
      procedure :: derivative_rows
+     procedure :: relates_segments
+     procedure :: segment_relations
   end type segment_trapezoid
 
   interface segment_trapezoid
@@ -97,5 +100,61 @@ contains
     rows = this % closed % derivative_rows(cells, axis, derivative)
 
   end function derivative_rows
+
+  !===================================================================!
+  ! Returns true: the rule relates the jets at the ends of each segment
+  !===================================================================!
+
+  pure logical function relates_segments(this)
+    class(segment_trapezoid), intent(in) :: this
+    associate (u1 => this); end associate
+    relates_segments = .true.
+  end function relates_segments
+
+  !===================================================================!
+  ! Returns the trapezoid relation on each segment between consecutive
+  ! points of the line, in ascending order, between the components of
+  ! the orders k - 1 and k, in the row of the order k at its upper point
+  ! (segment_relations, derivative_approximation):
+  !
+  !      x_i ------ h ------ x_(i+1)
+  !      u^(k-1)_(i+1) - u^(k-1)_i - h (u^(k)_i + u^(k)_(i+1)) / 2 = 0
+  !
+  ! Invalid input: a region of several coordinates, or points that do
+  ! not ascend.
+  !===================================================================!
+
+  subroutine segment_relations(this, cells, tail, head, lower, upper)
+
+    class(segment_trapezoid), intent(in)  :: this
+    type(mesh)              , intent(in)  :: cells
+    integer , allocatable   , intent(out) :: tail(:), head(:)
+    real(dp), allocatable   , intent(out) :: lower(:,:), upper(:,:)
+
+    real(dp), allocatable :: x(:)
+    real(dp)              :: h
+    integer               :: n, i
+
+    associate (u1 => this); end associate
+    if (cells % dimension /= 1) then
+       error stop 'operation_segment_trapezoid: the segment relations act on a line; the region has several &
+            &coordinates'
+    end if
+    call values_of(cells % cell_centres, x)
+    n = size(x)
+    if (any(x(2:) <= x(:n - 1))) then
+       error stop 'operation_segment_trapezoid: the segment relations read the points of the line in ascending &
+            &order'
+    end if
+    tail = [(i, i = 1, n - 1)]
+    head = tail + 1
+    allocate(lower(2, n - 1), upper(2, n - 1))
+    do i = 1, n - 1
+       h = x(i + 1) - x(i)
+       lower(:, i) = [1.0_dp, -1.0_dp]
+       upper(:, i) = [-h / 2.0_dp, -h / 2.0_dp]
+    end do
+
+  end subroutine segment_relations
 
 end module operation_segment_trapezoid

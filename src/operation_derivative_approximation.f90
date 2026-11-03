@@ -163,6 +163,8 @@ module operation_derivative_approximation
      procedure :: face_quadrature
      procedure :: datum_rows
      procedure :: fits_datum
+     procedure :: relates_segments
+     procedure :: segment_relations
 
   end type derivative_approximation
 
@@ -372,6 +374,38 @@ contains
     associate (u1 => this, u2 => cells, u3 => axis, u4 => derivative, u5 => datum, u6 => at); end associate
     rows = stencil([integer ::], [integer ::], [real(dp) ::], spread(0.0_dp, 1, cells % num_vertices()), 'no datum')
   end function datum_rows
+
+  !===================================================================!
+  ! Returns whether the method relates the jets at the two ends of each
+  ! segment of a line (segment_relations), its relations leaving rows
+  ! open for the conditions on the line's faces. A method's derivatives
+  ! are rows at each point unless it states otherwise.
+  !===================================================================!
+
+  pure logical function relates_segments(this)
+    class(derivative_approximation), intent(in) :: this
+    associate (u1 => this); end associate
+    relates_segments = .false.
+  end function relates_segments
+
+  !===================================================================!
+  ! Returns the relations of a method that relates the jets at the two
+  ! ends of each segment of a line of points (relates_segments): on the
+  ! segment s from the point tail(s) to the point head(s), the relation
+  ! between the components of the orders k - 1 and k of a field along
+  ! the line, stated in the row of the order k at head(s), lower(:, s)
+  ! the weights of the order k - 1 at head(s) and at tail(s), upper(:, s)
+  ! those of the order k. A method whose derivatives are rows at each
+  ! point returns none, unallocated.
+  !===================================================================!
+
+  subroutine segment_relations(this, cells, tail, head, lower, upper)
+    class(derivative_approximation), intent(in)  :: this
+    type(mesh)                     , intent(in)  :: cells
+    integer , allocatable          , intent(out) :: tail(:), head(:)
+    real(dp), allocatable          , intent(out) :: lower(:,:), upper(:,:)
+    associate (u1 => this, u2 => cells); end associate
+  end subroutine segment_relations
 
   !===================================================================!
   ! Returns whether the method fits a derivative datum (datum_rows)

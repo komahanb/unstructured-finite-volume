@@ -89,7 +89,6 @@ module operation_lagrangian
   use view_directed_product             , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use operation_scheme_stencil          , only : derived_constraints
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested_at
-  use operation_segment_trapezoid       , only : segment_trapezoid
   use operation_exchange                , only : exchange, state_summed_rows
   use util_verbosity                    , only : verbosity, set_verbosity
   use transform_partitioner             , only : partitioner, PARTITION_BREADTH_FIRST
@@ -11013,10 +11012,10 @@ contains
   !      contribution(1) + contribution(2) + ...
   !                      ~ J(other) - J(solution)
   !
-  ! On an open line the row of a law is the trapezoid relation of a
-  ! segment, and its mismatch is that relation evaluated on the other
-  ! concretion's jet of the solution's values, at the segment's upper
-  ! point; at the first instant the rows are the closed ones. Invalid
+  ! On an open line the row of a law is the method's relation of a
+  ! segment (segment_relations), and its mismatch is that relation
+  ! evaluated on the other concretion's jet of the solution's values,
+  ! at the segment's head; at the first instant the rows are the closed ones. Invalid
   ! input: a solution without the multipliers of a representation along
   ! space. Without other, the disagreement along time with the
   ! enrichment of the residual's chain, or with the chain of families
@@ -11038,8 +11037,8 @@ contains
 
     type(stencil)         :: rows, lower_rows
     type(discrete_field)  :: multipliers
-    real(dp), allocatable :: values(:), derivative(:), lower(:), measure(:,:,:)
-    real(dp)              :: h
+    real(dp), allocatable :: values(:), derivative(:), lower(:), measure(:,:,:), lower_weight(:,:), upper_weight(:,:)
+    integer , allocatable :: tail(:), head(:)
     integer               :: ncells, ninst, j, i, k, c, f, law(3), point, axis
     logical               :: stated, open_line
 
@@ -11052,6 +11051,8 @@ contains
     ninst  = this % points % num_instants()
     allocate(contribution(this % points % num_points()), source=0.0_dp)
     open_line = this % open_line()
+    if (open_line) call this % differences % segment_relations(this % points % cells, tail, head, lower_weight, &
+         & upper_weight)
     stated = .false.
     if (allocated(this % representation)) then
        do j = 1, size(this % representation)
@@ -11074,14 +11075,16 @@ contains
                 values = solution % jet(this % rule % offset_of_field(f) + 1, [(this % points % point_of(k, c), c = 1, ncells)], 1)
                 call rows % row_product([(c, c = 1, ncells)], values, derivative)
                 if (open_line .and. k > 1) then
-                   ! the other jet's order law(2) - 1, the values at order zero
+                   ! the other jet's order law(2) - 1, the values at order
+                   ! zero, in the method's relation of each segment
                    lower = values
                    if (law(2) > 1) call lower_rows % row_product([(c, c = 1, ncells)], values, lower)
-                   do c = 1, ncells - 1
-                      point = this % points % point_of(k, c + 1)
-                      h = this % points % centre(c + 1) - this % points % centre(c)
-                      contribution(point) = contribution(point) - multipliers % value(point, i) * measure(k, c + 1, 0) &
-                           & * (lower(c + 1) - lower(c) - h / 2.0_dp * (derivative(c + 1) + derivative(c)))
+                   do c = 1, size(tail)
+                      point = this % points % point_of(k, head(c))
+                      contribution(point) = contribution(point) - multipliers % value(point, i) &
+                           & * measure(k, head(c), 0) * (lower_weight(1, c) * lower(head(c)) &
+                           & + lower_weight(2, c) * lower(tail(c)) + upper_weight(1, c) * derivative(head(c)) &
+                           & + upper_weight(2, c) * derivative(tail(c)))
                    end do
                    cycle
                 end if
@@ -11443,10 +11446,7 @@ contains
 
     open_line = .false.
     if (.not. this % with_differences) return
-    select type (differences => this % differences)
-    type is (segment_trapezoid)
-       open_line = .true.
-    end select
+    open_line = this % differences % relates_segments()
 
   end function open_line
 
@@ -11483,18 +11483,17 @@ contains
   !===================================================================!
   ! Returns the segment rows of a block, at its implicit moments: for
   ! each field, each space coordinate and each order k of its chain,
-  ! the trapezoid relation between the components of orders k - 1 and k
-  ! at the two ends of every segment, in the row of the component of
-  ! order k at the segment's upper point. The points of the line lie in
-  ! ascending order.
+  ! the method's relation between the components of orders k - 1 and k
+  ! at the two ends of every segment (segment_relations), in the row of
+  ! the component of order k at the segment's head.
   !
-  !      x_i ------ h ------ x_(i+1)
-  !      u^(k-1)_(i+1) - u^(k-1)_i - h (u^(k)_i + u^(k)_(i+1)) / 2 = 0,
-  !      in the row of u^(k) at x_(i+1)
+  !      tail ------------ head
+  !      lower(1) u^(k-1)_head + lower(2) u^(k-1)_tail
+  !        + upper(1) u^(k)_head + upper(2) u^(k)_tail = 0,
+  !      in the row of u^(k) at the head
   !
-  ! Invalid input: a region of several coordinates, points that do not
-  ! ascend, or a mixed component, whose chain along the line would need
-  ! conditions of its own at the ends.
+  ! Invalid input: a mixed component, whose chain along the line would
+  ! need conditions of its own at the ends.
   !===================================================================!
 
   subroutine segment_rows_of(this, nm, graph, at, implicit_moment, rows, columns, weights)
@@ -11506,16 +11505,11 @@ contains
     integer , allocatable     , intent(out) :: rows(:), columns(:)
     real(dp), allocatable     , intent(out) :: weights(:)
 
-    integer  :: ncells, m, f, c, k, i, lower, upper, row, here, next, e, entries
-    real(dp) :: h
+    integer , allocatable :: tail(:), head(:)
+    real(dp), allocatable :: lower_weight(:,:), upper_weight(:,:)
+    integer               :: m, f, c, k, i, lower, upper, row, here, next, e, entries
 
-    ncells = this % points % num_cells()
-    if (this % points % dimension /= 1) then
-       error stop 'operation_lagrangian: the segment relations act on a line; the region has several coordinates'
-    end if
-    if (any(this % points % centre(2:) <= this % points % centre(:ncells - 1))) then
-       error stop 'operation_lagrangian: the segment relations read the points of the line in ascending order'
-    end if
+    call this % differences % segment_relations(this % points % cells, tail, head, lower_weight, upper_weight)
     if (any([(this % rule % mixed_degree(f) > 0, f = 1, this % manifold % num_unknowns)])) then
        error stop 'operation_lagrangian: the segment relations do not state a mixed component; its chain &
             &along the line has no conditions at the ends'
@@ -11525,7 +11519,7 @@ contains
     do c = merge(2, 1, this % manifold % with_time), this % rule % num_coordinates()
        entries = entries + this % rule % degree_along(c)
     end do
-    entries = 4 * (ncells - 1) * entries * this % manifold % num_unknowns * count(implicit_moment)
+    entries = 4 * size(tail) * entries * this % manifold % num_unknowns * count(implicit_moment)
     allocate(rows(entries), columns(entries), weights(entries))
     e = 0
     do m = 1, nm
@@ -11536,14 +11530,13 @@ contains
                 lower = this % rule % offset_of_field(f)
                 if (k > 1) lower = this % rule % component_at(c, k - 1, f)
                 upper = this % rule % component_at(c, k, f)
-                do i = 1, ncells - 1
-                   h    = this % points % centre(i + 1) - this % points % centre(i)
-                   here = at(graph % vertex_of(m, i))
-                   next = at(graph % vertex_of(m, i + 1))
+                do i = 1, size(tail)
+                   here = at(graph % vertex_of(m, tail(i)))
+                   next = at(graph % vertex_of(m, head(i)))
                    row  = next + upper + 1
                    rows(e + 1:e + 4)    = row
                    columns(e + 1:e + 4) = [next + lower + 1, here + lower + 1, next + upper + 1, here + upper + 1]
-                   weights(e + 1:e + 4) = [1.0_dp, -1.0_dp, -h / 2.0_dp, -h / 2.0_dp]
+                   weights(e + 1:e + 4) = [lower_weight(:, i), upper_weight(:, i)]
                    e = e + 4
                 end do
              end do

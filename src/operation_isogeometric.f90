@@ -24,8 +24,18 @@
 ! cells of the region and its basis joined continuous across the shared
 ! faces, C0: the space of a law of the second order. A law that reads
 ! derivatives across the cells, of the fourth order or above, reads
-! one patch, whose knots give its continuity; patches meeting smoothly
-! are one patch with a knot of the multiplicity the law permits.
+! patches joined C^s, s its order, control_points(patches, s) and
+! isogeometric(patches, s): the joined basis's space whose derivatives
+! to the order s are continuous across the shared faces, the jumps
+! there reduced to the region's coefficients (smooth_points), each
+! span's functions combining them by their shares (combined). Joined
+! C^1, it approximates at the order p + 1 where each patch is C^(p-2)
+! at most across its knots and the patches meet as bilinear maps do;
+! a patch's own knots give its continuity within it.
+!
+!      control_points(patches, 1)    the coefficients the C^1 join
+!      isogeometric(patches, 1)      keeps, the jumps of the gradient
+!                                    across each shared face zero
 !
 !      patch 1   patch 2       a face of the region is faces of the
 !      +----+----@----+----+   patches, each condition stated in the
@@ -68,7 +78,7 @@ module operation_isogeometric
   use operation_stencil                 , only : stencil
   use operation_reference_element       , only : quadrature_rule, conormal, CELL_SEGMENT, CELL_QUADRANGLE, &
        & CELL_HEXAHEDRON
-  use operation_spline                  , only : spline_patch, joined_points
+  use operation_spline                  , only : spline_patch, joined_points, smooth_points
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested, jet_indices
 
   implicit none
@@ -79,14 +89,22 @@ module operation_isogeometric
 
   !-------------------------------------------------------------------!
   ! Type that models the isogeometric method of patches joined along the
-  ! faces they share: global(i, b) the point of the region of the
-  ! control point i of patch b
+  ! faces they share: global(i, b) the joined point of the control point
+  ! i of patch b; joined C^s, the coefficient of the joined point g the
+  ! sum over e = first(g) .. first(g + 1) - 1 of share(e) times the
+  ! region's coefficient dof(e), retained(j) the joined point of the
+  ! region's coefficient j (smooth_points), and width the most
+  ! coefficients a span's functions combine
   !-------------------------------------------------------------------!
 
   type, extends(derivative_approximation) :: isogeometric
 
      type(spline_patch), allocatable :: patches(:)
      integer           , allocatable :: global(:,:)
+     integer                         :: smoothness = 0
+     integer           , allocatable :: first(:), dof(:), retained(:)
+     real(dp)          , allocatable :: share(:)
+     integer                         :: width = 0
 
    contains
 
@@ -120,21 +138,33 @@ contains
   end function create
 
   !===================================================================!
-  ! Creates the method of patches joined along the faces they share; its
-  ! order is one more than the highest degree of any
+  ! Creates the method of patches joined along the faces they share, C^0
+  ! or of the smoothness given (smooth_points); its order is one more
+  ! than the highest degree of any
   !===================================================================!
 
-  function create_joined(patches) result(this)
+  function create_joined(patches, smoothness) result(this)
 
-    type(spline_patch), intent(in) :: patches(:)
-    type(isogeometric)             :: this
+    type(spline_patch), intent(in)           :: patches(:)
+    integer           , intent(in), optional :: smoothness
+    type(isogeometric)                       :: this
 
-    integer :: a, b
+    integer, allocatable :: nodes(:)
+    integer              :: a, b, e
 
     this % patches = patches
     this % global  = joined_points(patches)
     this % order   = maxval([((patches(b) % axis(a) % degree, a = 1, patches(b) % dimension), &
          &                    b = 1, size(patches))]) + 1
+    if (present(smoothness)) this % smoothness = smoothness
+    call smooth_points(patches, this % global, this % smoothness, this % first, this % dof, this % share, &
+         & this % retained)
+    do b = 1, size(patches)
+       do e = 1, patches(b) % num_cells()
+          nodes = combined_nodes(this, b, patches(b) % span_functions(e))
+          this % width = max(this % width, size(nodes))
+       end do
+    end do
 
   end function create_joined
 
@@ -196,8 +226,8 @@ contains
     type(element_quadrature)        :: set
 
     type(quadrature_rule) :: rule
-    real(dp), allocatable :: centre(:), weight(:), position(:,:), jet(:,:,:)
-    integer , allocatable :: beta(:,:), global(:)
+    real(dp), allocatable :: centre(:), weight(:), position(:,:), jet(:,:,:), jets(:,:,:)
+    integer , allocatable :: beta(:,:), global(:), nodes(:)
     integer               :: n, d, nl, ne, nq, e, b, a, kind, k, c, m
     character(len=250)    :: message
 
@@ -220,16 +250,17 @@ contains
          end do
        end associate
     end do
-    if (order > 0 .and. shares_faces(this)) then
-       write(message,'(a,i0,a)') 'operation_isogeometric: the law reads the derivatives of the order ', order, &
-            & ' across the cells; patches joined at their shared control points are C^0 across the faces they &
-            &share, and such a law reads one patch'
+    if (order > this % smoothness .and. shares_faces(this)) then
+       write(message,'(a,i0,a,i0,a)') 'operation_isogeometric: the law reads the derivatives of the order ', order, &
+            & ' across the cells; patches joined at their shared control points are C^', this % smoothness, &
+            & ' across the faces they share, isogeometric(patches, smoothness) and control_points(patches, &
+            &smoothness) of the law''s order'
        error stop trim(message)
     end if
     call require_points(this, cells)
     n  = size(this % patches(1) % point, 1)
     d  = this % patches(1) % dimension
-    nl = maxval([(this % patches(b) % num_local(), b = 1, size(this % patches))])
+    nl = this % width
     ne = sum([(this % patches(b) % num_cells(), b = 1, size(this % patches))])
     kind = merge(CELL_SEGMENT, merge(CELL_QUADRANGLE, CELL_HEXAHEDRON, d == 2), d == 1)
     rule = quadrature_rule(kind, this % order)
@@ -248,13 +279,14 @@ contains
        do c = 1, this % patches(b) % num_cells()
           call this % patches(b) % mapped(c, rule, beta, weight, position, jet, global)
           e = e + 1
-          m = size(global)
-          set % node(1:m, e)      = this % global(global, b)
-          set % node(m + 1:, e)   = this % global(global(1), b)
+          call combined(this, b, global, jet, nodes, jets)
+          m = size(nodes)
+          set % node(1:m, e)      = nodes
+          set % node(m + 1:, e)   = nodes(1)
           set % weight(:, e)      = weight
           set % position(:, :, e) = position
           do k = 1, size(beta, 2)
-             set % basis(k - 1, 0, 1:m, :, e) = jet(k, :, :)
+             set % basis(k - 1, 0, 1:m, :, e) = jets(k, :, :)
           end do
        end do
     end do
@@ -269,7 +301,8 @@ contains
   ! the face is faces of the patches, each point's the face of the
   ! first patch whose face contains it whole, its control points at one end of
   ! the net along a parameter; the row of the face's point k is the
-  ! control point depth places inward along that parameter, and the
+  ! control point depth places inward along that parameter, joined
+  ! smoothly the first from there inward that the join keeps, and the
   ! derivatives beta at its point the basis's at its Greville
   ! abscissae, the point's place (control_points). Invalid input: a
   ! point of the face on no face of a patch, or a depth past the net.
@@ -283,13 +316,13 @@ contains
     integer , allocatable, intent(out) :: rows(:), nodes(:,:)
     real(dp), allocatable, intent(out) :: weights(:,:,:)
 
-    real(dp), allocatable :: jet(:,:), u(:), g(:)
-    integer , allocatable :: local(:,:), global(:), axis(:), face_end(:), patch_of(:)
-    integer               :: k, a, b, nl, index(3), m
+    real(dp), allocatable :: jet(:,:), u(:), g(:), jets(:,:,:)
+    integer , allocatable :: local(:,:), global(:), axis(:), face_end(:), patch_of(:), combination(:)
+    integer               :: k, a, b, nl, index(3), m, row
 
     call require_points(this, cells)
     call contained_faces(this, on_face, local, axis, face_end, patch_of)
-    nl = maxval([(this % patches(b) % num_local(), b = 1, size(this % patches))])
+    nl = this % width
     allocate(rows(size(on_face)), nodes(nl, size(on_face)), weights(size(beta, 2), nl, size(on_face)))
     weights = 0.0_dp
     do k = 1, size(on_face)
@@ -307,12 +340,24 @@ contains
             u(a) = g(index(a))
          end do
          call patch % jets_at(u, beta, jet, global)
-         m = size(global)
-         nodes(1:m, k)      = this % global(global, b)
-         nodes(m + 1:, k)   = this % global(global(1), b)
-         weights(:, 1:m, k) = jet
-         index(axis(b))     = index(axis(b)) + merge(1, -1, face_end(b) == 1) * depth
-         rows(k)            = this % global(patch % point_index(index(1:patch % dimension)), b)
+         call combined(this, b, global, reshape(jet, [size(jet, 1), size(jet, 2), 1]), combination, jets)
+         m = size(combination)
+         nodes(1:m, k)      = combination
+         nodes(m + 1:, k)   = combination(1)
+         weights(:, 1:m, k) = jets(:, :, 1)
+         ! the point depth places inward, or past it the first the join
+         ! keeps
+         index(axis(b)) = index(axis(b)) + merge(1, -1, face_end(b) == 1) * depth
+         row = 0
+         do while (row == 0 .and. index(axis(b)) >= 1 .and. index(axis(b)) <= patch % axis(axis(b)) % num_functions())
+            row = findloc(this % retained, this % global(patch % point_index(index(1:patch % dimension)), b), dim=1)
+            index(axis(b)) = index(axis(b)) + merge(1, -1, face_end(b) == 1)
+         end do
+         if (row == 0) then
+            error stop 'operation_isogeometric: a condition on a face takes the row of a control point inward that &
+                 &the smooth join keeps; none is'
+         end if
+         rows(k) = row
        end associate
     end do
 
@@ -349,8 +394,8 @@ contains
     allocate(pieces(0))
     if (codim > 1) then
        do b = 1, size(this % patches)
-          local_of = [(findloc(this % global(1:this % patches(b) % num_points(), b), on_face(k), dim=1), &
-               &   k = 1, size(on_face))]
+          local_of = [(findloc(this % global(1:this % patches(b) % num_points(), b), this % retained(on_face(k)), &
+               &   dim=1), k = 1, size(on_face))]
           if (any(local_of == 0)) then
              ! a part of an edge: its points in the patch
              local_of = pack(local_of, local_of > 0)
@@ -391,8 +436,8 @@ contains
     type(element_quadrature)        :: set
 
     type(quadrature_rule) :: rule
-    real(dp), allocatable :: jet(:,:), tangent(:,:), e_face(:,:), u(:)
-    integer , allocatable :: global(:), beta(:,:), other(:), span(:)
+    real(dp), allocatable :: jet(:,:), tangent(:,:), e_face(:,:), u(:), jets(:,:,:)
+    integer , allocatable :: global(:), beta(:,:), other(:), span(:), nodes(:)
     real(dp)              :: measure, normal(3), width(3), end_value
     integer               :: n, d, nl, a, k, q, s, ns, nsites, i1, i2, inward, m
 
@@ -424,8 +469,9 @@ contains
       set % order       = 0
       set % derivatives = derivatives
       call set % indexed()
+      nl = this % width
       allocate(set % node(nl, nsites), set % weight(1, nsites), set % position(n, 1, nsites))
-      allocate(set % basis(0:size(beta, 2) - 1, 0:0, nl, 1, nsites), set % normal(n, nsites))
+      allocate(set % basis(0:size(beta, 2) - 1, 0:0, nl, 1, nsites), set % normal(n, nsites), source=0.0_dp)
       allocate(u(d), e_face(d, d - 1))
       ns = 0
       do i1 = 1, merge(span(1), 1, size(other) >= 1)
@@ -450,13 +496,15 @@ contains
                call patch % jets_at(u, beta, jet, global, tangent)
                call conormal(tangent, e_face, -real(inward, dp) * tangent(:, axis), measure, normal(1:n))
                ns = ns + 1
-               m  = size(global)
-               set % node(:, ns)        = this % global(global, b)
+               call combined(this, b, global, reshape(jet, [size(jet, 1), size(jet, 2), 1]), nodes, jets)
+               m  = size(nodes)
+               set % node(1:m, ns)      = nodes
+               set % node(m + 1:, ns)   = nodes(1)
                set % weight(1, ns)      = rule % weight(q) * measure
                set % position(:, 1, ns) = patch % position_at(u)
                set % normal(:, ns)      = normal(1:n)
                do k = 1, size(beta, 2)
-                  set % basis(k - 1, 0, :, 1, ns) = jet(k, :)
+                  set % basis(k - 1, 0, 1:m, 1, ns) = jets(k, :, 1)
                end do
             end do
          end do
@@ -482,8 +530,8 @@ contains
     type(element_quadrature)        :: set
 
     type(quadrature_rule) :: rule
-    real(dp), allocatable :: jet(:,:), tangent(:,:), u(:), sites(:,:), lengths(:)
-    integer , allocatable :: beta(:,:), global(:), fixed(:), free(:)
+    real(dp), allocatable :: jet(:,:), tangent(:,:), u(:), sites(:,:), lengths(:), jets(:,:,:)
+    integer , allocatable :: beta(:,:), global(:), fixed(:), free(:), nodes(:)
     real(dp)              :: width
     integer               :: n, d, nl, a, s, q, ns, k
 
@@ -529,17 +577,20 @@ contains
       set % order       = 0
       set % derivatives = derivatives
       call set % indexed()
+      nl = this % width
       allocate(set % node(nl, ns), set % weight(1, ns), set % position(n, 1, ns), set % normal(n, ns))
-      allocate(set % basis(0:size(beta, 2) - 1, 0:0, nl, 1, ns))
+      allocate(set % basis(0:size(beta, 2) - 1, 0:0, nl, 1, ns), source=0.0_dp)
       set % normal = 0.0_dp
       do q = 1, ns
          call patch % jets_at(sites(:, q), beta, jet, global, tangent)
-         set % node(:, q)        = this % global(global, b)
+         call combined(this, b, global, reshape(jet, [size(jet, 1), size(jet, 2), 1]), nodes, jets)
+         set % node(1:size(nodes), q)  = nodes
+         set % node(size(nodes) + 1:, q) = nodes(1)
          set % weight(1, q)      = lengths(q)
          if (size(free) > 0) set % weight(1, q) = lengths(q) * norm2(tangent(:, free(1)))
          set % position(:, 1, q) = patch % position_at(sites(:, q))
          do k = 1, size(beta, 2)
-            set % basis(k - 1, 0, :, 1, q) = jet(k, :)
+            set % basis(k - 1, 0, 1:size(nodes), 1, q) = jets(k, :, 1)
          end do
       end do
     end associate
@@ -578,7 +629,8 @@ contains
   !===================================================================!
   ! Returns the faces of the patches that a face of the region contains,
   ! its points on_face: of patch b the face at the end face_end(b) of
-  ! the net along the parameter axis(b), zero where the face of the
+  ! the net along the parameter axis(b), every control point of it that
+  ! the join keeps a point of the face, zero where the face of the
   ! region contains no face of the patch whole; local(k, b) the control
   ! point of patch b at the k-th point of the face, zero where none,
   ! and patch_of(k) the first patch whose face contains it. Invalid input:
@@ -592,8 +644,12 @@ contains
     integer, allocatable, intent(out) :: local(:,:), axis(:), face_end(:), patch_of(:)
 
     integer, allocatable :: index(:,:)
-    integer              :: b, k, a, side, last, expected, end_index, np, c
+    logical, allocatable :: retained(:)
+    integer              :: b, k, a, side, last, expected, end_index, np, v
+    integer              :: at(3)
 
+    allocate(retained(maxval(this % global)), source=.false.)
+    retained(this % retained) = .true.
     allocate(local(size(on_face), size(this % patches)), source=0)
     allocate(axis(size(this % patches)), face_end(size(this % patches)), source=0)
     allocate(patch_of(size(on_face)), source=0)
@@ -601,7 +657,7 @@ contains
        associate (patch => this % patches(b))
          np = patch % num_points()
          do k = 1, size(on_face)
-            local(k, b) = findloc(this % global(1:np, b), on_face(k), dim=1)
+            local(k, b) = findloc(this % global(1:np, b), this % retained(on_face(k)), dim=1)
          end do
          if (.not. any(local(:, b) > 0)) cycle
          allocate(index(3, size(on_face)), source=0)
@@ -609,11 +665,16 @@ contains
             if (local(k, b) > 0) index(:, k) = patch % net_indices(local(k, b))
          end do
          search: do a = 1, patch % dimension
-            last     = patch % axis(a) % num_functions()
-            expected = product([(patch % axis(c) % num_functions(), c = 1, patch % dimension)]) / last
+            last = patch % axis(a) % num_functions()
             do side = 1, 2
                end_index = merge(1, last, side == 1)
-               if (count(local(:, b) > 0 .and. index(a, :) == end_index) == expected) then
+               ! the face's control points the join keeps
+               expected = 0
+               do v = 1, np
+                  at = patch % net_indices(v)
+                  if (at(a) == end_index .and. retained(this % global(v, b))) expected = expected + 1
+               end do
+               if (expected > 0 .and. count(local(:, b) > 0 .and. index(a, :) == end_index) == expected) then
                   axis(b)     = a
                   face_end(b) = end_index
                   where (index(a, :) /= end_index) local(:, b) = 0
@@ -677,6 +738,59 @@ contains
   end function joined
 
   !===================================================================!
+  ! Returns the region's coefficients that the functions of patch b
+  ! given combine (combined_nodes), and the jets of the region's basis
+  ! there: jets(:, j, q) the sum over the functions of the share of the
+  ! coefficient nodes(j) in each one's control point times its jet
+  ! jet(:, i, q); joined C^0, the functions' own points and jets
+  !===================================================================!
+
+  subroutine combined(this, b, local, jet, nodes, jets)
+
+    class(isogeometric)  , intent(in)  :: this
+    integer              , intent(in)  :: b, local(:)
+    real(dp)             , intent(in)  :: jet(:,:,:)
+    integer , allocatable, intent(out) :: nodes(:)
+    real(dp), allocatable, intent(out) :: jets(:,:,:)
+
+    integer :: i, e, g, j
+
+    nodes = combined_nodes(this, b, local)
+    allocate(jets(size(jet, 1), size(nodes), size(jet, 3)), source=0.0_dp)
+    do i = 1, size(local)
+       g = this % global(local(i), b)
+       do e = this % first(g), this % first(g + 1) - 1
+          j = findloc(nodes, this % dof(e), dim=1)
+          jets(:, j, :) = jets(:, j, :) + this % share(e) * jet(:, i, :)
+       end do
+    end do
+
+  end subroutine combined
+
+  !===================================================================!
+  ! Returns the region's coefficients that the functions of patch b
+  ! given combine, each once, in the order first read
+  !===================================================================!
+
+  function combined_nodes(this, b, local) result(nodes)
+
+    class(isogeometric), intent(in) :: this
+    integer            , intent(in) :: b, local(:)
+    integer, allocatable            :: nodes(:)
+
+    integer :: i, e, g
+
+    allocate(nodes(0))
+    do i = 1, size(local)
+       g = this % global(local(i), b)
+       do e = this % first(g), this % first(g + 1) - 1
+          if (.not. any(nodes == this % dof(e))) nodes = [nodes, this % dof(e)]
+       end do
+    end do
+
+  end function combined_nodes
+
+  !===================================================================!
   ! Returns whether two of the patches share control points
   !===================================================================!
 
@@ -694,9 +808,9 @@ contains
   subroutine require_points(this, cells)
     class(isogeometric), intent(in) :: this
     type(mesh)         , intent(in) :: cells
-    if (cells % num_vertices() /= maxval(this % global)) then
+    if (cells % num_vertices() /= size(this % retained)) then
        error stop 'operation_isogeometric: the region is discretized at the control points of the patches, &
-            &control_points(patch) or control_points(patches)'
+            &control_points(patch), or control_points(patches) of the method''s smoothness'
     end if
   end subroutine require_points
 

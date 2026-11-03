@@ -154,7 +154,8 @@ module operation_manifold
   end interface nodes
 
   ! The control points of a spline patch, or of patches joined along the
-  ! faces they share, as the points of a region, the spans its cells
+  ! faces they share, C^0 or of a smoothness given, as the points of a
+  ! region, the spans its cells
   interface control_points
      module procedure control_points_of
      module procedure control_points_of_patches
@@ -438,15 +439,18 @@ contains
 
   !===================================================================!
   ! Returns the control points of patches joined along the faces they
-  ! share as the points of a region (mesh_of_patches)
+  ! share as the points of a region (mesh_of_patches): joined C^0, or
+  ! C^s where the smoothness s is given, the points the coefficients
+  ! of the smooth join (smooth_points, operation_spline)
   !===================================================================!
 
-  function control_points_of_patches(patches) result(points)
+  function control_points_of_patches(patches, smoothness) result(points)
 
-    type(spline_patch), intent(in) :: patches(:)
-    type(mesh)                     :: points
+    type(spline_patch), intent(in)           :: patches(:)
+    integer           , intent(in), optional :: smoothness
+    type(mesh)                               :: points
 
-    points = mesh_of_patches(patches)
+    points = mesh_of_patches(patches, smoothness)
 
   end function control_points_of_patches
 

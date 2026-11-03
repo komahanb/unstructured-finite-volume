@@ -33,7 +33,7 @@ module view_mesh_builder
   use view_mesh_geometry, only : element_dimension
   use operation_reference_element, only : reference_element, numbered_cells, quadrature_rule, &
        & CELL_SEGMENT, CELL_QUADRANGLE, CELL_HEXAHEDRON
-  use operation_spline   , only : spline_patch, joined_points
+  use operation_spline   , only : spline_patch, joined_points, smooth_points
   use relation_binary  , only : transpose_padded
   use view_mesh_geometry, only : derive_faces, derive_face_cells, &
        & mesh_from_incidence
@@ -331,36 +331,33 @@ contains
   !     |       |       volume; the faces 1-2 1-3 1-4 2-3 2-4 3-4
   !     1 ----- 2
   !
-  ! Invalid input: a mesh that keeps no corners, and a periodic mesh,
-  ! whose corners on the two sides of a periodic face are not
-  ! identified.
+  ! On a periodic mesh the corners a periodic face identifies are one
+  ! point (periodic_classes), at the place of the least of them, and a
+  ! cell across the period reads it with its corner's shift. Invalid
+  ! input: a mesh that keeps no corners.
   !===================================================================!
 
   impure type(mesh) function mesh_of_corners(m) result(c)
 
     type(mesh), intent(in) :: m
 
-    integer , allocatable :: number(:), count_of(:), start(:), other(:), tails(:), heads(:)
-    real(dp), allocatable :: volume(:), centre(:), shift(:), cell_volume(:)
-    real(dp), allocatable :: areas(:), deltas(:), normals(:), face_centres(:), weights(:)
-    real(dp)              :: span(3)
-    integer               :: d, n, ncell, e, i, j, a, b, k, f, nf, low, high
+    integer , allocatable :: number(:), class(:), cells(:,:), places(:,:)
+    real(dp), allocatable :: volume(:), centre(:), cell_volume(:), offset(:,:), shifts(:,:,:)
+    integer               :: d, n, ncell, e, i, k
 
     if (.not. m % has_corners()) then
        error stop 'view_mesh_builder: the corners of a mesh are its points where the mesh keeps them, as a mesh &
             &read from a file does'
     end if
-    call values_of(m % face_shift(), shift)
-    if (any(shift /= 0.0_dp)) then
-       error stop 'view_mesh_builder: the corners on the two sides of a periodic face are not identified'
-    end if
     d     = m % dimension
     ncell = size(m % num_cell_corners)
+    call periodic_classes(m, class, offset)
 
-    ! The corners some cell reads, numbered in order
+    ! The corners some cell reads, numbered in order, those a periodic
+    ! face identifies by the least of them
     allocate(number(size(m % corners, 2)), source=0)
     do e = 1, ncell
-       number(m % cell_corners(1:m % num_cell_corners(e), e)) = 1
+       number(class(m % cell_corners(1:m % num_cell_corners(e), e))) = 1
     end do
     n = 0
     do k = 1, size(number)
@@ -369,91 +366,106 @@ contains
        number(k) = n
     end do
 
-    ! The positions, and each cell's volume shared among its corners
+    ! The positions, each cell's volume shared among its corners, and
+    ! the cells over the points, each corner's shift from its point
     allocate(centre(d * n), volume(n), source=0.0_dp)
     do k = 1, size(number)
        if (number(k) > 0) centre(d * (number(k) - 1) + 1:d * number(k)) = m % corners(1:d, k)
     end do
     call values_of(m % cell_volume(), cell_volume)
+    cells = m % cell_corners
+    allocate(shifts(3, size(cells, 1), ncell), source=0.0_dp)
     do e = 1, ncell
        do i = 1, m % num_cell_corners(e)
-          k = number(m % cell_corners(i, e))
-          volume(k) = volume(k) + cell_volume(e) / real(m % num_cell_corners(e), dp)
+          k = number(class(m % cell_corners(i, e)))
+          cells(i, e)     = k
+          volume(k)       = volume(k) + cell_volume(e) / real(m % num_cell_corners(e), dp)
+          shifts(:, i, e) = offset(:, m % cell_corners(i, e))
        end do
     end do
-
-    ! The faces: for each corner the corners above it that share a cell
-    ! with it, each once, gathered by rows as start and other
-    allocate(count_of(n), source=0)
+    ! the vertices of each cell its corners, in their order
+    allocate(places(size(cells, 1), ncell), source=0)
     do e = 1, ncell
-       do i = 1, m % num_cell_corners(e)
-          do j = 1, m % num_cell_corners(e)
-             a = number(m % cell_corners(i, e))
-             b = number(m % cell_corners(j, e))
-             if (a < b) count_of(a) = count_of(a) + 1
-          end do
-       end do
+       places(1:m % num_cell_corners(e), e) = [(i, i = 1, m % num_cell_corners(e))]
     end do
-    allocate(start(n + 1))
-    start(1) = 1
-    do k = 1, n
-       start(k + 1) = start(k) + count_of(k)
-    end do
-    allocate(other(start(n + 1) - 1))
-    count_of = 0
-    do e = 1, ncell
-       do i = 1, m % num_cell_corners(e)
-          do j = 1, m % num_cell_corners(e)
-             a = number(m % cell_corners(i, e))
-             b = number(m % cell_corners(j, e))
-             if (a >= b) cycle
-             other(start(a) + count_of(a)) = b
-             count_of(a) = count_of(a) + 1
-          end do
-       end do
-    end do
-    allocate(tails(size(other)), heads(size(other)))
-    nf = 0
-    do a = 1, n
-       low  = start(a)
-       high = start(a + 1) - 1
-       do f = low, high
-          if (any(other(low:f - 1) == other(f))) cycle
-          nf = nf + 1
-          tails(nf) = a
-          heads(nf) = other(f)
-       end do
-    end do
-
-    ! Each face's measurements, from the corners it joins
-    allocate(areas(nf), deltas(nf), normals(d * nf), face_centres(d * nf), weights(nf))
-    do f = 1, nf
-       span(1:d) = centre(d * (heads(f) - 1) + 1:d * heads(f)) - centre(d * (tails(f) - 1) + 1:d * tails(f))
-       areas(f)  = 1.0_dp
-       deltas(f) = norm2(span(1:d))
-       normals(d * (f - 1) + 1:d * f)      = span(1:d) / deltas(f)
-       face_centres(d * (f - 1) + 1:d * f) = centre(d * (tails(f) - 1) + 1:d * tails(f)) + span(1:d) / 2.0_dp
-       weights(f) = 0.5_dp
-    end do
-
-    c = mesh(n, tails=tails(1:nf), heads=heads(1:nf), volumes=volume, cell_centres=centre, areas=areas, &
-         & deltas=deltas, normals=normals, face_centres=face_centres, weights=weights, dimension=d)
-
-    ! The cells of m, the elements of their corners
-    allocate(c % corners(3, n), source=0.0_dp)
-    do k = 1, size(number)
-       if (number(k) > 0) c % corners(:, number(k)) = m % corners(:, k)
-    end do
-    c % cell_corners = m % cell_corners
-    do e = 1, ncell
-       do i = 1, m % num_cell_corners(e)
-          c % cell_corners(i, e) = number(m % cell_corners(i, e))
-       end do
-    end do
-    c % num_cell_corners = m % num_cell_corners
-    c % cell_kinds       = m % cell_kinds
+    if (any(offset /= 0.0_dp)) then
+       c = mesh_of_points(d, centre, volume, cells, m % num_cell_corners, m % cell_kinds, shifts, places)
+    else
+       c = mesh_of_points(d, centre, volume, cells, m % num_cell_corners, m % cell_kinds, places=places)
+    end if
 
   end function mesh_of_corners
+
+  !===================================================================!
+  ! Returns the corners of a mesh identified across its periodic faces:
+  ! class(k) the least corner a chain of periodic faces identifies with
+  ! corner k, and offset(:, k) the translation of corner k from it, a
+  ! sum of periods; class(k) = k and no offset on a mesh without a
+  ! periodic face. A corner of the head cell of a periodic face is the
+  ! corner of its tail cell at its place translated by the face's shift.
+  ! On a box periodic along two axes the four corners of an edge along
+  ! the third are one, along three the eight corners of the box:
+  !
+  !      4 ------ 3        periodic along x and y: 2 is 1 across x,
+  !      |        |        4 is 1 across y, 3 is 2 across y; the four
+  !      1 ------ 2        corners one class, of the least, 1
+  !===================================================================!
+
+  subroutine periodic_classes(m, class, offset)
+
+    type(mesh)           , intent(in)  :: m
+    integer , allocatable, intent(out) :: class(:)
+    real(dp), allocatable, intent(out) :: offset(:,:)
+
+    real(dp), allocatable :: shift(:)
+    real(dp)              :: s(3), tolerance
+    integer               :: d, n, f, p, q, i, j, a, b, k
+
+    d = m % dimension
+    n = size(m % corners, 2)
+    allocate(class(n), offset(3, n))
+    class  = [(k, k = 1, n)]
+    offset = 0.0_dp
+    call values_of(m % face_shift(), shift)
+    if (all(shift == 0.0_dp)) return
+    tolerance = 1.0e-8_dp * maxval(maxval(m % corners(1:d, :), dim=2) - minval(m % corners(1:d, :), dim=2))
+    do f = 1, m % num_edges()
+       if (.not. m % edge_has_head(f)) cycle
+       s = 0.0_dp
+       s(1:d) = shift(d * (f - 1) + 1:d * f)
+       if (all(s == 0.0_dp)) cycle
+       p = m % edge_tail(f)
+       q = m % edge_head(f)
+       do i = 1, m % num_cell_corners(q)
+          a = m % cell_corners(i, q)
+          do j = 1, m % num_cell_corners(p)
+             b = m % cell_corners(j, p)
+             if (norm2(m % corners(:, a) + s - m % corners(:, b)) > tolerance) cycle
+             ! the two classes one, under the lesser root
+             a = root(a)
+             b = root(b)
+             if (a /= b) class(max(a, b)) = min(a, b)
+             a = m % cell_corners(i, q)
+          end do
+       end do
+    end do
+    do k = 1, n
+       class(k)     = root(k)
+       offset(:, k) = m % corners(:, k) - m % corners(:, class(k))
+    end do
+
+  contains
+
+    ! the least corner of the class of corner k, its root
+    integer function root(k)
+      integer, intent(in) :: k
+      root = k
+      do while (class(root) /= root)
+         root = class(root)
+      end do
+    end function root
+
+  end subroutine periodic_classes
 
   !===================================================================!
   ! Returns the nodes of the lattice values of a degree on the cells of
@@ -464,7 +476,11 @@ contains
   ! of the cells around it; the cells of m its elements, each over its
   ! nodes in the order of the element's coefficients. A line of points
   ! has the segments between consecutive points as its cells, their
-  ! ends their vertices. Invalid input: a mesh of several coordinates
+  ! ends their vertices. On a periodic mesh the nodes are numbered by
+  ! the corners periodic_classes identifies, so that the nodes on the
+  ! two sides of a periodic face are one, each at its place in the
+  ! first cell that reads it, and a cell across the period reads it
+  ! with its shift. Invalid input: a mesh of several coordinates
   ! without its corners.
   !
   !     4 ----- 3       degree 2: the nodes the corners, the midpoints
@@ -480,17 +496,30 @@ contains
     integer   , intent(in) :: degree
 
     type(reference_element), allocatable :: elements(:), vertex_values(:)
-    integer , allocatable :: global(:,:), of(:), kinds(:), vertices(:,:), cell_kind(:)
+    integer , allocatable :: global(:,:), of(:), kinds(:), vertices(:,:), cell_kind(:), geometry(:,:), class(:)
+    integer , allocatable :: places(:,:)
     real(dp), allocatable :: centre(:), volume(:), cell_volume(:), image(:), blend(:), corner(:,:), x(:)
+    real(dp), allocatable :: offset(:,:), shifts(:,:,:)
+    logical , allocatable :: placed(:)
     integer               :: d, ncell, e, k, count, nf, nv, f, node, i, j
+    logical               :: periodic
 
     d = m % dimension
+    periodic = .false.
     if (m % has_corners()) then
        ncell     = size(m % num_cell_corners)
        cell_kind = m % cell_kinds
+       geometry  = m % cell_corners
        vertices  = m % cell_corners
        corner    = m % corners(1:d, :)
        call values_of(m % cell_volume(), cell_volume)
+       ! the corners a periodic face identifies, one vertex of the
+       ! numbering, the least of them
+       call periodic_classes(m, class, offset)
+       periodic = any(offset /= 0.0_dp)
+       do e = 1, ncell
+          vertices(1:m % num_cell_corners(e), e) = class(m % cell_corners(1:m % num_cell_corners(e), e))
+       end do
     else if (d == 1) then
        ! the segments between consecutive points, every face with a
        ! cell at each end, from the lower point to the upper
@@ -506,6 +535,7 @@ contains
           cell_volume(ncell)  = abs(x(j) - x(i))
        end do
        vertices    = vertices(:, 1:ncell)
+       geometry    = vertices
        cell_volume = cell_volume(1:ncell)
        cell_kind   = spread(CELL_SEGMENT, 1, ncell)
        corner      = reshape(x, [1, size(x)])
@@ -529,9 +559,10 @@ contains
     end do
     call numbered_cells(elements, of, vertices, global, count)
 
-    ! each node at its image under its cell's map, each cell's volume
-    ! shared among its nodes
+    ! each node at its image under its cell's map, the first cell's on
+    ! a periodic mesh, each cell's volume shared among its nodes
     allocate(centre(d * count), volume(count), source=0.0_dp)
+    allocate(placed(count), source=.false.)
     do e = 1, ncell
        associate (el => elements(of(e)))
          nv = el % num_vertices()
@@ -539,14 +570,42 @@ contains
          do f = 1, nf
             node  = global(f, e)
             blend = vertex_values(of(e)) % jet(el % node(:, f), spread(0, 1, el % dimension))
-            image = matmul(corner(:, vertices(1:nv, e)), blend)
-            centre(d * (node - 1) + 1:d * node) = image
+            image = matmul(corner(:, geometry(1:nv, e)), blend)
+            if (.not. (periodic .and. placed(node))) centre(d * (node - 1) + 1:d * node) = image
+            placed(node) = .true.
             volume(node) = volume(node) + cell_volume(e) / real(nf, dp)
          end do
        end associate
     end do
+    ! the vertices of each cell its element's vertex coefficients
+    allocate(places(maxval([(elements(k) % num_vertices(), k = 1, size(kinds))]), ncell), source=0)
+    do e = 1, ncell
+       associate (el => elements(of(e)))
+         do f = 1, el % num_coefficients()
+            if (el % at(f) > 0) places(el % at(f), e) = f
+         end do
+       end associate
+    end do
+    if (.not. periodic) then
+       c = mesh_of_points(d, centre, volume, global, [(elements(of(e)) % num_coefficients(), e = 1, ncell)], &
+            & cell_kind, places=places)
+       return
+    end if
+    ! a cell across the period reads its node with the node's shift
+    allocate(shifts(3, size(global, 1), ncell), source=0.0_dp)
+    do e = 1, ncell
+       associate (el => elements(of(e)))
+         nv = el % num_vertices()
+         do f = 1, el % num_coefficients()
+            node  = global(f, e)
+            blend = vertex_values(of(e)) % jet(el % node(:, f), spread(0, 1, el % dimension))
+            image = matmul(corner(:, geometry(1:nv, e)), blend)
+            shifts(1:d, f, e) = image - centre(d * (node - 1) + 1:d * node)
+         end do
+       end associate
+    end do
     c = mesh_of_points(d, centre, volume, global, [(elements(of(e)) % num_coefficients(), e = 1, ncell)], &
-         & cell_kind)
+         & cell_kind, shifts, places)
 
   end function mesh_of_nodes
 
@@ -571,21 +630,30 @@ contains
   ! patch's image of its Greville abscissae, a shared point at the same
   ! place in each, with a share of the measure of the spans of every
   ! patch its function is not zero on, and the spans of every patch its
-  ! cells, each over the points of its functions
+  ! cells, each over the points of its functions. Joined C^s, s above
+  ! zero (smooth_points), the points are those the join keeps, each a
+  ! coefficient of the region, and a span is over the coefficients its
+  ! functions combine.
   !===================================================================!
 
-  impure type(mesh) function mesh_of_patches(patches) result(c)
+  impure type(mesh) function mesh_of_patches(patches, smoothness) result(c)
 
-    type(spline_patch), intent(in) :: patches(:)
+    type(spline_patch), intent(in)           :: patches(:)
+    integer           , intent(in), optional :: smoothness
 
     type(quadrature_rule) :: rule
-    real(dp), allocatable :: centre(:), volume(:), x(:), weight(:), position(:,:), jet(:,:,:), u(:), g(:)
+    real(dp), allocatable :: centre(:), volume(:), x(:), weight(:), position(:,:), jet(:,:,:), u(:), g(:), share(:)
+    real(dp), allocatable :: placed_at(:)
     integer , allocatable :: cells(:,:), global(:), beta(:,:), joined(:,:), sizes(:), kinds(:)
+    integer , allocatable :: first(:), dof(:), retained(:), over(:)
     logical , allocatable :: placed(:)
-    integer               :: n, d, a, v, e, b, ne, nl, i1, i2, i3, index(3), extent(3), kind, top
+    integer               :: n, d, a, v, e, b, ne, nl, i1, i2, i3, index(3), extent(3), kind, top, s, j
 
     d     = size(patches(1) % point, 1)
     joined = joined_points(patches)
+    s = 0
+    if (present(smoothness)) s = smoothness
+    call smooth_points(patches, joined, s, first, dof, share, retained)
     n     = maxval(joined)
     allocate(centre(d * n), volume(n), source=0.0_dp)
     allocate(placed(n), source=.false.)
@@ -618,15 +686,29 @@ contains
           end do
        end do
     end do
-    ! the spans of every patch, each over the points of its functions,
-    ! each span's measure shared among them
+    ! the spans of every patch, each over the coefficients of its
+    ! functions, each span's measure shared among them
     kind = merge(CELL_SEGMENT, merge(CELL_QUADRANGLE, CELL_HEXAHEDRON, patches(1) % dimension == 2), &
          & patches(1) % dimension == 1)
     ne = sum([(patches(b) % num_cells(), b = 1, size(patches))])
-    nl = maxval([(patches(b) % num_local(), b = 1, size(patches))])
+    nl = 0
+    do b = 1, size(patches)
+       do e = 1, patches(b) % num_cells()
+          nl = max(nl, size(spanned(joined(patches(b) % span_functions(e), b))))
+       end do
+    end do
     allocate(cells(nl, ne), source=0)
     allocate(sizes(ne), kinds(ne))
     allocate(beta(d, 1), source=0)
+    if (s > 0) then
+       allocate(placed_at(d * size(retained)))
+       do j = 1, size(retained)
+          placed_at(d * (j - 1) + 1:d * j) = centre(d * (retained(j) - 1) + 1:d * retained(j))
+       end do
+       call move_alloc(placed_at, centre)
+       deallocate(volume)
+       allocate(volume(size(retained)), source=0.0_dp)
+    end if
     ne = 0
     do b = 1, size(patches)
        top  = maxval([(patches(b) % axis(a) % degree, a = 1, patches(b) % dimension)])
@@ -634,13 +716,31 @@ contains
        do e = 1, patches(b) % num_cells()
           call patches(b) % mapped(e, rule, beta, weight, position, jet, global)
           ne = ne + 1
-          cells(1:size(global), ne) = joined(global, b)
-          sizes(ne) = size(global)
+          over = spanned(joined(global, b))
+          cells(1:size(over), ne) = over
+          sizes(ne) = size(over)
           kinds(ne) = kind
-          volume(joined(global, b)) = volume(joined(global, b)) + sum(weight) / real(size(global), dp)
+          volume(over) = volume(over) + sum(weight) / real(size(over), dp)
        end do
     end do
     c = mesh_of_points(d, centre, volume, cells, sizes, kinds)
+
+  contains
+
+    ! the coefficients the joined points given combine, each once, in
+    ! the order they are first read
+    function spanned(points) result(coefficients)
+      integer, intent(in)  :: points(:)
+      integer, allocatable :: coefficients(:)
+      integer              :: p, i
+      allocate(coefficients(0))
+      do p = 1, size(points)
+         do i = first(points(p)), first(points(p) + 1) - 1
+            if (.not. any(coefficients == dof(i))) coefficients = [coefficients, dof(i)]
+         end do
+      end do
+    end function spanned
+
 
   end function mesh_of_patches
 
@@ -649,18 +749,31 @@ contains
   ! point, and their volumes, whose cells over them, cell e over the
   ! points cells(1:size(e), e) of the kind kinds(e), are its elements:
   ! its faces join every two points of a cell, once, each measured from
-  ! the points it joins
+  ! the points it joins. Where shifts are given, shifts(:, i, e) the
+  ! translation of the i-th point of cell e from its point, a periodic
+  ! face's identification, the face from a to b shifts b by b's shift
+  ! less a's in a cell they share, and each cell stores its shifts;
+  ! places(:, e), where given, the places of cell e's vertices among its
+  ! points (vertex_places), none otherwise.
+  ! Invalid input: two points joined in two cells under two shifts, a
+  ! period of too few cells to tell its points apart.
+  !
+  !      a ---- b         the cell across the period reads a at a and
+  !      : e    :         b at b + T: the face a-b shifts b by T, its
+  !      a ---- b + T     span b + T - a
   !===================================================================!
 
-  impure type(mesh) function mesh_of_points(d, centre, volume, cells, sizes, kinds) result(c)
+  impure type(mesh) function mesh_of_points(d, centre, volume, cells, sizes, kinds, shifts, places) result(c)
 
-    integer , intent(in) :: d, cells(:,:), sizes(:), kinds(:)
-    real(dp), intent(in) :: centre(:), volume(:)
+    integer , intent(in)           :: d, cells(:,:), sizes(:), kinds(:)
+    real(dp), intent(in)           :: centre(:), volume(:)
+    real(dp), intent(in), optional :: shifts(:,:,:)
+    integer , intent(in), optional :: places(:,:)
 
     integer , allocatable :: count_of(:), start(:), other(:), tails(:), heads(:)
-    real(dp), allocatable :: areas(:), deltas(:), normals(:), face_centres(:), weights(:)
-    real(dp)              :: span(3)
-    integer               :: n, ncell, e, i, j, a, b, k, f, nf, low, high
+    real(dp), allocatable :: areas(:), deltas(:), normals(:), face_centres(:), weights(:), across(:,:), face_shifts(:)
+    real(dp)              :: span(3), tolerance
+    integer               :: n, ncell, e, i, j, a, b, k, f, g, nf, low, high
 
     n     = size(volume)
     ncell = size(cells, 2)
@@ -679,7 +792,8 @@ contains
     do k = 1, n
        start(k + 1) = start(k) + count_of(k)
     end do
-    allocate(other(start(n + 1) - 1))
+    allocate(other(start(n + 1) - 1), across(3, start(n + 1) - 1))
+    across   = 0.0_dp
     count_of = 0
     do e = 1, ncell
        do i = 1, sizes(e)
@@ -688,33 +802,51 @@ contains
              b = cells(j, e)
              if (a >= b) cycle
              other(start(a) + count_of(a)) = b
+             if (present(shifts)) across(:, start(a) + count_of(a)) = shifts(:, j, e) - shifts(:, i, e)
              count_of(a) = count_of(a) + 1
           end do
        end do
     end do
-    allocate(tails(size(other)), heads(size(other)))
+    tolerance = 0.0_dp
+    if (present(shifts)) tolerance = 1.0e-8_dp * maxval(abs(shifts))
+    allocate(tails(size(other)), heads(size(other)), face_shifts(d * size(other)))
     nf = 0
     do a = 1, n
        low  = start(a)
        high = start(a + 1) - 1
        do f = low, high
-          if (any(other(low:f - 1) == other(f))) cycle
+          g = findloc(other(low:f - 1), other(f), dim=1)
+          if (g > 0) then
+             if (any(abs(across(:, low + g - 1) - across(:, f)) > tolerance)) then
+                error stop 'view_mesh_builder: two points are joined across a period in two ways; a periodic &
+                     &mesh has three cells across each period at least'
+             end if
+             cycle
+          end if
           nf = nf + 1
           tails(nf) = a
           heads(nf) = other(f)
+          face_shifts(d * (nf - 1) + 1:d * nf) = across(1:d, f)
        end do
     end do
     allocate(areas(nf), deltas(nf), normals(d * nf), face_centres(d * nf), weights(nf))
     do f = 1, nf
-       span(1:d) = centre(d * (heads(f) - 1) + 1:d * heads(f)) - centre(d * (tails(f) - 1) + 1:d * tails(f))
+       span(1:d) = centre(d * (heads(f) - 1) + 1:d * heads(f)) + face_shifts(d * (f - 1) + 1:d * f) &
+            &    - centre(d * (tails(f) - 1) + 1:d * tails(f))
        areas(f)  = 1.0_dp
        deltas(f) = norm2(span(1:d))
        normals(d * (f - 1) + 1:d * f)      = span(1:d) / deltas(f)
        face_centres(d * (f - 1) + 1:d * f) = centre(d * (tails(f) - 1) + 1:d * tails(f)) + span(1:d) / 2.0_dp
        weights(f) = 0.5_dp
     end do
-    c = mesh(n, tails=tails(1:nf), heads=heads(1:nf), volumes=volume, cell_centres=centre, areas=areas, &
-         & deltas=deltas, normals=normals, face_centres=face_centres, weights=weights, dimension=d)
+    if (present(shifts)) then
+       c = mesh(n, tails=tails(1:nf), heads=heads(1:nf), volumes=volume, cell_centres=centre, areas=areas, &
+            & deltas=deltas, normals=normals, face_centres=face_centres, weights=weights, dimension=d, &
+            & shifts=face_shifts(1:d * nf))
+    else
+       c = mesh(n, tails=tails(1:nf), heads=heads(1:nf), volumes=volume, cell_centres=centre, areas=areas, &
+            & deltas=deltas, normals=normals, face_centres=face_centres, weights=weights, dimension=d)
+    end if
     allocate(c % corners(3, n), source=0.0_dp)
     do k = 1, n
        c % corners(1:d, k) = centre(d * (k - 1) + 1:d * k)
@@ -722,6 +854,12 @@ contains
     c % cell_corners     = cells
     c % num_cell_corners = sizes
     c % cell_kinds       = kinds
+    if (present(shifts)) c % corner_shifts = shifts
+    if (present(places)) then
+       c % vertex_places = places
+    else
+       allocate(c % vertex_places(0, ncell))
+    end if
 
   end function mesh_of_points
 

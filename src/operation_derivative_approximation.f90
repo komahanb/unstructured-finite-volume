@@ -582,27 +582,38 @@ contains
   ! Forms the test functions of a set of elements: each coefficient's
   ! basis function divided by its moment of the coefficient's
   ! multi-index about its node, summed over the node's cells, times the
-  ! weight. centre is the positions of the points, the dimension's
-  ! coordinates of each.
+  ! weight; where the moment cancels to below a thousandth of the
+  ! integral of its integrand's magnitude, as the vertex functions of
+  ! the values of degree 2 on a triangle integrate to zero, or a
+  ! combination of a smooth join's, divided by that magnitude. centre
+  ! is the positions of the points, the dimension's coordinates of
+  ! each; sites(:, i, e), where given, the place of the node i of cell
+  ! e in the cell's own frame, its point across a periodic face
+  ! translated by the period.
   !
   !      moment(k, p)  =  sum over the cells of node p of integral of
   !                       phi_k  prod over a of (x_a - c_a)^alpha_a / alpha_a!
   !===================================================================!
 
-  subroutine tested(set, centre)
+  subroutine tested(set, centre, sites)
 
-    type(element_quadrature), intent(inout) :: set
-    real(dp)                , intent(in)    :: centre(:)
+    type(element_quadrature), intent(inout)        :: set
+    real(dp)                , intent(in)           :: centre(:)
+    real(dp)                , intent(in), optional :: sites(:,:,:)
 
-    real(dp), allocatable :: moment(:,:)
-    real(dp)              :: factorial, power
+    real(dp), allocatable :: moment(:,:), magnitude(:,:)
+    real(dp)              :: factorial, power, c(3)
     integer               :: e, q, i, k, p, axis, d, m
 
     d = set % dimension
     allocate(moment(0:set % num_coefficients() - 1, size(centre) / d), source=0.0_dp)
+    allocate(magnitude, mold=moment)
+    magnitude = 0.0_dp
     do e = 1, set % num_cells()
        do i = 1, set % num_nodes()
           p = set % node(i, e)
+          c(1:d) = centre(d * (p - 1) + 1:d * p)
+          if (present(sites)) c(1:d) = sites(1:d, i, e)
           do k = 0, set % num_coefficients() - 1
              factorial = 1.0_dp
              do axis = 1, d
@@ -613,20 +624,25 @@ contains
              do q = 1, set % num_quadrature_points()
                 ! the monomial of the coefficient's multi-index about
                 ! the node, along the first axis for the value
-                power = (set % position(1, q, e) - centre(d * (p - 1) + 1))**set % alpha(1, k + 1)
+                power = (set % position(1, q, e) - c(1))**set % alpha(1, k + 1)
                 do axis = 2, d
                    if (set % alpha(axis, k + 1) == 0) cycle
                    if (count(set % alpha(:, k + 1) > 0) == 1) then
-                      power = (set % position(axis, q, e) - centre(d * (p - 1) + axis))**set % alpha(axis, k + 1)
+                      power = (set % position(axis, q, e) - c(axis))**set % alpha(axis, k + 1)
                    else
-                      power = power * (set % position(axis, q, e) - centre(d * (p - 1) + axis))**set % alpha(axis, k + 1)
+                      power = power * (set % position(axis, q, e) - c(axis))**set % alpha(axis, k + 1)
                    end if
                 end do
-                moment(k, p) = moment(k, p) + set % weight(q, e) * set % basis(0, k, i, q, e) * power / factorial
+                moment(k, p)    = moment(k, p) + set % weight(q, e) * set % basis(0, k, i, q, e) * power / factorial
+                magnitude(k, p) = magnitude(k, p) + abs(set % weight(q, e) * set % basis(0, k, i, q, e) * power) &
+                     &          / factorial
              end do
           end do
        end do
     end do
+    ! a moment that cancels to below a thousandth of the function's
+    ! magnitude: the magnitude in its place
+    where (abs(moment) < 1.0e-3_dp * magnitude) moment = magnitude
     allocate(set % moment(0:set % num_coefficients() - 1, size(moment, 2)))
     set % moment = moment
     allocate(set % test, mold=set % basis)

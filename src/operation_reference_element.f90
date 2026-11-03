@@ -46,16 +46,23 @@
 !        |             |
 !      1 o-------------o 2
 !
-! Bell's triangle. On a triangle of the plane the vertex jets of the
-! total order two, u, u_x, u_xx, u_y, u_yy and u_xy at each vertex,
-! read the polynomials of degree 5 whose derivative along the normal of
-! each edge is a cubic along it, 18 members, P4 among them: along an
-! edge a member is a quintic read from u, u_t and u_tt at its ends, and
-! its normal derivative a cubic read from u_n and u_nt there, so that
-! the basis is C1 across cells of any shapes. It is not the image of a
-! reference element under the map, the normal's direction not preserved;
-! its basis is formed on each cell in the coordinates of the plane
-! (bell_basis).
+! The vertex jets on triangles. On a triangle of the plane the vertex
+! jets of the total order 2r read the polynomials of degree N = 4r + 1
+! whose derivative of the order j along the normal of each edge, j = 1
+! to r, is of degree N - 2j along it, P_(3r+1) among them: along an
+! edge a member's derivative of the order j along the normal is read
+! from its derivatives along the edge to the order 2r - j at the ends,
+! so that the basis is C^r across cells of any shapes. At r = 1 it is
+! Bell's triangle, u, u_x, u_xx, u_y, u_yy and u_xy at each vertex, of
+! degree 5, 18 members, P4 among them, C1: along an edge a member is a
+! quintic read from u, u_t and u_tt at its ends, and its normal
+! derivative a cubic read from u_n and u_nt. At r = 2 it is of degree
+! 9, the derivatives to the total order four at each vertex, 45
+! members, P7 among them, C2, its one bubble (l1 l2 l3)^3 fixed by
+! the member's orthogonality to the bubble's part outside P7. It is not
+! the image of a reference element under the map, the normal's
+! direction not preserved; its basis is formed on each cell in the
+! coordinates of the plane (triangle_jet_basis).
 !
 ! The lattice values. The coefficients of degree p are the values at
 ! the nodes of a lattice of the cell, at its vertices, along its edges,
@@ -163,7 +170,7 @@ module operation_reference_element
   public :: quadrature_rule, reference_element, element_table
   public :: CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID
   public :: numbered_cells, mapped_point, conormal, composed_jets, taylor_indices, taylor_product, factorial_of
-  public :: bell_basis
+  public :: triangle_jet_basis
 
   ! The kinds of a cell, numbered as a mesh file numbers them
   integer, parameter :: CELL_SEGMENT = 1, CELL_TRIANGLE = 2, CELL_QUADRANGLE = 3, CELL_TETRAHEDRON = 4
@@ -1961,39 +1968,50 @@ contains
   end subroutine inverted
 
   !===================================================================!
-  ! Returns Bell's basis on the triangle of the corners given, at the
-  ! points given: jet(b, k, i, q) the derivative beta(:, b) along x at
-  ! point q of the basis function of the coefficient alpha(:, k) at the
-  ! vertex i. The space is spanned by the 21 monomials xi^a eta^b,
-  ! a + b <= 5, in xi = (x - x_c) / h about the centroid, h the longest
-  ! edge; the basis is dual to the 18 coefficients at the vertices, and
-  ! each member's normal derivative along each edge has no part of the
-  ! Legendre polynomial of degree 4 along it, P4(2s - 1), so that it is
-  ! a cubic there:
+  ! Returns the basis of the vertex jets of the total order 2r on the
+  ! triangle of the corners given, C^r across triangles, at the points
+  ! given: jet(b, k, i, q) the derivative beta(:, b) along x at point q
+  ! of the basis function of the coefficient alpha(:, k) at the vertex
+  ! i. The space is spanned by the monomials xi^a eta^b, a + b <= N,
+  ! N = 4r + 1, in xi = (x - x_c) / h about the centroid, h the longest
+  ! edge; the basis is dual to the coefficients at the vertices, every
+  ! derivative of a total order to 2r, and each member's derivative of
+  ! the order j along the normal of each edge, j = 1 to r, has no part
+  ! of the Legendre polynomials of the degrees N - 2j + 1 to N - j along
+  ! it, so that it is of degree N - 2j there, read from the vertices.
+  ! The members of the space those rows leave free are the bubbles
+  ! (l1 l2 l3)^(r+1) times the polynomials of degree r - 2, l the
+  ! barycentric coordinates, none at r = 1: each member is orthogonal to
+  ! each bubble's part outside P_(3r+1), its residual from its L2
+  ! projection onto P_(3r+1), so that P_(3r+1) is within the space. At
+  ! r = 1 the space is Bell's, at r = 2 the C2 element of degree 9.
   !
-  !      A(r, m) = L_r(xi^a eta^b),   r the 18 coefficients, then the
-  !                                   3 edges' parts of degree 4
+  !      A(m', m) = L_m'(xi^a eta^b),   m' the coefficients at the
+  !                                     vertices, the edges' parts,
+  !                                     the bubbles' parts
   !      A C = [I; 0],   phi_k = sum over m of C(m, k) xi^a eta^b
   !
-  ! Invalid input: a degenerate triangle.
+  ! Each row of A is scaled to its largest entry one before A is
+  ! factorised. Invalid input: a degenerate triangle.
   !===================================================================!
 
-  function bell_basis(corner, alpha, beta, points) result(jet)
+  function triangle_jet_basis(corner, r, alpha, beta, points) result(jet)
 
     real(dp), intent(in)  :: corner(:,:), points(:,:)
-    integer , intent(in)  :: alpha(:,:), beta(:,:)
+    integer , intent(in)  :: r, alpha(:,:), beta(:,:)
     real(dp), allocatable :: jet(:,:,:,:)
 
     type(dense_factorisation) :: factors
     type(quadrature_rule)     :: along
-    real(dp), allocatable     :: a(:,:), unit(:), c(:,:), column(:), monomials(:)
+    real(dp), allocatable     :: a(:,:), unit(:), c(:,:), column(:), monomials(:), scale(:)
     integer , allocatable     :: power(:,:)
-    real(dp)                  :: centre(2), h, xi(2), tangent(2), normal(2), s
-    integer                   :: m, i, k, r, e, w, q, b, nm, nk, p
+    real(dp)                  :: centre(2), h, xi(2), tangent(2), normal(2), s, derivative
+    integer                   :: m, i, k, row, e, w, q, b, nm, nk, p, n, j, l, o
 
+    n = 4 * r + 1
     allocate(power(2, 0))
-    do p = 0, 5
-       do m = 0, 5 - p
+    do p = 0, n
+       do m = 0, n - p
           power = reshape([power, p, m], [2, size(power, 2) + 1])
        end do
     end do
@@ -2002,39 +2020,60 @@ contains
     centre = sum(corner(1:2, 1:3), dim=2) / 3.0_dp
     h      = maxval([(norm2(corner(1:2, mod(i, 3) + 1) - corner(1:2, i)), i = 1, 3)])
     allocate(a(nm, nm), source=0.0_dp)
-    r = 0
+    row = 0
     do i = 1, 3
        xi = (corner(1:2, i) - centre) / h
        do k = 1, nk
-          r = r + 1
+          row = row + 1
           do m = 1, nm
-             a(r, m) = monomial(power(:, m), alpha(:, k), xi) / h**sum(alpha(:, k))
+             a(row, m) = monomial(power(:, m), alpha(:, k), xi) / h**sum(alpha(:, k))
           end do
        end do
     end do
-    along = quadrature_rule(CELL_SEGMENT, 5)
+    ! along each edge the parts of the Legendre polynomials of the
+    ! degrees N - 2j + 1 to N - j of the derivative of the order j
+    ! along the normal, by Gauss-Legendre of N points
+    along = quadrature_rule(CELL_SEGMENT, n)
     do e = 1, 3
        w       = mod(e, 3) + 1
        tangent = (corner(1:2, w) - corner(1:2, e)) / norm2(corner(1:2, w) - corner(1:2, e))
        normal  = [tangent(2), -tangent(1)]
-       r       = r + 1
-       do q = 1, along % num_points()
-          s  = 2.0_dp * along % point(1, q) - 1.0_dp
-          xi = (corner(1:2, e) + along % point(1, q) * (corner(1:2, w) - corner(1:2, e)) - centre) / h
-          do m = 1, nm
-             a(r, m) = a(r, m) + along % weight(q) * (35.0_dp * s**4 - 30.0_dp * s**2 + 3.0_dp) / 8.0_dp &
-                  & * (normal(1) * monomial(power(:, m), [1, 0], xi) + normal(2) * monomial(power(:, m), [0, 1], xi))
+       do j = 1, r
+          do l = n - 2 * j + 1, n - j
+             row = row + 1
+             do q = 1, along % num_points()
+                s  = 2.0_dp * along % point(1, q) - 1.0_dp
+                xi = (corner(1:2, e) + along % point(1, q) * (corner(1:2, w) - corner(1:2, e)) - centre) / h
+                do m = 1, nm
+                   ! the derivative of the order j along the normal, the
+                   ! binomial sum of the mixed derivatives
+                   derivative = 0.0_dp
+                   do o = 0, j
+                      derivative = derivative + binomial(j, o) * normal(1)**o * normal(2)**(j - o) &
+                           &     * monomial(power(:, m), [o, j - o], xi)
+                   end do
+                   a(row, m) = a(row, m) + along % weight(q) * legendre(l, s) * derivative
+                end do
+             end do
           end do
        end do
     end do
+    ! inside, the bubbles' parts outside P_(3r+1)
+    if (r >= 2) call bubble_rows()
+    ! each row scaled to its largest entry one, its right side with it
+    allocate(scale(nm))
+    do m = 1, nm
+       scale(m) = 1.0_dp / maxval(abs(a(m, :)))
+       a(m, :)  = a(m, :) * scale(m)
+    end do
     call factors % factorise(a, 0.0_dp)
     if (factors % singular()) then
-       error stop 'operation_reference_element: Bell''s element on a degenerate triangle'
+       error stop 'operation_reference_element: the vertex jets on a degenerate triangle'
     end if
     allocate(c(nm, 3 * nk), unit(nm), monomials(nm))
     do k = 1, 3 * nk
        unit    = 0.0_dp
-       unit(k) = 1.0_dp
+       unit(k) = scale(k)
        call factors % substitute(unit, column, transposed=.false.)
        c(:, k) = column
     end do
@@ -2055,6 +2094,76 @@ contains
 
   contains
 
+    ! the rows of the bubbles: for each bubble the integral over the
+    ! triangle of each monomial times the bubble less its L2 projection
+    ! onto P_(3r+1), by the collapsed rule of N + 1 points along each
+    ! axis, exact on the polynomials of degree 2N; the projection by an
+    ! orthonormal basis of P_(3r+1) in the rule's inner product, its
+    ! monomials orthogonalised in turn by Gram and Schmidt, twice
+    subroutine bubble_rows()
+
+      type(quadrature_rule) :: inside
+      real(dp), allocatable :: values(:,:), basis(:,:), bubble(:), root(:), lambda(:)
+      integer , allocatable :: low(:), extra(:,:)
+      real(dp)              :: x(2), area
+      integer               :: nq, g, f, pass, f2
+
+      inside = quadrature_rule(CELL_TRIANGLE, n + 1)
+      nq     = inside % num_points()
+      area   = abs((corner(1, 2) - corner(1, 1)) * (corner(2, 3) - corner(2, 1)) &
+           &     - (corner(1, 3) - corner(1, 1)) * (corner(2, 2) - corner(2, 1)))
+      ! the monomials of P_(3r+1), and those of degree r - 2 that each
+      ! multiply the bubble
+      low = pack([(m, m = 1, nm)], sum(power, dim=1) <= 3 * r + 1)
+      allocate(extra(2, 0))
+      do p = 0, r - 2
+         do m = 0, r - 2 - p
+            extra = reshape([extra, p, m], [2, size(extra, 2) + 1])
+         end do
+      end do
+      ! every monomial at the points, times the root of the point's
+      ! weight, so that the rule's inner product is the dot product
+      allocate(values(nq, nm), root(nq), lambda(3), bubble(nq))
+      root = sqrt(inside % weight * area)
+      do q = 1, nq
+         x  = corner(1:2, 1) + inside % point(1, q) * (corner(1:2, 2) - corner(1:2, 1)) &
+              & + inside % point(2, q) * (corner(1:2, 3) - corner(1:2, 1))
+         xi = (x - centre) / h
+         do m = 1, nm
+            values(q, m) = root(q) * monomial(power(:, m), [0, 0], xi)
+         end do
+      end do
+      basis = values(:, low)
+      do f = 1, size(low)
+         do pass = 1, 2
+            do f2 = 1, f - 1
+               basis(:, f) = basis(:, f) - dot_product(basis(:, f2), basis(:, f)) * basis(:, f2)
+            end do
+         end do
+         basis(:, f) = basis(:, f) / norm2(basis(:, f))
+      end do
+      do g = 1, size(extra, 2)
+         do q = 1, nq
+            lambda = [1.0_dp - inside % point(1, q) - inside % point(2, q), inside % point(1, q), inside % point(2, q)]
+            x      = corner(1:2, 1) + inside % point(1, q) * (corner(1:2, 2) - corner(1:2, 1)) &
+                 & + inside % point(2, q) * (corner(1:2, 3) - corner(1:2, 1))
+            xi     = (x - centre) / h
+            bubble(q) = root(q) * product(lambda)**(r + 1) * monomial(extra(:, g), [0, 0], xi)
+         end do
+         ! the bubble less its projection onto P_(3r+1)
+         do pass = 1, 2
+            do f = 1, size(low)
+               bubble = bubble - dot_product(basis(:, f), bubble) * basis(:, f)
+            end do
+         end do
+         row = row + 1
+         do m = 1, nm
+            a(row, m) = dot_product(values(:, m), bubble)
+         end do
+      end do
+
+    end subroutine bubble_rows
+
     ! the derivative of the orders d of xi^p(1) eta^p(2) at xi
     pure real(dp) function monomial(p, d, at)
       integer , intent(in) :: p(:), d(:)
@@ -2073,6 +2182,33 @@ contains
       end do
     end function monomial
 
-  end function bell_basis
+    ! the Legendre polynomial of degree l at s, by its recurrence
+    pure real(dp) function legendre(l, s)
+      integer , intent(in) :: l
+      real(dp), intent(in) :: s
+      real(dp)             :: before, next
+      integer              :: f
+      legendre = 1.0_dp
+      if (l == 0) return
+      before   = 1.0_dp
+      legendre = s
+      do f = 1, l - 1
+         next     = (real(2 * f + 1, dp) * s * legendre - real(f, dp) * before) / real(f + 1, dp)
+         before   = legendre
+         legendre = next
+      end do
+    end function legendre
+
+    ! the binomial coefficient of j over o
+    pure real(dp) function binomial(j, o)
+      integer, intent(in) :: j, o
+      integer             :: f
+      binomial = 1.0_dp
+      do f = 1, o
+         binomial = binomial * real(j - o + f, dp) / real(f, dp)
+      end do
+    end function binomial
+
+  end function triangle_jet_basis
 
 end module operation_reference_element

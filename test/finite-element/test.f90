@@ -107,10 +107,19 @@
 !                 the joined basis sums to one, reproduces a linear
 !                 function, and a face of the region made of a face of
 !                 each integrates it, its corner reads it
+!   smooth join   two bilinear patches of degree 3 joined C1 across a
+!                 skewed face: any coefficients of the region give one
+!                 gradient on both sides of it, and the joined space
+!                 holds a cubic
 !   bell          Bell's triangle reproduces a quartic with its
 !                 derivatives to the order three from its 2-jets at
 !                 the vertices, and any 2-jets give one value and one
-!                 gradient on both sides of an edge two cells share, C1
+!                 gradient on both sides of an edge two cells share, C1;
+!                 the vertex jets of the order four on triangles, of
+!                 degree 9, reproduce a polynomial of degree 7 with its
+!                 derivatives to the order four, and any 4-jets give
+!                 one value and one jet to the second order on both
+!                 sides of an edge, C2
 !
 ! The vertices of a structured mesh are numbered as the product of the
 ! chains of points along its axes, and the coefficients of a mesh by
@@ -125,8 +134,8 @@ program test_finite_element
   use view_directed_product      , only : product_graph
   use operation_reference_element, only : reference_element, quadrature_rule, element_table, numbered_cells, &
        & conormal, CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, &
-       & CELL_PYRAMID, composed_jets, taylor_indices, factorial_of, bell_basis
-  use operation_spline           , only : knot_vector, spline_patch, joined_points
+       & CELL_PYRAMID, composed_jets, taylor_indices, factorial_of, triangle_jet_basis
+  use operation_spline           , only : knot_vector, spline_patch, joined_points, smooth_points
   use operation_expression       , only : expression, unknown, component, component_along, component_of, derivative
   use operation_expression       , only : jet_form, total_derivative, partial_in_component, operator(*), operator(-)
   use view_expression            , only : expression_view
@@ -157,7 +166,9 @@ program test_finite_element
   call check_rows(nfail)
   call check_intersections(nfail)
   call check_joined(nfail)
-  call check_bell(nfail)
+  call check_smooth_join(nfail)
+  call check_triangle_jets(1, nfail)
+  call check_triangle_jets(2, nfail)
   ! the vertex jets
   call check_element(reference_element(CELL_SEGMENT, 0), nfail)
   call check_element(reference_element(CELL_SEGMENT, 1), nfail)
@@ -416,44 +427,48 @@ contains
   end subroutine check_rows
 
   !===================================================================!
-  ! Bell's triangle: on the triangle (0, 0), (1, 0.2), (0.3, 0.9) its
-  ! basis reproduces the quartic
-  !
-  !      q = 1 + x - 2 y + x y - 3 x^2 y^2 + 2 x^4 + x y^3
-  !
-  ! from its 2-jets at the vertices, every derivative to the order three
-  ! at five points inside; and with the triangle (1, 0.2), (1.1, 1),
-  ! (0.3, 0.9) beside it, any 2-jets at the four vertices give one value
-  ! and one gradient on both sides of the edge they share, C1
+  ! Checks the vertex jets of the order r on a triangle, (0, 0),
+  ! (1, 0.2), (0.3, 0.9): the coefficients at the vertices of a
+  ! polynomial of degree 3r + 1, every derivative to the total order 2r,
+  ! give back the polynomial with its derivatives to the order 2r + 1 at
+  ! five points inside, to 1e-10 of the largest of them; and with the
+  ! triangle (1, 0.2), (1.1, 1), (0.3, 0.9) beside it, any jets at the
+  ! four vertices give one value and one jet to the order r on both
+  ! sides of the edge they share, C^r: Bell's at r = 1 on a quartic,
+  ! C1, the element of degree 9 at r = 2 on a polynomial of degree 7, C2
   !===================================================================!
 
-  subroutine check_bell(nfail)
+  subroutine check_triangle_jets(r, nfail)
 
+    integer, intent(in)    :: r
     integer, intent(inout) :: nfail
 
     integer , allocatable :: alpha(:,:), beta(:,:), slopes(:,:)
     real(dp), allocatable :: jet(:,:,:,:), other_jet(:,:,:,:), c(:,:)
-    real(dp)              :: corner(2, 3), other(2, 3), points(2, 5), edge(2, 4), reproduced, joined, value
+    real(dp)              :: corner(2, 3), other(2, 3), points(2, 5), edge(2, 4), reproduced, joined, value, largest
     integer               :: i, k, b, q
+    character(len=250)    :: label
 
-    alpha  = jet_indices(2, 2, 2)
-    beta   = jet_indices(2, 3, 3)
+    alpha  = jet_indices(2, 2 * r, 2 * r)
+    beta   = jet_indices(2, 2 * r + 1, 2 * r + 1)
     corner = reshape([0.0_dp, 0.0_dp, 1.0_dp, 0.2_dp, 0.3_dp, 0.9_dp], [2, 3])
     do q = 1, 5
        points(:, q) = (real(q, dp) * corner(:, 1) + 2.0_dp * corner(:, 2) + real(6 - q, dp) * corner(:, 3)) / 8.0_dp
     end do
-    jet = bell_basis(corner, alpha, beta, points)
+    jet = triangle_jet_basis(corner, r, alpha, beta, points)
     allocate(c(size(alpha, 2), 4))
     do i = 1, 3
        do k = 1, size(alpha, 2)
-          c(k, i) = quartic(alpha(:, k), corner(:, i))
+          c(k, i) = within(r, alpha(:, k), corner(:, i))
        end do
     end do
     reproduced = 0.0_dp
+    largest    = 0.0_dp
     do q = 1, 5
        do b = 1, size(beta, 2)
           value = sum([((jet(b, k, i, q) * c(k, i), k = 1, size(alpha, 2)), i = 1, 3)])
-          reproduced = max(reproduced, abs(value - quartic(beta(:, b), points(:, q))))
+          reproduced = max(reproduced, abs(value - within(r, beta(:, b), points(:, q))))
+          largest    = max(largest, abs(within(r, beta(:, b), points(:, q))))
        end do
     end do
     ! the triangle beside it over the edge from (1, 0.2) to (0.3, 0.9),
@@ -467,44 +482,50 @@ contains
           c(k, i) = sin(1.7_dp * real(i, dp) + 0.9_dp * real(k, dp))
        end do
     end do
-    slopes    = jet_indices(2, 1, 1)
-    jet       = bell_basis(corner, alpha, slopes, edge)
-    other_jet = bell_basis(other, alpha, slopes, edge)
+    slopes    = jet_indices(2, r, r)
+    jet       = triangle_jet_basis(corner, r, alpha, slopes, edge)
+    other_jet = triangle_jet_basis(other, r, alpha, slopes, edge)
     joined = 0.0_dp
     do q = 1, 4
-       ! the value and the two slopes
-       do b = 1, 3
+       ! the value and the derivatives to the order r
+       do b = 1, size(slopes, 2)
           value  = sum([((jet(b, k, i, q) * c(k, i), k = 1, size(alpha, 2)), i = 1, 3)])
           value  = value - sum([(other_jet(b, k, 1, q) * c(k, 2) + other_jet(b, k, 2, q) * c(k, 4) &
                & + other_jet(b, k, 3, q) * c(k, 3), k = 1, size(alpha, 2))])
           joined = max(joined, abs(value))
        end do
     end do
-    call report(reproduced < 1.0e-10_dp .and. joined < 1.0e-10_dp, "bell: the basis reproduces a quartic with &
-         &its derivatives to the order three, and any 2-jets give one value and gradient on both sides of an edge", &
-         & nfail)
+    if (r == 1) then
+       label = "bell: the basis reproduces a quartic with its derivatives to the order three, and any 2-jets give &
+            &one value and gradient on both sides of an edge"
+    else
+       label = "triangle jets: the vertex jets of the order four reproduce a polynomial of degree 7 with its &
+            &derivatives to the order five, and any 4-jets give one jet to the order two on both sides of an edge"
+    end if
+    call report(reproduced < 1.0e-10_dp * largest .and. joined < 1.0e-10_dp, trim(label), nfail)
 
-
-  end subroutine check_bell
+  end subroutine check_triangle_jets
 
   !===================================================================!
-  ! Returns the derivative d at x of the quartic of check_bell,
-  ! q = 1 + x - 2 y + x y - 3 x^2 y^2 + 2 x^4 + x y^3
+  ! Returns the derivative d at x of the polynomial of check_triangle_
+  ! jets of the order r: at r = 1 the quartic
+  ! q = 1 + x - 2 y + x y - 3 x^2 y^2 + 2 x^4 + x y^3, at r = 2 that
+  ! quartic and x^5 y^2 - 2 x^3 y^4 + y^7 / 2, of degree 7
   !===================================================================!
 
-  real(dp) function quartic(d, x)
+  real(dp) function within(r, d, x)
 
-    integer , intent(in) :: d(:)
+    integer , intent(in) :: r, d(:)
     real(dp), intent(in) :: x(:)
 
-    real(dp), parameter :: terms(3, 7) = reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, &
+    real(dp), parameter :: terms(3, 10) = reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, &
          & -2.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp, -3.0_dp, 2.0_dp, 2.0_dp, 2.0_dp, 4.0_dp, 0.0_dp, &
-         & 1.0_dp, 1.0_dp, 3.0_dp], [3, 7])
+         & 1.0_dp, 1.0_dp, 3.0_dp, 1.0_dp, 5.0_dp, 2.0_dp, -2.0_dp, 3.0_dp, 4.0_dp, 0.5_dp, 0.0_dp, 7.0_dp], [3, 10])
     integer  :: j, a(2), f
     real(dp) :: term
 
-    quartic = 0.0_dp
-    do j = 1, size(terms, 2)
+    within = 0.0_dp
+    do j = 1, merge(7, 10, r == 1)
        a = nint(terms(2:3, j))
        if (any(d(1:2) > a)) cycle
        term = terms(1, j)
@@ -514,10 +535,10 @@ contains
        do f = 0, d(2) - 1
           term = term * real(a(2) - f, dp)
        end do
-       quartic = quartic + term * x(1)**(a(1) - d(1)) * x(2)**(a(2) - d(2))
+       within = within + term * x(1)**(a(1) - d(1)) * x(2)**(a(2) - d(2))
     end do
 
-  end function quartic
+  end function within
 
   !===================================================================!
   ! Two patches joined: the unit square as [0, 1/2] x [0, 1] and
@@ -595,6 +616,106 @@ contains
          &reproduces a linear function, the face y = 0 of both integrates it, the corner reads it", nfail)
 
   end subroutine check_joined
+
+  !===================================================================!
+  ! The join C1 (smooth_points): two bilinear patches of degree 3, two
+  ! spans along each parameter, each inner knot double, the first over
+  ! (0, 0), (0.8, 0), (0, 1), (1.2, 1) and the second beside it to x = 2,
+  ! their shared face skewed. Any coefficients of the region give one
+  ! gradient on both sides of the shared face, at four points of it; and
+  ! the cubic 1 + x - 2 y + x y^2 - x^3 / 2 + y^3, fitted by least
+  ! squares at the images of 8 by 8 parameters of each patch, is the
+  ! joined space's to 1e-10 of its largest value
+  !===================================================================!
+
+  subroutine check_smooth_join(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(spline_patch)        :: patches(2)
+    type(knot_vector)         :: axis
+    type(dense_factorisation) :: factors
+    real(dp), allocatable     :: g(:), point(:,:), share(:), c(:), d(:), jet(:,:), slope(:,:), a(:,:), f(:), x(:)
+    real(dp), allocatable     :: normal(:,:), right(:), fitted(:)
+    integer , allocatable     :: global(:,:), first(:), dof(:), retained(:), local(:), beta(:,:)
+    real(dp)                  :: corner(2, 4), jump, scale, residual, u(2)
+    integer                   :: b, i, j, k, m, q, side, e
+
+    axis = knot_vector(3, [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.5_dp, 0.5_dp, 1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp])
+    g = axis % greville()
+    m = size(g)
+    do b = 1, 2
+       if (b == 1) then
+          corner = reshape([0.0_dp, 0.0_dp, 0.8_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.2_dp, 1.0_dp], [2, 4])
+       else
+          corner = reshape([0.8_dp, 0.0_dp, 2.0_dp, 0.0_dp, 1.2_dp, 1.0_dp, 2.0_dp, 1.0_dp], [2, 4])
+       end if
+       allocate(point(2, m * m))
+       do i = 1, m
+          do j = 1, m
+             point(:, (i - 1) * m + j) = (1.0_dp - g(i)) * (1.0_dp - g(j)) * corner(:, 1) &
+                  & + g(i) * (1.0_dp - g(j)) * corner(:, 2) + (1.0_dp - g(i)) * g(j) * corner(:, 3) &
+                  & + g(i) * g(j) * corner(:, 4)
+          end do
+       end do
+       patches(b) = spline_patch([axis, axis], point)
+       deallocate(point)
+    end do
+    global = joined_points(patches)
+    call smooth_points(patches, global, 1, first, dof, share, retained)
+    ! any coefficients: one gradient on both sides of the shared face
+    d = [(sin(1.7_dp * real(j, dp) + 0.3_dp), j = 1, size(retained))]
+    allocate(c(maxval(global)), source=0.0_dp)
+    do k = 1, size(c)
+       do e = first(k), first(k + 1) - 1
+          c(k) = c(k) + share(e) * d(dof(e))
+       end do
+    end do
+    beta = reshape([1, 0, 0, 1], [2, 2])
+    jump  = 0.0_dp
+    scale = 0.0_dp
+    do q = 1, 4
+       allocate(slope(2, 2), source=0.0_dp)
+       do side = 1, 2
+          u = [merge(1.0_dp, 0.0_dp, side == 1), 0.2_dp * real(q, dp) + 0.03_dp]
+          call patches(side) % jets_at(u, beta, jet, local)
+          do i = 1, size(local)
+             slope(:, side) = slope(:, side) + c(global(local(i), side)) * jet(:, i)
+          end do
+       end do
+       jump  = max(jump, maxval(abs(slope(:, 1) - slope(:, 2))))
+       scale = max(scale, maxval(abs(slope)))
+       deallocate(slope)
+    end do
+    ! the cubic, fitted by least squares
+    allocate(a(0, size(retained)), f(0))
+    allocate(right(size(retained)))
+    do b = 1, 2
+       do i = 1, 8
+          do j = 1, 8
+             u = [(real(i, dp) - 0.5_dp) / 8.0_dp, (real(j, dp) - 0.5_dp) / 8.0_dp]
+             call patches(b) % jets_at(u, reshape([0, 0], [2, 1]), jet, local)
+             x = patches(b) % position_at(u)
+             right = 0.0_dp
+             do k = 1, size(local)
+                do e = first(global(local(k), b)), first(global(local(k), b) + 1) - 1
+                   right(dof(e)) = right(dof(e)) + share(e) * jet(1, k)
+                end do
+             end do
+             a = reshape([a, right], [size(retained), size(f) + 1])
+             f = [f, 1.0_dp + x(1) - 2.0_dp * x(2) + x(1) * x(2)**2 - x(1)**3 / 2.0_dp + x(2)**3]
+          end do
+       end do
+    end do
+    normal = matmul(a, transpose(a))
+    call factors % factorise(normal, 0.0_dp)
+    call factors % substitute(matmul(a, f), fitted, transposed=.false.)
+    residual = maxval(abs(matmul(fitted, a) - f)) / maxval(abs(f))
+    call report(jump < 1.0e-10_dp * scale .and. residual < 1.0e-10_dp .and. size(retained) < maxval(global), &
+         & "smooth join: two bilinear patches of degree 3 joined C1 across a skewed face, any coefficients give one &
+         &gradient on both sides of it, and the joined space holds a cubic", nfail)
+
+  end subroutine check_smooth_join
 
   !===================================================================!
   ! The quadrature of an intersection of faces of a region: on the

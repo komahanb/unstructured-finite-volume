@@ -50,6 +50,15 @@
 !      o----o----@      @----o----o         o----o----@----o----o
 !                                           @ the shared face's points
 !
+! Joined C^s, the region's coefficients are those of the joined basis's
+! space whose derivatives to the order s are continuous across the
+! shared faces (smooth_points): the jumps of the derivatives at points
+! of each shared face reduced by Gauss-Jordan, each pivot point a
+! combination of the others, the others the region's. C^1 across a
+! face, the space approximates at the order p + 1 where each patch is
+! C^(p-2) at most across its own knots and the patches meet as bilinear
+! maps do.
+!
 ! Refinement. A patch is the same geometry in any space that contains
 ! its own: knots inserted, the degree raised with every knot's
 ! multiplicity, or both. Its control points there are its projection in
@@ -73,7 +82,7 @@ module operation_spline
 
   private
 
-  public :: knot_vector, spline_patch, joined_points
+  public :: knot_vector, spline_patch, joined_points, smooth_points
 
   !-------------------------------------------------------------------!
   ! Type that models a knot vector of a degree: the knots u_0 .. u_m
@@ -1152,5 +1161,485 @@ contains
     end subroutine require_subnet
 
   end function joined_points
+
+  !===================================================================!
+  ! Returns the coefficients of patches joined C^s across the faces they
+  ! share, global(i, b) the joined point of the control point i of
+  ! patch b (joined_points): the region's coefficients d_j, j = 1 to
+  ! size(retained), and each joined point's coefficient
+  !
+  !      c_g  =  sum over e = first(g) .. first(g + 1) - 1 of share(e) d_dof(e),
+  !
+  ! the joined basis's space whose derivatives to the order s are
+  ! continuous across every shared face. The jumps of the derivatives
+  ! D^beta, 1 <= |beta| <= s, of the joined basis at the Gauss-Legendre
+  ! points of each span of each shared face, 2p + 2 along each of its
+  ! parameters, are rows over the joined points, each scaled to its
+  ! largest entry one, a row below 1e-8 of the functions' own
+  ! derivatives there, a jump along the face that cancels for any
+  ! continuous join, dropped. Gauss-Jordan with complete pivoting
+  ! reduces them to rows of a pivot each, until every entry left is
+  ! below 1e-10, the rows left jumps the others state: a pivot point the
+  ! combination of the other points its row states, the other points
+  ! the region's coefficients, retained(j) the joined point of coefficient
+  ! j, in their order. A pivot is the largest entry left among the
+  ! points more than s layers from every face of a patch that no other
+  ! patch shares, where the conditions on the region's faces read their
+  ! points, where it is a tenth of the largest of all at least. At s = 0
+  ! the coefficients are the joined points themselves.
+  !
+  !      patch a | patch b      the jumps at the points * of the shared
+  !        o  o  @  o  o        face @, rows over the layers beside it,
+  !        o  o  *  o  o        reduced: each pivot the others'
+  !        o  o  @  o  o        combination, the rest the region's
+  !
+  ! The exact C^1 space of patches of degree p approximates at the order
+  ! p + 1 where each patch is C^(p-2) at most across its own knots and
+  ! the patches meet as bilinear maps do (Collin, Sangalli and Takacs,
+  ! analysis-suitable G1 parametrizations); across C^(p-1) knots the
+  ! space is too small, its order falling to about 1.5 at p = 3 on a
+  ! skewed interface. Invalid input: shared faces of other degrees, or
+  ! of other knots up to an affine map and a reversal along each
+  ! parameter.
+  !===================================================================!
+
+  subroutine smooth_points(patches, global, s, first, dof, share, retained)
+
+    type(spline_patch)   , intent(in)  :: patches(:)
+    integer              , intent(in)  :: global(:,:), s
+    integer , allocatable, intent(out) :: first(:), dof(:), retained(:)
+    real(dp), allocatable, intent(out) :: share(:)
+
+    real(dp), allocatable :: rows(:,:), jet_a(:,:), jet_b(:,:), ua(:), ub(:), row(:), sample(:,:), entry_value(:)
+    logical , allocatable :: reduced(:)
+    integer , allocatable :: beta(:,:), local_a(:), local_b(:), faces(:,:), column_of(:), point_of(:)
+    integer , allocatable :: pivot_row(:), dof_of(:), points(:), entry_row(:), entry_point(:)
+    logical , allocatable :: near(:), touched(:)
+    real(dp)              :: largest, allowed_largest
+    integer               :: n0, n, d, f, k, c, r, m, nc, q, g, i, largest_column, away_column, nb, ne, away_row
+
+    n0 = maxval(global)
+    n  = size(patches(1) % point, 1)
+    d  = patches(1) % dimension
+    if (s == 0) then
+       first = [(g, g = 1, n0 + 1)]
+       dof   = [(g, g = 1, n0)]
+       share = spread(1.0_dp, 1, n0)
+       retained  = [(g, g = 1, n0)]
+       return
+    end if
+    ! the derivatives of the orders 1 .. s along the space's axes
+    beta = derivative_orders(n, s)
+    nb   = size(beta, 2)
+    faces = shared_faces(patches, global)
+    ! the points s layers or fewer from a face no other patch shares
+    allocate(near(n0), source=.false.)
+    do f = 1, size(patches)
+       call mark_near(f)
+    end do
+    ! the jumps at the points of each shared face, rows over the joined
+    ! points, each row's entries those of the functions there
+    allocate(row(n0), source=0.0_dp)
+    allocate(touched(n0), source=.false.)
+    allocate(entry_row(64), entry_point(64), entry_value(64))
+    ne = 0
+    m  = 0
+    do f = 1, size(faces, 2)
+       call face_samples(patches, faces(:, f), sample)
+       do q = 1, size(sample, 2) / 2
+          ua = sample(1:d, 2 * q - 1)
+          ub = sample(1:d, 2 * q)
+          call patches(faces(1, f)) % jets_at(ua, beta, jet_a, local_a)
+          call patches(faces(4, f)) % jets_at(ub, beta, jet_b, local_b)
+          points = [global(local_a, faces(1, f)), global(local_b, faces(4, f))]
+          do k = 1, nb
+             row(points) = 0.0_dp
+             do i = 1, size(local_a)
+                g = global(local_a(i), faces(1, f))
+                row(g) = row(g) + jet_a(k, i)
+             end do
+             do i = 1, size(local_b)
+                g = global(local_b(i), faces(4, f))
+                row(g) = row(g) - jet_b(k, i)
+             end do
+             ! a jump that cancels to the rounding of the functions'
+             ! own derivatives, as the derivatives along the face do
+             ! for any continuous join, states nothing
+             largest = maxval(abs(row(points)))
+             if (largest <= 1.0e-8_dp * max(maxval(abs(jet_a(k, :))), maxval(abs(jet_b(k, :))))) cycle
+             m = m + 1
+             do i = 1, size(points)
+                g = points(i)
+                if (row(g) == 0.0_dp .or. any(points(1:i - 1) == g)) cycle
+                call appended(m, g, row(g) / largest)
+                touched(g) = .true.
+             end do
+          end do
+       end do
+    end do
+    ! the rows over the points they read alone
+    point_of = pack([(g, g = 1, n0)], touched)
+    nc = size(point_of)
+    allocate(column_of(n0), source=0)
+    column_of(point_of) = [(c, c = 1, nc)]
+    allocate(rows(m, nc), source=0.0_dp)
+    do i = 1, ne
+       rows(entry_row(i), column_of(entry_point(i))) = entry_value(i)
+    end do
+    ! Gauss-Jordan with complete pivoting, a pivot per row: the largest
+    ! entry of the rows not reduced, among the points away from the
+    ! faces where it is within a tenth of the largest of all; the rows
+    ! left once every entry is below 1e-10 are jumps the others state
+    allocate(pivot_row(nc), source=0)
+    allocate(reduced(m), source=.false.)
+    do k = 1, m
+       largest_column = 0
+       away_column = 0
+       r = 0
+       away_row = 0
+       do i = 1, m
+          if (reduced(i)) cycle
+          do c = 1, nc
+             if (pivot_row(c) > 0) cycle
+             if (largest_column == 0) then
+                largest_column = c
+                r    = i
+             else if (abs(rows(i, c)) > abs(rows(r, largest_column))) then
+                largest_column = c
+                r    = i
+             end if
+             if (near(point_of(c))) cycle
+             if (away_column == 0) then
+                away_column = c
+                away_row = i
+             else if (abs(rows(i, c)) > abs(rows(away_row, away_column))) then
+                away_column = c
+                away_row = i
+             end if
+          end do
+       end do
+       if (largest_column == 0) exit
+       if (abs(rows(r, largest_column)) <= 1.0e-10_dp) exit
+       allowed_largest = 0.0_dp
+       if (away_column > 0) allowed_largest = abs(rows(away_row, away_column))
+       if (allowed_largest >= 0.1_dp * abs(rows(r, largest_column))) then
+          largest_column = away_column
+          r    = away_row
+       end if
+       rows(r, :) = rows(r, :) / rows(r, largest_column)
+       do i = 1, m
+          if (i == r .or. rows(i, largest_column) == 0.0_dp) cycle
+          rows(i, :) = rows(i, :) - rows(i, largest_column) * rows(r, :)
+       end do
+       pivot_row(largest_column) = r
+       reduced(r) = .true.
+    end do
+    ! the region's coefficients, the points not pivots, and each joined
+    ! point's combination of them
+    allocate(dof_of(n0), source=0)
+    retained = [integer ::]
+    do g = 1, n0
+       if (column_of(g) > 0) then
+          if (pivot_row(column_of(g)) > 0) cycle
+       end if
+       retained = [retained, g]
+       dof_of(g) = size(retained)
+    end do
+    allocate(first(n0 + 1), dof(0), share(0))
+    first(1) = 1
+    do g = 1, n0
+       c = column_of(g)
+       if (c == 0) then
+          dof   = [dof, dof_of(g)]
+          share = [share, 1.0_dp]
+       else if (pivot_row(c) == 0) then
+          dof   = [dof, dof_of(g)]
+          share = [share, 1.0_dp]
+       else
+          r = pivot_row(c)
+          do i = 1, nc
+             if (i == c .or. pivot_row(i) > 0) cycle
+             if (abs(rows(r, i)) <= 1.0e-14_dp) cycle
+             dof   = [dof, dof_of(point_of(i))]
+             share = [share, -rows(r, i)]
+          end do
+       end if
+       first(g + 1) = size(dof) + 1
+    end do
+
+  contains
+
+    ! appends an entry of a row, the arrays doubled when full
+    subroutine appended(r, g, value)
+      integer , intent(in)  :: r, g
+      real(dp), intent(in)  :: value
+      integer , allocatable :: wider(:)
+      real(dp), allocatable :: wider_value(:)
+      if (ne == size(entry_row)) then
+         allocate(wider(2 * ne))
+         wider(1:ne) = entry_row
+         call move_alloc(wider, entry_row)
+         allocate(wider(2 * ne))
+         wider(1:ne) = entry_point
+         call move_alloc(wider, entry_point)
+         allocate(wider_value(2 * ne))
+         wider_value(1:ne) = entry_value
+         call move_alloc(wider_value, entry_value)
+      end if
+      ne = ne + 1
+      entry_row(ne)   = r
+      entry_point(ne) = g
+      entry_value(ne) = value
+    end subroutine appended
+
+    ! marks the points of patch b s layers or fewer from each face of its
+    ! net that no other patch shares
+    subroutine mark_near(b)
+      integer, intent(in) :: b
+      integer             :: a, side, v, index(3), last
+      do a = 1, d
+         last = patches(b) % axis(a) % num_functions()
+         do side = 1, 2
+            if (any(faces(1, :) == b .and. faces(2, :) == a .and. faces(3, :) == side) .or. &
+                 & any(faces(4, :) == b .and. faces(5, :) == a .and. faces(6, :) == side)) cycle
+            do v = 1, patches(b) % num_points()
+               index = patches(b) % net_indices(v)
+               if (merge(index(a) - 1, last - index(a), side == 1) <= s) near(global(v, b)) = .true.
+            end do
+         end do
+      end do
+    end subroutine mark_near
+
+  end subroutine smooth_points
+
+  !===================================================================!
+  ! Returns the multi-indices of the derivatives of the orders 1 to s
+  ! along n axes, of every order to s along each, by total order
+  !===================================================================!
+
+  pure function derivative_orders(n, s) result(beta)
+    integer, intent(in)  :: n, s
+    integer, allocatable :: beta(:,:)
+    integer              :: i, j, k, t, orders(3)
+    allocate(beta(n, 0))
+    do t = 1, s
+       do i = 0, t
+          do j = 0, t - i
+             k = t - i - j
+             if (n < 3 .and. k > 0) cycle
+             if (n < 2 .and. j > 0) cycle
+             orders = [i, j, k]
+             beta   = reshape([beta, orders(1:n)], [n, size(beta, 2) + 1])
+          end do
+       end do
+    end do
+  end function derivative_orders
+
+  !===================================================================!
+  ! Returns the faces two patches share, one column each: the first
+  ! patch, the parameter normal to its face and the end, 1 or 2, of the
+  ! net along it, then the second patch's three, the second patch the
+  ! later, the faces whose control points are the same joined points
+  !===================================================================!
+
+  function shared_faces(patches, global) result(faces)
+    type(spline_patch), intent(in) :: patches(:)
+    integer           , intent(in) :: global(:,:)
+    integer, allocatable           :: faces(:,:), points_a(:), points_b(:)
+    integer                        :: a, b, fa, fb, ea, eb, k
+    allocate(faces(6, 0))
+    do b = 2, size(patches)
+       do a = 1, b - 1
+          do fa = 1, patches(a) % dimension
+             do ea = 1, 2
+                points_a = face_points(patches(a), global(:, a), fa, ea)
+                do fb = 1, patches(b) % dimension
+                   do eb = 1, 2
+                      points_b = face_points(patches(b), global(:, b), fb, eb)
+                      if (size(points_a) /= size(points_b)) cycle
+                      if (.not. all([(any(points_b == points_a(k)), k = 1, size(points_a))])) cycle
+                      faces = reshape([faces, a, fa, ea, b, fb, eb], [6, size(faces, 2) + 1])
+                   end do
+                end do
+             end do
+          end do
+       end do
+    end do
+  contains
+    ! the joined points of the face of a patch at the end e of the net
+    ! along the parameter axis
+    function face_points(patch, joined, axis, e) result(points)
+      type(spline_patch), intent(in) :: patch
+      integer           , intent(in) :: joined(:), axis, e
+      integer, allocatable           :: points(:)
+      integer                        :: v, index(3), at
+      allocate(points(0))
+      at = merge(1, patch % axis(axis) % num_functions(), e == 1)
+      do v = 1, patch % num_points()
+         index = patch % net_indices(v)
+         if (index(axis) == at) points = [points, joined(v)]
+      end do
+    end function face_points
+  end function shared_faces
+
+  !===================================================================!
+  ! Returns the parameters of the points where the jumps across a shared
+  ! face are taken, face = (a, axis, end, b, axis, end): for each span of
+  ! patch a's face, 2p + 2 Gauss-Legendre points along each of its
+  ! parameters, each a pair of columns, patch a's parameters and patch
+  ! b's of the same point, b's face parameters the image of a's under
+  ! the map of the face's control points, a parameter of a along one of
+  ! b, the same way or reversed, its knots mapped affinely onto b's.
+  ! Invalid input: other degrees or knots along the face.
+  !===================================================================!
+
+  subroutine face_samples(patches, face, sample)
+    type(spline_patch)   , intent(in)  :: patches(:)
+    integer              , intent(in)  :: face(6)
+    real(dp), allocatable, intent(out) :: sample(:,:)
+
+    integer , allocatable :: other_a(:), other_b(:), along(:)
+    logical , allocatable :: reversed(:)
+    real(dp), allocatable :: gauss_point(:), gauss_weight(:), ua(:), ub(:)
+    integer               :: d, k, j, nq, p, index0(3), index1(3), corner(3), v0, v1, w0, w1, spans(2), i1, i2, q1, q2
+    real(dp)              :: lo_a, hi_a, lo_b, hi_b, t
+
+    associate (pa => patches(face(1)), pb => patches(face(4)))
+      d = pa % dimension
+      other_a = pack([(k, k = 1, d)], [(k /= face(2), k = 1, d)])
+      other_b = pack([(k, k = 1, d)], [(k /= face(5), k = 1, d)])
+      allocate(along(d - 1), reversed(d - 1))
+      ! the face's corner point in a, and its neighbour along each of
+      ! a's face parameters, found in b
+      corner = 1
+      corner(face(2)) = merge(1, pa % axis(face(2)) % num_functions(), face(3) == 1)
+      v0 = pa % point_index(corner(1:d))
+      w0 = matched(v0)
+      index0 = pb % net_indices(w0)
+      do k = 1, d - 1
+         index1 = corner
+         index1(other_a(k)) = 2
+         v1 = pa % point_index(index1(1:d))
+         w1 = matched(v1)
+         index1 = pb % net_indices(w1)
+         along(k) = 0
+         do j = 1, d - 1
+            if (index1(other_b(j)) /= index0(other_b(j))) along(k) = j
+         end do
+         reversed(k) = index1(other_b(along(k))) < index0(other_b(along(k)))
+         if (pa % axis(other_a(k)) % degree /= pb % axis(other_b(along(k))) % degree) then
+            error stop 'operation_spline: patches joined smoothly share a face of the same degrees'
+         end if
+         call require_mapped(pa % axis(other_a(k)), pb % axis(other_b(along(k))), reversed(k))
+      end do
+      p  = maxval([(pa % axis(other_a(k)) % degree, k = 1, d - 1)])
+      nq = 2 * p + 2
+      allocate(gauss_point(nq), gauss_weight(nq))
+      call gauss_rule(nq, gauss_point, gauss_weight)
+      spans = 1
+      do k = 1, d - 1
+         spans(k) = pa % axis(other_a(k)) % num_spans()
+      end do
+      allocate(sample(d, 0), ua(d), ub(d))
+      ua(face(2)) = end_value(pa % axis(face(2)), face(3))
+      ub(face(5)) = end_value(pb % axis(face(5)), face(6))
+      do i1 = 1, spans(1)
+         do i2 = 1, spans(2)
+            do q1 = 1, merge(nq, 1, d >= 2)
+               do q2 = 1, merge(nq, 1, d == 3)
+                  do k = 1, d - 1
+                     associate (axis => pa % axis(other_a(k)))
+                       j = axis % span_knot(merge(i1, i2, k == 1))
+                       ua(other_a(k)) = axis % knot(j) + (axis % knot(j + 1) - axis % knot(j)) &
+                            &         * gauss_point(merge(q1, q2, k == 1))
+                       lo_a = axis % knot(axis % degree)
+                       hi_a = axis % knot(axis % num_functions())
+                     end associate
+                     associate (axis => pb % axis(other_b(along(k))))
+                       lo_b = axis % knot(axis % degree)
+                       hi_b = axis % knot(axis % num_functions())
+                     end associate
+                     t = (ua(other_a(k)) - lo_a) / (hi_a - lo_a)
+                     if (reversed(k)) t = 1.0_dp - t
+                     ub(other_b(along(k))) = lo_b + t * (hi_b - lo_b)
+                  end do
+                  sample = reshape([sample, ua, ub], [d, size(sample, 2) + 2])
+               end do
+            end do
+         end do
+      end do
+    end associate
+
+  contains
+
+    ! the control point of b at the place of a's control point v
+    integer function matched(v)
+      integer, intent(in) :: v
+      integer             :: w
+      matched = 0
+      do w = 1, patches(face(4)) % num_points()
+         if (maxval(abs(patches(face(4)) % point(:, w) - patches(face(1)) % point(:, v))) <= &
+              & 1.0e-10_dp * max(1.0_dp, maxval(abs(patches(face(1)) % point(:, v))))) then
+            matched = w
+            return
+         end if
+      end do
+      error stop 'operation_spline: patches joined smoothly share the control points of the face'
+    end function matched
+
+  end subroutine face_samples
+
+  !===================================================================!
+  ! Stops unless the knots of a are b's, mapped affinely onto b's
+  ! domain, reversed where given
+  !===================================================================!
+
+  subroutine require_mapped(a, b, reversed)
+    type(knot_vector), intent(in) :: a, b
+    logical          , intent(in) :: reversed
+    real(dp)                      :: lo_a, hi_a, lo_b, hi_b, t, u
+    integer                       :: i, j, na
+    lo_a = a % knot(a % degree)
+    hi_a = a % knot(a % num_functions())
+    lo_b = b % knot(b % degree)
+    hi_b = b % knot(b % num_functions())
+    na   = ubound(a % knot, 1)
+    if (na /= ubound(b % knot, 1)) error stop 'operation_spline: patches joined smoothly share a face of the same knots'
+    do i = 0, na
+       t = (a % knot(i) - lo_a) / (hi_a - lo_a)
+       j = i
+       if (reversed) then
+          t = 1.0_dp - t
+          j = na - i
+       end if
+       u = lo_b + t * (hi_b - lo_b)
+       if (abs(u - b % knot(j)) > 1.0e-12_dp * (hi_b - lo_b)) then
+          error stop 'operation_spline: patches joined smoothly share a face of the same knots'
+       end if
+    end do
+  end subroutine require_mapped
+
+  !===================================================================!
+  ! Returns the parameter at the end, 1 or 2, of a knot vector's domain
+  !===================================================================!
+
+  pure real(dp) function end_value(axis, e)
+    type(knot_vector), intent(in) :: axis
+    integer          , intent(in) :: e
+    end_value = merge(axis % knot(axis % degree), axis % knot(axis % num_functions()), e == 1)
+  end function end_value
+
+  !===================================================================!
+  ! Returns the Gauss-Legendre rule of n points on [0, 1]
+  !===================================================================!
+
+  subroutine gauss_rule(n, point, weight)
+    integer , intent(in)  :: n
+    real(dp), intent(out) :: point(n), weight(n)
+    type(quadrature_rule) :: rule
+    rule   = quadrature_rule(CELL_SEGMENT, n)
+    point  = rule % point(1, :)
+    weight = rule % weight
+  end subroutine gauss_rule
 
 end module operation_spline

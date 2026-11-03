@@ -313,7 +313,9 @@ module operation_lagrangian
   ! the integral over the region of one parent unknown: it becomes, at
   ! every moment, the prescribed row that the sum of the cell volumes
   ! times the unknown vanishes, in place of that unknown's own row at
-  ! the first cell. Any other condition is refused.
+  ! the first cell; projected on the cells, the sum of each coefficient
+  ! times the integral of its basis function. Any other condition is
+  ! refused.
   !
   !      u - g = 0 on the face at T      row of u at every cell of T:
   !                                      u(c, T) - g = 0
@@ -6220,6 +6222,7 @@ contains
     integer                       :: em, le, df, p
     integer , allocatable         :: stage_moment(:,:), fixed_rows(:)
     integer , allocatable         :: determined(:), source(:), gauge_rows(:), gauge_columns(:), face_rows(:), face_columns(:)
+    integer , allocatable         :: summed(:)
     real(dp), allocatable         :: weight(:), fixed(:), w(:), steps(:), gauge_weights(:), zeros(:), face_weights(:)
     real(dp), allocatable         :: face_constants(:), point_positions(:,:), space_weights(:)
     integer , allocatable         :: space_rows(:), space_columns(:)
@@ -6614,10 +6617,6 @@ contains
     ! basis, its rules each in the row of the value's coefficient of
     ! the equation it tests
     if (allocated(this % elements)) then
-       if (size(gauge_rows) > 0) then
-          error stop 'operation_lagrangian: under a projection on the cells the integral of an unknown over the &
-               &region is not stated'
-       end if
        cells = this % elements % num_cells()
        nodes = this % elements % num_nodes()
        ! the instances, every element at every moment: the product of
@@ -6650,14 +6649,20 @@ contains
        rule_primary = [(primary(this % tested(1, j)), j = 1, size(this % tested, 2))]
        rule = this % flux
        laws = this % rule_laws
-       if (size(face_rows) > 0) then
-          gauge = stencil(face_rows, face_columns, face_weights, zeros, 'prescribed')
+       if (size(gauge_rows) + size(face_rows) > 0) then
+          ! the gauge rows, one per moment and gauged field, read every
+          ! coefficient of the moment
+          gauge = stencil([gauge_rows, face_rows], [gauge_columns, face_columns], [gauge_weights, face_weights], &
+               & zeros, 'prescribed')
+          summed = gauge_rows(1:size(gauge_rows):max(ncells * this % elements % num_coefficients(), 1))
           if (factor > 0) then
              blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
-                  & fixed, prescribed=gauge, positions=point_positions, projected=projected, tying=tying, laws=laws, graph=block_graph % stored_directed_graph)
+                  & fixed, prescribed=gauge, positions=point_positions, summed_rows=summed, projected=projected, &
+                  & tying=tying, laws=laws, graph=block_graph % stored_directed_graph)
           else
              blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
-                  & fixed, prescribed=gauge, positions=point_positions, projected=projected, laws=laws, graph=block_graph % stored_directed_graph)
+                  & fixed, prescribed=gauge, positions=point_positions, summed_rows=summed, projected=projected, &
+                  & laws=laws, graph=block_graph % stored_directed_graph)
           end if
        else
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
@@ -10461,7 +10466,7 @@ contains
 
       integer , allocatable :: on_face(:), leaves(:,:), read_as(:), time_order(:), row_node(:), nodes(:,:), axes(:)
       real(dp), allocatable :: through(:,:,:)
-      integer               :: i, m, n, c, l, coefficient, start_space, kind, order, highest
+      integer               :: i, m, n, c, l, coefficient, start_space, kind, order, highest, vertex
 
       start_space = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
       on_face = this % points_on_face(j)
@@ -10475,8 +10480,9 @@ contains
             if (kind == MOMENT_HISTORY) cycle
             do n = 1, size(on_face)
                if (allocated(row_node)) then
+                  vertex = graph % vertex_of(m, on_face(n))
                   call this % condition_relation(this % condition(j) % equation(i), this % points % expansion % values(), &
-                       & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, leaves)
+                       & positions(:, vertex), column_of, slopes, given, leaves)
                   f     = leaves(1, size(column_of))
                   order = this % placed_order(j, f, this % face_order(j, i, f), kind, &
                        & law=primary(f) - this % rule % offset_of_field(f))
@@ -10493,8 +10499,9 @@ contains
                   end do
                   cycle
                end if
+               vertex = graph % vertex_of(m, on_face(n))
                call this % space_face_relation(this % condition(j) % equation(i), &
-                    & positions(:, graph % vertex_of(m, on_face(n))), column_of, slopes, given, f, along, axes)
+                    & positions(:, vertex), column_of, slopes, given, f, along, axes)
                coefficient = this % elements % coefficient_index(axes)
                if (coefficient < 0) then
                   error stop 'operation_lagrangian: under a projection on the cells a condition on the traces of a &
@@ -10535,11 +10542,12 @@ contains
       real(dp), allocatable , intent(out) :: through(:,:,:)
 
       integer, allocatable :: leaves(:,:), beta(:,:), alpha(:)
-      integer              :: c, b, start_space, nb
+      integer              :: c, b, start_space, nb, vertex
 
       start_space = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
+      vertex = graph % vertex_of(1, on_face(1))
       call this % condition_relation(this % condition(j) % equation(i), this % points % expansion % values(), &
-           & positions(:, graph % vertex_of(1, on_face(1))), column_of, slopes, given, leaves)
+           & positions(:, vertex), column_of, slopes, given, leaves)
       allocate(beta(this % points % dimension, size(column_of)), read_as(size(column_of)), time_order(size(column_of)))
       allocate(alpha(this % points % dimension))
       nb      = 0
@@ -10575,7 +10583,7 @@ contains
 
       integer , allocatable :: on_face(:), read_as(:), time_order(:), row_node(:), nodes(:,:), leaves(:,:), axes(:)
       real(dp), allocatable :: through(:,:,:)
-      integer               :: jj, ii, n, coefficient, start_space, m1, highest, node
+      integer               :: jj, ii, n, coefficient, start_space, m1, highest, node, vertex
 
       start_space = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
       m1 = instant_moment(1)
@@ -10589,14 +10597,16 @@ contains
                coefficient = 0
                node        = on_face(n)
                if (allocated(row_node)) then
+                  vertex = graph % vertex_of(m1, on_face(n))
                   call this % condition_relation(this % condition(jj) % equation(ii), &
-                       & this % points % expansion % values(), positions(:, graph % vertex_of(m1, on_face(n))), &
+                       & this % points % expansion % values(), positions(:, vertex), &
                        & column_of, slopes, given, leaves)
                   f    = leaves(1, size(column_of))
                   node = row_node(n)
                else
+                  vertex = graph % vertex_of(m1, on_face(n))
                   call this % space_face_relation(this % condition(jj) % equation(ii), &
-                       & positions(:, graph % vertex_of(m1, on_face(n))), column_of, slopes, given, f, along, axes)
+                       & positions(:, vertex), column_of, slopes, given, f, along, axes)
                   coefficient = this % elements % coefficient_index(axes)
                end if
                taken(at(graph % vertex_of(m1, node)) + this % coefficient_component(f, coefficient, &
@@ -11872,10 +11882,15 @@ contains
                & columns(k) = this % rule % indexed_at([leaves(4, k), leaves(5:, k)], leaves(1, k))
           cycle
        end if
-       if (leaves(2, k) == FIRST_COORDINATE .or. (leaves(2, k) <= this % rule % num_coordinates() .and. &
-            & leaves(3, k) <= this % rule % degree_along(leaves(2, k)) .and. &
-            & leaves(4, k) <= this % rule % mixed_degree(leaves(1, k)))) &
-            & columns(k) = this % rule % component_at(leaves(2, k), leaves(3, k), leaves(1, k), leaves(4, k))
+       ! a coordinate after the first, its degree read only where the
+       ! rule has it: the operands of .and. are not evaluated in order
+       if (leaves(2, k) == FIRST_COORDINATE) then
+          columns(k) = this % rule % component_at(leaves(2, k), leaves(3, k), leaves(1, k), leaves(4, k))
+       else if (leaves(2, k) <= this % rule % num_coordinates()) then
+          if (leaves(3, k) <= this % rule % degree_along(leaves(2, k)) .and. &
+               & leaves(4, k) <= this % rule % mixed_degree(leaves(1, k))) &
+               & columns(k) = this % rule % component_at(leaves(2, k), leaves(3, k), leaves(1, k), leaves(4, k))
+       end if
     end do
 
   end subroutine condition_relation
@@ -12103,9 +12118,12 @@ contains
   ! integral of one parent unknown over the region, at every moment
   ! after the history: the sum over the cells of the volume times the
   ! unknown's value, in place of the unknown's own row at the first
-  ! cell.
+  ! cell. Projected on the cells, the unknown is its expansion in the
+  ! basis, and the integral the sum over the nodes of each coefficient
+  ! times the integral of its basis function, by the cells' quadrature.
   !
   !      row of u at cell 1:   V_1 u_1 + V_2 u_2 + ... + V_n u_n = 0
+  !      projected:            sum over p, k of (integral of phi_kp) u_kp = 0
   !
   ! Invalid input: a condition on the time factor that is not such an
   ! integral.
@@ -12119,13 +12137,38 @@ contains
     integer , allocatable     , intent(out) :: rows(:), columns(:)
     real(dp), allocatable     , intent(out) :: weights(:)
 
-    integer :: ncells, count, j, i, m, c, e, f
+    real(dp), allocatable :: whole(:,:)
+    integer :: ncells, count, j, i, m, c, e, f, nk, k, q
 
     ncells = this % points % num_cells()
+    if (.not. any([(this % condition(j) % manifold % is_time_factor(), j = 1, size(this % condition))])) then
+       allocate(rows(0), columns(0), weights(0))
+       return
+    end if
+    ! the integral of each basis function over the cells, or each
+    ! point's volume
+    nk = 1
+    if (allocated(this % elements)) then
+       nk = this % elements % num_coefficients()
+       allocate(whole(0:nk - 1, ncells), source=0.0_dp)
+       do e = 1, this % elements % num_cells()
+          do i = 1, this % elements % num_nodes()
+             c = this % elements % node(i, e)
+             do q = 1, this % elements % num_quadrature_points()
+                whole(:, c) = whole(:, c) + this % elements % weight(q, e) * this % elements % basis(0, :, i, q, e)
+             end do
+          end do
+       end do
+    else
+       allocate(whole(0:0, ncells))
+       do c = 1, ncells
+          whole(0, c) = this % points % volume(c)
+       end do
+    end if
     count  = 0
     do j = 1, size(this % condition)
        if (.not. this % condition(j) % manifold % is_time_factor()) cycle
-       count = count + size(this % condition(j) % equation) * (nm - history_last) * ncells
+       count = count + size(this % condition(j) % equation) * (nm - history_last) * ncells * nk
     end do
     allocate(rows(count), columns(count), weights(count))
     e = 0
@@ -12141,10 +12184,13 @@ contains
           end associate
           do m = history_last + 1, nm
              do c = 1, ncells
-                e = e + 1
-                rows(e)    = at(graph % vertex_of(m, 1)) + primary(f) + 1
-                columns(e) = at(graph % vertex_of(m, c)) + this % rule % offset_of_field(f) + 1
-                weights(e) = this % points % volume(c)
+                do k = 0, nk - 1
+                   e = e + 1
+                   rows(e)    = at(graph % vertex_of(m, 1)) + primary(f) + 1
+                   columns(e) = at(graph % vertex_of(m, c)) + this % rule % offset_of_field(f) + 1
+                   if (k > 0) columns(e) = at(graph % vertex_of(m, c)) + this % coefficient_component(f, k, 0) + 1
+                   weights(e) = whole(k, c)
+                end do
              end do
           end do
        end do

@@ -104,6 +104,16 @@
 !      omega_h = omega % discretize(time=..., space=corners(mesh(file)))
 !      R_h     = residual % discretize(omega_h, time=..., space=finite_element(degree=5))
 !
+! Kirchhoff's plate free at x = 1 reads two patches of degree 3 too,
+! the unit square's halves meeting along the skewed face from (0.4, 0)
+! to (0.6, 1), each the bilinear map of its quadrangle, each inner knot
+! double, joined C1 (smooth_points, operation_spline): the joined
+! space's gradient continuous across the face, its error falling at
+! the order 4 of a patch C^(p-2) across its knots,
+!
+!      omega_h = omega % discretize(time=..., space=control_points(patches, 1))
+!      R_h     = residual % discretize(omega_h, time=..., space=isogeometric(patches, 1))
+!
 ! The Hermite beam reads the n + 1 points of the line, its moment and
 ! its shear on the face x = 1 entering the rows of the values and of
 ! the slopes, the cantilever of the rotor's blades,
@@ -157,6 +167,8 @@ program fourth_order
        & edge='kirchhoff', expected=5)
   call converges('Kirchhoff''s plate free at x = 1 and y = 1 under its corner''s force, Bell''s triangles', 'e', 2, &
        & 5, [4, 8], nfail, edge='corner', expected=5)
+  call converges('Kirchhoff''s plate, nu = 0.3, free at x = 1, two patches of degree 3 joined C1 along a skewed face', &
+       & 'j', 2, 3, [8, 16], nfail, edge='kirchhoff')
   if (nfail > 0) error stop 1
 
 contains
@@ -203,7 +215,8 @@ contains
   ! patch of degree p of n spans a side; 'h', the Hermite cubic on the
   ! n segments of a line; 'b', the vertex jets of order one on the
   ! quadrangles of n cells a side; 'e', Bell's triangles of degree 5 on
-  ! the triangles of the mesh of n cells a side. The plate's edge
+  ! the triangles of the mesh of n cells a side; 'j', two patches of
+  ! degree p joined C1 (joined_halves), n spans a side in all. The plate's edge
   ! x = 1: 'simple', its
   ! value and moment; 'kirchhoff' and 'laminate', Kirchhoff's plate free
   ! there, its moment M_xx and its effective shear; 'corner', free there
@@ -227,7 +240,7 @@ contains
     type(discrete_field)      :: estimate, solution, functional
     type(discrete_residual)   :: R_h
     type(chain)               :: schemes
-    type(spline_patch)        :: patch
+    type(spline_patch)        :: patch, patches(2)
     real(dp)                  :: J(1)
     integer                   :: k
 
@@ -244,6 +257,9 @@ contains
     else if (method == 'e') then
        write(file,'(a,i0,a)') 'square_t', n, '.msh'
        omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))))
+    else if (method == 'j') then
+       patches = joined_halves(p, n)
+       omega_h = omega % discretize(time=points(num_instants), space=control_points(patches, 1))
     else
        patch   = moved_patch(dimension, p, n)
        omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
@@ -375,6 +391,8 @@ contains
     estimate = exact % discretize(omega_h)
     if (method == 'h' .or. method == 'b' .or. method == 'e') then
        R_h = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
+    else if (method == 'j') then
+       R_h = residual % discretize(omega_h, time=schemes, space=isogeometric(patches, 1))
     else
        R_h = residual % discretize(omega_h, time=schemes, space=isogeometric(patch))
     end if
@@ -445,5 +463,50 @@ contains
     end do
 
   end function moved_patch
+
+  !===================================================================!
+  ! Returns the unit square as two patches of degree p meeting along the
+  ! skewed face from (0.4, 0) to (0.6, 1), each the bilinear map of its
+  ! quadrangle, n / 2 spans along x and n along y, each inner knot
+  ! double, C^(p-2) across it, the control points the map's images of
+  ! the Greville abscissae
+  !===================================================================!
+
+  function joined_halves(p, n) result(patches)
+
+    integer, intent(in) :: p, n
+    type(spline_patch)  :: patches(2)
+
+    type(knot_vector)     :: axis(2)
+    real(dp), allocatable :: gx(:), gy(:), point(:,:)
+    real(dp)              :: corner(2, 4)
+    integer               :: b, i, j, a, spans(2)
+
+    spans = [n / 2, n]
+    do a = 1, 2
+       axis(a) = knot_vector(p, [spread(0.0_dp, 1, p + 1), [((real(i, dp) / spans(a), j = 1, 2), &
+            & i = 1, spans(a) - 1)], spread(1.0_dp, 1, p + 1)])
+    end do
+    gx = axis(1) % greville()
+    gy = axis(2) % greville()
+    do b = 1, 2
+       if (b == 1) then
+          corner = reshape([0.0_dp, 0.0_dp, 0.4_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.6_dp, 1.0_dp], [2, 4])
+       else
+          corner = reshape([0.4_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.6_dp, 1.0_dp, 1.0_dp, 1.0_dp], [2, 4])
+       end if
+       allocate(point(2, size(gx) * size(gy)))
+       do i = 1, size(gx)
+          do j = 1, size(gy)
+             point(:, (i - 1) * size(gy) + j) = (1.0_dp - gx(i)) * (1.0_dp - gy(j)) * corner(:, 1) &
+                  & + gx(i) * (1.0_dp - gy(j)) * corner(:, 2) + (1.0_dp - gx(i)) * gy(j) * corner(:, 3) &
+                  & + gx(i) * gy(j) * corner(:, 4)
+          end do
+       end do
+       patches(b) = spline_patch(axis, point)
+       deallocate(point)
+    end do
+
+  end function joined_halves
 
 end program fourth_order

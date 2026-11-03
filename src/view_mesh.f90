@@ -85,6 +85,20 @@ module view_mesh
      integer , allocatable :: cell_corners(:,:)
      integer , allocatable :: num_cell_corners(:)
      integer , allocatable :: cell_kinds(:)
+     ! The translation of each cell's corner from its point, where the
+     ! points identify the corners across a periodic face: a cell on the
+     ! far side of the period reads the point at its master's place,
+     ! and its corner is there translated by the period. Unallocated
+     ! where no corner is translated.
+     real(dp), allocatable :: corner_shifts(:,:,:)
+     ! Where the cells are elements over points, corners, nodes or
+     ! control points: the places among each element's points of its
+     ! vertices, in the order of its kind's vertices, the corners of an
+     ! element over its corners, the vertex coefficients of an element
+     ! of the lattice values, and no rows for a span over control points,
+     ! whose vertices are not among them. Unallocated on a mesh read from
+     ! a file, whose cells are its own.
+     integer , allocatable :: vertex_places(:,:)
 
    contains
 
@@ -101,6 +115,7 @@ module view_mesh
      ! The neighbourhood of cells, and the corners
      procedure :: neighbourhood
      procedure :: has_corners
+     procedure :: corner_positions
 
   end type mesh
 
@@ -294,6 +309,32 @@ contains
     class(mesh), intent(in) :: this
     has_corners = allocated(this % cell_kinds)
   end function has_corners
+
+  !===================================================================!
+  ! Returns the positions of the corners of cell e in its own frame,
+  ! one column per corner: each corner's point, translated by the
+  ! corner's shift where a periodic face identifies it with a point
+  ! across the period
+  !
+  !      P ------- +           the cell e across the period reads the
+  !      |    e    |           points P and Q at their masters' place;
+  !      Q ------- +           its corners are at P + T and Q + T
+  !===================================================================!
+
+  pure function corner_positions(this, e) result(position)
+
+    class(mesh), intent(in) :: this
+    integer    , intent(in) :: e
+    real(dp), allocatable   :: position(:,:)
+
+    integer :: n, d
+
+    d = this % dimension
+    n = this % num_cell_corners(e)
+    position = this % corners(1:d, this % cell_corners(1:n, e))
+    if (allocated(this % corner_shifts)) position = position + this % corner_shifts(1:d, 1:n, e)
+
+  end function corner_positions
 
   !===================================================================!
   ! Returns the faces' shifts: the period across a periodic face, zero

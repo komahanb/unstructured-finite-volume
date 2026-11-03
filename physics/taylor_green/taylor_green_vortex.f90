@@ -142,6 +142,21 @@ program taylor_green_vortex
   !        &                                          (adams(2), k = 8, 10)], from=[(k, k = 1, 10)]), &
   !        &                         space=finite_difference(order=2))
 
+  ! THE SAME BY FINITE ELEMENTS, the values of degree p at the nodes of
+  ! the box's cells, the law tested against their basis (use
+  ! operation_finite_element, only : finite_element, and nodes of
+  ! operation_manifold): the points of Omega_h are the nodes, those a
+  ! periodic face identifies one point; the laplacians u_xx + u_yy are
+  ! each split between the unknown and the multiplier, and the mean of
+  ! p is the integral of its expansion, the basis's integrals. Degree 1
+  ! gives 4.3206E-02 and degree 2 4.6267E-03, the norm over the nodes,
+  ! at 4.5 s and 17 s.
+  !
+  !   omega_h = omega % discretize(time=points(10), space=nodes(mesh('box.msh'), 2))
+  !   R_h = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), &
+  !        &                                          (adams(2), k = 8, 10)], from=[(k, k = 1, 10)]), &
+  !        &                         space=finite_element(degree=2))
+
   ! THE SAME FAMILIES IN THREE BLOCKS, dirk(2) from the first instant,
   ! bdf(2) from the fifth, adams(2) from the eighth, each block one
   ! system over all its instants: the same discrete relations and the

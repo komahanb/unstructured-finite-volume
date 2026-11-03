@@ -194,9 +194,17 @@ contains
   ! Writes a discrete field on a manifold, one file per instant: the
   ! cells of the mesh drawn from their corners, every component a cell
   ! field named as the field names it, <name>_<instant>.vtu, the
-  ! instant written in four digits, name_0001.vtu first. Invalid
-  ! input: a field on a manifold without a region, or on a mesh built
-  ! without its corners.
+  ! instant written in four digits, name_0001.vtu first. Where the
+  ! points are the corners, the nodes or the control points of elements
+  ! (vertex_places), each element is drawn by its vertices in its own
+  ! frame (corner_positions), a cell across a periodic face where it
+  ! is, every component a field at the drawn points, each point the
+  ! value of its node; the control points of spans, whose vertices are
+  ! not among them, are drawn as points. Invalid input: a field on a
+  ! manifold without a region, or on a mesh built without its corners.
+  !
+  !      a cell across the period     its vertices drawn at P + T and
+  !      reading P and Q              Q + T, the values of P and Q
   !===================================================================!
 
   impure subroutine paraview(field, name)
@@ -206,9 +214,11 @@ contains
 
     type(paraview_writer)     :: writer
     type(string), allocatable :: labels(:)
-    real(dp)    , allocatable :: value(:,:)
+    real(dp)    , allocatable :: value(:,:), coordinates(:,:)
+    integer     , allocatable :: drawn(:,:), counts(:), types(:), node_of(:)
     character(len=250)        :: filename
     integer                   :: k, c, f, ncells
+    logical                   :: of_points
 
     ! Every image has the whole field; one writes it
     if (this_image() /= 1) return
@@ -221,11 +231,18 @@ contains
        if (.not. points % cells % has_corners()) then
           error stop 'view_paraview_writer: the cells are drawn from their corners; the mesh keeps none'
        end if
+       of_points = allocated(points % cells % vertex_places)
        associate (m => points % cells)
-         writer = paraview_writer(m, m % corners(1:m % dimension, :), m % cell_corners, &
-              & m % num_cell_corners, m % cell_kinds)
+         if (of_points) then
+            call elements_drawn(m, coordinates, drawn, counts, types, node_of)
+            writer = paraview_writer(coordinates, ragged(drawn, counts), types)
+         else
+            writer = paraview_writer(m, m % corners(1:m % dimension, :), m % cell_corners, &
+                 & m % num_cell_corners, m % cell_kinds)
+         end if
        end associate
        ncells = points % num_cells()
+       if (of_points) ncells = size(node_of)
        allocate(labels(field % num_components()), value(ncells, field % num_components()))
        do f = 1, field % num_components()
           labels(f) = string(trim(field % name(f)))
@@ -233,17 +250,74 @@ contains
        do k = 1, points % num_instants()
           do c = 1, ncells
              do f = 1, field % num_components()
-                value(c, f) = field % value(points % point_of(k, c), f)
+                if (of_points) then
+                   value(c, f) = field % value(points % point_of(k, node_of(c)), f)
+                else
+                   value(c, f) = field % value(points % point_of(k, c), f)
+                end if
              end do
           end do
           write(filename,'(a,a,i4.4,a)') trim(name), '_', k, '.vtu'
-          call writer % write(trim(filename), value, labels)
+          if (of_points) then
+             call writer % write(trim(filename), solution_labels=labels, phip=value)
+          else
+             call writer % write(trim(filename), value, labels)
+          end if
        end do
     class default
        error stop 'view_paraview_writer: a field is drawn on a discrete manifold'
     end select
 
   end subroutine paraview
+
+  !===================================================================!
+  ! Returns the drawing of the elements over the points of a mesh: each
+  ! element's vertices drawn at their places in its own frame, a point
+  ! of their own, drawn(:, e) the drawn points of element e, counts(e)
+  ! their count, types(e) its kind, node_of(i) the point of the mesh
+  ! drawn point i is; where the elements' vertices are not among their
+  ! points, the points alone, each a cell of one point
+  !===================================================================!
+
+  subroutine elements_drawn(m, coordinates, drawn, counts, types, node_of)
+
+    type(mesh)           , intent(in)  :: m
+    real(dp), allocatable, intent(out) :: coordinates(:,:)
+    integer , allocatable, intent(out) :: drawn(:,:), counts(:), types(:), node_of(:)
+
+    real(dp), allocatable :: position(:,:)
+    integer , allocatable :: places(:)
+    integer               :: d, ne, e, v, n
+
+    d  = m % dimension
+    ne = size(m % num_cell_corners)
+    if (size(m % vertex_places, 1) == 0) then
+       n           = size(m % corners, 2)
+       coordinates = m % corners(1:d, :)
+       drawn       = reshape([(v, v = 1, n)], [1, n])
+       counts      = spread(1, 1, n)
+       types       = spread(15, 1, n)
+       node_of     = [(v, v = 1, n)]
+       return
+    end if
+    n = count(m % vertex_places > 0)
+    allocate(coordinates(d, n), drawn(size(m % vertex_places, 1), ne), counts(ne), types(ne), node_of(n))
+    drawn = 0
+    n     = 0
+    do e = 1, ne
+       places   = pack(m % vertex_places(:, e), m % vertex_places(:, e) > 0)
+       position = m % corner_positions(e)
+       do v = 1, size(places)
+          n = n + 1
+          coordinates(:, n) = position(:, places(v))
+          node_of(n)        = m % cell_corners(places(v), e)
+          drawn(v, e)       = n
+       end do
+       counts(e) = size(places)
+       types(e)  = m % cell_kinds(e)
+    end do
+
+  end subroutine elements_drawn
 
   !===================================================================!
   ! Returns the paraview cell type of a gmsh element number, read from
@@ -671,13 +745,15 @@ contains
   ! UnstructuredGrid format, ascii
   !===================================================================!
 
-  impure subroutine write(this, filename, phic, solution_labels)
+  impure subroutine write(this, filename, phic, solution_labels, phip)
 
-    ! These are the arguments
+    ! These are the arguments; phip the labelled fields at the drawn
+    ! points, in place of phic at the cells
     class(paraview_writer), intent(in)           :: this
     character(len=*)      , intent(in)           :: filename
     real(dp)              , intent(in), optional :: phic(:,:) ! (icell, ivar)
     type(string)          , intent(in), optional :: solution_labels(:)
+    real(dp)              , intent(in), optional :: phip(:,:) ! (ipoint, ivar)
 
     ! These are the locals; num_projection_axes counts the drawn cells
     integer            :: ierr
@@ -691,6 +767,10 @@ contains
     if (present(solution_labels) .and. present(phic)) then
        call require(size(phic, 1) == this % num_cells, 'one value per mesh cell per label')
        call require(size(phic, 2) == size(solution_labels), 'one label per field')
+    end if
+    if (present(solution_labels) .and. present(phip)) then
+       call require(size(phip, 1) == size(this % points, 2), 'one value per point per label')
+       call require(size(phip, 2) == size(solution_labels), 'one label per field')
     end if
 
     ! Open the output file for formatted writing
@@ -770,7 +850,21 @@ contains
 
       write(fhandle, '(a)') '</Cells>'
 
-      write(fhandle, '(a)') '<PointData></PointData>'
+      ! the labelled fields at the points, where given
+      if (present(solution_labels) .and. present(phip)) then
+         write(fhandle, '(a)') '<PointData>'
+         do iresult = 1, size(solution_labels)
+            write(fhandle, '(a,a,a)') '<DataArray type="Float64" Name="', &
+                 & trim(solution_labels(iresult) % str), '" format="ascii">'
+            do jvertex = 1, size(this % points, 2)
+               write(fhandle, '(es24.16)') phip(jvertex, iresult)
+            end do
+            write(fhandle, '(a)') '</DataArray>'
+         end do
+         write(fhandle, '(a)') '</PointData>'
+      else
+         write(fhandle, '(a)') '<PointData></PointData>'
+      end if
 
       !---------------------------------------------------------------!
       ! Write the cell data

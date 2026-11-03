@@ -1563,18 +1563,24 @@ contains
   ! itself; flux(g) is the jet form of the sum of the group's terms with
   ! their signs. The terms of the integration by parts on the faces are
   ! left to the conditions there. space is the first coordinate of
-  ! space. A derivative of a bare unknown is not a flux and stays on
-  ! the unknown.
+  ! space. A derivative of the unknown itself, of the order o along
+  ! space, is split between the two: the multiplier takes the lower
+  ! half, floor(o / 2), along the first axes it can, and the unknown
+  ! keeps the rest, so that a law of the order 2k reads the
+  ! derivatives to the order k of each, u_xx as D_x (u_x), u_xy as
+  ! D_x (u_y), u_xxxx as D_xx (u_xx); a first derivative stays on the
+  ! unknown.
   !
-  !      law     q_tt - D_x (k q_x) + 2 D_x D_y m
+  !      law     q_tt - D_x (k q_x) + 2 D_x D_y m - q_yy
   !
   !      g   tested by       flux(g)
   !      1   lambda          q_tt
   !      2   D_x lambda      k q_x       (-1)^1 times the term's -1
   !      3   D_xy lambda     2 m         (-1)^2 times the term's 2
+  !      4   D_y lambda      q_y         (-1)^1 times the term's -1
   !
-  !      lambda law = lambda q_tt + D_x lambda (k q_x) + D_xy lambda (2 m),
-  !                   less the terms on the faces
+  !      lambda law = lambda q_tt + D_x lambda (k q_x) + D_xy lambda (2 m)
+  !                   + D_y lambda q_y, less the terms on the faces
   !===================================================================!
 
   subroutine flux_form(x, space, index, flux)
@@ -1586,12 +1592,15 @@ contains
 
     integer , allocatable :: term(:), peeled(:,:)
     real(dp), allocatable :: factor(:)
+    ! the derivatives of the unknown the multiplier shares, each the
+    ! unknown's part, named by the negative of its place among them
+    type(expression), allocatable :: unknown_part(:)
     type(expression)      :: group
     integer               :: k, g, n
 
     ! the coordinates a derivative or a leaf names
     n = max(x % num_coordinates(), maxval(x % along, mask=x % kind == VERTEX_DERIVATIVE, dim=1))
-    allocate(term(0), peeled(n, 0), factor(0))
+    allocate(term(0), peeled(n, 0), factor(0), unknown_part(0))
     call collect(x % root(), 1.0_dp)
 
     ! the groups in the order their first term appears, the
@@ -1608,7 +1617,11 @@ contains
        group = constant(0.0_dp)
        do k = 1, size(term)
           if (any(peeled(:, k) /= index(:, g))) cycle
-          group = sum_of(group, product_of(constant(factor(k)), subtree(x, term(k), resolved=.true.)))
+          if (term(k) < 0) then
+             group = sum_of(group, product_of(constant(factor(k)), unknown_part(-term(k))))
+          else
+             group = sum_of(group, product_of(constant(factor(k)), subtree(x, term(k), resolved=.true.)))
+          end if
        end do
        flux(g) = group
     end do
@@ -1627,7 +1640,7 @@ contains
       integer , intent(in) :: i
       real(dp), intent(in) :: c
 
-      integer :: j, o
+      integer :: j, o, leaf
       integer :: alpha(n)
 
       select case (x % kind(i))
@@ -1658,7 +1671,15 @@ contains
          j = x % first(j)
       end do
       o = sum(alpha)
-      if (o > 0 .and. .not. (x % kind(j) == VERTEX_LEAF .and. x % position(j) == ARGUMENT_STATE)) then
+      ! below the derivatives along space, those along the first
+      ! coordinate before it, down to the leaf they differentiate
+      leaf = j
+      do while (x % kind(leaf) == VERTEX_DERIVATIVE)
+         leaf = x % first(leaf)
+      end do
+      if (x % kind(leaf) == VERTEX_LEAF .and. x % position(leaf) == ARGUMENT_STATE) then
+         call share(i, j, leaf, alpha, c)
+      else if (o > 0) then
          term   = [term, j]
          peeled = reshape([peeled, alpha], [n, size(term)])
          factor = [factor, c * real((-1)**o, dp)]
@@ -1669,6 +1690,56 @@ contains
       end if
 
     end subroutine collect
+
+    !-----------------------------------------------------------------!
+    ! Collects the term at i, the derivative alpha along space of the
+    ! vertex j, itself the state leaf at leaf or its derivative along
+    ! the coordinates before space, times c. Its orders along space,
+    ! the leaf's own with alpha, are split: the lower half beta peeled
+    ! onto the multiplier, half of each axis's order and then one more
+    ! along the first axes of an odd order, and the rest the unknown's
+    ! part, with its orders before space; a term of the order one or
+    ! none along space is the term as it is written.
+    !
+    !      u_xx    beta (1, 0)   D_x lambda tests -u_x
+    !      u_xy    beta (1, 0)   D_x lambda tests -u_y
+    !      u_txx   beta (1, 0)   D_x lambda tests -u_tx
+    !-----------------------------------------------------------------!
+
+    subroutine share(i, j, leaf, alpha, c)
+
+      integer , intent(in) :: i, j, leaf, alpha(:)
+      real(dp), intent(in) :: c
+
+      integer, allocatable :: total(:), beta(:)
+      integer              :: a, v, half
+
+      total = x % leaf_index(leaf, n)
+      v = j
+      do while (v /= leaf)
+         total(x % along(v)) = total(x % along(v)) + x % order(v)
+         v = x % first(v)
+      end do
+      total(space:n) = total(space:n) + alpha(space:n)
+      half = sum(total(space:n)) / 2
+      if (half == 0) then
+         term   = [term, i]
+         peeled = reshape([peeled, spread(0, 1, n)], [n, size(term)])
+         factor = [factor, c]
+         return
+      end if
+      allocate(beta(n), source=0)
+      beta(space:n) = total(space:n) / 2
+      do a = space, n
+         if (sum(beta) == half) exit
+         if (mod(total(a), 2) == 1) beta(a) = beta(a) + 1
+      end do
+      unknown_part = [unknown_part, leaf_of(x % field(leaf), total(1:n) - beta)]
+      term   = [term, -size(unknown_part)]
+      peeled = reshape([peeled, beta], [n, size(term)])
+      factor = [factor, c * real((-1)**half, dp)]
+
+    end subroutine share
 
   end subroutine flux_form
 

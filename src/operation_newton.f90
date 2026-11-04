@@ -120,6 +120,36 @@
 ! step is below half the digits of the iterate: the iterate is the
 ! solution to the rounding, and the iteration ends converged at it.
 !
+! The step's length does not mark that rounding where the jacobian is
+! ill conditioned: the rounding of F, of the order epsilon times the
+! magnitude of its terms, solved through J^-1, gives steps of the order
+! kappa epsilon |x|, above half the digits of the iterate where kappa
+! exceeds 1 / sqrt(epsilon). On the C2 triangles of the order four at
+! 8 cells a side, one block took 59 steps at |F| = 65 and did not end,
+! its full steps near 1e-3. The residual marks it instead: each row of
+! F sums terms whose magnitudes sum to (|J| |x| + |rhs|)_i, and a
+! residual below epsilon times the norm of those magnitudes is of the
+! size of the rounding of its own terms; there the floor was 0.005 of
+! that level at 4 cells a side and 0.05 at 8. Where no halving of the
+! step decreases the residual, a residual within that level marks the
+! rounding as a full step below half the digits does, the jacobian
+! explicit and of one component at each unknown:
+!
+!      |F|
+!       | *
+!       |    *
+!       |- - - - - - - - - -    epsilon || |J| |x| + |rhs| ||
+!       |       *  *  o         the rounding of F's evaluation; at o
+!       |                       no halving decreases |F|: ends there
+!       |- - - - - - - - - -    tolerance x |F_0|: no step reaches it
+!       +--------------------- step
+!
+! A residual within the level that a step still decreases is not yet
+! at the rounding, which lies below the level, and the iteration goes
+! on to the digits its steps still gain. An iteration that ended
+! before ends at the same step; one that a step longer than half the
+! digits did not end ends at the first step no halving decreases.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -262,9 +292,9 @@ contains
     type(stored_field), allocatable :: inputs(:)
     integer           , allocatable :: rows(:), columns(:)
     real(dp)          , allocatable :: weights(:)
-    logical                         :: jacobian_defined, failed, decreased, forming
+    logical                         :: jacobian_defined, failed, decreased, forming, at_rounding
     real(dp)          , allocatable :: residual(:), y(:), dq(:)
-    real(dp)                        :: linear_achieved, initial, factor, previous, step_norm, full_step
+    real(dp)                        :: linear_achieved, initial, factor, previous, step_norm, full_step, level
     integer                         :: nonzeros
     real(dp)          , allocatable :: trial(:)
     integer                         :: it, halving
@@ -412,15 +442,28 @@ contains
             & forming, outcome)
        ! At the rounding of the residual: no halving of the step
        ! decreases the residual, and the full step is below half the
-       ! digits of the iterate. The residual is the rounding of its own
-       ! evaluation, which no step reduces, and the iterate before the
-       ! step is the solution: converged, whatever the residual the
-       ! iteration began at
-       if (.not. decreased .and. full_step <= half_digits * this % norm(x)) then
-          x        = x - dq
-          achieved = previous
-          call this % record_result(achieved, it, SOLVE_CONVERGED)
-          return
+       ! digits of the iterate, or the residual before it is within the
+       ! rounding of its terms, where the jacobian is explicit, the
+       ! jacobian of this step or under the chord method the one it
+       ! solves against, its stencil numbering one unknown at each of
+       ! its points; the step's length is no measure of the rounding
+       ! where the jacobian is ill conditioned. The residual is the
+       ! rounding of its own evaluation, which no step reduces, and the
+       ! iterate before the step is the solution: converged, whatever
+       ! the residual the iteration began at. Every image takes the same
+       ! decision, each norm a reduction over the images taken by all
+       if (.not. decreased) then
+          at_rounding = full_step <= half_digits * this % norm(x)
+          if (jacobian_defined .and. this % num_components == 1) then
+             level       = rounding_of_terms(this, rows, columns, weights, x, rhs)
+             at_rounding = at_rounding .or. previous <= level
+          end if
+          if (at_rounding) then
+             x        = x - dq
+             achieved = previous
+             call this % record_result(achieved, it, SOLVE_CONVERGED)
+             return
+          end if
        end if
        if (this % terminated(achieved, it)) return
 
@@ -490,6 +533,36 @@ contains
          & outcome % residual, linear_relative, trim(outcome % description())
 
   end subroutine reported
+
+  !===================================================================!
+  ! Returns epsilon times the norm of the magnitudes of the terms each
+  ! row of F = J x + c - rhs sums, (|J| |x| + |rhs|)_i, the jacobian
+  ! by its entries (rows(k), columns(k), weights(k)); a constant c of
+  ! the action, which J does not read, is left out, so that the level
+  ! is the rounding of the terms J reads and no higher. The norm is the
+  ! minimizer's, over the images the norm of each image's own rows.
+  !
+  !      row i    J_i1 x_1  +  J_i2 x_2  +  ...  -  rhs_i  =  F_i
+  !      terms   |J_i1 x_1| + |J_i2 x_2| +  ...  + |rhs_i|
+  !      level    epsilon || terms ||
+  !===================================================================!
+
+  real(dp) function rounding_of_terms(this, rows, columns, weights, x, rhs) result(level)
+
+    class(newton), intent(in) :: this
+    integer      , intent(in) :: rows(:), columns(:)
+    real(dp)     , intent(in) :: weights(:), x(:), rhs(:)
+
+    real(dp), allocatable :: terms(:)
+    integer               :: k
+
+    terms = abs(rhs)
+    do k = 1, size(rows)
+       terms(rows(k)) = terms(rows(k)) + abs(weights(k) * x(columns(k)))
+    end do
+    level = epsilon(1.0_dp) * this % norm(terms)
+
+  end function rounding_of_terms
 
   !===================================================================!
   ! Adds delta_2, ..., delta_p to the Newton step delta already solved,

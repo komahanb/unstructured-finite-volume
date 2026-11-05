@@ -1562,11 +1562,19 @@ contains
       integer, intent(in)   :: k
       real(dp), allocatable :: column(:)
 
+      type(stored_field) :: positions
+
       ! a rule that reads a coordinate is given the positions of the
-      ! points as its third argument
+      ! points as its third argument, through a local: gfortran 14
+      ! never frees the values of a function's result written inside
+      ! an array constructor, a field of every point's coordinates lost
+      ! at each evaluation
       bound       = point_data
       coordinates = this % rules(k) % num_position_coordinates()
-      if (coordinates > 0) bound = [point_data, this % positions(coordinates)]
+      if (coordinates > 0) then
+         positions = this % positions(coordinates)
+         bound     = [point_data, positions]
+      end if
       if (allocated(this % projected)) then
          if (present(variations)) then
             call this % rules(k) % partial_action(this % sites, this % rules(k) % bind(bound), variations, half)

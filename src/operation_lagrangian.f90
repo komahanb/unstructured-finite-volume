@@ -440,6 +440,7 @@ module operation_lagrangian
      procedure, private :: block_extent
      procedure, private :: block_inputs
      procedure, private :: block_rows
+     procedure, private :: completed_estimate
      procedure, private :: cell_owners
      procedure, private :: expansion_order
      procedure, private :: expansion_source
@@ -4057,7 +4058,9 @@ contains
   !      tuple(:, c, k, 0)       the estimate's values at cell c and
   !                              instant k, every derivative component
   !                              zero, its rates where the march
-  !                              continues
+  !                              continues; the coefficients of a node
+  !                              beyond its value each block completes
+  !                              from its law (completed_estimate)
   !      tuple(:, c, k, 1:)      zero, in the columns above
   !      stages(:, c, i, k, :)   stage i of the step into instant k
   !===================================================================!
@@ -4135,15 +4138,22 @@ contains
     logical                   , intent(in)    :: reversed
     type(chain_block)         , intent(out)   :: blk
 
-    real(dp), allocatable :: predicted(:,:)
+    real(dp), allocatable :: predicted(:,:), completed(:)
     integer               :: first, last, depth, m, c, stride, order, nd, d, o, column
+    logical               :: met
 
     select type (state)
     type is (chain_state)
        if (this % with_chain) then
           call this % block_extent(b, first, last, depth)
+          met = .false.
+          if (.not. reversed .and. .not. (this % continued .and. depth > 0)) then
+             call this % completed_estimate(this % schemes % scheme(b), first, last, depth, state % rows_along, &
+                  & origin, state % tuple(:, :, :, 0), state % stages(:, :, :, :, 0), completed, met)
+          end if
           call this % block_rows(this % schemes % scheme(b), first, last, depth, state % rows_along, origin, &
                & state % tuple(:, :, :, 0), state % stages(:, :, :, :, 0), reversed, blk)
+          if (met) blk % q = completed
           if (this % continued .and. depth > 0 .and. .not. reversed) then
              stride    = this % rule % num_components()
              predicted = state % tuple(:, :, first + depth - 1, 0)
@@ -6201,7 +6211,8 @@ contains
   !      projected              the law tested against the basis
   !===================================================================!
 
-  subroutine block_rows(this, scheme, first, last, depth, rows_along, lb, tuple, stages, solved_stages, blk)
+  subroutine block_rows(this, scheme, first, last, depth, rows_along, lb, tuple, stages, solved_stages, blk, supplied, &
+       & num_supplied)
 
     class(discretization)     , intent(in)  :: this
     type(family)              , intent(in)  :: scheme
@@ -6211,6 +6222,8 @@ contains
     real(dp)                  , intent(in)  :: tuple(:,:,lb % instant:), stages(:,:,:,lb % stage:)
     logical                   , intent(in)  :: solved_stages
     type(chain_block)         , intent(out) :: blk
+    logical                   , intent(in), optional :: supplied
+    integer                   , intent(out), optional :: num_supplied
 
     integer , allocatable         :: at(:), instant_moment(:), primary(:), cross(:,:), stated(:,:)
     type(stencil)                 :: relations, gauge
@@ -6235,7 +6248,8 @@ contains
     logical                       :: staged
     integer                       :: nodes, factor
     integer , allocatable         :: related(:), added(:), single(:)
-    logical , allocatable         :: tying(:), entries(:), replaced(:)
+    logical , allocatable         :: tying(:), entries(:), replaced(:), occupied(:), estimate_row(:)
+    real(dp), allocatable         :: estimate_value(:)
     type(expression), allocatable :: laws(:)
     real(dp), allocatable         :: derivative(:,:,:), table(:,:,:), instant_derivative(:,:,:,:), itable(:,:,:,:)
     integer , allocatable         :: relating(:)
@@ -6587,6 +6601,40 @@ contains
             & face_columns, face_weights, face_constants, added)
     else
        allocate(added(0))
+    end if
+    ! where supplied, the components the estimate supplies fixed at
+    ! their values: the value of every field of space at the block's
+    ! own instants, at every cell, but where a row of the history, the
+    ! gauge or a condition is or reads it; a condition's data fix what
+    ! it reads, from the row it takes, the law's at its node, the
+    ! rate's under a family that marches by stages. The law in the rows
+    ! left determines the components the estimate does not supply
+    ! (completed_estimate).
+    if (present(num_supplied)) num_supplied = 0
+    if (present(supplied)) then
+       if (supplied) then
+          allocate(occupied(unknowns), estimate_row(unknowns), source=.false.)
+          allocate(estimate_value(unknowns), source=0.0_dp)
+          occupied(fixed_rows)    = .true.
+          occupied(gauge_rows)    = .true.
+          occupied(face_rows)     = .true.
+          occupied(gauge_columns) = .true.
+          occupied(face_columns)  = .true.
+          do k = depth + 1, n
+             do c = 1, ncells
+                do f = 1, nf
+                   if (this % manifold % of_time_alone(f)) cycle
+                   i = at(block_graph % vertex_of(instant_moment(k), c)) + this % rule % offset_of_field(f) + 1
+                   if (occupied(i)) cycle
+                   estimate_row(i)   = .true.
+                   estimate_value(i) = tuple(this % rule % offset_of_field(f) + 1, c, first + k - 1)
+                end do
+             end do
+          end do
+          fixed_rows = [fixed_rows, pack([(i, i = 1, unknowns)], estimate_row)]
+          fixed      = [fixed, pack(estimate_value, estimate_row)]
+          if (present(num_supplied)) num_supplied = size(pack(estimate_row, estimate_row))
+       end if
     end if
     ! the tying rows, with unknowns of time alone or on a manifold
     ! without space: the history, the family's relations, the rows of
@@ -7002,19 +7050,28 @@ contains
     logical                   , intent(out), optional :: converged
 
     type(chain_block)     :: blk
-    real(dp), allocatable :: predicted(:,:)
+    real(dp), allocatable :: predicted(:,:), completed(:)
     integer               :: m, c
+    logical               :: met
 
     if (verbosity >= 1) then
        print '(a,a,a,i0,a,i0,a,es12.4,a,es12.4,a,i0,a)', 'block  ', trim(scheme % name()), '  instants ', first, &
             & '..', last, '  t = ', this % points % instant(first), ' .. ', this % points % instant(last), &
             & '  history ', depth, ' instants'
     end if
+    ! from the estimate, its components completed before the block's
+    ! rows are formed, one block's rows at a time; continued, every
+    ! moment after the history starts from the tuple of the last
+    ! instant of the history, its unknowns of time alone extrapolated
+    ! along time to the block's last instant
+    met = .false.
+    if (.not. (this % continued .and. depth > 0)) then
+       call this % completed_estimate(scheme, first, last, depth, rows_along, lb, tuple(:, :, :, 0), &
+            & stages(:, :, :, :, 0), completed, met, by=by)
+    end if
     call this % block_rows(scheme, first, last, depth, rows_along, lb, tuple(:, :, :, 0), stages(:, :, :, :, 0), &
          & .false., blk)
-    ! continued, every moment after the history starts from the tuple
-    ! of the last instant of the history, its unknowns of time alone
-    ! extrapolated along time to the block's last instant
+    if (met) blk % q = completed
     if (this % continued .and. depth > 0) then
        associate (stride => this % rule % num_components())
          predicted = tuple(:, :, first + depth - 1, 0)
@@ -7029,6 +7086,57 @@ contains
     call this % solve_rows(blk, lb, tuple, stages, expand, converged, by=by)
 
   end subroutine solve_block
+
+  !===================================================================!
+  ! Completes the estimate of a block whose nodes store coefficients
+  ! the estimate does not supply, the derivatives of the vertex jets,
+  ! which it gives zero: the block's rows with the components it
+  ! supplies fixed, the value of every field of space at the block's
+  ! own instants (block_rows, supplied), solved by the minimizer of by
+  ! or the rows' default, the law in the rows left determining every
+  ! other component, as the initial data fix the values at the
+  ! manifold's first instant and the law the rest of the jet. Its
+  ! solution, completed, is the block's estimate, from which Newton
+  ! begins near the solution and stops at its tolerance relative to a
+  ! first residual of the scale of the error rather than of the law;
+  ! met is false where the conditions take every component the
+  ! estimate supplies, or the solve does not converge, and the
+  ! estimate is then as it was. It is formed and solved before the
+  ! block's own rows, so that the rows of one block are formed at a
+  ! time.
+  !
+  !      fixed     u                          the estimate's, at each node
+  !      solved    u_x, u_y, u_xx, ...        the law's
+  !                and the rates
+  !===================================================================!
+
+  subroutine completed_estimate(this, scheme, first, last, depth, rows_along, lb, tuple, stages, completed, met, by)
+
+    class(discretization)     , intent(in)           :: this
+    type(family)              , intent(in)           :: scheme
+    integer                   , intent(in)           :: first, last, depth
+    type(stencil)             , intent(in)           :: rows_along(:,:)
+    type(lower_bounds)        , intent(in)           :: lb
+    real(dp)                  , intent(in)           :: tuple(:,:,lb % instant:), stages(:,:,:,lb % stage:)
+    real(dp), allocatable     , intent(out)          :: completed(:)
+    logical                   , intent(out)          :: met
+    type(discrete_minimizer)  , intent(in), optional :: by
+
+    type(chain_block) :: estimated
+    integer           :: num_supplied
+
+    met = .false.
+    if (.not. allocated(this % elements)) return
+    if (this % elements % num_coefficients() == 1) return
+    call this % block_rows(scheme, first, last, depth, rows_along, lb, tuple, stages, .false., estimated, &
+         & supplied=.true., num_supplied=num_supplied)
+    ! the conditions take every row the estimate supplies
+    if (num_supplied == 0) return
+    if (verbosity >= 1) print '(a)', 'the estimate completed: its values fixed, the components they leave solved'
+    completed = estimated % q
+    call this % solved(estimated % rows, estimated, completed, met, by=by)
+
+  end subroutine completed_estimate
 
   !===================================================================!
   ! Solves one system of rows, a block's or the point manifold's:

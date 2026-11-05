@@ -46,11 +46,16 @@
 !
 ! its error falling at the order 8 of P7 in L2, at 7.80 from 2 to 4
 ! cells a side; a polynomial of degree 7 it reproduces to 5e-13 under
-! a direct solve of the rows equilibrated. From 4 to 8 the default
-! minimizer, Newton over GMRES, stops at 5.2e-6, its tolerance relative
-! to a first residual whose derivative coefficients the estimate seeds
-! at zero, where the rows of the vertex jets mix the derivatives of the
-! orders zero to four.
+! a direct solve of the rows equilibrated. From 4 to 8, run once and
+! not by default for its cost of 107 minutes beside other programs, at
+! 8.88, 2.80e-8 at 8 cells a side under the default minimizer, Newton
+! over GMRES: each block's estimate, which supplies the values, is
+! completed by the law to the derivatives a node stores
+! (completed_estimate), so that Newton's tolerance is relative to a
+! first residual of the error's scale, and the iteration ends at the
+! rounding of the residual (operation_newton), 3 steps completing the
+! estimate and 3 to 18 after them. With the derivative coefficients of
+! the estimate zero, the first residual 3.7e16, it stopped at 5.2e-6.
 !=====================================================================!
 
 program sixth_order

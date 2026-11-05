@@ -5,8 +5,8 @@
 #                        periodic box of box.geo, 16 x 16 cells, ten
 #                        instants, the chain dirk(2), bdf(2), adams(2);
 #                        the error against the exact solution, second
-#                        order in the cell width (8.93e-2 at 8 x 8,
-#                        2.33e-2 at 16 x 16)
+#                        order in the cell width (9.49e-2 at 8 x 8,
+#                        2.22e-2 at 16 x 16)
 #   taylor_green_vortex_3d
 #                        the vortex extended along z on the periodic
 #                        8 x 8 x 8 box of box_3d.py, five instants,

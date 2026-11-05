@@ -97,16 +97,16 @@ For this problem,
 \[
   t_f=1,\qquad \nu=0.01,\qquad
   x=(x_1,x_2)\in Y_x,\qquad
-  Q=(u,v,p):\Omega\to\R^3 .
+  Q=(u,v,p,\mu):\Omega\to\R^4 ,
 \]
-The three residual domains are
+where \(\mu\) is a function of \(t\) alone.
+The two residual domains are
 \[
   Y_1=\Omega,\qquad
-  Y_2=\partial_0\Omega,\qquad
-  Y_3=Y_t .
+  Y_2=\partial_0\Omega .
 \]
 
-The law residual \(R_1[Q]:Y_1\to\R^3\) is
+The law residual \(R_1[Q]:Y_1\to\R^4\) is
 \[
 R_1[Q]=
 \begin{bmatrix}
@@ -115,15 +115,27 @@ u_t+u u_{x_1}+v u_{x_2}+p_{x_1}
 v_t+u v_{x_1}+v v_{x_2}+p_{x_2}
   -\nu(v_{x_1x_1}+v_{x_2x_2})\\
 p_{x_1x_1}+p_{x_2x_2}
-  +u_{x_1}^2+2u_{x_2}v_{x_1}+v_{x_2}^2
+  +u_{x_1}^2+2u_{x_2}v_{x_1}+v_{x_2}^2-\mu\\
+\int_{Y_x}p(t,x)\dd x
 \end{bmatrix}.
 \]
 The third row is part of the law; it is the pressure equation obtained from
-the divergence of incompressible momentum.
+the divergence of incompressible momentum.  The first three rows determine
+\(p\) up to a function of \(t\); the fourth row, the gauge, fixes its mean,
+and \(\mu\) is the gauge's reaction.  The work \(\mu\int_{Y_x}p\dd x\) of the
+reaction on the gauge has the derivative \(\mu\) in \(p\), which enters the
+third row.  Integrating the third row over the torus, where
+\(\int_{Y_x}(p_{x_1x_1}+p_{x_2x_2})\dd x=0\),
+\[
+  |Y_x|\,\mu(t)=\int_{Y_x}\bigl(u_{x_1}^2+2u_{x_2}v_{x_1}+v_{x_2}^2\bigr)\dd x ,
+\]
+which vanishes for the exact field, so that \(\mu^*=0\).  On \(\Omega^h\) the
+right side is the mean of the discretization's error, which \(\mu\) spreads
+over every point instead of one point's pressure equation.
 
 The exact field used to select the solution is
 \[
-  Q^*=(u^*,v^*,p^*),
+  Q^*=(u^*,v^*,p^*,0),
 \]
 \[
   u^*=\sin x_1\cos x_2\,e^{-2\nu t},\qquad
@@ -138,19 +150,13 @@ u|_{\partial_0\Omega}-u^*|_{\partial_0\Omega}\\
 v|_{\partial_0\Omega}-v^*|_{\partial_0\Omega}
 \end{bmatrix}.
 \]
-The pressure-gauge residual \(R_3[Q]:Y_3\to\R\) is
-\[
-  R_3[Q](t)=\int_{Y_x}p(t,x)\dd x .
-\]
 Thus
 \[
 \mathcal L
 =
 \int_{Y_1}\lambda_1^T R_1[Q]\dd Y_1
 +
-\int_{Y_2}\lambda_2^T R_2[Q]\dd Y_2
-+
-\int_{Y_3}\lambda_3 R_3[Q]\dd Y_3 .
+\int_{Y_2}\lambda_2^T R_2[Q]\dd Y_2 .
 \]
 
 \textbf{Taylor--Green finite-dimensional specialization.}
@@ -167,12 +173,11 @@ and define
 The discrete residual domains are
 \[
   Y_1^h=\Omega^h,\qquad
-  Y_2^h=\partial_0\Omega^h,\qquad
-  Y_3^h=Y_t^h.
+  Y_2^h=\partial_0\Omega^h.
 \]
 The discrete field is
 \[
-  Q^h=(u^h,v^h,p^h):\Omega^h\to\R^3 .
+  Q^h=(u^h,v^h,p^h,\mu^h):\Omega^h\to\R^4 .
 \]
 
 Let \(D_t,D_1,D_2,D_{11},D_{22}\) be the selected derivative approximations.
@@ -191,18 +196,20 @@ R_1^h[Q^h]=
 \widehat v_t+u^h\widehat v_1+v^h\widehat v_2+\widehat p_2
   -\nu(\widehat v_{11}+\widehat v_{22})\\
 \widehat p_{11}+\widehat p_{22}
-  +\widehat u_1^2+2\widehat u_2\widehat v_1+\widehat v_2^2
-\end{bmatrix}.
+  +\widehat u_1^2+2\widehat u_2\widehat v_1+\widehat v_2^2-\mu^h\\
+\sum_{c\in C_h}w_c\,p^h(t_k,x_c)
+\end{bmatrix}
 \]
-On \(Y_2^h\) and \(Y_3^h\),
+at \((t_k,x_c)\).  The fourth row and \(\mu^h\) are of \(t\) alone: at the
+points of \(Y_x^h\) they are one equation and one unknown at each instant,
+the equation in the row of \(\mu^h\) at the first point and the copies of
+\(\mu^h\) at the other points equal to it.  On \(Y_2^h\),
 \[
 R_2^h[Q^h](x_c)=
 \begin{bmatrix}
 u^h(t_0,x_c)-u^*(t_0,x_c)\\
 v^h(t_0,x_c)-v^*(t_0,x_c)
-\end{bmatrix},
-\qquad
-R_3^h[Q^h](t_k)=\sum_{c\in C_h}w_c\,p^h(t_k,x_c).
+\end{bmatrix}.
 \]
 
 With quadrature weights \(w_{a,j}\) on each \(Y_a^h\), the discrete
@@ -211,7 +218,7 @@ functional is
   \boxed{
   \mathcal L^h(Q^h,\lambda^h)
   =
-  \sum_{a=1}^3
+  \sum_{a=1}^2
   \sum_{y_{a,j}^h\in Y_a^h}
   w_{a,j}\lambda_a^h(y_{a,j}^h)^T
   R_a^h[Q^h](y_{a,j}^h)
@@ -219,7 +226,7 @@ functional is
 \]
 Variation with respect to all discrete multipliers gives
 \[
-  R_a^h[Q^h]=0\quad\text{on }Y_a^h,\qquad a=1,2,3.
+  R_a^h[Q^h]=0\quad\text{on }Y_a^h,\qquad a=1,2.
 \]
 
 

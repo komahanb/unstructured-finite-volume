@@ -383,6 +383,10 @@ module operation_lagrangian
      ! The laws that read no component of top degree along time, whose
      ! rows the initial data take at the manifold's first instant
      logical                        , allocatable :: data_rows(:)
+     ! At the points of a method without elements, for each unknown of
+     ! time alone the unknown whose integral over the region is its
+     ! equation, zero for the others (gauge_rows_of)
+     integer                        , allocatable :: integrated(:)
      ! The laws of the rules, the stationarities of each rule's
      ! Lagrangian in its multipliers, formed once for every block: of
      ! the rule, or projected, of the flux
@@ -1072,9 +1076,23 @@ contains
 
     if (projected) call projected_form(image, term(whole_term), space, points, defined)
     call image % check_representations(defined, present(time), present(space))
+    ! an unknown of time alone at the points of a method without
+    ! elements, the reaction of a gauge: its equation is the integral
+    ! of one unknown over the region, the sum over the cells of each
+    ! volume times the unknown's value (gauge_rows_of)
     if (any(image % manifold % of_time_alone(1:nf)) .and. .not. allocated(image % elements)) then
-       error stop 'operation_lagrangian: an unknown of time alone on a manifold of space is stated under a &
-            &projection on the cells, which tests its equation with the weight alone'
+       allocate(image % integrated(nf), source=0)
+       do j = 1, nf
+          if (.not. image % manifold % of_time_alone(j)) cycle
+          associate (equation => term(whole_term) % equation(j))
+            if (.not. (equation % is_integral() .and. equation % integrated_part == SPACE_FACTOR .and. &
+                 & equation % is_unknown())) then
+               error stop 'operation_lagrangian: at the points of a method without elements the equation of an &
+                    &unknown of time alone is the integral of one unknown over the region'
+            end if
+            image % integrated(j) = equation % index(1)
+          end associate
+       end do
     end if
     if (present(time) .and. .not. allocated(image % elements)) call data_form(image, term(whole_term))
     if (allocated(image % elements)) then
@@ -10106,14 +10124,21 @@ contains
   ! Appends the rows of the unknowns of time alone in a block. Such an
   ! unknown is stored at every point, its equation stated at the first
   ! point of each moment; at every other point the component the
-  ! equation determines equals the one at the point before, and every
-  ! coefficient of the basis but the value is zero at every order, so
-  ! that the basis forms the unknown itself at every quadrature point.
-  ! Appended to the prescribed rows, none where the history or a face
-  ! condition takes the row; added lists them.
+  ! equation determines equals the one at the first point, and, under
+  ! elements, every coefficient of the basis but the value is zero at
+  ! every order, so that the basis forms the unknown itself at every
+  ! quadrature point. Appended to the prescribed rows, none where the
+  ! history or a face condition takes the row; added lists them.
   !
   !      point     1          2            3            ...
-  !      row       equation   q_2 - q_1    q_3 - q_2
+  !      row       equation   q_2 - q_1    q_3 - q_1
+  !
+  ! Each copy tied to the first point, where its equation is, a sweep
+  ! of Gauss-Seidel gives every copy the first point's value; tied each
+  ! to the point before, a sweep moved it one point, and on the vortex
+  ! of 16 x 16 cells newton(gmres(gauss_seidel(4))) did not end its
+  ! first step of the DIRK in two minutes, where tied to the first it
+  ! takes one cycle of GMRES a step and the march 1.46 s.
   !===================================================================!
 
   subroutine time_alone_rows_of(this, depth, nm, instant_moment, graph, at, primary, fixed_rows, rows, columns, weights, &
@@ -10132,7 +10157,8 @@ contains
     integer               :: ncells, nk, f, a, m, p, k, row, component, e, o
 
     ncells = this % points % num_cells()
-    nk     = this % elements % num_coefficients()
+    nk     = 1
+    if (allocated(this % elements)) nk = this % elements % num_coefficients()
     allocate(taken(maxval(at) + this % rule % num_components()), source=.false.)
     taken(fixed_rows) = .true.
     taken(rows)       = .true.
@@ -10153,7 +10179,7 @@ contains
              row = at(graph % vertex_of(m, p)) + component + 1
              if (p > 1 .and. .not. taken(row)) then
                 call add(row, row, 1.0_dp)
-                call add(row, at(graph % vertex_of(m, p - 1)) + component + 1, -1.0_dp)
+                call add(row, at(graph % vertex_of(m, 1)) + component + 1, -1.0_dp)
                 o = o + 1
                 added(o) = row
              end if
@@ -12222,9 +12248,16 @@ contains
   ! cell. Projected on the cells, the unknown is its expansion in the
   ! basis, and the integral the sum over the nodes of each coefficient
   ! times the integral of its basis function, by the cells' quadrature.
+  ! At the points of a method without elements, the equation of an
+  ! unknown of time alone mu, the integral of the unknown p it gauges
+  ! (integrated), is the same sum in the row of mu at the first cell,
+  ! its own row: the law of p keeps its row at every cell, mu its
+  ! reaction there, and mu's copies at the other cells are tied to it
+  ! (time_alone_rows_of).
   !
   !      row of u at cell 1:   V_1 u_1 + V_2 u_2 + ... + V_n u_n = 0
   !      projected:            sum over p, k of (integral of phi_kp) u_kp = 0
+  !      row of mu at cell 1:  V_1 p_1 + V_2 p_2 + ... + V_n p_n = 0
   !
   ! Invalid input: a condition on the time factor that is not such an
   ! integral.
@@ -12240,9 +12273,12 @@ contains
 
     real(dp), allocatable :: whole(:,:)
     integer :: ncells, count, j, i, m, c, e, f, nk, k, q
+    logical :: reacted
 
-    ncells = this % points % num_cells()
-    if (.not. any([(this % condition(j) % manifold % is_time_factor(), j = 1, size(this % condition))])) then
+    ncells  = this % points % num_cells()
+    reacted = allocated(this % integrated)
+    if (.not. any([(this % condition(j) % manifold % is_time_factor(), j = 1, size(this % condition))]) &
+         & .and. .not. reacted) then
        allocate(rows(0), columns(0), weights(0))
        return
     end if
@@ -12271,6 +12307,7 @@ contains
        if (.not. this % condition(j) % manifold % is_time_factor()) cycle
        count = count + size(this % condition(j) % equation) * (nm - history_last) * ncells * nk
     end do
+    if (reacted) count = count + size(pack(this % integrated, this % integrated > 0)) * (nm - history_last) * ncells
     allocate(rows(count), columns(count), weights(count))
     e = 0
     do j = 1, size(this % condition)
@@ -12296,6 +12333,20 @@ contains
           end do
        end do
     end do
+    ! the equations of the unknowns of time alone, each in its own row
+    if (reacted) then
+       do f = 1, size(this % integrated)
+          if (this % integrated(f) == 0) cycle
+          do m = history_last + 1, nm
+             do c = 1, ncells
+                e = e + 1
+                rows(e)    = at(graph % vertex_of(m, 1)) + primary(f) + 1
+                columns(e) = at(graph % vertex_of(m, c)) + this % rule % offset_of_field(this % integrated(f)) + 1
+                weights(e) = whole(0, c)
+             end do
+          end do
+       end do
+    end if
 
   end subroutine gauge_rows_of
 

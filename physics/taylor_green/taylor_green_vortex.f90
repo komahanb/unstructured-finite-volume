@@ -2,29 +2,35 @@
 ! THE TAYLOR-GREEN VORTEX.
 !
 ! Let B = (R / 2 pi Z)^2 be the periodic box and Omega = [0, T] x B.
-! Let (u, v, p) : Omega -> R^3 satisfy, with nu > 0,
+! Let (u, v, p) : Omega -> R^3 and mu : [0, T] -> R satisfy, with
+! nu > 0,
 !
 !      u_t + u u_x + v u_y + p_x - nu (u_xx + u_yy) = 0
 !      v_t + u v_x + v v_y + p_y - nu (v_xx + v_yy) = 0
-!      p_xx + p_yy + u_x^2 + 2 u_y v_x + v_y^2     = 0
+!      p_xx + p_yy + u_x^2 + 2 u_y v_x + v_y^2 - mu = 0
+!      integral over B of p(t, .)                   = 0
 !
 ! the third equation being the divergence of the first two under
 ! u_x + v_y = 0. The equations determine the flow up to its initial
-! state and p up to a function of t; two conditions select one
-! solution:
+! state. The fourth, the gauge, fixes the mean of p, and mu, a
+! function of t alone, is its reaction: paired with the gauge, its
+! work mu times the integral of p, whose derivative in p is mu, enters
+! the pressure equation. On the periodic box the source of the
+! pressure equation has mean zero and mu = 0; on Omega_h its mean is
+! the discretization's error, which mu spreads over every cell, where
+! the gauge in place of one cell's pressure equation put all of it on
+! that cell. The initial data select one solution:
 !
 !      u - u* = 0,   v - v* = 0        on dOmega = {0} x B
-!      integral over B of p(t, .) = 0  on tau = [0, T]
 !
 ! where u* = sin x cos y e^(-2 nu t), v* = -cos x sin y e^(-2 nu t),
-! p* = (cos 2x + cos 2y) e^(-4 nu t) / 4 is the solution.
+! p* = (cos 2x + cos 2y) e^(-4 nu t) / 4 and mu* = 0 is the solution.
 !
-! With r the residual of the equations on Omega, g the residual of
-! the initial data on dOmega and gauge the residual of the mean
-! pressure on tau, the problem is one residual, the vector of their
-! equations,
+! With r the residual of the four equations on Omega and g the
+! residual of the initial data on dOmega, the problem is one
+! residual, the vector of their equations,
 !
-!      R = ( r on Omega,  g on dOmega,  gauge on tau ),
+!      R = ( r on Omega,  g on dOmega ),
 !
 ! whose zero is the solution.
 !
@@ -68,23 +74,22 @@ program taylor_green_vortex
 
   real(dp), parameter :: T_final = 1.0_dp, nu = 0.01_dp
 
-  type(continuous_manifold) :: omega, domega, tau
+  type(continuous_manifold) :: omega, domega
   type(discrete_manifold)   :: omega_h
 
-  type(continuous_field)    :: t, x, y, u_exact, v_exact, p_exact, exact
-  type(continuous_field)    :: u, v, p, momentum_x, momentum_y, pressure
-  type(discrete_field)      :: estimate, solution, error
+  type(continuous_field)    :: t, x, y, u_exact, v_exact, p_exact, flow, exact
+  type(continuous_field)    :: u, v, p, mu, momentum_x, momentum_y, pressure
+  type(discrete_field)      :: estimate, solution, error, reaction
 
-  type(continuous_residual)   :: r, g, gauge, residual
+  type(continuous_residual)   :: r, g, residual
   type(discrete_residual)     :: R_h
   type(discrete_minimizer)    :: M_h
   integer                     :: k
 
   ! Omega = [0, T] x B, B the region of box.geo; dOmega = {0} x B;
-  ! tau = [0, T]; Omega_h = {t_0..t_n} x C, C the cells of box.msh
+  ! Omega_h = {t_0..t_n} x C, C the cells of box.msh
   omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region('box.geo'))
   domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
-  tau     = omega % time()
   omega_h = omega % discretize(time=points(10), space=mesh('box.msh'))
 
   ! the coordinate functions t, x, y : Omega -> R
@@ -96,13 +101,18 @@ program taylor_green_vortex
   u_exact =  sin(x)*cos(y)*exp(-2.0_dp*nu*t)
   v_exact = -cos(x)*sin(y)*exp(-2.0_dp*nu*t)
   p_exact = (cos(2.0_dp*x) + cos(2.0_dp*y))*exp(-4.0_dp*nu*t)/4.0_dp
-  exact   = continuous_field(omega, [u_exact, v_exact, p_exact])
+  ! the flow (u*, v*, p*), and with mu* = 0 the solution
+  flow    = continuous_field(omega, [u_exact, v_exact, p_exact])
+  exact   = continuous_field(omega, [u_exact, v_exact, p_exact, 0.0_dp*t])
 
   ! the unknown functions u, v, p : Omega -> R, each a function of
   ! (t, x, y)
   u = omega % unknown('u', [t, x, y])
   v = omega % unknown('v', [t, x, y])
   p = omega % unknown('p', [t, x, y])
+
+  ! the gauge's reaction mu : [0, T] -> R, a function of t alone
+  mu = omega % unknown('mu', [t])
 
   ! the three equations as functions Omega -> R of the jet of (u, v, p);
   ! derivative([x, x]) of an unknown is the component d^2/dx^2 of its jet
@@ -113,11 +123,11 @@ program taylor_green_vortex
   pressure   = p % derivative([x, x]) + p % derivative([y, y]) &
        &     + u % derivative([x])**2 + 2.0_dp*u % derivative([y])*v % derivative([x]) + v % derivative([y])**2
 
-  ! r on Omega, g on dOmega and the gauge on tau: one residual
-  r      = continuous_residual(omega,  [momentum_x, momentum_y, pressure])
+  ! r on Omega, the gauge and its reaction among it, and g on dOmega:
+  ! one residual
+  r      = continuous_residual(omega,  [momentum_x, momentum_y, pressure - mu, integral(p, over=omega % space())])
   g      = continuous_residual(domega, [u - u_exact, v - v_exact])
-  gauge  = continuous_residual(tau,    [integral(p, over=omega % space())])
-  residual = r + g + gauge
+  residual = r + g
 
   ! R_h on Omega_h and dOmega_h: d/dt by a chain of schemes over the
   ! instants of Omega_h, one block per instant - dirk(2) at the first
@@ -134,9 +144,9 @@ program taylor_green_vortex
   ! THE SAME BY FINITE DIFFERENCES, the fit of degree p at each cell
   ! over its neighbourhood, of any order p from 2 (use
   ! operation_finite_difference, only : finite_difference): order 2
-  ! gives 2.3266E-02 against 2.2235E-02 by finite volumes, both of
-  ! second order; an order above 2 is what finite differences alone
-  ! provide on values at the cell centres.
+  ! gives 2.2226E-02 against 2.2239E-02 by finite volumes, both of
+  ! second order, the reaction 1.8308E-03; an order above 2 is what
+  ! finite differences alone provide on values at the cell centres.
   !
   !   R_h = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), &
   !        &                                          (adams(2), k = 8, 10)], from=[(k, k = 1, 10)]), &
@@ -149,8 +159,12 @@ program taylor_green_vortex
   ! periodic face identifies one point; the laplacians u_xx + u_yy are
   ! each split between the unknown and the multiplier, and the mean of
   ! p is the integral of its expansion, the basis's integrals. Degree 1
-  ! gives 4.3206E-02 and degree 2 4.6267E-03, the norm over the nodes,
-  ! at 4.5 s and 17 s.
+  ! gives 2.2098E-02, the norm over the nodes, at 2.1 s. Degree 2 gives
+  ! 2.9777E-03 by the default minimizer, a direct solve of each block's
+  ! rows with mu's copies eliminated, at 906 s (by omitting by= below);
+  ! under GMRES preconditioned by Gauss-Seidel the minimizer stops in
+  ! the first block after one Newton step. The gauge in place of the
+  ! first node's equation took 17 s at degree 2 by GMRES.
   !
   !   omega_h = omega % discretize(time=points(10), space=nodes(mesh('box.msh'), 2))
   !   R_h = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), &
@@ -160,8 +174,8 @@ program taylor_green_vortex
   ! THE SAME FAMILIES IN THREE BLOCKS, dirk(2) from the first instant,
   ! bdf(2) from the fifth, adams(2) from the eighth, each block one
   ! system over all its instants: the same discrete relations and the
-  ! same answer, 2.3266E-02, in 15 Newton solves of up to 30 464 rows
-  ! instead of 37 of up to 13 056, at 2.9 s instead of 1.7 s. A block
+  ! same solution, 2.2239E-02, in 12 Newton steps of up to 39 424 rows
+  ! instead of 40 of up to 16 896, at 2.0 s instead of 1.4 s. A block
   ! over many instants is the form a parallel-in-time solve and the
   ! derivatives over the whole interval need; it is not the faster
   ! forward solve.
@@ -177,8 +191,8 @@ program taylor_green_vortex
   print '(a)', formula(residual)
   print '(a)', tree(residual)
 
-  ! (u, v, p)_h = the zero of R_h, from the initial estimate
-  ! (u*, v*, p*) restricted to Omega_h;
+  ! (u, v, p, mu)_h = the zero of R_h, from the initial estimate
+  ! (u*, v*, p*, 0) restricted to Omega_h;
   ! the convergence of every Newton step and linear solve is printed
   estimate = exact % discretize(omega_h)
 
@@ -193,8 +207,11 @@ program taylor_green_vortex
   call R_h % minimize(estimate, solution, by=M_h)
 
   ! || (u, v, p)_h - (u*, v*, p*)|Omega_h ||
-  error = solution % fields(['u', 'v', 'p']) - estimate
+  error = solution % fields(['u', 'v', 'p']) - flow % discretize(omega_h)
   print '(a, es12.4)', 'error against the exact solution ', error % norm()
+  ! || mu_h ||, the mean of the pressure equation's source on Omega_h
+  reaction = solution % fields(['mu'])
+  print '(a, es12.4)', 'the gauge''s reaction             ', reaction % norm()
   call paraview(solution, 'taylor_green_vortex')
 
 end program taylor_green_vortex

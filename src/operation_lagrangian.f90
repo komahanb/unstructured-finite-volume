@@ -386,6 +386,11 @@ module operation_lagrangian
      ! time alone the unknown whose integral over the region is its
      ! equation, zero for the others (gauge_rows_of)
      integer                        , allocatable :: integrated(:)
+     ! For each unknown whether it is of time alone and its equation the
+     ! integral of an unknown over the region, the reaction of a gauge,
+     ! with elements or without: its row at the first point of each
+     ! moment reads every point (reaction_rows)
+     logical                        , allocatable :: gauge_reaction(:)
      ! The laws of the rules, the stationarities of each rule's
      ! Lagrangian in its multipliers, formed once for every block: of
      ! the rule, or projected, of the flux
@@ -1095,6 +1100,14 @@ contains
           end associate
        end do
     end if
+    allocate(image % gauge_reaction(nf), source=.false.)
+    do j = 1, nf
+       if (.not. image % manifold % of_time_alone(j)) cycle
+       associate (equation => term(whole_term) % equation(j))
+         image % gauge_reaction(j) = equation % is_integral() .and. equation % integrated_part == SPACE_FACTOR .and. &
+              & equation % is_unknown()
+       end associate
+    end do
     if (present(time) .and. .not. allocated(image % elements)) call data_form(image, term(whole_term))
     if (allocated(image % elements)) then
        image % rule_laws = stationarities(image % flux)
@@ -6255,7 +6268,7 @@ contains
     integer                       :: em, le, df, p
     integer , allocatable         :: stage_moment(:,:), fixed_rows(:)
     integer , allocatable         :: determined(:), source(:), gauge_rows(:), gauge_columns(:), face_rows(:), face_columns(:)
-    integer , allocatable         :: summed(:)
+    integer , allocatable         :: summed(:), reaction_rows(:)
     real(dp), allocatable         :: weight(:), fixed(:), w(:), steps(:), gauge_weights(:), zeros(:), face_weights(:)
     real(dp), allocatable         :: face_constants(:), point_positions(:,:), space_weights(:)
     integer , allocatable         :: space_rows(:), space_columns(:)
@@ -6764,6 +6777,21 @@ contains
        else
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, primary, fixed_rows, fixed, &
                & positions=point_positions, tying=tying, laws=laws, graph=block_graph % stored_directed_graph)
+       end if
+    end if
+    ! the rows of the reactions of a gauge, at the first point of every
+    ! moment after the history: each reads every point of its moment
+    ! and not its own unknown (operation_gauss_seidel)
+    if (allocated(this % gauge_reaction)) then
+       if (any(this % gauge_reaction)) then
+          allocate(reaction_rows(0))
+          do m = history_last + 1, nm
+             do f = 1, nf
+                if (.not. this % gauge_reaction(f)) cycle
+                reaction_rows = [reaction_rows, at(block_graph % vertex_of(m, 1)) + primary(f) + 1]
+             end do
+          end do
+          blk % rows % reaction_rows = reaction_rows
        end if
     end if
     blk % rows % divided = this % instances_divided()
@@ -8939,7 +8967,7 @@ contains
     if (status == 0) read(value, *, iostat=status) ranks
     if (ranks > 1) then
        error stop 'operation_lagrangian: this program was built for one image, but the launcher &
-            &started several processes; run it without mpirun, or build it with COARRAY=lib'
+            &started several processes; run it on one process, or build it with COARRAY=lib'
     end if
 
   end subroutine require_images

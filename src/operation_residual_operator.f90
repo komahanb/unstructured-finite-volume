@@ -210,6 +210,12 @@ module operation_residual_operator
      ! copies and zero coefficients of the unknowns of time alone,
      ! eliminated before a direct solve of the rest
      logical                    , allocatable           :: tying(:)
+     ! The rows of the unknowns of time alone whose equation is the
+     ! integral of an unknown over the region, the reactions of a gauge,
+     ! one at the first point of each moment: each reads every point of
+     ! its moment and not its own unknown, which no block of a sweep
+     ! relaxes (operation_gauss_seidel)
+     integer                    , allocatable           :: reaction_rows(:)
      ! The count of the rules, one per multiplier
      integer                                            :: laws = 0
 

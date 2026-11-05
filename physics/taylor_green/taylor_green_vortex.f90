@@ -160,11 +160,9 @@ program taylor_green_vortex
   ! each split between the unknown and the multiplier, and the mean of
   ! p is the integral of its expansion, the basis's integrals. Degree 1
   ! gives 2.2098E-02, the norm over the nodes, at 2.1 s. Degree 2 gives
-  ! 2.9777E-03 by the default minimizer, a direct solve of each block's
-  ! rows with mu's copies eliminated, at 906 s (by omitting by= below);
-  ! under GMRES preconditioned by Gauss-Seidel the minimizer stops in
-  ! the first block after one Newton step. The gauge in place of the
-  ! first node's equation took 17 s at degree 2 by GMRES.
+  ! 2.9777E-03 at 10.8 s by the minimizer below, the one finite volumes
+  ! take, and the same digits at 906 s by the default minimizer, a
+  ! direct solve of each block's rows (by omitting by= below).
   !
   !   omega_h = omega % discretize(time=points(10), space=nodes(mesh('box.msh'), 2))
   !   R_h = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), &

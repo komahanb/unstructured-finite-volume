@@ -27,6 +27,30 @@
 ! SOR is not another solver. SOR is this one at omega not equal to
 ! one: a parameter, absorbed, as the admission law requires.
 !
+! A row that reads every point of its moment and not its own unknown,
+! the integral of p over the region, the equation of its reaction mu,
+! is not relaxed by the block of its point. That block meets it by its
+! point's p alone, p_1 moved by the whole integral's residual over the
+! weight w_1 of one point, and mu_1 moved by p_1's own row: every
+! copy of mu takes it and every p responds, and the integral's residual
+! the next sweep finds has grown by about the number of points. Four
+! sweeps grew it by 1e14 on the vortex of 16 x 16 cells of degree 2,
+! whose GMRES then lost its residual to rounding, and finite volumes
+! failed the same way on 64 x 64 cells. The block relaxes its other
+! unknowns, the reaction is left, and after each sweep the reactions
+! are moved together so that their rows are met, each along the
+! sweep's own response to it: its copies and every p move with it,
+!
+!      d_j = e_j - M^-1 A e_j          a sweep from the unit reaction
+!      S   = (A d)(rows of j)          the complement on their rows
+!      x  <- x + d S^-1 r(rows of j)   after each sweep
+!
+!                 sweep alone        sweep with the reactions moved
+!      16 x 16    grows ~ 10^2       reduces as the sweep of p alone
+!
+! the reduction of a sweep then that of the rows without the gauge,
+! whatever the number of points or the spread of the weights.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -62,6 +86,22 @@ module operation_gauss_seidel
      real(dp)                 , allocatable, private :: stored_diagonal(:,:,:)
      type(dense_factorisation), allocatable, private :: stored_block(:)
      integer                  , allocatable, private :: stored_colours(:)
+
+     ! The unknowns whose rows read every point of their moment and not
+     ! the unknown itself, the reactions of an integral over the region
+     ! (operation_minimization, from the rows): no block relaxes them.
+     ! After each sweep they are corrected together so that their rows
+     ! are met, each moving along the sweep's response to it, the
+     ! response's product with the operator and the complement on their
+     ! rows stored with the diagonal. unrelaxed is in the numbering of
+     ! the rows, the same on every image; place is each one's entry in
+     ! this image's vectors, which of a part is its own numbering, zero
+     ! where the part does not have it
+     integer                  , allocatable          :: unrelaxed(:)
+     integer                  , allocatable, private :: place(:)
+     logical                  , allocatable, private :: relaxed(:)
+     real(dp)                 , allocatable, private :: response(:,:), response_product(:,:)
+     type(dense_factorisation), allocatable, private :: complement
 
    contains
 
@@ -122,7 +162,8 @@ contains
   !===================================================================!
   ! Returns the entries stored: the block diagonal, one square block of
   ! the stated width per block of unknowns, and its factorised copy
-  ! where the width is above one
+  ! where the width is above one, and the sweep's response to each
+  ! reaction with its product
   !===================================================================!
 
   pure integer(int64) function gauss_seidel_storage_entries(this, num_unknowns) result(entries)
@@ -132,6 +173,8 @@ contains
 
     entries = int(num_unknowns, int64) * int(max(this % block_width, 1), int64)
     if (this % block_width > 1) entries = 2_int64 * entries
+    ! the response of a sweep to each reaction and its product
+    if (allocated(this % unrelaxed)) entries = entries + 2_int64 * int(num_unknowns, int64) * size(this % unrelaxed)
 
   end function gauss_seidel_storage_entries
 
@@ -149,8 +192,11 @@ contains
   !
   ! The diagonal is taken a block at a time: a block of width one is
   ! the number itself, and a wider one is factorised once for the
-  ! operator. Over several images every image takes the same branches,
-  ! and exchanges after each colour of the whole.
+  ! operator. A reaction of an integral over the region is out of its
+  ! block, and after each sweep the reactions are moved together along
+  ! the sweep's responses so that their rows are met. Over several
+  ! images every image takes the same branches, and exchanges after
+  ! each colour of the whole.
   !===================================================================!
 
   subroutine solve(this, rhs, x, achieved)
@@ -164,8 +210,8 @@ contains
     type(dense_factorisation), allocatable :: block(:)
     integer , allocatable                  :: colours(:), ordered(:), first(:)
     logical , allocatable                  :: active(:)
-    integer                                :: it, col, b, w, nb, i, num_colours
-    logical                                :: explicit, distributed, zero_start
+    integer                                :: it, b, w, nb, i, j, num_colours
+    logical                                :: explicit, distributed, zero_start, formed
     character(len=250)                     :: message
 
     call this % record_event(linear_solves)
@@ -197,10 +243,30 @@ contains
     ! number itself, and a wider one is factorised once for the operator
     w  = this % block_width
     nb = size(x) / w
+    distributed = allocated(this % distribution)
 
-    if (.not. this % diagonal_valid) then
+    formed = .not. this % diagonal_valid
+    if (formed) then
 
        call this % block_diagonal(d)
+
+       ! The unknowns the blocks relax: all but the reactions of an
+       ! integral over the region, each block meeting its other rows
+       if (allocated(this % relaxed)) deallocate(this % relaxed)
+       allocate(this % relaxed(size(x)), source=.true.)
+       if (allocated(this % place)) deallocate(this % place)
+       if (allocated(this % unrelaxed)) then
+          this % place = this % unrelaxed
+          if (distributed) then
+             if (allocated(this % distribution % whole_index)) then
+                this % place = [(findloc(this % distribution % whole_index, this % unrelaxed(j), dim=1), &
+                     &           j = 1, size(this % unrelaxed))]
+             end if
+          end if
+          do j = 1, size(this % place)
+             if (this % place(j) > 0) this % relaxed(this % place(j)) = .false.
+          end do
+       end if
 
        if (w == 1) then
           do b = 1, nb
@@ -211,9 +277,17 @@ contains
           do b = 1, nb
              ! A block of another image's is never relaxed here, and its
              ! rows are not in this image's part
-             if (allocated(this % distribution)) then
+             if (distributed) then
                 if (.not. this % distribution % is_owned((b - 1) * w + 1)) cycle
              end if
+             ! a reaction's row and column out of its block: the block
+             ! solves its other rows for its other unknowns
+             do i = 1, w
+                if (this % relaxed((b - 1) * w + i)) cycle
+                d(i, :, b) = 0.0_dp
+                d(:, i, b) = 0.0_dp
+                d(i, i, b) = 1.0_dp
+             end do
              call this % record_event(factorisations)
              call block(b) % factorise(d(:, :, b), tiny(1.0_dp))
              if (block(b) % singular()) then
@@ -226,7 +300,7 @@ contains
 
        ! Over several images, the colours of the whole blocks, the same on
        ! every image, restricted to this image's part
-       if (allocated(this % distribution)) then
+       if (distributed) then
           colours = this % distribution % block_colour
        else
           call this % colouring(nb, colours)
@@ -243,7 +317,6 @@ contains
     end if
     num_colours = maxval(this % stored_colours)
     allocate(block_solution(w))
-    distributed = allocated(this % distribution)
     ! Every image exchanges after each colour of the whole
     if (distributed) num_colours = this % distribution % num_colours
     if (explicit) then
@@ -254,47 +327,163 @@ contains
        call columns_by_colour(this % stored_colours, w, num_colours, active, ordered, first)
     end if
 
+    ! The response of a sweep to each reaction and the complement on
+    ! their rows, formed with the diagonal
+    if (formed) call responses()
+
     do it = 1, this % max_iterations
 
-       do col = 1, num_colours
-          if (col > 1 .and. .not. explicit) then
-             call this % imbalance(rhs, x, r)
-          end if
-          ! Every block of this colour, corrected by its diagonal
-          do b = 1, nb
-             if (this % stored_colours(b) /= col) cycle
-             if (distributed) then
-                if (.not. this % distribution % is_owned((b - 1) * w + 1)) cycle
-             end if
-             if (w == 1) then
-                block_solution(1) = r(b) / this % stored_diagonal(1, 1, b)
-             else
-                call this % stored_block(b) % substituted(r((b - 1) * w + 1:b * w), block_solution, &
-                     & transposed=.false.)
-             end if
-             do i = 1, w
-                x((b - 1) * w + i) = x((b - 1) * w + i) + this % omega * block_solution(i)
-                if (explicit) dx((b - 1) * w + i) = this % omega * block_solution(i)
-             end do
-          end do
-          if (explicit) then
-             ! The owned increments of this colour sent and the halo's
-             ! received, then subtracted from the owned rows, and the
-             ! other parts' increments in the summed rows this part owns,
-             ! in the same sum
-             if (distributed) call this % distribution % gather(dx, colour=col, summed_into=r, factor=-1.0_dp)
-             associate (columns => ordered(first(col):first(col + 1) - 1))
-               call subtracted_columns(this, columns, dx, r)
-               dx(columns) = 0.0_dp
-             end associate
-          end if
-       end do
-
+       call sweep(rhs, x, r)
        if (.not. explicit) call this % imbalance(rhs, x, r)
+       if (allocated(this % complement)) call reactions_moved(x, r)
        achieved = this % norm(r)
        if (this % terminated(achieved, it)) return
 
     end do
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! One sweep over the colours from xs, rs updated after each colour
+    !-----------------------------------------------------------------!
+
+    subroutine sweep(right, xs, rs)
+
+      real(dp)             , intent(in)    :: right(:)
+      real(dp)             , intent(inout) :: xs(:)
+      real(dp), allocatable, intent(inout) :: rs(:)
+
+      integer :: col
+
+      do col = 1, num_colours
+         if (col > 1 .and. .not. explicit) then
+            call this % imbalance(right, xs, rs)
+         end if
+         ! Every block of this colour, corrected by its diagonal
+         do b = 1, nb
+            if (this % stored_colours(b) /= col) cycle
+            if (distributed) then
+               if (.not. this % distribution % is_owned((b - 1) * w + 1)) cycle
+            end if
+            if (w == 1) then
+               block_solution(1) = rs(b) / this % stored_diagonal(1, 1, b)
+            else
+               call this % stored_block(b) % substituted(rs((b - 1) * w + 1:b * w), block_solution, &
+                    & transposed=.false.)
+            end if
+            do i = 1, w
+               if (.not. this % relaxed((b - 1) * w + i)) block_solution(i) = 0.0_dp
+               xs((b - 1) * w + i) = xs((b - 1) * w + i) + this % omega * block_solution(i)
+               if (explicit) dx((b - 1) * w + i) = this % omega * block_solution(i)
+            end do
+         end do
+         if (explicit) then
+            ! The owned increments of this colour sent and the halo's
+            ! received, then subtracted from the owned rows, and the
+            ! other parts' increments in the summed rows this part owns,
+            ! in the same sum
+            if (distributed) call this % distribution % gather(dx, colour=col, summed_into=rs, factor=-1.0_dp)
+            associate (columns => ordered(first(col):first(col + 1) - 1))
+              call subtracted_columns(this, columns, dx, rs)
+              dx(columns) = 0.0_dp
+            end associate
+         end if
+      end do
+
+    end subroutine sweep
+
+    !-----------------------------------------------------------------!
+    ! The response of a sweep to each reaction, d_j = e_j - M^-1 A e_j,
+    ! its product with the operator, and the complement on the
+    ! reactions' rows, S(i, k) = (A d_k)(row of reaction i), factorised;
+    ! no complement where there are no reactions or it is singular
+    !-----------------------------------------------------------------!
+
+    subroutine responses()
+
+      real(dp), allocatable :: unit(:), unit_residual(:), product(:), zeros(:), whole(:,:)
+      integer               :: k, nk
+
+      if (allocated(this % complement)) deallocate(this % complement)
+      if (allocated(this % response)) deallocate(this % response, this % response_product)
+      if (.not. allocated(this % unrelaxed)) return
+      nk = size(this % unrelaxed)
+      if (nk == 0) return
+      allocate(this % response(size(x), nk), this % response_product(size(x), nk), whole(nk, nk))
+      allocate(zeros(size(x)), source=0.0_dp)
+      do k = 1, nk
+         allocate(unit(size(x)), source=0.0_dp)
+         if (this % place(k) > 0) unit(this % place(k)) = 1.0_dp
+         call this % imbalance(zeros, unit, unit_residual)
+         call sweep(zeros, unit, unit_residual)
+         call this % matvec(unit, product)
+         this % response(:, k)         = unit
+         this % response_product(:, k) = product
+         deallocate(unit)
+      end do
+      ! each entry from the image that owns the reaction's row
+      do k = 1, nk
+         do j = 1, nk
+            whole(j, k) = reaction_entry(this % response_product(:, k), j)
+         end do
+      end do
+      allocate(this % complement)
+      call this % record_event(factorisations)
+      call this % complement % factorise(whole, tiny(1.0_dp))
+      if (this % complement % singular()) deallocate(this % complement, this % response, this % response_product)
+
+    end subroutine responses
+
+    !-----------------------------------------------------------------!
+    ! The reactions moved together along their responses so that their
+    ! rows are met: x <- x + d S^-1 r(rows), r <- r - A d S^-1 r(rows)
+    !-----------------------------------------------------------------!
+
+    subroutine reactions_moved(xs, rs)
+
+      real(dp)             , intent(inout) :: xs(:)
+      real(dp), allocatable, intent(inout) :: rs(:)
+
+      real(dp), allocatable :: gap(:), step(:)
+      integer               :: k, nk
+
+      nk = size(this % unrelaxed)
+      allocate(gap(nk), step(nk))
+      do k = 1, nk
+         gap(k) = reaction_entry(rs, k)
+      end do
+      call this % complement % substituted(gap, step, transposed=.false.)
+      xs = xs + matmul(this % response, step)
+      if (distributed) then
+         associate (own => this % distribution % owned)
+           rs(own) = rs(own) - matmul(this % response_product(own, :), step)
+         end associate
+      else
+         rs = rs - matmul(this % response_product, step)
+      end if
+
+    end subroutine reactions_moved
+
+    !-----------------------------------------------------------------!
+    ! The entry of v at the row of reaction k, over several images from
+    ! the image that owns it, a sum every image takes
+    !-----------------------------------------------------------------!
+
+    real(dp) function reaction_entry(v, k) result(entry)
+
+      real(dp), intent(in) :: v(:)
+      integer , intent(in) :: k
+
+      entry = 0.0_dp
+      if (this % place(k) > 0) entry = v(this % place(k))
+      if (distributed) then
+         if (this % place(k) > 0) then
+            if (.not. this % distribution % is_owned(this % place(k))) entry = 0.0_dp
+         end if
+         entry = this % distribution % total(entry)
+      end if
+
+    end function reaction_entry
 
   end subroutine solve
 

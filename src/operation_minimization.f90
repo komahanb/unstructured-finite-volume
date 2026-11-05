@@ -622,7 +622,8 @@ contains
   !      gauss-seidel    the width of a block of the sweeps: a point of
   !                      the rows, or the whole line at one moment where
   !                      the rows couple every point of a moment through
-  !                      the line
+  !                      the line; and the reactions of an integral over
+  !                      the region, which no block relaxes
   !===================================================================!
 
   recursive subroutine paired_with(M_b, rows, facts)
@@ -646,6 +647,9 @@ contains
     type is (gauss_seidel)
        M_b % block_width = rows % degrees
        if (facts % whole_line) M_b % block_width = rows % degrees * facts % cells
+       ! the reactions of an integral over the region, whose rows read
+       ! every point of their moment: out of their blocks
+       if (allocated(rows % reaction_rows)) M_b % unrelaxed = rows % reaction_rows
     end select
 
   end subroutine paired_with
@@ -1043,7 +1047,7 @@ contains
     if (status == 0) read(value, *, iostat=status) ranks
     if (ranks > 1) then
        error stop 'operation_minimization: this program was built for one image, but the launcher &
-            &started several processes; run it without mpirun, or build it with COARRAY=lib'
+            &started several processes; run it on one process, or build it with COARRAY=lib'
     end if
 
   end subroutine require_images

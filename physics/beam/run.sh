@@ -34,7 +34,8 @@
 #     run.sh             on one process
 #     IMAGES=n run.sh    on n coarray images: the library and the
 #                        programs built with COARRAY=lib, each program
-#                        run by mpirun -np n (MPIRUN_FLAGS adds flags)
+#                        run by mpiexec.mpich -np n (MPIRUN names
+#                        another launcher, MPIRUN_FLAGS adds flags)
 set -e
 
 dir="$(cd "$(dirname "$0")" && pwd)"
@@ -58,10 +59,8 @@ launch() {
     echo "== $*"
     if [ "$images" -eq 0 ]; then
         "./$1" "${@:2}"
-    elif [ "$images" -eq 1 ]; then
-        OMPI_MCA_osc=pt2pt mpirun ${MPIRUN_FLAGS:-} -np 1 "./$1" "${@:2}"
     else
-        mpirun ${MPIRUN_FLAGS:-} -np "$images" "./$1" "${@:2}"
+        ${MPIRUN:-mpiexec.mpich} ${MPIRUN_FLAGS:-} -np "$images" "./$1" "${@:2}"
     fi
 }
 

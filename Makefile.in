@@ -49,13 +49,13 @@ TECIO_DIR  = $(HOME)/install/tecplot360ex
 #=====================================================================#
 
 ifeq ($(COMPILER),gnu)
-  # gfortran-14 builds both variants, one image and several (override
-  # with `make F90=...`): the packaged OpenCoarrays 2.9.2 over OpenMPI
-  # defines the coarray interface of GCC 14, not that of GCC 15, which
-  # needs a runtime built from source. Other versions only when 14 is
-  # absent; gfortran-16 (trunk snapshot 20260315) last, since it
-  # miscompiled the retired legacy mesh.
-  F90 := $(shell for c in gfortran-14 gfortran-13 gfortran-12 gfortran gfortran-11 gfortran-10 gfortran-9 gfortran-8 gfortran-7 gfortran-15 gfortran-16; do command -v $$c >/dev/null 2>&1 && { echo $$c; exit; }; done; echo gfortran)
+  # gfortran-15 builds both variants, one image and several (override
+  # with `make F90=...`): gfortran 14 frees only some of the parts of a
+  # type with several stored fields inline, and 15 frees them all.
+  # Other versions only when 15 is absent; gfortran-16 (trunk
+  # snapshot 20260315) last, since it miscompiled the retired legacy
+  # mesh.
+  F90 := $(shell for c in gfortran-15 gfortran-14 gfortran-13 gfortran-12 gfortran gfortran-11 gfortran-10 gfortran-9 gfortran-8 gfortran-7 gfortran-16; do command -v $$c >/dev/null 2>&1 && { echo $$c; exit; }; done; echo gfortran)
   F90FLAGS := -fcoarray=single -cpp -fPIC -Wno-line-truncation
 
   # the newest standard the selected compiler supports (f2023 requires gcc 13+)
@@ -75,26 +75,30 @@ ifeq ($(COMPILER),gnu)
   endif
 
   # Coarray images: COARRAY=lib compiles every source with
-  # -fcoarray=lib, by the same compiler as the one-image build, against
-  # the packaged OpenCoarrays (libcaf_openmpi over OpenMPI, run by
-  # mpirun -np N; one image needs OMPI_MCA_osc=pt2pt) and installs into
-  # lib_par/. The default -fcoarray=single build treats every image
-  # statement as one image.
+  # -fcoarray=lib, by the same compiler as the one-image build, links
+  # the runtime of OpenCoarrays and installs into lib_par/; a program
+  # runs on N images by mpiexec.mpich -np N. The default
+  # -fcoarray=single build treats every image statement as one image.
+  #
+  # OPENCOARRAYS is the prefix of OpenCoarrays 2.10.3 built from source
+  # by gcc-15 over MPICH, the release that defines the coarray
+  # interface of GCC 15 (OpenCoarrays refuses OpenMPI, whose windows
+  # an image cannot pass to another), and MPI_LIBS the MPI library it
+  # was built against: MPICH's shared library named in full, since the
+  # system's libmpi.so is OpenMPI's. CAF_LIBS replaces both, as for
+  # gfortran-14 the packaged runtime over OpenMPI,
+  #
+  #     make F90=gfortran-14 COARRAY=lib CAF_LIBS="/usr/lib/x86_64-linux-gnu/open-coarrays/openmpi/lib/libcaf_openmpi.a \
+  #          -L/usr/lib/x86_64-linux-gnu/openmpi/lib -lmpi_mpifh -lmpi -lopen-rte -lopen-pal \
+  #          -lhwloc -levent_core -levent_pthreads -lm -lz"
+  #
+  # run by mpirun -np N.
+  OPENCOARRAYS ?= $(HOME)/install/opencoarrays-2.10.3-gcc15
+  MPI_LIBS     ?= /usr/lib/x86_64-linux-gnu/libmpich.so.12
+  CAF_LIBS     ?= $(OPENCOARRAYS)/lib/libcaf_mpi.a $(MPI_LIBS)
   ifeq ($(COARRAY),lib)
     F90FLAGS := $(subst -fcoarray=single,-fcoarray=lib,$(F90FLAGS))
     LIBDIR   := ../lib_par
-    # OPENCOARRAYS, when set, is the prefix of an OpenCoarrays built
-    # from source (lib/libcaf_mpi.a), compiled and linked through the
-    # MPI wrapper of the MPI it was built against; otherwise the
-    # packaged runtime over the packaged OpenMPI
-    ifneq ($(OPENCOARRAYS),)
-      F90      := mpifort
-      CAF_LIBS := $(OPENCOARRAYS)/lib/libcaf_mpi.a
-    else
-      CAF_LIBS := /usr/lib/x86_64-linux-gnu/open-coarrays/openmpi/lib/libcaf_openmpi.a \
-                  -L/usr/lib/x86_64-linux-gnu/openmpi/lib -lmpi_mpifh -lmpi -lopen-rte -lopen-pal \
-                  -lhwloc -levent_core -levent_pthreads -lm -lz
-    endif
     LDFLAGS  += $(CAF_LIBS)
   endif
 

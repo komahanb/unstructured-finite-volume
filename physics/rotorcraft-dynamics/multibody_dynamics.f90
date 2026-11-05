@@ -1213,6 +1213,9 @@ contains
 
     type(discrete_field) :: coordinates, bodies, values, slopes
     type(paraview_writer) :: writer
+    ! the name of the drawn field: a variable, since gfortran 15
+    ! finalizes a string written inside an array constructor
+    type(string) :: body_name(1)
     character(len=256), allocatable :: files(:)
     character(len=32), allocatable :: names(:)
     real(dp), allocatable :: points(:,:), body(:,:), times(:), moved(:,:), deflection(:,:), node(:)
@@ -1326,10 +1329,11 @@ contains
           end do
           write(file, '(a, a, i4.4, a)') trim(name), '_', k, '.vtu'
           writer = paraview_writer(points, ragged(corners, count), kinds)
+          body_name(1) = string('body')
           if (nb > 0) then
-             call writer % write_binary(trim(file), body, [string('body')], deflection, 'deflection')
+             call writer % write_binary(trim(file), body, body_name, deflection, 'deflection')
           else
-             call writer % write_binary(trim(file), body, [string('body')])
+             call writer % write_binary(trim(file), body, body_name)
           end if
           files = [character(len=256) :: files, file]
           times = [times, on % instant(k)]

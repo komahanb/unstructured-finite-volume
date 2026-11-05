@@ -590,12 +590,35 @@ contains
        rb = ra + b - a
        ! Into a contiguous vector first: the runtime mis-sizes a remote
        ! read whose destination is vector-subscripted
-       segment(1:b - a + 1) = outbox(ra:rb)[this % neighbours(k)]
+       call read_remote(outbox, ra, rb, this % neighbours(k), segment)
        x(this % received(a:b)) = segment(1:b - a + 1)
     end do
     if (present(summed_into)) call this % add_summed_rows(x, summed_into, factor)
 
   end subroutine gather
+
+  !===================================================================!
+  ! Reads the entries first..last of the box on the image into the
+  ! leading entries of segment. The box is an allocatable dummy
+  ! argument: gfortran 15 stops with an internal error compiling a
+  ! remote read of a module coarray named directly in a module
+  ! procedure, and the remote image faults reading through an
+  ! assumed-shape dummy.
+  !
+  !      box on image i:   [ . . . x x x x . . ]
+  !                              first   last
+  !      segment:          [ x x x x . . . ]
+  !===================================================================!
+
+  subroutine read_remote(box, first, last, image, segment)
+
+    real(dp), allocatable, intent(in) :: box(:)[:]
+    integer , intent(in)    :: first, last, image
+    real(dp), intent(inout) :: segment(:)
+
+    segment(1:last - first + 1) = box(first:last)[image]
+
+  end subroutine read_remote
 
   !===================================================================!
   ! Returns the count of the part's points, the owned first

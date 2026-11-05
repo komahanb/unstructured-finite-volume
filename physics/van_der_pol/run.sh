@@ -24,8 +24,9 @@
 #     van_der_pol 21 2 0 3
 #
 # Use run.sh for one process. With IMAGES=n, the library and programs
-# are built with COARRAY=lib and run by mpirun -np n on n coarray
-# images. MPIRUN_FLAGS supplies any additional launcher flags.
+# are built with COARRAY=lib and run by mpiexec.mpich -np n on n
+# coarray images. MPIRUN names another launcher and MPIRUN_FLAGS
+# supplies any additional launcher flags.
 set -e
 
 dir="$(cd "$(dirname "$0")" && pwd)"
@@ -49,10 +50,8 @@ launch() {
     echo "== $*"
     if [ "$images" -eq 0 ]; then
         "./$1" "${@:2}"
-    elif [ "$images" -eq 1 ]; then
-        OMPI_MCA_osc=pt2pt mpirun ${MPIRUN_FLAGS:-} -np 1 "./$1" "${@:2}"
     else
-        mpirun ${MPIRUN_FLAGS:-} -np "$images" "./$1" "${@:2}"
+        ${MPIRUN:-mpiexec.mpich} ${MPIRUN_FLAGS:-} -np "$images" "./$1" "${@:2}"
     fi
 }
 

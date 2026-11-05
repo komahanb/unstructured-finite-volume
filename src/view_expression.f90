@@ -182,6 +182,7 @@ contains
 
     type(expression_vertex)              :: root
     type(expression_vertex), allocatable :: w(:)
+    type(string)                         :: last(1)
     integer                              :: n
 
     root % kind = kind
@@ -197,13 +198,43 @@ contains
        where (w % first  > 0) w % first  = w % first  + n
        where (w % second > 0) w % second = w % second + n
        this % v      = [this % v, w]
-       this % label  = [this % label, second % label]
+       call append(this % label, second % label)
        root % second = size(this % v)
     end if
-    this % v     = [this % v, root]
-    this % label = [this % label, string(text)]
+    this % v = [this % v, root]
+    last(1)  = string(text)
+    call append(this % label, last)
 
   end function composition
+
+  !===================================================================!
+  ! Appends the labels added to the list, each copied by assignment:
+  ! gfortran 15 finalizes the value of a string written inside an
+  ! array constructor, and the copy in the list then addressed a
+  ! released text, which its own finalization freed again.
+  !
+  !      list [ a b ],  added [ c ]   ->   list [ a b c ]
+  !===================================================================!
+
+  subroutine append(list, added)
+
+    type(string), allocatable, intent(inout) :: list(:)
+    type(string)             , intent(in)    :: added(:)
+
+    type(string), allocatable :: grown(:)
+    integer                   :: n, i
+
+    n = size(list)
+    allocate(grown(n + size(added)))
+    do i = 1, n
+       grown(i) = list(i)
+    end do
+    do i = 1, size(added)
+       grown(n + i) = added(i)
+    end do
+    call move_alloc(grown, list)
+
+  end subroutine append
 
   !===================================================================!
   ! Returns the text of one vertex of an expression

@@ -11,9 +11,8 @@
 # n defaults to 32 and max_images to the processor count; the study
 # arguments follow those of taylor_green_study.f90 after the mesh
 # (T, instants, order, dirk, bdf, adams, from2, from3 default to its
-# values). MPIRUN_FLAGS adds flags to mpirun (on a shared node
-# --bind-to none --mca mpi_yield_when_idle 1 stops the busy-wait of
-# idle images from contending with other users).
+# values). The images run by mpiexec.mpich, or the launcher MPIRUN
+# names; MPIRUN_FLAGS adds flags to it.
 set -e
 
 suite_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -39,11 +38,7 @@ images=1
 while [ "$images" -le "$max_images" ]; do
     log="taylor_green_scalability_${n}_np${images}.log"
     t0=$(date +%s.%N)
-    if [ "$images" = 1 ]; then
-        OMPI_MCA_osc=pt2pt mpirun ${MPIRUN_FLAGS} -np 1 ./taylor_green_study 1.0 10 2 2 2 2 5 8 "$mesh" "$@" > "$log" 2>&1
-    else
-        mpirun ${MPIRUN_FLAGS} -np "$images" ./taylor_green_study 1.0 10 2 2 2 2 5 8 "$mesh" "$@" > "$log" 2>&1
-    fi
+    ${MPIRUN:-mpiexec.mpich} ${MPIRUN_FLAGS} -np "$images" ./taylor_green_study 1.0 10 2 2 2 2 5 8 "$mesh" "$@" > "$log" 2>&1
     t1=$(date +%s.%N)
     forward=$(grep -a -m1 'took' "$log" | sed 's/.*took *//; s/ s;.*//')
     error=$(grep -a -m1 'error against' "$log" | awk '{print $6}')

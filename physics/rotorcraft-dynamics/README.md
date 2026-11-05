@@ -49,8 +49,8 @@ From this directory,
 
 `./run.sh` builds the library from the repository's root and runs the
 four programs with their defaults. On several images, build with
-`make COARRAY=lib` and run with `mpirun -np 2 ./rotorcraft_dynamics`;
-one image needs `OMPI_MCA_osc=pt2pt mpirun -np 1 ...`. The rotor's march
+`make COARRAY=lib` and run with `mpiexec.mpich -np 2 ./rotorcraft_dynamics`.
+The rotor's march
 gives the same digits on 1 and 2 images, the pendulum's on 1, 2 and 4.
 
 To run a setup of your own, copy `rotor_bodies.txt` and a

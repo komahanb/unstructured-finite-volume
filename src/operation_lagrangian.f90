@@ -77,7 +77,6 @@ module operation_lagrangian
   use util_derivative_terms             , only : operator(*)
   use token_identity                    , only : token
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR
-  use operation_field                   , only : shared_sum
   use view_expression                   , only : expression_view
   use operation_manifold                , only : continuous_manifold, discrete_manifold
   use operation_pairing                 , only : residual_term, integrated_pairing
@@ -446,6 +445,8 @@ module operation_lagrangian
      procedure, private :: block_rows
      procedure, private :: completed_estimate
      procedure, private :: cell_owners
+     procedure, private :: divides_points
+     procedure, private :: shares_expansions
      procedure, private :: expansion_order
      procedure, private :: expansion_source
      procedure, private :: expansion_owned
@@ -4740,6 +4741,7 @@ contains
     solution % node_position    = with_nodes % node_position
     solution % node_face_weight = with_nodes % node_face_weight
     solution % node_image       = with_nodes % node_image
+    solution % nodes_divided    = with_nodes % nodes_divided
 
   end subroutine solution_completed
 
@@ -4877,6 +4879,7 @@ contains
     allocate(solution % node_position(this % points % num_coordinates(), nnodes), source=0.0_dp)
     allocate(solution % node_face_weight(nnodes), source=0.0_dp)
     allocate(solution % node_image(nnodes), source=this_image())
+    solution % nodes_divided = this % divides_points()
     cell_owner = this % cell_owners()
     if (present(step_term)) allocate(step_term(npts), source=0.0_dp)
 
@@ -6070,7 +6073,7 @@ contains
 
     real(dp), allocatable :: above4(:,:,:,:), above3(:,:,:), above2(:,:)
 
-    if (ubound(adjoint, 4) < 1 .or. num_images() == 1 .or. this % manifold % with_space .or. this % overlapped) return
+    if (ubound(adjoint, 4) < 1 .or. .not. this % shares_expansions()) return
     above4 = adjoint(:, :, :, 1:)
     call co_sum(above4)
     adjoint(:, :, :, 1:) = above4
@@ -7286,7 +7289,7 @@ contains
        call blk % from_points(EVERY_MOMENT, lb, tuple(:, :, :, column), jets(:, o), stages(:, :, :, :, column))
     end do
     column = this % points % expansion % column(d, m)
-    call design_source(blk % rows, jets, m, values, seed, blk % owner, rhs)
+    call design_source(blk % rows, jets, m, values, seed, blk % owner, this % divides_points(), rhs)
     call time_source(blk, d, m, jets, rhs, transposed=.false.)
     call blk % from_points(HISTORY_MOMENTS, lb, tuple(:, :, :, column), rhs)
     do j = 1, size(this % condition)
@@ -7555,18 +7558,19 @@ contains
   ! quantity with derivative one; the coefficient of the full subset of
   ! m directions is the m-th derivative by the product rule on subsets.
   ! Each image forms the rows of the points it owns, summed over the
-  ! images.
+  ! images where the points are divided among them (divided).
   !
   !      q(c) = [ q_c, q_c', ..., q_c^(m-1), 0 ]  along d
   !===================================================================!
 
-  subroutine design_source(rows, jets, m, values, seed, owner, b)
+  subroutine design_source(rows, jets, m, values, seed, owner, divided, b)
 
     type(residual_operator), intent(in)    :: rows
     real(dp)               , intent(in)    :: jets(:,0:)
     integer                , intent(in)    :: m
     real(dp)               , intent(in)    :: values(:), seed(:)
     integer                , intent(in)    :: owner(:)
+    logical                , intent(in)    :: divided
     real(dp)               , intent(inout) :: b(:)
 
     type(derivative_terms), allocatable :: q(:), design(:)
@@ -7576,7 +7580,7 @@ contains
     integer                             :: deg, npts, j, p, c, k, row
 
     if (allocated(rows % projected)) then
-       call projected_design_source(rows, jets, m, values, seed, owner, b)
+       call projected_design_source(rows, jets, m, values, seed, owner, divided, b)
        return
     end if
     is_fixed = rows % fixed_indicator()
@@ -7600,7 +7604,7 @@ contains
           source(row) = -mixed_partial(r)
        end do
     end do
-    if (shared_sum(any(owner /= this_image()))) call co_sum(source)
+    if (divided) call co_sum(source)
     b = b + source
 
   end subroutine design_source
@@ -7889,7 +7893,7 @@ contains
        end do
     end if
     if (o > 0) call adjoint_source(blk % rows, jets, mu(:, 0:o - 1), o, this % points % expansion % values(), &
-         & this % points % expansion % seed(d), blk % owner, rhs)
+         & this % points % expansion % seed(d), blk % owner, this % divides_points(), rhs)
     if (o > 0) call time_source(blk, d, o, mu(:, 0:o - 1), rhs, transposed=.true.)
 
   end subroutine adjoint_right_side_of
@@ -8236,7 +8240,7 @@ contains
     end if
 
     if (.not. this % manifold % with_design) return
-    products = design_products(blk % rows, jets, mu, o, values, seed, blk % owner)
+    products = design_products(blk % rows, jets, mu, o, values, seed, blk % owner, this % divides_points())
     in_design(1:size(products), column) = in_design(1:size(products), column) - products
     e = 0
     do j = 1, size(this % condition)
@@ -8310,13 +8314,14 @@ contains
   !                   the o-th derivative of mu left out
   !===================================================================!
 
-  subroutine adjoint_source(rows, jets, mu, o, values, seed, owner, rhs)
+  subroutine adjoint_source(rows, jets, mu, o, values, seed, owner, divided, rhs)
 
     type(residual_operator), intent(in)    :: rows
     real(dp)               , intent(in)    :: jets(:,0:), mu(:,0:)
     integer                , intent(in)    :: o
     real(dp)               , intent(in)    :: values(:), seed(:)
     integer                , intent(in)    :: owner(:)
+    logical                , intent(in)    :: divided
     real(dp)               , intent(inout) :: rhs(:)
 
     type(derivative_terms), allocatable :: q(:), design(:)
@@ -8327,7 +8332,7 @@ contains
     integer                             :: deg, npts, j, p, c, k, row, m
 
     if (allocated(rows % projected)) then
-       call projected_adjoint_source(rows, jets, mu, o, values, seed, owner, rhs)
+       call projected_adjoint_source(rows, jets, mu, o, values, seed, owner, divided, rhs)
        return
     end if
     is_fixed = rows % fixed_indicator()
@@ -8364,7 +8369,7 @@ contains
           end do
        end do
     end do
-    if (shared_sum(any(owner /= this_image()))) call co_sum(source)
+    if (divided) call co_sum(source)
     rhs = rhs + source
 
   end subroutine adjoint_source
@@ -8381,13 +8386,14 @@ contains
   !      total(i) = d^o ( mu_1 dR_1/dnu_i + mu_2 dR_2/dnu_i + ... )
   !===================================================================!
 
-  function design_products(rows, jets, mu, o, values, seed, owner) result(total)
+  function design_products(rows, jets, mu, o, values, seed, owner, divided) result(total)
 
     type(residual_operator), intent(in) :: rows
     real(dp)               , intent(in) :: jets(:,0:), mu(:,0:)
     integer                , intent(in) :: o
     real(dp)               , intent(in) :: values(:), seed(:)
     integer                , intent(in) :: owner(:)
+    logical                , intent(in) :: divided
     real(dp), allocatable               :: total(:)
 
     type(derivative_terms), allocatable :: q(:), design(:)
@@ -8398,7 +8404,7 @@ contains
     integer                             :: deg, npts, j, p, c, k, i, row
 
     if (allocated(rows % projected)) then
-       total = projected_design_products(rows, jets, mu, o, values, seed, owner)
+       total = projected_design_products(rows, jets, mu, o, values, seed, owner, divided)
        return
     end if
     is_fixed = rows % fixed_indicator()
@@ -8417,7 +8423,7 @@ contains
              total = total + mu(row, 0) * gd
           end do
        end do
-       if (shared_sum(any(owner /= this_image()))) call co_sum(total)
+       if (divided) call co_sum(total)
        return
     end if
     allocate(partial(0:o), q(0:deg - 1))
@@ -8441,7 +8447,7 @@ contains
           end do
        end do
     end do
-    if (shared_sum(any(owner /= this_image()))) call co_sum(total)
+    if (divided) call co_sum(total)
 
   end function design_products
 
@@ -8455,20 +8461,22 @@ contains
   ! rule's equation, the sum of the rows' multipliers times the weight
   ! and the test function; and the partial in a component of the site's
   ! tuple returned to the nodes' components by the basis that formed
-  ! it. An instance belongs to the image of its first node, and the
-  ! sums are taken over the images once.
+  ! it. An instance belongs to the image of its first node, and where
+  ! the points are divided among the images (divided) the sums are
+  ! taken over them once.
   !
   !      nodes' columns --basis--> jets at a site --rule--> tested into
   !                                                         the rows
   !===================================================================!
 
-  subroutine projected_design_source(rows, jets, m, values, seed, owner, b)
+  subroutine projected_design_source(rows, jets, m, values, seed, owner, divided, b)
 
     type(residual_operator), intent(in)    :: rows
     real(dp)               , intent(in)    :: jets(:,0:)
     integer                , intent(in)    :: m
     real(dp)               , intent(in)    :: values(:), seed(:)
     integer                , intent(in)    :: owner(:)
+    logical                , intent(in)    :: divided
     real(dp)               , intent(inout) :: b(:)
 
     type(derivative_terms), allocatable :: q(:), design(:)
@@ -8537,7 +8545,7 @@ contains
          end if
       end if
     end associate
-    if (shared_sum(any(owner /= this_image()))) call co_sum(source)
+    if (divided) call co_sum(source)
     b = b + source
 
   end subroutine projected_design_source
@@ -8550,13 +8558,14 @@ contains
   ! the basis
   !===================================================================!
 
-  subroutine projected_adjoint_source(rows, jets, mu, o, values, seed, owner, rhs)
+  subroutine projected_adjoint_source(rows, jets, mu, o, values, seed, owner, divided, rhs)
 
     type(residual_operator), intent(in)    :: rows
     real(dp)               , intent(in)    :: jets(:,0:), mu(:,0:)
     integer                , intent(in)    :: o
     real(dp)               , intent(in)    :: values(:), seed(:)
     integer                , intent(in)    :: owner(:)
+    logical                , intent(in)    :: divided
     real(dp)               , intent(inout) :: rhs(:)
 
     type(derivative_terms), allocatable :: q(:), design(:)
@@ -8634,7 +8643,7 @@ contains
          end do
       end do
     end associate
-    if (shared_sum(any(owner /= this_image()))) call co_sum(source)
+    if (divided) call co_sum(source)
     rhs = rhs + source
 
   end subroutine projected_adjoint_source
@@ -8644,13 +8653,14 @@ contains
   ! design_products, with the point replaced by the site
   !===================================================================!
 
-  function projected_design_products(rows, jets, mu, o, values, seed, owner) result(total)
+  function projected_design_products(rows, jets, mu, o, values, seed, owner, divided) result(total)
 
     type(residual_operator), intent(in) :: rows
     real(dp)               , intent(in) :: jets(:,0:), mu(:,0:)
     integer                , intent(in) :: o
     real(dp)               , intent(in) :: values(:), seed(:)
     integer                , intent(in) :: owner(:)
+    logical                , intent(in) :: divided
     real(dp), allocatable               :: total(:)
 
     type(derivative_terms), allocatable :: q(:), design(:)
@@ -8739,7 +8749,7 @@ contains
          end do
       end if
     end associate
-    if (shared_sum(any(owner /= this_image()))) call co_sum(total)
+    if (divided) call co_sum(total)
 
   end function projected_design_products
 
@@ -8955,11 +8965,32 @@ contains
     ! without a region nothing is shared: every image owns every cell
     ! of its own, and no sum over the images is taken
     allocate(cell_owner(this % points % num_cells()), source=this_image())
-    if (num_images() == 1 .or. .not. this % manifold % with_space) return
+    if (.not. this % divides_points()) return
     cut = partitioner(PARTITION_BREADTH_FIRST, num_images())
     call cut % assign_owners(this % points % cells, cell_owner)
 
   end function cell_owners
+
+  !===================================================================!
+  ! Returns whether the points are divided among the images: over
+  ! several images, on a manifold with a region, whose cells the
+  ! partitioner divides. Each image then forms the terms of its own
+  ! points, and every image sums each sum over the images. Without a
+  ! region every image owns every point, and an image may form a sum
+  ! alone, as each image of a wavefront forms its own order: no sum is
+  ! taken over the images.
+  !
+  !      a region, two images     cells' images  1 1 1 2 2 2   divided
+  !      time alone, two images   the point      on 1 and on 2
+  !===================================================================!
+
+  logical function divides_points(this)
+
+    class(discretization)     , intent(in) :: this
+
+    divides_points = num_images() > 1 .and. this % manifold % with_space
+
+  end function divides_points
 
   !===================================================================!
   ! Returns whether this image runs the expansion d. On a manifold with
@@ -8982,10 +9013,26 @@ contains
     integer                   , intent(in) :: d
 
     expansion_owned = .true.
-    if (this % manifold % with_space .or. num_images() == 1 .or. this % overlapped) return
+    if (.not. this % shares_expansions()) return
     expansion_owned = mod(d - 1, num_images()) + 1 == this_image()
 
   end function expansion_owned
+
+  !===================================================================!
+  ! Returns whether the images share the expansions: on a manifold of
+  ! time alone over several images, which have no cells to divide,
+  ! unless two images overlap a scheduled sweep. Each expansion then
+  ! runs on one image (expansion_owned), and a column it forms is zero
+  ! on the other images until summed over the images once.
+  !===================================================================!
+
+  logical function shares_expansions(this)
+
+    class(discretization)     , intent(in) :: this
+
+    shares_expansions = num_images() > 1 .and. .not. this % manifold % with_space .and. .not. this % overlapped
+
+  end function shares_expansions
 
   !===================================================================!
   ! Returns the owner of every point of a block: its cell's, the cell
@@ -9596,6 +9643,7 @@ contains
     allocate(solution % node_position(this % points % num_coordinates(), nnodes), source=0.0_dp)
     allocate(solution % node_face_weight(nnodes), source=0.0_dp)
     allocate(solution % node_image(nnodes), source=this_image())
+    solution % nodes_divided = this % divides_points()
     solution % node_rule = this % flux
     cell_owner = this % cell_owners()
     if (present(step_term)) allocate(step_term(this % points % num_points()), source=0.0_dp)
@@ -11325,7 +11373,7 @@ contains
     type(discrete_field) :: state, replay, value_field, value_plus
     type(chain_block) :: blk
     type(stencil), allocatable :: rows_along(:,:)
-    real(dp), allocatable :: coarse(:,:,:,:), tuple(:,:,:,:), stages(:,:,:,:,:), zeros(:,:,:,:,:)
+    real(dp), allocatable :: coarse(:,:,:,:), tuple(:,:,:,:), stages(:,:,:,:,:), zeros(:,:,:,:,:), stages_above(:,:,:,:,:)
     real(dp), allocatable :: value(:,:), total(:), gradient(:,:,:), partial(:,:), density(:), term(:), term_plus(:)
     real(dp), allocatable :: adjoint(:,:,:,:), incoming(:,:,:,:), reaction(:,:,:), gauge(:,:,:), in_design(:,:)
     real(dp), allocatable :: jets(:,:), mu(:,:), x(:), y(:), density_jet(:,:), term_column(:), x1(:), y1(:), b1(:)
@@ -11431,6 +11479,13 @@ contains
             & expand=expanding, by=by)
        tuple(:, :, first + depth:last, :) = coarse(:, :, first + depth:last, :)
     end do
+    ! the stages' columns of an expansion another image owns, left zero
+    ! by the solves: summed over the images, every image has each
+    if (expanding .and. plus % shares_expansions()) then
+       stages_above = stages(:, :, :, :, 1:)
+       call co_sum(stages_above)
+       stages(:, :, :, :, 1:) = stages_above
+    end if
 
     ! P Q, its nodes by the enrichment's quadrature
     allocate(value(npts, nf))

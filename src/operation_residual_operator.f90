@@ -866,7 +866,7 @@ contains
     integer      , allocatable :: points(:), at(:), place_of(:), fixed_rows(:), summed(:), heads(:), tails(:)
     integer      , allocatable :: point_place(:)
     real(dp)     , allocatable :: fixed(:), rate(:), weights(:), values(:), positions(:,:)
-    logical      , allocatable :: owned_fixed(:), owned_point(:)
+    logical      , allocatable :: owned_fixed(:), owned_point(:), tying(:)
     integer                    :: w, npts, i, coordinates
 
     w = this % stride()
@@ -900,6 +900,9 @@ contains
     fixed_rows = place_of(pack(this % fixed_rows, owned_fixed))
     fixed      = pack(this % fixed, owned_fixed)
     rate       = pack(this % fixed_rate, owned_fixed)
+    ! the tying rows of the part's unknowns
+    ! with them the part's rules are evaluated on the real values, as the whole's are
+    if (allocated(this % tying)) tying = this % tying(part % whole_index)
     allocate(summed(0))
     if (allocated(this % summed_rows)) summed = this % summed_rows
     call this % terms(heads, tails, weights)
@@ -912,18 +915,18 @@ contains
        sub = residual_operator(part_stencil(this % primary_law, part, summed), this % physics, at, &
             & size(part % whole_index), this % degrees, this % primary, fixed_rows, fixed, &
             & connected_law=connected, fixed_rate=rate, prescribed=prescribed, positions=positions, &
-            & projected=this % projected_part(point_place, owned_point), laws=this % rules(1:this % laws), &
-            & graph=part % part_points, stated=owned_point)
+            & projected=this % projected_part(point_place, owned_point), tying=tying, &
+            & laws=this % rules(1:this % laws), graph=part % part_points, stated=owned_point)
     else if (allocated(this % physics)) then
        sub = residual_operator(part_stencil(this % primary_law, part, summed), this % physics, at, &
             & size(part % whole_index), this % degrees, this % primary, fixed_rows, fixed, &
             & connected_law=connected, fixed_rate=rate, prescribed=prescribed, positions=positions, &
-            & laws=this % rules(1:this % laws), graph=part % part_points, stated=owned_point)
+            & tying=tying, laws=this % rules(1:this % laws), graph=part % part_points, stated=owned_point)
     else
        sub = residual_operator(part_stencil(this % primary_law, part, summed), at=at, &
             & unknowns=size(part % whole_index), degrees=this % degrees, primary=this % primary, &
             & fixed_rows=fixed_rows, fixed=fixed, connected_law=connected, fixed_rate=rate, &
-            & prescribed=prescribed, positions=positions, graph=part % part_points)
+            & prescribed=prescribed, positions=positions, tying=tying, graph=part % part_points)
     end if
     sub % summed_by = part
 

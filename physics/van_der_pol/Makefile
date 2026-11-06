@@ -22,7 +22,7 @@ endif
 F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
 LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
-PROGRAMS = van_der_pol
+PROGRAMS = van_der_pol coupled_van_der_pol
 
 all: $(PROGRAMS)
 

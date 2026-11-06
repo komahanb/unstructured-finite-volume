@@ -77,6 +77,9 @@ module util_factorisation
   private
 
   public :: dense_factorisation
+  ! The strongly connected components of a graph in compressed rows,
+  ! which the levels of a sweep (operation_traversal) also read
+  public :: components_of_edges
 
   !-------------------------------------------------------------------!
   ! Type that models the factorisation retained. One of three forms

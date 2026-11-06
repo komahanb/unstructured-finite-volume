@@ -79,8 +79,17 @@
 !
 ! The part also stores the colouring of the whole blocks, the same on
 ! every image, so that a relaxation sweeping the colours in turn
-! gathers each colour's segments alone, and relaxes in the order one
-! image does.
+! relaxes in the order one image does. A colour is read later when a
+! block of another part, of a later colour, reads one of its blocks.
+! The relaxation gathers a run of colours at once, at the end of each
+! colour read later and at the last colour. Instants divided in order
+! read no colour later: the first instant of a part reads the last of
+! the part before it, of a later colour, and one gather ends the sweep.
+!
+!      instants     1  2  3  |  4  5  6
+!      image        1  1  1  |  2  2  2
+!      colour       1  2  3  |  1  2  3
+!      read later   no: block 4, colour 1, reads block 3, colour 3
 !
 ! Summed rows. A summed row reads every point, the integral of an
 ! unknown over the region, so it is not a coupling of the cut: its
@@ -118,7 +127,7 @@ module operation_exchange
   use relation_partition   , only : partition_relation
   use transform_partitioner, only : partitioner, PARTITION_ADOPTED
   use transform_assembler  , only : assembler
-  use operation_traversal  , only : traversal, TRAVERSAL_COLOURING
+  use operation_traversal  , only : traversal, ordered_colours, TRAVERSAL_COLOURING, TRAVERSAL_LEVEL
   use field_calculus       , only : field
   use field_stored         , only : stored_field
   use map_set_store        , only : set_store
@@ -163,6 +172,10 @@ module operation_exchange
      ! the whole blocks, and the number of colours
      integer, allocatable :: block_colour(:)
      integer              :: num_colours = 0
+
+     ! Of a part: whether each colour is read later, by a block of a
+     ! later colour in another part
+     logical, allocatable :: read_later(:)
 
      ! Of a part: the neighbouring images, ascending; the entries sent,
      ! in the order of the outbox, those of neighbour k and colour c at
@@ -286,15 +299,16 @@ contains
     class(directed_graph), intent(in) :: points
     type(exchange)                    :: local
 
-    type(stored_directed_graph)        :: blocks
+    type(stored_directed_graph)        :: blocks, own_coupling
     type(product_graph)                :: unknowns, part_unknowns
     type(partitioner)                  :: cut
-    type(traversal)                    :: colouring
-    class(field), allocatable          :: coloured
+    type(traversal)                    :: colouring, levels
+    class(field), allocatable          :: coloured, levelled
     type(partition_relation)           :: rel
     class(directed_graph), allocatable :: cut_part
-    integer, allocatable               :: block_owner(:), local_blocks(:), colours(:)
-    integer                            :: nb, w, i, b, j, owned_blocks, length
+    integer, allocatable               :: block_owner(:), local_blocks(:), colours(:), level(:)
+    logical, allocatable               :: within(:)
+    integer                            :: nb, w, i, b, j, e, owned_blocks, length, t, h
     character(len=250)                 :: message
 
     w  = this % width
@@ -323,6 +337,21 @@ contains
     colouring = traversal(TRAVERSAL_COLOURING)
     call colouring % apply(blocks, output=coloured)
     call coloured % integer_vector(colours)
+    ! the colours ordered by the levels of each part's own coupling,
+    ! an edge between two parts dropped: each part relaxes its blocks
+    ! in the order they read each other, every part at once, from the
+    ! other parts' blocks of the sweep before
+    within = [(blocks % edge_has_head(e), e = 1, blocks % num_edges())]
+    do e = 1, blocks % num_edges()
+       if (within(e)) within(e) = block_owner(blocks % edge_tail(e)) == block_owner(blocks % edge_head(e))
+    end do
+    own_coupling = stored_directed_graph(nb, &
+         & tails=pack([(blocks % edge_tail(e), e = 1, blocks % num_edges())], within), &
+         & heads=pack([(max(blocks % edge_head(e), 1), e = 1, blocks % num_edges())], within))
+    levels = traversal(TRAVERSAL_LEVEL)
+    call levels % apply(own_coupling, output=levelled)
+    call levelled % integer_vector(level)
+    colours = ordered_colours(level, colours)
 
     ! This image's part alone
     cut = partitioner(PARTITION_ADOPTED, this % images, part=this % image, adopted=block_owner)
@@ -353,6 +382,16 @@ contains
     local % is_owned     = this % owner(local % whole_index) == this % image
     local % block_colour = colours(local_blocks)
     local % num_colours  = maxval(colours)
+    ! a colour read later: an edge between two parts whose head, the
+    ! block that reads, is of a later colour than its tail
+    allocate(local % read_later(local % num_colours), source=.false.)
+    do e = 1, blocks % num_edges()
+       if (.not. blocks % edge_has_head(e)) cycle
+       t = blocks % edge_tail(e)
+       h = blocks % edge_head(e)
+       if (block_owner(t) == block_owner(h)) cycle
+       if (colours(h) > colours(t)) local % read_later(colours(t)) = .true.
+    end do
     local % owned        = pack([(i, i = 1, length)], local % is_owned)
 
     call segments(local, blocks, block_owner, colours, local_blocks, owned_blocks)
@@ -539,16 +578,17 @@ contains
   ! by the neighbour exchange: the sent segments written to this
   ! image's outbox, one synchronisation with the neighbours, and each
   ! neighbour's segment for this image read from its outbox into the
-  ! halo. Every image calls it, with the same colour.
+  ! halo. Every image calls it, with the same colours.
   !===================================================================!
 
-  subroutine gather(this, x, colour, summed_into, factor)
+  subroutine gather(this, x, colours, summed_into, factor)
 
     class(exchange), intent(in)    :: this
     real(dp)       , intent(inout) :: x(:)
 
-    ! Of a part, the segments of this colour alone
-    integer, intent(in), optional :: colour
+    ! Of a part, the segments of the colours from colours(1) to
+    ! colours(2) alone
+    integer, intent(in), optional :: colours(2)
 
     ! Of a part, the other parts' terms of the summed rows at x, times
     ! the factor, added to this vector
@@ -566,9 +606,9 @@ contains
     end if
     c1 = 1
     c2 = this % num_colours
-    if (present(colour)) then
-       c1 = colour
-       c2 = colour
+    if (present(colours)) then
+       c1 = colours(1)
+       c2 = colours(2)
     end if
     buffer = 3 - buffer
     shift  = (buffer - 1) * (size(outbox) / 2)

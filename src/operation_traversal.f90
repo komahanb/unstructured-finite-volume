@@ -49,29 +49,45 @@
 !
 !   (each cell's neighbours read in increasing order)
 !
+! Level reads an edge as its head reading its tail. Cells that read
+! each other through a cycle share a level. A cell that reads no cell
+! outside its cycle is at level one. Any other is one level above the
+! highest cell outside its cycle that it reads:
+!
+!        (1) ---> (2) ---> (3) <---> (4)
+!   level 1        2        3        3
+!
+! A sweep that visits the levels in order finds every cell it reads
+! outside its cycle already new. On the moments of a march, each
+! reading the moments before it, the levels are the moments in the
+! order of time. ordered_colours orders the colour classes by level
+! first, so that a colouring is swept in that order.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 module operation_traversal
 
-  use operation_action, only : operation, binding
-  use operation_action, only : emit
-  use view_directed   , only : directed_graph
-  use field_calculus  , only : field
-  use graph_fractal   , only : graph
-  use field_stored    , only : stored_field
+  use operation_action  , only : operation, binding
+  use operation_action  , only : emit
+  use view_directed     , only : directed_graph
+  use field_calculus    , only : field
+  use graph_fractal     , only : graph
+  use field_stored      , only : stored_field
+  use util_factorisation, only : components_of_edges
 
   implicit none
 
   private
 
-  public :: traversal
-  public :: TRAVERSAL_COLOURING, TRAVERSAL_VISIT_ORDER, TRAVERSAL_COMPONENT, TRAVERSAL_DEPTH
+  public :: traversal, ordered_colours
+  public :: TRAVERSAL_COLOURING, TRAVERSAL_VISIT_ORDER, TRAVERSAL_COMPONENT, TRAVERSAL_DEPTH, TRAVERSAL_LEVEL
 
   integer, parameter :: TRAVERSAL_COLOURING   = 1
   integer, parameter :: TRAVERSAL_VISIT_ORDER = 2
   integer, parameter :: TRAVERSAL_COMPONENT   = 3
   integer, parameter :: TRAVERSAL_DEPTH       = 4
+  integer, parameter :: TRAVERSAL_LEVEL       = 5
 
   !-------------------------------------------------------------------!
   ! Type that models one traversal: which rule it computes and where
@@ -118,6 +134,8 @@ contains
        call this % declare_arguments(0, label='component')
     case (TRAVERSAL_DEPTH)
        call this % declare_arguments(0, label='depth')
+    case (TRAVERSAL_LEVEL)
+       call this % declare_arguments(0, label='level')
     case default
        call this % declare_arguments(0, label='colouring')
     end select
@@ -157,6 +175,8 @@ contains
        call breadth_first(input_graph, this % seed, labels, depth_mode=.true.)
     case (TRAVERSAL_COMPONENT)
        call components(input_graph, labels)
+    case (TRAVERSAL_LEVEL)
+       call levels(input_graph, labels)
     case default
        call colour(input_graph, labels)
     end select
@@ -323,5 +343,93 @@ contains
     end do
 
   end subroutine components
+
+  !===================================================================!
+  ! Assigns every cell its level, an edge read as its head reading its
+  ! tail. The cells each cell reads, in compressed rows, give the
+  ! strongly connected components, each after every component it
+  ! reads (util_factorisation). A component is then one level above
+  ! the highest component it reads, and at level one where it reads
+  ! none.
+  !===================================================================!
+
+  subroutine levels(input_graph, labels)
+
+    class(directed_graph), intent(in)  :: input_graph
+    integer, allocatable , intent(out) :: labels(:)
+
+    integer, allocatable :: start(:), edge(:), read(:), permutation(:), block_first(:), component(:)
+    integer              :: nv, v, c, i, j, level
+
+    nv = input_graph % num_vertices()
+    allocate(start(nv + 1))
+    start(1) = 1
+    do v = 1, nv
+       call input_graph % incoming_vertices(v, read)
+       start(v + 1) = start(v) + size(read)
+    end do
+    allocate(edge(start(nv + 1) - 1))
+    do v = 1, nv
+       call input_graph % incoming_vertices(v, read)
+       edge(start(v):start(v + 1) - 1) = read
+    end do
+    call components_of_edges(start, edge, permutation, block_first)
+
+    allocate(component(nv), labels(nv))
+    do c = 1, size(block_first) - 1
+       component(permutation(block_first(c):block_first(c + 1) - 1)) = c
+    end do
+    ! Every component the components before it have levels for
+    do c = 1, size(block_first) - 1
+       level = 1
+       do i = block_first(c), block_first(c + 1) - 1
+          v = permutation(i)
+          do j = start(v), start(v + 1) - 1
+             if (component(edge(j)) /= c) level = max(level, labels(edge(j)) + 1)
+          end do
+       end do
+       labels(permutation(block_first(c):block_first(c + 1) - 1)) = level
+    end do
+
+  end subroutine levels
+
+  !===================================================================!
+  ! Returns the colour classes ordered by level, then by colour: the
+  ! k-th of the pairs (level, colour) that occur, in that order, is
+  ! colour k. Two cells of one new colour share a level and a colour,
+  ! so a colouring stays one, and a sweep over the new colours visits
+  ! the levels in order.
+  !
+  !      level    1  1  2  2  3          colour   1  2  1  2  1
+  !      ordered  1  2  3  4  5
+  !===================================================================!
+
+  pure function ordered_colours(level, colour) result(ordered)
+
+    integer, intent(in)  :: level(:), colour(:)
+    integer, allocatable :: ordered(:)
+
+    integer, allocatable :: rank(:,:)
+    integer              :: v, l, c, k
+
+    allocate(ordered(size(level)))
+    if (size(level) == 0) return
+    allocate(rank(maxval(level), maxval(colour)), source=0)
+    do v = 1, size(level)
+       rank(level(v), colour(v)) = 1
+    end do
+    k = 0
+    do l = 1, size(rank, 1)
+       do c = 1, size(rank, 2)
+          if (rank(l, c) == 0) cycle
+          k = k + 1
+          rank(l, c) = k
+       end do
+    end do
+    do v = 1, size(level)
+       ordered(v) = rank(level(v), colour(v))
+    end do
+
+  end function ordered_colours
 
 end module operation_traversal

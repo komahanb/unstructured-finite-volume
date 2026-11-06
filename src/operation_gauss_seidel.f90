@@ -63,6 +63,8 @@ module operation_gauss_seidel
   use relation_binary    , only : group_by_key
   use util_factorisation , only : dense_factorisation
   use util_tally         , only : linear_solves, factorisations
+  use operation_traversal, only : traversal, ordered_colours, TRAVERSAL_LEVEL
+  use field_calculus     , only : field
 
   implicit none
 
@@ -138,7 +140,10 @@ contains
 
   !===================================================================!
   ! Returns the colour classes the sweep runs over: one entry per
-  ! unknown, from the coupling's own colouring
+  ! unknown, the coupling's own colouring ordered by the coupling's
+  ! levels (operation_traversal), so that a block is relaxed after
+  ! every block it reads outside its cycle. On the moments of a march
+  ! one sweep is then the march itself.
   !===================================================================!
 
   subroutine colouring(this, n, colours)
@@ -147,9 +152,16 @@ contains
     integer             , intent(in)  :: n
     integer, allocatable, intent(out) :: colours(:)
 
-    character(len=250) :: message
+    type(traversal)           :: levels
+    class(field), allocatable :: image
+    integer     , allocatable :: level(:)
+    character(len=250)        :: message
 
     call this % sweep_order(colours)
+    levels = traversal(TRAVERSAL_LEVEL)
+    call levels % apply(this % coupling, output=image)
+    call image % integer_vector(level)
+    colours = ordered_colours(level, colours)
 
     if (size(colours) /= n) then
        write(message,'(a,i0,a,i0)') 'gauss_seidel: one colour is required per unknown; &
@@ -195,8 +207,10 @@ contains
   ! operator. A reaction of an integral over the region is out of its
   ! block, and after each sweep the reactions are moved together along
   ! the sweep's responses so that their rows are met. Over several
-  ! images every image takes the same branches, and exchanges after
-  ! each colour of the whole.
+  ! images every image takes the same branches. Each image subtracts
+  ! its own increments at once. The increments of a run of colours are
+  ! exchanged together, at a colour another part reads later and at
+  ! the last colour (operation_exchange).
   !===================================================================!
 
   subroutine solve(this, rhs, x, achieved)
@@ -206,9 +220,9 @@ contains
     real(dp)           , intent(inout) :: x(:)
     real(dp)           , intent(out)   :: achieved
 
-    real(dp), allocatable                  :: d(:,:,:), r(:), block_solution(:), dx(:)
+    real(dp), allocatable                  :: d(:,:,:), r(:), block_solution(:), dx(:), pending(:)
     type(dense_factorisation), allocatable :: block(:)
-    integer , allocatable                  :: colours(:), ordered(:), first(:)
+    integer , allocatable                  :: colours(:), ordered(:), first(:), halo(:), halo_first(:)
     logical , allocatable                  :: active(:)
     integer                                :: it, b, w, nb, i, j, num_colours
     logical                                :: explicit, distributed, zero_start, formed
@@ -317,13 +331,19 @@ contains
     end if
     num_colours = maxval(this % stored_colours)
     allocate(block_solution(w))
-    ! Every image exchanges after each colour of the whole
+    ! Every image sweeps the colours of the whole
     if (distributed) num_colours = this % distribution % num_colours
     if (explicit) then
        allocate(dx(size(x)), source=0.0_dp)
-       ! The columns whose change reaches an owned row, by colour: every
-       ! column of the part, the owned and the halo
+       ! The columns this image changes, by colour: every column, or over
+       ! several images the owned; the halo's columns by colour apart,
+       ! subtracted once their increments are received
        allocate(active(size(x)), source=.true.)
+       if (distributed) then
+          active = this % distribution % is_owned
+          call columns_by_colour(this % stored_colours, w, num_colours, .not. active, halo, halo_first)
+          allocate(pending(size(x)), source=0.0_dp)
+       end if
        call columns_by_colour(this % stored_colours, w, num_colours, active, ordered, first)
     end if
 
@@ -353,8 +373,9 @@ contains
       real(dp)             , intent(inout) :: xs(:)
       real(dp), allocatable, intent(inout) :: rs(:)
 
-      integer :: col
+      integer :: col, since
 
+      since = 1
       do col = 1, num_colours
          if (col > 1 .and. .not. explicit) then
             call this % imbalance(right, xs, rs)
@@ -378,15 +399,29 @@ contains
             end do
          end do
          if (explicit) then
-            ! The owned increments of this colour sent and the halo's
-            ! received, then subtracted from the owned rows, and the
-            ! other parts' increments in the summed rows this part owns,
-            ! in the same sum
-            if (distributed) call this % distribution % gather(dx, colour=col, summed_into=rs, factor=-1.0_dp)
+            ! This image's increments of this colour subtracted at once,
+            ! and over several images stored until they are sent
             associate (columns => ordered(first(col):first(col + 1) - 1))
               call subtracted_columns(this, columns, dx, rs)
+              if (distributed) pending(columns) = dx(columns)
               dx(columns) = 0.0_dp
             end associate
+            if (distributed) then
+               if (this % distribution % read_later(col) .or. col == num_colours) then
+                  ! The owned increments of the colours since the last
+                  ! exchange sent and the halo's received, subtracted
+                  ! from the owned rows, and the other parts' increments
+                  ! in the summed rows this part owns, in the same sum
+                  call this % distribution % gather(pending, colours=[since, col], summed_into=rs, factor=-1.0_dp)
+                  associate (received => halo(halo_first(since):halo_first(col + 1) - 1), &
+                       &     sent     => ordered(first(since):first(col + 1) - 1))
+                    call subtracted_columns(this, received, pending, rs)
+                    pending(received) = 0.0_dp
+                    pending(sent)     = 0.0_dp
+                  end associate
+                  since = col + 1
+               end if
+            end if
          end if
       end do
 

@@ -90,7 +90,7 @@ module operation_lagrangian
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested_at
   use operation_exchange                , only : exchange, state_summed_rows
   use util_verbosity                    , only : verbosity, set_verbosity
-  use transform_partitioner             , only : partitioner, PARTITION_BREADTH_FIRST
+  use transform_partitioner             , only : partitioner, PARTITION_BREADTH_FIRST, PARTITION_LINEAR
   use operation_minimizer               , only : minimizer
   use operation_minimization            , only : minimand, march_state, block_facts, discrete_minimizer, minimizer_of
   use operation_minimization            , only : system_solution, rows_evaluated
@@ -452,6 +452,7 @@ module operation_lagrangian
      procedure, private :: cell_owners
      procedure, private :: divides_points
      procedure, private :: shares_expansions
+     procedure, private :: divides_instants
      procedure, private :: expansion_order
      procedure, private :: expansion_source
      procedure, private :: expansion_owned
@@ -4287,7 +4288,8 @@ contains
   ! Returns the solution of the march: the state at every point, with
   ! the jet the rule lays out and the quadrature nodes; the expansions
   ! shared among the images summed once first, column zero being
-  ! complete on every image
+  ! complete on every image. Where the images divide the instants of a
+  ! block, every image forms every column, and nothing is summed.
   !===================================================================!
 
   subroutine march_solved(this, state, solution)
@@ -4305,7 +4307,9 @@ contains
     stride = this % rule % num_components()
     select type (state)
     type is (chain_state)
-       if (this % points % expansion % order > 0 .and. num_images() > 1 .and. .not. this % manifold % with_space) then
+       ! with the instants divided every image has formed every column
+       if (this % points % expansion % order > 0 .and. num_images() > 1 .and. .not. this % manifold % with_space &
+            & .and. .not. this % divides_instants()) then
           above = state % tuple(:, :, :, 1:)
           call co_sum(above)
           state % tuple(:, :, :, 1:) = above
@@ -8869,20 +8873,20 @@ contains
     logical                   , intent(out), optional :: converged
 
     class(minimizer), allocatable :: M_b
+    integer         , allocatable :: owner(:)
     logical                       :: met
 
     ! the rows solved by the minimizer of by, or by the default they
     ! choose (operation_minimization);
-    ! over several images each image solves its part of the rows, from
-    ! the partitioner's cut of the residual's coupling; the line of an
-    ! open line, and of a law projected on the cells of a line, is one
-    ! block of the sweeps, which a cut would divide
+    ! where the unknowns have several owners each image solves its part
+    ! of the rows, from the partitioner's cut of the residual's
+    ! coupling (owners_of_unknowns)
     call minimizer_of(rows, this % facts(), M_b, by)
-    if (num_images() > 1 .and. this % manifold % with_space .and. .not. this % whole_line()) then
-       call system_solution(M_b, rows, this % rows_design(rows), q, met, &
-            & owners=this % owners_of_unknowns(blk))
+    owner = this % owners_of_unknowns(blk)
+    if (minval(owner) /= maxval(owner)) then
+       call system_solution(M_b, rows, this % facts(), this % rows_design(rows), q, met, owners=owner)
     else
-       call system_solution(M_b, rows, this % rows_design(rows), q, met)
+       call system_solution(M_b, rows, this % facts(), this % rows_design(rows), q, met)
     end if
     if (present(converged)) then
        converged = met
@@ -9049,18 +9053,57 @@ contains
   !===================================================================!
   ! Returns whether the images share the expansions: on a manifold of
   ! time alone over several images, which have no cells to divide,
-  ! unless two images overlap a scheduled sweep. Each expansion then
-  ! runs on one image (expansion_owned), and a column it forms is zero
-  ! on the other images until summed over the images once.
+  ! unless two images overlap a scheduled sweep or divide the instants
+  ! of a block. Each expansion then runs on one image
+  ! (expansion_owned), and a column it forms is zero on the other
+  ! images until summed over the images once.
   !===================================================================!
 
   logical function shares_expansions(this)
 
     class(discretization)     , intent(in) :: this
 
-    shares_expansions = num_images() > 1 .and. .not. this % manifold % with_space .and. .not. this % overlapped
+    shares_expansions = num_images() > 1 .and. .not. this % manifold % with_space .and. .not. this % overlapped &
+         & .and. .not. this % divides_instants()
 
   end function shares_expansions
+
+  !===================================================================!
+  ! Returns whether the images divide the instants of a block among
+  ! them: on a manifold of time alone over several images, unless two
+  ! images overlap a scheduled sweep or the images pipeline the orders
+  ! of an expansion (pipelined), where a block has an own instant for
+  ! every image at least. Each image then owns the rows of its own
+  ! instants, and solves them where the block's minimizer solves a part
+  ! (operation_minimization); every image solves every block together.
+  ! A block of fewer instants every image solves whole. With blk,
+  ! whether the images divide the instants of that block.
+  !
+  !      two images, blocks of 1, 1 and 35 own instants
+  !                             the third block divided, 18 and 17
+  !===================================================================!
+
+  logical function divides_instants(this, blk)
+
+    class(discretization)     , intent(in)           :: this
+    type(chain_block)         , intent(in), optional :: blk
+
+    integer :: b, first, last, depth
+
+    divides_instants = num_images() > 1 .and. .not. this % manifold % with_space .and. .not. this % overlapped &
+         & .and. this % with_chain .and. .not. this % pipelined()
+    if (.not. divides_instants) return
+    if (present(blk)) then
+       divides_instants = blk % last - blk % first + 1 - blk % depth >= num_images()
+       return
+    end if
+    divides_instants = .false.
+    do b = 1, this % schemes % num_blocks()
+       call this % block_extent(b, first, last, depth)
+       divides_instants = divides_instants .or. last - first + 1 - depth >= num_images()
+    end do
+
+  end function divides_instants
 
   !===================================================================!
   ! Returns the owner of every point of a block: its cell's, the cell
@@ -9085,11 +9128,23 @@ contains
   end function point_owners
 
   !===================================================================!
-  ! Returns the owner of every unknown of a block: the cells are
-  ! partitioned over the images by the partitioner's breadth-first rule
-  ! on the mesh, each part connected, and every unknown at a cell, at
-  ! every moment, is owned by the cell's image, the cell of a point
-  ! read off the block's graph. An unknown at no point stops the
+  ! Returns the owner of every unknown of a block, the image whose part
+  ! of the block's rows solves it, by its point read off the block's
+  ! graph:
+  !
+  !      a region, over several   its cell's image, the cells divided
+  !      images                   by the partitioner's breadth-first
+  !                               rule on the mesh, each part connected
+  !      instants divided         its moment's image, the block's own
+  !      (divides_instants)       moments divided by the partitioner's
+  !                               linear rule, each part consecutive,
+  !                               the history with the first
+  !      otherwise                this image: each image solves the
+  !                               whole block
+  !
+  ! The line of an open line, and of a law projected on the cells of a
+  ! line, is one block of the sweeps, which a cut would divide: its
+  ! block every image solves whole. An unknown at no point stops the
   ! program.
   !===================================================================!
 
@@ -9099,15 +9154,32 @@ contains
     type(chain_block)         , intent(in) :: blk
     integer, allocatable                   :: owner(:)
 
-    integer, allocatable :: cell_owner(:)
-    integer              :: p, at, stride
+    type(partitioner)    :: cut
+    integer, allocatable :: point_owner(:), cell_owner(:), moment_owner(:), own_owner(:)
+    integer              :: p, at, stride, history
 
-    cell_owner = this % cell_owners()
-    stride     = blk % rows % degrees
+    allocate(point_owner(blk % graph % num_vertices()), source=this_image())
+    if (num_images() > 1 .and. this % manifold % with_space .and. .not. this % whole_line()) then
+       cell_owner = this % cell_owners()
+       do p = 1, size(point_owner)
+          point_owner(p) = cell_owner(blk % graph % member(SECOND_FACTOR, p))
+       end do
+    else if (this % divides_instants(blk)) then
+       history = 0
+       if (blk % depth > 0) history = blk % instant_moment(blk % depth)
+       cut = partitioner(PARTITION_LINEAR, num_images())
+       call cut % assign_owners(stored_directed_graph(blk % graph % num_factor_vertices(FIRST_FACTOR) - history, &
+            & tails=[integer ::], heads=[integer ::]), own_owner)
+       moment_owner = [spread(1, 1, history), own_owner]
+       do p = 1, size(point_owner)
+          point_owner(p) = moment_owner(blk % graph % member(FIRST_FACTOR, p))
+       end do
+    end if
+    stride = blk % rows % degrees
     allocate(owner(size(blk % q)), source=0)
     do p = 1, size(blk % rows % at)
        at = blk % rows % at(p)
-       owner(at + 1:at + stride) = cell_owner(blk % graph % member(SECOND_FACTOR, p))
+       owner(at + 1:at + stride) = point_owner(p)
     end do
     if (any(owner == 0)) then
        error stop 'operation_lagrangian: an unknown of the block lies at no point of the manifold'

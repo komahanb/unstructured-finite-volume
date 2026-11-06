@@ -446,7 +446,6 @@ contains
     if (present(converged)) converged = .true.
     call data % begun(estimate, march)
     columns = data % expansion_columns()
-    parts   = rows_in_parts(data)
 
     order = this % march % visits()
     do i = 1, size(order)
@@ -454,6 +453,7 @@ contains
        label = data % block_label(b)
        if (verbosity >= 1 .and. len(label) > 0) print '(a)', label
        call data % block_system(b, march, .false., blk)
+       parts = rows_in_parts(this, data, blk)
        call this % block_solved(data, blk, met, size(columns, 2) > 0)
        if (.not. met) then
           if (present(converged)) then
@@ -515,7 +515,6 @@ contains
     real(dp)                      :: tolerance
     integer                       :: i, b, j
 
-    parts   = rows_in_parts(data)
     columns = data % expansion_columns()
     allocate(orders(3, 1 + size(columns, 2)))
     orders(:, 1)  = [1, 0, 0]
@@ -527,6 +526,7 @@ contains
        label = data % block_label(b)
        if (verbosity >= 1 .and. len(label) > 0) print '(a)', 'adjoint  ' // label
        call data % block_system(b, state, .true., blk)
+       parts = rows_in_parts(this, data, blk)
        call inputs_ensured(this, data, blk)
        if (.not. parts) call factorised(this, data, blk, .true., system, tolerance)
        do j = 1, size(orders, 2)
@@ -564,28 +564,58 @@ contains
     class(minimizer), allocatable :: M_b
 
     call minimizer_of(blk % rows, data % facts(), M_b, this)
-    if (rows_in_parts(data)) then
-       call system_solution(M_b, blk % rows, blk % design, blk % q, converged, &
+    if (rows_in_parts(this, data, blk)) then
+       call system_solution(M_b, blk % rows, data % facts(), blk % design, blk % q, converged, &
             & owners=data % unknown_owners(blk))
     else
-       call system_solution(M_b, blk % rows, blk % design, blk % q, converged)
+       call system_solution(M_b, blk % rows, data % facts(), blk % design, blk % q, converged)
     end if
     if (converged .and. expanded) call inputs_ensured(this, data, blk)
 
   end subroutine block_solved
 
   !===================================================================!
-  ! Returns whether the rows of a block are cut into parts over the
-  ! images: several images sharing the cells of a region a block does
-  ! not read as one line
+  ! Returns whether the rows of a block are solved in parts over the
+  ! images: whether its unknowns have several owners, the cells of a
+  ! region or the instants of the block divided among the images
+  ! (unknown_owners), and its minimizer solves a part (distributed).
+  ! The same on every image.
   !===================================================================!
 
-  logical function rows_in_parts(data)
-    class(minimand), intent(in) :: data
-    type(block_facts)           :: facts
-    facts = data % facts()
-    rows_in_parts = num_images() > 1 .and. facts % with_space .and. .not. facts % whole_line
+  logical function rows_in_parts(this, data, blk)
+    class(discrete_minimizer), intent(in) :: this
+    class(minimand)          , intent(in) :: data
+    type(chain_block)        , intent(in) :: blk
+    class(minimizer), allocatable         :: M_b
+    integer         , allocatable         :: owner(:)
+    owner = data % unknown_owners(blk)
+    rows_in_parts = minval(owner) /= maxval(owner)
+    if (.not. rows_in_parts) return
+    call minimizer_of(blk % rows, data % facts(), M_b, this)
+    rows_in_parts = distributed(M_b)
   end function rows_in_parts
+
+  !===================================================================!
+  ! Returns whether a minimizer solves its part of rows cut over the
+  ! images. Newton solves a part where its inner minimizer does.
+  ! GMRES solves a part where its preconditioner does, or without one.
+  ! Gauss-Seidel solves a part. An elimination and a direct solve
+  ! factorise whole rows only.
+  !===================================================================!
+
+  recursive logical function distributed(M_b) result(parts)
+    class(minimizer), intent(in) :: M_b
+    parts = .false.
+    select type (M_b)
+    type is (newton)
+       if (allocated(M_b % inner)) parts = distributed(M_b % inner)
+    type is (gmres)
+       parts = .true.
+       if (allocated(M_b % preconditioner)) parts = distributed(M_b % preconditioner)
+    type is (gauss_seidel)
+       parts = .true.
+    end select
+  end function distributed
 
   !===================================================================!
   ! Returns the minimizer of rows: a copy of the minimizer of by,
@@ -729,19 +759,24 @@ contains
   ! rows, with their design as the stored input. With owners, over
   ! several images each image solves its part of the rows, the
   ! partitioner's cut of the coupling of the rows' points, and the
-  ! parts' owned entries are assembled whole: the state and the design,
-  ! fields on the points, reach the part along the relation the cut
-  ! wrote, and the state returns along it. inputs present, the rows'
-  ! inputs at the solution, from which their jacobian there is formed.
+  ! parts' owned entries are assembled whole. M_b is paired with the
+  ! part's rows, which it solves, from the facts of the block. A
+  ! minimizer that solves no part (distributed) solves the whole rows
+  ! on every image, each image to the same state. The
+  ! state and the design, fields on the points, reach the part along
+  ! the relation the cut wrote, and the state returns along it. inputs
+  ! present, the rows' inputs at the solution, from which their
+  ! jacobian there is formed.
   !
   !      q (whole) --restriction--> local --solve--> local --assembled--> q
   !      design    --restricted---> the part's design
   !===================================================================!
 
-  subroutine system_solution(M_b, rows, design, q, converged, owners, inputs)
+  subroutine system_solution(M_b, rows, facts, design, q, converged, owners, inputs)
 
     class(minimizer)               , intent(in)            :: M_b
     type(residual_operator)        , intent(in)            :: rows
+    type(block_facts)              , intent(in)            :: facts
     type(stored_field)             , intent(in)            :: design
     real(dp)                       , intent(inout)         :: q(:)
     logical                        , intent(out)           :: converged
@@ -754,12 +789,17 @@ contains
     type(residual_operator)       :: sub
     real(dp)        , allocatable :: local(:), y(:)
     real(dp)                      :: achieved
+    logical                       :: in_parts
 
     allocate(solver, source=M_b)
-    if (present(owners)) then
+    in_parts = present(owners)
+    if (in_parts) in_parts = distributed(solver)
+    if (in_parts) then
        whole = exchange(owners, width=rows % stride())
        part  = whole % part(rows % coupling(), rows % point_domain())
        sub   = rows % part_of(part)
+       ! the minimizer paired with the part's rows, which it solves
+       call paired_with(solver, sub, facts)
        select type (solver)
        type is (newton)
           solver % distribution = part
@@ -949,7 +989,7 @@ contains
          & transposed=transposed, version_number=blk % rows % version())
     call minimizer_of(lin, data % facts(), M_b, this)
     allocate(x(size(rhs)), source=0.0_dp)
-    call system_solution(M_b, lin, blk % design, x, met, &
+    call system_solution(M_b, lin, data % facts(), blk % design, x, met, &
          & owners=data % unknown_owners(blk))
     if (.not. met) error stop 'operation_minimization: a block''s linear system was not solved over its parts'
   end subroutine linearized_solution

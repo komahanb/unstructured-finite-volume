@@ -370,7 +370,9 @@ module operation_lagrangian
      ! the segments again, image 1 forms their multipliers; every
      ! image then owns every expansion
      logical                                      :: overlapped = .false.
-     character(len=32)                            :: adjoint_name = ''
+     ! the name of the multiplier each equation of the physics is paired
+     ! with, in the order of the equations; blank where unpaired
+     character(len=32)              , allocatable :: adjoint_names(:)
      ! The law projected on the cells, for a method that tests it
      ! against a basis: its flux form as a Lagrangian, each multiplier
      ! of which tests the equation tested(1, m) with the basis's
@@ -813,32 +815,112 @@ contains
   end function represents
 
   !===================================================================!
+  ! Returns the terms with the terms of the physics united into one.
+  ! The terms of the physics are those on the whole manifold that are
+  ! not representation laws. The united term takes the place of the
+  ! first of them, at index physics, or physics is 0 where none is
+  ! stated. Its equations are those of each term in the order stated,
+  ! and the i-th equation is the row of the i-th unknown. names(i) is
+  ! the multiplier the i-th equation is paired with, blank where
+  ! unpaired. Its manifold is the latest copy among the terms', the one
+  ! that declares the most unknowns. Every other term keeps its order.
+  ! Invalid input: terms of the physics on two manifolds.
+  !
+  !      L = lambda_1 r_1 + lambda_2 r_2 + lambda_c r_c + mu r_ic
+  !      united    r_1  r_2  r_c     names  lambda_1  lambda_2  lambda_c
+  !      then      r_ic, a condition
+  !===================================================================!
+
+  subroutine united_terms(stated, term, physics, names)
+
+    type(stated_term), intent(in)               :: stated(:)
+    type(stated_term), intent(out), allocatable :: term(:)
+    integer          , intent(out)              :: physics
+    character(len=32), intent(out), allocatable :: names(:)
+
+    type(continuous_field), allocatable :: equation(:)
+    logical               , allocatable :: of_physics(:)
+    type(stated_term)                   :: united
+    integer                             :: k, i, n, latest
+
+    allocate(of_physics(size(stated)))
+    do k = 1, size(stated)
+       of_physics(k) = stated(k) % manifold % part == WHOLE .and. .not. represents(stated(k))
+    end do
+    physics = 0
+    allocate(names(0))
+    if (.not. any(of_physics)) then
+       term = stated
+       return
+    end if
+    physics = findloc(of_physics, .true., dim=1)
+    latest  = physics
+    n = 0
+    do k = 1, size(stated)
+       if (.not. of_physics(k)) cycle
+       if (.not. stated(k) % manifold % identity % matches(stated(physics) % manifold % identity)) then
+          error stop 'operation_lagrangian: the terms of the physics lie on one manifold'
+       end if
+       if (stated(k) % manifold % num_unknowns > stated(latest) % manifold % num_unknowns) latest = k
+       n = n + size(stated(k) % equation)
+    end do
+    deallocate(names)
+    allocate(equation(n), names(n))
+    n = 0
+    do k = 1, size(stated)
+       if (.not. of_physics(k)) cycle
+       do i = 1, size(stated(k) % equation)
+          n = n + 1
+          equation(n) = stated(k) % equation(i)
+          names(n)    = ''
+          if (stated(k) % paired) names(n) = stated(k) % multiplier % name
+       end do
+    end do
+    united            = stated(physics)
+    united % manifold = stated(latest) % manifold
+    united % equation = equation
+    united % paired   = all(pack(stated % paired, of_physics))
+    allocate(term(size(stated) - count(of_physics) + 1))
+    i = 0
+    do k = 1, size(stated)
+       if (of_physics(k) .and. k /= physics) cycle
+       i = i + 1
+       if (k == physics) then
+          term(i) = united
+       else
+          term(i) = stated(k)
+       end if
+    end do
+
+  end subroutine united_terms
+
+  !===================================================================!
   ! Returns the unknowns the manifold of the physics declares, each
   ! name once, in the order declared: read, those the laws read, the
   ! state minimizing returns; not read, those no law reads, an unknown
   ! of another residual or of the Lagrangian alone, or a state whose
-  ! law is missing. The physics is the first term on the whole
-  ! manifold that is not a representation law; without one, none.
+  ! law is missing. The physics is the terms on the whole manifold
+  ! that are not representation laws, united into one (united_terms);
+  ! without one, none.
   !
   !      declared   u  theta  lambda      laws read  u  theta
   !      read       u  theta              not read   lambda
   !===================================================================!
 
-  function declared_unknowns(term, read, objective) result(names)
+  function declared_unknowns(stated, read, objective) result(names)
 
-    type(stated_term)     , intent(in)           :: term(:)
+    type(stated_term)     , intent(in)           :: stated(:)
     logical               , intent(in)           :: read
     type(continuous_field), intent(in), optional :: objective
     character(len=32)     , allocatable          :: names(:)
 
-    logical, allocatable :: reads(:)
-    integer              :: physics, nf, k, f
+    type(stated_term)     , allocatable :: term(:)
+    character(len=32)     , allocatable :: paired_with(:)
+    logical               , allocatable :: reads(:)
+    integer                             :: physics, nf, f
 
     allocate(names(0))
-    physics = 0
-    do k = size(term), 1, -1
-       if (term(k) % manifold % part == WHOLE .and. .not. represents(term(k))) physics = k
-    end do
+    call united_terms(stated, term, physics, paired_with)
     if (physics == 0) return
     call read_unknowns(term, physics, reads, nf, objective)
     associate (declared => term(physics) % manifold % unknown_name)
@@ -952,14 +1034,16 @@ contains
 
   !===================================================================!
   ! Sets the discretization of the terms of a residual or of a
-  ! Lagrangian: exactly one term on the whole manifold that is not a
-  ! representation law gives the rule, one equation per unknown in
-  ! order; every other term is a condition on a part of that manifold,
+  ! Lagrangian. The terms on the whole manifold that are not
+  ! representation laws state the physics. United into one term
+  ! (united_terms), they give the rule, one equation per unknown in
+  ! order. Every other term is a condition on a part of that manifold,
   ! paired in a Lagrangian, bare in a residual.
   !
   !      term on           of the form          becomes
   !      the whole         the physics          the rule, one equation
-  !                                             per unknown
+  !                                             per unknown, the terms
+  !                                             in the order stated
   !      the whole         D^b u - u_(b)        a representation law
   !      a part            any other            a condition, paired or
   !                                             bare
@@ -971,31 +1055,34 @@ contains
   ! absent, is invalid input.
   !===================================================================!
 
-  subroutine discretized(image, term, points, time, space, placement, objective)
+  subroutine discretized(image, stated, points, time, space, placement, objective)
 
     class(discretization)          , intent(inout)        :: image
-    type(stated_term)              , intent(in)           :: term(:)
+    type(stated_term)              , intent(in)           :: stated(:)
     type(discrete_manifold)        , intent(in)           :: points
     type(chain)                    , intent(in), optional :: time
     class(derivative_approximation), intent(in), optional :: space
     type(equidistribution)         , intent(in), optional :: placement
     type(continuous_field)         , intent(in), optional :: objective
 
-    integer               :: k, j, i, f, whole_term, num_conditions, nf
-    integer , allocatable :: defined(:,:)
-    logical , allocatable :: representation(:), reads(:)
-    logical               :: covering, projected
-    type(expression)      :: form
-    real(dp)              :: given
-    real(dp), allocatable :: slope(:)
-    character(len=250)    :: message
+    type(stated_term)     , allocatable :: term(:)
+    character(len=32)     , allocatable :: paired_with(:)
+    integer                             :: k, j, i, f, whole_term, num_conditions, nf
+    integer               , allocatable :: defined(:,:)
+    logical               , allocatable :: representation(:), reads(:)
+    logical                             :: covering, projected
+    type(expression)                    :: form
+    real(dp)                            :: given
+    real(dp)              , allocatable :: slope(:)
+    character(len=250)                  :: message
 
-    ! the terms on the whole manifold: the representation laws, every
-    ! equation of which defines a jet component, and the one term of the
-    ! physics
+    ! the terms of the physics united into one, at whole_term, each
+    ! equation paired with the multiplier of its own term
+    call united_terms(stated, term, whole_term, paired_with)
+    ! the other terms on the whole manifold: the representation laws,
+    ! every equation of which defines a jet component
     allocate(representation(size(term)), source=.false.)
     allocate(defined(3, 0))
-    whole_term = 0
     num_conditions = 0
     do k = 1, size(term)
        associate (t => term(k))
@@ -1006,12 +1093,7 @@ contains
                   defined = reshape([defined, represented_component(t % equation(i) % graph(1))], &
                        & [3, size(defined, 2) + 1])
                end do
-               cycle
             end if
-            if (whole_term /= 0) then
-               error stop 'operation_lagrangian: one term states the physics on the whole manifold'
-            end if
-            whole_term = k
          else
             num_conditions = num_conditions + 1
          end if
@@ -1051,12 +1133,12 @@ contains
             error stop 'operation_lagrangian: the laws read some components of an unknown and not the others'
          end if
       end if
-      if (t % paired) then
-         if (any(t % manifold % unknown_name(1:nf) == t % multiplier % name)) then
+      do i = 1, size(paired_with)
+         if (any(t % manifold % unknown_name(1:nf) == paired_with(i))) then
             error stop 'operation_lagrangian: a law reads the multiplier of the physics, an unknown of the &
                  &Lagrangian alone'
          end if
-      end if
+      end do
       if (size(t % equation) /= nf) then
          write(message,'(a,i0,a,i0)') 'operation_lagrangian: one equation is required per unknown of the &
               &residual; equations = ', size(t % equation), ', unknowns = ', nf
@@ -1064,10 +1146,8 @@ contains
       end if
       image % manifold = t % manifold
       image % manifold % num_unknowns = nf
-      if (t % paired) then
-         image % with_adjoint = .true.
-         image % adjoint_name = t % multiplier % name
-      end if
+      image % with_adjoint  = t % paired
+      image % adjoint_names = paired_with
       ! the Lagrangian of the equations: its stationarity in the j-th
       ! multiplier is the j-th equation, the row of the j-th unknown,
       ! every derivative operator replaced by the jet components it
@@ -4598,12 +4678,13 @@ contains
     on_face = this % row_measure(.false., .true.)
     unit    = this % row_measure(.false., .false.)
     col = 0
-    ! the equations', on the whole manifold
+    ! the equations', on the whole manifold, each under the multiplier
+    ! of its own term
     do f = 1, nf
        do k = 1, ninst
           at(k, :, :) = adjoint(f, :, k, :)
        end do
-       call placed(this % adjoint_name, whole)
+       call placed(this % adjoint_names(f), whole)
     end do
     ! the conditions', each equation its column where it is paired;
     ! g counts the equations on the time factor and the faces of the
@@ -5294,11 +5375,13 @@ contains
     ninst  = this % points % num_instants()
     ncells = this % points % num_cells()
     allocate(value(this % points % num_points(), 0))
-    if (trim(name) == trim(this % adjoint_name)) then
-       m = this % row_measure(.true., .true.)
-       do f = 1, this % manifold % num_unknowns
-          call appended()
-       end do
+    if (allocated(this % adjoint_names)) then
+       if (any(this % adjoint_names == name)) then
+          m = this % row_measure(.true., .true.)
+          do f = 1, size(this % adjoint_names)
+             if (this % adjoint_names(f) == name) call appended()
+          end do
+       end if
     end if
     do j = 1, size(this % condition)
        associate (term => this % condition(j))

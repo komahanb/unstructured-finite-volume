@@ -22,17 +22,18 @@
 ! spring. A pin r_s = k_s - k_s_0 fixes the design, as in the single
 ! oscillator's program.
 !
-! The discretization reads the physics on the whole manifold as one
-! term, with one equation per unknown. The three laws are therefore
-! the three equations of r_omega, in the order of the unknowns u1, u2
-! and f, and its multiplier lambda_omega has three components: lambda_1
-! of oscillator 1, lambda_2 of oscillator 2 and lambda_c of the spring.
-! The data of each oscillator are a condition of their own:
+! Each law is a term of its own, with a multiplier of its own:
+! lambda_1 of oscillator 1's law r_1, lambda_2 of oscillator 2's law
+! r_2 and lambda_c of the spring's law r_c. The discretization unites
+! the three terms into the physics, one equation per unknown, in the
+! order stated. So r_1 is the row of u1, r_2 the row of u2 and r_c the
+! row of f, the order in which the manifold declares the unknowns. The
+! data of each oscillator are a condition of their own:
 !
-!      L = J + lambda_omega . r_omega + lambda_ic1 . r_ic1
-!            + lambda_ic2 . r_ic2 + lambda_s . r_s.
+!      L = J + lambda_1 r_1 + lambda_2 r_2 + lambda_c r_c
+!            + lambda_ic1 . r_ic1 + lambda_ic2 . r_ic2 + lambda_s . r_s.
 !
-! The component lambda_c(t) is the sensitivity of J to a source added
+! The multiplier lambda_c(t) is the sensitivity of J to a source added
 ! to the spring's law at t, and lambda_s = -dJ/dk_s.
 !
 ! Both oscillators are marched by the chain of the single oscillator's
@@ -107,7 +108,7 @@ program coupled_van_der_pol
   type(continuous_lagrangian) :: L
   type(continuous_field)      :: J, rest
   type(discrete_lagrangian)   :: L_bar
-  type(discrete_field)        :: estimate, solution, single, u1_bar, u2_bar, f_bar, u_bar, lambda_omega_bar, &
+  type(discrete_field)        :: estimate, solution, single, u1_bar, u2_bar, f_bar, u_bar, lambda_c_bar, &
        &                         lambda_s_bar, J_bar
   integer                     :: k
 
@@ -168,17 +169,17 @@ program coupled_van_der_pol
   u1_bar           = solution % fields(['u1'])
   u2_bar           = solution % fields(['u2'])
   f_bar            = solution % fields(['f'])
-  lambda_omega_bar = solution % fields(['lambda_omega'])
+  lambda_c_bar     = solution % fields(['lambda_c'])
   lambda_s_bar     = solution % fields(['lambda_s'])
   J_bar            = J % at(solution)
 
-  print '(a)', '(b) coupling: L = J + lambda_omega . r_omega + lambda_ic1 . r_ic1 + lambda_ic2 . r_ic2 &
-       &+ lambda_s . r_s'
+  print '(a)', '(b) coupling: L = J + lambda_1 r_1 + lambda_2 r_2 + lambda_c r_c + lambda_ic1 . r_ic1 &
+       &+ lambda_ic2 . r_ic2 + lambda_s . r_s'
   do k = 1, num_instants
      if (mod(k - 1, max(1, (num_instants - 1) / 10)) == 0) then
         print '(a, f8.4, a, es16.8, a, es16.8, a, es16.8, a, es16.8)', 't = ', manifold_bar % instant(k), &
              & '   u1 = ', u1_bar % value(k, 1), '   u2 = ', u2_bar % value(k, 1), '   f = ', f_bar % value(k, 1), &
-             & '   lambda_c = ', lambda_omega_bar % value(k, 3)
+             & '   lambda_c = ', lambda_c_bar % value(k, 1)
      end if
   end do
   print '(a, es24.16)', 'u1(T)                   = ', u1_bar % value(num_instants, 1)
@@ -201,26 +202,27 @@ contains
   ! State the two oscillators, the spring and the energy on a manifold
   ! whose design coordinate k_s is pinned at k_s_value. The manifold
   ! declares the unknowns u1, u2 and f in that order, and the three
-  ! laws are the equations of r_omega in the same order.
+  ! laws are the terms r_1, r_2 and r_c, stated in the same order.
   subroutine oscillators(manifold, k_s_value, L, J)
     type(continuous_manifold)  , intent(inout) :: manifold
     real(dp)                   , intent(in)    :: k_s_value
     type(continuous_lagrangian), intent(out)   :: L
     type(continuous_field)     , intent(out)   :: J
     type(continuous_field)    :: t, k_s, u1, u2, f
-    type(continuous_residual) :: r_omega, r_ic1, r_ic2, r_s
+    type(continuous_residual) :: r_1, r_2, r_c, r_ic1, r_ic2, r_s
     t   = manifold % coordinate('t')
     k_s = manifold % coordinate('k_s')
     u1  = manifold % unknown('u1', [t, k_s])
     u2  = manifold % unknown('u2', [t, k_s])
     f   = manifold % unknown('f', [t, k_s])
-    r_omega = continuous_residual(manifold, [u1 % derivative([t, t]) - nu*(1.0_dp - u1*u1)*u1 % derivative([t]) + u1 + f, &
-         &                                   u2 % derivative([t, t]) - nu*(1.0_dp - u2*u2)*u2 % derivative([t]) + u2 - f, &
-         &                                   f - k_s*(u1 - u2)])
-    r_ic1   = continuous_residual(manifold % boundary(t, 0.0_dp), [u1 - u1_0, u1 % derivative([t]) - u_t_0])
-    r_ic2   = continuous_residual(manifold % boundary(t, 0.0_dp), [u2 - u2_0, u2 % derivative([t]) - u_t_0])
-    r_s     = continuous_residual(manifold % design(), [k_s - k_s_value])
-    L = r_omega % multiplier('lambda_omega', [t, k_s])*r_omega + r_ic1 % multiplier('lambda_ic1', [k_s])*r_ic1 &
+    r_1   = continuous_residual(manifold, [u1 % derivative([t, t]) - nu*(1.0_dp - u1*u1)*u1 % derivative([t]) + u1 + f])
+    r_2   = continuous_residual(manifold, [u2 % derivative([t, t]) - nu*(1.0_dp - u2*u2)*u2 % derivative([t]) + u2 - f])
+    r_c   = continuous_residual(manifold, [f - k_s*(u1 - u2)])
+    r_ic1 = continuous_residual(manifold % boundary(t, 0.0_dp), [u1 - u1_0, u1 % derivative([t]) - u_t_0])
+    r_ic2 = continuous_residual(manifold % boundary(t, 0.0_dp), [u2 - u2_0, u2 % derivative([t]) - u_t_0])
+    r_s   = continuous_residual(manifold % design(), [k_s - k_s_value])
+    L = r_1 % multiplier('lambda_1', [t, k_s])*r_1 + r_2 % multiplier('lambda_2', [t, k_s])*r_2 &
+         & + r_c % multiplier('lambda_c', [t, k_s])*r_c + r_ic1 % multiplier('lambda_ic1', [k_s])*r_ic1 &
          & + r_ic2 % multiplier('lambda_ic2', [k_s])*r_ic2 + r_s % multiplier('lambda_s')*r_s
     J = integral((u1*u1 + u1 % derivative([t])**2 + u2*u2 + u2 % derivative([t])**2)/2.0_dp, &
          &       over=manifold % time())

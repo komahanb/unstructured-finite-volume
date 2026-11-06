@@ -138,7 +138,10 @@
 !      blocks       'steps', each step a block solved alone (by
 !                   default); or 'revolutions', each revolution a
 !                   block, its instants divided among the images
-!                   where there are several and the blades are rigid
+!                   where there are several and the blades are rigid;
+!                   with beam blades a block of the sweeps is a
+!                   moment's whole line, factorised dense, 4.1 GB an
+!                   instant at 9 span points
 !      lagrangian   the statement of each scenario, its Lagrangian
 !                   or its residual, written as a formula, one
 !                   equation a line, to rotor_lagrangian.txt
@@ -483,6 +486,9 @@ program rotorcraft_dynamics
   ! revolution are divided among the images (operation_lagrangian).
   ! Each image sweeps its own instants, every image at once.
   ! GMRES then takes at most as many directions as there are images.
+  ! With beam blades a block of the sweep is the whole line at one moment.
+  ! Its dense factors take the square of the moment's unknowns.
+  ! At 9 span points a moment has 22608 unknowns, 4.1 GB an instant.
   ! A revolution starts from the program's estimate, the rigid rotation.
   ! The history's Taylor extrapolation estimates a step, not a revolution.
   continued = trim(blocks) == 'steps'

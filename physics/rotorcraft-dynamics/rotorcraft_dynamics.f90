@@ -135,6 +135,10 @@
 !                   same blade, 1e-3
 !      order        of the backward differences of the march, 1 or 2
 !                   (2), from one step of bdf(1)
+!      blocks       'steps', each step a block solved alone (by
+!                   default); or 'revolutions', each revolution a
+!                   block, its instants divided among the images
+!                   where there are several and the blades are rigid
 !      lagrangian   the statement of each scenario, its Lagrangian
 !                   or its residual, written as a formula, one
 !                   equation a line, to rotor_lagrangian.txt
@@ -367,6 +371,8 @@ program rotorcraft_dynamics
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
+  use operation_gmres       , only : gmres
+  use operation_gauss_seidel, only : gauss_seidel
   use operation_minimization, only : discrete_minimizer
 
   implicit none
@@ -379,6 +385,7 @@ program rotorcraft_dynamics
 
   ! the setup
   character(len=16)  :: blade = 'rigid', blades(4) = '', scenario(3) = [character(len=16) :: 'collective', '', '']
+  character(len=16)  :: blocks = 'steps'
   character(len=256) :: meshes = ''
   real(dp)           :: thickness(48) = 0.02_dp, yield = 350.0e6_dp, ks_weight = 100.0_dp
   real(dp)           :: ks_bound = 0.25_dp, bounds(2) = [0.01_dp, 0.02_dp], smoothness = 1.0e-3_dp
@@ -387,7 +394,7 @@ program rotorcraft_dynamics
   logical            :: monitors = .true.
   namelist /setup/ blade, blades, scenario, thickness, revolutions, steps, meshes, every, span_points, strips, &
        & yield, ks_weight, sensitivities, optimize, ks_bound, bounds, smoothness, order, lagrangian, each_blade, &
-       & monitors
+       & monitors, blocks
 
   type(discrete_manifold) :: omega_h
   type(discrete_residual)   :: R_h(size(scenario))
@@ -399,7 +406,7 @@ program rotorcraft_dynamics
   character(len=8), allocatable :: designs(:)
   character(len=:), allocatable :: models
   integer :: unit, j, ns, num_instants, np, sets, k
-  logical :: optimizing
+  logical :: optimizing, continued
   type(discrete_minimizer) :: M_h
   type(newton)             :: block_minimizer
   logical                  :: lagrangian_stated
@@ -416,6 +423,8 @@ program rotorcraft_dynamics
      if (trim(blades(k)) /= 'rigid' .and. trim(blades(k)) /= 'beam') &
           & error stop 'rotorcraft_dynamics: the blade model is rigid or beam; plate and solid are not yet stated'
   end do
+  if (trim(blocks) /= 'steps' .and. trim(blocks) /= 'revolutions') &
+       & error stop 'rotorcraft_dynamics: the blocks of the march are steps or revolutions'
   flexible = pack([(k, k = 1, 4)], blades == 'beam')
   models   = trim(blades(1))
   if (any(blades /= blades(1))) models = trim(blades(1)) // ', ' // trim(blades(2)) // ', ' // trim(blades(3)) &
@@ -451,9 +460,10 @@ program rotorcraft_dynamics
   ! THE MINIMIZER M_h, paired with each L_h once L_h is stated
   ! (operation_minimization).
   ! Each block of instants is solved by Newton's method to 1e-13.
-  ! The chord method reuses the LU factors of the first jacobian of a
-  ! block for every Newton step of that block.
-  ! A Newton step first eliminates the tying rows.
+  ! The chord method reuses the first jacobian of a block for every
+  ! Newton step of that block.
+  ! Each step is a block by default (blocks = 'steps').
+  ! Its Newton step first eliminates the tying rows.
   ! A tying row fixes one unknown from unknowns before it: by the
   ! history, by the relations of the time scheme, or as a copy.
   ! A dense LU solve gives the remaining unknowns.
@@ -461,11 +471,31 @@ program rotorcraft_dynamics
   ! reactions, of different units.
   ! The LU solve then scales the rows, then the columns, to a largest
   ! entry of one (equilibrated).
+  ! Each step starts from the history's Taylor extrapolation (continued).
+  !
+  ! With blocks = 'revolutions', each revolution is a block.
+  ! GMRES solves its linear system, preconditioned by one Gauss-Seidel
+  ! sweep (operation_gauss_seidel).
+  ! The sweep relaxes the instants in the order they read each other.
+  ! Each instant then meets its rows from the instants before it.
+  ! On one image, GMRES takes one direction.
+  ! Over several images, with rigid blades, the instants of a
+  ! revolution are divided among the images (operation_lagrangian).
+  ! Each image sweeps its own instants, every image at once.
+  ! GMRES then takes at most as many directions as there are images.
+  ! A revolution starts from the program's estimate, the rigid rotation.
+  ! The history's Taylor extrapolation estimates a step, not a revolution.
+  continued = trim(blocks) == 'steps'
+  if (continued) then
+     block_minimizer = newton(elimination(dense_direct(equilibrated=size(flexible) > 0)), tolerance=1.0e-13_dp, &
+          &                   chord=.true.)
+  else
+     block_minimizer = newton(gmres(gauss_seidel(1), restart=60, tolerance=1.0e-10_dp), tolerance=1.0e-13_dp, &
+          &                   chord=.true.)
+  end if
 
   ! to optimize with the bodies drawn, the initial design marched,
   ! reported and drawn first, beside the design found
-  block_minimizer = newton(elimination(dense_direct(equilibrated=size(flexible) > 0)), tolerance=1.0e-13_dp, &
-       &                   chord=.true.)
   if (optimizing .and. len_trim(meshes) > 0) then
      do j = 1, ns
         call stated(scenario(j), j == 1, R_h(j), L_h(j), lagrangian_stated, estimates(j), rotors(j), masses(j), &
@@ -473,7 +503,7 @@ program rotorcraft_dynamics
         if (this_image() == 1) print '(a, a, a, a, a)', 'the march of the rotor, ', models, ' blades, ', &
              & trim(scenario(j)), ', the initial design'
         M_h = discrete_minimizer(R_h(j), block_minimizer)
-        call R_h(j) % minimize(estimates(j), solutions(j), continued=.true., by=M_h)
+        call R_h(j) % minimize(estimates(j), solutions(j), continued=continued, by=M_h)
         call reported(scenario(j), ns == 1, rotors(j), masses(j), kss(j), blade_kss(:, j), solutions(j), 'initial')
      end do
   end if
@@ -495,7 +525,7 @@ program rotorcraft_dynamics
   if (optimizing) then
      if (this_image() == 1) print '(*(a))', 'the design of the rotor, ', models, ' blades, of the scenarios', &
           & (' ' // trim(scenario(j)), j = 1, ns)
-     call minimize_together(L_h(1:ns), estimates(1:ns), solutions(1:ns), continued=.true., by=M_h)
+     call minimize_together(L_h(1:ns), estimates(1:ns), solutions(1:ns), continued=continued, by=M_h)
      do j = 1, ns
         call reported(scenario(j), ns == 1, rotors(j), masses(j), kss(j), blade_kss(:, j), solutions(j), 'optimized')
      end do
@@ -504,9 +534,9 @@ program rotorcraft_dynamics
         if (this_image() == 1) print '(a, a, a, a)', 'the march of the rotor, ', models, ' blades, ', &
              & trim(scenario(j))
         if (lagrangian_stated) then
-           call L_h(j) % minimize(estimates(j), solutions(j), continued=.true., by=M_h)
+           call L_h(j) % minimize(estimates(j), solutions(j), continued=continued, by=M_h)
         else
-           call R_h(j) % minimize(estimates(j), solutions(j), continued=.true., by=M_h)
+           call R_h(j) % minimize(estimates(j), solutions(j), continued=continued, by=M_h)
         end if
      end do
      do j = 1, ns
@@ -756,11 +786,23 @@ contains
        end if
     end if
 
-    ! the march: bdf of the setup's order, from one step of bdf(1)
-    if (order == 1) then
-       march = chain([dirk(2), (bdf(1), k = 2, num_instants)], from=[(k, k = 1, num_instants)])
+    ! the march: bdf of the setup's order, from one step of bdf(1), each
+    ! step a block, or each revolution; the first revolution starts
+    ! after the steps of a lower order
+    if (trim(blocks) == 'steps') then
+       if (order == 1) then
+          march = chain([dirk(2), (bdf(1), k = 2, num_instants)], from=[(k, k = 1, num_instants)])
+       else
+          march = chain([dirk(2), bdf(1), (bdf(order), k = 3, num_instants)], from=[(k, k = 1, num_instants)])
+       end if
     else
-       march = chain([dirk(2), bdf(1), (bdf(order), k = 3, num_instants)], from=[(k, k = 1, num_instants)])
+       if (order == 1) then
+          march = chain([dirk(2), (bdf(1), k = 1, revolutions)], &
+               &        from=[1, (max(2, (k - 1) * steps + 2), k = 1, revolutions)])
+       else
+          march = chain([dirk(2), bdf(1), (bdf(order), k = 1, revolutions)], &
+               &        from=[1, 2, (max(3, (k - 1) * steps + 2), k = 1, revolutions)])
+       end if
     end if
 
     ! The motion laws r and initial data g apply to the whole mechanism;

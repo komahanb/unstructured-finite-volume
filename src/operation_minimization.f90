@@ -110,6 +110,8 @@ module operation_minimization
 
   type, abstract :: minimand
    contains
+     ! Stops the program where the data cannot be minimized
+     procedure(validation)        , deferred :: validate
      ! The blocks of the march, the blocks whose instants block b reads
      ! as its history, and the line a block is announced by, empty for
      ! none
@@ -147,6 +149,15 @@ module operation_minimization
   end type minimand
 
   abstract interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the check that the data can be minimized
+     !----------------------------------------------------------------!
+
+     subroutine validation(this)
+       import :: minimand
+       class(minimand), intent(in) :: this
+     end subroutine validation
 
      !----------------------------------------------------------------!
      ! Interface for the number of blocks
@@ -443,6 +454,7 @@ contains
     real(dp)                        :: tolerance
     integer                         :: i, b, j
 
+    call data % validate()
     if (present(converged)) converged = .true.
     call data % begun(estimate, march)
     columns = data % expansion_columns()

@@ -521,6 +521,7 @@ module operation_lagrangian
      procedure, private :: datum_sites
      procedure, private :: projected_datum
      ! The minimand, what the minimization reads
+     procedure :: validate
      procedure :: num_blocks           => march_blocks
      procedure :: history_of           => block_history
      procedure :: block_label
@@ -1612,6 +1613,7 @@ contains
     type(discretization)      :: iterate(1)
     type(discrete_field)      :: estimates(1), solutions(1)
 
+    call this % validate()
     if (present(continued)) then
        if (continued .neqv. this % continued) then
           iterate(1) = this
@@ -3196,6 +3198,7 @@ contains
     end if
     iterates = lagrangians % discretization
     do k = 1, size(iterates)
+       call iterates(k) % validate()
        if (present(continued)) iterates(k) % continued = continued
        if (.not. free_design(iterates(k))) then
           error stop 'operation_lagrangian: Lagrangians minimized together have a free design, no equality on it'
@@ -4159,11 +4162,25 @@ contains
   ! the minimand, what the minimization of the discrete Lagrangian
   ! reads of it (operation_minimization): the blocks, the blocks whose
   ! instants a block's history reads, and the facts its default
-  ! minimizer is chosen from. A discrete Lagrangian whose laws are not
-  ! formed has no blocks, and stops the program.
+  ! minimizer is chosen from.
   !===================================================================!
 
   integer function march_blocks(this)
+
+    class(discretization)     , intent(in) :: this
+
+    march_blocks = 1
+    if (this % with_chain) march_blocks = this % schemes % num_blocks()
+
+  end function march_blocks
+
+  !===================================================================!
+  ! Stops the program where the laws leave an unknown they read without
+  ! a law: a discrete Lagrangian of some of the laws of a sum, formed
+  ! once summed with the discrete Lagrangians that state the others.
+  !===================================================================!
+
+  subroutine validate(this)
 
     class(discretization)     , intent(in) :: this
 
@@ -4171,10 +4188,8 @@ contains
        error stop 'operation_lagrangian: the laws of the discrete Lagrangian leave an unknown they read without a &
             &law; sum it with the discrete Lagrangians that state the others'
     end if
-    march_blocks = 1
-    if (this % with_chain) march_blocks = this % schemes % num_blocks()
 
-  end function march_blocks
+  end subroutine validate
 
   !===================================================================!
   ! Returns the blocks that solve the instants of block b's history,

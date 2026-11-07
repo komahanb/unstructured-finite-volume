@@ -6526,13 +6526,14 @@ contains
     integer , allocatable             :: sites(:,:)
     logical , allocatable             :: at_site(:)
     integer                           :: hh, od
-    ! the family of each unknown and the distinct families, the block's
-    ! first; each edge of the moments of the family kinds(edge_kind),
-    ! its weight and the weight's derivatives along the expansion and
-    ! in the instants; own the first step into an own instant
-    type(family), allocatable         :: fam(:), kinds(:)
+    ! the distinct families, the block's first, and the kind of each
+    ! unknown, its family's index; each edge of the moments of the
+    ! family kinds(edge_kind), its weight and the weight's derivatives
+    ! along the expansion and in the instants; own the first step into
+    ! an own instant
+    type(family), allocatable         :: kinds(:)
     type(family)                      :: kind
-    integer , allocatable             :: edge_kind(:)
+    integer , allocatable             :: edge_kind(:), kind_of(:)
     real(dp), allocatable             :: edge_w(:), edge_d(:,:,:), edge_i(:,:,:,:), trace(:)
     integer                           :: own, q, nodes_f, row
 
@@ -6545,13 +6546,19 @@ contains
     s      = 0
     if (staged) s = scheme % num_stages()
     own    = max(1, depth)
-    allocate(fam(nf))
-    fam = scheme
-    if (allocated(this % unknown_schemes)) fam = [(this % unknown_schemes(f) % family_at(last), f = 1, nf)]
-    kinds = [scheme]
-    do f = 1, nf
-       if (.not. any(kinds == fam(f))) kinds = [kinds, fam(f)]
-    end do
+    ! the kind of each unknown, the index of its family among the
+    ! block's, the block's own the first
+    kinds   = [scheme]
+    kind_of = spread(1, 1, nf)
+    if (allocated(this % unknown_schemes)) then
+       do f = 1, nf
+          kind       = this % unknown_schemes(f) % family_at(last)
+          kind_of(f) = findloc(kinds == kind, .true., 1)
+          if (kind_of(f) > 0) cycle
+          kinds      = [kinds, kind]
+          kind_of(f) = size(kinds)
+       end do
+    end if
     moving = allocated(this % points % expansion % instants) .and. this % points % expansion % order > 0
     pinned = allocated(this % instant_multiplier)
     if ((moving .or. pinned) .and. size(kinds) > 1) then
@@ -6638,7 +6645,7 @@ contains
     if (this % with_differences) then
        allocate(primary(nf))
        do f = 1, nf
-          primary(f) = this % rule % offset_of_field(f) + fam(f) % primary_degree(this % rule % degree_of_field(f))
+          primary(f) = this % rule % offset_of_field(f) + kinds(kind_of(f)) % primary_degree(this % rule % degree_of_field(f))
        end do
        call this % datum_sites(primary, sites)
        deallocate(primary)
@@ -6811,7 +6818,7 @@ contains
     allocate(primary(nf))
     do f = 1, nf
        primary(f) = this % rule % offset_of_field(f) &
-            & + fam(f) % primary_degree(this % rule % degree_of_field(f))
+            & + kinds(kind_of(f)) % primary_degree(this % rule % degree_of_field(f))
     end do
 
     ! the fixed rows: every component of the history instants, and the
@@ -6841,12 +6848,12 @@ contains
     !
     !      u(t_k + c_i h) - sum over j of w_j u(t_(k+1-j+1)),   w = interpolant at c_i - 1
     do f = 1, nf
-       if (.not. staged .or. marches_by_stages(fam(f), nd)) cycle
+       if (.not. staged .or. kind_of(f) == 1) cycle
        do k = own, n - 1
           do i = 1, s
              m = stage_moment(k, i)
              if (m == instant_moment(k + 1)) cycle
-             trace   = fam(f) % interpolant([(this % points % step(first + j), j = 1, k)], &
+             trace   = kinds(kind_of(f)) % interpolant([(this % points % step(first + j), j = 1, k)], &
                   & scheme % stage_abscissa(i) - 1.0_dp)
              nodes_f = size(trace)
              do c = 1, ncells
@@ -6954,7 +6961,7 @@ contains
        do f = 1, nf
           do k = 0, this % elements % num_coefficients() - 1
              projected % coefficient_row(k, f) = this % coefficient_component(f, k, &
-                  & fam(f) % primary_degree(this % rule % degree_of_field(f)))
+                  & kinds(kind_of(f)) % primary_degree(this % rule % degree_of_field(f)))
           end do
        end do
        call this % formed_components(projected % formed)
@@ -7164,8 +7171,8 @@ contains
 
       reads_field = moments % head_degree(em) <= this % rule % degree_of_field(f) &
            & .and. moments % tail_degree(em) <= this % rule % degree_of_field(f) &
-           & .and. moments % head_degree(em) /= fam(f) % primary_degree(this % rule % degree_of_field(f)) &
-           & .and. kinds(edge_kind(em)) == fam(f)
+           & .and. moments % head_degree(em) /= kinds(kind_of(f)) % primary_degree(this % rule % degree_of_field(f)) &
+           & .and. edge_kind(em) == kind_of(f)
 
     end function reads_field
 

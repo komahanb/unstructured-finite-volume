@@ -56,7 +56,7 @@ module operation_family
   public :: adams_family, bdf_family, dirk_family
   public :: newmark_family
   public :: alexander_two_stage, alexander_three_stage, hairer_wanner_five_stage
-  public :: slope_at_zero, integral_over_step, value_at
+  public :: slope_at_zero, integral_over_step
   public :: adams, bdf, dirk, chain, refinement
   public :: enrichment
 
@@ -144,6 +144,7 @@ module operation_family
      procedure :: stage_weight       => family_stage_weight
      procedure :: stage_abscissa     => family_stage_abscissa
      procedure :: step_quadrature    => family_step_quadrature
+     procedure :: interpolant        => family_interpolant
      procedure :: primary_degree     => family_primary_degree
      procedure :: row_pattern        => family_row_pattern
      procedure :: block_connectivity => family_block_connectivity
@@ -504,6 +505,36 @@ contains
     if (present(instant)) instant = [(k - j + 1, j = 1, min(n, k)), (j, j = k + 1, num_nodes)]
 
   end subroutine family_step_quadrature
+
+  !===================================================================!
+  ! Returns the weights of the family's interpolant at the point x of
+  ! the step into the last instant the steps dt reach. The interpolant
+  ! passes through that instant and the instants behind it, as many as
+  ! the family's order and one more, fewer where dt runs out. The step
+  ! is scaled to [-1, 0] by nodes. The weight of the j-th instant back
+  ! is the value at x of its Lagrange basis function.
+  !
+  !      w_j  =  sum over l of  c_jl x^l,    c_j = basis_polynomial(u, j)
+  !===================================================================!
+
+  pure function family_interpolant(this, dt, x) result(w)
+
+    class(family), intent(in) :: this
+    real(dp)     , intent(in) :: dt(:), x
+    real(dp)     , allocatable :: w(:)
+
+    type(derivative_terms), allocatable :: u(:), c(:)
+    integer                             :: n, j, l
+
+    n = min(this % accuracy(), size(dt)) + 1
+    u = nodes([(derivative_terms(dt(l), 0), l = 1, size(dt))], size(dt), n)
+    allocate(w(n))
+    do j = 1, n
+       c = basis_polynomial(u, j - 1)
+       w(j) = sum([(value(c(l)) * x**(l - 1), l = 1, n)])
+    end do
+
+  end function family_interpolant
 
   !===================================================================!
   ! Returns the row pattern: the offsets an edge reads and the degree at
@@ -1204,27 +1235,6 @@ contains
 
   end function refinement
 
-  !===================================================================!
-  ! Returns the value at x of the j-th Lagrange basis function through
-  ! the nodes t: the weight of the value at t(j) in the interpolant's
-  ! value at x
-  !
-  !      l_j(x)  =  prod over m /= j of  (x - t_m)/(t_j - t_m)
-  !===================================================================!
-
-  pure real(dp) function value_at(t, j, x)
-
-    real(dp), intent(in) :: t(:), x
-    integer , intent(in) :: j
-
-    integer :: m
-
-    value_at = 1.0_dp
-    do m = 1, size(t)
-       if (m /= j) value_at = value_at * (x - t(m)) / (t(j) - t(m))
-    end do
-
-  end function value_at
 
   !===================================================================!
   ! Returns Hairer and Wanner's five-stage L-stable SDIRK of order

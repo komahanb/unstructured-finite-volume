@@ -51,9 +51,11 @@
 ! of dirk(2), and oscillator 2 and the spring dirk(2) throughout: at
 ! the first stage of dirk(2), u1 is the trace of bdf(2), its
 ! interpolant through three instants. Families 3 is families 2 with
-! adams(2) on oscillator 1. Each is solved by Newton with
-! elimination and a dense direct solve at tolerance 1e-13. Along k_s
-! the discrete image is the expansion of the requested order at k_s_0.
+! adams(2) on oscillator 1, and families 4 families 2 with dirk(3) on
+! oscillator 2 and the spring, of orders 2 and 3. Each is solved by
+! Newton with elimination and a dense direct solve at tolerance
+! 1e-13. Along k_s the discrete image is the expansion of the
+! requested order at k_s_0.
 !
 ! (a) DECOUPLING. With k_s = 0 the spring exerts no force, and each
 ! oscillator must move as it would alone. We solve the coupled
@@ -294,6 +296,7 @@ contains
     if (families == 1 .and. law == 2) later = adams(2)
     if (families >= 2 .and. law /= 1) later = dirk(2)
     if (families == 3 .and. law == 1) later = adams(2)
+    if (families == 4 .and. law /= 1) later = dirk(3)
     families_of = chain([(dirk(2), k = 1, 3), (later, k = 4, num_instants)], from=[(k, k = 1, num_instants)])
   end function march
 

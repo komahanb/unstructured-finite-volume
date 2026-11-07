@@ -81,7 +81,7 @@ module operation_lagrangian
   use operation_manifold                , only : continuous_manifold, discrete_manifold
   use operation_pairing                 , only : residual_term, integrated_pairing
   use operation_expansion               , only : expansion
-  use operation_family                  , only : family, chain, enrichment, refinement, value_at
+  use operation_family                  , only : family, chain, enrichment, refinement
   use operation_weight                  , only : scheme_weight
   use operation_coupling                , only : weights_of, weights_terms
   use view_directed_connectivity        , only : connectivity_graph
@@ -563,10 +563,9 @@ module operation_lagrangian
   !-------------------------------------------------------------------!
 
   type, extends(discretization) :: discrete_lagrangian
-     ! the terms as stated, each with its chain, and the objective: the
-     ! sum of two discrete Lagrangians is the image of all their terms
-     type(stated_term)     , allocatable :: stated(:)
-     type(continuous_field), allocatable :: stated_objective
+     ! the terms as stated, each with its chain: the sum of two
+     ! discrete Lagrangians is the image of all their terms
+     type(stated_term), allocatable :: stated(:)
    contains
      procedure :: disagreement
      procedure, private :: image_of
@@ -1419,7 +1418,7 @@ contains
     type(discrete_lagrangian)                             :: image
 
     image % stated = stated_pairs(this % pair, time)
-    if (allocated(this % objective)) image % stated_objective = this % objective
+    if (allocated(this % objective)) image % objective = this % objective
     call image % image_of(points, space, placement)
 
   end function lagrangian_discretize
@@ -1451,12 +1450,12 @@ contains
        error stop 'operation_lagrangian: discrete Lagrangians are summed at the instants and with the approximation &
             &along space and the placement of the first'
     end if
-    if (allocated(a % stated_objective) .and. allocated(b % stated_objective)) then
+    if (allocated(a % objective) .and. allocated(b % objective)) then
        error stop 'operation_lagrangian: one objective enters the Lagrangian'
     end if
     this % stated = [a % stated, b % stated]
-    if (allocated(a % stated_objective)) this % stated_objective = a % stated_objective
-    if (allocated(b % stated_objective)) this % stated_objective = b % stated_objective
+    if (allocated(a % objective)) this % objective = a % objective
+    if (allocated(b % objective)) this % objective = b % objective
     if (allocated(a % placement)) then
        call this % image_of(a % points, a % differences, a % placement)
     else
@@ -1487,7 +1486,7 @@ contains
     integer                             :: physics, nf
 
     stated = this % stated
-    if (allocated(this % stated_objective)) objective = this % stated_objective
+    if (allocated(this % objective)) objective = this % objective
     call united_terms(stated, term, physics, names)
     if (physics > 0) then
        call read_unknowns(term, physics, reads, nf, objective)
@@ -6534,7 +6533,7 @@ contains
     type(family), allocatable         :: fam(:), kinds(:)
     type(family)                      :: kind
     integer , allocatable             :: edge_kind(:)
-    real(dp), allocatable             :: edge_w(:), edge_d(:,:,:), edge_i(:,:,:,:), t(:)
+    real(dp), allocatable             :: edge_w(:), edge_d(:,:,:), edge_i(:,:,:,:), trace(:)
     integer                           :: own, q, nodes_f, row
 
     stride = this % rule % num_components()
@@ -6837,27 +6836,26 @@ contains
        face_constants = [face_constants, spread(0.0_dp, 1, size(space_rows))]
     end if
     ! the trace of an unknown at the stages of a family not its own:
-    ! each component the value there of the interpolant through the
-    ! instants of the family's order, in place of the unknown's rows;
-    ! in a block without history, through the instants it has
+    ! each component the value there of its family's interpolant
+    ! through the instants the block has, in place of the unknown's rows
     !
-    !      u(t_k + c_i h) - sum over j of l_j(t_k + c_i h) u(t_(k+1-j+1))
+    !      u(t_k + c_i h) - sum over j of w_j u(t_(k+1-j+1)),   w = interpolant at c_i - 1
     do f = 1, nf
        if (.not. staged .or. marches_by_stages(fam(f), nd)) cycle
        do k = own, n - 1
-          nodes_f = min(fam(f) % accuracy(), k) + 1
-          t = [(this % points % instant(first + k + 1 - j), j = 1, nodes_f)]
           do i = 1, s
              m = stage_moment(k, i)
              if (m == instant_moment(k + 1)) cycle
+             trace   = fam(f) % interpolant([(this % points % step(first + j), j = 1, k)], &
+                  & scheme % stage_abscissa(i) - 1.0_dp)
+             nodes_f = size(trace)
              do c = 1, ncells
                 do od = 0, this % rule % degree_of_field(f)
                    row = at(block_graph % vertex_of(m, c)) + this % rule % offset_of_field(f) + od + 1
                    face_rows      = [face_rows, spread(row, 1, nodes_f + 1)]
                    face_columns   = [face_columns, row, (at(block_graph % vertex_of(instant_moment(k + 2 - j), c)) &
                         & + this % rule % offset_of_field(f) + od + 1, j = 1, nodes_f)]
-                   face_weights   = [face_weights, 1.0_dp, (-value_at(t, j, t(2) + scheme % stage_abscissa(i) &
-                        & * this % points % step(first + k)), j = 1, nodes_f)]
+                   face_weights   = [face_weights, 1.0_dp, -trace]
                    face_constants = [face_constants, spread(0.0_dp, 1, nodes_f + 1)]
                 end do
              end do

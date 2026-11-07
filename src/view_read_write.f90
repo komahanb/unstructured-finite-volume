@@ -125,6 +125,10 @@ module view_read_write
      ! predicate an independent set requires of them
      procedure :: share_a_neighbour
 
+     ! The vertex of the other part each vertex of one part is paired
+     ! with, no vertex paired twice
+     procedure :: pairing
+
      ! The private numbering in this module
      procedure, private :: require_position
      procedure, private :: offset
@@ -465,5 +469,67 @@ contains
     share_a_neighbour = any([(any(of_other == of_one(i)), i = 1, size(of_one))])
 
   end function share_a_neighbour
+
+  !===================================================================!
+  ! Returns a pairing of the vertices of one part with those of the
+  ! other: each vertex paired with a vertex of the other part joined to
+  ! it by an arc, of either direction, no vertex paired twice, and as
+  ! many pairs as the arcs admit. paired(v) is the vertex paired with
+  ! vertex v of the part, 0 where none is left for it. A vertex whose
+  ! neighbours are all paired takes one whose vertex can be paired
+  ! with another (Kuhn's augmenting paths).
+  !
+  !      x1 -- y1            x1 - y1
+  !      x2 -- y1, y2        x2 - y2
+  !      x3 -- y1            x3: 0, y1 and y2 are paired
+  !===================================================================!
+
+  function pairing(this, part) result(paired)
+
+    class(bipartite_digraph), intent(in) :: this
+    integer                 , intent(in) :: part
+    integer, allocatable                 :: paired(:)
+
+    integer, allocatable :: owner(:)
+    logical, allocatable :: visited(:)
+    logical              :: found
+    integer              :: v
+
+    allocate(paired(this % order_of_part(part)), source=0)
+    allocate(owner(this % order_of_part(other_part(part))), source=0)
+    do v = 1, size(paired)
+       visited = spread(.false., 1, size(owner))
+       call augmented(v, found)
+    end do
+
+  contains
+
+    ! Pairs vertex u, along a path of arcs that alternate between
+    ! unpaired and paired, where one is found
+    recursive subroutine augmented(u, found)
+      integer, intent(in)  :: u
+      logical, intent(out) :: found
+      integer, allocatable :: near(:)
+      integer              :: k, w, x
+      call this % arcs % adjacent_vertices(this % offset(part) + u, near)
+      near  = near - this % offset(other_part(part))
+      found = .false.
+      do k = 1, size(near)
+         w = near(k)
+         if (visited(w)) cycle
+         visited(w) = .true.
+         x = owner(w)
+         if (x /= 0) then
+            call augmented(x, found)
+            if (.not. found) cycle
+         end if
+         owner(w)  = u
+         paired(u) = w
+         found     = .true.
+         return
+      end do
+    end subroutine augmented
+
+  end function pairing
 
 end module view_read_write

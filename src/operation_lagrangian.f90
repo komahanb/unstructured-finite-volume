@@ -85,7 +85,8 @@ module operation_lagrangian
   use operation_weight                  , only : scheme_weight
   use operation_coupling                , only : weights_of, weights_terms
   use view_directed_connectivity        , only : connectivity_graph
-  use view_directed_product             , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
+  use view_read_write                   , only : bipartite_digraph, FIRST_PART, SECOND_PART
+  use view_directed_product            , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use operation_scheme_stencil          , only : derived_constraints
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested_at
   use operation_exchange                , only : exchange, state_summed_rows
@@ -429,6 +430,9 @@ module operation_lagrangian
      ! whether the laws are formed: a discrete Lagrangian whose laws
      ! leave an unknown they read without a law is formed in a sum
      logical                                      :: formed = .false.
+     ! the laws of the physics and the unknowns they read: an arc from
+     ! the f-th unknown to the i-th equation where the equation reads it
+     type(bipartite_digraph)                      :: connectivity
 
    contains
 
@@ -1096,9 +1100,9 @@ contains
 
     type(stated_term)     , allocatable :: term(:)
     character(len=32)     , allocatable :: paired_with(:)
-    integer                             :: k, j, i, f, whole_term, num_conditions, nf
-    integer               , allocatable :: defined(:,:)
-    logical               , allocatable :: representation(:), reads(:)
+    integer                             :: k, j, i, f, whole_term, num_conditions, nf, highest
+    integer               , allocatable :: defined(:,:), tails(:), heads(:)
+    logical               , allocatable :: representation(:), reads(:), read_by(:)
     logical                             :: covering, projected
     type(expression)                    :: form
     real(dp)                            :: given
@@ -1189,6 +1193,17 @@ contains
               &residual; equations = ', size(t % equation), ', unknowns = ', nf
          error stop trim(message)
       end if
+      ! the laws and the unknowns they read, the pattern of the rows
+      allocate(tails(0), heads(0))
+      highest = 0
+      do i = 1, nf
+         read_by = spread(.false., 1, nf)
+         call mark_reads(t % equation(i), read_by, highest)
+         tails = [tails, pack([(f, f = 1, nf)], read_by)]
+         heads = [heads, spread(i, 1, count(read_by))]
+      end do
+      image % connectivity = bipartite_digraph(nf, nf, spread(SECOND_PART, 1, size(tails)), tails, &
+           & spread(FIRST_PART, 1, size(heads)), heads)
       image % manifold = t % manifold
       image % manifold % num_unknowns = nf
       image % with_adjoint  = t % paired
@@ -4178,15 +4193,33 @@ contains
   ! Stops the program where the laws leave an unknown they read without
   ! a law: a discrete Lagrangian of some of the laws of a sum, formed
   ! once summed with the discrete Lagrangians that state the others.
+  ! Each unknown is paired with a law that reads it, no law paired
+  ! twice; laws as many as the unknowns may still leave one without a
+  ! law of its own, and stop the program.
+  !
+  !      r1(u), r2(u), r3(u, v, w)    three laws, three unknowns:
+  !                                   v and w share r3 alone
   !===================================================================!
 
   subroutine validate(this)
 
     class(discretization)     , intent(in) :: this
 
+    integer           , allocatable :: paired(:)
+    integer                         :: f
+    character(len=250)              :: message
+
     if (.not. this % formed) then
        error stop 'operation_lagrangian: the laws of the discrete Lagrangian leave an unknown they read without a &
             &law; sum it with the discrete Lagrangians that state the others'
+    end if
+    paired = this % connectivity % pairing(SECOND_PART)
+    f      = findloc(paired, 0, 1)
+    if (f > 0) then
+       write(message,'(a)') 'operation_lagrangian: the laws leave the unknown ' // &
+            & trim(this % manifold % unknown_name(f)) // ' without a law of its own; each law that reads it is &
+            &the law of another unknown'
+       error stop trim(message)
     end if
 
   end subroutine validate

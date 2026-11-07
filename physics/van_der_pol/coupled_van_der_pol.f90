@@ -24,23 +24,36 @@
 !
 ! Each law is a term of its own, with a multiplier of its own:
 ! lambda_1 of oscillator 1's law r_1, lambda_2 of oscillator 2's law
-! r_2 and lambda_c of the spring's law r_c. The discretization unites
-! the three terms into the physics, one equation per unknown, in the
-! order stated. So r_1 is the row of u1, r_2 the row of u2 and r_c the
-! row of f, the order in which the manifold declares the unknowns. The
-! data of each oscillator are a condition of their own:
+! r_2 and lambda_c of the spring's law r_c. The data of each
+! oscillator are a condition of their own. The Lagrangian is the sum
+! of three, each law with its data or with the pin:
 !
-!      L = J + lambda_1 r_1 + lambda_2 r_2 + lambda_c r_c
-!            + lambda_ic1 . r_ic1 + lambda_ic2 . r_ic2 + lambda_s . r_s.
+!      L1 = lambda_1 r_1 + lambda_ic1 . r_ic1             oscillator 1
+!      L2 = lambda_2 r_2 + lambda_ic2 . r_ic2             oscillator 2
+!      Lc = J + lambda_c r_c + lambda_s . r_s             the spring
+!
+! Each is discretized along time by a chain of its own, and the
+! discrete Lagrangian is the sum of the three images,
+! L_h = L1_h + L2_h + Lc_h. L1 alone states the law of u1 and reads f;
+! the sum states a law for each unknown in the order summed, r_1 in
+! the row of u1, r_2 of u2 and r_c of f, the order in which the
+! manifold declares them.
 !
 ! The multiplier lambda_c(t) is the sensitivity of J to a source added
 ! to the spring's law at t, and lambda_s = -dJ/dk_s.
 !
-! Both oscillators are marched by the chain of the single oscillator's
-! program: dirk(2) over the first three instants, bdf(2) over the next
-! four, and adams(2) to the end, solved by Newton with elimination and
-! a dense direct solve at tolerance 1e-13. Along k_s the discrete
-! image is the expansion of the requested order at k_s_0.
+! With families 0 every law is marched by the chain of the single
+! oscillator's program: dirk(2) over the first three instants, bdf(2)
+! over the next four, and adams(2) to the end. With families 1,
+! oscillator 1 and the spring take bdf(2) after the three instants of
+! dirk(2), and oscillator 2 adams(2): the families share the instants.
+! With families 2, oscillator 1 takes bdf(2) after the three instants
+! of dirk(2), and oscillator 2 and the spring dirk(2) throughout: at
+! the first stage of dirk(2), u1 is the trace of bdf(2), its
+! interpolant through three instants. Families 3 is families 2 with
+! adams(2) on oscillator 1. Each is solved by Newton with
+! elimination and a dense direct solve at tolerance 1e-13. Along k_s
+! the discrete image is the expansion of the requested order at k_s_0.
 !
 ! (a) DECOUPLING. With k_s = 0 the spring exerts no force, and each
 ! oscillator must move as it would alone. We solve the coupled
@@ -73,9 +86,13 @@
 ! max |u1 - u2| are 0, and J = 6.2718938091301704, twice the single
 ! oscillator's J = 3.1359469045650852 to every digit.
 !
+! (d) THE SUM. With families 0, the three images summed are the
+! image of the sum, (L1 + L2 + Lc)_h; we report the largest
+! difference of u1, u2 and f over the instants, and of J.
+!
 ! The program prints L as formulas and as a tree. The command line
-! sets the instant count, k_s_0, u2_0 and the expansion order, with
-! defaults 11, 0.5, 1 and 1.
+! sets the instant count, k_s_0, u2_0, the expansion order and the
+! families, with defaults 11, 0.5, 1, 1 and 0.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -90,7 +107,7 @@ program coupled_van_der_pol
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
        &                             operator(*)
-  use operation_family      , only : dirk, bdf, adams, chain
+  use operation_family      , only : family, dirk, bdf, adams, chain
   use view_residual         , only : formula, tree
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
@@ -101,21 +118,22 @@ program coupled_van_der_pol
 
   real(dp), parameter :: T_final = 2.0_dp, nu = 1.0_dp, u1_0 = 2.0_dp, u_t_0 = 0.0_dp
   real(dp) :: k_s_0, u2_0
-  integer  :: num_instants, order
+  integer  :: num_instants, order, families
 
   type(continuous_manifold)   :: free, alone, manifold
   type(discrete_manifold)     :: free_bar, alone_bar, manifold_bar
-  type(continuous_lagrangian) :: L
+  type(continuous_lagrangian) :: L, L1, L2, Lc
   type(continuous_field)      :: J, rest
   type(discrete_lagrangian)   :: L_bar
-  type(discrete_field)        :: estimate, solution, single, u1_bar, u2_bar, f_bar, u_bar, lambda_c_bar, &
-       &                         lambda_s_bar, J_bar
+  type(discrete_field)        :: estimate, solution, single, whole, u1_bar, u2_bar, f_bar, u_bar, lambda_c_bar, &
+       &                         lambda_s_bar, J_bar, J_whole
   integer                     :: k
 
   num_instants = nint(argument(1, 11.0_dp))
   k_s_0        = argument(2, 0.5_dp)
   u2_0         = argument(3, 1.0_dp)
   order        = nint(argument(4, 1.0_dp))
+  families     = nint(argument(5, 0.0_dp))
 
   ! Let image 1 report convergence so we can follow each solve.
   if (this_image() == 1) call set_verbosity(1)
@@ -126,11 +144,12 @@ program coupled_van_der_pol
   !===================================================================!
 
   free = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('k_s', 0.0_dp))
-  call oscillators(free, 0.0_dp, L, J)
+  call oscillators(free, 0.0_dp, L1, L2, Lc, J)
   free_bar = free % discretize(time=points(num_instants), design=expansion(order=order))
   rest     = continuous_field(free, [u1_0, u2_0, 0.0_dp])
   estimate = rest % discretize(free_bar)
-  call solve(L, free_bar, estimate, solution)
+  call solve(L1 % discretize(free_bar, time=march(0)) + L2 % discretize(free_bar, time=march(0)) &
+       &     + Lc % discretize(free_bar, time=march(0)), estimate, solution)
   u1_bar = solution % fields(['u1'])
 
   alone = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('k_s', 0.0_dp))
@@ -138,7 +157,7 @@ program coupled_van_der_pol
   alone_bar = alone % discretize(time=points(num_instants), design=expansion(order=order))
   rest      = continuous_field(alone, [u1_0])
   estimate  = rest % discretize(alone_bar)
-  call solve(L, alone_bar, estimate, single)
+  call solve(L % discretize(alone_bar, time=march(0)), estimate, single)
   u_bar = single % fields(['u'])
 
   print '(a)', '(a) decoupling: k_s = 0, against the single oscillator with the data of u1'
@@ -152,9 +171,10 @@ program coupled_van_der_pol
   !===================================================================!
 
   manifold = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('k_s', k_s_0))
-  call oscillators(manifold, k_s_0, L, J)
+  call oscillators(manifold, k_s_0, L1, L2, Lc, J)
   manifold_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order))
-  L            = J + L
+  Lc           = J + Lc
+  L            = L1 + L2 + Lc
 
   ! Show the energy and the paired laws, first as formulas and then
   ! as a tree.
@@ -164,7 +184,8 @@ program coupled_van_der_pol
 
   rest     = continuous_field(manifold, [u1_0, u2_0, 0.0_dp])
   estimate = rest % discretize(manifold_bar)
-  call solve(L, manifold_bar, estimate, solution)
+  call solve(L1 % discretize(manifold_bar, time=march(1)) + L2 % discretize(manifold_bar, time=march(2)) &
+       &     + Lc % discretize(manifold_bar, time=march(3)), estimate, solution)
 
   u1_bar           = solution % fields(['u1'])
   u2_bar           = solution % fields(['u2'])
@@ -173,8 +194,7 @@ program coupled_van_der_pol
   lambda_s_bar     = solution % fields(['lambda_s'])
   J_bar            = J % at(solution)
 
-  print '(a)', '(b) coupling: L = J + lambda_1 r_1 + lambda_2 r_2 + lambda_c r_c + lambda_ic1 . r_ic1 &
-       &+ lambda_ic2 . r_ic2 + lambda_s . r_s'
+  print '(a, i0)', '(b) coupling: L_h = L1_h + L2_h + Lc_h, families ', families
   do k = 1, num_instants
      if (mod(k - 1, max(1, (num_instants - 1) / 10)) == 0) then
         print '(a, f8.4, a, es16.8, a, es16.8, a, es16.8, a, es16.8)', 't = ', manifold_bar % instant(k), &
@@ -197,16 +217,27 @@ program coupled_van_der_pol
      print '(a, es24.16)', 'their difference         = ', J_bar % value(1, 2) + lambda_s_bar % value(1, 1)
   end if
 
+  ! (d) The image of the sum against the sum of the images.
+  if (families == 0) then
+     call solve(L % discretize(manifold_bar, time=march(0)), estimate, whole)
+     J_whole = J % at(whole)
+     print '(a)', '(d) the sum: (L1 + L2 + Lc)_h against L1_h + L2_h + Lc_h'
+     print '(a, 4es12.4)', 'max |difference| of u1, u2, f and J = ', difference('u1'), difference('u2'), &
+          & difference('f'), abs(J_whole % value(1, 1) - J_bar % value(1, 1))
+  end if
+
 contains
 
   ! State the two oscillators, the spring and the energy on a manifold
-  ! whose design coordinate k_s is pinned at k_s_value. The manifold
-  ! declares the unknowns u1, u2 and f in that order, and the three
-  ! laws are the terms r_1, r_2 and r_c, stated in the same order.
-  subroutine oscillators(manifold, k_s_value, L, J)
+  ! whose design coordinate k_s is pinned at k_s_value: each
+  ! oscillator's law with its data, L1 and L2, and the spring's law
+  ! with the pin, Lc. The manifold declares the unknowns u1, u2 and f
+  ! in that order, the order of the laws r_1, r_2 and r_c in
+  ! L1 + L2 + Lc.
+  subroutine oscillators(manifold, k_s_value, L1, L2, Lc, J)
     type(continuous_manifold)  , intent(inout) :: manifold
     real(dp)                   , intent(in)    :: k_s_value
-    type(continuous_lagrangian), intent(out)   :: L
+    type(continuous_lagrangian), intent(out)   :: L1, L2, Lc
     type(continuous_field)     , intent(out)   :: J
     type(continuous_field)    :: t, k_s, u1, u2, f
     type(continuous_residual) :: r_1, r_2, r_c, r_ic1, r_ic2, r_s
@@ -221,9 +252,9 @@ contains
     r_ic1 = continuous_residual(manifold % boundary(t, 0.0_dp), [u1 - u1_0, u1 % derivative([t]) - u_t_0])
     r_ic2 = continuous_residual(manifold % boundary(t, 0.0_dp), [u2 - u2_0, u2 % derivative([t]) - u_t_0])
     r_s   = continuous_residual(manifold % design(), [k_s - k_s_value])
-    L = r_1 % multiplier('lambda_1', [t, k_s])*r_1 + r_2 % multiplier('lambda_2', [t, k_s])*r_2 &
-         & + r_c % multiplier('lambda_c', [t, k_s])*r_c + r_ic1 % multiplier('lambda_ic1', [k_s])*r_ic1 &
-         & + r_ic2 % multiplier('lambda_ic2', [k_s])*r_ic2 + r_s % multiplier('lambda_s')*r_s
+    L1 = r_1 % multiplier('lambda_1', [t, k_s])*r_1 + r_ic1 % multiplier('lambda_ic1', [k_s])*r_ic1
+    L2 = r_2 % multiplier('lambda_2', [t, k_s])*r_2 + r_ic2 % multiplier('lambda_ic2', [k_s])*r_ic2
+    Lc = r_c % multiplier('lambda_c', [t, k_s])*r_c + r_s % multiplier('lambda_s')*r_s
     J = integral((u1*u1 + u1 % derivative([t])**2 + u2*u2 + u2 % derivative([t])**2)/2.0_dp, &
          &       over=manifold % time())
   end subroutine oscillators
@@ -245,22 +276,49 @@ contains
          & + r_s % multiplier('lambda_s')*r_s
   end subroutine oscillator
 
-  ! Represent L on the instants with the single oscillator's chain:
-  ! dirk(2) over the first three instants, bdf(2) over the next four,
-  ! and adams(2) to the end, one block per instant. Solve it by Newton
-  ! with elimination and a dense solve, from the estimate given.
-  subroutine solve(L, manifold_bar, estimate, solution)
-    type(continuous_lagrangian), intent(in)  :: L
-    type(discrete_manifold)    , intent(in)  :: manifold_bar
-    type(discrete_field)       , intent(in)  :: estimate
-    type(discrete_field)       , intent(out) :: solution
+  ! The chain of law 1, 2 or 3, oscillator 1, oscillator 2 or the
+  ! spring, by the families chosen, one block per instant; law 0 the
+  ! single oscillator's chain: dirk(2) over the first three instants,
+  ! bdf(2) over the next four, and adams(2) to the end.
+  function march(law) result(families_of)
+    integer, intent(in) :: law
+    type(chain)  :: families_of
+    type(family) :: later
+    integer      :: k
+    if (law == 0 .or. families == 0) then
+       families_of = chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, num_instants)], &
+            &              from=[(k, k = 1, num_instants)])
+       return
+    end if
+    later = bdf(2)
+    if (families == 1 .and. law == 2) later = adams(2)
+    if (families >= 2 .and. law /= 1) later = dirk(2)
+    if (families == 3 .and. law == 1) later = adams(2)
+    families_of = chain([(dirk(2), k = 1, 3), (later, k = 4, num_instants)], from=[(k, k = 1, num_instants)])
+  end function march
+
+  ! Solve a discrete Lagrangian by Newton with elimination and a dense
+  ! solve, from the estimate given.
+  subroutine solve(L_h, estimate, solution)
+    type(discrete_lagrangian), intent(in)  :: L_h
+    type(discrete_field)     , intent(in)  :: estimate
+    type(discrete_field)     , intent(out) :: solution
     type(discrete_minimizer) :: M_bar
-    integer :: k
-    L_bar = L % discretize(manifold_bar, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
-         &                                           (adams(2), k = 8, num_instants)], from=[(k, k = 1, num_instants)]))
+    L_bar = L_h
     M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
     call L_bar % minimize(estimate, solution, by=M_bar)
   end subroutine solve
+
+  ! The largest difference over the instants of the field of a name
+  ! between the two solutions of (d).
+  real(dp) function difference(name)
+    character(len=*), intent(in) :: name
+    type(discrete_field) :: a, b
+    integer :: k
+    a = whole % fields([name])
+    b = solution % fields([name])
+    difference = maxval([(abs(a % value(k, 1) - b % value(k, 1)), k = 1, num_instants)])
+  end function difference
 
   ! Read the k-th command-line value, retaining its default if absent.
   real(dp) function argument(k, default)

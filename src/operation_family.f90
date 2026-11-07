@@ -56,8 +56,8 @@ module operation_family
   public :: adams_family, bdf_family, dirk_family
   public :: newmark_family
   public :: alexander_two_stage, alexander_three_stage, hairer_wanner_five_stage
-  public :: slope_at_zero, integral_over_step
-  public :: adams, bdf, dirk, chain
+  public :: slope_at_zero, integral_over_step, value_at
+  public :: adams, bdf, dirk, chain, refinement
   public :: enrichment
 
   ! The families by order: adams(p) and bdf(p) the multistep families of
@@ -94,6 +94,9 @@ module operation_family
 
      procedure :: num_blocks
      procedure :: extension => chain_extension
+     procedure :: family_at => chain_family_at
+     procedure, private :: chain_equal
+     generic :: operator(==) => chain_equal
 
   end type chain
 
@@ -146,6 +149,8 @@ module operation_family
      procedure :: block_connectivity => family_block_connectivity
      procedure :: stage_connectivity => family_stage_connectivity
      procedure :: edge_coefficient   => family_edge_coefficient
+     procedure, private :: family_equal
+     generic :: operator(==) => family_equal
 
   end type family
 
@@ -1079,7 +1084,7 @@ contains
     end if
     m = nb
     do while (m > 1)
-       if (.not. same_family(this % scheme(m - 1), this % scheme(nb))) exit
+       if (.not. this % scheme(m - 1) == this % scheme(nb)) exit
        m = m - 1
     end do
     if (n < m) then
@@ -1094,18 +1099,132 @@ contains
     end do
     extended % from = [(k, k = 1, n)]
 
+  end function chain_extension
+
+  !===================================================================!
+  ! Returns whether two families are one: geometry, order, pair and
+  ! tableau alike
+  !===================================================================!
+
+  elemental logical function family_equal(a, b)
+
+    class(family), intent(in) :: a, b
+
+    family_equal = a % geometry == b % geometry .and. a % order == b % order .and. a % beta == b % beta &
+         & .and. a % gamma == b % gamma .and. size(a % b) == size(b % b)
+    if (family_equal) family_equal = all(a % a == b % a) .and. all(a % b == b % b)
+
+  end function family_equal
+
+  !===================================================================!
+  ! Returns whether two chains are one: the same first instants, each
+  ! block of the same family
+  !===================================================================!
+
+  pure logical function chain_equal(a, b)
+
+    class(chain), intent(in) :: a, b
+
+    integer :: k
+
+    chain_equal = size(a % from) == size(b % from)
+    if (.not. chain_equal) return
+    chain_equal = all(a % from == b % from) .and. all([(a % scheme(k) == b % scheme(k), k = 1, size(a % from))])
+
+  end function chain_equal
+
+  !===================================================================!
+  ! Returns the family of the block that marches into instant k: the
+  ! last block whose first instant is at most k
+  !===================================================================!
+
+  function chain_family_at(this, k) result(scheme)
+
+    class(chain), intent(in) :: this
+    integer     , intent(in) :: k
+    type(family)             :: scheme
+
+    scheme = this % scheme(count(this % from <= k))
+
+  end function chain_family_at
+
+  !===================================================================!
+  ! Returns the common refinement of chains over the same instants:
+  ! every first instant of every chain, each block of the family of
+  ! the first chain that marches by stages there, of the first chain's
+  ! family where none does. A family marching by stages gives the
+  ! block its moments; two such families of different stages in one
+  ! block stop the program.
+  !
+  !      chain 1     dirk(2)          | bdf(2)
+  !      chain 2     dirk(2)                       | dirk(3)
+  !      refinement  dirk(2)          | dirk(2)    | dirk(3)
+  !===================================================================!
+
+  function refinement(chains) result(this)
+
+    type(chain), intent(in) :: chains(:)
+    type(chain)             :: this
+
+    type(family) :: scheme
+    integer      :: b, k, staged
+
+    this % from = chains(1) % from
+    do k = 2, size(chains)
+       this % from = [this % from, pack(chains(k) % from, [(all(this % from /= chains(k) % from(b)), &
+            & b = 1, size(chains(k) % from))])]
+    end do
+    this % from = sorted(this % from)
+    allocate(this % scheme(size(this % from)))
+    do b = 1, size(this % from)
+       this % scheme(b) = chains(1) % family_at(this % from(b))
+       staged = 0
+       do k = 1, size(chains)
+          scheme = chains(k) % family_at(this % from(b))
+          if (scheme % geometry /= FAMILY_DIRK) cycle
+          if (staged > 0 .and. .not. scheme == this % scheme(b)) then
+             error stop 'operation_family: the families of a block that march by stages are one family'
+          end if
+          staged = k
+          this % scheme(b) = scheme
+       end do
+    end do
+
   contains
 
-    ! Whether two families are the same: geometry, order, pair and
-    ! tableau alike
-    pure logical function same_family(a, b)
-      type(family), intent(in) :: a, b
-      same_family = a % geometry == b % geometry .and. a % order == b % order .and. a % beta == b % beta &
-           & .and. a % gamma == b % gamma .and. size(a % b) == size(b % b)
-      if (same_family) same_family = all(a % a == b % a) .and. all(a % b == b % b)
-    end function same_family
+    ! The instants in rising order
+    pure function sorted(from) result(rising)
+      integer, intent(in)  :: from(:)
+      integer              :: rising(size(from))
+      integer              :: i
+      do i = 1, size(from)
+         rising(count(from < from(i)) + 1) = from(i)
+      end do
+    end function sorted
 
-  end function chain_extension
+  end function refinement
+
+  !===================================================================!
+  ! Returns the value at x of the j-th Lagrange basis function through
+  ! the nodes t: the weight of the value at t(j) in the interpolant's
+  ! value at x
+  !
+  !      l_j(x)  =  prod over m /= j of  (x - t_m)/(t_j - t_m)
+  !===================================================================!
+
+  pure real(dp) function value_at(t, j, x)
+
+    real(dp), intent(in) :: t(:), x
+    integer , intent(in) :: j
+
+    integer :: m
+
+    value_at = 1.0_dp
+    do m = 1, size(t)
+       if (m /= j) value_at = value_at * (x - t(m)) / (t(j) - t(m))
+    end do
+
+  end function value_at
 
   !===================================================================!
   ! Returns Hairer and Wanner's five-stage L-stable SDIRK of order

@@ -81,7 +81,7 @@ module operation_lagrangian
   use operation_manifold                , only : continuous_manifold, discrete_manifold
   use operation_pairing                 , only : residual_term, integrated_pairing
   use operation_expansion               , only : expansion
-  use operation_family                  , only : family, chain, enrichment
+  use operation_family                  , only : family, chain, enrichment, refinement, value_at
   use operation_weight                  , only : scheme_weight
   use operation_coupling                , only : weights_of, weights_terms
   use view_directed_connectivity        , only : connectivity_graph
@@ -112,7 +112,8 @@ module operation_lagrangian
   ! whether it is an inequality, each equation on the design factor at
   ! most zero, its multiplier nonnegative and zero where the equation
   ! is below zero. Formed from the laws of a residual, unpaired, or
-  ! from the pairings of a Lagrangian.
+  ! from the pairings of a Lagrangian. A law of the physics is
+  ! discretized along time by its own chain.
   !-------------------------------------------------------------------!
 
   type :: stated_term
@@ -122,6 +123,7 @@ module operation_lagrangian
      type(continuous_field)                 :: multiplier
      logical                                :: paired = .false.
      logical                                :: inequality = .false.
+     type(chain)              , allocatable :: time
 
   end type stated_term
 
@@ -206,6 +208,7 @@ module operation_lagrangian
      module procedure residual_sum
      module procedure lagrangian_sum
      module procedure objective_sum
+     module procedure discrete_sum
   end interface operator(+)
 
   interface operator(*)
@@ -418,6 +421,14 @@ module operation_lagrangian
      ! multiplier of a condition on the design factor is -dJ/dnu;
      ! unallocated, no pin is stated
      character(len=32)              , allocatable :: instant_multiplier
+     ! The chain of each unknown, the chain of the law in its row, where
+     ! the laws are discretized by chains of their own; the blocks are
+     ! then their common refinement. Unallocated, every unknown takes
+     ! the family of the block.
+     type(chain)                    , allocatable :: unknown_schemes(:)
+     ! whether the laws are formed: a discrete Lagrangian whose laws
+     ! leave an unknown they read without a law is formed in a sum
+     logical                                      :: formed = .false.
 
    contains
 
@@ -552,8 +563,13 @@ module operation_lagrangian
   !-------------------------------------------------------------------!
 
   type, extends(discretization) :: discrete_lagrangian
+     ! the terms as stated, each with its chain, and the objective: the
+     ! sum of two discrete Lagrangians is the image of all their terms
+     type(stated_term)     , allocatable :: stated(:)
+     type(continuous_field), allocatable :: stated_objective
    contains
      procedure :: disagreement
+     procedure, private :: image_of
   end type discrete_lagrangian
 
 contains
@@ -708,13 +724,14 @@ contains
 
   !===================================================================!
   ! Returns the laws of a residual as the discretization reads them,
-  ! unpaired
+  ! unpaired, each discretized along time by the chain given
   !===================================================================!
 
-  function stated_laws(term) result(stated)
+  function stated_laws(term, time) result(stated)
 
-    type(residual_term), intent(in) :: term(:)
-    type(stated_term)               :: stated(size(term))
+    type(residual_term), intent(in)           :: term(:)
+    type(chain)        , intent(in), optional :: time
+    type(stated_term)                         :: stated(size(term))
 
     integer :: k
 
@@ -722,6 +739,7 @@ contains
        stated(k) % manifold   = term(k) % manifold
        stated(k) % equation   = term(k) % equation
        stated(k) % inequality = term(k) % inequality
+       if (present(time)) stated(k) % time = time
     end do
 
   end function stated_laws
@@ -822,8 +840,9 @@ contains
   ! stated. Its equations are those of each term in the order stated,
   ! and the i-th equation is the row of the i-th unknown. names(i) is
   ! the multiplier the i-th equation is paired with, blank where
-  ! unpaired. Its manifold is the latest copy among the terms', the one
-  ! that declares the most unknowns. Every other term keeps its order.
+  ! unpaired, and of_term(i) the term it is stated in. Its manifold is
+  ! the latest copy among the terms', the one that declares the most
+  ! unknowns. Every other term keeps its order.
   ! Invalid input: terms of the physics on two manifolds.
   !
   !      L = lambda_1 r_1 + lambda_2 r_2 + lambda_c r_c + mu r_ic
@@ -831,12 +850,13 @@ contains
   !      then      r_ic, a condition
   !===================================================================!
 
-  subroutine united_terms(stated, term, physics, names)
+  subroutine united_terms(stated, term, physics, names, of_term)
 
-    type(stated_term), intent(in)               :: stated(:)
-    type(stated_term), intent(out), allocatable :: term(:)
-    integer          , intent(out)              :: physics
-    character(len=32), intent(out), allocatable :: names(:)
+    type(stated_term), intent(in)                         :: stated(:)
+    type(stated_term), intent(out), allocatable           :: term(:)
+    integer          , intent(out)                        :: physics
+    character(len=32), intent(out), allocatable           :: names(:)
+    integer          , intent(out), allocatable, optional :: of_term(:)
 
     type(continuous_field), allocatable :: equation(:)
     logical               , allocatable :: of_physics(:)
@@ -849,6 +869,7 @@ contains
     end do
     physics = 0
     allocate(names(0))
+    if (present(of_term)) allocate(of_term(0))
     if (.not. any(of_physics)) then
        term = stated
        return
@@ -874,6 +895,7 @@ contains
           equation(n) = stated(k) % equation(i)
           names(n)    = ''
           if (stated(k) % paired) names(n) = stated(k) % multiplier % name
+          if (present(of_term)) of_term = [of_term, k]
        end do
     end do
     united            = stated(physics)
@@ -935,13 +957,15 @@ contains
 
   !===================================================================!
   ! Returns the pairings of a Lagrangian as the discretization reads
-  ! them: each law with its multiplier, paired
+  ! them: each law with its multiplier, paired, each discretized along
+  ! time by the chain given
   !===================================================================!
 
-  function stated_pairs(pair) result(stated)
+  function stated_pairs(pair, time) result(stated)
 
-    type(integrated_pairing), intent(in) :: pair(:)
-    type(stated_term)                    :: stated(size(pair))
+    type(integrated_pairing), intent(in)           :: pair(:)
+    type(chain)             , intent(in), optional :: time
+    type(stated_term)                              :: stated(size(pair))
 
     integer :: k
 
@@ -953,6 +977,7 @@ contains
          stated(k) % multiplier = p % multiplier
          stated(k) % paired     = .true.
        end associate
+       if (present(time)) stated(k) % time = time
     end do
 
   end function stated_pairs
@@ -1053,14 +1078,18 @@ contains
   ! alone, or over the face at an instant. A coordinate present without
   ! its approximation, or an approximation given for a coordinate
   ! absent, is invalid input.
+  !
+  ! Each law of the physics is discretized along time by the chain of
+  ! its term, the chain of the unknown in whose row it is. Laws of one
+  ! chain give the blocks that chain; laws of several give each unknown
+  ! its chain and the blocks their common refinement (refinement).
   !===================================================================!
 
-  subroutine discretized(image, stated, points, time, space, placement, objective)
+  subroutine discretized(image, stated, points, space, placement, objective)
 
     class(discretization)          , intent(inout)        :: image
     type(stated_term)              , intent(in)           :: stated(:)
     type(discrete_manifold)        , intent(in)           :: points
-    type(chain)                    , intent(in), optional :: time
     class(derivative_approximation), intent(in), optional :: space
     type(equidistribution)         , intent(in), optional :: placement
     type(continuous_field)         , intent(in), optional :: objective
@@ -1075,10 +1104,26 @@ contains
     real(dp)                            :: given
     real(dp)              , allocatable :: slope(:)
     character(len=250)                  :: message
+    type(chain)           , allocatable :: time
+    integer               , allocatable :: of_term(:)
 
     ! the terms of the physics united into one, at whole_term, each
     ! equation paired with the multiplier of its own term
-    call united_terms(stated, term, whole_term, paired_with)
+    call united_terms(stated, term, whole_term, paired_with, of_term)
+    ! the chain of each law of the physics, one chain where they agree
+    if (any([(allocated(stated(of_term(i)) % time), i = 1, size(of_term))])) then
+       if (.not. all([(allocated(stated(of_term(i)) % time), i = 1, size(of_term))])) then
+          error stop 'operation_lagrangian: every law of the physics is discretized along time, or none'
+       end if
+       time = stated(of_term(1)) % time
+       if (.not. all([(stated(of_term(i)) % time == time, i = 1, size(of_term))])) then
+          image % unknown_schemes = [(stated(of_term(i)) % time, i = 1, size(of_term))]
+          time = refinement(image % unknown_schemes)
+          if (present(placement)) then
+             error stop 'operation_lagrangian: an equidistribution places the instants of laws of one chain'
+          end if
+       end if
+    end if
     ! the other terms on the whole manifold: the representation laws,
     ! every equation of which defines a jet component
     allocate(representation(size(term)), source=.false.)
@@ -1162,7 +1207,7 @@ contains
     end associate
 
     if (projected) call projected_form(image, term(whole_term), space, points, defined)
-    call image % check_representations(defined, present(time), present(space))
+    call image % check_representations(defined, allocated(time), present(space))
     ! an unknown of time alone at the points of a method without
     ! elements, the reaction of a gauge: its equation is the integral
     ! of one unknown over the region, the sum over the cells of each
@@ -1189,7 +1234,7 @@ contains
               & equation % is_unknown()
        end associate
     end do
-    if (present(time) .and. .not. allocated(image % elements)) call data_form(image, term(whole_term))
+    if (allocated(time) .and. .not. allocated(image % elements)) call data_form(image, term(whole_term))
     if (allocated(image % elements)) then
        image % rule_laws = stationarities(image % flux)
     else
@@ -1291,7 +1336,7 @@ contains
     end if
 
     image % points = points
-    if (image % manifold % with_time .neqv. present(time)) then
+    if (image % manifold % with_time .neqv. allocated(time)) then
        error stop 'operation_lagrangian: the derivatives along time are approximated by a chain of &
             &families, given exactly when the manifold has a time coordinate'
     end if
@@ -1299,7 +1344,7 @@ contains
        error stop 'operation_lagrangian: the derivatives along space are approximated by a method of an &
             &order, finite differences or finite volumes, given exactly when the manifold has a region'
     end if
-    if (present(time)) then
+    if (allocated(time)) then
        image % schemes    = time
        image % with_chain = .true.
        if (time % from(size(time % from)) > points % num_instants()) then
@@ -1311,7 +1356,7 @@ contains
        image % with_differences = .true.
     end if
     if (present(placement)) then
-       if (.not. present(time)) then
+       if (.not. allocated(time)) then
           error stop 'operation_lagrangian: an equidistribution places instants; the manifold has no time'
        end if
        if (.not. allocated(image % objective)) then
@@ -1320,6 +1365,7 @@ contains
        end if
        image % placement = placement
     end if
+    image % formed = .true.
 
   end subroutine discretized
 
@@ -1337,7 +1383,7 @@ contains
     class(derivative_approximation), intent(in), optional :: space
     type(discrete_residual)                               :: image
 
-    call discretized(image, stated_laws(this % term), points, time, space)
+    call discretized(image, stated_laws(this % term, time), points, space)
 
   end function residual_discretize
 
@@ -1360,7 +1406,7 @@ contains
   !===================================================================!
   ! Returns the discrete Lagrangian: the Lagrangian discretized on the
   ! points as a residual is, its objective with it, and with placement
-  ! its instants placed by the error of the objective
+  ! its instants placed by the error of the objective (image_of)
   !===================================================================!
 
   function lagrangian_discretize(this, points, time, space, placement) result(image)
@@ -1372,13 +1418,89 @@ contains
     type(equidistribution)         , intent(in), optional :: placement
     type(discrete_lagrangian)                             :: image
 
-    if (allocated(this % objective)) then
-       call discretized(image, stated_pairs(this % pair), points, time, space, placement, this % objective)
-    else
-       call discretized(image, stated_pairs(this % pair), points, time, space, placement)
-    end if
+    image % stated = stated_pairs(this % pair, time)
+    if (allocated(this % objective)) image % stated_objective = this % objective
+    call image % image_of(points, space, placement)
 
   end function lagrangian_discretize
+
+  !===================================================================!
+  ! Returns the sum of two discrete Lagrangians on one manifold: the
+  ! image of the terms of both in the order summed, each law with its
+  ! own chain, the i-th law of the physics the row of the i-th unknown
+  ! (united_terms). The points, the approximation along space and the
+  ! placement are those of the first; the second shares them, and at
+  ! most one states the objective.
+  !
+  !      L1_h + L2_h + Lc_h       the laws of u1, u2 and f in that order
+  !===================================================================!
+
+  function discrete_sum(a, b) result(this)
+
+    type(discrete_lagrangian), intent(in) :: a, b
+    type(discrete_lagrangian)             :: this
+
+    integer :: k
+
+    if (.not. a % points % identity % matches(b % points % identity) .or. &
+         & a % points % num_instants() /= b % points % num_instants()) then
+       error stop 'operation_lagrangian: discrete Lagrangians are summed on the points of one manifold'
+    end if
+    if (any([(a % points % instant(k) /= b % points % instant(k), k = 1, a % points % num_instants())]) .or. &
+         & (allocated(a % differences) .neqv. allocated(b % differences)) .or. allocated(b % placement)) then
+       error stop 'operation_lagrangian: discrete Lagrangians are summed at the instants and with the approximation &
+            &along space and the placement of the first'
+    end if
+    if (allocated(a % stated_objective) .and. allocated(b % stated_objective)) then
+       error stop 'operation_lagrangian: one objective enters the Lagrangian'
+    end if
+    this % stated = [a % stated, b % stated]
+    if (allocated(a % stated_objective)) this % stated_objective = a % stated_objective
+    if (allocated(b % stated_objective)) this % stated_objective = b % stated_objective
+    if (allocated(a % placement)) then
+       call this % image_of(a % points, a % differences, a % placement)
+    else
+       call this % image_of(a % points, a % differences)
+    end if
+
+  end function discrete_sum
+
+  !===================================================================!
+  ! Sets the image of the terms stated on the points: discretized where
+  ! the laws state a law for every unknown they read, one equation per
+  ! unknown read; otherwise the points, the approximation along space
+  ! and the placement alone, the laws formed in a sum that states the
+  ! others
+  !===================================================================!
+
+  subroutine image_of(this, points, space, placement)
+
+    class(discrete_lagrangian)     , intent(inout)        :: this
+    type(discrete_manifold)        , intent(in)           :: points
+    class(derivative_approximation), intent(in), optional :: space
+    type(equidistribution)         , intent(in), optional :: placement
+
+    type(stated_term)     , allocatable :: stated(:), term(:)
+    type(continuous_field), allocatable :: objective
+    character(len=32)     , allocatable :: names(:)
+    logical               , allocatable :: reads(:)
+    integer                             :: physics, nf
+
+    stated = this % stated
+    if (allocated(this % stated_objective)) objective = this % stated_objective
+    call united_terms(stated, term, physics, names)
+    if (physics > 0) then
+       call read_unknowns(term, physics, reads, nf, objective)
+       if (nf <= size(reads) .and. size(term(physics) % equation) < nf) then
+          this % points = points
+          if (present(space)) allocate(this % differences, source=space)
+          if (present(placement)) this % placement = placement
+          return
+       end if
+    end if
+    call discretized(this, stated, points, space, placement, objective)
+
+  end subroutine image_of
 
   !===================================================================!
   ! Returns the unknowns of the state of the Lagrangian, read, those
@@ -4038,13 +4160,18 @@ contains
   ! the minimand, what the minimization of the discrete Lagrangian
   ! reads of it (operation_minimization): the blocks, the blocks whose
   ! instants a block's history reads, and the facts its default
-  ! minimizer is chosen from.
+  ! minimizer is chosen from. A discrete Lagrangian whose laws are not
+  ! formed has no blocks, and stops the program.
   !===================================================================!
 
   integer function march_blocks(this)
 
     class(discretization)     , intent(in) :: this
 
+    if (.not. this % formed) then
+       error stop 'operation_lagrangian: the laws of the discrete Lagrangian leave an unknown they read without a &
+            &law; sum it with the discrete Lagrangians that state the others'
+    end if
     march_blocks = 1
     if (this % with_chain) march_blocks = this % schemes % num_blocks()
 
@@ -4944,7 +5071,7 @@ contains
           if (b < b1 .or. b > b2) cycle
           call this % block_extent(b, first, last, depth)
           if (marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, nf) + 1)) then
-             nnodes = nnodes + (last - first) * this % schemes % scheme(b) % num_stages() * ncells
+             nnodes = nnodes + (last - first - max(1, depth) + 1) * this % schemes % scheme(b) % num_stages() * ncells
           end if
        end do
     end if
@@ -5005,7 +5132,7 @@ contains
        associate (scheme => this % schemes % scheme(b))
          if (staged) then
             s = scheme % num_stages()
-            do k = 1, n - 1
+            do k = max(1, depth), n - 1
                h = this % points % step(first + k)
                do i = 1, s
                   do c = 1, ncells
@@ -5218,7 +5345,7 @@ contains
        associate (scheme => this % schemes % scheme(b), expanded => this % points % expansion)
          if (marches_by_stages(scheme, top_degree(this % rule, nf) + 1)) then
             ! the stages of the step into first + k, linear in the step
-            do k = 1, n - 1
+            do k = max(1, depth), n - 1
                h = this % points % step(first + k)
                do i = 1, scheme % num_stages()
                   m(first + k, 0) = m(first + k, 0) + h * scheme % stage_weight(i)
@@ -5451,14 +5578,26 @@ contains
     integer                   , intent(in)  :: b
     integer                   , intent(out) :: first, last, depth
 
-    integer :: nb
+    integer      :: nb, nd, f
+    type(family) :: scheme
 
     nb    = this % schemes % num_blocks()
+    nd    = top_degree(this % rule, this % manifold % num_unknowns)
     first = this % schemes % from(b)
     last  = this % points % num_instants()
     if (b < nb) last = this % schemes % from(b + 1) - 1
     depth = 0
-    if (b > 1) depth = this % schemes % scheme(b) % history_depth(top_degree(this % rule, this % manifold % num_unknowns))
+    if (b > 1) depth = this % schemes % scheme(b) % history_depth(nd)
+    ! the deepest history of the families of the unknowns
+    if (b > 1 .and. allocated(this % unknown_schemes)) then
+       do f = 1, size(this % unknown_schemes)
+          scheme = this % unknown_schemes(f) % family_at(first)
+          depth  = max(depth, scheme % history_depth(nd))
+          ! an unknown traced at the stages of the block reads the instants of its order
+          if (marches_by_stages(this % schemes % scheme(b), nd + 1) .and. .not. marches_by_stages(scheme, nd + 1)) &
+               & depth = max(depth, scheme % accuracy())
+       end do
+    end if
     first = first - depth
 
   end subroutine block_extent
@@ -6350,8 +6489,6 @@ contains
     type(stencil)                 :: relations, gauge
     type(connectivity_graph)      :: connectivity, moments
     type(product_graph)           :: block_graph, instances, unknowns_graph
-    integer , allocatable         :: edge_step(:), step_edge(:)
-    real(dp), allocatable         :: w_step(:,:), table_step(:,:,:,:), itable_step(:,:,:,:,:)
     integer                       :: em, le, df, p
     integer , allocatable         :: stage_moment(:,:), fixed_rows(:)
     integer , allocatable         :: determined(:), source(:), gauge_rows(:), gauge_columns(:), face_rows(:), face_columns(:)
@@ -6390,6 +6527,15 @@ contains
     integer , allocatable             :: sites(:,:)
     logical , allocatable             :: at_site(:)
     integer                           :: hh, od
+    ! the family of each unknown and the distinct families, the block's
+    ! first; each edge of the moments of the family kinds(edge_kind),
+    ! its weight and the weight's derivatives along the expansion and
+    ! in the instants; own the first step into an own instant
+    type(family), allocatable         :: fam(:), kinds(:)
+    type(family)                      :: kind
+    integer , allocatable             :: edge_kind(:)
+    real(dp), allocatable             :: edge_w(:), edge_d(:,:,:), edge_i(:,:,:,:), t(:)
+    integer                           :: own, q, nodes_f, row
 
     stride = this % rule % num_components()
     nf     = this % manifold % num_unknowns
@@ -6399,6 +6545,22 @@ contains
     staged = marches_by_stages(scheme, nd)
     s      = 0
     if (staged) s = scheme % num_stages()
+    own    = max(1, depth)
+    allocate(fam(nf))
+    fam = scheme
+    if (allocated(this % unknown_schemes)) fam = [(this % unknown_schemes(f) % family_at(last), f = 1, nf)]
+    kinds = [scheme]
+    do f = 1, nf
+       if (.not. any(kinds == fam(f))) kinds = [kinds, fam(f)]
+    end do
+    moving = allocated(this % points % expansion % instants) .and. this % points % expansion % order > 0
+    pinned = allocated(this % instant_multiplier)
+    if ((moving .or. pinned) .and. size(kinds) > 1) then
+       error stop 'operation_lagrangian: the instants move or are pinned under laws of one chain'
+    end if
+    if (size(kinds) > 1 .and. allocated(this % elements)) then
+       error stop 'operation_lagrangian: a law projected on the cells is discretized along time by one chain'
+    end if
 
     ! the moments: instant k of the block at instant_moment(k), and
     ! when staged, stage i of the step into instant k+1 at
@@ -6409,7 +6571,7 @@ contains
     allocate(instant_moment(n), stage_moment(max(n - 1, 1), max(s, 1)), source=0)
     nm = 0
     do k = 1, n
-       if (k > 1 .and. staged) then
+       if (k > own .and. staged) then
           do i = 1, s - 1
              nm = nm + 1
              stage_moment(k - 1, i) = nm
@@ -6417,7 +6579,7 @@ contains
        end if
        nm = nm + 1
        instant_moment(k) = nm
-       if (k > 1 .and. staged) stage_moment(k - 1, s) = nm
+       if (k > own .and. staged) stage_moment(k - 1, s) = nm
     end do
 
     ! the moments as a graph: the family's connectivity at the block's
@@ -6477,7 +6639,7 @@ contains
     if (this % with_differences) then
        allocate(primary(nf))
        do f = 1, nf
-          primary(f) = this % rule % offset_of_field(f) + scheme % primary_degree(this % rule % degree_of_field(f))
+          primary(f) = this % rule % offset_of_field(f) + fam(f) % primary_degree(this % rule % degree_of_field(f))
        end do
        call this % datum_sites(primary, sites)
        deallocate(primary)
@@ -6512,7 +6674,6 @@ contains
 
     ! an expansion that moves the instants: each time edge's weight
     ! differentiated along it, the steps moving as their instants
-    moving = allocated(this % points % expansion % instants) .and. this % points % expansion % order > 0
     if (moving) then
        ! the laws are read at the moments' times, which would move too
        if (this % rule % num_position_coordinates() > 0) then
@@ -6523,7 +6684,6 @@ contains
     end if
     ! the instants pinned: each time edge's weight differentiated in
     ! each instant its steps join, first - 1 .. last
-    pinned = allocated(this % instant_multiplier)
     if (pinned) then
        if (this % rule % num_position_coordinates() > 0) then
           error stop 'operation_lagrangian: the instants are pinned in laws that read no coordinate'
@@ -6532,46 +6692,12 @@ contains
             & max(1, this % points % expansion % num_expansions())), source=0.0_dp)
     end if
 
-    ! the weights of the family's edges, with their derivatives along
-    ! a moving or pinned expansion: of each step's connectivity when
-    ! staged, on the steps of the step's vertices; of the block's
-    ! connectivity otherwise
-    if (staged) then
-       connectivity = scheme % stage_connectivity(nd)
-       allocate(w_step(connectivity % num_edges(), max(n - 1, 1)))
-       if (moving) allocate(table_step(connectivity % num_edges(), this % points % expansion % order, &
-            & this % points % expansion % num_expansions(), max(n - 1, 1)))
-       if (pinned) allocate(itable_step(connectivity % num_edges(), n + 1, 0:this % points % expansion % order, &
-            & max(1, this % points % expansion % num_expansions()), max(n - 1, 1)))
-       do k = 1, n - 1
-          steps = spread(this % points % step(first + k), 1, s + 1)
-          call weights_of(scheme_weight(scheme), connectivity, steps, w)
-          w_step(:, k) = w
-          if (moving) then
-             call weight_table(steps, spread(first + k, 1, s + 1), table)
-             table_step(:, :, :, k) = table
-          end if
-          if (pinned) then
-             call instant_table(steps, spread(first + k, 1, s + 1), itable)
-             itable_step(:, :, :, :, k) = itable
-          end if
-       end do
-    else
-       connectivity = scheme % block_connectivity(nd, n)
-       steps = [(this % points % step(first + k - 1), k = 1, n)]
-       call weights_of(scheme_weight(scheme), connectivity, steps, w)
-       if (moving) call weight_table(steps, [(first + k - 1, k = 1, n)], table)
-       if (pinned) call instant_table(steps, [(first + k - 1, k = 1, n)], itable)
-    end if
-
     ! the rows along time: each edge of the family a field reaches,
     ! paired with every cell, in the row of the component it determines
     do f = 1, nf
        do chain = 0, chains - 1
           do em = 1, moments % num_edges()
              if (.not. reads_field(em, f)) cycle
-             j = step_edge(em)
-             k = edge_step(em)
              do c = 1, ncells
                 e  = e + 1
                 le = block_graph % edge_of(FIRST_FACTOR, em, c)
@@ -6579,15 +6705,9 @@ contains
                      & + this % coefficient_component(f, chain, moments % head_degree(em)) + 1
                 source(e)     = at(block_graph % edge_tail(le)) &
                      & + this % coefficient_component(f, chain, moments % tail_degree(em)) + 1
-                if (staged) then
-                   weight(e) = w_step(j, k)
-                   if (moving) derivative(e, :, :) = table_step(j, :, :, k)
-                   if (pinned) instant_derivative(e, :, :, :) = itable_step(j, :, :, :, k)
-                else
-                   weight(e) = w(j)
-                   if (moving) derivative(e, :, :) = table(j, :, :)
-                   if (pinned) instant_derivative(e, :, :, :) = itable(j, :, :, :)
-                end if
+                weight(e) = edge_w(em)
+                if (moving) derivative(e, :, :) = edge_d(em, :, :)
+                if (pinned) instant_derivative(e, :, :, :) = edge_i(em, :, :, :)
              end do
           end do
        end do
@@ -6692,7 +6812,7 @@ contains
     allocate(primary(nf))
     do f = 1, nf
        primary(f) = this % rule % offset_of_field(f) &
-            & + scheme % primary_degree(this % rule % degree_of_field(f))
+            & + fam(f) % primary_degree(this % rule % degree_of_field(f))
     end do
 
     ! the fixed rows: every component of the history instants, and the
@@ -6716,6 +6836,34 @@ contains
        face_weights   = [face_weights, space_weights]
        face_constants = [face_constants, spread(0.0_dp, 1, size(space_rows))]
     end if
+    ! the trace of an unknown at the stages of a family not its own:
+    ! each component the value there of the interpolant through the
+    ! instants of the family's order, in place of the unknown's rows;
+    ! in a block without history, through the instants it has
+    !
+    !      u(t_k + c_i h) - sum over j of l_j(t_k + c_i h) u(t_(k+1-j+1))
+    do f = 1, nf
+       if (.not. staged .or. marches_by_stages(fam(f), nd)) cycle
+       do k = own, n - 1
+          nodes_f = min(fam(f) % accuracy(), k) + 1
+          t = [(this % points % instant(first + k + 1 - j), j = 1, nodes_f)]
+          do i = 1, s
+             m = stage_moment(k, i)
+             if (m == instant_moment(k + 1)) cycle
+             do c = 1, ncells
+                do od = 0, this % rule % degree_of_field(f)
+                   row = at(block_graph % vertex_of(m, c)) + this % rule % offset_of_field(f) + od + 1
+                   face_rows      = [face_rows, spread(row, 1, nodes_f + 1)]
+                   face_columns   = [face_columns, row, (at(block_graph % vertex_of(instant_moment(k + 2 - j), c)) &
+                        & + this % rule % offset_of_field(f) + od + 1, j = 1, nodes_f)]
+                   face_weights   = [face_weights, 1.0_dp, (-value_at(t, j, t(2) + scheme % stage_abscissa(i) &
+                        & * this % points % step(first + k)), j = 1, nodes_f)]
+                   face_constants = [face_constants, spread(0.0_dp, 1, nodes_f + 1)]
+                end do
+             end do
+          end do
+       end do
+    end do
     factor = merge(1, 0, any(this % manifold % of_time_alone(1:nf)))
     if (factor > 0) then
        call this % time_alone_rows_of(depth, nm, instant_moment, block_graph, at, primary, fixed_rows, face_rows, &
@@ -6808,7 +6956,7 @@ contains
        do f = 1, nf
           do k = 0, this % elements % num_coefficients() - 1
              projected % coefficient_row(k, f) = this % coefficient_component(f, k, &
-                  & scheme % primary_degree(this % rule % degree_of_field(f)))
+                  & fam(f) % primary_degree(this % rule % degree_of_field(f)))
           end do
        end do
        call this % formed_components(projected % formed)
@@ -6920,7 +7068,7 @@ contains
        call blk % from_points(EVERY_MOMENT, lb, tuple, blk % q, stages)
     else
        call blk % from_points(EVERY_MOMENT, lb, tuple, blk % q)
-       do k = 1, n - 1
+       do k = own, n - 1
           do i = 1, s
              if (stage_moment(k, i) == blk % instant_moment(k + 1)) cycle
              do c = 1, ncells
@@ -6934,49 +7082,60 @@ contains
   contains
 
     !-----------------------------------------------------------------!
-    ! Forms the moments as a connectivity graph: the family's edges at
-    ! the block's top degree, of each step's stage connectivity placed
-    ! at the step's moments when staged, of the block's connectivity
-    ! placed at the instants' moments otherwise, step outer and the
-    ! step's edges inner, with each edge's step (zero when unstaged)
-    ! and its edge of the step
+    ! Forms the moments as a connectivity graph, family by family of the
+    ! unknowns: each family's edges at the block's top degree, of each
+    ! own step's stage connectivity placed at the step's moments for the
+    ! family marching by stages, of the block's connectivity placed at
+    ! the instants' moments otherwise, step outer and the step's edges
+    ! inner, with each edge's family and its weight with the weight's
+    ! derivatives along a moving or pinned expansion, on the steps of
+    ! its vertices
     !-----------------------------------------------------------------!
 
     subroutine moments_of()
 
-      type(connectivity_graph) :: edges
-      integer, allocatable     :: tails(:), heads(:), tail_degrees(:), head_degrees(:)
-      integer                  :: ne, kk, jj
+      integer, allocatable :: tails(:), heads(:), tail_degrees(:), head_degrees(:)
+      integer              :: ne, kk, jj, ns
 
-      if (staged) then
-         edges = scheme % stage_connectivity(nd)
-         ne = (n - 1) * edges % num_edges()
-         allocate(tails(ne), heads(ne), tail_degrees(ne), head_degrees(ne), edge_step(ne), step_edge(ne))
-         ne = 0
-         do kk = 1, n - 1
-            do jj = 1, edges % num_edges()
-               ne = ne + 1
-               tails(ne)        = moment_of(edges % edge_tail(jj), kk)
-               heads(ne)        = moment_of(edges % edge_head(jj), kk)
-               tail_degrees(ne) = edges % tail_degree(jj)
-               head_degrees(ne) = edges % head_degree(jj)
-               edge_step(ne)    = kk
-               step_edge(ne)    = jj
-            end do
+      allocate(tails(0), heads(0), tail_degrees(0), head_degrees(0), edge_kind(0), edge_w(0))
+      do q = 1, size(kinds)
+         kind = kinds(q)
+         if (marches_by_stages(kind, nd)) then
+            connectivity = kind % stage_connectivity(nd)
+            ns = n - own
+         else
+            connectivity = kind % block_connectivity(nd, n)
+            ns = 1
+         end if
+         ne = connectivity % num_edges()
+         if (moving) allocate(edge_d(ne * ns, this % points % expansion % order, &
+              & this % points % expansion % num_expansions()))
+         if (pinned) allocate(edge_i(ne * ns, n + 1, 0:this % points % expansion % order, &
+              & max(1, this % points % expansion % num_expansions())))
+         do kk = own, own + ns - 1
+            if (ns == 1 .and. .not. marches_by_stages(kind, nd)) then
+               steps = [(this % points % step(first + k - 1), k = 1, n)]
+               call weights_of(scheme_weight(kind), connectivity, steps, w)
+               if (moving) call weight_table(steps, [(first + k - 1, k = 1, n)], table)
+               if (pinned) call instant_table(steps, [(first + k - 1, k = 1, n)], itable)
+               tails = [tails, instant_moment([(connectivity % edge_tail(jj), jj = 1, ne)])]
+               heads = [heads, instant_moment([(connectivity % edge_head(jj), jj = 1, ne)])]
+            else
+               steps = spread(this % points % step(first + kk), 1, s + 1)
+               call weights_of(scheme_weight(kind), connectivity, steps, w)
+               if (moving) call weight_table(steps, spread(first + kk, 1, s + 1), table)
+               if (pinned) call instant_table(steps, spread(first + kk, 1, s + 1), itable)
+               tails = [tails, [(moment_of(connectivity % edge_tail(jj), kk), jj = 1, ne)]]
+               heads = [heads, [(moment_of(connectivity % edge_head(jj), kk), jj = 1, ne)]]
+            end if
+            if (moving) edge_d((kk - own) * ne + 1:(kk - own + 1) * ne, :, :) = table
+            if (pinned) edge_i((kk - own) * ne + 1:(kk - own + 1) * ne, :, :, :) = itable
+            tail_degrees = [tail_degrees, [(connectivity % tail_degree(jj), jj = 1, ne)]]
+            head_degrees = [head_degrees, [(connectivity % head_degree(jj), jj = 1, ne)]]
+            edge_kind    = [edge_kind, spread(q, 1, ne)]
+            edge_w       = [edge_w, w]
          end do
-      else
-         edges = scheme % block_connectivity(nd, n)
-         ne = edges % num_edges()
-         allocate(tails(ne), heads(ne), tail_degrees(ne), head_degrees(ne), edge_step(ne), step_edge(ne))
-         do jj = 1, ne
-            tails(jj)        = instant_moment(edges % edge_tail(jj))
-            heads(jj)        = instant_moment(edges % edge_head(jj))
-            tail_degrees(jj) = edges % tail_degree(jj)
-            head_degrees(jj) = edges % head_degree(jj)
-            edge_step(jj)    = 0
-            step_edge(jj)    = jj
-         end do
-      end if
+      end do
       moments = connectivity_graph(nm, tails, heads, tail_degrees, head_degrees)
 
     end subroutine moments_of
@@ -7007,7 +7166,8 @@ contains
 
       reads_field = moments % head_degree(em) <= this % rule % degree_of_field(f) &
            & .and. moments % tail_degree(em) <= this % rule % degree_of_field(f) &
-           & .and. moments % head_degree(em) /= scheme % primary_degree(this % rule % degree_of_field(f))
+           & .and. moments % head_degree(em) /= fam(f) % primary_degree(this % rule % degree_of_field(f)) &
+           & .and. kinds(edge_kind(em)) == fam(f)
 
     end function reads_field
 
@@ -7062,7 +7222,7 @@ contains
                seeds(v, mask) = motion(step_of(v))
             end do
          end do
-         call weights_terms(scheme_weight(scheme), connectivity, steps, seeds, terms)
+         call weights_terms(scheme_weight(kind), connectivity, steps, seeds, terms)
          do o = 1, order
             table(:, o, d) = terms(:, 2**o - 1)
          end do
@@ -7115,7 +7275,7 @@ contains
                   end if
                end do
             end do
-            call weights_terms(scheme_weight(scheme), connectivity, steps, seeds, terms)
+            call weights_terms(scheme_weight(kind), connectivity, steps, seeds, terms)
             do k = 0, order
                itable(:, a, k, d) = terms(:, 2**k - 1 + 2**order)
             end do
@@ -7978,7 +8138,7 @@ contains
                   & blk, blk % instant_moment(k), rhs)
           end do
        end do
-       do k = 1, n - 1
+       do k = max(1, blk % depth), n - 1
           do i = 1, blk % num_stages
              do site = 1, nsites
                 call this % site_gradient(formed, site, gradient(:, stage_node(blk % first + k, i, site), column), &
@@ -7997,7 +8157,7 @@ contains
        ! the objective's differential at the stages, the seeds of the
        ! stage quadrature, added to the instant's where the last stage
        ! is the instant ahead
-       do k = 1, n - 1
+       do k = max(1, blk % depth), n - 1
           do i = 1, blk % num_stages
              do c = 1, blk % num_cells
                 base = blk % tuple_at(blk % stage_moment(k, i), c)
@@ -8112,7 +8272,7 @@ contains
     real(dp)              :: tau
     integer               :: node, el_cell, qp, i0, k0, row_field, row_order, kd, l, coefficient
     integer , allocatable :: row_node(:)
-    logical , allocatable :: is_fixed(:)
+    logical , allocatable :: is_fixed(:), traced(:)
 
     stride = this % rule % num_components()
     nf     = this % manifold % num_unknowns
@@ -8123,6 +8283,10 @@ contains
     s      = blk % num_stages
     n      = last - first + 1
     values = this % points % expansion % values()
+    ! an unknown traced at the stages takes the multiplier of its own row, at the instant
+    allocate(traced(nf), source=.false.)
+    if (allocated(this % unknown_schemes) .and. s > 0) traced = [(.not. marches_by_stages( &
+         & this % unknown_schemes(f) % family_at(last), top_degree(this % rule, nf) + 1), f = 1, nf)]
     ! the row of each equation within a point's tuple: projected, the
     ! row of its value's coefficient
     allocate(equation_row(nf))
@@ -8188,6 +8352,7 @@ contains
              do mm = 1, size(moments_of_step)
                 m = moments_of_step(mm)
                 if (c == 1 .and. gauged(f)) cycle
+                if (traced(f) .and. mm < size(moments_of_step)) cycle
                 row = blk % tuple_at(m, c) + equation_row(f) + 1
                 if (occupied(row)) cycle
                 adjoint(f, c, first + k - 1, column) = adjoint(f, c, first + k - 1, column) + mu(row, o)
@@ -9814,7 +9979,7 @@ contains
        smax = max(smax, this % schemes % scheme(b) % num_stages())
        call this % block_extent(b, first, last, depth)
        if (marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, this % manifold % num_unknowns) + 1)) &
-            & nnodes = nnodes + (last - first) * this % schemes % scheme(b) % num_stages() * nsites
+            & nnodes = nnodes + (last - first - max(1, depth) + 1) * this % schemes % scheme(b) % num_stages() * nsites
     end do
     allocate(stage_node(lbound(stages, 4):ubound(stages, 4), smax, nsites), source=0)
     if (allocated(solution % node_jet)) then
@@ -9865,7 +10030,7 @@ contains
        associate (scheme => this % schemes % scheme(b))
          if (staged) then
             s = scheme % num_stages()
-            do k = 1, n - 1
+            do k = max(1, depth), n - 1
                h = this % points % step(first + k)
                do i = 1, s
                   do e = 1, this % elements % num_cells()

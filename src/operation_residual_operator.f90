@@ -3034,7 +3034,7 @@ contains
     integer           , intent(in) :: k
     integer, allocatable           :: moments(:)
 
-    if (k == 1 .or. this % num_stages == 0) then
+    if (k <= max(1, this % depth) .or. this % num_stages == 0) then
        moments = [this % instant_moment(k)]
     else
        moments = this % stage_moment(k - 1, 1:this % num_stages)
@@ -3076,7 +3076,7 @@ contains
        end do
     end do
     if (moments == HISTORY_MOMENTS .or. .not. present(stages)) return
-    do k = 1, this % last - this % first
+    do k = max(1, this % depth), this % last - this % first
        do i = 1, this % num_stages
           do c = 1, this % num_cells
              base = this % tuple_at(this % stage_moment(k, i), c)
@@ -3113,7 +3113,7 @@ contains
        end do
     end do
     if (moments == HISTORY_MOMENTS .or. .not. present(stages)) return
-    do k = 1, this % last - this % first
+    do k = max(1, this % depth), this % last - this % first
        do i = 1, this % num_stages
           do c = 1, this % num_cells
              base = this % tuple_at(this % stage_moment(k, i), c)

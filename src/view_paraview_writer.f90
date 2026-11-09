@@ -110,7 +110,9 @@
 ! The file. Ascii .vtu, points always three wide, Float64 cell data
 ! (the cell volume of the mesh, then the labelled fields), the drawn
 ! cells only: a slice writes fewer cells than the mesh has, each with
-! its own points.
+! its own points. Each real is written with three digits of exponent:
+! without them an exponent past 99 is written without its letter,
+! -2.66-110, which paraview reads as two numbers.
 !
 !      <VTKFile type="UnstructuredGrid"> <UnstructuredGrid> <Piece>
 !        <Points>      three coordinates per point
@@ -494,7 +496,7 @@ contains
     write(unit, '(a)') '<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">'
     write(unit, '(a)') '<Collection>'
     do k = 1, size(files)
-       write(unit, '(a,es24.16,a,a,a)') '<DataSet timestep="', times(k), '" part="0" file="', &
+       write(unit, '(a,es24.16e3,a,a,a)') '<DataSet timestep="', times(k), '" part="0" file="', &
             & trim(files(k)), '"/>'
     end do
     write(unit, '(a)') '</Collection>'
@@ -802,7 +804,7 @@ contains
       write(fhandle, '(a)') '<Points>'
       write(fhandle, '(a)') '<DataArray type="Float64" NumberOfComponents="3" format="ascii">'
       do ivertex = 1, size(this % points, 2)
-         write(fhandle, '(3(1x,es24.16))') this % points(:, ivertex)
+         write(fhandle, '(3(1x,es24.16e3))') this % points(:, ivertex)
       end do
       write(fhandle, '(a)') '</DataArray>'
       write(fhandle, '(a)') '</Points>'
@@ -857,7 +859,7 @@ contains
             write(fhandle, '(a,a,a)') '<DataArray type="Float64" Name="', &
                  & trim(solution_labels(iresult) % str), '" format="ascii">'
             do jvertex = 1, size(this % points, 2)
-               write(fhandle, '(es24.16)') phip(jvertex, iresult)
+               write(fhandle, '(es24.16e3)') phip(jvertex, iresult)
             end do
             write(fhandle, '(a)') '</DataArray>'
          end do
@@ -876,7 +878,7 @@ contains
       if (allocated(this % volumes)) then
          write(fhandle, '(a)') '<DataArray type="Float64" Name="volume" format="ascii">'
          do icell = 1, num_projection_axes
-            write(fhandle, '(es24.16)') this % volumes(this % cells(icell))
+            write(fhandle, '(es24.16e3)') this % volumes(this % cells(icell))
          end do
          write(fhandle, '(a)') '</DataArray>'
       end if
@@ -886,7 +888,7 @@ contains
             write(fhandle, '(a,a,a)') '<DataArray type="Float64" Name="', &
                  & trim(solution_labels(iresult) % str), '" format="ascii">'
             do icell = 1, num_projection_axes
-               write(fhandle, '(es24.16)') phic(this % cells(icell), iresult)
+               write(fhandle, '(es24.16e3)') phic(this % cells(icell), iresult)
             end do
             write(fhandle, '(a)') '</DataArray>'
          end do

@@ -118,7 +118,14 @@
 ! blocks are factorised (block_triangular, util_factorisation): at 8
 ! spans a side three instants take 16.8 s, three other runs sharing
 ! the machine, against 151 s alone with the matrix factorised whole,
-! every digit printed the same.
+! every digit printed the same. Newton takes the chord method: the
+! jacobian of a step's first iterate and its factors serve the
+! iterates after it (chord, operation_newton). At 16 spans a side
+! three instants take 94 s against 233 s, three factorisations
+! against nine, every digit printed the same; at 6 spans a side 31
+! instants take 78 s against 93 s, alpha within 1e-7 degrees and the
+! lift within 5e-9 of Newton's at every instant, the tolerance of the
+! iteration.
 !
 ! Arguments: the number of instants, the final time, the spans about
 ! the wall in each patch, the spans out to the box, the viscosity eps
@@ -298,7 +305,8 @@ program pitching_plunging_airfoil
   ! the discrete Lagrangian and its minimizer
   L_h = Lagrangian % discretize(omega_h, time=chain([(dirk(3), k = 1, num_instants)], &
        &                        from=[(k, k = 1, num_instants)]), space=isogeometric(patches))
-  M_h = discrete_minimizer(L_h, newton(elimination(dense_direct(equilibrated=.true., block_triangular=.true.))))
+  M_h = discrete_minimizer(L_h, newton(elimination(dense_direct(equilibrated=.true., block_triangular=.true.)), &
+       &                               chord=.true.))
 
   ! the stream everywhere and the section at alpha_0, the estimate
   rest     = continuous_field(omega, [rho_inf, U_inf, 0.0_dp, p_inf, 0.0_dp, alpha_0, 0.0_dp, 0.0_dp])

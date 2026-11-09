@@ -112,7 +112,13 @@
 ! An unknown of time alone has a copy at every point, and rows tie the
 ! copies. M_h eliminates those rows and solves the rest directly.
 ! Newton over GMRES with four Gauss-Seidel sweeps stops at 7e-4 of the
-! first residual on the first block, at 8 spans a side.
+! first residual on the first block, at 8 spans a side. Each stage of
+! dirk(3) reads only the stages before it, so the rows that remain
+! are block lower triangular, a block a stage, and only the diagonal
+! blocks are factorised (block_triangular, util_factorisation): at 8
+! spans a side three instants take 16.8 s, three other runs sharing
+! the machine, against 151 s alone with the matrix factorised whole,
+! every digit printed the same.
 !
 ! Arguments: the number of instants, the final time, the spans about
 ! the wall in each patch, the spans out to the box, the viscosity eps
@@ -292,7 +298,7 @@ program pitching_plunging_airfoil
   ! the discrete Lagrangian and its minimizer
   L_h = Lagrangian % discretize(omega_h, time=chain([(dirk(3), k = 1, num_instants)], &
        &                        from=[(k, k = 1, num_instants)]), space=isogeometric(patches))
-  M_h = discrete_minimizer(L_h, newton(elimination(dense_direct(equilibrated=.true.))))
+  M_h = discrete_minimizer(L_h, newton(elimination(dense_direct(equilibrated=.true., block_triangular=.true.))))
 
   ! the stream everywhere and the section at alpha_0, the estimate
   rest     = continuous_field(omega, [rho_inf, U_inf, 0.0_dp, p_inf, 0.0_dp, alpha_0, 0.0_dp, 0.0_dp])

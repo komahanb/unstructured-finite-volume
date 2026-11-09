@@ -11,7 +11,8 @@
 !      omega_solid     omega % time(), the section, a rigid body whose
 !                      unknowns h(t) and alpha(t), and the air's lift
 !                      L(t) and moment M(t) on it, are functions of
-!                      time alone
+!                      time alone; their laws are equations of the
+!                      residual on omega, as the beam on its hub
 !      omega_airfoil   the curve of B about the section, the inner
 !                      edge of the spline patches
 !
@@ -117,6 +118,17 @@
 ! the wall in each patch, the spans out to the box, the viscosity eps
 ! and alpha_0 in degrees, with defaults 21, 4, 8, 8, 0.02 and 2.
 !
+! The drawing. The air at each instant is written for paraview,
+! pitching_plunging_airfoil_<instant>.vtu, with the time series
+! pitching_plunging_airfoil.pvd. Each span of the patches is drawn as
+! quadrangles between points of its own, each point the patch's image
+! of its parameters, each value there the sum of the span's functions
+! times their coefficients: rho, u, v, p and the pressure coefficient
+! cp = (p - p_inf) / (rho_inf U_inf^2 / 2). The points are drawn in
+! the axes of the stream, the section turned by alpha and moved down
+! by h at the instant, so that the section pitches and plunges in the
+! files.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -132,12 +144,15 @@ program pitching_plunging_airfoil
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
        &                             operator(+), operator(*)
   use operation_family      , only : dirk, chain
-  use operation_spline      , only : knot_vector, spline_patch
+  use operation_spline      , only : knot_vector, spline_patch, joined_points
   use operation_isogeometric, only : isogeometric
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
+  use view_paraview_writer  , only : paraview_writer, hypercube_cell, time_series
+  use relation_binary       , only : ragged
+  use util_string           , only : string
 
   implicit none
 
@@ -166,6 +181,9 @@ program pitching_plunging_airfoil
   ! wall
   integer , parameter :: degree = 2
   real(dp), parameter :: stretch = 4.0_dp
+
+  ! the quadrangles of the drawing along each side of a span
+  integer , parameter :: drawn_per_span = 3
 
   real(dp) :: T_final, eps, alpha_0, m, S, I, K_h, K_alpha, omega_alpha
   integer  :: num_instants, spans_around, spans_out, k, at
@@ -299,6 +317,7 @@ program pitching_plunging_airfoil
         print '(f8.3, 4es16.7)', h_h % instant(at), h_h % value(at, 1), alpha_h % value(at, 1) * 180.0_dp / pi, &
              & lift_h % value(at, 1), moment_h % value(at, 1)
      end do
+     call draw(solution % fields([character(len=3) :: 'rho', 'u', 'v', 'p']), 'pitching_plunging_airfoil')
   end if
 
 contains
@@ -400,6 +419,118 @@ contains
     point = [chord - x_axis, sign(thickness, station)]
 
   end function surface
+
+  !===================================================================!
+  ! Writes the air about the section at each instant for paraview,
+  ! <name>_<instant>.vtu, and the time series <name>.pvd: flow its
+  ! density, velocity and pressure. Each span of the patches is drawn
+  ! as drawn_per_span quadrangles a side. Each point is the patch's
+  ! image of its parameters, and its values are the sums of the
+  ! functions not zero there times their coefficients. The weights of
+  ! the sums do not change in time and are formed once.
+  !===================================================================!
+
+  subroutine draw(flow, name)
+
+    type(discrete_field), intent(in) :: flow
+    character(len=*)    , intent(in) :: name
+
+    type(paraview_writer)           :: writer
+    type(string)                    :: labels(5)
+    real(dp), allocatable           :: position(:,:), weight(:,:), jet(:,:), value(:,:), drawn_at(:,:), times(:)
+    real(dp), allocatable           :: u_out(:), u_along(:)
+    integer , allocatable           :: joined(:,:), source(:,:), global(:), corners(:,:)
+    character(len=250), allocatable :: files(:)
+    real(dp)                        :: c_k, s_k, h_k
+    integer                         :: b, i, j, n, c, e, f, k, at, first, num_points, num_cells, beta(2, 1)
+
+    ! the points of each patch at its sampled parameters, the functions
+    ! not zero at each and their values, and the quadrangles between
+    ! neighbouring points, their corners in the order of the parameters
+    joined     = joined_points(patches)
+    num_points = 0
+    num_cells  = 0
+    do b = 1, size(patches)
+       num_points = num_points + size(samples(patches(b) % axis(1))) * size(samples(patches(b) % axis(2)))
+       num_cells  = num_cells + (size(samples(patches(b) % axis(1))) - 1) * (size(samples(patches(b) % axis(2))) - 1)
+    end do
+    allocate(position(2, num_points), weight((degree + 1)**2, num_points), source((degree + 1)**2, num_points), &
+         & corners(4, num_cells))
+    beta = 0
+    n    = 0
+    e    = 0
+    do b = 1, size(patches)
+       u_out   = samples(patches(b) % axis(1))
+       u_along = samples(patches(b) % axis(2))
+       first   = n
+       do i = 1, size(u_out)
+          do j = 1, size(u_along)
+             n = n + 1
+             position(:, n) = patches(b) % position_at([u_out(i), u_along(j)])
+             call patches(b) % jets_at([u_out(i), u_along(j)], beta, jet, global)
+             weight(:, n) = jet(1, :)
+             source(:, n) = joined(global, b)
+             if (i < size(u_out) .and. j < size(u_along)) then
+                e  = e + 1
+                at = first + (i - 1) * size(u_along) + j
+                corners(:, e) = [at, at + size(u_along), at + 1, at + size(u_along) + 1]
+             end if
+          end do
+       end do
+    end do
+
+    ! each instant: the values at the points, and the points turned by
+    ! alpha and moved down by h
+    labels(1) = string('rho')
+    labels(2) = string('u')
+    labels(3) = string('v')
+    labels(4) = string('p')
+    labels(5) = string('cp')
+    allocate(value(num_points, 5), drawn_at(2, num_points), files(omega_h % num_instants()), &
+         & times(omega_h % num_instants()))
+    do k = 1, omega_h % num_instants()
+       at       = omega_h % point_of(k, 1)
+       times(k) = h_h % instant(at)
+       h_k      = h_h % value(at, 1)
+       c_k      = cos(alpha_h % value(at, 1))
+       s_k      = sin(alpha_h % value(at, 1))
+       do n = 1, num_points
+          do f = 1, 4
+             value(n, f) = sum([(weight(c, n) * flow % value(omega_h % point_of(k, source(c, n)), f), &
+                  &              c = 1, size(weight, 1))])
+          end do
+          value(n, 5)    = (value(n, 4) - p_inf) / (0.5_dp * rho_inf * U_inf**2)
+          drawn_at(:, n) = [c_k * position(1, n) + s_k * position(2, n), -h_k - s_k * position(1, n) + c_k * position(2, n)]
+       end do
+       write(files(k), '(a, a, i4.4, a)') name, '_', k, '.vtu'
+       writer = paraview_writer(drawn_at, ragged(corners, spread(4, 1, num_cells)), spread(hypercube_cell, 1, num_cells))
+       call writer % write(trim(files(k)), solution_labels=labels, phip=value)
+    end do
+    call time_series(name // '.pvd', files, times)
+
+  end subroutine draw
+
+  !===================================================================!
+  ! Returns the parameters drawn along a knot vector: its distinct
+  ! knots, and drawn_per_span - 1 points evenly between each two
+  !===================================================================!
+
+  function samples(axis) result(u)
+
+    type(knot_vector), intent(in) :: axis
+    real(dp), allocatable         :: u(:)
+
+    real(dp), allocatable :: distinct(:)
+    integer               :: i, s
+
+    distinct = [axis % knot(lbound(axis % knot, 1))]
+    do i = lbound(axis % knot, 1) + 1, ubound(axis % knot, 1)
+       if (axis % knot(i) > distinct(size(distinct))) distinct = [distinct, axis % knot(i)]
+    end do
+    u = [((distinct(i) + (distinct(i + 1) - distinct(i)) * real(s, dp) / drawn_per_span, s = 0, drawn_per_span - 1), &
+         & i = 1, size(distinct) - 1), distinct(size(distinct))]
+
+  end function samples
 
   !===================================================================!
   ! Returns the k-th argument of the command line, or the default

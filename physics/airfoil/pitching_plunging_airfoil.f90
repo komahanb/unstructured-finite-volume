@@ -405,6 +405,17 @@
 !
 ! beta_k is dmax for a camber coordinate and fmax g_k for a thickness
 ! coordinate.
+! With shape_design=rate each of the wall's coordinates is pinned at
+! d = 0, the term pi_shape . d added to L. The design takes no step,
+! and the program prints the rate of J along each coordinate,
+! -pi_shape_k, beside it.
+! At 4 spans a side, 3 instants to t = 0.2 and the camber the design,
+! J is 2.40268509e-4, the free design's first iterate, and the rate
+! along the camber at the tail, 0.990393, is 5.7114824e-5. The
+! multiplier of each coordinate's active bound in the free design
+! approaches the size of its rate as the bound falls, the bound on the
+! side its sign gives: at dmax = 1e-5 and 1e-6, to 2.1e-5 and 2.1e-6
+! of the rate at each of the 12 stations.
 ! The program prints the wall's control points, each with the
 ! coordinates that move it and its rate along each.
 ! It prints J and the design found, and draws the section at it.
@@ -552,7 +563,7 @@ program pitching_plunging_airfoil
   real(dp) :: mach, p_inf, mass_ratio, x_alpha, r_alpha2, frequency_ratio, reduced_speed
   real(dp) :: zeta_h, zeta_alpha, h_0, t_w, amplitude(2), frequency(2)
   integer  :: num_instants, spans_around, spans_out, k, at, ip, n_surface, q
-  logical  :: shaped, drawn, enclosing, viscous, structural, pinned(2), designed
+  logical  :: shaped, drawn, enclosing, viscous, structural, pinned(2), designed, shape_pinned
   ! the parameters of the section that the design may take: each given,
   ! pinned at its value with the rate of J along it, or free
   character(len=15), parameter :: section_names(5) = [character(len=15) :: 'mass_ratio', 'frequency_ratio', &
@@ -593,7 +604,7 @@ program pitching_plunging_airfoil
   type(continuous_lagrangian) :: Lagrangian
   type(discrete_lagrangian)   :: L_h
   type(discrete_minimizer)    :: M_h
-  type(discrete_field)        :: estimate, solution, h_h, alpha_h, lift_h, moment_h, d_h, mu_h, functional
+  type(discrete_field)        :: estimate, solution, h_h, alpha_h, lift_h, moment_h, d_h, mu_h, pi_h, functional
   type(discrete_field)        :: reaction_h(2)
   character(len=34)           :: column
   type(spline_patch)          :: patch, drawn_surface
@@ -663,6 +674,9 @@ program pitching_plunging_airfoil
        &each coordinate within dmax of 0', low=0.0_dp)
   call setup % declare('thickness_bound', 'design', 0.0_dp, 'fmax: above 0 the thickness of the wall is the &
        &design, each coordinate within fmax times the gap of its station', low=0.0_dp, high=1.0_dp, open_high=.true.)
+  call setup % declare('shape_design', 'design', 'free', [character(len=4) :: 'free', 'rate'], 'used with &
+       &camber_bound or thickness_bound above 0. free: the wall''s coordinates move within their bounds. rate: each &
+       &is pinned at 0, so that the multiplier pi_shape of its pin is minus the rate of J along it')
   do j = 1, size(section_names)
      call setup % declare(trim(section_names(j)) // '_design', 'design', 'given', &
           & [character(len=5) :: 'given', 'rate', 'free'], 'given: ' // trim(section_names(j)) // ' is the &
@@ -763,7 +777,8 @@ program pitching_plunging_airfoil
   dmax            = setup % number('camber_bound')
   fmax            = setup % number('thickness_bound')
   shaped          = dmax > 0.0_dp .or. fmax > 0.0_dp
-  drawn           = setup % word('shape') == 'drawn'
+  shape_pinned    = shaped .and. setup % word('shape_design') == 'rate'
+  drawn         = setup % word('shape') == 'drawn'
   structural      = setup % word('structure') == 'elastic'
   spar_radius     = setup % number('spar_radius')
   spans_in        = setup % whole('spans_in')
@@ -1064,6 +1079,13 @@ program pitching_plunging_airfoil
         mu         = bound % multiplier('mu')
         Lagrangian = Lagrangian + mu*bound
      end if
+     ! with shape_design=rate, each of the wall's coordinates pinned at
+     ! d = 0, paired with pi_shape
+     if (shape_pinned) then
+        law        = continuous_residual(omega % design(), d)
+        mu_law     = law % multiplier('pi_shape')
+        Lagrangian = Lagrangian + mu_law*law
+     end if
      ! each law the setup states, Q - B <= 0 at most B and B - Q <= 0 at
      ! least B, paired with its multiplier mu_<quantity> >= 0
      do q = 1, size(quantities)
@@ -1142,6 +1164,7 @@ program pitching_plunging_airfoil
      allocate(values(1))
      call functional % values(values)
      if (shaped) d_h = solution % fields(names)
+     if (shape_pinned) pi_h = solution % fields(['pi_shape'])
      if (this_image() == 1) then
         q = findloc(quantities, setup % word('objective'), dim=1)
         if (setup % word('sense') == 'least') then
@@ -1149,7 +1172,14 @@ program pitching_plunging_airfoil
         else
            print '(a, es16.8)', 'J, less the ' // spoken(quantities(q)) // ' = ', values(1)
         end if
-        if (shaped) then
+        ! with shape_design=rate, the rate of J along each coordinate, 0 - pi
+        if (shape_pinned) then
+           print '(a)', '  k  coordinate     chord station           bound           found       rate of J'
+           do k = 1, size(names)
+              print '(i3, 2x, a12, f16.6, 3es16.7)', k, names(k), chord(k), beta(k), d_h % value(1, k), &
+                   & 0.0_dp - pi_h % value(1, k)
+           end do
+        else if (shaped) then
            print '(a)', '  k  coordinate     chord station           bound           found'
            do k = 1, size(names)
               print '(i3, 2x, a12, f16.6, 2es16.7)', k, names(k), chord(k), beta(k), d_h % value(1, k)
@@ -1167,6 +1197,7 @@ program pitching_plunging_airfoil
            call link % put('chord', chord(k))
            call link % put('bound', beta(k))
            call link % put('found', d_h % value(1, k))
+           if (shape_pinned) call link % put('rate', 0.0_dp - pi_h % value(1, k))
            call link % send()
         end do
      end if

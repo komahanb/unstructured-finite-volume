@@ -2,7 +2,8 @@
 ! THE PITCHING AND PLUNGING AIRFOIL: a NACA 0012 section on two
 ! springs in a stream of air. The section is a rigid body of two
 ! degrees of freedom, its plunge h and its pitch alpha. The air is a
-! perfect gas that obeys the Euler equations.
+! perfect gas that obeys the Euler equations, or with
+! model = navier_stokes the Navier-Stokes equations.
 !
 ! Three parts of one manifold omega = [0, T] x B:
 !
@@ -42,6 +43,22 @@
 ! Each law has a small viscosity eps times the laplacian of its
 ! unknown, which damps the waves of the length of a span.
 !
+! The viscous air. With model = navier_stokes each momentum law is
+! less the divergence of the viscous stress tau, and the pressure law
+! is less gamma - 1 times the dissipation tau : grad (u, v) and less
+! gamma mu / Pr times the laplacian of p / rho, the temperature times
+! the gas constant. mu = 1 / Re, the stream's density and speed and
+! the chord 1. The stress is that of the stream's axes X and Y,
+! d/dX = cos a d/dx + sin a d/dy and d/dY = -sin a d/dx + cos a d/dy:
+!
+!      tau_XX = mu (2 u_X - 2/3 D)
+!      tau_XY = mu (u_Y + v_X)
+!      tau_YY = mu (2 v_Y - 2/3 D),   D = u_X + v_Y
+!
+! Its divergence is in flux form along x and y. The pressure law has
+! no condition on the wall, so that the terms of its integration by
+! parts there are zero: no heat passes the wall.
+!
 ! The airfoil. The law of the airfoil is that no air passes the wall,
 ! (c1, c2) . n = 0. The finite element method states it with no
 ! residual. The mass and pressure laws are in flux form, and the terms
@@ -52,6 +69,23 @@
 ! would move the density and leave the velocity the stream's. The
 ! momentum laws read first derivatives of their unknowns and add no
 ! term there.
+!
+! With the air viscous, the air at the wall moves with it. At the
+! point (x, y) of the frame the wall's velocity, in the axes of the
+! stream, is
+!
+!      (a_t (cos a y - sin a x), -h_t - a_t (cos a x + sin a y))
+!
+! The method states a condition on a face by its value and its slopes
+! at the zero state (affine_part, operation_lagrangian). So the
+! products a_c = a_t cos a and a_s = a_t sin a are unknowns of time
+! alone, each with a law of the residual on omega, and the condition
+! on the wall, the curve r = 0, is affine in its unknowns:
+!
+!      r_airfoil = (u - a_c y + a_s x, v + h_t + a_c x + a_s y)
+!
+! Its rows fix u and v at the wall's coefficients; h, a_c and a_s are
+! its data (face_field, operation_lagrangian).
 !
 ! The solid. The section's laws, of a typical section:
 !
@@ -76,6 +110,29 @@
 ! (sin a x - cos a y, cos a x + sin a y), the turn about the axis, for
 ! -M. phi is exp(-((x - 0.2) / 2.5)^8 - (y / 2.5)^8), 1 to within
 ! 3e-6 on the section and below 1e-100 at the box.
+!
+! With the air viscous the force on the wall is the integral of
+! p n - tau n, and the integral over B is less tau : grad psi. The
+! condition on the wall replaces the momentum laws at the wall's
+! coefficients, so that the force read is the condition's reaction.
+! With no slip it includes eps times the derivative of the velocity
+! along the normal, which is zero at the Euler wall; eps is then to be
+! small beside mu.
+! At Re = 100, 4 spans a side and 3 instants to t = 0.2, halving eps
+! from 0.001 to 0.0005 moves the lift by 0.6% at t = 0.1.
+! psi is 1 across the layer of air at the wall, where tau is large.
+! So tau : grad psi is about 1e-4 of the lift and of the drag at
+! Re = 100. The wall's stress enters the integral through the momentum
+! law, by rho psi . D(u, v) and the pressure.
+! The lift by a second weight, exp(-((x - 0.2) / 1.5)^16
+! - (y / 1.5)^16), differs from the lift by phi by 5.7e-2 at 4 spans a
+! side and by 1.7e-3 at 8, at t = 0.2.
+! With the air viscous and the shape the design, the condition on the
+! wall reads x and y, which move with the design, and the library
+! stops the program: "where the points move with the design, a
+! condition on a face of the region reads the values at its nodes,
+! with data of time alone: the rates of its derivatives and its data
+! along space are not stated" (operation_lagrangian).
 !
 ! The box. The stream's values on it, the curve r = 1, rho = 1, u = 1,
 ! v = 0 and p = 1 / (gamma Mach^2). At t = 0 the air is the stream
@@ -124,6 +181,13 @@
 ! The Lagrangian. Each residual is paired with its multiplier:
 !
 !      L = lambda . r_omega + lambda_0 . r_0 + lambda_box . r_box
+!            + lambda_airfoil . r_airfoil, with the air viscous
+!
+! L is a sum of residuals times their multipliers, not an action. A
+! multiplier is the derivative of the objective J along the value of
+! its residual. With no objective every multiplier is zero; with one,
+! lambda_airfoil is the rate of J against the wall's velocity, not the
+! air's traction on the wall.
 !
 !      omega_h = omega % discretize(time=points(n), space=control_points(patch))
 !      L_h     = L % discretize(omega_h, time=chain(dirk(3)), space=isogeometric(patch))
@@ -324,27 +388,30 @@ program pitching_plunging_airfoil
        & 'in chords squared']
   logical, parameter :: bounded_below(5) = [.true., .true., .false., .false., .true.]
 
-  real(dp) :: T_final, eps, alpha_0, m, S, I, K_h, K_alpha, omega_alpha, dmax, fmax
+  real(dp) :: T_final, eps, alpha_0, m, S, I, K_h, K_alpha, omega_alpha, dmax, fmax, mu_air, prandtl
   real(dp) :: mach, p_inf, mass_ratio, x_alpha, r_alpha2, frequency_ratio, reduced_speed
   integer  :: num_instants, spans_around, spans_out, k, at, ip, n_surface, q
-  logical  :: shaped, drawn, enclosing
+  logical  :: shaped, drawn, enclosing, viscous
   real(dp) :: kappa, found, side_bound, side_value
   real(dp), allocatable :: rate(:,:,:), chord(:), beta(:), values(:), surface_points(:,:)
-  real(dp), allocatable :: most(:), least(:)
+  real(dp), allocatable :: most(:), least(:), start(:)
   character(len=8), allocatable :: law_kind(:), sides(:)
   integer , allocatable :: joined(:,:), moved(:)
   character(len=12), allocatable :: names(:)
 
-  type(continuous_manifold)   :: omega, initial
+  type(continuous_manifold)   :: omega, initial, omega_airfoil
   type(discrete_manifold)     :: omega_h
   type(continuous_field)      :: t, x, y, r, theta, rho, u, v, p, h, alpha, lift, moment, region_area
+  type(continuous_field)      :: a_c, a_s
   type(continuous_field)      :: ca, sa, c1, c2, q1, q2, e1, e2, du, dv, phi, zero, one
+  type(continuous_field)      :: u_X, u_Y, v_X, v_Y, divergence, tau_XX, tau_XY, tau_YY, dissipation
+  type(continuous_field)      :: tau_1x, tau_1y, tau_2x, tau_2y, temperature, heat_x, heat_y
   type(continuous_field)      :: mass, momentum_x, momentum_y, pressure, plunge, pitch, rest
   type(continuous_field)      :: lift_law, moment_law
-  type(continuous_field)      :: lambda, lambda_0, lambda_box
+  type(continuous_field)      :: lambda, lambda_0, lambda_box, lambda_airfoil
   type(continuous_field)      :: response, mu, w, mu_law, measured, integrand(5)
-  type(continuous_field), allocatable :: d(:), limits(:)
-  type(continuous_residual)   :: r_omega, r_0, r_box, bound, law
+  type(continuous_field), allocatable :: d(:), limits(:), laws(:)
+  type(continuous_residual)   :: r_omega, r_0, r_box, r_airfoil, bound, law
   type(continuous_lagrangian) :: Lagrangian
   type(discrete_lagrangian)   :: L_h
   type(discrete_minimizer)    :: M_h
@@ -355,8 +422,15 @@ program pitching_plunging_airfoil
 
   ! the setup: the laws of the air and the stream, the typical section,
   ! the discretization and the design
-  call setup % declare('model', 'physics', 'euler', ['euler'], &
-       & 'the laws of the air: euler, the Euler equations, each law with eps times the laplacian of its unknown')
+  call setup % declare('model', 'physics', 'euler', ['euler        ', 'navier_stokes'], &
+       & 'the laws of the air: euler, the Euler equations, no air passing the wall; navier_stokes, the &
+       &Navier-Stokes equations, the air at the wall moving with it; each law with eps times the laplacian of &
+       &its unknown')
+  call setup % declare('reynolds', 'physics', 1000.0_dp, 'the Reynolds number of the stream, rho U c / mu, c the &
+       &chord. The stress at the wall is the air''s where eps is well below 1 / reynolds', low=0.0_dp, &
+       &               open_low=.true., applies='model=navier_stokes')
+  call setup % declare('prandtl', 'physics', 0.72_dp, 'the Prandtl number of the air, mu c_p / k', low=0.0_dp, &
+       &               open_low=.true., applies='model=navier_stokes')
   call setup % declare('mach', 'physics', 0.3_dp, 'the Mach number of the stream', low=0.0_dp, high=1.0_dp, &
        &               open_low=.true., open_high=.true.)
   call setup % declare('eps', 'physics', 0.02_dp, 'the viscosity of the waves, which damps the waves of the length &
@@ -420,6 +494,9 @@ program pitching_plunging_airfoil
 
   mach            = setup % number('mach')
   eps             = setup % number('eps')
+  viscous         = setup % word('model') == 'navier_stokes'
+  mu_air          = 1.0_dp / setup % number('reynolds')
+  prandtl         = setup % number('prandtl')
   alpha_0         = setup % number('alpha_0') * pi / 180.0_dp
   mass_ratio      = setup % number('mass_ratio')
   x_alpha         = setup % number('x_alpha')
@@ -536,6 +613,12 @@ program pitching_plunging_airfoil
   ! with the section's area in the objective or in a law, the region's
   ! area, an unknown of time alone
   if (enclosing) region_area = omega % unknown('region_area', [t])
+  ! with the air viscous, the pitch rate times the cosine and the sine of
+  ! the pitch, of which the velocity of the wall is linear
+  if (viscous) then
+     a_c = omega % unknown('a_c', [t])
+     a_s = omega % unknown('a_s', [t])
+  end if
 
   ! the velocity of the air past the frame, in the frame's axes
   ca = cos(alpha)
@@ -560,6 +643,37 @@ program pitching_plunging_airfoil
        &     - (gamma - 1.0_dp)*(c1*p % derivative([x]) + c2*p % derivative([y])) &
        &     - eps*(p % derivative([x, x]) + p % derivative([y, y]))
 
+  ! with the air viscous: the gradient of the velocity along the axes X
+  ! and Y of the stream, d/dX = ca d/dx + sa d/dy and d/dY = -sa d/dx
+  ! + ca d/dy; the viscous stress tau; its rows along x and y, the
+  ! divergence in flux form; and in the pressure law the dissipation
+  ! and the divergence of the heat flux (heat_x, heat_y), gamma mu / Pr
+  ! times the gradient of p / rho, the gas constant times the
+  ! temperature. The flux is a product, so that the flux form takes
+  ! one derivative off it, not the two of a derivative of a derivative
+  ! (flux_form, operation_expression).
+  if (viscous) then
+     u_X         = ca*u % derivative([x]) + sa*u % derivative([y])
+     u_Y         = -sa*u % derivative([x]) + ca*u % derivative([y])
+     v_X         = ca*v % derivative([x]) + sa*v % derivative([y])
+     v_Y         = -sa*v % derivative([x]) + ca*v % derivative([y])
+     divergence  = u_X + v_Y
+     tau_XX      = mu_air*(2.0_dp*u_X - (2.0_dp / 3.0_dp)*divergence)
+     tau_XY      = mu_air*(u_Y + v_X)
+     tau_YY      = mu_air*(2.0_dp*v_Y - (2.0_dp / 3.0_dp)*divergence)
+     dissipation = tau_XX*u_X + tau_XY*(u_Y + v_X) + tau_YY*v_Y
+     tau_1x      = ca*tau_XX - sa*tau_XY
+     tau_1y      = sa*tau_XX + ca*tau_XY
+     tau_2x      = ca*tau_XY - sa*tau_YY
+     tau_2y      = sa*tau_XY + ca*tau_YY
+     temperature = p / rho
+     heat_x      = (gamma*mu_air / prandtl)*temperature % derivative([x])
+     heat_y      = (gamma*mu_air / prandtl)*temperature % derivative([y])
+     momentum_x  = momentum_x - tau_1x % derivative([x]) - tau_1y % derivative([y])
+     momentum_y  = momentum_y - tau_2x % derivative([x]) - tau_2y % derivative([y])
+     pressure    = pressure - (gamma - 1.0_dp)*dissipation - heat_x % derivative([x]) - heat_y % derivative([y])
+  end if
+
   ! the laws of the section, and the lift and the moment, the air's
   ! virtual work on the rise and on the turn of the section
   plunge     = m*h % derivative([t, t]) + S*alpha % derivative([t, t]) + K_h*h + lift
@@ -571,13 +685,14 @@ program pitching_plunging_airfoil
   moment_law = moment + integral(virtual_work(phi*(sa*x - ca*y), phi*(ca*x + sa*y)), over=omega % space())
 
   ! the residuals: the laws on omega, the data at t = 0, the stream on
-  ! the box, the curve r = 1
-  if (enclosing) then
-     r_omega = continuous_residual(omega, [mass, momentum_x, momentum_y, pressure, plunge, pitch, lift_law, moment_law, &
-          &                                region_area - integral(one, over=omega % space())])
-  else
-     r_omega = continuous_residual(omega, [mass, momentum_x, momentum_y, pressure, plunge, pitch, lift_law, moment_law])
-  end if
+  ! the box, the curve r = 1. With the air viscous, the laws of a_c and
+  ! a_s, and no slip on the wall, the curve r = 0: the air's velocity is
+  ! the wall's, (a_c y - a_s x, -h_t - a_c x - a_s y) in the axes of the
+  ! stream
+  laws = [mass, momentum_x, momentum_y, pressure, plunge, pitch, lift_law, moment_law]
+  if (enclosing) laws = [laws, region_area - integral(one, over=omega % space())]
+  if (viscous) laws = [laws, a_c - alpha % derivative([t])*ca, a_s - alpha % derivative([t])*sa]
+  r_omega = continuous_residual(omega, laws)
   r_0     = continuous_residual(initial, [rho - rho_inf, u - U_inf, v, p - p_inf, h, h % derivative([t]), &
        &                                  alpha - alpha_0, alpha % derivative([t])])
   r_box   = continuous_residual(omega % submanifold([r], [1.0_dp]), [rho - rho_inf, u - U_inf, v, p - p_inf])
@@ -587,6 +702,12 @@ program pitching_plunging_airfoil
   lambda_0   = r_0 % multiplier('lambda_0', [x, y])
   lambda_box = r_box % multiplier('lambda_box', [t, theta])
   Lagrangian = lambda*r_omega + lambda_0*r_0 + lambda_box*r_box
+  if (viscous) then
+     omega_airfoil  = omega % submanifold([r], [0.0_dp])
+     r_airfoil      = continuous_residual(omega_airfoil, [u - a_c*y + a_s*x, v + h % derivative([t]) + a_c*x + a_s*y])
+     lambda_airfoil = r_airfoil % multiplier('lambda_airfoil', [t, theta])
+     Lagrangian     = Lagrangian + lambda_airfoil*r_airfoil
+  end if
 
   ! the quantities, each the integral over omega of an unknown of time
   ! alone times w = (1 - phi) / (area_phi T). w has the integral kappa
@@ -646,12 +767,12 @@ program pitching_plunging_airfoil
   M_h = discrete_minimizer(L_h, newton(elimination(dense_direct(equilibrated=.true., block_triangular=.true.)), &
        &                               chord=.true.))
 
-  ! the stream everywhere and the section at alpha_0, the estimate
-  if (enclosing) then
-     rest = continuous_field(omega, [rho_inf, U_inf, 0.0_dp, p_inf, 0.0_dp, alpha_0, 0.0_dp, 0.0_dp, box_area])
-  else
-     rest = continuous_field(omega, [rho_inf, U_inf, 0.0_dp, p_inf, 0.0_dp, alpha_0, 0.0_dp, 0.0_dp])
-  end if
+  ! the stream everywhere and the section at alpha_0, the estimate, a
+  ! value for each unknown in the order of its declaration
+  start = [rho_inf, U_inf, 0.0_dp, p_inf, 0.0_dp, alpha_0, 0.0_dp, 0.0_dp]
+  if (enclosing) start = [start, box_area]
+  if (viscous) start = [start, 0.0_dp, 0.0_dp]
+  rest     = continuous_field(omega, start)
   estimate = rest % discretize(omega_h)
   if (this_image() == 1) call set_verbosity(1)
   call L_h % minimize(estimate, solution, by=M_h)
@@ -827,7 +948,8 @@ contains
   ! times the motion, 0 at the box: (p - p_inf) div(psi) less
   ! rho psi . D(u, v) less eps grad psi : grad (u, v), div and grad
   ! those of the stream's axes, eps grad psi : grad (u, v) the same in
-  ! the frame's axes
+  ! the frame's axes. With the air viscous, less tau : grad psi, the
+  ! derivatives along the stream's axes X and Y.
   !===================================================================!
 
   function virtual_work(psi_1, psi_2) result(work)
@@ -840,6 +962,12 @@ contains
          & - rho*(psi_1*du + psi_2*dv) &
          & - eps*(psi_1 % derivative([x])*u % derivative([x]) + psi_1 % derivative([y])*u % derivative([y]) &
          &      + psi_2 % derivative([x])*v % derivative([x]) + psi_2 % derivative([y])*v % derivative([y]))
+    if (viscous) then
+       work = work - tau_XX*(ca*psi_1 % derivative([x]) + sa*psi_1 % derivative([y])) &
+            &      - tau_XY*(-sa*psi_1 % derivative([x]) + ca*psi_1 % derivative([y]) &
+            &                + ca*psi_2 % derivative([x]) + sa*psi_2 % derivative([y])) &
+            &      - tau_YY*(-sa*psi_2 % derivative([x]) + ca*psi_2 % derivative([y]))
+    end if
 
   end function virtual_work
 

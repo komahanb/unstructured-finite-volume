@@ -94,7 +94,7 @@
 ! summing to -4.8e-11 and -3.8e-11 against their own 3.7e-3 and
 ! 2.7e-3.
 !
-! A fourth argument bfgs discretizes the design by the expansion of
+! A further argument bfgs discretizes the design by the expansion of
 ! order zero: the gradients are those of the reverse sweeps alone, J's
 ! and each functional's of its own, and the hessian of the model their
 ! damped BFGS update, its cost apart from the number of design
@@ -102,7 +102,31 @@
 ! the expansion took 6, and the misfit at most 1e-4 in 15 where it
 ! took 13: the same designs, the multipliers to 6e-9 of the
 ! expansion's; the misfit at most 1e-6 is not reached in 50 iterations
-! by either.
+! by either. Alone, bfgs finds (0.50742082, -0.30664419) in 21
+! iterations where the expansion took 6.
+!
+! A further argument pin=v pins s1 at v, the design from (v, 0),
+!
+!      L + kappa (s1 - v),
+!
+! so that the iteration moves s2 alone, and kappa is minus the rate of
+! the least J along v. Pinned at the s1 found on 21 x 17,
+! 0.50742082515145959, s2 returns to -0.30664419248 from
+! -0.30664419258 in six iterations, and kappa = -1.29e-12 is dJ/ds1 by
+! the expansion, both within the iteration's tolerance. With bfgs,
+! pinned at its s1, 0.50742082112678832, s2 returns to -0.30664418686
+! from -0.30664418681 in 8 iterations, and kappa = -1.2e-14.
+! With scenarios the pin is stated in the scenario at the frequency
+! alone. kappa is then the stationarity of the sum in s1, minus the
+! rate of the least sum of the misfits along v. Pinned at the s1 the
+! scenarios found, 0.55289308449941410, s2 returns to -0.3480843885,
+! and kappa = -1.99e-12 is minus the sum of the misfits' derivatives
+! along s1, 1.98e-12, where the first misfit's own is 3.74e-3.
+! Pinned at v = 0.5, kappa = 4.8196451574e-5. Minus the central
+! differences of the least sum from 0.499 to 0.501 and from 0.4995 to
+! 0.5005 are 4.8196460131e-5 and 4.8196453139e-5, extrapolated in the
+! square of the step to 4.8196450808e-5, 7.7e-13 from kappa, within
+! the iteration's tolerance.
 !
 ! THE MINIMIZER M_h, paired with L_h (operation_minimization), printed
 ! before the iteration of the design by tree(M_h).
@@ -139,8 +163,8 @@ program euler_bernoulli_beam_optimization
   real(dp), parameter :: s_true(2) = [0.5_dp, -0.3_dp]
 
   integer  :: num_instants = 21, num_points = 17
-  real(dp) :: s1_max, misfit_max = 0.0_dp
-  logical  :: bounded = .false., scenarios = .false., quasi = .false.
+  real(dp) :: s1_max, misfit_max = 0.0_dp, s1_pin = 0.0_dp
+  logical  :: bounded = .false., scenarios = .false., quasi = .false., pinned = .false.
   character(len=32) :: item
 
   type(continuous_field)    :: misfit, stiffness, misfits(2), stiffnesses(2)
@@ -158,23 +182,25 @@ program euler_bernoulli_beam_optimization
      call get_command_argument(2, item)
      read(item, *) num_points
   end if
-  if (command_argument_count() >= 3) then
-     call get_command_argument(3, item)
+  ! the further arguments, each in any place after the first two; with
+  ! bfgs, the hessian of the design's iteration by the BFGS update of
+  ! the reverse sweeps' gradients
+  do k = 3, command_argument_count()
+     call get_command_argument(k, item)
      if (item(1:7) == 'misfit=') then
         read(item(8:), *) misfit_max
+     else if (item(1:4) == 'pin=') then
+        read(item(5:), *) s1_pin
+        pinned = .true.
      else if (trim(item) == 'scenarios') then
         scenarios = .true.
+     else if (trim(item) == 'bfgs') then
+        quasi = .true.
      else
         read(item, *) s1_max
         bounded = .true.
      end if
-  end if
-  ! with a fourth argument bfgs, the hessian of the design's iteration
-  ! by the BFGS update of the reverse sweeps' gradients
-  if (command_argument_count() >= 4) then
-     call get_command_argument(4, item)
-     quasi = trim(item) == 'bfgs'
-  end if
+  end do
 
   ! the convergence of every solve and of the design's iteration
   ! printed by image 1
@@ -199,6 +225,10 @@ program euler_bernoulli_beam_optimization
      if (this_image() == 1) print '(a, 2es24.16)', 'the sum of dJ/ds          = ', total(2:3)
      s_h = solutions(1) % fields(['s1', 's2'])
      if (this_image() == 1) print '(a, 2f14.10)', 's found     = ', s_h % value(1, 1), s_h % value(1, 2)
+     if (pinned) then
+        mu_h = solutions(1) % fields(['kappa'])
+        if (this_image() == 1) print '(a, es24.16)', 'kappa       = ', mu_h % value(1, 1)
+     end if
      stop
   end if
 
@@ -220,7 +250,10 @@ program euler_bernoulli_beam_optimization
   s_h = solution % fields(['s1', 's2'])
   if (this_image() == 1) print '(a, 2f12.8)', 's found     = ', s_h % value(1, 1), s_h % value(1, 2)
   if (this_image() == 1) print '(a, 2f12.8)', 'true s      = ', s_true
-  if (command_argument_count() >= 3) then
+  if (pinned) then
+     mu_h = solution % fields(['kappa'])
+     if (this_image() == 1) print '(a, es16.8)', 'kappa       = ', mu_h % value(1, 1)
+  else if (bounded .or. misfit_max > 0.0_dp) then
      mu_h = solution % fields(['mu'])
      if (this_image() == 1) print '(a, es16.8)', 'mu          = ', mu_h % value(1, 1)
   end if
@@ -256,16 +289,17 @@ contains
     type(discrete_manifold)     :: omega_h
     type(continuous_field)      :: t, x, s1, s2, w, w_true, exact
     type(continuous_field)      :: EI, EI_true, rhoA, moment, moment_true, load
-    type(continuous_field)      :: adjoint, lambda, lambda_0, lambda_L, mu
+    type(continuous_field)      :: adjoint, lambda, lambda_0, lambda_L, mu, kappa
     type(continuous_residual)   :: r, ic, bc_0, bc_L, bound
     type(continuous_lagrangian) :: Lagrangian
     real(dp) :: frequency
     integer  :: k
 
-    ! Omega = [0, L] x [0, T] x {(s1, s2)}, the design from (0, 0); its
-    ! faces at t = 0, x = 0 and x = L
+    ! Omega = [0, L] x [0, T] x {(s1, s2)}, the design from (0, 0), or
+    ! from (s1_pin, 0) where s1 is pinned; its faces at t = 0, x = 0 and
+    ! x = L
     omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region(interval(0.0_dp, L)), &
-         &                        design=[parameter('s1', 0.0_dp), parameter('s2', 0.0_dp)])
+         &                        design=[parameter('s1', s1_pin), parameter('s2', 0.0_dp)])
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     s1      = omega % coordinate('s1')
@@ -316,6 +350,13 @@ contains
        Lagrangian = misfit + adjoint*r + lambda*ic + lambda_0*bc_0 + lambda_L*bc_L
     end if
 
+    ! the pin of s1 when given, s1 - s1_pin = 0, paired with kappa; with
+    ! scenarios in the scenario at the frequency alone
+    if (pinned .and. harmonic == 1.0_dp) then
+       bound      = continuous_residual(omega % design(), [s1 - s1_pin])
+       kappa      = bound % multiplier('kappa')
+       Lagrangian = Lagrangian + kappa*bound
+    end if
     ! the bound on s1 when given, paired with mu >= 0
     if (bounded) then
        bound      = continuous_residual(omega % design(), [s1 - s1_max], inequality=.true.)

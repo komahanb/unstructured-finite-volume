@@ -454,7 +454,8 @@ module operation_lagrangian
      procedure, private :: inequalities_at
      procedure, private :: functional_inequalities
      procedure, private :: extrapolated
-     procedure, private :: place_inequality_multipliers
+     procedure, private :: place_design_multipliers
+     procedure, private :: pinned_coordinates
      procedure, private :: check_representations
      procedure, private :: num_represented
      procedure, private :: block_positions
@@ -1105,7 +1106,7 @@ contains
     type(stated_term)     , allocatable :: term(:)
     character(len=32)     , allocatable :: paired_with(:)
     integer                             :: k, j, i, f, whole_term, num_conditions, nf, highest, start_space
-    integer               , allocatable :: defined(:,:), tails(:), heads(:)
+    integer               , allocatable :: defined(:,:), tails(:), heads(:), pin(:)
     logical               , allocatable :: representation(:), reads(:), read_by(:)
     logical                             :: covering, projected
     type(expression)                    :: form
@@ -1339,23 +1340,21 @@ contains
                end if
              end associate
           end do
-       ! a condition on the design factor fixes the design coordinate
-       ! at the value the manifold states: nu - nu_0 = 0, one equation
+       ! an equality on the design pins design coordinates at the values
+       ! the manifold states: each equation nu_k - nu_k0 = 0, its slope
+       ! the k-th unit vector
        else if (image % condition(j) % manifold % is_design_factor()) then
-          if (size(image % condition(j) % equation) /= points % expansion % num_designs()) then
-             error stop 'operation_lagrangian: the condition on the design factor fixes every design coordinate, &
-                  &one equation per coordinate in the order of the coordinates'
-          end if
-          do i = 1, points % expansion % num_designs()
+          do i = 1, size(image % condition(j) % equation)
              call design_condition(image % condition(j) % equation(i), points % expansion % values(), given, slope)
              if (abs(given) > 1.0e-12_dp * max(1.0_dp, maxval(abs(points % expansion % values())))) then
-                error stop 'operation_lagrangian: the condition on the design factor is each design coordinate &
-                     &minus the value the manifold fixes it at, nu - nu_0'
+                error stop 'operation_lagrangian: an equality on the design is a design coordinate minus &
+                     &the value the manifold states for it, nu_k - nu_k0'
              end if
-             slope(i) = slope(i) - 1.0_dp
+             f = maxloc(abs(slope), dim=1)
+             slope(f) = slope(f) - 1.0_dp
              if (any(abs(slope) > 1.0e-12_dp)) then
-                error stop 'operation_lagrangian: the condition on the design factor is each design coordinate &
-                     &minus its value, equation k the k-th coordinate'
+                error stop 'operation_lagrangian: an equality on the design is one design coordinate minus &
+                     &its value, of slope one in that coordinate alone'
              end if
           end do
        end if
@@ -1395,6 +1394,11 @@ contains
     end if
 
     image % points = points
+    ! each design coordinate is pinned once at most
+    pin = image % pinned_coordinates()
+    if (any([(count(pin == pin(i)) > 1, i = 1, size(pin))])) then
+       error stop 'operation_lagrangian: a design coordinate is pinned by one equation at most'
+    end if
     if (image % manifold % with_time .neqv. allocated(time)) then
        error stop 'operation_lagrangian: the derivatives along time are approximated by a chain of &
             &families, given exactly when the manifold has a time coordinate'
@@ -1584,14 +1588,16 @@ contains
 
   !===================================================================!
   ! Minimizes the discrete residual: its zero at the design the image
-  ! states, or, when no condition is stated on the design, at the
-  ! design where dJ/ds = 0, the stationarity of L_h in the design once
-  ! the condition that would hold it is removed.
+  ! states, or, where a design coordinate has no pin, at the design
+  ! where dJ/ds = 0 along the free coordinates, the stationarity of L_h
+  ! in the design once the pins that would fix them are removed.
   !
   !      continued differs   minimize a copy with continued set
   !      a placement         placement_iteration
-  !      a fixed design      zero_at_design
-  !      a free design       design_iteration, Newton's iteration on s
+  !      every coordinate    zero_at_design
+  !        pinned
+  !      a free coordinate   design_iteration, Newton's iteration on s
+  !        or an inequality
   !
   ! Free design. The design is found by Newton's iteration on s from
   ! the value the manifold states, each iterate the zero with the
@@ -1616,8 +1622,20 @@ contains
   ! and no inequality exceeds 1e-12 of its scale. The multipliers are
   ! returned under the inequality's name, those of the design returned:
   ! the stationarity of L = J + mu . c in the design there, by least
-  ! squares on the active inequalities. Invalid input: an inequality
-  ! and an equality on the design factor together.
+  ! squares on the active inequalities.
+  !
+  ! Pins. An equality on the design pins design coordinates at the
+  ! values the manifold states, nu_k - nu_k0 = 0. The step is along
+  ! the free coordinates alone: a pinned one has a zero gradient, the
+  ! unit row and column in the hessian, and a zero column in A. The
+  ! multiplier of each pin is returned under its name, the stationarity
+  ! of L in its coordinate, minus the rate of the least J along nu_k0,
+  ! the free coordinates found again at each value:
+  !
+  !      lambda_k = -(dJ/dnu_k + (A^T mu)_k)
+  !
+  ! With every coordinate pinned the iteration ends at its first
+  ! iterate, where each inequality is met with mu = 0.
   !
   ! An inequality on a functional of the state (an integral or a smooth
   ! maximum over the manifold) has its value and its gradient from the
@@ -1685,16 +1703,12 @@ contains
        call this % placement_iteration(estimate, solution, checkpoint, snapshots, by=by)
        return
     end if
-    if (.not. free_design(this)) then
-       if (any(this % condition % inequality)) then
-          error stop 'operation_lagrangian: an inequality bounds a free design; an equality on the design &
-               &factor fixes it and leaves the inequality nothing to bound'
-       end if
+    if (.not. free_design(this) .and. .not. any(this % condition % inequality)) then
        call this % zero_at_design(estimate, solution, checkpoint, snapshots, by=by)
        return
     end if
     if (.not. (allocated(this % objective) .and. this % with_adjoint)) then
-       error stop 'operation_lagrangian: a design on which no condition is stated is free, and is found where &
+       error stop 'operation_lagrangian: a design coordinate that no pin fixes is free, and is found where &
             &dJ/ds = 0, which requires an objective and the equations paired with their multiplier'
     end if
     iterate(1) = this
@@ -3226,18 +3240,23 @@ contains
 
   !===================================================================!
   ! Minimizes several Lagrangians on one design, on manifolds of the
-  ! same design coordinates, each with its own estimate and solution,
-  ! the design free in every one: the scenarios of one design. The
+  ! same design coordinates, each with its own estimate and solution:
+  ! the scenarios of one design. The
   ! design is found where the sum of the Lagrangians is stationary in
   ! it: the sum of their objectives, any of which may have none, least
   ! under the inequalities of all, by the iteration of minimize, every
   ! Lagrangian's forward and reverse sweeps at each iterate and its
-  ! multipliers returned with its solution.
+  ! multipliers returned with its solution. A coordinate a pin of any
+  ! of them fixes does not move. Where one Lagrangian pins it, the
+  ! pin's multiplier is the stationarity of the sum in the coordinate,
+  ! minus the rate of the least sum of the objectives along its value.
+  ! Where several pin it, each pin's multiplier is its own Lagrangian's
+  ! share, and their sum is that rate.
   !
   !      L = L_1 + L_2 + ... on one design s,    dL/ds = 0
   !
-  ! Invalid input: Lagrangians of different design coordinates, one
-  ! with an equality on the design, or none with an objective.
+  ! Invalid input: Lagrangians of different design coordinates, or none
+  ! with an objective.
   !===================================================================!
 
   subroutine minimize_together(lagrangians, estimates, solutions, checkpoint, snapshots, continued, by)
@@ -3259,9 +3278,6 @@ contains
     do k = 1, size(iterates)
        call iterates(k) % validate()
        if (present(continued)) iterates(k) % continued = continued
-       if (.not. free_design(iterates(k))) then
-          error stop 'operation_lagrangian: Lagrangians minimized together have a free design, no equality on it'
-       end if
        if (.not. iterates(k) % with_adjoint) then
           error stop 'operation_lagrangian: Lagrangians minimized together have their equations paired with their &
                &multiplier'
@@ -3321,11 +3337,15 @@ contains
   !        gradient         -(kappa_1 + kappa_2 + ...), less each
   !                         functional's gradient times its multiplier
   !        hessian          the expansion's, or the BFGS update's
+  !        pins             a pinned coordinate's gradient zero, its
+  !                         hessian the unit's, its column of A zero
   !        refused          back to the design accepted, the step at
   !                         most half as long, the shift raised
   !        the step         quadratic_step under the inequalities
   !                         c + A d <= (1 - theta) max(c, 0)
-  !        the end          |dJ/ds + A^T mu| < tolerance, every c <= 0
+  !        the end          |dJ/ds + A^T mu| < tolerance, every c <= 0;
+  !                         each pin's multiplier -(dJ/dnu_k + (A^T mu)_k),
+  !                         of the sum where one residual pins nu_k
   !===================================================================!
 
   subroutine design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by)
@@ -3340,7 +3360,8 @@ contains
     real(dp), allocatable :: kappa(:,:), gradient(:), hessian(:,:), c(:), a(:,:), step(:), mu(:), weight(:)
     real(dp), allocatable :: accepted(:), accepted_gradient(:), accepted_hessian(:,:), accepted_c(:), accepted_a(:,:)
     real(dp), allocatable :: ck(:), ak(:,:), functional_kappa(:,:), quasi_hessian(:,:), penalty(:)
-    integer , allocatable :: active(:), first(:)
+    real(dp), allocatable :: own(:,:), whole_a(:,:), lambda(:)
+    integer , allocatable :: active(:), first(:), pin(:), pins(:)
     logical , allocatable :: of_state(:)
     real(dp)              :: tolerance, stationarity, objective, accepted_objective, shift, reach, predicted, decrease
     real(dp)              :: reduction, limit, theta
@@ -3361,7 +3382,15 @@ contains
        end if
     end do
     n = iterates(1) % points % expansion % num_designs()
-    allocate(gradient(n), hessian(n, n), quasi_hessian(n, n), source=0.0_dp)
+    allocate(gradient(n), hessian(n, n), quasi_hessian(n, n), own(n, size(iterates)), source=0.0_dp)
+    ! the coordinates a pin of any residual fixes, pins(j) the number of
+    ! residuals that pin the coordinate j
+    allocate(pins(n), source=0)
+    do k = 1, size(iterates)
+       pin = iterates(k) % pinned_coordinates()
+       pins(pin) = pins(pin) + 1
+    end do
+    pin = pack([(j, j = 1, n)], pins > 0)
     tolerance = 0.0_dp
     ! the inequalities of every residual in turn, first(k) the first of
     ! the k-th residual's
@@ -3396,9 +3425,9 @@ contains
           end if
           c = [c, ck]
           a = reshape([transpose(a), transpose(ak)], [size(c), n], order=[2, 1])
-          ! the gradient of J: the Lagrangian's less the functionals' times
-          ! the multipliers the reverse sweep read
-          gradient = gradient - kappa(:, 0)
+          ! each residual's gradient of J: the Lagrangian's less the
+          ! functionals' times the multipliers the reverse sweep read
+          own(:, k) = -kappa(:, 0)
           if (.not. quasi) then
              do j = 1, n
                 hessian(:, j) = hessian(:, j) - kappa(:, iterates(k) % points % expansion % column(j, 1))
@@ -3414,13 +3443,38 @@ contains
        if (verbosity >= 1 .and. (size(of_state) > 0 .or. quasi)) &
             & print '(a, i0, a, es24.16, a, *(es24.16))', 'design iterate ', iteration, '  J = ', objective, &
             & '  c = ', c
-       if (any(of_state) .and. .not. quasi) gradient = gradient - matmul(weight, a)
+       if (any(of_state) .and. .not. quasi) then
+          do k = 1, size(iterates)
+             own(:, k) = own(:, k) - matmul(weight(first(k):first(k + 1) - 1), a(first(k):first(k + 1) - 1, :))
+          end do
+       end if
+       gradient = sum(own, dim=2)
        if (quasi) hessian = quasi_hessian
+       ! a pinned coordinate does not move: its gradient zero, its row and
+       ! column of the hessian the unit's, its column of A zero
+       whole_a = a
+       gradient(pin) = 0.0_dp
+       hessian(pin, :) = 0.0_dp
+       hessian(:, pin) = 0.0_dp
+       do j = 1, size(pin)
+          hessian(pin(j), pin(j)) = 1.0_dp
+       end do
+       a(:, pin) = 0.0_dp
+       if (all(pins > 0) .and. size(c) > 0) then
+          if (maxval(c) > 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))) then
+             error stop 'operation_lagrangian: every design coordinate is pinned and an inequality on the design is &
+                  &not met: no free coordinate can meet it'
+          end if
+       end if
        if (iteration == 1) tolerance = 1.0e-10_dp * max(1.0_dp, norm2(gradient))
        if (size(c) == 0 .and. .not. quasi) then
           if (verbosity >= 1) print '(a, i0, a, es12.4, a, *(es24.16))', 'design iteration ', iteration, &
                & '  |dJ/ds| = ', norm2(gradient), '  s = ', iterates(1) % points % expansion % at
-          if (norm2(gradient) < tolerance) return
+          if (norm2(gradient) < tolerance) then
+             mu = [real(dp) ::]
+             call place_multipliers()
+             return
+          end if
           do k = 1, size(iterates)
              iterates(k) % points % expansion % at = iterates(k) % points % expansion % at &
                   & - linear_solution(hessian, gradient)
@@ -3505,9 +3559,7 @@ contains
           active = pack([(j, j = 1, size(c))], mu > 0.0_dp)
           if (size(active) > 0) mu(active) = linear_solution(matmul(a(active, :), transpose(a(active, :))), &
                & -matmul(a(active, :), gradient))
-          do k = 1, size(iterates)
-             call iterates(k) % place_inequality_multipliers(mu(first(k):first(k + 1) - 1), solutions(k))
-          end do
+          call place_multipliers()
           return
        end if
        ! each penalty at least twice its multiplier, and the decrease of
@@ -3524,6 +3576,28 @@ contains
     write(message, '(a,i0,a)') 'operation_lagrangian: Newton''s iteration on the free design did not reach &
          &dJ/ds = 0 in ', MAX_DESIGN_ITERATIONS, ' iterations'
     error stop trim(message)
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Writes each residual's multipliers of the design into its
+    ! solution: the inequalities' mu, and each pin's, the stationarity
+    ! of L in its coordinate, lambda_k = -(dJ/dnu_k + (A^T mu)_k).
+    ! lambda_k is the sum's where one residual pins nu_k, and each
+    ! residual's own share where several do.
+    !-----------------------------------------------------------------!
+
+    subroutine place_multipliers()
+
+      do k = 1, size(iterates)
+         own(:, k) = own(:, k) + matmul(mu(first(k):first(k + 1) - 1), whole_a(first(k):first(k + 1) - 1, :))
+      end do
+      do k = 1, size(iterates)
+         lambda = -merge(sum(own, dim=2), own(:, k), pins == 1)
+         call iterates(k) % place_design_multipliers(mu(first(k):first(k + 1) - 1), lambda, solutions(k))
+      end do
+
+    end subroutine place_multipliers
 
   end subroutine design_iteration
 
@@ -3601,38 +3675,50 @@ contains
   end function functional_inequalities
 
   !===================================================================!
-  ! Writes the multipliers of the inequalities into the solution, each
-  ! a function on the design factor: its value at every point
+  ! Writes the multipliers of the conditions on the design into the
+  ! solution, each a function on the design: its value at every point.
+  ! mu is the inequalities' multipliers in the order stated.
+  ! lambda is the pins' multipliers by the coordinate each fixes.
   !===================================================================!
 
-  subroutine place_inequality_multipliers(this, mu, solution)
+  subroutine place_design_multipliers(this, mu, lambda, solution)
 
     class(discretization)     , intent(in)    :: this
-    real(dp)                  , intent(in)    :: mu(:)
+    real(dp)                  , intent(in)    :: mu(:), lambda(:)
     type(discrete_field)      , intent(inout) :: solution
 
-    integer :: j, i, m, column, first
+    integer, allocatable :: pin(:)
+    real(dp)             :: multiplier
+    integer              :: j, i, m, p, column, first
 
+    pin = this % pinned_coordinates()
     m = 0
+    p = 0
     do j = 1, size(this % condition)
-       if (.not. this % condition(j) % inequality) cycle
+       if (.not. this % condition(j) % manifold % is_design_factor()) cycle
        first = 1
        do i = 1, size(this % condition(j) % equation)
-          m = m + 1
+          if (this % condition(j) % inequality) then
+             m = m + 1
+             multiplier = mu(m)
+          else
+             p = p + 1
+             multiplier = lambda(pin(p))
+          end if
           if (.not. this % condition(j) % paired) cycle
           ! the i-th column of the multiplier's name
           do column = first, size(solution % name)
              if (trim(solution % name(column)) == trim(this % condition(j) % multiplier % name)) exit
           end do
           first = column + 1
-          solution % value(:, column) = mu(m)
+          solution % value(:, column) = multiplier
           if (allocated(solution % jet) .and. allocated(solution % slot)) then
-             solution % jet(solution % slot(column), :, 1) = mu(m)
+             solution % jet(solution % slot(column), :, 1) = multiplier
           end if
        end do
     end do
 
-  end subroutine place_inequality_multipliers
+  end subroutine place_design_multipliers
 
   !===================================================================!
   ! Returns the step of the design under its inequalities: the
@@ -3866,23 +3952,45 @@ contains
   end function shifted
 
   !===================================================================!
-  ! Returns whether the design is free: a design on which no equality
-  ! is stated
+  ! Returns whether the design is free: a design with a coordinate no
+  ! pin fixes
   !===================================================================!
 
   logical function free_design(this)
 
     class(discretization)     , intent(in) :: this
 
-    integer :: j
-
     free_design = this % manifold % with_design
-    do j = 1, size(this % condition)
-       if (this % condition(j) % manifold % is_design_factor() .and. .not. this % condition(j) % inequality) &
-            & free_design = .false.
-    end do
+    if (free_design) free_design = size(this % pinned_coordinates()) < this % points % expansion % num_designs()
 
   end function free_design
+
+  !===================================================================!
+  ! Returns the coordinate each pin fixes, in the order of the
+  ! equalities on the design and of their equations: pin(m) = k
+  ! where the m-th equation is nu_k - nu_k0, its slope the k-th unit
+  ! vector (design_condition)
+  !===================================================================!
+
+  function pinned_coordinates(this) result(pin)
+
+    class(discretization)     , intent(in) :: this
+    integer, allocatable                   :: pin(:)
+
+    real(dp), allocatable :: slope(:)
+    real(dp)              :: given
+    integer               :: j, i
+
+    allocate(pin(0))
+    do j = 1, size(this % condition)
+       if (this % condition(j) % inequality .or. .not. this % condition(j) % manifold % is_design_factor()) cycle
+       do i = 1, size(this % condition(j) % equation)
+          call design_condition(this % condition(j) % equation(i), this % points % expansion % values(), given, slope)
+          pin = [pin, maxloc(abs(slope), dim=1)]
+       end do
+    end do
+
+  end function pinned_coordinates
 
   !===================================================================!
   ! Returns whether the expansions are along the design coordinates,
@@ -4909,7 +5017,8 @@ contains
     integer                   , intent(inout) :: slot(:)
 
     real(dp), allocatable :: at(:,:,:), whole(:,:,:), in_time(:,:,:), on_face(:,:,:), unit(:,:,:)
-    integer               :: nf, ninst, ncells, nm, e, g, j, f, k, c, col, law(3)
+    integer , allocatable :: pin(:)
+    integer               :: nf, ninst, ncells, nm, e, g, j, f, k, c, p, col, law(3)
 
     nf     = this % manifold % num_unknowns
     ninst  = this % points % num_instants()
@@ -4932,19 +5041,23 @@ contains
     end do
     ! the conditions', each equation its column where it is paired;
     ! g counts the equations on the time factor and the faces of the
-    ! region, e those on the faces of time
+    ! region, e those on the faces of time, p the pins, the p-th of the
+    ! coordinate pin(p)
+    pin = this % pinned_coordinates()
     g = 0
     e = 0
+    p = 0
     do j = 1, size(this % condition)
        associate (term => this % condition(j))
          do f = 1, size(term % equation)
             if (term % manifold % is_design_factor()) then
+               if (.not. term % inequality) p = p + 1
                if (.not. term % paired) cycle
                at = 0.0_dp
                if (.not. term % inequality) then
                   do k = 1, ninst
                      do c = 1, ncells
-                        at(k, c, :) = design_multiplier(f, :)
+                        at(k, c, :) = design_multiplier(pin(p), :)
                      end do
                   end do
                end if

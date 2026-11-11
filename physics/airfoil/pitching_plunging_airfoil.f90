@@ -417,30 +417,31 @@
 ! constant of omega, or a coordinate p of the design that starts at its
 ! value v (<parameter>_design). A given parameter is a pinned one whose
 ! pin is eliminated.
-! With rate, the coordinate is pinned at v by the pair of laws
-! v - p <= 0 and p - v <= 0, paired with pi_<parameter> = (pi_1, pi_2)
-! >= 0, and the rate of J along it is pi_1 - pi_2.
-! The library states an equality on the design factor only for every
-! coordinate at once. So the pair lets a parameter be pinned beside
-! free coordinates.
+! With rate, the coordinate is pinned at v by the law p - v = 0, paired
+! with pi_<parameter>, minus the rate of J along v.
 ! With free, the coordinate is the design, at least <parameter>_least
 ! and, where <parameter>_most is above it, at most <parameter>_most,
 ! each paired with mu_<parameter> >= 0.
 ! A parameter moves no point of the method. So a design of the section
 ! alone is stated with the air viscous too.
 !
-!      L = J + ... + pi_p . (v - p, p - v) + mu_p . (p_least - p, p - p_most)
+!      L = J + ... + pi_p (p - v) + mu_p . (p_least - p, p - p_most)
 !
 ! At 2 spans a side, 21 instants to T = 2, the pitch locked at 0,
 ! h_0 = 0.01, reduced_speed 0.5, zeta_h = 0.1, the window after t = 0.5
 ! and J the harvested power, both pinned: the rate of J along zeta_h is
 ! 4.7977406e-3, and kappa times the central difference of the power
 ! from 0.099 to 0.101 is 4.79779e-3; along reduced_speed -3.6845354e-3,
-! and from 0.499 to 0.501 -3.68461e-3. The design takes one step.
+! and from 0.499 to 0.501 -3.68461e-3. With every coordinate pinned
+! the design takes no step.
 ! With zeta_h free in [0, 2], the most power, and reduced_speed pinned,
-! the design takes 13 iterates to zeta_h = 0.63977626, both bounds
+! the design takes 13 iterates to zeta_h = 0.63977628, both bounds
 ! inactive, where the power is 1.3027816e-3, against 1.3021967e-3 at
 ! 0.6 and 1.3022775e-3 at 0.68.
+! There the rate of J along reduced_speed is 3.4222145e-3. With the
+! design found again at 0.499 and 0.501, and at 0.4995 and 0.5005, the
+! central differences of J are 3.4222075e-3 and 3.4222127e-3,
+! extrapolated in the square of the step to 3.4222145e-3.
 !
 ! The setup. Each entry of the setup is declared once, with its group,
 ! its default, its bounds and its meaning (telemetry_link).
@@ -1081,16 +1082,14 @@ program pitching_plunging_airfoil
         Lagrangian = Lagrangian + mu_law*law
      end do
      ! each parameter of the section that is a coordinate of the design:
-     ! with rate, its pin at the setup's value, paired with pi_<parameter>,
-     ! minus the rate of J along it; free, at least <parameter>_least and
-     ! at most <parameter>_most where that is above it, paired with
-     ! mu_<parameter> >= 0
+     ! with rate, its pin p - v = 0 at the setup's value, paired with
+     ! pi_<parameter>, minus the rate of J along it; free, at least
+     ! <parameter>_least and at most <parameter>_most where that is above
+     ! it, paired with mu_<parameter> >= 0
      do j = 1, size(section_names)
         select case (section_pin(j))
         case ('rate')
-           law        = continuous_residual(omega % design(), [section_value(j) - section_parameter(j), &
-                &                                              section_parameter(j) - section_value(j)], &
-                &                           inequality=.true.)
+           law        = continuous_residual(omega % design(), [section_parameter(j) - section_value(j)])
            mu_law     = law % multiplier('pi_' // trim(section_names(j)))
            Lagrangian = Lagrangian + mu_law*law
         case ('free')
@@ -1366,10 +1365,11 @@ contains
        call link % put('given', section_value(j))
        call link % put('found', found_h % value(1, n))
        if (section_pin(j) == 'rate') then
+          ! the rate 0 - pi, so that a rate of zero has no sign
           print '(2x, a15, 4es16.7)', section_names(j), section_value(j), found_h % value(1, n), &
-               & pin_h % value(1, 2) - pin_h % value(1, 1), pin_h % value(1, 1) - pin_h % value(1, 2)
-          call link % put('pi', pin_h % value(1, 2) - pin_h % value(1, 1))
-          call link % put('rate', pin_h % value(1, 1) - pin_h % value(1, 2))
+               & pin_h % value(1, 1), 0.0_dp - pin_h % value(1, 1)
+          call link % put('pi', pin_h % value(1, 1))
+          call link % put('rate', 0.0_dp - pin_h % value(1, 1))
        else
           multiplier = 0.0_dp
           multiplier(1) = pin_h % value(1, 1)

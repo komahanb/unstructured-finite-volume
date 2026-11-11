@@ -485,7 +485,8 @@ contains
   ! along it, at the product of Gauss-Legendre rules of p + 1 points in
   ! the other parameters, the patch's basis there (jets_at), the face's
   ! measure and the outward normal (conormal), the span's tangents
-  ! along the other parameters its own. An intersection of faces of the
+  ! along the other parameters its own, and the patch's parameters at
+  ! each site. An intersection of faces of the
   ! region is the intersections of faces of the patches that hold it
   ! (patch_intersection), a corner the first patch's.
   !===================================================================!
@@ -667,6 +668,7 @@ contains
       nl = this % width
       allocate(set % node(nl, nsites), set % weight(1, nsites), set % position(n, 1, nsites))
       allocate(set % basis(0:size(beta, 2) - 1, 0:0, nl, 1, nsites), set % normal(n, nsites), source=0.0_dp)
+      allocate(set % parameter(d, nsites))
       allocate(u(d), e_face(d, d - 1))
       ns = 0
       do i1 = 1, merge(span(1), 1, size(other) >= 1)
@@ -699,6 +701,7 @@ contains
                set % weight(1, ns)      = rule % weight(q) * measure
                set % position(:, 1, ns) = patch % position_at(u)
                set % normal(:, ns)      = normal(1:n)
+               set % parameter(:, ns)   = u
                do k = 1, size(beta, 2)
                   set % basis(k - 1, 0, 1:m, 1, ns) = jets(k, :, 1)
                end do
@@ -952,7 +955,8 @@ contains
   !===================================================================!
   ! Returns the quadratures of faces or intersections as one, the sites
   ! of each in turn, a site of fewer nodes repeating its first past its
-  ! own with no basis there
+  ! own with no basis there; the patches' parameters at the sites where
+  ! every piece states them, of one count
   !===================================================================!
 
   function joined(pieces, derivatives) result(set)
@@ -973,6 +977,11 @@ contains
     call set % indexed()
     allocate(set % node(nl, ns), set % weight(1, ns), set % position(n, 1, ns), set % normal(n, ns))
     allocate(set % basis(0:nb - 1, 0:0, nl, 1, ns), source=0.0_dp)
+    if (all([(allocated(pieces(p) % parameter), p = 1, size(pieces))])) then
+       if (all([(size(pieces(p) % parameter, 1) == size(pieces(1) % parameter, 1), p = 1, size(pieces))])) then
+          allocate(set % parameter(size(pieces(1) % parameter, 1), ns))
+       end if
+    end if
     at = 0
     do p = 1, size(pieces)
        m = size(pieces(p) % node, 1)
@@ -983,6 +992,7 @@ contains
           set % weight(1, at)               = pieces(p) % weight(1, s)
           set % position(:, 1, at)          = pieces(p) % position(:, 1, s)
           set % normal(:, at)               = pieces(p) % normal(:, s)
+          if (allocated(set % parameter)) set % parameter(:, at) = pieces(p) % parameter(:, s)
           set % basis(:, 0, 1:m, 1, at)     = pieces(p) % basis(:, 0, :, 1, s)
        end do
     end do

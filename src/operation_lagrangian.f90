@@ -69,8 +69,9 @@ module operation_lagrangian
   use operation_expression              , only : flux_form, coefficient_form, on_domain, paired
   use operation_expression              , only : operator(+), operator(-), operator(*), unknown, partial_derivative
   use operation_expression              , only : expression_vertex, VERTEX_LEAF, ARGUMENT_STATE, FIRST_COORDINATE
+  use operation_expression              , only : ARGUMENT_COORDINATE
   use operation_expression              , only : ALONG_SEVERAL, orders_of
-  use operation_expression              , only : ARGUMENT_DESIGN, total_derivative, partial_in_design
+  use operation_expression              , only : ARGUMENT_DESIGN, total_derivative, partial_in_design, coordinate
   use operation_domain                  , only : continuous_domain, discrete_domain
   use util_derivative_terms             , only : max_subset_width, derivative_terms, mixed_partial, coefficient, symmetric_terms
   use util_derivative_terms             , only : value
@@ -478,6 +479,7 @@ module operation_lagrangian
      procedure, private :: face_row_moment
      procedure, private :: face_rows_of
      procedure, private :: natural_load
+     procedure, private :: reads_normal
      procedure, private :: space_face_relation
      procedure, private :: face_relation
      procedure, private :: condition_relation
@@ -1195,6 +1197,14 @@ contains
               &residual; equations = ', size(t % equation), ', unknowns = ', nf
          error stop trim(message)
       end if
+      ! the normal is of a face, read by a condition there
+      do j = 1, nf
+         form = t % equation(j) % graph(1)
+         if (form % num_position_coordinates() >= t % manifold % normal_coordinate(1)) then
+            error stop 'operation_lagrangian: a law reads the normal of a face; the normal is data of a condition on &
+                 &the face'
+         end if
+      end do
       ! the laws and the unknowns they read, the pattern of the rows
       allocate(tails(0), heads(0))
       highest = 0
@@ -1283,6 +1293,16 @@ contains
        if (image % condition(j) % manifold % on_chart() .and. .not. allocated(image % elements)) then
           error stop 'operation_lagrangian: a condition on a face of the chart is stated by a method that &
                &projects, over the patch the chart maps'
+       end if
+       ! the normal of a face is read at the sites of its quadrature
+       if (image % condition(j) % manifold % is_space_face() .and. .not. allocated(image % elements)) then
+          do i = 1, size(image % condition(j) % equation)
+             form = image % condition(j) % equation(i) % graph(1)
+             if (form % num_position_coordinates() >= image % condition(j) % manifold % normal_coordinate(1)) then
+                error stop 'operation_lagrangian: a condition that reads the normal of its face is stated through &
+                     &the quadrature of the face, by a method that projects'
+             end if
+          end do
        end if
        ! where the points move with the design, a condition on a face of
        ! the region reads the values at its nodes, with data of time
@@ -10454,8 +10474,19 @@ contains
   !
   ! On a face where a parameter of the chart takes a value the normal is
   ! along no axis, and a derivative of the order m along the axes reads
-  ! the order m along it. Such a face states traces alone: a flux there
-  ! is invalid input, its normal not stated.
+  ! the order m along it. A flux there is stated with the face's normal
+  ! n (normal, operation_manifold), the force along it, sum over the
+  ! axes a of n_a F_a, conjugate to the multiplier of a law of the
+  ! second order: of plane stress on the inner circle of a ring,
+  !
+  !      s_xx n_x + s_xy n_y + p n_x,   s_xy n_x + s_yy n_y + p n_y.
+  !
+  ! A condition that reads the normal is natural on any face. Invalid
+  ! input: a flux on a face of the chart that does not read the normal.
+  ! Not stated: a condition that reads the normal and states a trace,
+  ! the normal at the nodes of the face; one on an intersection of
+  ! faces; and one of a law of an order above 2, whose force along a
+  ! curved face reads the multiplier's derivatives along it.
   !===================================================================!
 
   logical function natural_condition(this, j, i) result(natural)
@@ -10464,10 +10495,10 @@ contains
     integer              , intent(in) :: j, i
 
     integer , allocatable :: column_of(:), leaves(:,:), meet(:), alpha(:)
-    real(dp), allocatable :: slopes(:)
+    real(dp), allocatable :: slopes(:), position(:)
     real(dp)              :: given
     integer               :: c, start
-    logical               :: chart
+    logical               :: chart, along_normal
 
     chart = this % condition(j) % manifold % on_chart()
     start = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
@@ -10475,23 +10506,65 @@ contains
     if (allocated(this % condition(j) % manifold % meets_axis)) then
        meet = [meet, this % condition(j) % manifold % meets_axis - start + 1]
     end if
+    ! a condition that reads the normal, at a normal and parameters of
+    ! the chart of ones, which no slope of the force cancels
+    along_normal = this % reads_normal(j, i)
+    position     = this % points % position(1)
+    if (along_normal) then
+       position = [position, spread(1.0_dp, 1, this % condition(j) % manifold % normal_coordinate(1) - 1 &
+            & - size(position)), spread(1.0_dp, 1, 3)]
+    end if
     call this % condition_relation(this % condition(j) % equation(i), this % points % expansion % values(), &
-         & this % points % position(1), column_of, slopes, given, leaves)
+         & position, column_of, slopes, given, leaves)
     natural = .false.
     do c = 1, size(column_of)
        alpha = this % leaf_axes(leaves(:, c))
-       if (chart) then
+       if (chart .or. along_normal) then
           if (sum(alpha) > this % elements % stated) natural = .true.
        else
           if (sum(alpha(meet)) > this % elements % stated) natural = .true.
        end if
     end do
-    if (natural .and. chart) then
-       error stop 'operation_lagrangian: a condition on a face of the chart states a trace; a flux there reads &
-            &the face''s normal, which is not stated'
+    if (along_normal) then
+       if (allocated(this % condition(j) % manifold % meets_axis)) then
+          error stop 'operation_lagrangian: a condition that reads the normal of its face states the force along &
+               &it; on an intersection of faces the force is conjugate to the product of their normals, and the &
+               &normal of an intersection is not stated'
+       end if
+       if (.not. natural) then
+          error stop 'operation_lagrangian: a condition that reads the normal of its face states the force of a &
+               &law''s fluxes along it; this one states a trace, which fixes the field at the nodes of the face, &
+               &where the normal is not stated'
+       end if
+       if (this % elements % stated > 0) then
+          error stop 'operation_lagrangian: a condition that reads the normal of its face states the force &
+               &conjugate to the multiplier of a law of the second order; the force of a law of a higher order &
+               &along a curved face reads the derivatives of the multiplier along the face, which are not stated'
+       end if
+    else if (natural .and. chart) then
+       error stop 'operation_lagrangian: a flux on a face of the chart is along the face''s normal, which is along &
+            &no axis there; state the force with the normal, n = face % normal()'
     end if
 
   end function natural_condition
+
+  !===================================================================!
+  ! Returns whether equation i of condition j reads the normal of its
+  ! face, a coordinate from the face's normal_coordinate(1) on
+  ! (operation_manifold)
+  !===================================================================!
+
+  logical function reads_normal(this, j, i)
+
+    class(discretization), intent(in) :: this
+    integer              , intent(in) :: j, i
+
+    type(expression) :: form
+
+    form         = this % condition(j) % equation(i) % graph(1)
+    reads_normal = form % num_position_coordinates() >= this % condition(j) % manifold % normal_coordinate(1)
+
+  end function reads_normal
 
   !===================================================================!
   ! Returns the order along time of the component the i-th equation of
@@ -11424,7 +11497,15 @@ contains
   !      F_i = sum over g of (-1)^(|i| + |A| - 1 + |alpha|) d_A^(alpha_A - 1 - i) d^alpha' flux(g),
   !
   ! at the corner of Kirchhoff's plate -2 M_xy, conjugate to lambda.
-  ! Data that read a design coordinate nu have their rate in it, the
+  ! A condition that reads the face's normal n states the force along
+  ! it conjugate to the multiplier of a law of the second order, the
+  ! sum over the axes a of n_a F_0 on the face of a,
+  !
+  !      F = sum over a of n_a sum over g tested by d_a lambda of -flux(g),
+  !
+  ! the normal at each site the outward normal of the face's quadrature,
+  ! and its term's work w_s phi_i(x_s) / moment D(t, x_s), the normal in
+  ! the force. Data that read a design coordinate nu have their rate in it, the
   ! load's design partial, alpha's own rate among it,
   !
   !      dD/dnu = dF_k(0)/dnu - (dr(0)/dnu) / alpha + r(0) (dalpha/dnu) / alpha^2,
@@ -11457,7 +11538,7 @@ contains
     real(dp), allocatable    :: rate(:), rate_slopes(:), force_slopes(:)
     real(dp)                 :: given, flux_given, alpha, data, outward, rate_given, force_given, alpha_rate, factor
     integer                  :: reference, flux_reference
-    logical                  :: designed, affine
+    logical                  :: designed, affine, along_normal
     integer                  :: j, i, g, a, b, r, q, dk, start, top, face_axis, m, s, node, k, f, highest, c
     logical                  :: found, formed, summed
 
@@ -11504,6 +11585,14 @@ contains
              error stop 'operation_lagrangian: a natural condition enters the law''s rows through a quadrature of &
                   &the face, which the method states none of'
           end if
+          ! the parameters of the chart at the sites, those of the patch
+          ! the face's quadrature states
+          if (this % reads_normal(j, i) .and. reads_chart(condition)) then
+             if (.not. chart_at_sites()) then
+                error stop 'operation_lagrangian: a condition reads the parameters of the chart at the sites of its &
+                     &face, which the method states where the chart is the parameters of one patch'
+             end if
+          end if
           ! the force the condition states: of the multiplier of a law,
           ! the one conjugate on the faces of the axes meet to its
           ! derivative of the orders order(q) along each, the sum over
@@ -11517,60 +11606,92 @@ contains
           ! alpha' the group's derivatives along the other axes; on one
           ! face of the axis a, F_k = sum of (-1)^(k + |alpha|)
           ! d_a^(alpha_a - 1 - k) d^alpha' G_g
-          position = positions(:, graph % vertex_of(1, on_face(1)))
-          position(size(position) - this % points % dimension + 1:) = faces % position(:, 1, 1)
+          along_normal = this % reads_normal(j, i)
+          position     = site_position(positions(:, graph % vertex_of(1, on_face(1))), 1)
           call affine_part(condition, values, position, slopes, given, leaves)
           a     = meet(1)
           found = .false.
-          do f = 1, maxval(this % tested(1, :))
-             allocate(order(size(meet)), source=0)
-             do
+          if (along_normal) then
+             ! the force along the normal: of each law, the sum over the
+             ! axes a of n_a times the force conjugate to the multiplier
+             ! on the face of a
+             do f = 1, maxval(this % tested(1, :))
                 summed = .false.
-                do g = 1, size(this % tested, 2)
-                   if (this % tested(1, g) /= f) cycle
-                   if (this % tested(2, g) < 1 .or. this % tested(2, g) >= this % elements % num_derivatives()) cycle
-                   index = this % elements % beta(:, this % tested(2, g) + 1)
-                   if (any(index(meet) <= order)) cycle
-                   term = this % rule_laws(g)
-                   do b = 1, size(index)
-                      if (any(meet == b)) cycle
-                      do r = 1, index(b)
-                         term = total_derivative(term, start + b - 1)
-                      end do
+                do b = 1, this % points % dimension
+                   do g = 1, size(this % tested, 2)
+                      if (this % tested(1, g) /= f) cycle
+                      if (this % tested(2, g) < 1 .or. this % tested(2, g) >= this % elements % num_derivatives()) cycle
+                      index = this % elements % beta(:, this % tested(2, g) + 1)
+                      if (index(b) < 1) cycle
+                      term = -coordinate(this % condition(j) % manifold % normal_coordinate(b)) * this % rule_laws(g)
+                      if (summed) then
+                         stated_flux = stated_flux + term
+                      else
+                         stated_flux = term
+                         summed      = .true.
+                      end if
                    end do
-                   do q = 1, size(meet)
-                      do r = 1, index(meet(q)) - 1 - order(q)
-                         term = total_derivative(term, start + meet(q) - 1)
-                      end do
-                   end do
-                   if (mod(sum(order) + size(meet) - 1 + sum(index), 2) == 1) term = -term
-                   if (summed) then
-                      stated_flux = stated_flux + term
-                   else
-                      stated_flux = term
-                      summed      = .true.
-                   end if
                 end do
-                if (summed) then
-                   call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
-                   if (proportional(leaves, slopes, flux_leaves, flux_slopes, alpha)) then
-                      found = .true.
-                      exit
-                   end if
+                if (.not. summed) cycle
+                call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
+                if (proportional(leaves, slopes, flux_leaves, flux_slopes, alpha)) then
+                   found = .true.
+                   allocate(order(1), source=0)
+                   exit
                 end if
-                ! the next orders, the last axis fastest
-                q = size(order)
-                do while (q >= 1)
-                   if (order(q) < top - 1) exit
-                   order(q) = 0
-                   q = q - 1
-                end do
-                if (q < 1) exit
-                order(q) = order(q) + 1
              end do
-             if (found) exit
-             deallocate(order)
-          end do
+          end if
+          if (.not. along_normal) then
+             do f = 1, maxval(this % tested(1, :))
+                allocate(order(size(meet)), source=0)
+                do
+                   summed = .false.
+                   do g = 1, size(this % tested, 2)
+                      if (this % tested(1, g) /= f) cycle
+                      if (this % tested(2, g) < 1 .or. this % tested(2, g) >= this % elements % num_derivatives()) cycle
+                      index = this % elements % beta(:, this % tested(2, g) + 1)
+                      if (any(index(meet) <= order)) cycle
+                      term = this % rule_laws(g)
+                      do b = 1, size(index)
+                         if (any(meet == b)) cycle
+                         do r = 1, index(b)
+                            term = total_derivative(term, start + b - 1)
+                         end do
+                      end do
+                      do q = 1, size(meet)
+                         do r = 1, index(meet(q)) - 1 - order(q)
+                            term = total_derivative(term, start + meet(q) - 1)
+                         end do
+                      end do
+                      if (mod(sum(order) + size(meet) - 1 + sum(index), 2) == 1) term = -term
+                      if (summed) then
+                         stated_flux = stated_flux + term
+                      else
+                         stated_flux = term
+                         summed      = .true.
+                      end if
+                   end do
+                   if (summed) then
+                      call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
+                      if (proportional(leaves, slopes, flux_leaves, flux_slopes, alpha)) then
+                         found = .true.
+                         exit
+                      end if
+                   end if
+                   ! the next orders, the last axis fastest
+                   q = size(order)
+                   do while (q >= 1)
+                      if (order(q) < top - 1) exit
+                      order(q) = 0
+                      q = q - 1
+                   end do
+                   if (q < 1) exit
+                   order(q) = order(q) + 1
+                end do
+                if (found) exit
+                deallocate(order)
+             end do
+          end if
           if (.not. found) then
              error stop 'operation_lagrangian: a natural condition states on its face the force a law''s fluxes &
                   &differentiated along the face''s normal exert there, conjugate to a derivative of the multiplier &
@@ -11589,15 +11710,14 @@ contains
              end do
           end if
           allocate(placed(faces % dimension), source=0)
-          placed(meet) = order
+          if (.not. along_normal) placed(meet) = order
           dk = faces % derivative_index(placed)
           deallocate(placed, order)
           do m = 1, nm
              if (moment_kind(m, first, depth, instant_moment, implicit_moment) == MOMENT_HISTORY) cycle
              do s = 1, faces % num_cells()
                 ! the moment's time, the site's place
-                position = positions(:, graph % vertex_of(m, 1))
-                position(size(position) - this % points % dimension + 1:) = faces % position(:, 1, s)
+                position = site_position(positions(:, graph % vertex_of(m, 1)), s)
                 call affine_part(condition, values, position, slopes, given, leaves)
                 call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
                 data = given / alpha - flux_given
@@ -11620,17 +11740,16 @@ contains
                    do k = 0, faces % num_coefficients() - 1
                       load_point = [load_point, graph % vertex_of(m, node)]
                       load_row   = [load_row, projected % coefficient_row(k, f)]
-                      if (size(meet) == 1) then
-                         load_value = [load_value, faces % normal(a, s) * faces % weight(1, s) &
-                              & * faces % basis(dk, k, c, 1, s) / this % elements % moment(k, node) * data]
+                      if (along_normal) then
+                         factor = faces % weight(1, s) * faces % basis(dk, k, c, 1, s) / this % elements % moment(k, node)
+                      else if (size(meet) == 1) then
                          factor = faces % normal(a, s) * faces % weight(1, s) * faces % basis(dk, k, c, 1, s) &
                               & / this % elements % moment(k, node)
                       else
-                         load_value = [load_value, outward * faces % weight(1, s) &
-                              & * faces % basis(dk, k, c, 1, s) / this % elements % moment(k, node) * data]
                          factor = outward * faces % weight(1, s) * faces % basis(dk, k, c, 1, s) &
                               & / this % elements % moment(k, node)
                       end if
+                      load_value = [load_value, factor * data]
                       load_rate = reshape([load_rate, factor * rate], [size(values), size(load_value)])
                       ! the load's partial in the condition's value r, through
                       ! D = given / alpha - F_given and given = -r at zero
@@ -11659,6 +11778,55 @@ contains
     end if
 
   contains
+
+    ! the position at site s of the face, the time of the moment at; and
+    ! where the condition reads the normal, the normal there after the
+    ! coordinates of the chart, zero along an axis the region does not
+    ! have
+    function site_position(at, s) result(place)
+      real(dp), intent(in)  :: at(:)
+      integer , intent(in)  :: s
+      real(dp), allocatable :: place(:)
+      integer               :: n
+      n     = this % points % dimension
+      place = at
+      place(size(place) - n + 1:) = faces % position(:, 1, s)
+      if (along_normal) then
+         place = [place, spread(0.0_dp, 1, this % condition(j) % manifold % normal_coordinate(1) - 1 - size(place)), &
+              & faces % normal(:, s), spread(0.0_dp, 1, 3 - n)]
+         if (chart_at_sites()) place(chart_first() + 1:chart_first() + size(faces % parameter, 1)) = faces % parameter(:, s)
+      end if
+    end function site_position
+
+    ! the coordinate before the first parameter of the chart of the
+    ! condition's face: time and the three axes of space
+    integer function chart_first()
+      chart_first = merge(1, 0, this % condition(j) % manifold % with_time) + 3
+    end function chart_first
+
+    ! whether the face's quadrature states at its sites the parameters
+    ! of the chart, a patch's of as many parameters as the chart has
+    logical function chart_at_sites()
+      integer :: nparams
+      nparams = this % condition(j) % manifold % normal_coordinate(1) - 1 - chart_first()
+      chart_at_sites = .false.
+      if (nparams > 0 .and. allocated(faces % parameter)) chart_at_sites = size(faces % parameter, 1) == nparams
+    end function chart_at_sites
+
+    ! whether an expression reads a parameter of the chart of the
+    ! condition's face
+    logical function reads_chart(x)
+      type(expression), intent(in)         :: x
+      type(expression_vertex), allocatable :: v(:)
+      integer                              :: p
+      v = x % vertices()
+      reads_chart = .false.
+      do p = 1, size(v)
+         if (v(p) % kind /= VERTEX_LEAF .or. v(p) % position /= ARGUMENT_COORDINATE) cycle
+         if (v(p) % field > chart_first() .and. &
+              & v(p) % field < this % condition(j) % manifold % normal_coordinate(1)) reads_chart = .true.
+      end do
+    end function reads_chart
 
     ! the places of the condition's first component of a slope not zero
     ! and of the same component among the force's: the slopes alpha

@@ -137,9 +137,11 @@ module operation_derivative_approximation
      real(dp), allocatable :: basis(:,:,:,:,:)
      real(dp), allocatable :: test(:,:,:,:,:)
      ! the moment of each coefficient of each point; and on a face of
-     ! the region the outward normal of the cell at each site
+     ! the region the outward normal of the cell at each site, and on a
+     ! face of a patch the patch's parameters there
      real(dp), allocatable :: moment(:,:)
      real(dp), allocatable :: normal(:,:)
+     real(dp), allocatable :: parameter(:,:)
      ! the multi-index of each coefficient and of each derivative
      integer , allocatable :: alpha(:,:), beta(:,:)
      ! Where the points move with the design: the motion v = dx/ds_l of

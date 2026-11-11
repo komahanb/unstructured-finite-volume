@@ -72,6 +72,18 @@
 !      r     = omega % coordinate('r')
 !      inner = omega % submanifold([r], [0.0_dp])    the curve r = 0
 !
+! The normal. A face of space has an outward unit normal, one field
+! of the region for each coordinate of space, numbered after the
+! chart's parameters (normal). A natural condition on the face reads it, a force stated
+! as the law's fluxes along the normal: its value at each site of the
+! face's quadrature is the normal there (natural_load,
+! operation_lagrangian). No derivative is along it, and no unknown is
+! a function of it.
+!
+!      n    = inner % normal()
+!      r_in = continuous_residual(inner, [s_xx*n(1) + s_xy*n(2) + p*n(1), &
+!                                         s_xy*n(1) + s_yy*n(2) + p*n(2)])
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -222,6 +234,8 @@ module operation_manifold
      procedure :: submanifold     => manifold_submanifold
      procedure :: chart_parameter
      procedure :: on_chart
+     procedure :: normal          => manifold_normal
+     procedure :: normal_coordinate
      procedure :: time            => manifold_time
      procedure :: space           => manifold_space
      procedure :: design          => manifold_design
@@ -703,6 +717,12 @@ contains
                   & ' is a parameter of the chart; an unknown of the region is a function of t, x, y and z'
              error stop trim(message)
           end if
+          ! a component of a face's normal is data of the geometry
+          if (arguments(k) % normal_component) then
+             write(message,'(a,i0,a,a,a)') 'operation_manifold: argument ', k, ' of the unknown ', trim(name), &
+                  & ' is a component of the normal of a face; an unknown is a function of coordinates'
+             error stop trim(message)
+          end if
           names(k) = arguments(k) % name
        end do
     else
@@ -845,7 +865,8 @@ contains
           return
        end if
     end if
-    if (along % coordinate < 1 .or. along % design_coordinate .or. .not. along % on % matches(this % identity)) then
+    if (along % coordinate < 1 .or. along % design_coordinate .or. along % normal_component .or. &
+         & .not. along % on % matches(this % identity)) then
        error stop 'operation_manifold: a face is taken along a time or space coordinate of this manifold'
     end if
     of_time = this % with_time .and. along % coordinate == 1
@@ -933,6 +954,59 @@ contains
        if (this % chart_parameter(this % meets_axis(q)) > 0) on_chart = .true.
     end do
   end function on_chart
+
+  !===================================================================!
+  ! Returns the outward unit normal of a face of space: its components
+  ! along x, y and z, each numbered after the parameters of the chart,
+  ! data of a natural condition on the face. Each is a field of the
+  ! region the face is a part of, as the fields a condition reads are.
+  ! A component along a coordinate the region does not have is zero at
+  ! every site. Invalid input: a manifold that is no face of space, or
+  ! an intersection of faces.
+  !
+  !      inner = omega % submanifold([r], [0.0_dp])
+  !      n     = inner % normal()
+  !===================================================================!
+
+  function manifold_normal(this) result(n)
+
+    class(continuous_manifold), intent(in) :: this
+    type(continuous_field)                 :: n(3)
+
+    character(len=2), parameter :: names(3) = ['nx', 'ny', 'nz']
+    integer :: a
+
+    if (this % part /= SPACE_FACE) then
+       error stop 'operation_manifold: the normal is of a face of space'
+    end if
+    if (allocated(this % meets_axis)) then
+       error stop 'operation_manifold: the normal is of a face of space, not of an intersection of faces'
+    end if
+    do a = 1, 3
+       n(a)      = coordinate_field(this, names(a), this % normal_coordinate(a), of_normal=.true.)
+       n(a) % on = this % parent
+    end do
+
+  end function manifold_normal
+
+  !===================================================================!
+  ! Returns the coordinate of the component a of the normal of a face
+  ! of space: after time, the three axes of space and the parameters
+  ! of the chart. An expression reads the normal where it reads a
+  ! coordinate from normal_coordinate(1) on.
+  !===================================================================!
+
+  pure integer function normal_coordinate(this, a)
+
+    class(continuous_manifold), intent(in) :: this
+    integer                   , intent(in) :: a
+
+    normal_coordinate = merge(1, 0, this % with_time) + 3 + a
+    if (allocated(this % geometry % parameters)) then
+       normal_coordinate = normal_coordinate + size(this % geometry % parameters)
+    end if
+
+  end function normal_coordinate
 
   !===================================================================!
   ! Returns a part of a manifold: a manifold of its own that records

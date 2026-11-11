@@ -13,8 +13,8 @@
 !                      L(t) and moment M(t) on it, are functions of
 !                      time alone; their laws are equations of the
 !                      residual on omega, as the beam on its hub
-!      omega_airfoil   the curve of B about the section, the inner
-!                      edge of the spline patch
+!      omega_airfoil   the curve of B about the section, where the
+!                      parameter r of the region's chart is 0
 !
 ! The fluid. The coordinates x and y are fixed to the section, the
 ! origin at its elastic axis. The velocity (u, v) is the air's in the
@@ -77,14 +77,16 @@
 ! -M. phi is exp(-((x - 0.2) / 2.5)^8 - (y / 2.5)^8), 1 to within
 ! 3e-6 on the section and below 1e-100 at the box.
 !
-! The box. The stream's values at its four faces, rho = 1, u = 1,
+! The box. The stream's values on it, the curve r = 1, rho = 1, u = 1,
 ! v = 0 and p = 1 / (gamma Mach^2). At t = 0 the air is the stream
 ! everywhere, the section at rest at alpha_0.
 !
 ! The region. One spline patch of degree p about the section. Its
-! first parameter runs out from the wall to the box, its second, theta,
-! around the section. The wall is the line of the patch where the
-! first parameter is 0, and the box the line where it is 1. Each
+! first parameter r runs out from the wall to the box, its second,
+! theta, around the section. The two are the parameters of the
+! region's chart (region, operation_manifold), each a coordinate of
+! omega that names faces. The wall is the curve r = 0, omega %
+! submanifold([r], [0.0_dp]), and the box the curve r = 1. Each
 ! quarter of theta spans one arc of the wall and one face of the box,
 ! S, E, N and W, the lines between them straight:
 !
@@ -121,8 +123,7 @@
 !
 ! The Lagrangian. Each residual is paired with its multiplier:
 !
-!      L = lambda . r_omega + lambda_0 . r_0 + lambda_W . r_W + lambda_E . r_E
-!        + lambda_S . r_S + lambda_N . r_N
+!      L = lambda . r_omega + lambda_0 . r_0 + lambda_box . r_box
 !
 !      omega_h = omega % discretize(time=points(n), space=control_points(patch))
 !      L_h     = L % discretize(omega_h, time=chain(dirk(3)), space=isogeometric(patch))
@@ -336,14 +337,14 @@ program pitching_plunging_airfoil
 
   type(continuous_manifold)   :: omega, initial
   type(discrete_manifold)     :: omega_h
-  type(continuous_field)      :: t, x, y, rho, u, v, p, h, alpha, lift, moment, region_area
+  type(continuous_field)      :: t, x, y, r, theta, rho, u, v, p, h, alpha, lift, moment, region_area
   type(continuous_field)      :: ca, sa, c1, c2, q1, q2, e1, e2, du, dv, phi, zero, one
   type(continuous_field)      :: mass, momentum_x, momentum_y, pressure, plunge, pitch, rest
   type(continuous_field)      :: lift_law, moment_law
-  type(continuous_field)      :: lambda, lambda_0, lambda_W, lambda_E, lambda_S, lambda_N
+  type(continuous_field)      :: lambda, lambda_0, lambda_box
   type(continuous_field)      :: response, mu, w, mu_law, measured, integrand(5)
   type(continuous_field), allocatable :: d(:), limits(:)
-  type(continuous_residual)   :: r_omega, r_0, r_W, r_E, r_S, r_N, bound, law
+  type(continuous_residual)   :: r_omega, r_0, r_box, bound, law
   type(continuous_lagrangian) :: Lagrangian
   type(discrete_lagrangian)   :: L_h
   type(discrete_minimizer)    :: M_h
@@ -486,7 +487,8 @@ program pitching_plunging_airfoil
   if (this_image() == 1) call send_section(patch)
   if (shaped) then
      call surface_rate(patch, dmax, fmax, rate, names, chord, beta)
-     omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('naca0012_in_box'), &
+     omega = continuous_manifold(time=interval(0.0_dp, T_final), &
+          &                      space=region('naca0012_in_box', parameters=['r    ', 'theta']), &
           &                      design=[(parameter(trim(names(k)), 0.0_dp), k = 1, size(names))])
      omega_h = omega % discretize(time=points(num_instants), space=control_points(patch), &
           &                       design=expansion(order=0))
@@ -510,12 +512,15 @@ program pitching_plunging_airfoil
         end do
      end if
   else
-     omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region('naca0012_in_box'))
+     omega   = continuous_manifold(time=interval(0.0_dp, T_final), &
+          &                        space=region('naca0012_in_box', parameters=['r    ', 'theta']))
      omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
   end if
   t       = omega % coordinate('t')
   x       = omega % coordinate('x')
   y       = omega % coordinate('y')
+  r       = omega % coordinate('r')
+  theta   = omega % coordinate('theta')
   initial = omega % boundary(t, 0.0_dp)
 
   ! the air's density, velocity and pressure on omega_fluid, and the
@@ -565,8 +570,8 @@ program pitching_plunging_airfoil
   lift_law   = lift - integral(virtual_work(zero, phi), over=omega % space())
   moment_law = moment + integral(virtual_work(phi*(sa*x - ca*y), phi*(ca*x + sa*y)), over=omega % space())
 
-  ! the residuals: the laws on omega, the data at t = 0, the stream at
-  ! the faces of the box
+  ! the residuals: the laws on omega, the data at t = 0, the stream on
+  ! the box, the curve r = 1
   if (enclosing) then
      r_omega = continuous_residual(omega, [mass, momentum_x, momentum_y, pressure, plunge, pitch, lift_law, moment_law, &
           &                                region_area - integral(one, over=omega % space())])
@@ -575,19 +580,13 @@ program pitching_plunging_airfoil
   end if
   r_0     = continuous_residual(initial, [rho - rho_inf, u - U_inf, v, p - p_inf, h, h % derivative([t]), &
        &                                  alpha - alpha_0, alpha % derivative([t])])
-  r_W     = continuous_residual(omega % boundary(x, x_low) , [rho - rho_inf, u - U_inf, v, p - p_inf])
-  r_E     = continuous_residual(omega % boundary(x, x_high), [rho - rho_inf, u - U_inf, v, p - p_inf])
-  r_S     = continuous_residual(omega % boundary(y, y_low) , [rho - rho_inf, u - U_inf, v, p - p_inf])
-  r_N     = continuous_residual(omega % boundary(y, y_high), [rho - rho_inf, u - U_inf, v, p - p_inf])
+  r_box   = continuous_residual(omega % submanifold([r], [1.0_dp]), [rho - rho_inf, u - U_inf, v, p - p_inf])
 
   ! the Lagrangian, each residual paired with its multiplier
-  lambda   = r_omega % multiplier('lambda', [t, x, y])
-  lambda_0 = r_0 % multiplier('lambda_0', [x, y])
-  lambda_W = r_W % multiplier('lambda_W', [t, y])
-  lambda_E = r_E % multiplier('lambda_E', [t, y])
-  lambda_S = r_S % multiplier('lambda_S', [t, x])
-  lambda_N = r_N % multiplier('lambda_N', [t, x])
-  Lagrangian = lambda*r_omega + lambda_0*r_0 + lambda_W*r_W + lambda_E*r_E + lambda_S*r_S + lambda_N*r_N
+  lambda     = r_omega % multiplier('lambda', [t, x, y])
+  lambda_0   = r_0 % multiplier('lambda_0', [x, y])
+  lambda_box = r_box % multiplier('lambda_box', [t, theta])
+  Lagrangian = lambda*r_omega + lambda_0*r_0 + lambda_box*r_box
 
   ! the quantities, each the integral over omega of an unknown of time
   ! alone times w = (1 - phi) / (area_phi T). w has the integral kappa

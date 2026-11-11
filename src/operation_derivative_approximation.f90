@@ -20,6 +20,10 @@
 !   elements          the cells as finite elements, for a method that
 !                     projects: their nodes, their quadrature points
 !                     and weights, and the jet of the basis at each.
+!   at_design         the method at a design, for a method whose points
+!                     move with the design: its points moved there, so
+!                     that its elements are those of the region at that
+!                     design, with the motion of their quadrature points.
 !   face_rows         how a condition on a face of the region reads the
 !                     field at the face's nodes, for a method whose
 !                     coefficients are not the field's value and
@@ -103,6 +107,14 @@ module operation_derivative_approximation
   ! sense: the law's average about the node for the value, its slope
   ! for the slope. Tested with a point mass at the node, the row would
   ! be the law's component at the point, the row of a collocation.
+  !
+  ! Where the points move with the design, each quadrature point moves
+  ! with them, by v = dx/ds along a design coordinate s. A basis
+  ! function is fixed at its parameters, and the rates of the weight,
+  ! of the basis's first derivatives and of the test functions follow
+  ! from v and its gradient (weight_rate, basis_rate, test_rate):
+  !
+  !      dw/ds = w div v,    d(dN/dx_b)/ds = - dN/dx_a dv_a/dx_b
   !-------------------------------------------------------------------!
 
   type :: element_quadrature
@@ -127,12 +139,27 @@ module operation_derivative_approximation
      real(dp), allocatable :: normal(:,:)
      ! the multi-index of each coefficient and of each derivative
      integer , allocatable :: alpha(:,:), beta(:,:)
+     ! Where the points move with the design: the motion v = dx/ds_l of
+     ! each quadrature point along each design coordinate l,
+     ! position_rate(a, q, e, l) = v_a, and its gradient,
+     ! gradient_rate(a, b, q, e, l) = dv_a/dx_b; and the rate of each
+     ! moment, moment_rate(k, p, l)
+     real(dp), allocatable :: position_rate(:,:,:,:)
+     real(dp), allocatable :: gradient_rate(:,:,:,:,:)
+     real(dp), allocatable :: moment_rate(:,:,:)
+     ! the derivative index of the row past the basis's that tests with
+     ! the weight alone, where one is appended; -1 where none is
+     integer :: weighted_row = -1
 
    contains
 
      procedure :: indexed
      procedure :: derivative_index
      procedure :: coefficient_index
+     procedure :: moves
+     procedure :: weight_rate
+     procedure :: basis_rate
+     procedure :: test_rate
      procedure :: num_cells             => element_num_cells
      procedure :: num_nodes             => element_num_nodes
      procedure :: num_quadrature_points => element_num_quadrature_points
@@ -159,6 +186,7 @@ module operation_derivative_approximation
      procedure :: index_rows
      procedure :: projects
      procedure :: elements
+     procedure :: at_design
      procedure :: face_rows
      procedure :: face_quadrature
      procedure :: datum_rows
@@ -333,6 +361,20 @@ contains
     allocate(set % node(0, 0), set % weight(0, 0), set % position(1, 0, 0), set % basis(0:0, 0:0, 0, 0, 0))
     allocate(set % test(0:0, 0:0, 0, 0, 0))
   end function elements
+
+  !===================================================================!
+  ! Returns the method at the design values given. The points of a
+  ! method that states no motion do not move with the design, and the
+  ! method is the same at every design.
+  !===================================================================!
+
+  function at_design(this, design) result(moved)
+    class(derivative_approximation), intent(in)  :: this
+    real(dp)                       , intent(in)  :: design(:)
+    class(derivative_approximation), allocatable :: moved
+    associate (u1 => design); end associate
+    allocate(moved, source=this)
+  end function at_design
 
   !===================================================================!
   ! Returns how a condition on a face of the region reads the field at
@@ -530,6 +572,94 @@ contains
   end function coefficient_index
 
   !===================================================================!
+  ! Returns whether the points of the elements move with the design
+  !===================================================================!
+
+  pure logical function moves(this)
+    class(element_quadrature), intent(in) :: this
+    moves = allocated(this % position_rate)
+  end function moves
+
+  !===================================================================!
+  ! Returns the rate of the weight of the quadrature point q of cell e
+  ! in the design coordinate l: the weight times the divergence of the
+  ! motion v of the points, as the jacobian of the map moves
+  !
+  !      dw/ds_l = w div v
+  !===================================================================!
+
+  pure real(dp) function weight_rate(this, q, e, l) result(rate)
+    class(element_quadrature), intent(in) :: this
+    integer                  , intent(in) :: q, e, l
+    integer :: a
+    rate = 0.0_dp
+    do a = 1, this % dimension
+       rate = rate + this % gradient_rate(a, a, q, e, l)
+    end do
+    rate = this % weight(q, e) * rate
+  end function weight_rate
+
+  !===================================================================!
+  ! Returns the rate of the basis's derivative d in the design
+  ! coordinate l. A basis function is fixed at its parameters, so that
+  ! its value at a quadrature point does not move. Its first derivative
+  ! along the axis b moves with the gradient of the motion v of the
+  ! points:
+  !
+  !      d(dN/dx_b)/ds_l = - sum over a of dN/dx_a dv_a/dx_b
+  !
+  ! A row past the basis's derivatives has no basis function. Invalid
+  ! input: a derivative of the second order or above, whose rate is not
+  ! stated.
+  !===================================================================!
+
+  pure real(dp) function basis_rate(this, d, k, i, q, e, l) result(rate)
+    class(element_quadrature), intent(in) :: this
+    integer                  , intent(in) :: d, k, i, q, e, l
+    integer :: a, b, axis(this % dimension)
+    rate = 0.0_dp
+    if (d >= this % num_derivatives()) return
+    if (sum(this % beta(:, d + 1)) == 0) return
+    if (sum(this % beta(:, d + 1)) > 1) then
+       error stop 'operation_derivative_approximation: where the points move with the design, the rates of the &
+            &basis are stated for its value and its first derivatives'
+    end if
+    b = findloc(this % beta(:, d + 1), 1, 1)
+    do a = 1, this % dimension
+       axis    = 0
+       axis(a) = 1
+       rate = rate - this % basis(this % derivative_index(axis), k, i, q, e) * this % gradient_rate(a, b, q, e, l)
+    end do
+  end function basis_rate
+
+  !===================================================================!
+  ! Returns the rate of the test function's derivative d in the design
+  ! coordinate l. The weight, the basis and the moment the test
+  ! function is divided by each move:
+  !
+  !      d(w N_d / m)/ds_l = (dw/ds_l N_d + w dN_d/ds_l) / m
+  !                          - (w N_d / m) (dm/ds_l) / m
+  !
+  ! The row that tests with the weight alone moves with the weight. A
+  ! row that tests the value at one site does not move.
+  !===================================================================!
+
+  pure real(dp) function test_rate(this, d, k, i, q, e, l) result(rate)
+    class(element_quadrature), intent(in) :: this
+    integer                  , intent(in) :: d, k, i, q, e, l
+    integer :: p
+    rate = 0.0_dp
+    if (d >= this % num_derivatives()) then
+       if (d == this % weighted_row) rate = this % test(d, k, i, q, e) / this % weight(q, e) * this % weight_rate(q, e, l)
+       return
+    end if
+    p    = this % node(i, e)
+    rate = (this % weight_rate(q, e, l) * this % basis(d, k, i, q, e) &
+         &  + this % weight(q, e) * this % basis_rate(d, k, i, q, e, l)) / this % moment(k, p) &
+         & - this % test(d, k, i, q, e) * this % moment_rate(k, p, l) / this % moment(k, p)
+  end function test_rate
+
+  !===================================================================!
   ! Returns the place, from zero, of a multi-index among the columns of
   ! a table, the absent orders zero; -1 for none
   !===================================================================!
@@ -636,8 +766,9 @@ contains
     real(dp)                , intent(in), optional :: sites(:,:,:)
 
     real(dp), allocatable :: moment(:,:), magnitude(:,:)
-    real(dp)              :: factorial, power, c(3)
-    integer               :: e, q, i, k, p, axis, d, m
+    logical , allocatable :: replaced(:,:)
+    real(dp)              :: factorial, power, rate, c(3)
+    integer               :: e, q, i, k, p, axis, d, m, l
 
     d = set % dimension
     allocate(moment(0:set % num_coefficients() - 1, size(centre) / d), source=0.0_dp)
@@ -676,9 +807,32 @@ contains
     end do
     ! a moment that cancels to below a thousandth of the function's
     ! magnitude: the magnitude in its place
-    where (abs(moment) < 1.0e-3_dp * magnitude) moment = magnitude
+    replaced = abs(moment) < 1.0e-3_dp * magnitude
+    where (replaced) moment = magnitude
     allocate(set % moment(0:set % num_coefficients() - 1, size(moment, 2)))
     set % moment = moment
+    ! where the points move with the design, the rate of each moment:
+    ! the value's basis function does not move, its weight does, and a
+    ! magnitude in a moment's place moves as the sum of the magnitudes
+    if (set % moves()) then
+       if (set % num_coefficients() > 1) then
+          error stop 'operation_derivative_approximation: where the points move with the design, the moments are &
+               &stated for the value alone; a coefficient past it reads the positions of the quadrature points'
+       end if
+       allocate(set % moment_rate(0:0, size(moment, 2), size(set % position_rate, 4)), source=0.0_dp)
+       do l = 1, size(set % position_rate, 4)
+          do e = 1, set % num_cells()
+             do i = 1, set % num_nodes()
+                p = set % node(i, e)
+                do q = 1, set % num_quadrature_points()
+                   rate = set % weight_rate(q, e, l) * set % basis(0, 0, i, q, e)
+                   if (replaced(0, p)) rate = sign(1.0_dp, set % basis(0, 0, i, q, e)) * rate
+                   set % moment_rate(0, p, l) = set % moment_rate(0, p, l) + rate
+                end do
+             end do
+          end do
+       end do
+    end if
     allocate(set % test, mold=set % basis)
     do e = 1, set % num_cells()
        do q = 1, set % num_quadrature_points()

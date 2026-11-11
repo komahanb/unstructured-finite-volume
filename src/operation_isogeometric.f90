@@ -68,6 +68,17 @@
 !             |    |    |    |      u_n = g'  the row of the point
 !             o----o----o----o                inward
 !
+! The control points may move with the design: the rate of each joined
+! point in each design coordinate given, the shape of the region is
+! then a design. The patches' points are those at the design zero, and
+! at the design s each point is P(0) + s dP/ds (at_design). Each
+! quadrature point moves with the points of its span's functions, and
+! the elements state that motion and its gradient, from which the rates
+! of the weights, of the basis's derivatives and of the test functions
+! follow (element_quadrature, operation_derivative_approximation):
+!
+!      isogeometric(patches, point_rate=rate)   rate(:, g, l) = dP_g/ds_l
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -94,7 +105,10 @@ module operation_isogeometric
   ! sum over e = first(g) .. first(g + 1) - 1 of share(e) times the
   ! region's coefficient dof(e), retained(j) the joined point of the
   ! region's coefficient j (smooth_points), and width the most
-  ! coefficients a span's functions combine
+  ! coefficients a span's functions combine; where the points move with
+  ! the design, point_rate(:, g, l) the rate of the joined point g in
+  ! the design coordinate l, the patches' points those at the design
+  ! zero
   !-------------------------------------------------------------------!
 
   type, extends(derivative_approximation) :: isogeometric
@@ -105,12 +119,14 @@ module operation_isogeometric
      integer           , allocatable :: first(:), dof(:), retained(:)
      real(dp)          , allocatable :: share(:)
      integer                         :: width = 0
+     real(dp)          , allocatable :: point_rate(:,:,:)
 
    contains
 
      procedure :: derivative_rows
      procedure :: projects
      procedure :: elements
+     procedure :: at_design
      procedure :: face_rows
      procedure :: face_quadrature
 
@@ -140,20 +156,36 @@ contains
   !===================================================================!
   ! Creates the method of patches joined along the faces they share, C^0
   ! or of the smoothness given (smooth_points); its order is one more
-  ! than the highest degree of any
+  ! than the highest degree of any. With point_rate, the joined points
+  ! move with the design: point_rate(:, g, l) the rate of the joined
+  ! point g in the design coordinate l, the patches' points those at
+  ! the design zero. Invalid input: a rate of other than one column per
+  ! joined point, each of the points' space.
   !===================================================================!
 
-  function create_joined(patches, smoothness) result(this)
+  function create_joined(patches, smoothness, point_rate) result(this)
 
     type(spline_patch), intent(in)           :: patches(:)
     integer           , intent(in), optional :: smoothness
+    real(dp)          , intent(in), optional :: point_rate(:,:,:)
     type(isogeometric)                       :: this
 
     integer, allocatable :: nodes(:)
     integer              :: a, b, e
+    character(len=250)   :: message
 
     this % patches = patches
     this % global  = joined_points(patches)
+    if (present(point_rate)) then
+       if (size(point_rate, 1) /= size(patches(1) % point, 1) .or. size(point_rate, 2) /= maxval(this % global)) then
+          write(message,'(a,i0,a,i0,a,i0,a,i0)') 'operation_isogeometric: the rate of the points is one column per &
+               &joined point, each of the points'' space; rows = ', size(point_rate, 1), ', columns = ', &
+               & size(point_rate, 2), ', space = ', size(patches(1) % point, 1), ', joined points = ', &
+               & maxval(this % global)
+          error stop trim(message)
+       end if
+       this % point_rate = point_rate
+    end if
     this % order   = maxval([((patches(b) % axis(a) % degree, a = 1, patches(b) % dimension), &
          &                    b = 1, size(patches))]) + 1
     if (present(smoothness)) this % smoothness = smoothness
@@ -212,10 +244,17 @@ contains
   ! own, with no basis there. The law determines coefficients of the
   ! order k, its derivatives to that order continuous across the cells:
   ! the basis has them where it is C^k across every span, and the
-  ! coefficients are the values. Invalid input: a patch less smooth
-  ! across a knot than the law reads, patches joined C0 under a law that
-  ! reads derivatives across the cells, or a region of other points
-  ! than the patches' control points.
+  ! coefficients are the values. Where the points move with the design,
+  ! each quadrature point moves with the points of its span's functions,
+  ! the patch's map being the sum of its functions times their points:
+  !
+  !      v = sum over c of R_c dP_c/ds,   dv/dx = sum over c of
+  !                                        dP_c/ds (dR_c/dx)^T
+  !
+  ! Invalid input: a patch less smooth across a knot than the law reads,
+  ! patches joined C0 under a law that reads derivatives across the
+  ! cells, a region of other points than the patches' control points, or
+  ! points that move in a space of a higher dimension than the patch's.
   !===================================================================!
 
   function elements(this, cells, order, derivatives) result(set)
@@ -226,9 +265,9 @@ contains
     type(element_quadrature)        :: set
 
     type(quadrature_rule) :: rule
-    real(dp), allocatable :: centre(:), weight(:), position(:,:), jet(:,:,:), jets(:,:,:)
-    integer , allocatable :: beta(:,:), global(:), nodes(:)
-    integer               :: n, d, nl, ne, nq, e, b, a, kind, k, c, m
+    real(dp), allocatable :: centre(:), weight(:), position(:,:), jet(:,:,:), jets(:,:,:), motion(:,:,:)
+    integer , allocatable :: beta(:,:), global(:), nodes(:), first_order(:,:)
+    integer               :: n, d, nl, ne, nq, e, b, a, kind, k, c, m, l, q
     character(len=250)    :: message
 
     ! the basis C^(p - m) across a knot of multiplicity m
@@ -274,6 +313,18 @@ contains
     call set % indexed()
     allocate(set % node(nl, ne), set % weight(nq, ne), set % position(n, nq, ne))
     allocate(set % basis(0:size(beta, 2) - 1, 0:0, nl, nq, ne), source=0.0_dp)
+    ! the motion of the quadrature points from the value and the first
+    ! derivatives of the span's own functions, before they are combined
+    if (allocated(this % point_rate)) then
+       if (n /= d) then
+          write(message,'(a,i0,a,i0)') 'operation_isogeometric: the points move with the design in the space of &
+               &the patch; space = ', n, ', patch = ', d
+          error stop trim(message)
+       end if
+       first_order = jet_indices(n, 1, 1)
+       allocate(set % position_rate(n, nq, ne, size(this % point_rate, 3)))
+       allocate(set % gradient_rate(n, n, nq, ne, size(this % point_rate, 3)))
+    end if
     e = 0
     do b = 1, size(this % patches)
        do c = 1, this % patches(b) % num_cells()
@@ -288,12 +339,61 @@ contains
           do k = 1, size(beta, 2)
              set % basis(k - 1, 0, 1:m, :, e) = jets(k, :, :)
           end do
+          if (.not. allocated(this % point_rate)) cycle
+          call this % patches(b) % mapped(c, rule, first_order, weight, position, motion, global)
+          do l = 1, size(this % point_rate, 3)
+             do q = 1, nq
+                set % position_rate(:, q, e, l) = matmul(this % point_rate(:, this % global(global, b), l), motion(1, :, q))
+                do a = 1, n
+                   set % gradient_rate(:, a, q, e, l) = matmul(this % point_rate(:, this % global(global, b), l), &
+                        & motion(1 + a, :, q))
+                end do
+             end do
+          end do
        end do
     end do
     call values_of(cells % cell_centres, centre)
     call tested(set, centre)
 
   end function elements
+
+  !===================================================================!
+  ! Returns the method at the design values given: each patch's points
+  ! moved from those at the design zero by their rates times the design,
+  ! the rates unchanged, the map being affine in the design. A method
+  ! whose points state no rate is the same at every design. Invalid
+  ! input: other than one value per design coordinate of the rates.
+  !
+  !      P_g(s) = P_g(0) + sum over l of s_l dP_g/ds_l
+  !===================================================================!
+
+  function at_design(this, design) result(moved)
+
+    class(isogeometric), intent(in)              :: this
+    real(dp)           , intent(in)              :: design(:)
+    class(derivative_approximation), allocatable :: moved
+
+    type(isogeometric) :: at
+    integer            :: b, i
+    character(len=250) :: message
+
+    at = this
+    if (allocated(this % point_rate)) then
+       if (size(design) /= size(this % point_rate, 3)) then
+          write(message,'(a,i0,a,i0)') 'operation_isogeometric: the points move with each design coordinate; &
+               &design values = ', size(design), ', rates = ', size(this % point_rate, 3)
+          error stop trim(message)
+       end if
+       do b = 1, size(at % patches)
+          do i = 1, at % patches(b) % num_points()
+             at % patches(b) % point(:, i) = this % patches(b) % point(:, i) &
+                  & + matmul(this % point_rate(:, this % global(i, b), :), design)
+          end do
+       end do
+    end if
+    allocate(moved, source=at)
+
+  end function at_design
 
   !===================================================================!
   ! Returns how a condition on a face of the region reads the field at

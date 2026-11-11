@@ -2549,8 +2549,9 @@ contains
   ! reverse pass: for a rule that is the stationarity in multiplier j,
   ! the value is d(root)/d(lambda_j) and g(k) = d^2(root)/d(lambda_j)
   ! d(q(k)); for a rule without a varied multiplier, the value is the
-  ! root and g(k) = d(root)/d(q(k)). The gradient in the design is
-  ! formed by the same pass when requested.
+  ! root and g(k) = d(root)/d(q(k)). The gradients in the design and in
+  ! the coordinates of the position are formed by the same pass when
+  ! requested.
   !
   !      forward   v(i), dv(i) = dv(i)/dlambda_j      leaves to root
   !      reverse   a(i)  = d(root)/dv(i)              root to leaves
@@ -2567,7 +2568,7 @@ contains
   ! one direction per pass.
   !===================================================================!
 
-  pure subroutine gradient_at(this, q, nu, value, g, position, g_design)
+  pure subroutine gradient_at(this, q, nu, value, g, position, g_design, g_position)
 
     class(expression), intent(in)            :: this
     real(dp)         , intent(in)            :: q(0:)
@@ -2575,7 +2576,7 @@ contains
     real(dp)         , intent(out)           :: value
     real(dp)         , intent(out)           :: g(0:)
     real(dp)         , intent(in), optional  :: position(:)
-    real(dp)         , intent(out), optional :: g_design(:)
+    real(dp)         , intent(out), optional :: g_design(:), g_position(:)
 
     real(dp), allocatable :: v(:), dv(:), a(:), da(:)
     integer               :: i, f, s, at, n
@@ -2592,6 +2593,7 @@ contains
     a(size(v)) = 1.0_dp
     g = 0.0_dp
     if (present(g_design)) g_design = 0.0_dp
+    if (present(g_position)) g_position = 0.0_dp
 
     do i = this % num_vertices(), 1, -1
        if (a(i) == 0.0_dp .and. da(i) == 0.0_dp) cycle
@@ -2612,6 +2614,13 @@ contains
                 g_design(this % field(i)) = g_design(this % field(i)) + da(i)
              else
                 g_design(this % field(i)) = g_design(this % field(i)) + a(i)
+             end if
+          else if (this % position(i) == ARGUMENT_COORDINATE .and. present(g_position)) then
+             ! the gradient in the coordinates, by the same reverse pass
+             if (this % varied > 0) then
+                g_position(this % field(i)) = g_position(this % field(i)) + da(i)
+             else
+                g_position(this % field(i)) = g_position(this % field(i)) + a(i)
              end if
           end if
        case (VERTEX_CONSTANT)

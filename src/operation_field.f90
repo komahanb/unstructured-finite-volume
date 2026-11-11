@@ -319,6 +319,12 @@ module operation_field
      integer                , allocatable :: node_instant(:,:)
      real(dp)               , allocatable :: node_instant_weight(:,:,:)
      integer                              :: pinned_instants = 0
+     ! where the points of the elements move with the design:
+     ! node_weight_rate(n, l) the rate of node n's weight in the design
+     ! coordinate l, and node_position_rate(a, n, l) the rate of its
+     ! coordinate a along space
+     real(dp)               , allocatable :: node_weight_rate(:,:)
+     real(dp)               , allocatable :: node_position_rate(:,:,:)
      real(dp)               , allocatable :: node_position(:,:)
      real(dp)               , allocatable :: node_face_weight(:)
      ! the image that owns the node: a functional sums its owned nodes
@@ -773,8 +779,18 @@ contains
   ! within the face, zero off it: J = u(T)^2 / 2 is the integral of
   ! that field over the face at T. Where an expansion moves the
   ! instants, the node's weight moves with them, and each derivative is
-  ! of the product. A solution retained over checkpoints alone returns
-  ! the value of its residual's objective, and integrates no other
+  ! of the product. Where the points of the elements move with the
+  ! design, each node's weight and position move, and the partial in
+  ! the design coordinate l adds the field times the weight's rate and
+  ! the measure times the field's partial in the position along the
+  ! motion v of the node:
+  !
+  !      partial(l, 0) += f dw/ds_l + w (df/dx . v_l)
+  !
+  ! The field then reads no derivative along space of the state, whose
+  ! rate is not formed, and the functional is not over a face at an
+  ! instant. A solution retained over checkpoints alone returns the
+  ! value of its residual's objective, and integrates no other
   ! functional.
   !===================================================================!
 
@@ -788,14 +804,14 @@ contains
     real(dp), allocatable  , intent(out), optional :: density(:)
     real(dp), allocatable  , intent(out), optional :: density_jet(:,:)
 
-    real(dp), allocatable               :: q(:), g(:), gd(:), values(:), unit(:), seed(:), position(:)
+    real(dp), allocatable               :: q(:), g(:), gd(:), values(:), unit(:), seed(:), position(:), gx(:)
     integer , allocatable               :: slot(:)
     type(derivative_terms), allocatable :: jets(:), varied(:), nu(:), along(:), design(:)
     type(derivative_terms)              :: r
     type(expansion)                     :: expanded
     real(dp)                            :: value, measure
-    integer                             :: p, k, o, i, d, order, ns, nnodes, stride, first, nv, npin, l
-    logical                             :: over_nodes, moving
+    integer                             :: p, k, o, i, d, order, ns, nnodes, stride, first, nv, npin, l, first_space
+    logical                             :: over_nodes, moving, points_move
     type(expression_view)               :: view
     type(expression)                    :: integrand
 
@@ -872,6 +888,22 @@ contains
     if (npin > 0 .and. integrand % num_position_coordinates() > 0) then
        error stop 'operation_field: the instants are pinned under a functional that reads no coordinate'
     end if
+    ! where the points of the elements move with the design, the
+    ! field's gradient in the position, of which the coordinates along
+    ! space begin at first_space
+    points_move = over_nodes .and. allocated(solution % node_weight_rate)
+    if (points_move) then
+       if (this % integrated_part == TIME_FACE) then
+          error stop 'operation_field: where the points move with the design, a functional is integrated over the &
+               &manifold or its region, not over a face at an instant'
+       end if
+       first_space = size(solution % node_position, 1) - size(solution % node_position_rate, 1) + 1
+       if (integrand % total_order_from(first_space) > 0) then
+          error stop 'operation_field: where the points move with the design, a functional reads no derivative &
+               &along space of the state'
+       end if
+       allocate(gx(size(solution % node_position, 1)))
+    end if
     allocate(total(expanded % num_columns()), partial(nv + npin, 0:expanded % num_columns() - 1), source=0.0_dp)
     allocate(unit(order), source=0.0_dp)
     if (order > 0) unit(1) = 1.0_dp
@@ -897,11 +929,12 @@ contains
           error stop 'operation_field: an expansion moves the instants of a functional that reads no coordinate'
        end if
        if (measure == 0.0_dp .and. .not. (present(density) .or. present(density_jet) .or. moving .or. npin > 0)) cycle
-       ! the value, its gradient in the jet and in the design
+       ! the value, its gradient in the jet and in the design, and where
+       ! the points move, in the position
        do k = 0, ns - 1
           q(k) = jet_of(slot(k), p, 0)
        end do
-       call integrand % gradient_at(q, values, value, g, position, gd)
+       call integrand % gradient_at(q, values, value, g, position, gd, gx)
        if (present(density)) density(p) = value
        if (present(density_jet)) density_jet(p, 0) = value
        if (measure == 0.0_dp .and. .not. (present(density_jet) .or. moving .or. npin > 0)) cycle
@@ -910,6 +943,8 @@ contains
           gradient(slot(k), p, 0) = gradient(slot(k), p, 0) + measure * g(k)
        end do
        partial(1:nv, 0) = partial(1:nv, 0) + measure * gd
+       if (points_move) partial(1:nv, 0) = partial(1:nv, 0) + value * solution % node_weight_rate(p, :) &
+            & + measure * matmul(gx(first_space:), solution % node_position_rate(:, p, :))
        if (npin > 0) then
           do l = 1, size(solution % node_instant, 1)
              if (solution % node_instant(l, p) < 1) cycle
@@ -1245,6 +1280,10 @@ contains
           to % node_instant        = from % node_instant
           to % node_instant_weight = from % node_instant_weight
           to % pinned_instants     = from % pinned_instants
+       end if
+       if (allocated(from % node_weight_rate)) then
+          to % node_weight_rate   = from % node_weight_rate
+          to % node_position_rate = from % node_position_rate
        end if
        to % node_position    = from % node_position
        to % node_face_weight = from % node_face_weight

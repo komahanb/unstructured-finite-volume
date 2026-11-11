@@ -449,6 +449,7 @@ module operation_lagrangian
      procedure, private :: space_rows
      procedure, private :: lagrangian_differential
      procedure, private :: zero_at_design
+     procedure, private :: elements_at_design
      procedure, private :: inequalities_at
      procedure, private :: functional_inequalities
      procedure, private :: extrapolated
@@ -1100,7 +1101,7 @@ contains
 
     type(stated_term)     , allocatable :: term(:)
     character(len=32)     , allocatable :: paired_with(:)
-    integer                             :: k, j, i, f, whole_term, num_conditions, nf, highest
+    integer                             :: k, j, i, f, whole_term, num_conditions, nf, highest, start_space
     integer               , allocatable :: defined(:,:), tails(:), heads(:)
     logical               , allocatable :: representation(:), reads(:), read_by(:)
     logical                             :: covering, projected
@@ -1275,6 +1276,22 @@ contains
        if (image % condition(j) % manifold % is_space_face() .and. .not. present(space)) then
           error stop 'operation_lagrangian: a condition on a face of the region requires the derivatives along &
                &space approximated at every point, a derivative approximation'
+       end if
+       ! where the points move with the design, a condition on a face of
+       ! the region reads the values at its nodes, with data of time
+       ! alone, whose rows do not move
+       if (image % condition(j) % manifold % is_space_face() .and. allocated(image % elements)) then
+          if (image % elements % moves()) then
+             start_space = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, image % manifold % with_time)
+             do i = 1, size(image % condition(j) % equation)
+                form = image % condition(j) % equation(i) % graph(1)
+                if (form % total_order_from(start_space) > 0 .or. form % num_position_coordinates() >= start_space) then
+                   error stop 'operation_lagrangian: where the points move with the design, a condition on a face &
+                        &of the region reads the values at its nodes, with data of time alone: the rates of its &
+                        &derivatives and its data along space are not stated'
+                end if
+             end do
+          end if
        end if
        ! an inequality on the design factor is a function of the design
        ! coordinates alone, or a functional of the state over the whole
@@ -3338,6 +3355,8 @@ contains
        objective = 0.0_dp
        allocate(c(0), a(0, n))
        do k = 1, size(iterates)
+          ! the elements at the design, where the points move with it
+          call iterates(k) % elements_at_design()
           if (quasi) then
              call iterates(k) % zero_at_design(estimates(k), solutions(k), checkpoint, snapshots, kappa, &
                   & functional_kappa, by=by)
@@ -3892,6 +3911,30 @@ contains
     end do
 
   end function linear_solution
+
+  !===================================================================!
+  ! Places the elements of a projection at the design the expansion
+  ! states, where the points of the method move with the design. The
+  ! method at design zero is moved to the design (at_design), and its
+  ! elements are formed again to the same orders. Elements that do not
+  ! move are left as they are.
+  !===================================================================!
+
+  subroutine elements_at_design(this)
+
+    class(discretization), intent(inout) :: this
+
+    class(derivative_approximation), allocatable :: moved
+    integer                                      :: stated
+
+    if (.not. allocated(this % elements)) return
+    if (.not. this % elements % moves()) return
+    stated = this % elements % stated
+    moved  = this % differences % at_design(this % points % expansion % values())
+    this % elements = moved % elements(this % points % cells, stated, this % elements % derivatives)
+    this % elements % stated = stated
+
+  end subroutine elements_at_design
 
   !===================================================================!
   ! Returns the zero at the design the image states, from an estimate:
@@ -5009,6 +5052,10 @@ contains
     solution % node_weight   = with_nodes % node_weight
     if (allocated(with_nodes % node_weight_derivative)) then
        solution % node_weight_derivative = with_nodes % node_weight_derivative
+    end if
+    if (allocated(with_nodes % node_weight_rate)) then
+       solution % node_weight_rate   = with_nodes % node_weight_rate
+       solution % node_position_rate = with_nodes % node_position_rate
     end if
     solution % node_position    = with_nodes % node_position
     solution % node_face_weight = with_nodes % node_face_weight
@@ -8983,7 +9030,13 @@ contains
 
   !===================================================================!
   ! Returns the design products projected on the cells: as
-  ! design_products, with the point replaced by the site
+  ! design_products, with the point replaced by the site. Where the
+  ! points of the elements move with the design, at order zero, the
+  ! rate of each tested rule in the design coordinate l adds the rate
+  ! of the test functions, the rate of the tuple the basis forms, and
+  ! the rule's partial in the position times the motion v of the site:
+  !
+  !      dR/ds_l = sum of dtau/ds_l r + tau (g . dq/ds_l + dr/dx . v_l)
   !===================================================================!
 
   function projected_design_products(rows, jets, mu, o, values, seed, owner, divided) result(total)
@@ -8999,9 +9052,11 @@ contains
     type(derivative_terms), allocatable :: q(:), design(:)
     type(derivative_terms)              :: r
     logical , allocatable               :: is_fixed(:)
-    real(dp), allocatable               :: formed(:,:), lambda(:), partial(:), g(:), gd(:)
-    integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, i, p, row, l
+    real(dp), allocatable               :: formed(:,:), lambda(:), partial(:), g(:), gd(:), gx(:), formed_rate(:,:)
+    real(dp), allocatable               :: lambda_rate(:)
+    integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, i, p, row, l, first, along
     real(dp)                            :: value, tau
+    logical                             :: moving
 
     is_fixed = rows % fixed_indicator()
     width    = size(rows % projected % formed, 2)
@@ -9011,6 +9066,16 @@ contains
     do k = 0, o
        formed(:, k) = rows % formed_at_sites(jets(:, k))
     end do
+    ! the tuples' rates in each design coordinate, where the points move
+    moving = rows % projected % elements % moves() .and. o == 0
+    if (moving) then
+       allocate(formed_rate(width * rows % sites % num_vertices(), size(values)))
+       do l = 1, size(values)
+          formed_rate(:, l) = rows % formed_at_sites(jets(:, 0), along=l)
+       end do
+       allocate(gx(size(rows % site_positions, 1)), lambda_rate(size(values)))
+       first = size(rows % site_positions, 1) - rows % projected % elements % dimension + 1
+    end if
     associate (pr => rows % projected, el => rows % projected % elements)
       nq = el % num_quadrature_points()
       do l = 1, merge(1, size(values), o == 0)
@@ -9038,6 +9103,31 @@ contains
                         lambda = lambda + tau * mu(row, 0:o)
                      end do
                   end do
+                  if (moving) then
+                     call rows % rules(j) % gradient_at(formed((s - 1) * width + 1:s * width, 0), &
+                          & values, value, g, rows % site_positions(:, s), g_design=gd, g_position=gx)
+                     total = total + lambda(0) * gd
+                     ! the rate of the multiplier at the site, by the rates
+                     ! of the test functions
+                     lambda_rate = 0.0_dp
+                     do i = 1, size(pr % element_point, 1)
+                        p = pr % element_point(i, n)
+                        if (p < 1) cycle
+                        do k = 0, el % num_coefficients() - 1
+                           row = rows % at(p) + pr % coefficient_row(k, f) + 1
+                           if (is_fixed(row)) cycle
+                           do along = 1, size(values)
+                              lambda_rate(along) = lambda_rate(along) + el % test_rate(d, k, i, qp, e, along) * mu(row, 0)
+                           end do
+                        end do
+                     end do
+                     do along = 1, size(values)
+                        total(along) = total(along) + lambda_rate(along) * value + lambda(0) &
+                             & * (dot_product(g, formed_rate((s - 1) * width + 1:s * width, along)) &
+                             &    + dot_product(gx(first:), el % position_rate(:, qp, e, along)))
+                     end do
+                     cycle
+                  end if
                   if (o == 0) then
                      call rows % rules(j) % gradient_at(formed((s - 1) * width + 1:s * width, 0), &
                           & values, value, g, rows % site_positions(:, s), g_design=gd)
@@ -9497,11 +9587,15 @@ contains
   ! one order below the highest derivative along space that the flux
   ! form puts on the unknown or on the multiplier, and their layout
   ! becomes the rule's; the basis's jet reaches that highest order. The
-  ! equation of an unknown of time alone is one group, tested with the
-  ! weight alone at the first point of each moment: its terms of time
-  ! over the measure of the region, so that they sum to themselves, and
-  ! the integrand of its integral over the region as it is. Invalid
-  ! input: a representation law along space, which the basis states.
+  ! equation of an unknown of time alone is stated at the first point of
+  ! each moment by two groups: its terms of time, tested at one site of
+  ! the moment, and the integrand of its integral over the region,
+  ! tested with the weight alone, so that it sums to the integral. The
+  ! elements are those of the region at the design the manifold states,
+  ! the points of a method that moves them placed there (at_design).
+  ! Invalid input: a representation law along space, which the basis
+  ! states; points that move with a design the manifold does not have,
+  ! or with a design expanded above order zero.
   !
   !      equation --flux_form--> groups g --> lambda_g tested with
   !                                           D^(order(g)) of the basis
@@ -9515,13 +9609,15 @@ contains
     type(discrete_manifold)        , intent(in)    :: points
     integer                        , intent(in)    :: defined(:,:)
 
-    type(expression), allocatable :: flux(:), groups(:), over_region(:)
-    type(expression)              :: law, region_part
-    integer, allocatable          :: index(:,:), group(:,:), axes(:)
-    logical, allocatable          :: with_region(:)
+    ! how each group is tested: by the basis's derivative it names, with
+    ! the weight alone, or at one site of each moment
+    integer, parameter :: BY_BASIS = 0, BY_WEIGHT = 1, AT_ONE_SITE = 2
+
+    class(derivative_approximation), allocatable :: moved
+    type(expression), allocatable :: flux(:), groups(:)
+    type(expression)              :: law
+    integer, allocatable          :: index(:,:), group(:,:), axes(:), tested_by(:)
     integer                       :: first, last, j, g, m, top, n
-    real(dp)                      :: volume
-    logical                       :: reads_region
 
     first = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, image % manifold % with_time)
     last  = first + points % dimension - 1
@@ -9531,75 +9627,74 @@ contains
     end if
     ! group(:, g) the law of the group g and the multi-index along the
     ! axes of the derivative of the multiplier that tests it
-    allocate(group(1 + points % dimension, 0), groups(0), over_region(0), with_region(0))
+    allocate(group(1 + points % dimension, 0), groups(0), tested_by(0))
     allocate(axes(points % dimension))
     m   = 0
     top = 0
     do j = 1, size(physics % equation)
-       ! the equation of an unknown of time alone, one group without
-       ! its flux form: its terms of time, and the integrand of its
-       ! integral over the region
        associate (equation => physics % equation(j))
-         region_part  = constant(0.0_dp)
-         reads_region = .false.
          if (image % manifold % of_time_alone(j)) then
+            ! the equation of an unknown of time alone, without its flux
+            ! form: its terms of time, and the integrand of its integral
+            ! over the region
+            axes = 0
             if (allocated(equation % integrand)) then
-               flux         = [jet_form(equation % graph(1))]
-               region_part  = jet_form(equation % integrand(1))
-               reads_region = .true.
+               call grouped(jet_form(equation % graph(1)), AT_ONE_SITE)
+               call grouped(jet_form(equation % integrand(1)), BY_WEIGHT)
             else if (equation % is_integral() .and. equation % integrated_part == SPACE_FACTOR) then
-               flux         = [constant(0.0_dp)]
-               region_part  = jet_form(equation % graph(1))
-               reads_region = .true.
+               call grouped(jet_form(equation % graph(1)), BY_WEIGHT)
             else
-               flux = [jet_form(equation % graph(1))]
+               call grouped(jet_form(equation % graph(1)), AT_ONE_SITE)
             end if
-            index = reshape([(0, n = 1, last)], [last, 1])
          else
             if (allocated(equation % integrand)) then
                error stop 'operation_lagrangian: an integral over the region is a term of the equation of an &
                     &unknown of time alone'
             end if
             call flux_form(equation % graph(1), first, index, flux)
+            do g = 1, size(flux)
+               axes = 0
+               n    = min(size(index, 1), last) - first + 1
+               if (n > 0) axes(1:n) = index(first:first + n - 1, g)
+               if (any(index(last + 1:, g) /= 0)) then
+                  error stop 'operation_lagrangian: a flux is differentiated along a coordinate the region does not have'
+               end if
+               call grouped(flux(g), BY_BASIS)
+            end do
          end if
        end associate
-       do g = 1, size(flux)
-          m           = m + 1
-          groups      = [groups, flux(g)]
-          over_region = [over_region, region_part]
-          with_region = [with_region, reads_region]
-          axes = 0
-          n    = min(size(index, 1), last) - first + 1
-          if (n > 0) axes(1:n) = index(first:first + n - 1, g)
-          if (any(index(last + 1:, g) /= 0)) then
-             error stop 'operation_lagrangian: a flux is differentiated along a coordinate the region does not have'
-          end if
-          group       = reshape([group, j, axes], [1 + points % dimension, m])
-          top         = max(top, sum(axes), flux(g) % total_order_from(first), region_part % total_order_from(first))
-       end do
     end do
-    image % elements = space % elements(points % cells, max(top - 1, 0), top)
+    ! the elements at the design the manifold states
+    if (image % manifold % with_design) then
+       moved = space % at_design(points % expansion % values())
+    else
+       allocate(moved, source=space)
+    end if
+    image % elements = moved % elements(points % cells, max(top - 1, 0), top)
     image % elements % stated = max(top - 1, 0)
-    volume = sum(image % elements % weight)
+    if (image % elements % moves()) then
+       if (.not. image % manifold % with_design) then
+          error stop 'operation_lagrangian: the points of the method move with the design; the manifold has none'
+       end if
+       if (points % expansion % order > 0) then
+          error stop 'operation_lagrangian: where the points move with the design, the rates of the elements are &
+               &stated to first order, and the design is expanded to order zero: expansion(order=0), the design &
+               &iterated by the BFGS update'
+       end if
+    end if
     law = constant(0.0_dp)
     allocate(image % tested(2, m))
     do g = 1, m
        image % tested(1, g) = group(1, g)
-       image % tested(2, g) = 0
-       if (any(group(2:, g) > 0)) image % tested(2, g) = image % elements % derivative_index(group(2:, g))
-       if (image % manifold % of_time_alone(group(1, g))) then
-          ! tested with the weight alone, at the first point of each
-          ! moment, over the measure of the region: its terms of time
-          ! alone once, an integral over the region as it is; with no
-          ! integral over the region, tested at one site of each moment
-          ! with one, its terms evaluated there alone
-          if (with_region(g)) then
-             image % tested(2, g) = ubound(image % elements % test, 1) + 1
-             groups(g) = groups(g) * constant(1.0_dp / volume) + over_region(g)
-          else
-             image % tested(2, g) = ubound(image % elements % test, 1) + 2
-          end if
-       end if
+       select case (tested_by(g))
+       case (BY_WEIGHT)
+          image % tested(2, g) = ubound(image % elements % test, 1) + 1
+       case (AT_ONE_SITE)
+          image % tested(2, g) = ubound(image % elements % test, 1) + 2
+       case default
+          image % tested(2, g) = 0
+          if (any(group(2:, g) > 0)) image % tested(2, g) = image % elements % derivative_index(group(2:, g))
+       end select
        law = law + multiplier(g) * groups(g)
     end do
     image % flux = law
@@ -9607,6 +9702,20 @@ contains
     ! determines to the order top - 1 and a basis smooth to that order
     ! across the cells stores as values alone
     image % rule = coefficient_form(law, first, last, image % elements % order, image % elements % total)
+
+  contains
+
+    ! appends the group of the term, of the equation j, its multiplier's
+    ! derivative axes, tested as given
+    subroutine grouped(term, by)
+      type(expression), intent(in) :: term
+      integer         , intent(in) :: by
+      m         = m + 1
+      groups    = [groups, term]
+      tested_by = [tested_by, by]
+      group     = reshape([group, j, axes], [1 + points % dimension, m])
+      top       = max(top, sum(axes), term % total_order_from(first))
+    end subroutine grouped
 
   end subroutine projected_form
 
@@ -9993,7 +10102,11 @@ contains
   ! is the node of stage i of the step into instant k at site s; a site
   ! is a node without a point. With a density at the nodes, step_term
   ! at the point of an element's first node at instant k is the
-  ! integral of the density over the element and the step into k.
+  ! integral of the density over the element and the step into k. Where
+  ! the points of the elements move with the design, each node's
+  ! weight moves as its site's, times the family's weight in time, and
+  ! its position along space as its site's (node_weight_rate,
+  ! node_position_rate).
   !
   !      node weight = (the family's weight in time)
   !                    x (the site's weight in space)
@@ -10048,6 +10161,12 @@ contains
     solution % node_rule = this % flux
     cell_owner = this % cell_owners()
     if (present(step_term)) allocate(step_term(this % points % num_points()), source=0.0_dp)
+    if (allocated(solution % node_weight_rate)) deallocate(solution % node_weight_rate, solution % node_position_rate)
+    if (this % elements % moves()) then
+       allocate(solution % node_weight_rate(nnodes, size(this % elements % position_rate, 4)), source=0.0_dp)
+       allocate(solution % node_position_rate(this % elements % dimension, nnodes, &
+            & size(this % elements % position_rate, 4)), source=0.0_dp)
+    end if
 
     ! the sites at every instant
     do k = 1, ninst
@@ -10061,6 +10180,7 @@ contains
              position(size(position) - this % elements % dimension + 1:) = this % elements % position(:, q, e)
              solution % node_position(:, nn) = position
              solution % node_jet(:, nn, :) = this % site_jet(formed, e, q, tuple(:, :, k, :))
+             call with_rates(nn, e, q, 0.0_dp)
           end do
        end do
     end do
@@ -10069,6 +10189,7 @@ contains
           do e = 1, this % elements % num_cells()
              do q = 1, nq
                 solution % node_weight(nodes % vertex_of(k, sites % vertex_of(e, q))) = this % elements % weight(q, e)
+                call with_rates(nodes % vertex_of(k, sites % vertex_of(e, q)), e, q, 1.0_dp)
              end do
           end do
        end do
@@ -10093,6 +10214,7 @@ contains
                         stage_node(first + k, i, site) = nn
                         solution % node_image(nn)  = cell_owner(this % elements % node(1, e))
                         solution % node_weight(nn) = h * scheme % stage_weight(i) * this % elements % weight(q, e)
+                        call with_rates(nn, e, q, h * scheme % stage_weight(i))
                         position = this % points % position(this % points % point_of(first + k - 1, &
                              & this % elements % node(1, e)))
                         position(1) = position(1) + scheme % stage_abscissa(i) * h
@@ -10121,6 +10243,7 @@ contains
                         nn   = nodes % vertex_of(first + instant(j) - 1, site)
                         solution % node_weight(nn) = solution % node_weight(nn) &
                              & + h * value(weight(j)) * this % elements % weight(q, e)
+                        call with_rates(nn, e, q, h * value(weight(j)))
                         if (present(step_term)) step_term(this % points % point_of(first + k - 1, &
                              & this % elements % node(1, e))) = step_term(this % points % point_of(first + k - 1, &
                              & this % elements % node(1, e))) + h * value(weight(j)) * this % elements % weight(q, e) &
@@ -10133,6 +10256,31 @@ contains
          end if
        end associate
     end do
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Sets the rates of node nn at the site q of cell e, where the
+    ! points move with the design: its position along space the site's,
+    ! and its weight's rate the site's times the family's weight in
+    ! time, added to the rate before it
+    !-----------------------------------------------------------------!
+
+    subroutine with_rates(nn, e, q, in_time)
+
+      integer , intent(in) :: nn, e, q
+      real(dp), intent(in) :: in_time
+
+      integer :: l
+
+      if (.not. allocated(solution % node_weight_rate)) return
+      solution % node_position_rate(:, nn, :) = this % elements % position_rate(:, q, e, :)
+      do l = 1, size(solution % node_weight_rate, 2)
+         solution % node_weight_rate(nn, l) = solution % node_weight_rate(nn, l) &
+              & + in_time * this % elements % weight_rate(q, e, l)
+      end do
+
+    end subroutine with_rates
 
   end subroutine projected_nodes
 
@@ -10708,6 +10856,7 @@ contains
     call move_alloc(basis, el % basis)
     call move_alloc(test, el % test)
     call move_alloc(node, el % node)
+    el % weighted_row = d
 
   end subroutine with_first_point
 
@@ -11310,6 +11459,10 @@ contains
        do i = 1, size(this % condition(j) % equation)
           condition = this % condition(j) % equation(i) % graph(1)
           if (.not. this % natural_condition(j, i)) cycle
+          if (this % elements % moves()) then
+             error stop 'operation_lagrangian: where the points move with the design, the face quadrature of a &
+                  &natural condition and its rates are not stated'
+          end if
           if (.not. formed) then
              faces  = this % differences % face_quadrature(this % points % cells, on_face, this % elements % order, top, &
                   & codimension=size(meet))

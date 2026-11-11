@@ -2499,20 +2499,25 @@ contains
 
   !===================================================================!
   ! Returns the tuples the rules read at every site of the projection,
-  ! formed from the state by the basis, one tuple after another
+  ! formed from the state by the basis, one tuple after another. With
+  ! along, the rates of the tuples in that design coordinate, the state
+  ! fixed: the basis is replaced by its rate (basis_rate), where the
+  ! points of the elements move with the design.
   !
   !      y((s - 1) width + c) = sum over the nodes i and coefficients k
   !                             of b(formed(0, c), k, i, q, e)
   !                                x(at(p_i) + formed(k + 1, c) + 1)
   !===================================================================!
 
-  pure function formed_at_sites(this, x) result(y)
+  pure function formed_at_sites(this, x, along) result(y)
 
-    class(residual_operator), intent(in) :: this
-    real(dp)                , intent(in) :: x(:)
-    real(dp), allocatable                :: y(:)
+    class(residual_operator), intent(in)           :: this
+    real(dp)                , intent(in)           :: x(:)
+    integer                 , intent(in), optional :: along
+    real(dp), allocatable                          :: y(:)
 
-    integer :: width, nq, n, q, s, c, i, k, p, d, offset, e
+    integer  :: width, nq, n, q, s, c, i, k, p, d, offset, e
+    real(dp) :: b
 
     associate (pr => this % projected, el => this % projected % elements)
       width = size(pr % formed, 2)
@@ -2529,8 +2534,12 @@ contains
                   do k = 0, el % num_coefficients() - 1
                      offset = pr % formed(k + 1, c)
                      if (offset < 0) cycle
-                     y((s - 1) * width + c) = y((s - 1) * width + c) + el % basis(d, k, i, q, e) &
-                          & * x(this % at(p) + offset + 1)
+                     if (present(along)) then
+                        b = el % basis_rate(d, k, i, q, e, along)
+                     else
+                        b = el % basis(d, k, i, q, e)
+                     end if
+                     y((s - 1) * width + c) = y((s - 1) * width + c) + b * x(this % at(p) + offset + 1)
                   end do
                end do
             end do

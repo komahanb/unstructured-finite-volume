@@ -42,6 +42,12 @@
 !      |    |    @    |    |   patch whose face contains its point
 !      +----+----@----+----+
 !
+! A patch whose net closes along a parameter (closed, operation_spline)
+! shares its seam with itself, joined as two patches are. A face of the
+! region may also be a part of a face of a patch, as a side of a box is
+! a part of the outer face of a ring about a section; its quadrature is
+! then the spans of that part.
+!
 ! A coefficient is a value, the law's components formed from the
 ! control values by the basis's derivatives, its continuity the
 ! basis's across the spans: a law tested with the derivatives of the
@@ -466,7 +472,9 @@ contains
   !===================================================================!
   ! Returns the quadrature of a face of the region (face_quadrature,
   ! derivative_approximation): the faces of the patches that make it,
-  ! each a parameter a at one end of the patch's domain; each span
+  ! each a parameter a at one end of the patch's domain, or a part of
+  ! one (contained_faces), its spans those whose functions there are of
+  ! the face's points; each span
   ! along it, at the product of Gauss-Legendre rules of p + 1 points in
   ! the other parameters, the patch's basis there (jets_at), the face's
   ! measure and the outward normal (conormal), the span's tangents
@@ -485,6 +493,7 @@ contains
 
     type(element_quadrature), allocatable :: pieces(:)
     integer , allocatable :: local(:,:), axis(:), face_end(:), patch_of(:), index(:,:), local_of(:)
+    logical , allocatable :: whole(:)
     integer               :: b, k, codim
 
     associate (u1 => order); end associate
@@ -514,10 +523,14 @@ contains
        set = joined(pieces, derivatives)
        return
     end if
-    call contained_faces(this, on_face, local, axis, face_end, patch_of)
+    call contained_faces(this, on_face, local, axis, face_end, patch_of, whole)
     do b = 1, size(this % patches)
        if (.not. any(patch_of == b)) cycle
-       pieces = [pieces, patch_face(this, b, axis(b), face_end(b), derivatives)]
+       if (whole(b)) then
+          pieces = [pieces, patch_face(this, b, axis(b), face_end(b), derivatives)]
+       else
+          pieces = [pieces, patch_face(this, b, axis(b), face_end(b), derivatives, this % retained(on_face))]
+       end if
     end do
     set = joined(pieces, derivatives)
 
@@ -526,18 +539,22 @@ contains
   !===================================================================!
   ! Returns the quadrature of the face of patch b at the end face_end
   ! of the net along the parameter axis, its sites' nodes the points of
-  ! the region
+  ! the region. With face_points, the joined points of a part of the
+  ! face, only its spans whose functions not zero on the face are of
+  ! those points, among the points the join keeps, one at least.
   !===================================================================!
 
-  function patch_face(this, b, axis, face_end, derivatives) result(set)
+  function patch_face(this, b, axis, face_end, derivatives, face_points) result(set)
 
-    class(isogeometric), intent(in) :: this
-    integer            , intent(in) :: b, axis, face_end, derivatives
-    type(element_quadrature)        :: set
+    class(isogeometric), intent(in)           :: this
+    integer            , intent(in)           :: b, axis, face_end, derivatives
+    integer            , intent(in), optional :: face_points(:)
+    type(element_quadrature)                  :: set
 
     type(quadrature_rule) :: rule
     real(dp), allocatable :: jet(:,:), tangent(:,:), e_face(:,:), u(:), jets(:,:,:)
     integer , allocatable :: global(:), beta(:,:), other(:), span(:), nodes(:)
+    logical , allocatable :: of_part(:,:), coefficient(:), on_face(:)
     real(dp)              :: measure, normal(3), width(3), end_value
     integer               :: n, d, nl, a, k, q, s, ns, nsites, i1, i2, inward, m
 
@@ -564,7 +581,19 @@ contains
       do k = 1, size(other)
          span(k) = patch % axis(other(k)) % num_spans()
       end do
-      nsites = product(span(1:size(other))) * rule % num_points()
+      ! the spans of the part of the face
+      allocate(of_part(span(1), span(2)), source=.true.)
+      if (present(face_points)) then
+         allocate(coefficient(maxval(this % global)), on_face(maxval(this % global)), source=.false.)
+         coefficient(this % retained) = .true.
+         on_face(face_points)  = .true.
+         do i1 = 1, span(1)
+            do i2 = 1, span(2)
+               of_part(i1, i2) = of_face(i1, i2)
+            end do
+         end do
+      end if
+      nsites = count(of_part) * rule % num_points()
       set % dimension   = n
       set % order       = 0
       set % derivatives = derivatives
@@ -576,6 +605,7 @@ contains
       ns = 0
       do i1 = 1, merge(span(1), 1, size(other) >= 1)
          do i2 = 1, merge(span(2), 1, size(other) >= 2)
+            if (.not. of_part(i1, i2)) cycle
             e_face = 0.0_dp
             width  = 1.0_dp
             do k = 1, size(other)
@@ -610,6 +640,41 @@ contains
          end do
       end do
     end associate
+
+  contains
+
+    ! whether the functions of the span (i1, i2) of the face not zero on
+    ! it are of the face's points, among the points the join keeps, one
+    ! at least
+    logical function of_face(i1, i2)
+      integer, intent(in) :: i1, i2
+      integer             :: at(3), low(2), high(2), j1, j2, c, g, read_points
+      associate (patch => this % patches(b))
+        at       = 1
+        at(axis) = merge(1, patch % axis(axis) % num_functions(), face_end == 1)
+        low  = 1
+        high = 1
+        do c = 1, size(other)
+           associate (along => patch % axis(other(c)))
+             high(c) = along % span_knot(merge(i1, i2, c == 1)) + 1
+             low(c)  = high(c) - along % degree
+           end associate
+        end do
+        of_face     = .true.
+        read_points = 0
+        do j1 = low(1), high(1)
+           do j2 = low(2), high(2)
+              if (size(other) >= 1) at(other(1)) = j1
+              if (size(other) >= 2) at(other(2)) = j2
+              g = this % global(patch % point_index(at(1:patch % dimension)), b)
+              if (.not. coefficient(g)) cycle
+              read_points = read_points + 1
+              if (.not. on_face(g)) of_face = .false.
+           end do
+        end do
+        of_face = of_face .and. read_points > 0
+      end associate
+    end function of_face
 
   end function patch_face
 
@@ -733,63 +798,84 @@ contains
   ! the join keeps a point of the face, zero where the face of the
   ! region contains no face of the patch whole; local(k, b) the control
   ! point of patch b at the k-th point of the face, zero where none,
-  ! and patch_of(k) the first patch whose face contains it. Invalid input:
-  ! a point of the face on no face of a patch.
+  ! and patch_of(k) the first patch whose face contains it. A point on
+  ! no face contained whole is on a part of a face of a patch: the face
+  ! of the first patch on which every point of the region's face in the
+  ! patch lies, whole(b) false there. The control points of a closed
+  ! net's seam are counted once. Invalid input: a point of the face on
+  ! no face of a patch.
   !===================================================================!
 
-  subroutine contained_faces(this, on_face, local, axis, face_end, patch_of)
+  subroutine contained_faces(this, on_face, local, axis, face_end, patch_of, whole)
 
-    class(isogeometric) , intent(in)  :: this
-    integer             , intent(in)  :: on_face(:)
-    integer, allocatable, intent(out) :: local(:,:), axis(:), face_end(:), patch_of(:)
+    class(isogeometric) , intent(in)            :: this
+    integer             , intent(in)            :: on_face(:)
+    integer, allocatable, intent(out)           :: local(:,:), axis(:), face_end(:), patch_of(:)
+    logical, allocatable, intent(out), optional :: whole(:)
 
     integer, allocatable :: index(:,:)
-    logical, allocatable :: retained(:)
-    integer              :: b, k, a, side, last, expected, end_index, np, v
+    logical, allocatable :: retained(:), on_end(:), whole_face(:)
+    integer              :: b, k, a, side, last, expected, end_index, np, v, pass
     integer              :: at(3)
 
-    allocate(retained(maxval(this % global)), source=.false.)
+    allocate(retained(maxval(this % global)), on_end(maxval(this % global)), source=.false.)
     retained(this % retained) = .true.
     allocate(local(size(on_face), size(this % patches)), source=0)
     allocate(axis(size(this % patches)), face_end(size(this % patches)), source=0)
     allocate(patch_of(size(on_face)), source=0)
-    do b = 1, size(this % patches)
-       associate (patch => this % patches(b))
-         np = patch % num_points()
-         do k = 1, size(on_face)
-            local(k, b) = findloc(this % global(1:np, b), this % retained(on_face(k)), dim=1)
-         end do
-         if (.not. any(local(:, b) > 0)) cycle
-         allocate(index(3, size(on_face)), source=0)
-         do k = 1, size(on_face)
-            if (local(k, b) > 0) index(:, k) = patch % net_indices(local(k, b))
-         end do
-         search: do a = 1, patch % dimension
-            last = patch % axis(a) % num_functions()
-            do side = 1, 2
-               end_index = merge(1, last, side == 1)
-               ! the face's control points the join keeps
-               expected = 0
-               do v = 1, np
-                  at = patch % net_indices(v)
-                  if (at(a) == end_index .and. retained(this % global(v, b))) expected = expected + 1
-               end do
-               if (expected > 0 .and. count(local(:, b) > 0 .and. index(a, :) == end_index) == expected) then
-                  axis(b)     = a
-                  face_end(b) = end_index
-                  where (index(a, :) /= end_index) local(:, b) = 0
-                  exit search
-               end if
+    allocate(whole_face(size(this % patches)), source=.true.)
+    ! a face of a patch whole, then a part of one for the points left
+    do pass = 1, 2
+       do b = 1, size(this % patches)
+          if (axis(b) > 0) cycle
+          associate (patch => this % patches(b))
+            np = patch % num_points()
+            do k = 1, size(on_face)
+               local(k, b) = 0
+               if (pass == 2 .and. patch_of(k) > 0) cycle
+               local(k, b) = findloc(this % global(1:np, b), this % retained(on_face(k)), dim=1)
             end do
-         end do search
-         deallocate(index)
-         if (axis(b) == 0) then
-            local(:, b) = 0
-            cycle
-         end if
-         where (patch_of == 0 .and. local(:, b) > 0) patch_of = b
-       end associate
+            if (.not. any(local(:, b) > 0)) cycle
+            allocate(index(3, size(on_face)), source=0)
+            do k = 1, size(on_face)
+               if (local(k, b) > 0) index(:, k) = patch % net_indices(local(k, b))
+            end do
+            search: do a = 1, patch % dimension
+               last = patch % axis(a) % num_functions()
+               do side = 1, 2
+                  end_index = merge(1, last, side == 1)
+                  if (pass == 1) then
+                     ! the face's control points the join keeps, each
+                     ! once
+                     on_end = .false.
+                     do v = 1, np
+                        at = patch % net_indices(v)
+                        if (at(a) == end_index) on_end(this % global(v, b)) = .true.
+                     end do
+                     expected = count(on_end .and. retained)
+                  else
+                     expected = count(local(:, b) > 0)
+                  end if
+                  if (expected > 0 .and. count(local(:, b) > 0 .and. index(a, :) == end_index) == expected) then
+                     axis(b)       = a
+                     face_end(b)   = end_index
+                     whole_face(b) = pass == 1
+                     where (index(a, :) /= end_index) local(:, b) = 0
+                     exit search
+                  end if
+               end do
+            end do search
+            deallocate(index)
+            if (axis(b) == 0) then
+               local(:, b) = 0
+               cycle
+            end if
+            where (patch_of == 0 .and. local(:, b) > 0) patch_of = b
+          end associate
+       end do
+       if (all(patch_of > 0)) exit
     end do
+    if (present(whole)) whole = whole_face
     if (any(patch_of == 0)) then
        error stop 'operation_isogeometric: a face of the region is faces of the patches, its control points at one &
             &end of a net along a parameter'
@@ -891,7 +977,8 @@ contains
   end function combined_nodes
 
   !===================================================================!
-  ! Returns whether two of the patches share control points
+  ! Returns whether control points are shared, by two of the patches or
+  ! by the seam of a closed net
   !===================================================================!
 
   pure logical function shares_faces(this)

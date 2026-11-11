@@ -50,6 +50,11 @@
 !      o----o----@      @----o----o         o----o----@----o----o
 !                                           @ the shared face's points
 !
+! A closed net. A patch may close along a parameter, its last control
+! points along it its first (create_patch), so that one patch spans a
+! ring or a tube. The seam is a face the patch shares with itself, and
+! it is joined as two patches' faces are.
+!
 ! Joined C^s, the region's coefficients are those of the joined basis's
 ! space whose derivatives to the order s are continuous across the
 ! shared faces (smooth_points): the jumps of the derivatives at points
@@ -117,7 +122,9 @@ module operation_spline
   ! or more, and their weights; the net of the control points and the
   ! cells, the spans, each the product of the chains along the
   ! parameters, the plane of the first two and its product with the
-  ! third, a chain past the patch's dimension of one vertex
+  ! third, a chain past the patch's dimension of one vertex; closed(a)
+  ! where the net closes along the parameter a, its last control points
+  ! along it its first
   !-------------------------------------------------------------------!
 
   type :: spline_patch
@@ -126,6 +133,7 @@ module operation_spline
      type(knot_vector), allocatable :: axis(:)
      real(dp)         , allocatable :: point(:,:)
      real(dp)         , allocatable :: weight(:)
+     logical                        :: closed(3) = .false.
      type(product_graph)            :: net_plane, net
      type(product_graph)            :: cell_plane, cells
 
@@ -418,18 +426,26 @@ contains
   !===================================================================!
   ! Creates a patch: a knot vector along each parameter, the control
   ! points, one column each, the first parameter outer, and their
-  ! weights, one each when absent; the net and the cells
+  ! weights, one each when absent; the net and the cells. With closed,
+  ! one flag a parameter, the net closes along each parameter flagged:
+  ! its last control points along it are its first, at the same places
+  ! with the same weights, and the patch is joined to itself there
+  ! (joined_points). Invalid input: a closed parameter whose knot vector
+  ! is not open at both ends, its end functions one there, or whose
+  ! first and last control points are apart or of other weights.
   !===================================================================!
 
-  function create_patch(axes, point, weight) result(this)
+  function create_patch(axes, point, weight, closed) result(this)
 
     type(knot_vector), intent(in)           :: axes(:)
     real(dp)         , intent(in)           :: point(:,:)
     real(dp)         , intent(in), optional :: weight(:)
+    logical          , intent(in), optional :: closed(:)
     type(spline_patch)                      :: this
 
     type(stored_directed_graph) :: chains(3), spans(3)
-    integer                     :: a, n, k, j
+    integer                     :: a, n, k, j, v, w, index(3)
+    real(dp)                    :: tolerance
 
     this % dimension = size(axes)
     if (this % dimension < 1 .or. this % dimension > 3 .or. size(point, 1) < this % dimension) then
@@ -462,6 +478,33 @@ contains
     this % net        = product_graph(this % net_plane, chains(3))
     this % cell_plane = product_graph(spans(1), spans(2))
     this % cells      = product_graph(this % cell_plane, spans(3))
+    if (.not. present(closed)) return
+    if (size(closed) /= this % dimension) then
+       error stop 'operation_spline: a patch states whether its net closes along each of its parameters'
+    end if
+    this % closed(1:this % dimension) = closed
+    tolerance = 1.0e-10_dp * max(maxval(maxval(point, 2) - minval(point, 2)), 1.0_dp)
+    do a = 1, this % dimension
+       if (.not. closed(a)) cycle
+       associate (knots => axes(a) % knot, p => axes(a) % degree)
+         if (count(knots == knots(0)) /= p + 1 .or. count(knots == knots(ubound(knots, 1))) /= p + 1) then
+            error stop 'operation_spline: a net closes along a parameter whose knot vector is open at both ends, &
+                 &its first and last knots of the multiplicity p + 1'
+         end if
+       end associate
+       ! each last control point along a and the first of its line
+       do w = 1, this % num_points()
+          index = this % net_indices(w)
+          if (index(a) /= axes(a) % num_functions()) cycle
+          index(a) = 1
+          v = this % point_index(index(1:this % dimension))
+          if (maxval(abs(point(:, w) - point(:, v))) > tolerance .or. &
+               & abs(this % weight(w) - this % weight(v)) > 1.0e-12_dp * this % weight(v)) then
+             error stop 'operation_spline: a net closes along a parameter where its last control points are its &
+                  &first, at the same places with the same weights'
+          end if
+       end do
+    end do
 
   end function create_patch
 
@@ -937,8 +980,9 @@ contains
   ! the new space, the Gram matrix invertible whatever the knots, a knot
   ! of multiplicity p + 1 among them; at an end where both knot vectors
   ! are open, the end control point is set as it was, the patch's point
-  ! there, to every digit. Invalid input: a knot vector whose space does
-  ! not contain the patch's own (contained).
+  ! there, to every digit, and a net closed along a parameter stays
+  ! closed. Invalid input: a knot vector whose space does not contain
+  ! the patch's own (contained).
   !===================================================================!
 
   function refined(this, a, axis) result(finer)
@@ -1037,7 +1081,7 @@ contains
     do v = 1, m
        point(:, v) = point(:, v) / weight(v)
     end do
-    finer = spline_patch(axes, point, weight)
+    finer = spline_patch(axes, point, weight, closed=this % closed(1:this % dimension))
 
   contains
 
@@ -1069,8 +1113,11 @@ contains
   ! place of an earlier patch's on the boundary of its own the same
   ! point. The joined basis is continuous there where the points two
   ! patches share are a face, an edge or a corner of each net, with
-  ! the same weights. Invalid input: shared points of other weights, or
-  ! that are not a face, an edge or a corner of each net.
+  ! the same weights. A net closed along a parameter is joined to itself:
+  ! each of its last control points along it the point of the first of
+  ! its line, identified by their places in the net, not by position.
+  ! Invalid input: shared points of other weights, or that are not a
+  ! face, an edge or a corner of each net.
   !===================================================================!
 
   function joined_points(patches) result(global)
@@ -1079,7 +1126,7 @@ contains
     integer, allocatable           :: global(:,:)
 
     real(dp)             :: tolerance, extent
-    integer              :: a, b, i, j, next
+    integer              :: a, b, i, j, next, c, index(3)
     logical, allocatable :: shared(:)
 
     allocate(global(maxval([(patches(b) % num_points(), b = 1, size(patches))]), size(patches)), source=0)
@@ -1091,6 +1138,17 @@ contains
     next = 0
     do b = 1, size(patches)
        do i = 1, patches(b) % num_points()
+          ! a last control point along a closed parameter, the first of
+          ! its line, which the net numbers before it
+          index = patches(b) % net_indices(i)
+          do c = 1, patches(b) % dimension
+             if (patches(b) % closed(c) .and. index(c) == patches(b) % axis(c) % num_functions()) then
+                index(c) = 1
+                global(i, b) = global(patches(b) % point_index(index(1:patches(b) % dimension)), b)
+                exit
+             end if
+          end do
+          if (global(i, b) > 0) cycle
           if (on_boundary(patches(b), i)) then
              do a = 1, b - 1
                 do j = 1, patches(a) % num_points()
@@ -1439,7 +1497,9 @@ contains
   ! Returns the faces two patches share, one column each: the first
   ! patch, the parameter normal to its face and the end, 1 or 2, of the
   ! net along it, then the second patch's three, the second patch the
-  ! later, the faces whose control points are the same joined points
+  ! later, the faces whose control points are the same joined points;
+  ! of a net closed along a parameter, its first face along it and its
+  ! last, the patch named twice
   !===================================================================!
 
   function shared_faces(patches, global) result(faces)
@@ -1448,6 +1508,13 @@ contains
     integer, allocatable           :: faces(:,:), points_a(:), points_b(:)
     integer                        :: a, b, fa, fb, ea, eb, k
     allocate(faces(6, 0))
+    ! a net closed along a parameter, its first face along it and its
+    ! last the same points
+    do b = 1, size(patches)
+       do fa = 1, patches(b) % dimension
+          if (patches(b) % closed(fa)) faces = reshape([faces, b, fa, 1, b, fa, 2], [6, size(faces, 2) + 1])
+       end do
+    end do
     do b = 2, size(patches)
        do a = 1, b - 1
           do fa = 1, patches(a) % dimension
@@ -1572,12 +1639,14 @@ contains
 
   contains
 
-    ! the control point of b at the place of a's control point v
+    ! the control point of b's face at the place of a's control point v
     integer function matched(v)
       integer, intent(in) :: v
-      integer             :: w
+      integer             :: w, at(3)
       matched = 0
       do w = 1, patches(face(4)) % num_points()
+         at = patches(face(4)) % net_indices(w)
+         if (at(face(5)) /= merge(1, patches(face(4)) % axis(face(5)) % num_functions(), face(6) == 1)) cycle
          if (maxval(abs(patches(face(4)) % point(:, w) - patches(face(1)) % point(:, v))) <= &
               & 1.0e-10_dp * max(1.0_dp, maxval(abs(patches(face(1)) % point(:, v))))) then
             matched = w

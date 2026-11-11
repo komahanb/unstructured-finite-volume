@@ -188,6 +188,12 @@
 ! spans a side and the camber the design, the central difference of J
 ! is kappa mu at B = 0.17 to 2.5e-5 of it, and to 4e-8 with the term
 ! of order (dB)^2 that the three multipliers give.
+! A law the design cannot meet within its bounds is not met.
+! With the mean lift at least 0.3 and the camber the design, each of
+! the first four iterates removes a quarter of the law's violation,
+! from c = 0.136 to 0.046, every coordinate then at a bound.
+! The iterate then repeats to the 50th, where minimize stops the
+! program.
 ! Each camber coordinate is bounded by |c_k| <= dmax.
 ! Each thickness coordinate is bounded by |w_k| <= fmax g_k, g_k the
 ! gap of its station at the initial wall.
@@ -297,16 +303,16 @@ program pitching_plunging_airfoil
   real(dp), parameter :: box_area = (x_high - x_low) * (y_high - y_low)
   real(dp), parameter :: area_phi = 87.82801718199488_dp
 
-  ! the quantities the objective and the laws read: their names, what
-  ! each is, and whether each is at least zero
+  ! the quantities the objective and the laws read: their names, the
+  ! unit each is measured in, and whether each is at least zero
   character(len=15), parameter :: quantities(5) = [character(len=15) :: 'pitch_response', 'plunge_response', &
        &                                           'mean_lift', 'mean_moment', 'section_area']
-  character(len=96), parameter :: described(5) = [character(len=96) :: &
-       & 'pitch response, the integral of alpha^2 dt, alpha in radians', &
-       & 'plunge response, the integral of h^2 dt, h in chords', &
-       & 'mean lift over [0, T], upward, in units of rho U^2 c', &
-       & 'mean moment over [0, T] about the axis, nose up, in units of rho U^2 c^2', &
-       & 'section area, inside the wall, in chords squared']
+  character(len=64), parameter :: measured_in(5) = [character(len=64) :: &
+       & 'the integral of alpha^2 dt, alpha in radians', &
+       & 'the integral of h^2 dt, h in chords', &
+       & 'in units of rho U^2 c, upward', &
+       & 'in units of rho U^2 c^2, nose up', &
+       & 'in chords squared']
   logical, parameter :: bounded_below(5) = [.true., .true., .false., .false., .true.]
 
   real(dp) :: T_final, eps, alpha_0, m, S, I, K_h, K_alpha, omega_alpha, dmax, fmax
@@ -373,30 +379,32 @@ program pitching_plunging_airfoil
        &each coordinate within dmax of 0', low=0.0_dp)
   call setup % declare('thickness_bound', 'design', 0.0_dp, 'fmax: above 0 the thickness of the wall is the &
        &design, each coordinate within fmax times the gap of its station', low=0.0_dp, high=1.0_dp, open_high=.true.)
-  call setup % declare('objective', 'objective', 'pitch_response', quantities, 'with a design, the quantity J makes &
-       &least or most: pitch_response, the integral of alpha^2 dt; plunge_response, the integral of h^2 dt; &
-       &mean_lift and mean_moment, the means over [0, T] of the lift and of the moment; section_area, the area &
-       &inside the wall')
-  call setup % declare('sense', 'objective', 'least', ['least', 'most '], 'least: J is the quantity; most: J is &
-       &less the quantity')
+  call setup % declare('objective', 'objective', 'pitch_response', quantities, 'what the design improves, &
+       &used only when camber_bound or thickness_bound is above 0. pitch_response: how far the section pitches &
+       &over the run. plunge_response: how far it rises and falls. mean_lift and mean_moment: the average lift &
+       &and nose-up moment over the run. section_area: the area inside the wall')
+  call setup % declare('sense', 'objective', 'least', ['least', 'most '], 'least: make the objective as small &
+       &as the design allows. most: make it as large as the design allows')
   do q = 1, size(quantities)
      call setup % declare(trim(quantities(q)) // '_law', 'objective', 'none', &
-          & [character(len=8) :: 'none', 'at_most', 'at_least', 'within'], 'a law on Q, the ' // &
-          & trim(described(q)) // '; with a design a term of the Lagrangian, without one its value printed: &
-          &none; at_most, Q <= ' // trim(quantities(q)) // '_most; at_least, Q >= ' // trim(quantities(q)) // &
-          & '_least; within, both')
+          & [character(len=8) :: 'none', 'at_most', 'at_least', 'within'], 'a limit on the ' // &
+          & trim(spoken(quantities(q))) // ' that the design must respect: none, no limit; at_most, no more than ' // &
+          & trim(quantities(q)) // '_most; at_least, no less than ' // trim(quantities(q)) // '_least; within, &
+          &between the two. Without a design the run reports whether the limit is met')
      if (bounded_below(q)) then
-        call setup % declare(trim(quantities(q)) // '_most', 'objective', 0.0_dp, 'B in Q <= B, Q the ' // &
-             & trim(described(q)), low=0.0_dp, &
+        call setup % declare(trim(quantities(q)) // '_most', 'objective', 0.0_dp, 'the largest ' // &
+             & trim(spoken(quantities(q))) // ' allowed, ' // trim(measured_in(q)), low=0.0_dp, &
              & applies=trim(quantities(q)) // '_law=at_most|within')
-        call setup % declare(trim(quantities(q)) // '_least', 'objective', 0.0_dp, 'B in Q >= B, Q the ' // &
-             & trim(described(q)), low=0.0_dp, &
+        call setup % declare(trim(quantities(q)) // '_least', 'objective', 0.0_dp, 'the smallest ' // &
+             & trim(spoken(quantities(q))) // ' allowed, ' // trim(measured_in(q)), low=0.0_dp, &
              & applies=trim(quantities(q)) // '_law=at_least|within')
      else
-        call setup % declare(trim(quantities(q)) // '_most', 'objective', 0.0_dp, 'B in Q <= B, Q the ' // &
-             & trim(described(q)), applies=trim(quantities(q)) // '_law=at_most|within')
-        call setup % declare(trim(quantities(q)) // '_least', 'objective', 0.0_dp, 'B in Q >= B, Q the ' // &
-             & trim(described(q)), applies=trim(quantities(q)) // '_law=at_least|within')
+        call setup % declare(trim(quantities(q)) // '_most', 'objective', 0.0_dp, 'the largest ' // &
+             & trim(spoken(quantities(q))) // ' allowed, ' // trim(measured_in(q)), &
+             & applies=trim(quantities(q)) // '_law=at_most|within')
+        call setup % declare(trim(quantities(q)) // '_least', 'objective', 0.0_dp, 'the smallest ' // &
+             & trim(spoken(quantities(q))) // ' allowed, ' // trim(measured_in(q)), &
+             & applies=trim(quantities(q)) // '_law=at_least|within')
      end if
   end do
   call setup % receive('pitching_plunging_airfoil')

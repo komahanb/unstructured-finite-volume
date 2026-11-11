@@ -150,6 +150,35 @@
 ! before ends at the same step; one that a step longer than half the
 ! digits did not end ends at the first step no halving decreases.
 !
+! An inner minimizer that iterates ends at its limit of cycles, or
+! where its residual has flattened, with a step that is only near the
+! step of the linear system. Along it the residual need not decrease,
+! and the iteration then ends at no root. Where the jacobian is a
+! matrix and the solve is on one image, that step is solved again by a
+! direct inner minimizer, and so is each later step of the block: the
+! inner minimizer becomes dense_direct(equilibrated, block_triangular).
+! It factorises the jacobian from the stencil's entries, permuted to
+! its block triangular form: each diagonal block is factorised dense,
+! the entries below the blocks are stored by rows, and no array of the
+! order of the system squared is formed (util_factorisation). The
+! storage is the sum of the squares of the blocks' orders, so that a
+! block coupling every unknown of a stage stores that stage's order
+! squared. The minimizer of each block is a copy of the one stated, so
+! that the next block starts again from the iterative minimizer. The
+! program prints once in a run that a step was solved again, with the
+! iterative minimizer's name, its cycles and the reduction of its
+! residual. At verbosity one the row of each step names the jacobian
+! of its solve, dense after the change. Where the jacobian is a
+! matrix-vector product alone, or the solve is divided among images,
+! the step is the iteration's, and the program prints so once.
+!
+!      the inner minimizer    a matrix, one image       otherwise
+!      converged              the step                  the step
+!      at its limit           solved again directly,    the step, printed
+!                             and the block's later
+!                             steps directly, printed
+!      flattened              the same                  the step, printed
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -158,11 +187,13 @@ module operation_newton
   use iso_fortran_env        , only : int64
   use util_precision         , only : dp, half_digits
   use operation_minimizer    , only : minimizer, restrict, solve_result, SOLVE_INNER_FAILED, SOLVE_CONVERGED
+  use operation_minimizer    , only : SOLVE_EXHAUSTED, SOLVE_STAGNATED
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use operation_stencil      , only : stencil
   use util_tally             , only : newton_solves, primal_loops, tally
   use util_verbosity         , only : verbosity
   use operation_dense_direct , only : dense_direct
+  use operation_elimination  , only : elimination
   use field_stored           , only : stored_field
   use field_calculus         , only : field
   use operation_linearization, only : linearization, jacobian_of
@@ -182,6 +213,10 @@ module operation_newton
   ! inner minimizer retains a factorisation for the jacobian of its own
   ! number alone, and factorises one of number zero at every solve
   integer, save :: jacobians_formed = 0
+
+  ! Whether the program has printed that an iterative inner minimizer
+  ! ended short of its tolerance
+  logical, save :: short_printed = .false.
 
   !-------------------------------------------------------------------!
   ! Type that models Newton's iteration: one component beyond the
@@ -398,6 +433,30 @@ contains
        ! a residual no completed solve produces, and one that overflowed
        ! reports a value that is not a number. Neither yields a step.
        outcome = this % inner % result()
+       ! An iterative inner minimizer at its limit or flattened: with the
+       ! jacobian a matrix on one image, this step and each after it are
+       ! solved directly
+       if (iterates(this % inner) .and. (outcome % reason == SOLVE_EXHAUSTED .or. &
+            & outcome % reason == SOLVE_STAGNATED)) then
+          if (jacobian_defined .and. .not. allocated(this % distribution)) then
+             call print_short(this, outcome, directly=.true.)
+             this % inner = dense_direct(equilibrated=.true., block_triangular=.true.)
+             if (allocated(this % coupling)) then
+                call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
+                     & this % num_unknowns, num_components = this % num_components, &
+                     & coupling = this % coupling)
+             else
+                call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
+                     & this % num_unknowns, num_components = this % num_components, &
+                     & coupling = jacobian % pattern)
+             end if
+             dq = 0.0_dp
+             call this % inner % solve(-residual, dq, linear_achieved)
+             outcome = this % inner % result()
+          else
+             call print_short(this, outcome, directly=.false.)
+          end if
+       end if
        failed = outcome % failed() .or. .not. ieee_is_finite(linear_achieved) .or. &
             & linear_achieved > huge(1.0_dp) / 2.0_dp
        if (.not. failed .and. this % higher_order_jacobian_product > 1) then
@@ -470,6 +529,60 @@ contains
     end do
 
   end subroutine solve
+
+  !===================================================================!
+  ! Returns whether a minimizer iterates toward its tolerance: a direct
+  ! one does not, nor an elimination before a direct one
+  !===================================================================!
+
+  recursive pure logical function iterates(m) result(iterative)
+
+    class(minimizer), intent(in) :: m
+
+    select type (m)
+    type is (dense_direct)
+       iterative = .false.
+    type is (elimination)
+       iterative = .true.
+       if (allocated(m % inner)) iterative = iterates(m % inner)
+    class default
+       iterative = .true.
+    end select
+
+  end function iterates
+
+  !===================================================================!
+  ! Prints once in a run, on the first image, that the iterative inner
+  ! minimizer ended short of its tolerance: its name, its cycles, the
+  ! reduction of its residual and why it ended, and whether the step is
+  ! solved again directly
+  !===================================================================!
+
+  subroutine print_short(this, outcome, directly)
+
+    class(newton)     , intent(in)    :: this
+    type(solve_result), intent(in)    :: outcome
+    logical           , intent(in)    :: directly
+
+    character(len=400) :: line
+    real(dp)           :: reduction
+
+    if (short_printed) return
+    short_printed = .true.
+    if (this_image() /= 1) return
+    reduction = outcome % residual
+    if (outcome % initial_residual > 0.0_dp) reduction = outcome % residual / outcome % initial_residual
+    write(line, '(a, i0, a, es10.3, a)') 'newton: the inner minimizer ' // this % inner % name() // ' ended at ', &
+         & outcome % iterations, ' cycles, |r|/|r0| = ', reduction, ', ' // outcome % description()
+    if (directly) then
+       print '(a)', trim(line) // '; the step is solved again by dense_direct(equilibrated, block_triangular), and &
+            &so is each later step of its block; printed once'
+    else
+       print '(a)', trim(line) // '; the jacobian is no matrix on one image, so that the step is the iteration''s; &
+            &printed once'
+    end if
+
+  end subroutine print_short
 
   !===================================================================!
   ! Prints one row per Newton step at verbosity one, under a header

@@ -100,6 +100,16 @@
 ! the spline through points of the NACA 0012 thickness. The tail is a
 ! corner of the spline, a knot of multiplicity p.
 !
+! The initial wall. With shape = naca0012 the points are the NACA
+! 0012's. With shape = drawn they are points of a closed spline of
+! degree 2 drawn on the page: the entry wall gives its control points
+! in chords, from the tail along the upper surface and back along the
+! lower, and the spline returns to the tail. The wall's control points
+! are the drawn spline's points at the same stations. The program
+! stops where a quadrangle of the control net of a patch has no
+! positive area (check_net): the drawn wall then crosses itself or
+! reaches past a line from the wall to a corner of the box.
+!
 ! The Lagrangian. Each residual is paired with its multiplier:
 !
 !      L = lambda . r_omega + lambda_0 . r_0 + lambda_W . r_W + lambda_E . r_E
@@ -127,9 +137,61 @@
 ! lift within 5e-9 of Newton's at every instant, the tolerance of the
 ! iteration.
 !
-! Arguments: the number of instants, the final time, the spans about
-! the wall in each patch, the spans out to the box, the viscosity eps
-! and alpha_0 in degrees, with defaults 21, 4, 8, 8, 0.02 and 2.
+! The shape. With dmax > 0 the camber of the wall is the design.
+! With fmax > 0 its thickness is the design. With both, both are.
+! minimize finds the shape whose pitch response is least:
+!
+!      J = integral over [0, T] of alpha^2 dt
+!
+! The wall's control points at one chord station are the point above
+! the chord and the point below it. The tail is fixed.
+! A camber coordinate c_k moves both points of its station along y.
+! The nose is one point, and it moves by a camber coordinate alone.
+! A thickness coordinate w_k moves the upper point up by w_k / 2 and
+! the lower point down by w_k / 2.
+! So w_k is the change of the gap between the two points.
+! Each point on the line from the wall to the box moves by 1 - s times
+! its wall point's motion, s its blend of the box.
+! So the box is fixed (surface_rate).
+! The method moves its points with the design:
+!
+!      L_h = L % discretize(omega_h, ..., space=isogeometric(patches, point_rate=rate))
+!
+! J is stated over omega as the integral of alpha^2 (1 - phi) over the
+! integral of 1 - phi. The latter is 110 - (5 Gamma(9/8))^2 over the box,
+! and 1 - phi is below 3e-6 on the section, so that the moving wall does
+! not enter J.
+! Each camber coordinate is bounded by |c_k| <= dmax.
+! Each thickness coordinate is bounded by |w_k| <= fmax g_k, g_k the
+! gap of its station at the initial wall.
+! With fmax < 1 the two surfaces cannot cross.
+! Each bound is paired with a multiplier mu >= 0. The design d is
+! expanded to order zero and iterated by the BFGS update.
+!
+!      L = J + lambda . r_omega + ... + mu . (d - beta, -d - beta)
+!
+! beta_k is dmax for a camber coordinate and fmax g_k for a thickness
+! coordinate.
+! The program prints the wall's control points, each with the
+! coordinates that move it and its rate along each.
+! It prints J and the design found, and draws the section at it.
+!
+! The setup. Each entry of the setup is declared once, with its group,
+! its default, its bounds and its meaning (telemetry_link).
+! Each argument is name=value, or a file of such lines.
+! An entry no argument names takes its default.
+! With --describe the program writes its entries as JSON and stops.
+!
+!      pitching_plunging_airfoil instants=3 final_time=0.2 spans_around=4 spans_out=4
+!
+! The groups: physics, the laws of the air and the stream; section, the
+! typical section; discretization, the instants and the spans; shape,
+! the initial wall; design, the bounds dmax and fmax.
+!
+! The records. The program writes pitching_plunging_airfoil.jsonl, one
+! JSON object a line: the setup received, the wall used, the wall's
+! control points with their coordinates and rates, the motion at each instant, and J
+! and the design found.
 !
 ! The drawing. The air at each instant is written for paraview,
 ! pitching_plunging_airfoil_<instant>.vtu, with the time series
@@ -150,7 +212,8 @@ program pitching_plunging_airfoil
   use util_precision        , only : dp
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, region, points, &
-       &                             control_points
+       &                             control_points, parameter
+  use operation_expansion   , only : expansion
   use operation_field       , only : continuous_field, discrete_field, integral
   use operation_field       , only : sin, cos, exp, operator(+), operator(-), operator(*), operator(/), &
        &                             operator(**)
@@ -164,6 +227,7 @@ program pitching_plunging_airfoil
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
   use view_paraview_writer  , only : paraview_writer, hypercube_cell, time_series
+  use telemetry_link     , only : command, downlink
   use relation_binary       , only : ragged
   use util_string           , only : string
 
@@ -171,21 +235,13 @@ program pitching_plunging_airfoil
 
   real(dp), parameter :: pi = acos(-1.0_dp)
 
-  ! the stream: its density, speed and Mach number, and the ratio of
-  ! the specific heats
-  real(dp), parameter :: rho_inf = 1.0_dp, U_inf = 1.0_dp, mach = 0.3_dp, gamma = 1.4_dp
-  real(dp), parameter :: p_inf = rho_inf * U_inf**2 / (gamma * mach**2)
+  ! the stream: its density and speed, and the ratio of the specific
+  ! heats; its Mach number is an entry of the setup
+  real(dp), parameter :: rho_inf = 1.0_dp, U_inf = 1.0_dp, gamma = 1.4_dp
 
   ! the section: chord 1, half chord b, the elastic axis at 0.3 of the
   ! chord from the nose
   real(dp), parameter :: b = 0.5_dp, x_axis = 0.3_dp
-
-  ! the typical section: the mass ratio m / (pi rho b^2), the distance
-  ! of the centre of mass behind the axis over b, the radius of gyration
-  ! about the axis over b squared, the plunge frequency over the pitch
-  ! frequency, and the speed U / (b omega_alpha)
-  real(dp), parameter :: mass_ratio = 20.0_dp, x_alpha = 0.2_dp, r_alpha2 = 0.5_dp
-  real(dp), parameter :: frequency_ratio = 0.5_dp, reduced_speed = 3.0_dp
 
   ! the box in the frame of the section
   real(dp), parameter :: x_low = -5.0_dp, x_high = 6.0_dp, y_low = -5.0_dp, y_high = 5.0_dp
@@ -195,11 +251,22 @@ program pitching_plunging_airfoil
   integer , parameter :: degree = 2
   real(dp), parameter :: stretch = 4.0_dp
 
+  ! the arcs of the wall, one a patch, from station to station: -1 and
+  ! 1 the nose, 0 the tail, the lower surface below 0, past 1 the lower
+  ! surface again
+  real(dp), parameter :: arc(2, 4) = reshape([-0.75_dp, -0.25_dp, -0.25_dp, 0.25_dp, 0.25_dp, 0.75_dp, &
+       &                                      0.75_dp, 1.25_dp], [2, 4])
+
   ! the quadrangles of the drawing along each side of a span
   integer , parameter :: drawn_per_span = 3
 
-  real(dp) :: T_final, eps, alpha_0, m, S, I, K_h, K_alpha, omega_alpha
-  integer  :: num_instants, spans_around, spans_out, k, at
+  real(dp) :: T_final, eps, alpha_0, m, S, I, K_h, K_alpha, omega_alpha, dmax, fmax
+  real(dp) :: mach, p_inf, mass_ratio, x_alpha, r_alpha2, frequency_ratio, reduced_speed
+  integer  :: num_instants, spans_around, spans_out, k, at, jb, ip, n_surface
+  logical  :: shaped, drawn
+  real(dp), allocatable :: rate(:,:,:), chord(:), beta(:), values(:), surface_points(:,:)
+  integer , allocatable :: joined(:,:), moved(:)
+  character(len=12), allocatable :: names(:)
 
   type(continuous_manifold)   :: omega, initial
   type(discrete_manifold)     :: omega_h
@@ -208,19 +275,92 @@ program pitching_plunging_airfoil
   type(continuous_field)      :: mass, momentum_x, momentum_y, pressure, plunge, pitch, rest
   type(continuous_field)      :: lift_law, moment_law
   type(continuous_field)      :: lambda, lambda_0, lambda_W, lambda_E, lambda_S, lambda_N
-  type(continuous_residual)   :: r_omega, r_0, r_W, r_E, r_S, r_N
+  type(continuous_field)      :: response, mu
+  type(continuous_field), allocatable :: d(:)
+  type(continuous_residual)   :: r_omega, r_0, r_W, r_E, r_S, r_N, bound
   type(continuous_lagrangian) :: Lagrangian
   type(discrete_lagrangian)   :: L_h
   type(discrete_minimizer)    :: M_h
-  type(discrete_field)        :: estimate, solution, h_h, alpha_h, lift_h, moment_h
-  type(spline_patch)          :: patches(4)
+  type(discrete_field)        :: estimate, solution, h_h, alpha_h, lift_h, moment_h, d_h, functional
+  type(spline_patch)          :: patches(4), drawn_surface
+  type(command)               :: setup
+  type(downlink)              :: link
 
-  num_instants = nint(argument(1, 21.0_dp))
-  T_final      = argument(2, 4.0_dp)
-  spans_around = nint(argument(3, 8.0_dp))
-  spans_out    = nint(argument(4, 8.0_dp))
-  eps          = argument(5, 0.02_dp)
-  alpha_0      = argument(6, 2.0_dp) * pi / 180.0_dp
+  ! the setup: the laws of the air and the stream, the typical section,
+  ! the discretization and the design
+  call setup % declare('model', 'physics', 'euler', ['euler'], &
+       & 'the laws of the air: euler, the Euler equations, each law with eps times the laplacian of its unknown')
+  call setup % declare('mach', 'physics', 0.3_dp, 'the Mach number of the stream', low=0.0_dp, high=1.0_dp, &
+       &               open_low=.true., open_high=.true.)
+  call setup % declare('eps', 'physics', 0.02_dp, 'the viscosity of the waves, which damps the waves of the length &
+       &of a span', low=0.0_dp)
+  call setup % declare('alpha_0', 'section', 2.0_dp, 'the pitch at rest, in degrees')
+  call setup % declare('mass_ratio', 'section', 20.0_dp, 'the mass of the section over pi rho b^2', low=0.0_dp, &
+       &               open_low=.true.)
+  call setup % declare('x_alpha', 'section', 0.2_dp, 'the distance of the centre of mass behind the axis over b')
+  call setup % declare('r_alpha2', 'section', 0.5_dp, 'the radius of gyration about the axis over b, squared; &
+       &above x_alpha^2', low=0.0_dp, open_low=.true.)
+  call setup % declare('frequency_ratio', 'section', 0.5_dp, 'the plunge frequency over the pitch frequency', &
+       &               low=0.0_dp)
+  call setup % declare('reduced_speed', 'section', 3.0_dp, 'the speed of the stream over b omega_alpha', &
+       &               low=0.0_dp, open_low=.true.)
+  call setup % declare('instants', 'discretization', 21, 'the number of instants', low=2)
+  call setup % declare('final_time', 'discretization', 4.0_dp, 'the final time; the stream passes one chord in a &
+       &unit of time', low=0.0_dp, open_low=.true.)
+  call setup % declare('spans_around', 'discretization', 8, 'the spans of each patch along the wall, even', &
+       &               low=2, step=2)
+  call setup % declare('spans_out', 'discretization', 8, 'the spans of each patch out to the box', low=1)
+  call setup % declare('shape', 'shape', 'naca0012', ['naca0012', 'drawn   '], 'the wall: naca0012, the NACA 0012 &
+       &itself; drawn, the spline of degree 2 whose control points are the points of wall')
+  call setup % declare('wall', 'shape', naca_points(16), 'the control points of the wall, in chords, the nose at &
+       &x = 0 and the tail at x = 1: the tail first, then along the upper surface, about the nose and back along &
+       &the lower surface; the spline returns to the tail. The bounds keep the wall where the field phi of the &
+       &laws of the lift and the moment is 1 to within 5e-5', low=[-0.2_dp, -0.6_dp], high=[1.2_dp, 0.6_dp], &
+       &               least=4, most=64, applies='shape=drawn')
+  call setup % declare('camber_bound', 'design', 0.0_dp, 'dmax: above 0 the camber of the wall is the design, &
+       &each coordinate within dmax of 0', low=0.0_dp)
+  call setup % declare('thickness_bound', 'design', 0.0_dp, 'fmax: above 0 the thickness of the wall is the &
+       &design, each coordinate within fmax times the gap of its station', low=0.0_dp, high=1.0_dp, open_high=.true.)
+  call setup % receive('pitching_plunging_airfoil')
+
+  mach            = setup % number('mach')
+  eps             = setup % number('eps')
+  alpha_0         = setup % number('alpha_0') * pi / 180.0_dp
+  mass_ratio      = setup % number('mass_ratio')
+  x_alpha         = setup % number('x_alpha')
+  r_alpha2        = setup % number('r_alpha2')
+  frequency_ratio = setup % number('frequency_ratio')
+  reduced_speed   = setup % number('reduced_speed')
+  num_instants    = setup % whole('instants')
+  T_final         = setup % number('final_time')
+  spans_around    = setup % whole('spans_around')
+  spans_out       = setup % whole('spans_out')
+  dmax            = setup % number('camber_bound')
+  fmax            = setup % number('thickness_bound')
+  shaped          = dmax > 0.0_dp .or. fmax > 0.0_dp
+  drawn           = setup % word('shape') == 'drawn'
+  ! the drawn wall: the spline of degree 2 of the points of wall and
+  ! the tail again, its knots uniform between ends of multiplicity 3,
+  ! in the frame of the section
+  if (drawn) then
+     surface_points = setup % points('wall')
+     n_surface      = size(surface_points, 2) + 1
+     surface_points = reshape([surface_points, surface_points(:, 1)], [2, n_surface])
+     surface_points(1, :) = surface_points(1, :) - x_axis
+     drawn_surface  = spline_patch([knot_vector(degree, [spread(0.0_dp, 1, degree + 1), &
+          &                     [(real(k, dp) / (n_surface - degree), k = 1, n_surface - degree - 1)], &
+          &                     spread(1.0_dp, 1, degree + 1)])], surface_points)
+  end if
+  ! the section's mass matrix is positive where r_alpha2 > x_alpha^2
+  if (r_alpha2 <= x_alpha**2) error stop 'pitching_plunging_airfoil: r_alpha2 is above x_alpha^2, or the &
+       &section''s mass matrix is singular'
+  if (this_image() == 1) then
+     call link % open('pitching_plunging_airfoil.jsonl')
+     call setup % send(link)
+  end if
+
+  ! the stream's pressure
+  p_inf = rho_inf * U_inf**2 / (gamma * mach**2)
 
   ! the section's mass, static moment, moment of inertia and springs
   m           = mass_ratio * pi * rho_inf * b**2
@@ -231,10 +371,43 @@ program pitching_plunging_airfoil
   K_h         = m * (frequency_ratio * omega_alpha)**2
 
   ! omega: the time and the box about the section, which the patches
-  ! state
-  omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region('naca0012_in_box'))
+  ! state; with dmax > 0 or fmax > 0, the camber or the thickness of
+  ! the wall's control points the design, d = 0 the NACA 0012
   patches = ring(degree, spans_around, spans_out)
-  omega_h = omega % discretize(time=points(num_instants), space=control_points(patches))
+  call check_net(patches)
+  ! the wall used: its control points and points along it, in chords
+  if (this_image() == 1) call send_section(patches)
+  if (shaped) then
+     call surface_rate(patches, dmax, fmax, rate, names, chord, beta)
+     omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('naca0012_in_box'), &
+          &                      design=[(parameter(trim(names(k)), 0.0_dp), k = 1, size(names))])
+     omega_h = omega % discretize(time=points(num_instants), space=control_points(patches), &
+          &                       design=expansion(order=0))
+     d = [(omega % coordinate(trim(names(k))), k = 1, size(names))]
+     ! the wall's control points around the section, each with the
+     ! design coordinates that move it and its rate along each; the tail
+     ! with none
+     if (this_image() == 1) then
+        print '(a)', 'the wall''s control points               x               y   k  rate'
+        joined = joined_points(patches)
+        do jb = 1, size(patches)
+           do ip = 1, patches(jb) % axis(2) % num_functions() - 1
+              moved = pack([(k, k = 1, size(names))], rate(2, joined(ip, jb), :) /= 0.0_dp)
+              print '(25x, 2es16.7, *(i4, f6.2))', patches(jb) % point(:, ip), &
+                   & (moved(k), rate(2, joined(ip, jb), moved(k)), k = 1, size(moved))
+              call link % begin('wall')
+              call link % put('x', patches(jb) % point(1, ip))
+              call link % put('y', patches(jb) % point(2, ip))
+              call link % put('coordinates', moved)
+              call link % put('rates', rate(2, joined(ip, jb), moved))
+              call link % send()
+           end do
+        end do
+     end if
+  else
+     omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region('naca0012_in_box'))
+     omega_h = omega % discretize(time=points(num_instants), space=control_points(patches))
+  end if
   t       = omega % coordinate('t')
   x       = omega % coordinate('x')
   y       = omega % coordinate('y')
@@ -302,9 +475,25 @@ program pitching_plunging_airfoil
   lambda_N = r_N % multiplier('lambda_N', [t, x])
   Lagrangian = lambda*r_omega + lambda_0*r_0 + lambda_W*r_W + lambda_E*r_E + lambda_S*r_S + lambda_N*r_N
 
-  ! the discrete Lagrangian and its minimizer
-  L_h = Lagrangian % discretize(omega_h, time=chain([(dirk(3), k = 1, num_instants)], &
-       &                        from=[(k, k = 1, num_instants)]), space=isogeometric(patches))
+  ! with the shape the design: the pitch response J and the bounds of
+  ! the design, each paired with its multiplier mu >= 0
+  if (shaped) then
+     response   = integral(alpha**2 * (1.0_dp - phi) / 87.82801718199488_dp, over=omega)
+     bound      = continuous_residual(omega % design(), [(d(k) - beta(k), k = 1, size(d)), &
+          &                                              (-beta(k) - d(k), k = 1, size(d))], inequality=.true.)
+     mu         = bound % multiplier('mu')
+     Lagrangian = response + Lagrangian + mu*bound
+  end if
+
+  ! the discrete Lagrangian and its minimizer; with the shape the
+  ! design, the method's points move with it
+  if (shaped) then
+     L_h = Lagrangian % discretize(omega_h, time=chain([(dirk(3), k = 1, num_instants)], &
+          &                        from=[(k, k = 1, num_instants)]), space=isogeometric(patches, point_rate=rate))
+  else
+     L_h = Lagrangian % discretize(omega_h, time=chain([(dirk(3), k = 1, num_instants)], &
+          &                        from=[(k, k = 1, num_instants)]), space=isogeometric(patches))
+  end if
   M_h = discrete_minimizer(L_h, newton(elimination(dense_direct(equilibrated=.true., block_triangular=.true.)), &
        &                               chord=.true.))
 
@@ -313,6 +502,41 @@ program pitching_plunging_airfoil
   estimate = rest % discretize(omega_h)
   if (this_image() == 1) call set_verbosity(1)
   call L_h % minimize(estimate, solution, by=M_h)
+
+  ! with the shape the design: J and the design found, and the patches
+  ! moved to it for the drawing
+  if (shaped) then
+     functional = response % at(solution)
+     allocate(values(1))
+     call functional % values(values)
+     d_h = solution % fields(names)
+     if (this_image() == 1) then
+        print '(a, es16.8)', 'J, the pitch response   = ', values(1)
+        print '(a)', '  k  coordinate     chord station           bound           found'
+        do k = 1, size(names)
+           print '(i3, 2x, a12, f16.6, 2es16.7)', k, names(k), chord(k), beta(k), d_h % value(1, k)
+        end do
+        call link % begin('response')
+        call link % put('J', values(1))
+        call link % send()
+        do k = 1, size(names)
+           call link % begin('design')
+           call link % put('k', k)
+           call link % put('name', trim(names(k)))
+           call link % put('chord', chord(k))
+           call link % put('bound', beta(k))
+           call link % put('found', d_h % value(1, k))
+           call link % send()
+        end do
+     end if
+     joined = joined_points(patches)
+     do jb = 1, size(patches)
+        do ip = 1, patches(jb) % num_points()
+           patches(jb) % point(:, ip) = patches(jb) % point(:, ip) &
+                & + matmul(rate(:, joined(ip, jb), :), [(d_h % value(1, k), k = 1, size(names))])
+        end do
+     end do
+  end if
 
   ! the motion of the section and the air's load on it; the steady lift
   ! of thin airfoil theory at alpha_0, 2 pi alpha_0 rho U^2 b, divided
@@ -331,7 +555,25 @@ program pitching_plunging_airfoil
         print '(f8.3, 4es16.7)', h_h % instant(at), h_h % value(at, 1), alpha_h % value(at, 1) * 180.0_dp / pi, &
              & lift_h % value(at, 1), moment_h % value(at, 1)
      end do
+     call link % begin('summary')
+     call link % put('mach', mach)
+     call link % put('spans_around', spans_around)
+     call link % put('spans_out', spans_out)
+     call link % put('eps', eps)
+     call link % put('steady_lift', 2.0_dp * pi * alpha_0 * rho_inf * U_inf**2 * b / sqrt(1.0_dp - mach**2))
+     call link % send()
+     do k = 1, num_instants
+        at = omega_h % point_of(k, 1)
+        call link % begin('instant')
+        call link % put('t', h_h % instant(at))
+        call link % put('h', h_h % value(at, 1))
+        call link % put('alpha_deg', alpha_h % value(at, 1) * 180.0_dp / pi)
+        call link % put('lift', lift_h % value(at, 1))
+        call link % put('moment', moment_h % value(at, 1))
+        call link % send()
+     end do
      call draw(solution % fields([character(len=3) :: 'rho', 'u', 'v', 'p']), 'pitching_plunging_airfoil')
+     call link % close()
   end if
 
 contains
@@ -370,11 +612,6 @@ contains
     integer, intent(in) :: p, spans_around, spans_out
     type(spline_patch)  :: patches(4)
 
-    ! the arcs of the wall, from station to station: -1 and 1 the nose,
-    ! 0 the tail, the lower surface below 0, past 1 the lower surface
-    ! again
-    real(dp), parameter :: arc(2, 4) = reshape([-0.75_dp, -0.25_dp, -0.25_dp, 0.25_dp, 0.25_dp, 0.75_dp, &
-         &                                      0.75_dp, 1.25_dp], [2, 4])
     real(dp), parameter :: corner(2, 4) = reshape([x_low, y_low, x_high, y_low, x_high, y_high, x_low, y_high], &
          &                                        [2, 4])
 
@@ -412,13 +649,173 @@ contains
   end function ring
 
   !===================================================================!
+  ! Returns the rate of each joined point of the patches along each
+  ! design coordinate of the wall: rate(:, g, k) the motion of the
+  ! joined point g along the coordinate k.
+  ! The wall's control points at one chord station are the station
+  ! sigma above the chord and -sigma below it.
+  ! The stations are numbered from the tail to the nose.
+  ! The tail, at sigma = 0, is fixed.
+  ! With dmax > 0, a camber coordinate a station moves its points along
+  ! y together. The nose, at sigma = 1, is one point and moves by the
+  ! last.
+  ! With fmax > 0, a thickness coordinate a station with a point on each
+  ! side moves the upper point by half of it along y and the lower point
+  ! by minus half of it.
+  ! The camber coordinates come first, then the thickness coordinates.
+  ! names(k) is the name of the coordinate k, chord(k) the chord
+  ! station of its points, and beta(k) its bound: dmax for camber, fmax
+  ! times the gap of its station for thickness.
+  ! A point on the line from the wall to the box moves by 1 - s times
+  ! its wall point's motion, s its blend of the box in ring.
+  !===================================================================!
+
+  subroutine surface_rate(patches, dmax, fmax, rate, names, chord, beta)
+
+    type(spline_patch)            , intent(in)  :: patches(:)
+    real(dp)                      , intent(in)  :: dmax, fmax
+    real(dp)         , allocatable, intent(out) :: rate(:,:,:), chord(:), beta(:)
+    character(len=12), allocatable, intent(out) :: names(:)
+
+    integer , allocatable :: joined(:,:), pair(:,:), rank(:), coordinate(:,:)
+    real(dp), allocatable :: g_along(:), g_out(:), stations(:), sigma(:,:), upper(:), lower(:), x_sum(:)
+    integer , allocatable :: x_count(:)
+    logical , allocatable :: above(:), below(:)
+    real(dp)              :: s
+    integer               :: b, i, j, k, r, n, g, n_along
+
+    ! the station sigma of each of the wall's control points, and the
+    ! chord stations, each |sigma| once, the tail left out: pair(j, b)
+    ! the station of the point j along the wall of patch b
+    n_along = patches(1) % axis(2) % num_functions()
+    allocate(stations(0), pair(n_along, size(patches)), sigma(n_along, size(patches)))
+    do b = 1, size(patches)
+       g_along = patches(b) % axis(2) % greville()
+       do j = 1, n_along
+          sigma(j, b) = (1.0_dp - g_along(j)) * arc(1, b) + g_along(j) * arc(2, b)
+          if (sigma(j, b) > 1.0_dp) sigma(j, b) = sigma(j, b) - 2.0_dp
+          pair(j, b) = 0
+          if (abs(sigma(j, b)) < 1.0e-12_dp) cycle
+          do k = 1, size(stations)
+             if (abs(stations(k) - abs(sigma(j, b))) < 1.0e-12_dp) pair(j, b) = k
+          end do
+          if (pair(j, b) > 0) cycle
+          stations   = [stations, abs(sigma(j, b))]
+          pair(j, b) = size(stations)
+       end do
+    end do
+
+    ! numbered from the tail to the nose; the y of the upper and the
+    ! lower point of each station, the wall's points the first line of
+    ! each patch
+    allocate(rank(size(stations)), upper(size(stations)), lower(size(stations)))
+    do k = 1, size(stations)
+       rank(k) = count(stations < stations(k)) + 1
+    end do
+    allocate(above(size(stations)), below(size(stations)), source=.false.)
+    allocate(x_sum(size(stations)), source=0.0_dp)
+    allocate(x_count(size(stations)), source=0)
+    do b = 1, size(patches)
+       do j = 1, n_along
+          if (pair(j, b) == 0) cycle
+          pair(j, b) = rank(pair(j, b))
+          x_sum(pair(j, b))   = x_sum(pair(j, b)) + patches(b) % point(1, j)
+          x_count(pair(j, b)) = x_count(pair(j, b)) + 1
+          if (sigma(j, b) > 0.0_dp) then
+             above(pair(j, b)) = .true.
+             upper(pair(j, b)) = patches(b) % point(2, j)
+          else
+             below(pair(j, b)) = .true.
+             lower(pair(j, b)) = patches(b) % point(2, j)
+          end if
+       end do
+    end do
+
+    ! the coordinates of each station: coordinate(1, r) its camber and
+    ! coordinate(2, r) its thickness, 0 for none
+    allocate(coordinate(2, size(stations)), source=0)
+    n = 0
+    if (dmax > 0.0_dp) then
+       do r = 1, size(stations)
+          n = n + 1
+          coordinate(1, r) = n
+       end do
+    end if
+    if (fmax > 0.0_dp) then
+       do r = 1, size(stations)
+          if (.not. (above(r) .and. below(r))) cycle
+          if (upper(r) <= lower(r)) error stop 'pitching_plunging_airfoil: the wall''s surfaces cross'
+          n = n + 1
+          coordinate(2, r) = n
+       end do
+    end if
+    allocate(names(n), chord(n), beta(n))
+    do r = 1, size(stations)
+       k = coordinate(1, r)
+       if (k > 0) then
+          write(names(k), '(a, i0)') 'camber', r
+          chord(k) = x_sum(r) / x_count(r) + x_axis
+          beta(k)  = dmax
+       end if
+       k = coordinate(2, r)
+       if (k > 0) then
+          write(names(k), '(a, i0)') 'thickness', r
+          chord(k) = x_sum(r) / x_count(r) + x_axis
+          beta(k)  = fmax * (upper(r) - lower(r))
+       end if
+    end do
+
+    ! the rates, the wall's motion blended out to the box
+    joined = joined_points(patches)
+    allocate(rate(2, maxval(joined), n), source=0.0_dp)
+    do b = 1, size(patches)
+       g_out = patches(b) % axis(1) % greville()
+       do i = 1, size(g_out)
+          s = (exp(stretch * g_out(i)) - 1.0_dp) / (exp(stretch) - 1.0_dp)
+          do j = 1, n_along
+             if (pair(j, b) == 0) cycle
+             g = joined((i - 1) * n_along + j, b)
+             k = coordinate(1, pair(j, b))
+             if (k > 0) rate(2, g, k) = 1.0_dp - s
+             k = coordinate(2, pair(j, b))
+             if (k > 0) rate(2, g, k) = sign(0.5_dp, sigma(j, b)) * (1.0_dp - s)
+          end do
+       end do
+    end do
+
+  end subroutine surface_rate
+
+  !===================================================================!
   ! Returns the point of the wall at a station sigma, in the frame of
-  ! the section: the chord station (1 + cos(pi sigma)) / 2, above the
-  ! chord for sigma above 0, the thickness of the NACA 0012 with a
-  ! closed tail
+  ! the section. Sigma is 0 at the tail and 1 at the nose; above 0 the
+  ! point is on the upper surface, below 0 on the lower.
+  ! With shape = naca0012 the point is the NACA 0012's.
+  ! With shape = drawn the point is the drawn spline's at the parameter
+  ! sigma / 2 above 0 and 1 + sigma / 2 below 0, the tail at 0 and 1
+  ! and the nose at one half.
   !===================================================================!
 
   function surface(sigma) result(point)
+
+    real(dp), intent(in) :: sigma
+    real(dp)             :: point(2)
+
+    if (drawn) then
+       point = drawn_surface % position_at([merge(sigma / 2.0_dp, 1.0_dp + sigma / 2.0_dp, sigma >= 0.0_dp)])
+       return
+    end if
+    point    = naca_point(sigma)
+    point(1) = point(1) - x_axis
+
+  end function surface
+
+  !===================================================================!
+  ! Returns the point of the NACA 0012 at a station sigma, in chords
+  ! from the nose: the chord station (1 + cos(pi sigma)) / 2, above
+  ! the chord for sigma above 0, the thickness with a closed tail
+  !===================================================================!
+
+  function naca_point(sigma) result(point)
 
     real(dp), intent(in) :: sigma
     real(dp)             :: point(2)
@@ -430,9 +827,107 @@ contains
     chord     = (1.0_dp + cos(pi * station)) / 2.0_dp
     thickness = 0.6_dp * (0.2969_dp * sqrt(chord) - 0.1260_dp * chord - 0.3516_dp * chord**2 &
          &              + 0.2843_dp * chord**3 - 0.1036_dp * chord**4)
-    point = [chord - x_axis, sign(thickness, station)]
+    point = [chord, sign(thickness, station)]
 
-  end function surface
+  end function naca_point
+
+  !===================================================================!
+  ! Returns n points of the NACA 0012 in chords from the nose, the
+  ! default of the entry wall: the tail first, then the upper surface
+  ! to the nose, then the lower surface, at the stations 2 (k - 1) / n
+  ! for k = 1, ..., n
+  !===================================================================!
+
+  function naca_points(n) result(points)
+
+    integer, intent(in) :: n
+    real(dp)            :: points(2, n)
+
+    integer :: k
+
+    do k = 1, n
+       points(:, k) = naca_point(2.0_dp * real(k - 1, dp) / real(n, dp))
+    end do
+
+  end function naca_points
+
+  !===================================================================!
+  ! Stops the program where a quadrangle of the control net of a patch
+  ! has no positive area.
+  ! The corners are taken along the line out from the wall, then along
+  ! the wall. Every quadrangle of a valid ring then has positive area.
+  ! A wall that crosses itself, or that reaches past a line from the
+  ! wall to a corner of the box, turns a quadrangle the other way, and
+  ! the spans there would be inverted.
+  !===================================================================!
+
+  subroutine check_net(patches)
+
+    type(spline_patch), intent(in) :: patches(:)
+
+    character(len=1), parameter :: face(4) = ['S', 'E', 'N', 'W']
+    character(len=300)          :: reason
+    real(dp)                    :: q(2, 4), area
+    integer                     :: b, i, j, n_out, n_along
+
+    do b = 1, size(patches)
+       n_out   = patches(b) % axis(1) % num_functions()
+       n_along = patches(b) % axis(2) % num_functions()
+       do i = 1, n_out - 1
+          do j = 1, n_along - 1
+             q(:, 1) = patches(b) % point(:, (i - 1) * n_along + j)
+             q(:, 2) = patches(b) % point(:, i * n_along + j)
+             q(:, 3) = patches(b) % point(:, i * n_along + j + 1)
+             q(:, 4) = patches(b) % point(:, (i - 1) * n_along + j + 1)
+             area = 0.5_dp * ((q(1, 1) - q(1, 3)) * (q(2, 2) - q(2, 4)) - (q(1, 2) - q(1, 4)) * (q(2, 1) - q(2, 3)))
+             if (area <= 0.0_dp) then
+                write(reason, '(3a, i0, a, i0, a)') 'pitching_plunging_airfoil: the wall turns the quadrangle of the &
+                     &control net of patch ', face(b), ' at line ', i, ' and point ', j, ' the other way: the wall &
+                     &crosses itself, or reaches past a line from the wall to a corner of the box'
+                error stop trim(reason)
+             end if
+          end do
+       end do
+    end do
+
+  end subroutine check_net
+
+  !===================================================================!
+  ! Writes the record of the wall used, in chords from the nose: the
+  ! shape, the wall's control points around the section, and points
+  ! along the wall, points_per_patch on each patch. The wall is the
+  ! spline of these control points. It lies near the drawn spline but
+  ! is not the same curve, and the page draws it after a run.
+  !===================================================================!
+
+  subroutine send_section(patches)
+
+    type(spline_patch), intent(in) :: patches(:)
+
+    integer, parameter    :: points_per_patch = 24
+    real(dp), allocatable :: control(:,:), along(:,:)
+    integer               :: b, j, n_along
+
+    allocate(control(2, 0), along(2, 0))
+    do b = 1, size(patches)
+       n_along = patches(b) % axis(2) % num_functions()
+       control = reshape([control, patches(b) % point(:, 1:n_along - 1)], [2, size(control, 2) + n_along - 1])
+       do j = 0, points_per_patch - 1
+          along = reshape([along, patches(b) % position_at([0.0_dp, real(j, dp) / points_per_patch])], &
+               &          [2, size(along, 2) + 1])
+       end do
+    end do
+    control(1, :) = control(1, :) + x_axis
+    along(1, :)   = along(1, :) + x_axis
+    call link % begin('section')
+    call link % put('shape', setup % word('shape'))
+    call link % put('control_x', control(1, :))
+    call link % put('control_y', control(2, :))
+    call link % put('x', along(1, :))
+    call link % put('y', along(2, :))
+    call link % send()
+
+  end subroutine send_section
 
   !===================================================================!
   ! Writes the air about the section at each instant for paraview,
@@ -545,20 +1040,5 @@ contains
          & i = 1, size(distinct) - 1), distinct(size(distinct))]
 
   end function samples
-
-  !===================================================================!
-  ! Returns the k-th argument of the command line, or the default
-  !===================================================================!
-
-  real(dp) function argument(k, default)
-    integer , intent(in) :: k
-    real(dp), intent(in) :: default
-    character(len=32) :: item
-    argument = default
-    if (command_argument_count() >= k) then
-       call get_command_argument(k, item)
-       read(item, *) argument
-    end if
-  end function argument
 
 end program pitching_plunging_airfoil

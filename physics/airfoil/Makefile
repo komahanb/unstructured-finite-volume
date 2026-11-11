@@ -19,12 +19,18 @@ endif
 F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
 LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
+# the channel between a program and the page that runs it
+vpath %.f90 ../../telemetry
+
+MODULES  = telemetry_link.o
 PROGRAMS = pitching_plunging_airfoil
 
 all: $(PROGRAMS)
 
-$(PROGRAMS): %: %.o $(LIB)/libufvm.a
-	$(F90) $< -o $@ $(LDFLAGS)
+$(PROGRAMS): %: %.o $(MODULES) $(LIB)/libufvm.a
+	$(F90) $< $(MODULES) -o $@ $(LDFLAGS)
+
+$(PROGRAMS:=.o): $(MODULES)
 
 clean:
 	@rm -f *.o *.mod *.so $(PROGRAMS) variant.stamp

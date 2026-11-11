@@ -481,6 +481,7 @@ module operation_lagrangian
      procedure, private :: space_face_relation
      procedure, private :: face_relation
      procedure, private :: condition_relation
+     procedure, private :: face_field
      procedure, private :: space_face_placement
      procedure, private :: segment_rows_of
      procedure, private :: open_line
@@ -10384,7 +10385,7 @@ contains
     position    = this % points % position(this % points % point_of(1, on_face(1)))
     call this % condition_relation(this % condition(j) % equation(i), this % points % expansion % values(), position, &
          & column_of, slopes, given, leaves)
-    field = leaves(1, size(column_of))
+    field = this % face_field(leaves)
     allocate(beta(this % points % dimension, size(column_of)))
     nb      = 0
     highest = 0
@@ -11245,7 +11246,7 @@ contains
                   vertex = graph % vertex_of(m, on_face(n))
                   call this % condition_relation(this % condition(j) % equation(i), this % points % expansion % values(), &
                        & positions(:, vertex), column_of, slopes, given, leaves)
-                  f     = leaves(1, size(column_of))
+                  f     = this % face_field(leaves)
                   order = this % placed_order(j, f, this % face_order(j, i, f), kind, &
                        & law=primary(f) - this % rule % offset_of_field(f))
                   if (order < 0) cycle
@@ -11363,7 +11364,7 @@ contains
                   call this % condition_relation(this % condition(jj) % equation(ii), &
                        & this % points % expansion % values(), positions(:, vertex), &
                        & column_of, slopes, given, leaves)
-                  f    = leaves(1, size(column_of))
+                  f    = this % face_field(leaves)
                   node = row_node(n)
                else
                   vertex = graph % vertex_of(m1, on_face(n))
@@ -12717,6 +12718,35 @@ contains
   end subroutine affine_part
 
   !===================================================================!
+  ! Returns the field that a condition on a face of the region
+  ! determines, of the leaves of its affine relation
+  ! (condition_relation): the field of the last leaf that is no unknown
+  ! of time alone. An unknown of time alone has a copy at each node of
+  ! the face, and the condition reads it as data: the velocity of a
+  ! moving section in the velocity of the air on its boundary. Where
+  ! every leaf is of time alone, the last leaf's field.
+  !
+  !      v + h_t + a_c x + a_s y = 0   determines v; h, a_c, a_s data
+  !===================================================================!
+
+  pure integer function face_field(this, leaves) result(field)
+
+    class(discretization), intent(in) :: this
+    integer              , intent(in) :: leaves(:,:)
+
+    integer :: k
+
+    field = leaves(1, size(leaves, 2))
+    do k = size(leaves, 2), 1, -1
+       if (.not. this % manifold % of_time_alone(leaves(1, k))) then
+          field = leaves(1, k)
+          return
+       end if
+    end do
+
+  end function face_field
+
+  !===================================================================!
   ! Returns a condition on a face of the region as that relation, with
   ! the field of its last component, and the coordinate and the order
   ! of the space derivative of highest order it reads (the order zero
@@ -12745,7 +12775,7 @@ contains
        error stop 'operation_lagrangian: a condition on a face reads a derivative along space that the tuple of a &
             &point does not store'
     end if
-    field      = leaves(1, size(columns))
+    field      = this % face_field(leaves)
     determined = [FIRST_COORDINATE, 0]
     top_leaf   = 0
     do k = 1, size(columns)

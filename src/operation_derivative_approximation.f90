@@ -35,6 +35,9 @@
 !                     of one point over the nodes of its cell, with the
 !                     face's measure and the cell's outward normal, where
 !                     a natural condition's data enter the law's rows.
+!   chart_face        the points of the face where a parameter of the
+!                     region's chart takes a value, for a method over
+!                     the patch that maps the chart.
 !
 ! A method that places the law at the points has no elements: each of
 ! its points is an element of one node, whose basis is the identity
@@ -189,6 +192,7 @@ module operation_derivative_approximation
      procedure :: at_design
      procedure :: face_rows
      procedure :: face_quadrature
+     procedure :: chart_face
      procedure :: datum_rows
      procedure :: fits_datum
      procedure :: relates_segments
@@ -396,6 +400,24 @@ contains
     real(dp), allocatable          , intent(out) :: weights(:,:,:)
     associate (u1 => this, u2 => cells, u3 => on_face, u4 => depth, u5 => beta); end associate
   end subroutine face_rows
+
+  !===================================================================!
+  ! Returns the points of the face where the parameter k of the
+  ! region's chart takes the value, ascending, the region naming n
+  ! parameters. The chart is the map of a patch: a method over no
+  ! patch stops the program.
+  !===================================================================!
+
+  function chart_face(this, k, value, n) result(on_face)
+    class(derivative_approximation), intent(in) :: this
+    integer                        , intent(in) :: k, n
+    real(dp)                       , intent(in) :: value
+    integer, allocatable                        :: on_face(:)
+    associate (u1 => this, u2 => k, u3 => value, u4 => n); end associate
+    allocate(on_face(0))
+    error stop 'operation_derivative_approximation: a face where a parameter of the chart takes a value is a &
+         &face of the patch the chart maps; the method of the region is over no patch'
+  end function chart_face
 
   !===================================================================!
   ! Returns the rows of the derivative of one order along one axis at

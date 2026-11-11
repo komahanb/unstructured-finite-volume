@@ -48,6 +48,12 @@
 ! a part of the outer face of a ring about a section; its quadrature is
 ! then the spans of that part.
 !
+! The parameters of the patch are the chart of the region (region,
+! operation_manifold). Where a parameter takes the value of an end knot
+! the face is the patch's face at that end, its points the joined
+! points of the net's line there, found by net index (chart_face): the
+! curve r = 0 of a ring is its inner face.
+!
 ! A coefficient is a value, the law's components formed from the
 ! control values by the basis's derivatives, its continuity the
 ! basis's across the spans: a law tested with the derivatives of the
@@ -135,6 +141,7 @@ module operation_isogeometric
      procedure :: at_design
      procedure :: face_rows
      procedure :: face_quadrature
+     procedure :: chart_face
 
   end type isogeometric
 
@@ -535,6 +542,65 @@ contains
     set = joined(pieces, derivatives)
 
   end function face_quadrature
+
+  !===================================================================!
+  ! Returns the points of the face where the parameter k of the chart
+  ! takes the value, ascending, the region naming n parameters: the
+  ! patch's face at the end of the knots along k that the value is, its
+  ! points the region's coefficients at the net's points there, a point
+  ! the seam of a closed net joins counted once. Invalid input: a
+  ! method of several patches, n other than the patch's dimension, a
+  ! parameter along which the net closes, or a value other than an end
+  ! knot.
+  !===================================================================!
+
+  function chart_face(this, k, value, n) result(on_face)
+
+    class(isogeometric), intent(in) :: this
+    integer            , intent(in) :: k, n
+    real(dp)           , intent(in) :: value
+    integer, allocatable            :: on_face(:)
+
+    integer, allocatable :: coefficient_of(:)
+    logical, allocatable :: on(:)
+    integer              :: end_index, i, j, index(3)
+
+    if (size(this % patches) /= 1) then
+       error stop 'operation_isogeometric: the parameters of the chart are those of one patch; the method joins &
+            &several'
+    end if
+    associate (patch => this % patches(1))
+      if (n /= patch % dimension) then
+         error stop 'operation_isogeometric: the region names as many parameters of its chart as its patch has'
+      end if
+      if (patch % closed(k)) then
+         error stop 'operation_isogeometric: a face of the chart is at an end of a parameter; the net closes &
+              &along this one, which has no end'
+      end if
+      associate (knot => patch % axis(k) % knot)
+        if (value == knot(lbound(knot, 1))) then
+           end_index = 1
+        else if (value == knot(ubound(knot, 1))) then
+           end_index = patch % axis(k) % num_functions()
+        else
+           error stop 'operation_isogeometric: a face of the chart is where its parameter takes the value of an &
+                &end knot'
+        end if
+      end associate
+      ! the region's coefficient of each joined point, zero for none
+      allocate(coefficient_of(maxval(this % global)), source=0)
+      coefficient_of(this % retained) = [(j, j = 1, size(this % retained))]
+      allocate(on(size(this % retained)), source=.false.)
+      do i = 1, patch % num_points()
+         index = patch % net_indices(i)
+         if (index(k) /= end_index) cycle
+         j = coefficient_of(this % global(i, 1))
+         if (j > 0) on(j) = .true.
+      end do
+    end associate
+    on_face = pack([(j, j = 1, size(on))], on)
+
+  end function chart_face
 
   !===================================================================!
   ! Returns the quadrature of the face of patch b at the end face_end

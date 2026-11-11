@@ -199,9 +199,11 @@ module operation_field
      type(expression), allocatable :: component(:)
      integer         , allocatable :: index(:)
      ! The coordinate a coordinate function is, and whether it is of
-     ! the design
+     ! the design. A parameter of the region's chart names faces of the
+     ! region alone: no derivative is along it.
      integer                       :: coordinate = 0
      logical                       :: design_coordinate = .false.
+     logical                       :: chart_coordinate = .false.
      ! A direction in the design: its vector over the design
      ! coordinates
      real(dp)        , allocatable :: direction(:)
@@ -455,15 +457,16 @@ contains
 
   !===================================================================!
   ! Creates the coordinate function of the coordinate c, of the design
-  ! where of_design: its own argument, of no field number
+  ! where of_design, a parameter of the region's chart where of_chart:
+  ! its own argument, of no field number
   !===================================================================!
 
-  function coordinate_field(on, name, c, of_design) result(this)
+  function coordinate_field(on, name, c, of_design, of_chart) result(this)
 
     class(continuous_support), intent(in)           :: on
     character(len=*)         , intent(in)           :: name
     integer                  , intent(in)           :: c
-    logical                  , intent(in), optional :: of_design
+    logical                  , intent(in), optional :: of_design, of_chart
     type(continuous_field)                          :: this
 
     this % on         = on % identity
@@ -471,6 +474,7 @@ contains
     this % coordinate = c
     this % index      = [0]
     if (present(of_design)) this % design_coordinate = of_design
+    if (present(of_chart)) this % chart_coordinate = of_chart
     if (this % design_coordinate) then
        ! a direction, of index zero, is no leaf of an expression
        this % component = [design(max(c, 1))]
@@ -1452,6 +1456,10 @@ contains
 
     ! along time and space: the stored component, then its columns
     ! along the design
+    if (any(along % chart_coordinate)) then
+       error stop 'operation_field: a discrete field is differentiated along a coordinate of time, space or the &
+            &design'
+    end if
     m = count(.not. along % design_coordinate)
     if (m > 0) then
        if (any(along(1:m) % design_coordinate)) then
@@ -1807,7 +1815,7 @@ contains
        error stop 'operation_field: derivative requires one coordinate at least'
     end if
     do k = 1, size(along)
-       if (along(k) % design_coordinate .or. along(k) % coordinate < 1) then
+       if (along(k) % design_coordinate .or. along(k) % chart_coordinate .or. along(k) % coordinate < 1) then
           error stop 'operation_field: the derivative of a field is along a coordinate of time or space'
        end if
        if (.not. along(k) % on % matches(this % on)) then
@@ -1906,8 +1914,9 @@ contains
                &is not stated; the derivatives along the design are read from the discrete solution, &
                &component([nu]) on a discrete field'
        end if
-       if (along(k) % coordinate < 1) then
-          write(message,'(a,i0,a)') 'operation_field: entry ', k, ' of the multi-index is not a coordinate'
+       if (along(k) % coordinate < 1 .or. along(k) % chart_coordinate) then
+          write(message,'(a,i0,a)') 'operation_field: entry ', k, ' of the multi-index is not a coordinate of &
+               &time or space'
           error stop trim(message)
        end if
        if (.not. along(k) % on % matches(this % on)) then
@@ -2036,7 +2045,7 @@ contains
     if (size(in % component) /= 1 .or. in % index(1) < 1) then
        error stop 'operation_field: the stationarity is in a scalar unknown of the manifold'
     end if
-    if (along % design_coordinate .or. along % coordinate < 1) then
+    if (along % design_coordinate .or. along % chart_coordinate .or. along % coordinate < 1) then
        error stop 'operation_field: the stationarity integrates by parts along a coordinate of time or space'
     end if
     d = this
@@ -2084,7 +2093,7 @@ contains
     form = jet_form(this % component(1))
     d = this % partial(in)
     do k = 1, size(along)
-       if (along(k) % design_coordinate .or. along(k) % coordinate < 1) then
+       if (along(k) % design_coordinate .or. along(k) % chart_coordinate .or. along(k) % coordinate < 1) then
           error stop 'operation_field: the stationarity integrates by parts along a coordinate of time or space'
        end if
        top = form % highest_degree_along(along(k) % coordinate, in % index(1))
@@ -2152,7 +2161,7 @@ contains
     if (size(in % component) /= 1 .or. in % index(1) < 1) then
        error stop 'operation_field: the boundary terms are in a scalar unknown of the manifold'
     end if
-    if (along % design_coordinate .or. along % coordinate < 1) then
+    if (along % design_coordinate .or. along % chart_coordinate .or. along % coordinate < 1) then
        error stop 'operation_field: the boundary terms are along a coordinate of time or space'
     end if
     graphs = boundary_terms(jet_form(this % component(1)), in % index(1), along % coordinate)

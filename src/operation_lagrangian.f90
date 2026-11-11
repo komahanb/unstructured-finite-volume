@@ -1277,6 +1277,12 @@ contains
           error stop 'operation_lagrangian: a condition on a face of the region requires the derivatives along &
                &space approximated at every point, a derivative approximation'
        end if
+       ! a face of the chart is a face of its patch, whose basis states
+       ! the condition there: the method projects
+       if (image % condition(j) % manifold % on_chart() .and. .not. allocated(image % elements)) then
+          error stop 'operation_lagrangian: a condition on a face of the chart is stated by a method that &
+               &projects, over the patch the chart maps'
+       end if
        ! where the points move with the design, a condition on a face of
        ! the region reads the values at its nodes, with data of time
        ! alone, whose rows do not move
@@ -10444,6 +10450,11 @@ contains
   !      Kirchhoff's plate, k = 2:   u, u_x, u_y, u_xy on x = 1    traces
   !                                  M_xx, V_x on x = 1            forces
   !                                  2 M_xy at the corner (1, 1)   a force
+  !
+  ! On a face where a parameter of the chart takes a value the normal is
+  ! along no axis, and a derivative of the order m along the axes reads
+  ! the order m along it. Such a face states traces alone: a flux there
+  ! is invalid input, its normal not stated.
   !===================================================================!
 
   logical function natural_condition(this, j, i) result(natural)
@@ -10455,7 +10466,9 @@ contains
     real(dp), allocatable :: slopes(:)
     real(dp)              :: given
     integer               :: c, start
+    logical               :: chart
 
+    chart = this % condition(j) % manifold % on_chart()
     start = merge(FIRST_COORDINATE + 1, FIRST_COORDINATE, this % manifold % with_time)
     meet  = [this % condition(j) % manifold % face_axis - start + 1]
     if (allocated(this % condition(j) % manifold % meets_axis)) then
@@ -10466,8 +10479,16 @@ contains
     natural = .false.
     do c = 1, size(column_of)
        alpha = this % leaf_axes(leaves(:, c))
-       if (sum(alpha(meet)) > this % elements % stated) natural = .true.
+       if (chart) then
+          if (sum(alpha) > this % elements % stated) natural = .true.
+       else
+          if (sum(alpha(meet)) > this % elements % stated) natural = .true.
+       end if
     end do
+    if (natural .and. chart) then
+       error stop 'operation_lagrangian: a condition on a face of the chart states a trace; a flux there reads &
+            &the face''s normal, which is not stated'
+    end if
 
   end function natural_condition
 
@@ -10563,7 +10584,9 @@ contains
   ! Returns the points on a face of the region: those whose coordinate
   ! along the face's axis is the face's value, to the rounding of the
   ! generated positions, and on an intersection of faces those on each.
-  ! A face with no point on it is invalid input.
+  ! Where a parameter of the region's chart takes the value, the points
+  ! of the patch's face there, by the method (chart_face). A face with
+  ! no point on it is invalid input.
   !===================================================================!
 
   function points_on_face(this, j) result(on_face)
@@ -10572,26 +10595,34 @@ contains
     integer                   , intent(in) :: j
     integer, allocatable                   :: on_face(:)
 
-    real(dp), allocatable :: distance(:)
+    integer , allocatable :: axes(:), chart(:)
+    real(dp), allocatable :: values(:), distance(:)
     real(dp)              :: tolerance
-    integer               :: ncells, d, axis, c, q
+    integer               :: ncells, d, axis, c, q, k
 
     ncells = this % points % num_cells()
     d      = this % points % dimension
+    on_face = [(c, c = 1, ncells)]
     associate (face => this % condition(j) % manifold)
-      axis      = face % face_axis - merge(1, 0, this % manifold % with_time)
-      distance  = abs(this % points % centre(axis:d * ncells:d) - face % face_value)
-      tolerance = 4.0_dp * epsilon(1.0_dp) * max(abs(face % face_value), maxval(distance))
-      on_face   = pack([(c, c = 1, ncells)], distance <= tolerance)
-      ! on an intersection of faces, on each of them
+      ! the face's axis, and on an intersection of faces those of each
+      axes   = [face % face_axis]
+      values = [face % face_value]
       if (allocated(face % meets_axis)) then
-         do q = 1, size(face % meets_axis)
-            axis      = face % meets_axis(q) - merge(1, 0, this % manifold % with_time)
-            distance  = abs(this % points % centre(axis:d * ncells:d) - face % meets_value(q))
-            tolerance = 4.0_dp * epsilon(1.0_dp) * max(abs(face % meets_value(q)), maxval(distance))
-            on_face   = pack(on_face, distance(on_face) <= tolerance)
-         end do
+         axes   = [axes, face % meets_axis]
+         values = [values, face % meets_value]
       end if
+      do q = 1, size(axes)
+         k = face % chart_parameter(axes(q))
+         if (k > 0) then
+            chart   = this % differences % chart_face(k, values(q), size(face % geometry % parameters))
+            on_face = pack(on_face, [(any(chart == on_face(c)), c = 1, size(on_face))])
+            cycle
+         end if
+         axis      = axes(q) - merge(1, 0, this % manifold % with_time)
+         distance  = abs(this % points % centre(axis:d * ncells:d) - values(q))
+         tolerance = 4.0_dp * epsilon(1.0_dp) * max(abs(values(q)), maxval(distance))
+         on_face   = pack(on_face, distance(on_face) <= tolerance)
+      end do
     end associate
     if (size(on_face) == 0) then
        error stop 'operation_lagrangian: a condition on a face of the region requires a point on the face'

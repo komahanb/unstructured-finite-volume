@@ -60,6 +60,18 @@
 ! discrete manifold is the instants (and cells) times the orders of
 ! the expansion.
 !
+! The chart. A region read from a geometry file may name the
+! parameters of the chart its patch maps, region('ring', parameters=
+! ['r    ', 'theta']). Each parameter is a coordinate of the manifold,
+! numbered after the three of space, that names faces alone: the face
+! where it takes the value of an end knot is the patch's face there,
+! its points those of the patch's net at that end (chart_face,
+! operation_derivative_approximation). No derivative is along it, and
+! no unknown of the region is a function of it.
+!
+!      r     = omega % coordinate('r')
+!      inner = omega % submanifold([r], [0.0_dp])    the curve r = 0
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -109,6 +121,8 @@ module operation_manifold
   type :: region
      character(len=:), allocatable :: geometry
      type(interval)  , allocatable :: extent
+     ! the names of the parameters of the chart, none where none is named
+     character(len=8), allocatable :: parameters(:)
   end type region
 
   interface region
@@ -205,6 +219,9 @@ module operation_manifold
      procedure :: unknown         => manifold_unknown
      procedure :: coordinate      => manifold_coordinate
      procedure :: boundary        => manifold_boundary
+     procedure :: submanifold     => manifold_submanifold
+     procedure :: chart_parameter
+     procedure :: on_chart
      procedure :: time            => manifold_time
      procedure :: space           => manifold_space
      procedure :: design          => manifold_design
@@ -284,15 +301,36 @@ contains
   end function create_interval
 
   !===================================================================!
-  ! Creates the region a gmsh geometry file describes
+  ! Creates the region a gmsh geometry file describes, and the names of
+  ! the parameters of its chart where given. Invalid input: a name of
+  ! no character or of more than 8, one of t, x, y and z, or one
+  ! repeated.
   !===================================================================!
 
-  function create_region(geometry) result(this)
+  function create_region(geometry, parameters) result(this)
 
-    character(len=*), intent(in) :: geometry
-    type(region)                 :: this
+    character(len=*), intent(in)           :: geometry
+    character(len=*), intent(in), optional :: parameters(:)
+    type(region)                           :: this
+
+    integer :: k
 
     this % geometry = geometry
+    if (.not. present(parameters)) return
+    do k = 1, size(parameters)
+       if (len_trim(parameters(k)) < 1 .or. len_trim(parameters(k)) > 8) then
+          error stop 'operation_manifold: a parameter of the chart is named by one to 8 characters'
+       end if
+       if (any(trim(parameters(k)) == ['t', 'x', 'y', 'z'])) then
+          error stop 'operation_manifold: a parameter of the chart is named other than t, x, y and z'
+       end if
+       if (any(parameters(1:k - 1) == parameters(k))) then
+          error stop 'operation_manifold: a parameter of the chart is named once; the name repeated is ' &
+               & // trim(parameters(k))
+       end if
+    end do
+    allocate(this % parameters(size(parameters)))
+    this % parameters = parameters
 
   end function create_region
 
@@ -658,6 +696,13 @@ contains
                   & ' repeats a coordinate'
              error stop trim(message)
           end if
+          ! a function of a parameter of the chart is a function of the
+          ! coordinates of space, which a face alone does not have
+          if (arguments(k) % chart_coordinate .and. this % with_space) then
+             write(message,'(a,i0,a,a,a)') 'operation_manifold: argument ', k, ' of the unknown ', trim(name), &
+                  & ' is a parameter of the chart; an unknown of the region is a function of t, x, y and z'
+             error stop trim(message)
+          end if
           names(k) = arguments(k) % name
        end do
     else
@@ -695,15 +740,29 @@ contains
     character(len=*)          , intent(in) :: name
     type(continuous_field)                 :: c
 
-    integer :: axis, at
+    integer :: axis, at, k
 
+    ! a parameter of the region's chart, numbered after the three
+    ! coordinates of space
+    k = 0
+    if (this % with_space .and. allocated(this % geometry % parameters)) then
+       k = findloc(this % geometry % parameters, name, dim=1)
+    end if
     if (this % with_design) then
        do at = 1, size(this % design_parameter)
           if (trim(name) == trim(this % design_parameter(at) % name)) then
+             if (k > 0) then
+                error stop 'operation_manifold: a design coordinate and a parameter of the chart are named &
+                     &alike; the name is ' // trim(name)
+             end if
              c = coordinate_field(this, name, at, of_design=.true.)
              return
           end if
        end do
+    end if
+    if (k > 0) then
+       c = coordinate_field(this, name, merge(1, 0, this % with_time) + 3 + k, of_chart=.true.)
+       return
     end if
     axis = 0
     select case (trim(name))
@@ -812,6 +871,68 @@ contains
     face % face_value = value
 
   end function manifold_boundary
+
+  !===================================================================!
+  ! Returns the part of the manifold where each coordinate given takes
+  ! its value: the face of one coordinate (boundary), and of several
+  ! the intersection of their faces. Invalid input: no coordinate, or
+  ! a value missing or in excess.
+  !
+  !      omega % submanifold([x, y], [1.0_dp, 1.0_dp])   the corner (1, 1)
+  !      omega % submanifold([r], [0.0_dp])               the curve r = 0
+  !===================================================================!
+
+  function manifold_submanifold(this, along, values) result(part)
+
+    class(continuous_manifold), intent(in) :: this
+    type(continuous_field)    , intent(in) :: along(:)
+    real(dp)                  , intent(in) :: values(:)
+    type(continuous_manifold)              :: part
+
+    integer :: k
+
+    if (size(along) < 1 .or. size(along) /= size(values)) then
+       error stop 'operation_manifold: a submanifold takes one coordinate at least, and one value for each'
+    end if
+    part = this % boundary(along(1), values(1))
+    do k = 2, size(along)
+       part = part % boundary(along(k), values(k))
+    end do
+
+  end function manifold_submanifold
+
+  !===================================================================!
+  ! Returns the parameter of the region's chart that the coordinate
+  ! axis is, by its number among the chart's, and zero where the axis
+  ! is a coordinate of time or space: of a face, its face_axis or one
+  ! of its meets_axis
+  !===================================================================!
+
+  pure integer function chart_parameter(this, axis) result(k)
+    class(continuous_manifold), intent(in) :: this
+    integer                   , intent(in) :: axis
+    k = 0
+    if (.not. allocated(this % geometry % parameters)) return
+    k = max(axis - merge(1, 0, this % with_time) - 3, 0)
+  end function chart_parameter
+
+  !===================================================================!
+  ! Returns whether the manifold is a face of space where a parameter of
+  ! the chart takes a value, or an intersection of faces one of which
+  ! is
+  !===================================================================!
+
+  pure logical function on_chart(this)
+    class(continuous_manifold), intent(in) :: this
+    integer :: q
+    on_chart = .false.
+    if (this % part /= SPACE_FACE) return
+    on_chart = this % chart_parameter(this % face_axis) > 0
+    if (.not. allocated(this % meets_axis)) return
+    do q = 1, size(this % meets_axis)
+       if (this % chart_parameter(this % meets_axis(q)) > 0) on_chart = .true.
+    end do
+  end function on_chart
 
   !===================================================================!
   ! Returns a part of a manifold: a manifold of its own that records

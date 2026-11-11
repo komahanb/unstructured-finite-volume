@@ -170,7 +170,25 @@
 ! more than once, and the program names the point. A camber that moves
 ! the points beside the tail past the tail makes the tail such a hook.
 ! The program stops too where a quadrangle of the net has no positive
-! area: the spar then reaches the wall.
+! area: the spar then reaches the wall. It checks both at the initial
+! wall before the march, and again at the wall of the last instant.
+! With a design the two are laws of the design, so that the design
+! does not make such a wall. P_j is the wall's point j about the
+! elastic axis, P_j0 the initial wall's, r = spar_radius and
+! f = net_fraction:
+!
+!      f C_j0 - C_j <= 0,   C_j = X_j Y_(j+1) - Y_j X_(j+1)
+!      (r + f (|P_j0| - r))^2 - |P_j|^2 <= 0
+!
+! C_j is twice the area of the wedge of the axis, P_j and P_(j+1). It
+! is positive where the polar angle rises from P_j to P_(j+1).
+! |P_j| - r is the length of the net's line from the spar to P_j.
+! A law is stated for each wedge and each point the design moves. The
+! points move along y alone, so that C_j is affine in the design and
+! |P_j|^2 quadratic. The laws are paired with the multiplier
+! mu_net >= 0. The rate of J at the design found along f is the sum
+! of mu_net times the rate of each law's least along f: C_j0 for a
+! wedge, 2 (r + f (|P_j0| - r)) (|P_j0| - r) for a line.
 !
 ! The load. The trace of the pressure on the wall is a spline of theta:
 !
@@ -342,6 +360,9 @@
 !
 !      L = J + lambda . r_omega + ... + mu . (d - beta, -d - beta)
 !            + mu_<quantity> . kappa (Q - B) + ...
+!            + mu_net . (f C0 - C, (r + f (|P0| - r))^2 - |P|^2)
+!
+! The last term is stated with an elastic section alone.
 !
 ! beta_k is dmax for a camber coordinate and fmax g_k for a thickness
 ! coordinate.
@@ -458,8 +479,11 @@ program pitching_plunging_airfoil
   real(dp) :: mach, p_inf, mass_ratio, x_alpha, r_alpha2, frequency_ratio, reduced_speed
   integer  :: num_instants, spans_around, spans_out, k, at, ip, n_surface, q
   logical  :: shaped, drawn, enclosing, viscous, structural
-  real(dp) :: spar_radius, young_modulus, poisson_ratio
-  integer  :: spans_in
+  real(dp) :: spar_radius, young_modulus, poisson_ratio, net_fraction
+  integer  :: spans_in, n_around
+  real(dp), allocatable :: net_least(:), net_slope(:), net_found(:)
+  integer , allocatable :: net_at(:)
+  character(len=4), allocatable :: net_kind(:)
   real(dp) :: kappa, found, side_bound, side_value
   real(dp), allocatable :: rate(:,:,:), chord(:), beta(:), values(:), surface_points(:,:)
   real(dp), allocatable :: most(:), least(:), start(:)
@@ -570,6 +594,10 @@ program pitching_plunging_airfoil
        &rho U^2', low=0.0_dp, open_low=.true., applies='structure=elastic')
   call setup % declare('poisson_ratio', 'structure', 0.33_dp, 'the Poisson''s ratio of the section', low=0.0_dp, &
        &               high=0.5_dp, open_high=.true., applies='structure=elastic')
+  call setup % declare('net_fraction', 'structure', 0.5_dp, 'f: with a design, the least part of the initial &
+       &wall''s that the design leaves of each wedge of the elastic axis and two neighbouring points of the wall, &
+       &and of the line from the spar to each point, so that a ray from the axis meets the wall once and the spar &
+       &does not reach it', low=0.0_dp, open_low=.true., high=1.0_dp, applies='structure=elastic')
   call setup % receive('pitching_plunging_airfoil')
 
   mach            = setup % number('mach')
@@ -596,6 +624,7 @@ program pitching_plunging_airfoil
   spans_in        = setup % whole('spans_in')
   young_modulus   = setup % number('young_modulus')
   poisson_ratio   = setup % number('poisson_ratio')
+  net_fraction    = setup % number('net_fraction')
   ! the law on each quantity and its bounds; a law within bounds needs
   ! the least below the most
   allocate(law_kind(size(quantities)), most(size(quantities)), least(size(quantities)))
@@ -645,6 +674,7 @@ program pitching_plunging_airfoil
   ! the wall's control points the design, d = 0 the NACA 0012
   patch = ring(degree, spans_around, spans_out)
   call check_net(patch)
+  if (structural) call check_initial_section(patch)
   ! the wall used: its control points and points along it, in chords
   if (this_image() == 1) call send_section(patch)
   if (shaped) then
@@ -838,6 +868,16 @@ program pitching_plunging_airfoil
         mu_law     = law % multiplier('mu_' // trim(quantities(q)))
         Lagrangian = Lagrangian + mu_law*law
      end do
+     ! with an elastic section, the laws that leave its net defined,
+     ! paired with their multiplier mu_net >= 0
+     if (structural) then
+        call section_net_laws(patch, rate, d, laws, net_at, net_kind, net_least, net_slope)
+        if (size(laws) > 0) then
+           law        = continuous_residual(omega % design(), laws, inequality=.true.)
+           mu_law     = law % multiplier('mu_net')
+           Lagrangian = Lagrangian + mu_law*law
+        end if
+     end if
   end if
 
   ! the discrete Lagrangian and its minimizer; with the shape the
@@ -900,6 +940,31 @@ program pitching_plunging_airfoil
         patch % point(:, ip) = patch % point(:, ip) &
              & + matmul(rate(:, joined(ip, 1), :), [(d_h % value(1, k), k = 1, size(names))])
      end do
+     ! with an elastic section, the laws of its net at the design found,
+     ! and the rate of J along f
+     if (structural) then
+        if (size(laws) > 0) then
+           n_around  = patch % axis(2) % num_functions()
+           net_found = section_net_values(patch % point(:, 1:n_around), net_at, net_kind)
+           mu_h      = solution % fields(['mu_net'])
+           if (this_image() == 1) then
+              print '(a)', 'the section''s net at the design: point  law           found           least              mu'
+              do k = 1, size(net_at)
+                 print '(33x, i5, 2x, a4, 3es16.7)', net_at(k), net_kind(k), net_found(k), net_least(k), &
+                      & mu_h % value(1, k)
+                 call link % begin('net')
+                 call link % put('point', net_at(k))
+                 call link % put('law', trim(net_kind(k)))
+                 call link % put('found', net_found(k))
+                 call link % put('least', net_least(k))
+                 call link % put('mu', mu_h % value(1, k))
+                 call link % send()
+              end do
+              print '(a, es16.7)', 'the rate of J along net_fraction, the sum of mu_net times the rate of each &
+                   &least:', sum([(mu_h % value(1, k) * net_slope(k), k = 1, size(net_at))])
+           end if
+        end if
+     end if
   end if
 
   ! the motion of the section and the air's load on it; the steady lift
@@ -1289,6 +1354,180 @@ contains
     end do
 
   end subroutine check_section_net
+
+  !===================================================================!
+  ! Returns twice the wedge of the elastic axis and each two
+  ! neighbouring points of the wall, j = 1 .. n - 1:
+  !
+  !      C_j = X_j Y_(j+1) - Y_j X_(j+1)
+  !
+  ! The knots along theta are clamped, so that the net's last point on
+  ! the wall is its first, the seam of the closed net.
+  !===================================================================!
+
+  pure function wedges(points) result(c)
+
+    real(dp), intent(in)  :: points(:,:)
+    real(dp), allocatable :: c(:)
+
+    integer :: j
+
+    allocate(c(size(points, 2) - 1))
+    do j = 1, size(c)
+       c(j) = points(1, j) * points(2, j + 1) - points(2, j) * points(1, j + 1)
+    end do
+
+  end function wedges
+
+  !===================================================================!
+  ! Stops the program where the initial wall leaves the section's net
+  ! undefined, before the march: a wedge C_j of no positive area, where
+  ! a ray from the axis meets the wall more than once, or a point of the
+  ! wall within the spar's circle
+  !===================================================================!
+
+  subroutine check_initial_section(patch)
+
+    type(spline_patch), intent(in) :: patch
+
+    character(len=300)    :: reason
+    real(dp), allocatable :: c(:)
+    integer               :: j, n
+
+    n = patch % axis(2) % num_functions()
+    c = wedges(patch % point(:, 1:n))
+    do j = 1, n - 1
+       if (c(j) <= 0.0_dp) then
+          write(reason, '(a, i0, a)') 'pitching_plunging_airfoil: a ray from the elastic axis meets the initial wall &
+               &more than once, the polar angle falling from the wall''s point ', j, ' to the next; the section''s &
+               &net lies on rays from the axis'
+          error stop trim(reason)
+       end if
+       if (norm2(patch % point(:, j)) <= spar_radius) then
+          write(reason, '(a, i0, a)') 'pitching_plunging_airfoil: the spar reaches the initial wall at its point ', &
+               & j, '; spar_radius is to be below the distance from the elastic axis to the wall'
+          error stop trim(reason)
+       end if
+    end do
+
+  end subroutine check_initial_section
+
+  !===================================================================!
+  ! Returns the laws of the design that leave the section's net
+  ! defined, each at most 0, for each wedge the design moves, of the
+  ! kind ray, and each point it moves, of the kind spar:
+  !
+  !      f C_j0 - C_j,   (r + f (|P_j0| - r))^2 - |P_j|^2
+  !
+  ! P_j moves along y alone, Y_j = Y_j0 + sum_k rate_jk d_k. Also
+  ! returns the wall's point of each law, its least, f C_j0 or
+  ! r + f (|P_j0| - r), and the rate of the law's least along f,
+  ! C_j0 or 2 (r + f (|P_j0| - r)) (|P_j0| - r).
+  !===================================================================!
+
+  subroutine section_net_laws(patch, rate, d, laws, at, kinds, least, slope)
+
+    type(spline_patch)    , intent(in)               :: patch
+    real(dp)              , intent(in)               :: rate(:,:,:)
+    type(continuous_field), intent(in)               :: d(:)
+    type(continuous_field), allocatable, intent(out) :: laws(:)
+    integer               , allocatable, intent(out) :: at(:)
+    character(len=4)      , allocatable, intent(out) :: kinds(:)
+    real(dp)              , allocatable, intent(out) :: least(:), slope(:)
+
+    type(continuous_field) :: law, y_j
+    real(dp), allocatable  :: p0(:,:), c0(:), a(:), dy(:)
+    integer , allocatable  :: joined(:,:)
+    real(dp)               :: distance, line
+    integer                :: j, jn, k, n
+
+    joined = joined_points([patch])
+    n      = patch % axis(2) % num_functions()
+    p0     = patch % point(:, 1:n)
+    c0     = wedges(p0)
+    allocate(laws(0), at(0), kinds(0), least(0), slope(0))
+    ! the wedges the design moves: C_j - C_j0 = sum_k a_k d_k; the
+    ! point n is the point 1, the seam
+    do j = 1, n - 1
+       jn = j + 1
+       a  = [(p0(1, j) * rate(2, joined(jn, 1), k) - rate(2, joined(j, 1), k) * p0(1, jn), k = 1, size(d))]
+       if (all(a == 0.0_dp)) cycle
+       law = (net_fraction - 1.0_dp) * c0(j) - sum_of(a, d)
+       laws  = [laws, law]
+       at    = [at, j]
+       kinds = [kinds, 'ray ']
+       least = [least, net_fraction * c0(j)]
+       slope = [slope, c0(j)]
+    end do
+    ! the points the design moves
+    do j = 1, n - 1
+       dy = [(rate(2, joined(j, 1), k), k = 1, size(d))]
+       if (all(dy == 0.0_dp)) cycle
+       distance = norm2(p0(:, j))
+       line     = spar_radius + net_fraction * (distance - spar_radius)
+       y_j      = p0(2, j) + sum_of(dy, d)
+       law      = (line**2 - p0(1, j)**2) - y_j * y_j
+       laws  = [laws, law]
+       at    = [at, j]
+       kinds = [kinds, 'spar']
+       least = [least, line]
+       slope = [slope, 2.0_dp * line * (distance - spar_radius)]
+    end do
+
+  end subroutine section_net_laws
+
+  !===================================================================!
+  ! Returns sum_k a_k d_k over the a_k not zero, at least one
+  !===================================================================!
+
+  function sum_of(a, d) result(s)
+
+    real(dp)              , intent(in) :: a(:)
+    type(continuous_field), intent(in) :: d(:)
+    type(continuous_field)             :: s
+
+    integer :: k
+    logical :: first
+
+    first = .true.
+    do k = 1, size(a)
+       if (a(k) == 0.0_dp) cycle
+       if (first) then
+          s     = a(k) * d(k)
+          first = .false.
+       else
+          s = s + a(k) * d(k)
+       end if
+    end do
+
+  end function sum_of
+
+  !===================================================================!
+  ! Returns the value of each law's quantity at the wall's points: C_j
+  ! for a law of the kind ray, |P_j| for one of the kind spar
+  !===================================================================!
+
+  pure function section_net_values(points, at, kinds) result(found)
+
+    real(dp)        , intent(in) :: points(:,:)
+    integer         , intent(in) :: at(:)
+    character(len=4), intent(in) :: kinds(:)
+    real(dp), allocatable        :: found(:)
+
+    real(dp), allocatable :: c(:)
+    integer               :: k
+
+    c = wedges(points)
+    allocate(found(size(at)))
+    do k = 1, size(at)
+       if (kinds(k) == 'ray ') then
+          found(k) = c(at(k))
+       else
+          found(k) = norm2(points(:, at(k)))
+       end if
+    end do
+
+  end function section_net_values
 
   !===================================================================!
   ! Returns the name of a quantity as words, in 16 characters

@@ -412,6 +412,36 @@
 ! With no design the laws are not stated, and the values show whether
 ! the march meets them.
 !
+! The section's parameters. mass_ratio, frequency_ratio,
+! reduced_speed, plunge_damping and pitch_damping are each given, a
+! constant of omega, or a coordinate p of the design that starts at its
+! value v (<parameter>_design). A given parameter is a pinned one whose
+! pin is eliminated.
+! With rate, the coordinate is pinned at v by the pair of laws
+! v - p <= 0 and p - v <= 0, paired with pi_<parameter> = (pi_1, pi_2)
+! >= 0, and the rate of J along it is pi_1 - pi_2.
+! The library states an equality on the design factor only for every
+! coordinate at once. So the pair lets a parameter be pinned beside
+! free coordinates.
+! With free, the coordinate is the design, at least <parameter>_least
+! and, where <parameter>_most is above it, at most <parameter>_most,
+! each paired with mu_<parameter> >= 0.
+! A parameter moves no point of the method. So a design of the section
+! alone is stated with the air viscous too.
+!
+!      L = J + ... + pi_p . (v - p, p - v) + mu_p . (p_least - p, p - p_most)
+!
+! At 2 spans a side, 21 instants to T = 2, the pitch locked at 0,
+! h_0 = 0.01, reduced_speed 0.5, zeta_h = 0.1, the window after t = 0.5
+! and J the harvested power, both pinned: the rate of J along zeta_h is
+! 4.7977406e-3, and kappa times the central difference of the power
+! from 0.099 to 0.101 is 4.79779e-3; along reduced_speed -3.6845354e-3,
+! and from 0.499 to 0.501 -3.68461e-3. The design takes one step.
+! With zeta_h free in [0, 2], the most power, and reduced_speed pinned,
+! the design takes 13 iterates to zeta_h = 0.63977626, both bounds
+! inactive, where the power is 1.3027816e-3, against 1.3021967e-3 at
+! 0.6 and 1.3022775e-3 at 0.68.
+!
 ! The setup. Each entry of the setup is declared once, with its group,
 ! its default, its bounds and its meaning (telemetry_link).
 ! Each argument is name=value, or a file of such lines.
@@ -517,11 +547,19 @@ program pitching_plunging_airfoil
        & 'in units of rho U^3 c, into the section']
   logical, parameter :: bounded_below(7) = [.true., .true., .false., .false., .true., .true., .false.]
 
-  real(dp) :: T_final, eps, alpha_0, m, S, I, K_h, K_alpha, omega_alpha, dmax, fmax, mu_air, prandtl
+  real(dp) :: T_final, eps, alpha_0, dmax, fmax, mu_air, prandtl
   real(dp) :: mach, p_inf, mass_ratio, x_alpha, r_alpha2, frequency_ratio, reduced_speed
   real(dp) :: zeta_h, zeta_alpha, h_0, t_w, amplitude(2), frequency(2)
   integer  :: num_instants, spans_around, spans_out, k, at, ip, n_surface, q
-  logical  :: shaped, drawn, enclosing, viscous, structural, pinned(2)
+  logical  :: shaped, drawn, enclosing, viscous, structural, pinned(2), designed
+  ! the parameters of the section that the design may take: each given,
+  ! pinned at its value with the rate of J along it, or free
+  character(len=15), parameter :: section_names(5) = [character(len=15) :: 'mass_ratio', 'frequency_ratio', &
+       &                                              'reduced_speed', 'plunge_damping', 'pitch_damping']
+  real(dp) :: section_value(5), section_least(5), section_most(5)
+  character(len=5) :: section_pin(5)
+  logical  :: released(5)
+  integer  :: j
   real(dp) :: spar_radius, young_modulus, poisson_ratio, net_fraction
   integer  :: spans_in, n_around
   real(dp), allocatable :: net_least(:), net_slope(:), net_found(:)
@@ -533,6 +571,8 @@ program pitching_plunging_airfoil
   character(len=8), allocatable :: law_kind(:), sides(:)
   integer , allocatable :: joined(:,:), moved(:)
   character(len=12), allocatable :: names(:)
+  character(len=15), allocatable :: coordinate_names(:)
+  real(dp)         , allocatable :: coordinate_start(:)
 
   type(continuous_manifold)   :: omega, initial, omega_airfoil
   type(discrete_manifold)     :: omega_h
@@ -544,7 +584,7 @@ program pitching_plunging_airfoil
   type(continuous_field)      :: mass, momentum_x, momentum_y, pressure, plunge, pitch, rest
   type(continuous_field)      :: lift_law, moment_law
   type(continuous_field)      :: section_mass, static_moment, inertia, spring_h, spring_alpha, damper_h, damper_alpha
-  type(continuous_field)      :: reaction(2), drive(2), window
+  type(continuous_field)      :: reaction(2), drive(2), window, section_parameter(5), frequency_alpha
   type(continuous_field)      :: lambda, lambda_0, lambda_box, lambda_airfoil
   type(continuous_field)      :: response, mu, w, mu_law, measured, integrand(7)
   type(continuous_field), allocatable :: d(:), limits(:), laws(:)
@@ -622,8 +662,23 @@ program pitching_plunging_airfoil
        &each coordinate within dmax of 0', low=0.0_dp)
   call setup % declare('thickness_bound', 'design', 0.0_dp, 'fmax: above 0 the thickness of the wall is the &
        &design, each coordinate within fmax times the gap of its station', low=0.0_dp, high=1.0_dp, open_high=.true.)
+  do j = 1, size(section_names)
+     call setup % declare(trim(section_names(j)) // '_design', 'design', 'given', &
+          & [character(len=5) :: 'given', 'rate', 'free'], 'given: ' // trim(section_names(j)) // ' is the &
+          &value of the section. rate: a coordinate of the design pinned at that value, so that the multiplier of &
+          &its pin is minus the rate of J along it. free: a coordinate of the design from that value, at least ' // &
+          & trim(section_names(j)) // '_least and, where ' // trim(section_names(j)) // '_most is above it, at &
+          &most ' // trim(section_names(j)) // '_most')
+     call setup % declare(trim(section_names(j)) // '_least', 'design', 0.0_dp, 'the least ' // &
+          & trim(section_names(j)) // ' the design may take', low=0.0_dp, &
+          & applies=trim(section_names(j)) // '_design=free')
+     call setup % declare(trim(section_names(j)) // '_most', 'design', 0.0_dp, 'the largest ' // &
+          & trim(section_names(j)) // ' the design may take; at or below ' // trim(section_names(j)) // &
+          & '_least, no largest', low=0.0_dp, applies=trim(section_names(j)) // '_design=free')
+  end do
   call setup % declare('objective', 'objective', 'pitch_response', quantities, 'what the design improves, &
-       &used only when camber_bound or thickness_bound is above 0. pitch_response: how far the section pitches &
+       &used only with a design: camber_bound or thickness_bound above 0, or a parameter of the section not &
+       &given. pitch_response: how far the section pitches &
        &over the run. plunge_response: how far it rises and falls. mean_lift and mean_moment: the average lift &
        &and nose-up moment over the run. section_area: the area inside the wall. harvested_power: the average &
        &power of the dampers. drive_power: the average power the drives of the pinned motions put in')
@@ -714,6 +769,15 @@ program pitching_plunging_airfoil
   young_modulus   = setup % number('young_modulus')
   poisson_ratio   = setup % number('poisson_ratio')
   net_fraction    = setup % number('net_fraction')
+  ! the section's parameters, each given, pinned with its rate, or free
+  section_value = [mass_ratio, frequency_ratio, reduced_speed, zeta_h, zeta_alpha]
+  do j = 1, size(section_names)
+     section_pin(j)   = setup % word(trim(section_names(j)) // '_design')
+     section_least(j) = setup % number(trim(section_names(j)) // '_least')
+     section_most(j)  = setup % number(trim(section_names(j)) // '_most')
+  end do
+  released = section_pin /= 'given'
+  designed = shaped .or. any(released)
   ! the law on each quantity and its bounds; a law within bounds needs
   ! the least below the most
   allocate(law_kind(size(quantities)), most(size(quantities)), least(size(quantities)))
@@ -726,7 +790,7 @@ program pitching_plunging_airfoil
              & '_least at most ' // trim(quantities(q)) // '_most'
      end if
   end do
-  enclosing = shaped .and. (setup % word('objective') == 'section_area' .or. law_kind(5) /= 'none')
+  enclosing = designed .and. (setup % word('objective') == 'section_area' .or. law_kind(5) /= 'none')
   ! the drawn wall: the spline of degree 2 of the points of wall and
   ! the tail again, its knots uniform between ends of multiplicity 3,
   ! in the frame of the section
@@ -750,14 +814,6 @@ program pitching_plunging_airfoil
   ! the stream's pressure
   p_inf = rho_inf * U_inf**2 / (gamma * mach**2)
 
-  ! the section's mass, static moment, moment of inertia and springs
-  m           = mass_ratio * pi * rho_inf * b**2
-  S           = x_alpha * m * b
-  I           = r_alpha2 * m * b**2
-  omega_alpha = U_inf / (b * reduced_speed)
-  K_alpha     = I * omega_alpha**2
-  K_h         = m * (frequency_ratio * omega_alpha)**2
-
   ! omega: the time and the box about the section, which the patch
   ! state; with dmax > 0 or fmax > 0, the camber or the thickness of
   ! the wall's control points the design, d = 0 the NACA 0012
@@ -766,14 +822,32 @@ program pitching_plunging_airfoil
   if (structural) call check_initial_section(patch)
   ! the wall used: its control points and points along it, in chords
   if (this_image() == 1) call send_section(patch)
+  ! the design: with dmax > 0 or fmax > 0 the wall's coordinates, from
+  ! d = 0, and each parameter of the section that is not given, from its
+  ! value; a parameter moves no point, its rate along the points zero
   if (shaped) then
      call surface_rate(patch, dmax, fmax, rate, names, chord, beta)
+  else
+     allocate(names(0), chord(0), beta(0))
+  end if
+  coordinate_names = [character(len=15) :: names, pack(section_names, released)]
+  coordinate_start = [spread(0.0_dp, 1, size(names)), pack(section_value, released)]
+  if (shaped .and. any(released)) rate = reshape([rate, spread(0.0_dp, 1, 2 * size(rate, 2) * count(released))], &
+       &                                         [2, size(rate, 2), size(coordinate_names)])
+  if (designed) then
      omega = continuous_manifold(time=interval(0.0_dp, T_final), &
           &                      space=region('naca0012_in_box', parameters=['r    ', 'theta']), &
-          &                      design=[(parameter(trim(names(k)), 0.0_dp), k = 1, size(names))])
+          &                      design=[(parameter(trim(coordinate_names(k)), coordinate_start(k)), &
+          &                               k = 1, size(coordinate_names))])
      omega_h = omega % discretize(time=points(num_instants), space=control_points(patch), &
           &                       design=expansion(order=0))
-     d = [(omega % coordinate(trim(names(k))), k = 1, size(names))]
+     if (shaped) d = [(omega % coordinate(trim(names(k))), k = 1, size(names))]
+  else
+     omega   = continuous_manifold(time=interval(0.0_dp, T_final), &
+          &                        space=region('naca0012_in_box', parameters=['r    ', 'theta']))
+     omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
+  end if
+  if (shaped) then
      ! the wall's control points around the section, each with the
      ! design coordinates that move it and its rate along each; the tail
      ! with none
@@ -792,10 +866,6 @@ program pitching_plunging_airfoil
            call link % send()
         end do
      end if
-  else
-     omega   = continuous_manifold(time=interval(0.0_dp, T_final), &
-          &                        space=region('naca0012_in_box', parameters=['r    ', 'theta']))
-     omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
   end if
   t       = omega % coordinate('t')
   x       = omega % coordinate('x')
@@ -804,15 +874,27 @@ program pitching_plunging_airfoil
   theta   = omega % coordinate('theta')
   initial = omega % boundary(t, 0.0_dp)
 
-  ! the section's mass, static moment, inertia, springs and dampers, each
-  ! a field of omega, the constant of the setup
-  section_mass  = continuous_field(omega, [m])
-  static_moment = continuous_field(omega, [S])
-  inertia       = continuous_field(omega, [I])
-  spring_h      = continuous_field(omega, [K_h])
-  spring_alpha  = continuous_field(omega, [K_alpha])
-  damper_h      = continuous_field(omega, [2.0_dp * zeta_h * m * frequency_ratio * omega_alpha])
-  damper_alpha  = continuous_field(omega, [2.0_dp * zeta_alpha * I * omega_alpha])
+  ! the section's parameters, each the constant of the setup or the
+  ! coordinate of the design; the mass m = mass_ratio pi rho b^2, the
+  ! static moment S = x_alpha b m, the inertia I = r_alpha2 b^2 m, the
+  ! pitch frequency omega_alpha = U / (b reduced_speed), the springs
+  ! K_alpha = I omega_alpha^2 and K_h = m (frequency_ratio omega_alpha)^2,
+  ! and the dampers, each a field of omega
+  do j = 1, size(section_names)
+     if (released(j)) then
+        section_parameter(j) = omega % coordinate(trim(section_names(j)))
+     else
+        section_parameter(j) = continuous_field(omega, [section_value(j)])
+     end if
+  end do
+  section_mass    = (pi * rho_inf * b**2) * section_parameter(1)
+  static_moment   = (x_alpha * b) * section_mass
+  inertia         = (r_alpha2 * b**2) * section_mass
+  frequency_alpha = (U_inf / b) / section_parameter(3)
+  spring_alpha    = inertia * frequency_alpha**2
+  spring_h        = section_mass * (section_parameter(2) * frequency_alpha)**2
+  damper_h        = 2.0_dp * section_parameter(4) * section_mass * section_parameter(2) * frequency_alpha
+  damper_alpha    = 2.0_dp * section_parameter(5) * inertia * frequency_alpha
 
   ! the air's density, velocity and pressure on omega_fluid, and the
   ! section's plunge and pitch, its lift and its moment, on omega_solid
@@ -964,20 +1046,23 @@ program pitching_plunging_airfoil
   if (pinned(2)) drive(2) = reaction(2)*alpha % derivative([t])
   integrand(7) = (drive(1) + drive(2)) * w
 
-  ! with the shape the design: the objective J, the quantity or less
-  ! the quantity, and the bounds of the design, each paired with its
-  ! multiplier mu >= 0
-  if (shaped) then
+  ! with a design: the objective J, the quantity or less the quantity;
+  ! with the shape the design, the bounds of the wall's coordinates, each
+  ! paired with its multiplier mu >= 0
+  if (designed) then
      q = findloc(quantities, setup % word('objective'), dim=1)
      if (setup % word('sense') == 'least') then
         response = integral(integrand(q), over=omega)
      else
         response = integral((-1.0_dp) * integrand(q), over=omega)
      end if
-     bound      = continuous_residual(omega % design(), [(d(k) - beta(k), k = 1, size(d)), &
-          &                                              (-beta(k) - d(k), k = 1, size(d))], inequality=.true.)
-     mu         = bound % multiplier('mu')
-     Lagrangian = response + Lagrangian + mu*bound
+     Lagrangian = response + Lagrangian
+     if (shaped) then
+        bound      = continuous_residual(omega % design(), [(d(k) - beta(k), k = 1, size(d)), &
+             &                                              (-beta(k) - d(k), k = 1, size(d))], inequality=.true.)
+        mu         = bound % multiplier('mu')
+        Lagrangian = Lagrangian + mu*bound
+     end if
      ! each law the setup states, Q - B <= 0 at most B and B - Q <= 0 at
      ! least B, paired with its multiplier mu_<quantity> >= 0
      do q = 1, size(quantities)
@@ -995,9 +1080,30 @@ program pitching_plunging_airfoil
         mu_law     = law % multiplier('mu_' // trim(quantities(q)))
         Lagrangian = Lagrangian + mu_law*law
      end do
-     ! with an elastic section, the laws that leave its net defined,
-     ! paired with their multiplier mu_net >= 0
-     if (structural) then
+     ! each parameter of the section that is a coordinate of the design:
+     ! with rate, its pin at the setup's value, paired with pi_<parameter>,
+     ! minus the rate of J along it; free, at least <parameter>_least and
+     ! at most <parameter>_most where that is above it, paired with
+     ! mu_<parameter> >= 0
+     do j = 1, size(section_names)
+        select case (section_pin(j))
+        case ('rate')
+           law        = continuous_residual(omega % design(), [section_value(j) - section_parameter(j), &
+                &                                              section_parameter(j) - section_value(j)], &
+                &                           inequality=.true.)
+           mu_law     = law % multiplier('pi_' // trim(section_names(j)))
+           Lagrangian = Lagrangian + mu_law*law
+        case ('free')
+           limits = [section_least(j) - section_parameter(j)]
+           if (section_most(j) > section_least(j)) limits = [limits, section_parameter(j) - section_most(j)]
+           law        = continuous_residual(omega % design(), limits, inequality=.true.)
+           mu_law     = law % multiplier('mu_' // trim(section_names(j)))
+           Lagrangian = Lagrangian + mu_law*law
+        end select
+     end do
+     ! with an elastic section and the shape the design, the laws that
+     ! leave its net defined, paired with their multiplier mu_net >= 0
+     if (structural .and. shaped) then
         call section_net_laws(patch, rate, d, laws, net_at, net_kind, net_least, net_slope)
         if (size(laws) > 0) then
            law        = continuous_residual(omega % design(), laws, inequality=.true.)
@@ -1030,13 +1136,13 @@ program pitching_plunging_airfoil
   if (this_image() == 1) call set_verbosity(1)
   call L_h % minimize(estimate, solution, by=M_h)
 
-  ! with the shape the design: J and the design found, and the patch
-  ! moved to it for the drawing
-  if (shaped) then
+  ! with a design: J and the design found; with the shape the design,
+  ! the patch moved to it for the drawing
+  if (designed) then
      functional = response % at(solution)
      allocate(values(1))
      call functional % values(values)
-     d_h = solution % fields(names)
+     if (shaped) d_h = solution % fields(names)
      if (this_image() == 1) then
         q = findloc(quantities, setup % word('objective'), dim=1)
         if (setup % word('sense') == 'least') then
@@ -1044,10 +1150,12 @@ program pitching_plunging_airfoil
         else
            print '(a, es16.8)', 'J, less the ' // spoken(quantities(q)) // ' = ', values(1)
         end if
-        print '(a)', '  k  coordinate     chord station           bound           found'
-        do k = 1, size(names)
-           print '(i3, 2x, a12, f16.6, 2es16.7)', k, names(k), chord(k), beta(k), d_h % value(1, k)
-        end do
+        if (shaped) then
+           print '(a)', '  k  coordinate     chord station           bound           found'
+           do k = 1, size(names)
+              print '(i3, 2x, a12, f16.6, 2es16.7)', k, names(k), chord(k), beta(k), d_h % value(1, k)
+           end do
+        end if
         call link % begin('response')
         call link % put('J', values(1))
         call link % put('objective', trim(quantities(q)))
@@ -1063,10 +1171,15 @@ program pitching_plunging_airfoil
            call link % send()
         end do
      end if
+     ! each parameter of the section that is a coordinate of the design:
+     ! its value found, and the multiplier of its pin, or of its bounds
+     if (any(released)) call send_section_design()
+  end if
+  if (shaped) then
      joined = joined_points([patch])
      do ip = 1, patch % num_points()
         patch % point(:, ip) = patch % point(:, ip) &
-             & + matmul(rate(:, joined(ip, 1), :), [(d_h % value(1, k), k = 1, size(names))])
+             & + matmul(rate(:, joined(ip, 1), 1:size(names)), [(d_h % value(1, k), k = 1, size(names))])
      end do
      ! with an elastic section, the laws of its net at the design found,
      ! and the rate of J along f
@@ -1181,7 +1294,7 @@ program pitching_plunging_airfoil
         sides = [character(len=8) ::]
      end select
      ! the multipliers of the law's sides, in the order of its limits
-     if (shaped .and. size(sides) > 0) mu_h = solution % fields(['mu_' // trim(quantities(q))])
+     if (designed .and. size(sides) > 0) mu_h = solution % fields(['mu_' // trim(quantities(q))])
      if (this_image() /= 1) cycle
      call link % begin('quantity')
      call link % put('name', trim(quantities(q)))
@@ -1197,12 +1310,12 @@ program pitching_plunging_airfoil
            side_value = least(q) - found
         end if
         call link % put(trim(merge('most ', 'least', sides(k) == 'at_most')), side_bound)
-        if (shaped) call link % put('mu_' // trim(merge('most ', 'least', sides(k) == 'at_most')), mu_h % value(1, k))
-        if (k == 1 .and. shaped) then
+        if (designed) call link % put('mu_' // trim(merge('most ', 'least', sides(k) == 'at_most')), mu_h % value(1, k))
+        if (k == 1 .and. designed) then
            print '(2x, a15, es16.7, 2x, a8, 3es16.7)', quantities(q), found, sides(k), side_bound, side_value, mu_h % value(1, k)
         else if (k == 1) then
            print '(2x, a15, es16.7, 2x, a8, 2es16.7)', quantities(q), found, sides(k), side_bound, side_value
-        else if (shaped) then
+        else if (designed) then
            print '(35x, a8, 3es16.7)', sides(k), side_bound, side_value, mu_h % value(1, k)
         else
            print '(35x, a8, 2es16.7)', sides(k), side_bound, side_value
@@ -1221,6 +1334,55 @@ program pitching_plunging_airfoil
   end if
 
 contains
+
+  !===================================================================!
+  ! Prints and records each parameter of the section that is a
+  ! coordinate of the design: its value given and found; pinned (rate),
+  ! the multiplier pi of its pin and the rate of J along it, -pi; free,
+  ! the multipliers mu of its bounds, at least and at most.
+  !===================================================================!
+
+  subroutine send_section_design()
+
+    type(discrete_field) :: found_h, pin_h
+    integer              :: j, n
+    real(dp)             :: multiplier(2)
+
+    found_h = solution % fields(pack(section_names, released))
+    if (this_image() == 1) print '(a)', '  parameter                  given           found              pi       rate of J'
+    n = 0
+    do j = 1, size(section_names)
+       if (.not. released(j)) cycle
+       n = n + 1
+       if (section_pin(j) == 'rate') then
+          pin_h = solution % fields(['pi_' // trim(section_names(j))])
+       else
+          pin_h = solution % fields(['mu_' // trim(section_names(j))])
+       end if
+       if (this_image() /= 1) cycle
+       call link % begin('section_design')
+       call link % put('name', trim(section_names(j)))
+       call link % put('design', trim(section_pin(j)))
+       call link % put('given', section_value(j))
+       call link % put('found', found_h % value(1, n))
+       if (section_pin(j) == 'rate') then
+          print '(2x, a15, 4es16.7)', section_names(j), section_value(j), found_h % value(1, n), &
+               & pin_h % value(1, 2) - pin_h % value(1, 1), pin_h % value(1, 1) - pin_h % value(1, 2)
+          call link % put('pi', pin_h % value(1, 2) - pin_h % value(1, 1))
+          call link % put('rate', pin_h % value(1, 1) - pin_h % value(1, 2))
+       else
+          multiplier = 0.0_dp
+          multiplier(1) = pin_h % value(1, 1)
+          if (section_most(j) > section_least(j)) multiplier(2) = pin_h % value(1, 2)
+          print '(2x, a15, 2es16.7, a, 2es16.7)', section_names(j), section_value(j), found_h % value(1, n), &
+               & '  mu least, most', multiplier
+          call link % put('mu_least', multiplier(1))
+          if (section_most(j) > section_least(j)) call link % put('mu_most', multiplier(2))
+       end if
+       call link % send()
+    end do
+
+  end subroutine send_section_design
 
   !===================================================================!
   ! Solves the section as an elastic solid in plane stress at the last

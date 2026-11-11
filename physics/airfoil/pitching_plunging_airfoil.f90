@@ -227,7 +227,7 @@ program pitching_plunging_airfoil
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
   use view_paraview_writer  , only : paraview_writer, hypercube_cell, time_series
-  use telemetry_link     , only : command, downlink
+  use telemetry_link        , only : command, downlink
   use relation_binary       , only : ragged
   use util_string           , only : string
 

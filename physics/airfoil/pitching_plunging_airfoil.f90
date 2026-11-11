@@ -139,9 +139,14 @@
 !
 ! The shape. With dmax > 0 the camber of the wall is the design.
 ! With fmax > 0 its thickness is the design. With both, both are.
-! minimize finds the shape whose pitch response is least:
+! minimize finds the shape at which the objective J is least, under
+! the laws the setup states. J is one of five quantities, or less one:
 !
-!      J = integral over [0, T] of alpha^2 dt
+!      pitch_response    integral over [0, T] of alpha^2 dt
+!      plunge_response   integral over [0, T] of h^2 dt
+!      mean_lift         integral over [0, T] of L dt, over T
+!      mean_moment       integral over [0, T] of M dt, over T
+!      section_area      the area inside the wall
 !
 ! The wall's control points at one chord station are the point above
 ! the chord and the point below it. The tail is fixed.
@@ -157,10 +162,32 @@
 !
 !      L_h = L % discretize(omega_h, ..., space=isogeometric(patches, point_rate=rate))
 !
-! J is stated over omega as the integral of alpha^2 (1 - phi) over the
-! integral of 1 - phi. The latter is 110 - (5 Gamma(9/8))^2 over the box,
-! and 1 - phi is below 3e-6 on the section, so that the moving wall does
-! not enter J.
+! Each quantity is stated over omega. A quantity of time alone is the
+! integral of its unknown times w = (1 - phi) / (area_phi T).
+! area_phi = 110 - (5 Gamma(9/8))^2 is the integral of 1 - phi over the
+! box, and 1 - phi is below 3e-6 on the section, so that the moving
+! wall does not enter it.
+! The rule integrates w to kappa, 0.9964 at 4 spans a side, the same
+! at every instant.
+! So each integral is kappa times its quantity.
+! The program prints each quantity as its integral over kappa.
+! The region's area is an unknown of time alone, region_area, whose law
+! is region_area - the integral of 1 over the region.
+! The section's area is the box's less the region's.
+! The unknown is stated only where the area is the objective or has a
+! law.
+! A law on a quantity Q is at most B, Q - B <= 0, at least B,
+! B - Q <= 0, or both.
+! A law is stated as the integral of kappa (Q - B), of the sign of
+! Q - B.
+! Each law is paired with a multiplier mu_<quantity> >= 0, zero where
+! the law is not active.
+! Where it is active, the rate of J at the shape found against the
+! bound is -kappa mu for at most B and kappa mu for at least B.
+! With a law on the mean lift at least B, from B = 0.169 to 0.171 at 4
+! spans a side and the camber the design, the central difference of J
+! is kappa mu at B = 0.17 to 2.5e-5 of it, and to 4e-8 with the term
+! of order (dB)^2 that the three multipliers give.
 ! Each camber coordinate is bounded by |c_k| <= dmax.
 ! Each thickness coordinate is bounded by |w_k| <= fmax g_k, g_k the
 ! gap of its station at the initial wall.
@@ -169,12 +196,16 @@
 ! expanded to order zero and iterated by the BFGS update.
 !
 !      L = J + lambda . r_omega + ... + mu . (d - beta, -d - beta)
+!            + mu_<quantity> . kappa (Q - B) + ...
 !
 ! beta_k is dmax for a camber coordinate and fmax g_k for a thickness
 ! coordinate.
 ! The program prints the wall's control points, each with the
 ! coordinates that move it and its rate along each.
 ! It prints J and the design found, and draws the section at it.
+! It prints each quantity at the solution, with the value of its law.
+! With no design the laws are not stated, and the values show whether
+! the march meets them.
 !
 ! The setup. Each entry of the setup is declared once, with its group,
 ! its default, its bounds and its meaning (telemetry_link).
@@ -186,12 +217,13 @@
 !
 ! The groups: physics, the laws of the air and the stream; section, the
 ! typical section; discretization, the instants and the spans; shape,
-! the initial wall; design, the bounds dmax and fmax.
+! the initial wall; design, the bounds dmax and fmax; objective, the
+! objective and the laws.
 !
 ! The records. The program writes pitching_plunging_airfoil.jsonl, one
 ! JSON object a line: the setup received, the wall used, the wall's
-! control points with their coordinates and rates, the motion at each instant, and J
-! and the design found.
+! control points with their coordinates and rates, the motion at each
+! instant, J and the design found, and each quantity with its law.
 !
 ! The drawing. The air at each instant is written for paraview,
 ! pitching_plunging_airfoil_<instant>.vtu, with the time series
@@ -260,28 +292,48 @@ program pitching_plunging_airfoil
   ! the quadrangles of the drawing along each side of a span
   integer , parameter :: drawn_per_span = 3
 
+  ! the box's area, and the integral of 1 - phi over the box,
+  ! 110 - (5 Gamma(9/8))^2
+  real(dp), parameter :: box_area = (x_high - x_low) * (y_high - y_low)
+  real(dp), parameter :: area_phi = 87.82801718199488_dp
+
+  ! the quantities the objective and the laws read: their names, what
+  ! each is, and whether each is at least zero
+  character(len=15), parameter :: quantities(5) = [character(len=15) :: 'pitch_response', 'plunge_response', &
+       &                                           'mean_lift', 'mean_moment', 'section_area']
+  character(len=96), parameter :: described(5) = [character(len=96) :: &
+       & 'pitch response, the integral of alpha^2 dt, alpha in radians', &
+       & 'plunge response, the integral of h^2 dt, h in chords', &
+       & 'mean lift over [0, T], upward, in units of rho U^2 c', &
+       & 'mean moment over [0, T] about the axis, nose up, in units of rho U^2 c^2', &
+       & 'section area, inside the wall, in chords squared']
+  logical, parameter :: bounded_below(5) = [.true., .true., .false., .false., .true.]
+
   real(dp) :: T_final, eps, alpha_0, m, S, I, K_h, K_alpha, omega_alpha, dmax, fmax
   real(dp) :: mach, p_inf, mass_ratio, x_alpha, r_alpha2, frequency_ratio, reduced_speed
-  integer  :: num_instants, spans_around, spans_out, k, at, jb, ip, n_surface
-  logical  :: shaped, drawn
+  integer  :: num_instants, spans_around, spans_out, k, at, jb, ip, n_surface, q
+  logical  :: shaped, drawn, enclosing
+  real(dp) :: kappa, found, side_bound, side_value
   real(dp), allocatable :: rate(:,:,:), chord(:), beta(:), values(:), surface_points(:,:)
+  real(dp), allocatable :: most(:), least(:)
+  character(len=8), allocatable :: law_kind(:), sides(:)
   integer , allocatable :: joined(:,:), moved(:)
   character(len=12), allocatable :: names(:)
 
   type(continuous_manifold)   :: omega, initial
   type(discrete_manifold)     :: omega_h
-  type(continuous_field)      :: t, x, y, rho, u, v, p, h, alpha, lift, moment
-  type(continuous_field)      :: ca, sa, c1, c2, q1, q2, e1, e2, du, dv, phi, zero
+  type(continuous_field)      :: t, x, y, rho, u, v, p, h, alpha, lift, moment, region_area
+  type(continuous_field)      :: ca, sa, c1, c2, q1, q2, e1, e2, du, dv, phi, zero, one
   type(continuous_field)      :: mass, momentum_x, momentum_y, pressure, plunge, pitch, rest
   type(continuous_field)      :: lift_law, moment_law
   type(continuous_field)      :: lambda, lambda_0, lambda_W, lambda_E, lambda_S, lambda_N
-  type(continuous_field)      :: response, mu
-  type(continuous_field), allocatable :: d(:)
-  type(continuous_residual)   :: r_omega, r_0, r_W, r_E, r_S, r_N, bound
+  type(continuous_field)      :: response, mu, w, mu_law, measured, integrand(5)
+  type(continuous_field), allocatable :: d(:), limits(:)
+  type(continuous_residual)   :: r_omega, r_0, r_W, r_E, r_S, r_N, bound, law
   type(continuous_lagrangian) :: Lagrangian
   type(discrete_lagrangian)   :: L_h
   type(discrete_minimizer)    :: M_h
-  type(discrete_field)        :: estimate, solution, h_h, alpha_h, lift_h, moment_h, d_h, functional
+  type(discrete_field)        :: estimate, solution, h_h, alpha_h, lift_h, moment_h, d_h, mu_h, functional
   type(spline_patch)          :: patches(4), drawn_surface
   type(command)               :: setup
   type(downlink)              :: link
@@ -321,6 +373,32 @@ program pitching_plunging_airfoil
        &each coordinate within dmax of 0', low=0.0_dp)
   call setup % declare('thickness_bound', 'design', 0.0_dp, 'fmax: above 0 the thickness of the wall is the &
        &design, each coordinate within fmax times the gap of its station', low=0.0_dp, high=1.0_dp, open_high=.true.)
+  call setup % declare('objective', 'objective', 'pitch_response', quantities, 'with a design, the quantity J makes &
+       &least or most: pitch_response, the integral of alpha^2 dt; plunge_response, the integral of h^2 dt; &
+       &mean_lift and mean_moment, the means over [0, T] of the lift and of the moment; section_area, the area &
+       &inside the wall')
+  call setup % declare('sense', 'objective', 'least', ['least', 'most '], 'least: J is the quantity; most: J is &
+       &less the quantity')
+  do q = 1, size(quantities)
+     call setup % declare(trim(quantities(q)) // '_law', 'objective', 'none', &
+          & [character(len=8) :: 'none', 'at_most', 'at_least', 'within'], 'a law on Q, the ' // &
+          & trim(described(q)) // '; with a design a term of the Lagrangian, without one its value printed: &
+          &none; at_most, Q <= ' // trim(quantities(q)) // '_most; at_least, Q >= ' // trim(quantities(q)) // &
+          & '_least; within, both')
+     if (bounded_below(q)) then
+        call setup % declare(trim(quantities(q)) // '_most', 'objective', 0.0_dp, 'B in Q <= B, Q the ' // &
+             & trim(described(q)), low=0.0_dp, &
+             & applies=trim(quantities(q)) // '_law=at_most|within')
+        call setup % declare(trim(quantities(q)) // '_least', 'objective', 0.0_dp, 'B in Q >= B, Q the ' // &
+             & trim(described(q)), low=0.0_dp, &
+             & applies=trim(quantities(q)) // '_law=at_least|within')
+     else
+        call setup % declare(trim(quantities(q)) // '_most', 'objective', 0.0_dp, 'B in Q <= B, Q the ' // &
+             & trim(described(q)), applies=trim(quantities(q)) // '_law=at_most|within')
+        call setup % declare(trim(quantities(q)) // '_least', 'objective', 0.0_dp, 'B in Q >= B, Q the ' // &
+             & trim(described(q)), applies=trim(quantities(q)) // '_law=at_least|within')
+     end if
+  end do
   call setup % receive('pitching_plunging_airfoil')
 
   mach            = setup % number('mach')
@@ -339,6 +417,19 @@ program pitching_plunging_airfoil
   fmax            = setup % number('thickness_bound')
   shaped          = dmax > 0.0_dp .or. fmax > 0.0_dp
   drawn           = setup % word('shape') == 'drawn'
+  ! the law on each quantity and its bounds; a law within bounds needs
+  ! the least below the most
+  allocate(law_kind(size(quantities)), most(size(quantities)), least(size(quantities)))
+  do q = 1, size(quantities)
+     law_kind(q) = setup % word(trim(quantities(q)) // '_law')
+     most(q)     = setup % number(trim(quantities(q)) // '_most')
+     least(q)    = setup % number(trim(quantities(q)) // '_least')
+     if (law_kind(q) == 'within' .and. least(q) > most(q)) then
+        error stop 'pitching_plunging_airfoil: a law within bounds needs ' // trim(quantities(q)) // &
+             & '_least at most ' // trim(quantities(q)) // '_most'
+     end if
+  end do
+  enclosing = shaped .and. (setup % word('objective') == 'section_area' .or. law_kind(5) /= 'none')
   ! the drawn wall: the spline of degree 2 of the points of wall and
   ! the tail again, its knots uniform between ends of multiplicity 3,
   ! in the frame of the section
@@ -423,6 +514,9 @@ program pitching_plunging_airfoil
   alpha  = omega % unknown('alpha', [t])
   lift   = omega % unknown('lift', [t])
   moment = omega % unknown('moment', [t])
+  ! with the section's area in the objective or in a law, the region's
+  ! area, an unknown of time alone
+  if (enclosing) region_area = omega % unknown('region_area', [t])
 
   ! the velocity of the air past the frame, in the frame's axes
   ca = cos(alpha)
@@ -453,12 +547,18 @@ program pitching_plunging_airfoil
   pitch      = S*h % derivative([t, t]) + I*alpha % derivative([t, t]) + K_alpha*alpha - moment
   phi        = exp(-((x - 0.2_dp) / 2.5_dp)**8 - (y / 2.5_dp)**8)
   zero       = continuous_field(omega, [0.0_dp])
+  one        = continuous_field(omega, [1.0_dp])
   lift_law   = lift - integral(virtual_work(zero, phi), over=omega % space())
   moment_law = moment + integral(virtual_work(phi*(sa*x - ca*y), phi*(ca*x + sa*y)), over=omega % space())
 
   ! the residuals: the laws on omega, the data at t = 0, the stream at
   ! the faces of the box
-  r_omega = continuous_residual(omega, [mass, momentum_x, momentum_y, pressure, plunge, pitch, lift_law, moment_law])
+  if (enclosing) then
+     r_omega = continuous_residual(omega, [mass, momentum_x, momentum_y, pressure, plunge, pitch, lift_law, moment_law, &
+          &                                region_area - integral(one, over=omega % space())])
+  else
+     r_omega = continuous_residual(omega, [mass, momentum_x, momentum_y, pressure, plunge, pitch, lift_law, moment_law])
+  end if
   r_0     = continuous_residual(initial, [rho - rho_inf, u - U_inf, v, p - p_inf, h, h % derivative([t]), &
        &                                  alpha - alpha_0, alpha % derivative([t])])
   r_W     = continuous_residual(omega % boundary(x, x_low) , [rho - rho_inf, u - U_inf, v, p - p_inf])
@@ -475,14 +575,50 @@ program pitching_plunging_airfoil
   lambda_N = r_N % multiplier('lambda_N', [t, x])
   Lagrangian = lambda*r_omega + lambda_0*r_0 + lambda_W*r_W + lambda_E*r_E + lambda_S*r_S + lambda_N*r_N
 
-  ! with the shape the design: the pitch response J and the bounds of
-  ! the design, each paired with its multiplier mu >= 0
+  ! the quantities, each the integral over omega of an unknown of time
+  ! alone times w = (1 - phi) / (area_phi T). w has the integral kappa
+  ! over omega, 1 less the quadrature's error of 1 - phi, the same at
+  ! every instant. So each integral is kappa times the quantity, and a
+  ! law Q - B is the integral of kappa (Q - B), of the same sign.
+  ! The section's area is the box's less the region's.
+  integrand(1) = alpha**2 * (1.0_dp - phi) / area_phi
+  integrand(2) = h**2 * (1.0_dp - phi) / area_phi
+  integrand(3) = lift * (1.0_dp - phi) / (area_phi * T_final)
+  integrand(4) = moment * (1.0_dp - phi) / (area_phi * T_final)
+  w            = (1.0_dp - phi) / (area_phi * T_final)
+  if (enclosing) integrand(5) = (box_area - region_area) * w
+
+  ! with the shape the design: the objective J, the quantity or less
+  ! the quantity, and the bounds of the design, each paired with its
+  ! multiplier mu >= 0
   if (shaped) then
-     response   = integral(alpha**2 * (1.0_dp - phi) / 87.82801718199488_dp, over=omega)
+     q = findloc(quantities, setup % word('objective'), dim=1)
+     if (setup % word('sense') == 'least') then
+        response = integral(integrand(q), over=omega)
+     else
+        response = integral((-1.0_dp) * integrand(q), over=omega)
+     end if
      bound      = continuous_residual(omega % design(), [(d(k) - beta(k), k = 1, size(d)), &
           &                                              (-beta(k) - d(k), k = 1, size(d))], inequality=.true.)
      mu         = bound % multiplier('mu')
      Lagrangian = response + Lagrangian + mu*bound
+     ! each law the setup states, Q - B <= 0 at most B and B - Q <= 0 at
+     ! least B, paired with its multiplier mu_<quantity> >= 0
+     do q = 1, size(quantities)
+        select case (law_kind(q))
+        case ('at_most')
+           limits = [integral(integrand(q) - most(q) * w, over=omega)]
+        case ('at_least')
+           limits = [integral(least(q) * w - integrand(q), over=omega)]
+        case ('within')
+           limits = [integral(integrand(q) - most(q) * w, over=omega), integral(least(q) * w - integrand(q), over=omega)]
+        case default
+           cycle
+        end select
+        law        = continuous_residual(omega % design(), limits, inequality=.true.)
+        mu_law     = law % multiplier('mu_' // trim(quantities(q)))
+        Lagrangian = Lagrangian + mu_law*law
+     end do
   end if
 
   ! the discrete Lagrangian and its minimizer; with the shape the
@@ -498,7 +634,11 @@ program pitching_plunging_airfoil
        &                               chord=.true.))
 
   ! the stream everywhere and the section at alpha_0, the estimate
-  rest     = continuous_field(omega, [rho_inf, U_inf, 0.0_dp, p_inf, 0.0_dp, alpha_0, 0.0_dp, 0.0_dp])
+  if (enclosing) then
+     rest = continuous_field(omega, [rho_inf, U_inf, 0.0_dp, p_inf, 0.0_dp, alpha_0, 0.0_dp, 0.0_dp, box_area])
+  else
+     rest = continuous_field(omega, [rho_inf, U_inf, 0.0_dp, p_inf, 0.0_dp, alpha_0, 0.0_dp, 0.0_dp])
+  end if
   estimate = rest % discretize(omega_h)
   if (this_image() == 1) call set_verbosity(1)
   call L_h % minimize(estimate, solution, by=M_h)
@@ -511,13 +651,20 @@ program pitching_plunging_airfoil
      call functional % values(values)
      d_h = solution % fields(names)
      if (this_image() == 1) then
-        print '(a, es16.8)', 'J, the pitch response   = ', values(1)
+        q = findloc(quantities, setup % word('objective'), dim=1)
+        if (setup % word('sense') == 'least') then
+           print '(a, es16.8)', 'J, the ' // spoken(quantities(q)) // ' = ', values(1)
+        else
+           print '(a, es16.8)', 'J, less the ' // spoken(quantities(q)) // ' = ', values(1)
+        end if
         print '(a)', '  k  coordinate     chord station           bound           found'
         do k = 1, size(names)
            print '(i3, 2x, a12, f16.6, 2es16.7)', k, names(k), chord(k), beta(k), d_h % value(1, k)
         end do
         call link % begin('response')
         call link % put('J', values(1))
+        call link % put('objective', trim(quantities(q)))
+        call link % put('sense', setup % word('sense'))
         call link % send()
         do k = 1, size(names)
            call link % begin('design')
@@ -572,11 +719,96 @@ program pitching_plunging_airfoil
         call link % put('moment', moment_h % value(at, 1))
         call link % send()
      end do
+  end if
+
+  ! each quantity at the solution, its integral over kappa; each side
+  ! of its law, the bound B and c = Q - B or B - Q, and with a design
+  ! the side's multiplier. The section's area is the box's less the
+  ! integral of 1 over T, the region's area.
+  if (.not. allocated(values)) allocate(values(1))
+  measured   = integral(w, over=omega)
+  functional = measured % at(solution)
+  call functional % values(values)
+  kappa = values(1)
+  if (this_image() == 1) then
+     print '(a, es16.8)', 'kappa, the integral of w by the rule = ', kappa
+     print '(a)', '  quantity                    value  law                 bound               c              mu'
+  end if
+  do q = 1, size(quantities)
+     if (q == 5) then
+        measured = integral(one / T_final, over=omega)
+     else
+        measured = integral(integrand(q), over=omega)
+     end if
+     functional = measured % at(solution)
+     call functional % values(values)
+     found = values(1) / kappa
+     if (q == 5) found = box_area - values(1)
+     select case (law_kind(q))
+     case ('at_most')
+        sides = [character(len=8) :: 'at_most']
+     case ('at_least')
+        sides = [character(len=8) :: 'at_least']
+     case ('within')
+        sides = [character(len=8) :: 'at_most', 'at_least']
+     case default
+        sides = [character(len=8) ::]
+     end select
+     ! the multipliers of the law's sides, in the order of its limits
+     if (shaped .and. size(sides) > 0) mu_h = solution % fields(['mu_' // trim(quantities(q))])
+     if (this_image() /= 1) cycle
+     call link % begin('quantity')
+     call link % put('name', trim(quantities(q)))
+     call link % put('value', found)
+     call link % put('law', trim(law_kind(q)))
+     if (size(sides) == 0) print '(2x, a15, es16.7, 2x, a8)', quantities(q), found, law_kind(q)
+     do k = 1, size(sides)
+        if (sides(k) == 'at_most') then
+           side_bound = most(q)
+           side_value = found - most(q)
+        else
+           side_bound = least(q)
+           side_value = least(q) - found
+        end if
+        call link % put(trim(merge('most ', 'least', sides(k) == 'at_most')), side_bound)
+        if (shaped) call link % put('mu_' // trim(merge('most ', 'least', sides(k) == 'at_most')), mu_h % value(1, k))
+        if (k == 1 .and. shaped) then
+           print '(2x, a15, es16.7, 2x, a8, 3es16.7)', quantities(q), found, sides(k), side_bound, side_value, mu_h % value(1, k)
+        else if (k == 1) then
+           print '(2x, a15, es16.7, 2x, a8, 2es16.7)', quantities(q), found, sides(k), side_bound, side_value
+        else if (shaped) then
+           print '(35x, a8, 3es16.7)', sides(k), side_bound, side_value, mu_h % value(1, k)
+        else
+           print '(35x, a8, 2es16.7)', sides(k), side_bound, side_value
+        end if
+     end do
+     call link % send()
+  end do
+
+  if (this_image() == 1) then
      call draw(solution % fields([character(len=3) :: 'rho', 'u', 'v', 'p']), 'pitching_plunging_airfoil')
      call link % close()
   end if
 
 contains
+
+  !===================================================================!
+  ! Returns the name of a quantity as words, in 16 characters
+  !===================================================================!
+
+  function spoken(name) result(words)
+
+    character(len=*), intent(in) :: name
+    character(len=16)            :: words
+
+    integer :: k
+
+    words = name
+    do k = 1, len(words)
+       if (words(k:k) == '_') words(k:k) = ' '
+    end do
+
+  end function spoken
 
   !===================================================================!
   ! Returns the integrand of the air's virtual work on the wall along a

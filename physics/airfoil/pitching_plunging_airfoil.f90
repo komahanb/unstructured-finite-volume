@@ -134,6 +134,71 @@
 ! with data of time alone: the rates of its derivatives and its data
 ! along space are not stated" (operation_lagrangian).
 !
+! The structure. With structure = elastic, after the march the section
+! is an elastic solid in plane stress at the last instant. E is its
+! Young's modulus over rho U^2, nu its Poisson's ratio, and (xi, eta)
+! its displacement in the frame:
+!
+!      sigma_xx = E / (1 - nu^2) (xi_x + nu eta_y)
+!      sigma_yy = E / (1 - nu^2) (eta_y + nu xi_x)
+!      sigma_xy = E / (2 (1 + nu)) (xi_y + eta_x),   div sigma = 0
+!
+! The solid is clamped at a spar, a circle of radius spar_radius about
+! the elastic axis: xi = eta = 0 there. It is loaded by the air's
+! pressure less the stream's on the wall:
+!
+!      sigma . n + (p - p_inf) n = 0,   n = surface % normal()
+!
+! n is the outward normal of the solid (normal, operation_manifold).
+! The stream's pressure does no work on the closed wall.
+! With the air viscous, the viscous stress at the wall is not in the
+! load.
+!
+! The solid is one patch. Its first parameter s runs out from the spar,
+! s = 0, to the wall, s = 1, in spans_in spans. Its second is the
+! flow's theta, with the flow patch's knots and its points at the wall.
+! So the wall is one curve of both patches.
+! The spar is the spline whose control points lie on a circle of
+! radius spar_radius about the elastic axis, each at the polar angle
+! of its wall point. So each line of the net is on a ray from the
+! axis, and no two lines cross where each ray from the axis meets the
+! wall once. The spline lies inside the circle: at 4 spans a side the
+! spar's hole is 0.61 of pi r^2, where the wall's points leave wide
+! gaps of angle above and below the axis.
+! The program stops where the polar angle of the wall's points falls
+! from one point to the next. A ray from the axis then meets the wall
+! more than once, and the program names the point. A camber that moves
+! the points beside the tail past the tail makes the tail such a hook.
+! The program stops too where a quadrangle of the net has no positive
+! area: the spar then reaches the wall.
+!
+! The load. The trace of the pressure on the wall is a spline of theta:
+!
+!      p - p_inf = sum_j (p_j - p_inf) N_j(theta)
+!
+! p_j is the pressure's coefficient at the wall's point j, and N_j the
+! flow patch's function j along theta. The patch is clamped along r, so
+! only the first line of its points has a function not zero at r = 0.
+! On each span of theta each N_j is a polynomial of degree p. Its
+! Taylor expansion about the span's middle is exact, the derivatives
+! from the knot vector's recurrence (basis_jets, operation_spline). Two
+! steps of theta select each span. The sites of the wall's quadrature
+! lie inside spans, and the polynomials of two neighbouring spans share
+! their value at the knot between them.
+!
+! The laws of the solid read no rate. Its region is of time, [0, 1] at
+! two instants, and the march solves the static problem at each.
+!
+! The check of the load. The pressure's lift is the integral over the
+! wall of -(p - p_inf) n . e_lift, e_lift = (-sin alpha, cos alpha) in
+! the frame. The program sums it by Gauss's rule of three points on
+! each span of theta, and prints it beside the march's lift, the air's
+! virtual work. The two differ by the error of the virtual work's
+! weight (the viscous air, above).
+!
+! The program prints the displacement of the tail and of the nose, and
+! the root mean square of the von Mises stress over the section.
+!
 ! The box. The stream's values on it, the curve r = 1, rho = 1, u = 1,
 ! v = 0 and p = 1 / (gamma Mach^2). At t = 0 the air is the stream
 ! everywhere, the section at rest at alpha_0.
@@ -298,12 +363,13 @@
 ! The groups: physics, the laws of the air and the stream; section, the
 ! typical section; discretization, the instants and the spans; shape,
 ! the initial wall; design, the bounds dmax and fmax; objective, the
-! objective and the laws.
+! objective and the laws; structure, the section's elastic solid.
 !
 ! The records. The program writes pitching_plunging_airfoil.jsonl, one
 ! JSON object a line: the setup received, the wall used, the wall's
 ! control points with their coordinates and rates, the motion at each
-! instant, J and the design found, and each quantity with its law.
+! instant, J and the design found, each quantity with its law, and
+! with structure = elastic the section's displacement and stress.
 !
 ! The drawing. The air at each instant is written for paraview,
 ! pitching_plunging_airfoil_<instant>.vtu, with the time series
@@ -327,10 +393,10 @@ program pitching_plunging_airfoil
        &                             control_points, parameter
   use operation_expansion   , only : expansion
   use operation_field       , only : continuous_field, discrete_field, integral
-  use operation_field       , only : sin, cos, exp, operator(+), operator(-), operator(*), operator(/), &
-       &                             operator(**)
+  use operation_field       , only : sin, cos, exp, heaviside, operator(+), operator(-), operator(*), &
+       &                             operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                             operator(+), operator(*)
+       &                             discrete_residual, operator(+), operator(*)
   use operation_family      , only : dirk, chain
   use operation_spline      , only : knot_vector, spline_patch, joined_points
   use operation_isogeometric, only : isogeometric
@@ -391,7 +457,9 @@ program pitching_plunging_airfoil
   real(dp) :: T_final, eps, alpha_0, m, S, I, K_h, K_alpha, omega_alpha, dmax, fmax, mu_air, prandtl
   real(dp) :: mach, p_inf, mass_ratio, x_alpha, r_alpha2, frequency_ratio, reduced_speed
   integer  :: num_instants, spans_around, spans_out, k, at, ip, n_surface, q
-  logical  :: shaped, drawn, enclosing, viscous
+  logical  :: shaped, drawn, enclosing, viscous, structural
+  real(dp) :: spar_radius, young_modulus, poisson_ratio
+  integer  :: spans_in
   real(dp) :: kappa, found, side_bound, side_value
   real(dp), allocatable :: rate(:,:,:), chord(:), beta(:), values(:), surface_points(:,:)
   real(dp), allocatable :: most(:), least(:), start(:)
@@ -490,6 +558,18 @@ program pitching_plunging_airfoil
              & applies=trim(quantities(q)) // '_law=at_least|within')
      end if
   end do
+  call setup % declare('structure', 'structure', 'none', ['none   ', 'elastic'], 'the section: none, a rigid body &
+       &alone; elastic, after the march an elastic solid in plane stress at the last instant, clamped at a spar &
+       &about the elastic axis and loaded by the air''s pressure on the wall')
+  call setup % declare('spar_radius', 'structure', 0.02_dp, 'the radius of the circle about the elastic axis, in &
+       &chords, on which the spar''s control points lie; the spar lies inside it', low=0.0_dp, open_low=.true., &
+       &               applies='structure=elastic')
+  call setup % declare('spans_in', 'structure', 2, 'the spans of the section from the spar out to the wall', &
+       &               low=1, applies='structure=elastic')
+  call setup % declare('young_modulus', 'structure', 1.0e6_dp, 'the Young''s modulus of the section over &
+       &rho U^2', low=0.0_dp, open_low=.true., applies='structure=elastic')
+  call setup % declare('poisson_ratio', 'structure', 0.33_dp, 'the Poisson''s ratio of the section', low=0.0_dp, &
+       &               high=0.5_dp, open_high=.true., applies='structure=elastic')
   call setup % receive('pitching_plunging_airfoil')
 
   mach            = setup % number('mach')
@@ -511,6 +591,11 @@ program pitching_plunging_airfoil
   fmax            = setup % number('thickness_bound')
   shaped          = dmax > 0.0_dp .or. fmax > 0.0_dp
   drawn           = setup % word('shape') == 'drawn'
+  structural      = setup % word('structure') == 'elastic'
+  spar_radius     = setup % number('spar_radius')
+  spans_in        = setup % whole('spans_in')
+  young_modulus   = setup % number('young_modulus')
+  poisson_ratio   = setup % number('poisson_ratio')
   ! the law on each quantity and its bounds; a law within bounds needs
   ! the least below the most
   allocate(law_kind(size(quantities)), most(size(quantities)), least(size(quantities)))
@@ -917,12 +1002,293 @@ program pitching_plunging_airfoil
      call link % send()
   end do
 
+  ! with structure = elastic, the section as an elastic solid at the
+  ! last instant
+  if (structural) call elastic_section()
+
   if (this_image() == 1) then
      call draw(solution % fields([character(len=3) :: 'rho', 'u', 'v', 'p']), 'pitching_plunging_airfoil')
      call link % close()
   end if
 
 contains
+
+  !===================================================================!
+  ! Solves the section as an elastic solid in plane stress at the last
+  ! instant, clamped at the spar and loaded by the air's pressure less
+  ! the stream's on the wall. Prints and records the displacement of
+  ! the tail and of the nose, the root mean square of the von Mises
+  ! stress, and the lift of the pressure beside the march's.
+  !===================================================================!
+
+  subroutine elastic_section()
+
+    type(continuous_manifold) :: omega_s, spar, surface_s
+    type(discrete_manifold)   :: omega_sh
+    type(continuous_field)    :: t_s, x_s, y_s, s_s, theta_s, xi, eta, s_xx, s_yy, s_xy, n(3), gauge, rest_s
+    type(continuous_field)    :: mises, unit, measured_s
+    type(continuous_residual) :: r_s
+    type(discrete_residual)   :: R_sh
+    type(discrete_minimizer)  :: M_sh
+    type(discrete_field)      :: estimate_s, solution_s, p_h, xi_h, eta_h, functional_s
+    type(spline_patch)        :: solid
+    type(knot_vector)         :: inward
+    real(dp), allocatable     :: coefficient(:), g_in(:), g_around(:), point(:,:), result(:)
+    integer , allocatable     :: joined_flow(:,:), joined_solid(:,:)
+    real(dp)                  :: angle, alpha_K, lift_march, lift_pressure, area, rms, stiffness, shear
+    real(dp)                  :: tail(2), nose(2)
+    integer                   :: i, j, n_in, n_around, last, at_K, tail_at, nose_at
+
+    last       = num_instants
+    at_K       = omega_h % point_of(last, 1)
+    alpha_K    = alpha_h % value(at_K, 1)
+    lift_march = lift_h % value(at_K, 1)
+
+    ! the gauge pressure's coefficients at the wall's points, the first
+    ! line of the flow patch's net, at the last instant, and its lift
+    p_h         = solution % fields(['p'])
+    joined_flow = joined_points([patch])
+    n_around    = patch % axis(2) % num_functions()
+    allocate(coefficient(0:n_around - 1))
+    do j = 1, n_around
+       coefficient(j - 1) = p_h % value(omega_h % point_of(last, joined_flow(j, 1)), 1) - p_inf
+    end do
+    lift_pressure = pressure_lift(coefficient, alpha_K)
+
+    ! the solid's patch, from the spar out to the wall along s and the
+    ! flow's theta around. The spar's point j is at the polar angle of
+    ! the wall's point j, so that each line of the net is on a ray from
+    ! the elastic axis.
+    inward = knot_vector(degree, [spread(0.0_dp, 1, degree + 1), [(real(i, dp) / spans_in, i = 1, spans_in - 1)], &
+         &               spread(1.0_dp, 1, degree + 1)])
+    g_in = inward % greville()
+    n_in = size(g_in)
+    allocate(point(2, n_in * n_around))
+    do i = 1, n_in
+       do j = 1, n_around
+          angle = atan2(patch % point(2, j), patch % point(1, j))
+          point(:, (i - 1) * n_around + j) = (1.0_dp - g_in(i)) * spar_radius * [cos(angle), sin(angle)] &
+               &                           + g_in(i) * patch % point(:, j)
+       end do
+    end do
+    solid = spline_patch([inward, patch % axis(2)], point, closed=[.false., .true.])
+    call check_section_net(solid)
+
+    ! the laws of the solid, the clamp at the spar and the load on the
+    ! wall
+    omega_s   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), &
+         &                          space=region('section', parameters=['s    ', 'theta']))
+    omega_sh  = omega_s % discretize(time=points(2), space=control_points(solid))
+    t_s       = omega_s % coordinate('t')
+    x_s       = omega_s % coordinate('x')
+    y_s       = omega_s % coordinate('y')
+    s_s       = omega_s % coordinate('s')
+    theta_s   = omega_s % coordinate('theta')
+    xi        = omega_s % unknown('xi')
+    eta       = omega_s % unknown('eta')
+    stiffness = young_modulus / (1.0_dp - poisson_ratio**2)
+    shear     = young_modulus / (2.0_dp * (1.0_dp + poisson_ratio))
+    s_xx      = stiffness * (xi % derivative([x_s]) + poisson_ratio * eta % derivative([y_s]))
+    s_yy      = stiffness * (eta % derivative([y_s]) + poisson_ratio * xi % derivative([x_s]))
+    s_xy      = shear * (xi % derivative([y_s]) + eta % derivative([x_s]))
+    surface_s = omega_s % submanifold([s_s], [1.0_dp])
+    spar      = omega_s % submanifold([s_s], [0.0_dp])
+    n         = surface_s % normal()
+    gauge     = spline_of(theta_s, patch % axis(2), coefficient)
+    r_s = continuous_residual(omega_s, [s_xx % derivative([x_s]) + s_xy % derivative([y_s]), &
+         &                              s_xy % derivative([x_s]) + s_yy % derivative([y_s])]) &
+         & + continuous_residual(surface_s, [s_xx*n(1) + s_xy*n(2) + gauge*n(1), s_xy*n(1) + s_yy*n(2) + gauge*n(2)]) &
+         & + continuous_residual(spar, [xi, eta])
+    rest_s     = continuous_field(omega_s, [0.0_dp, 0.0_dp])
+    estimate_s = rest_s % discretize(omega_sh)
+    ! the rows solved directly, as the air's: the spans at the spar are
+    ! long beside their width along theta
+    R_sh       = r_s % discretize(omega_sh, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=isogeometric(solid))
+    M_sh       = discrete_minimizer(R_sh, newton(dense_direct(equilibrated=.true., block_triangular=.true.)))
+    call R_sh % minimize(estimate_s, solution_s, by=M_sh)
+
+    ! the displacement of the tail, theta = 3/8, and of the nose,
+    ! theta = 7/8, corners of the wall, whose points the spline takes
+    joined_solid = joined_points([solid])
+    g_around     = patch % axis(2) % greville()
+    tail_at      = omega_sh % point_of(2, joined_solid((n_in - 1) * n_around + minloc(abs(g_around - 0.375_dp), 1), 1))
+    nose_at      = omega_sh % point_of(2, joined_solid((n_in - 1) * n_around + minloc(abs(g_around - 0.875_dp), 1), 1))
+    xi_h         = solution_s % fields(['xi'])
+    eta_h        = solution_s % fields(['eta'])
+    tail         = [xi_h % value(tail_at, 1), eta_h % value(tail_at, 1)]
+    nose         = [xi_h % value(nose_at, 1), eta_h % value(nose_at, 1)]
+
+    ! the root mean square of the von Mises stress over the section
+    allocate(result(1))
+    mises        = s_xx**2 - s_xx*s_yy + s_yy**2 + 3.0_dp*s_xy**2
+    measured_s   = integral(mises, over=omega_s % boundary(t_s, 1.0_dp))
+    functional_s = measured_s % at(solution_s)
+    call functional_s % values(result)
+    rms          = result(1)
+    unit         = continuous_field(omega_s, [1.0_dp])
+    measured_s   = integral(unit, over=omega_s % boundary(t_s, 1.0_dp))
+    functional_s = measured_s % at(solution_s)
+    call functional_s % values(result)
+    area         = result(1)
+    rms          = sqrt(rms / area)
+
+    if (this_image() /= 1) return
+    print '(a, f8.4, a, i0, a, es12.4, a, f6.3)', 'the section, elastic: spar radius ', spar_radius, &
+         & ', spans in ', spans_in, ', E ', young_modulus, ', nu ', poisson_ratio
+    print '(a, f8.3, 2es16.7)', 'the lift at t, of the march and of the pressure ', h_h % instant(at_K), &
+         & lift_march, lift_pressure
+    print '(a, 2es16.7)', 'the displacement of the tail ', tail
+    print '(a, 2es16.7)', 'the displacement of the nose ', nose
+    print '(a, es16.7, a, es16.7)', 'the root mean square of the von Mises stress ', rms, ' over the area ', area
+    call link % begin('structure')
+    call link % put('t', h_h % instant(at_K))
+    call link % put('spar_radius', spar_radius)
+    call link % put('lift_march', lift_march)
+    call link % put('lift_pressure', lift_pressure)
+    call link % put('tail_xi', tail(1))
+    call link % put('tail_eta', tail(2))
+    call link % put('nose_xi', nose(1))
+    call link % put('nose_eta', nose(2))
+    call link % put('mises_rms', rms)
+    call link % put('area', area)
+    call link % send()
+
+  end subroutine elastic_section
+
+  !===================================================================!
+  ! Returns the spline sum_j c_j N_j of a knot vector as a field of the
+  ! coordinate z. On each span the Taylor expansion of its polynomial
+  ! about the span's middle, of the degree of the knots, is exact. Two
+  ! steps select each span.
+  !===================================================================!
+
+  function spline_of(z, knots, c) result(f)
+
+    type(continuous_field), intent(in) :: z
+    type(knot_vector)     , intent(in) :: knots
+    real(dp)              , intent(in) :: c(0:)
+    type(continuous_field)             :: f
+
+    type(continuous_field) :: piece
+    real(dp), allocatable  :: jets(:,:)
+    real(dp)               :: middle, term
+    integer                :: k, i, j, m, q, factorial
+
+    q = knots % degree
+    f = 0.0_dp * z
+    do k = 1, knots % num_spans()
+       i      = knots % span_knot(k)
+       middle = (knots % knot(i) + knots % knot(i + 1)) / 2.0_dp
+       ! jets(m + 1, j + 1), the derivative m of N_(i-q+j) at the middle
+       jets   = knots % basis_jets(i, middle, q)
+       piece  = 0.0_dp * z
+       factorial = 1
+       do m = 0, q
+          if (m > 0) factorial = factorial * m
+          term = 0.0_dp
+          do j = 0, q
+             term = term + c(i - q + j) * jets(m + 1, j + 1)
+          end do
+          if (m == 0) then
+             piece = piece + term
+          else
+             piece = piece + (term / factorial) * (z - middle)**m
+          end if
+       end do
+       f = f + (heaviside(z - knots % knot(i)) - heaviside(z - knots % knot(i + 1))) * piece
+    end do
+
+  end function spline_of
+
+  !===================================================================!
+  ! Returns the lift of a gauge pressure sum_j c_j N_j(theta) on the
+  ! wall, W(theta) = sum_j W_j N_j(theta):
+  !
+  !      L = integral of (p - p_inf) (sin a y' + cos a x') dtheta
+  !
+  ! The wall runs about the section counterclockwise, so that its
+  ! outward normal times ds is (y', -x') dtheta, and the integrand is
+  ! -(p - p_inf) n . (-sin a, cos a) ds. Gauss's rule of three points
+  ! on each span is exact for it.
+  !===================================================================!
+
+  real(dp) function pressure_lift(c, a) result(total)
+
+    real(dp), intent(in) :: c(0:), a
+
+    real(dp), parameter   :: node(3) = [-sqrt(0.6_dp), 0.0_dp, sqrt(0.6_dp)]
+    real(dp), parameter   :: weight(3) = [5.0_dp, 8.0_dp, 5.0_dp] / 9.0_dp
+    type(knot_vector)     :: around
+    real(dp), allocatable :: jets(:,:)
+    real(dp)              :: low, high, z, value, tangent(2)
+    integer               :: k, i, g, j, q
+
+    around = patch % axis(2)
+    q      = around % degree
+    total  = 0.0_dp
+    do k = 1, around % num_spans()
+       i    = around % span_knot(k)
+       low  = around % knot(i)
+       high = around % knot(i + 1)
+       do g = 1, 3
+          z       = (low + high) / 2.0_dp + (high - low) / 2.0_dp * node(g)
+          jets    = around % basis_jets(i, z, 1)
+          value   = 0.0_dp
+          tangent = 0.0_dp
+          do j = 0, q
+             value   = value + c(i - q + j) * jets(1, j + 1)
+             tangent = tangent + patch % point(:, i - q + j + 1) * jets(2, j + 1)
+          end do
+          total = total + (high - low) / 2.0_dp * weight(g) * value * (sin(a) * tangent(2) + cos(a) * tangent(1))
+       end do
+    end do
+
+  end function pressure_lift
+
+  !===================================================================!
+  ! Stops the program where a quadrangle of the section's control net
+  ! has no positive area. The corners are taken along the line out
+  ! from the spar, then along theta. A spar that reaches the wall turns
+  ! a quadrangle the other way.
+  !===================================================================!
+
+  subroutine check_section_net(solid)
+
+    type(spline_patch), intent(in) :: solid
+
+    character(len=300) :: reason
+    real(dp)           :: q(2, 4), area, a(2)
+    integer            :: i, j, n_in, n_around
+
+    n_in     = solid % axis(1) % num_functions()
+    n_around = solid % axis(2) % num_functions()
+    ! the polar angle of the wall's points rises along theta where each
+    ! ray from the elastic axis meets the wall once
+    do j = 1, n_around
+       q(:, 1) = solid % point(:, (n_in - 1) * n_around + j)
+       q(:, 2) = solid % point(:, (n_in - 1) * n_around + modulo(j, n_around) + 1)
+       a = atan2(q(2, 1:2), q(1, 1:2))
+       if (modulo(a(2) - a(1), 2.0_dp * pi) > pi) then
+          write(reason, '(a, i0, a)') 'pitching_plunging_airfoil: a ray from the elastic axis meets the wall more than &
+               &once, the polar angle falling from the wall''s point ', j, ' to the next; the section''s net lies on &
+               &rays from the axis'
+          error stop trim(reason)
+       end if
+    end do
+    do i = 1, n_in - 1
+       do j = 1, n_around - 1
+          q(:, 1) = solid % point(:, (i - 1) * n_around + j)
+          q(:, 2) = solid % point(:, i * n_around + j)
+          q(:, 3) = solid % point(:, i * n_around + j + 1)
+          q(:, 4) = solid % point(:, (i - 1) * n_around + j + 1)
+          area = 0.5_dp * ((q(1, 1) - q(1, 3)) * (q(2, 2) - q(2, 4)) - (q(1, 2) - q(1, 4)) * (q(2, 1) - q(2, 3)))
+          if (area <= 0.0_dp) error stop 'pitching_plunging_airfoil: a quadrangle of the section''s control net &
+               &has no positive area: the spar reaches the wall; spar_radius is to be below the distance from the &
+               &elastic axis to the wall'
+       end do
+    end do
+
+  end subroutine check_section_net
 
   !===================================================================!
   ! Returns the name of a quantity as words, in 16 characters

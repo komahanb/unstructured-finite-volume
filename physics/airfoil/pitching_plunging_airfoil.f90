@@ -89,11 +89,32 @@
 !
 ! The solid. The section's laws, of a typical section:
 !
-!      m h_tt + S alpha_tt + K_h h         = -L
-!      S h_tt + I alpha_tt + K_alpha alpha =  M
+!      m h_tt + S alpha_tt + c_h h_t + K_h h                 = -L + R_h
+!      S h_tt + I alpha_tt + c_alpha alpha_t + K_alpha alpha =  M + R_alpha
 !
 ! L the lift, upward, and M the moment about the elastic axis, nose
-! up, each an unknown of time alone with a law of its own. The air's
+! up, each an unknown of time alone with a law of its own.
+! h is positive downward.
+! m, S, I, the springs K and the dampers c are fields of omega, each
+! the constant the setup gives.
+! The dampers are the harvesters: c_h = 2 zeta_h m omega_h and
+! c_alpha = 2 zeta_alpha I omega_alpha, zeta the damping ratio of each
+! motion and omega_h, omega_alpha the frequencies of the springs.
+! The power the dampers take from the motion is
+! c_h h_t^2 + c_alpha alpha_t^2.
+! A motion is free, locked or prescribed. A free motion has no R. A
+! locked or prescribed motion is pinned: its acceleration is the given
+! one, with its value and its rate at t = 0,
+!
+!      h_tt + (2 pi f)^2 A sin(2 pi f t) = 0,   h = h_0 and h_t = 2 pi f A at t = 0
+!
+! so that h = h_0 + A sin(2 pi f t), A = 0 where locked.
+! The pin's reaction R_h is an unknown of time alone, the force the
+! drive applies along h, and the section's law pairs with it. So the
+! pin adds one law and one unknown. The pitch is pinned in the same
+! manner, about alpha_0. The drive's power is R_h h_t + R_alpha alpha_t.
+! h_0 is the setup's initial plunge, which breaks the symmetry of a
+! section that is symmetric about the stream. The air's
 ! force on the wall is the integral of p n over it. A weight phi that
 ! is 1 on the wall and 0 at the box turns that integral into one over
 ! the region: the momentum law tested by a field psi = phi (psi_1,
@@ -297,13 +318,21 @@
 ! The shape. With dmax > 0 the camber of the wall is the design.
 ! With fmax > 0 its thickness is the design. With both, both are.
 ! minimize finds the shape at which the objective J is least, under
-! the laws the setup states. J is one of five quantities, or less one:
+! the laws the setup states. J is one of seven quantities, or less one,
+! each over the window [t_w, T], t_w the setup's average_from:
 !
-!      pitch_response    integral over [0, T] of alpha^2 dt
-!      plunge_response   integral over [0, T] of h^2 dt
-!      mean_lift         integral over [0, T] of L dt, over T
-!      mean_moment       integral over [0, T] of M dt, over T
+!      pitch_response    integral of alpha^2 dt
+!      plunge_response   integral of h^2 dt
+!      mean_lift         integral of L dt, over T - t_w
+!      mean_moment       integral of M dt, over T - t_w
 !      section_area      the area inside the wall
+!      harvested_power   integral of c_h h_t^2 + c_alpha alpha_t^2 dt,
+!                        over T - t_w
+!      drive_power       integral of R_h h_t + R_alpha alpha_t dt,
+!                        over T - t_w, zero where no motion is pinned
+!
+! A window that starts after the start of the motion leaves the
+! transient out of the mean.
 !
 ! The wall's control points at one chord station are the point above
 ! the chord and the point below it. The tail is fixed.
@@ -320,7 +349,17 @@
 !      L_h = L % discretize(omega_h, ..., space=isogeometric([patch], point_rate=rate))
 !
 ! Each quantity is stated over omega. A quantity of time alone is the
-! integral of its unknown times w = (1 - phi) / (area_phi T).
+! integral of its unknown times w = (1 - phi) (1 - H(t_w - t)) /
+! (area_phi (T - t_w)), H the unit step, 1 at 0 and above.
+! The window 1 - H(t_w - t) is 0 up to t_w and at t_w itself, and 1
+! after it. So a step that ends at t_w adds nothing to a quantity, and
+! with t_w an instant the rule integrates the window without error.
+! With h prescribed, A = 0.01, f = 1, zeta_h = 0.1, t_w = 1 and T = 3,
+! the harvested power at 13, 25 and 49 instants is 1.8399561e-3,
+! 2.0524852e-3 and 2.0661666e-3, against c_h (2 pi f A)^2 / 2 =
+! 2.0670851e-3: errors falling by 15.6 and 15.9, and kappa 1.0069781 at
+! all three. With the step H(t - t_w), 1 at t_w, the error falls by 1.5
+! from 25 to 49 instants.
 ! area_phi = 110 - (5 Gamma(9/8))^2 is the integral of 1 - phi over the
 ! box, and 1 - phi is below 3e-6 on the section, so that the moving
 ! wall does not enter it.
@@ -465,20 +504,24 @@ program pitching_plunging_airfoil
 
   ! the quantities the objective and the laws read: their names, the
   ! unit each is measured in, and whether each is at least zero
-  character(len=15), parameter :: quantities(5) = [character(len=15) :: 'pitch_response', 'plunge_response', &
-       &                                           'mean_lift', 'mean_moment', 'section_area']
-  character(len=64), parameter :: measured_in(5) = [character(len=64) :: &
+  character(len=15), parameter :: quantities(7) = [character(len=15) :: 'pitch_response', 'plunge_response', &
+       &                                           'mean_lift', 'mean_moment', 'section_area', 'harvested_power', &
+       &                                           'drive_power']
+  character(len=64), parameter :: measured_in(7) = [character(len=64) :: &
        & 'the integral of alpha^2 dt, alpha in radians', &
        & 'the integral of h^2 dt, h in chords', &
        & 'in units of rho U^2 c, upward', &
        & 'in units of rho U^2 c^2, nose up', &
-       & 'in chords squared']
-  logical, parameter :: bounded_below(5) = [.true., .true., .false., .false., .true.]
+       & 'in chords squared', &
+       & 'in units of rho U^3 c', &
+       & 'in units of rho U^3 c, into the section']
+  logical, parameter :: bounded_below(7) = [.true., .true., .false., .false., .true., .true., .false.]
 
   real(dp) :: T_final, eps, alpha_0, m, S, I, K_h, K_alpha, omega_alpha, dmax, fmax, mu_air, prandtl
   real(dp) :: mach, p_inf, mass_ratio, x_alpha, r_alpha2, frequency_ratio, reduced_speed
+  real(dp) :: zeta_h, zeta_alpha, h_0, t_w, amplitude(2), frequency(2)
   integer  :: num_instants, spans_around, spans_out, k, at, ip, n_surface, q
-  logical  :: shaped, drawn, enclosing, viscous, structural
+  logical  :: shaped, drawn, enclosing, viscous, structural, pinned(2)
   real(dp) :: spar_radius, young_modulus, poisson_ratio, net_fraction
   integer  :: spans_in, n_around
   real(dp), allocatable :: net_least(:), net_slope(:), net_found(:)
@@ -500,14 +543,18 @@ program pitching_plunging_airfoil
   type(continuous_field)      :: tau_1x, tau_1y, tau_2x, tau_2y, temperature, heat_x, heat_y
   type(continuous_field)      :: mass, momentum_x, momentum_y, pressure, plunge, pitch, rest
   type(continuous_field)      :: lift_law, moment_law
+  type(continuous_field)      :: section_mass, static_moment, inertia, spring_h, spring_alpha, damper_h, damper_alpha
+  type(continuous_field)      :: reaction(2), drive(2), window
   type(continuous_field)      :: lambda, lambda_0, lambda_box, lambda_airfoil
-  type(continuous_field)      :: response, mu, w, mu_law, measured, integrand(5)
+  type(continuous_field)      :: response, mu, w, mu_law, measured, integrand(7)
   type(continuous_field), allocatable :: d(:), limits(:), laws(:)
   type(continuous_residual)   :: r_omega, r_0, r_box, r_airfoil, bound, law
   type(continuous_lagrangian) :: Lagrangian
   type(discrete_lagrangian)   :: L_h
   type(discrete_minimizer)    :: M_h
   type(discrete_field)        :: estimate, solution, h_h, alpha_h, lift_h, moment_h, d_h, mu_h, functional
+  type(discrete_field)        :: reaction_h(2)
+  character(len=34)           :: column
   type(spline_patch)          :: patch, drawn_surface
   type(command)               :: setup
   type(downlink)              :: link
@@ -526,7 +573,8 @@ program pitching_plunging_airfoil
   call setup % declare('mach', 'physics', 0.3_dp, 'the Mach number of the stream', low=0.0_dp, high=1.0_dp, &
        &               open_low=.true., open_high=.true.)
   call setup % declare('eps', 'physics', 0.02_dp, 'the viscosity of the waves, which damps the waves of the length &
-       &of a span', low=0.0_dp)
+       &of a span. With navier_stokes it adds to the viscosity 1 / reynolds, so that the air is of the Reynolds &
+       &number given where eps is well below 1 / reynolds', low=0.0_dp)
   call setup % declare('alpha_0', 'section', 2.0_dp, 'the pitch at rest, in degrees')
   call setup % declare('mass_ratio', 'section', 20.0_dp, 'the mass of the section over pi rho b^2', low=0.0_dp, &
        &               open_low=.true.)
@@ -537,6 +585,26 @@ program pitching_plunging_airfoil
        &               low=0.0_dp)
   call setup % declare('reduced_speed', 'section', 3.0_dp, 'the speed of the stream over b omega_alpha', &
        &               low=0.0_dp, open_low=.true.)
+  call setup % declare('plunge_damping', 'section', 0.0_dp, 'zeta_h, the damping ratio of the plunge: the damper &
+       &c_h = 2 zeta_h m omega_h, the harvester of the plunge', low=0.0_dp)
+  call setup % declare('pitch_damping', 'section', 0.0_dp, 'zeta_alpha, the damping ratio of the pitch: the &
+       &damper c_alpha = 2 zeta_alpha I omega_alpha, the harvester of the pitch', low=0.0_dp)
+  call setup % declare('initial_plunge', 'section', 0.0_dp, 'h_0, the plunge at t = 0, in chords, downward; it &
+       &breaks the symmetry of a section symmetric about the stream')
+  call setup % declare('plunge_motion', 'section', 'free', ['free      ', 'locked    ', 'prescribed'], 'free, &
+       &the section''s law moves the plunge; locked, the plunge stays h_0; prescribed, h = h_0 + A sin(2 pi f t). &
+       &A locked or prescribed plunge records the force of its drive')
+  call setup % declare('plunge_amplitude', 'section', 0.0_dp, 'A of the prescribed plunge, in chords', &
+       &               applies='plunge_motion=prescribed')
+  call setup % declare('plunge_frequency', 'section', 0.1_dp, 'f of the prescribed plunge, in cycles per unit &
+       &of time', low=0.0_dp, open_low=.true., applies='plunge_motion=prescribed')
+  call setup % declare('pitch_motion', 'section', 'free', ['free      ', 'locked    ', 'prescribed'], 'free, &
+       &the section''s law moves the pitch; locked, the pitch stays alpha_0; prescribed, alpha = alpha_0 + &
+       &A sin(2 pi f t). A locked or prescribed pitch records the moment of its drive')
+  call setup % declare('pitch_amplitude', 'section', 0.0_dp, 'A of the prescribed pitch, in degrees', &
+       &               applies='pitch_motion=prescribed')
+  call setup % declare('pitch_frequency', 'section', 0.1_dp, 'f of the prescribed pitch, in cycles per unit of &
+       &time', low=0.0_dp, open_low=.true., applies='pitch_motion=prescribed')
   call setup % declare('instants', 'discretization', 21, 'the number of instants', low=2)
   call setup % declare('final_time', 'discretization', 4.0_dp, 'the final time; the stream passes one chord in a &
        &unit of time', low=0.0_dp, open_low=.true.)
@@ -557,9 +625,13 @@ program pitching_plunging_airfoil
   call setup % declare('objective', 'objective', 'pitch_response', quantities, 'what the design improves, &
        &used only when camber_bound or thickness_bound is above 0. pitch_response: how far the section pitches &
        &over the run. plunge_response: how far it rises and falls. mean_lift and mean_moment: the average lift &
-       &and nose-up moment over the run. section_area: the area inside the wall')
+       &and nose-up moment over the run. section_area: the area inside the wall. harvested_power: the average &
+       &power of the dampers. drive_power: the average power the drives of the pinned motions put in')
   call setup % declare('sense', 'objective', 'least', ['least', 'most '], 'least: make the objective as small &
        &as the design allows. most: make it as large as the design allows')
+  call setup % declare('average_from', 'objective', 0.0_dp, 't_w: each quantity is over the window after t_w to &
+       &the final time, so that a window after the start leaves the transient out; with t_w an instant the &
+       &rule integrates the window without error', low=0.0_dp)
   do q = 1, size(quantities)
      call setup % declare(trim(quantities(q)) // '_law', 'objective', 'none', &
           & [character(len=8) :: 'none', 'at_most', 'at_least', 'within'], 'a limit on the ' // &
@@ -611,8 +683,25 @@ program pitching_plunging_airfoil
   r_alpha2        = setup % number('r_alpha2')
   frequency_ratio = setup % number('frequency_ratio')
   reduced_speed   = setup % number('reduced_speed')
+  zeta_h          = setup % number('plunge_damping')
+  zeta_alpha      = setup % number('pitch_damping')
+  h_0             = setup % number('initial_plunge')
+  pinned          = [setup % word('plunge_motion') /= 'free', setup % word('pitch_motion') /= 'free']
+  amplitude       = 0.0_dp
+  frequency       = 0.0_dp
+  if (setup % word('plunge_motion') == 'prescribed') then
+     amplitude(1) = setup % number('plunge_amplitude')
+     frequency(1) = setup % number('plunge_frequency')
+  end if
+  if (setup % word('pitch_motion') == 'prescribed') then
+     amplitude(2) = setup % number('pitch_amplitude') * pi / 180.0_dp
+     frequency(2) = setup % number('pitch_frequency')
+  end if
   num_instants    = setup % whole('instants')
   T_final         = setup % number('final_time')
+  t_w             = setup % number('average_from')
+  if (t_w >= T_final) error stop 'pitching_plunging_airfoil: average_from is below final_time, or the window of &
+       &the quantities is empty'
   spans_around    = setup % whole('spans_around')
   spans_out       = setup % whole('spans_out')
   dmax            = setup % number('camber_bound')
@@ -715,6 +804,16 @@ program pitching_plunging_airfoil
   theta   = omega % coordinate('theta')
   initial = omega % boundary(t, 0.0_dp)
 
+  ! the section's mass, static moment, inertia, springs and dampers, each
+  ! a field of omega, the constant of the setup
+  section_mass  = continuous_field(omega, [m])
+  static_moment = continuous_field(omega, [S])
+  inertia       = continuous_field(omega, [I])
+  spring_h      = continuous_field(omega, [K_h])
+  spring_alpha  = continuous_field(omega, [K_alpha])
+  damper_h      = continuous_field(omega, [2.0_dp * zeta_h * m * frequency_ratio * omega_alpha])
+  damper_alpha  = continuous_field(omega, [2.0_dp * zeta_alpha * I * omega_alpha])
+
   ! the air's density, velocity and pressure on omega_fluid, and the
   ! section's plunge and pitch, its lift and its moment, on omega_solid
   rho    = omega % unknown('rho')
@@ -734,6 +833,10 @@ program pitching_plunging_airfoil
      a_c = omega % unknown('a_c', [t])
      a_s = omega % unknown('a_s', [t])
   end if
+  ! with a motion pinned, the reaction of its pin, an unknown of time
+  ! alone: the drive's force along h, or its moment along alpha
+  if (pinned(1)) reaction(1) = omega % unknown('plunge_reaction', [t])
+  if (pinned(2)) reaction(2) = omega % unknown('pitch_reaction', [t])
 
   ! the velocity of the air past the frame, in the frame's axes
   ca = cos(alpha)
@@ -791,8 +894,13 @@ program pitching_plunging_airfoil
 
   ! the laws of the section, and the lift and the moment, the air's
   ! virtual work on the rise and on the turn of the section
-  plunge     = m*h % derivative([t, t]) + S*alpha % derivative([t, t]) + K_h*h + lift
-  pitch      = S*h % derivative([t, t]) + I*alpha % derivative([t, t]) + K_alpha*alpha - moment
+  plunge     = section_mass*h % derivative([t, t]) + static_moment*alpha % derivative([t, t]) &
+       &     + damper_h*h % derivative([t]) + spring_h*h + lift
+  pitch      = static_moment*h % derivative([t, t]) + inertia*alpha % derivative([t, t]) &
+       &     + damper_alpha*alpha % derivative([t]) + spring_alpha*alpha - moment
+  ! a pinned motion's law less the reaction of its pin
+  if (pinned(1)) plunge = plunge - reaction(1)
+  if (pinned(2)) pitch  = pitch - reaction(2)
   phi        = exp(-((x - 0.2_dp) / 2.5_dp)**8 - (y / 2.5_dp)**8)
   zero       = continuous_field(omega, [0.0_dp])
   one        = continuous_field(omega, [1.0_dp])
@@ -807,9 +915,19 @@ program pitching_plunging_airfoil
   laws = [mass, momentum_x, momentum_y, pressure, plunge, pitch, lift_law, moment_law]
   if (enclosing) laws = [laws, region_area - integral(one, over=omega % space())]
   if (viscous) laws = [laws, a_c - alpha % derivative([t])*ca, a_s - alpha % derivative([t])*sa]
+  ! the pins of the pinned motions: the acceleration of h_0 + A sin(2 pi
+  ! f t), and of alpha_0 + A sin(2 pi f t)
+  if (pinned(1)) laws = [laws, h % derivative([t, t]) &
+       &                     + (2.0_dp*pi*frequency(1))**2 * amplitude(1) * sin(2.0_dp*pi*frequency(1)*t)]
+  if (pinned(2)) laws = [laws, alpha % derivative([t, t]) &
+       &                     + (2.0_dp*pi*frequency(2))**2 * amplitude(2) * sin(2.0_dp*pi*frequency(2)*t)]
   r_omega = continuous_residual(omega, laws)
-  r_0     = continuous_residual(initial, [rho - rho_inf, u - U_inf, v, p - p_inf, h, h % derivative([t]), &
-       &                                  alpha - alpha_0, alpha % derivative([t])])
+  ! the data at t = 0: the stream, and the section at h_0 and alpha_0,
+  ! at rest or at the rate of its prescribed motion
+  r_0     = continuous_residual(initial, [rho - rho_inf, u - U_inf, v, p - p_inf, h - h_0, &
+       &                                  h % derivative([t]) - 2.0_dp*pi*frequency(1)*amplitude(1), &
+       &                                  alpha - alpha_0, &
+       &                                  alpha % derivative([t]) - 2.0_dp*pi*frequency(2)*amplitude(2)])
   r_box   = continuous_residual(omega % submanifold([r], [1.0_dp]), [rho - rho_inf, u - U_inf, v, p - p_inf])
 
   ! the Lagrangian, each residual paired with its multiplier
@@ -824,18 +942,27 @@ program pitching_plunging_airfoil
      Lagrangian     = Lagrangian + lambda_airfoil*r_airfoil
   end if
 
-  ! the quantities, each the integral over omega of an unknown of time
-  ! alone times w = (1 - phi) / (area_phi T). w has the integral kappa
-  ! over omega, 1 less the quadrature's error of 1 - phi, the same at
-  ! every instant. So each integral is kappa times the quantity, and a
-  ! law Q - B is the integral of kappa (Q - B), of the same sign.
+  ! the quantities over the window [t_w, T], each the integral over omega
+  ! of an unknown of time alone times window = (1 - phi) (1 - H(t_w -
+  ! t)) / area_phi, 0 at t_w itself, or a mean, times w = window / (T -
+  ! t_w). w has the
+  ! integral kappa over omega, 1 less the quadrature's error of 1 - phi.
+  ! So each integral is kappa times the quantity, and a law Q - B is the
+  ! integral of kappa (Q - B), of the same sign.
   ! The section's area is the box's less the region's.
-  integrand(1) = alpha**2 * (1.0_dp - phi) / area_phi
-  integrand(2) = h**2 * (1.0_dp - phi) / area_phi
-  integrand(3) = lift * (1.0_dp - phi) / (area_phi * T_final)
-  integrand(4) = moment * (1.0_dp - phi) / (area_phi * T_final)
-  w            = (1.0_dp - phi) / (area_phi * T_final)
+  ! The power of the dampers, and of the drives of the pinned motions.
+  window       = (1.0_dp - phi) * (1.0_dp - heaviside(t_w - t)) / area_phi
+  w            = window / (T_final - t_w)
+  integrand(1) = alpha**2 * window
+  integrand(2) = h**2 * window
+  integrand(3) = lift * w
+  integrand(4) = moment * w
   if (enclosing) integrand(5) = (box_area - region_area) * w
+  integrand(6) = (damper_h*h % derivative([t])**2 + damper_alpha*alpha % derivative([t])**2) * w
+  drive        = [zero, zero]
+  if (pinned(1)) drive(1) = reaction(1)*h % derivative([t])
+  if (pinned(2)) drive(2) = reaction(2)*alpha % derivative([t])
+  integrand(7) = (drive(1) + drive(2)) * w
 
   ! with the shape the design: the objective J, the quantity or less
   ! the quantity, and the bounds of the design, each paired with its
@@ -897,6 +1024,7 @@ program pitching_plunging_airfoil
   start = [rho_inf, U_inf, 0.0_dp, p_inf, 0.0_dp, alpha_0, 0.0_dp, 0.0_dp]
   if (enclosing) start = [start, box_area]
   if (viscous) start = [start, 0.0_dp, 0.0_dp]
+  start = [start, spread(0.0_dp, 1, count(pinned))]
   rest     = continuous_field(omega, start)
   estimate = rest % discretize(omega_h)
   if (this_image() == 1) call set_verbosity(1)
@@ -974,6 +1102,8 @@ program pitching_plunging_airfoil
   alpha_h  = solution % fields(['alpha'])
   lift_h   = solution % fields(['lift'])
   moment_h = solution % fields(['moment'])
+  if (pinned(1)) reaction_h(1) = solution % fields(['plunge_reaction'])
+  if (pinned(2)) reaction_h(2) = solution % fields(['pitch_reaction'])
   if (this_image() == 1) then
      print '(a, f6.3, a, i0, a, i0, a, f6.3, a, es12.4)', 'Mach ', mach, ', spans ', spans_around, ' x ', &
           & spans_out, ' a quarter, eps ', eps, ', steady lift ', &
@@ -999,8 +1129,22 @@ program pitching_plunging_airfoil
         call link % put('alpha_deg', alpha_h % value(at, 1) * 180.0_dp / pi)
         call link % put('lift', lift_h % value(at, 1))
         call link % put('moment', moment_h % value(at, 1))
+        if (pinned(1)) call link % put('plunge_reaction', reaction_h(1) % value(at, 1))
+        if (pinned(2)) call link % put('pitch_reaction', reaction_h(2) % value(at, 1))
         call link % send()
      end do
+     ! with a motion pinned, the reaction of its pin, the force of its
+     ! drive along h and its moment along alpha
+     if (any(pinned)) then
+        print '(a)', '       t  plunge reaction   pitch reaction'
+        do k = 1, num_instants
+           at     = omega_h % point_of(k, 1)
+           column = ''
+           if (pinned(1)) write(column(1:17), '(es17.7)') reaction_h(1) % value(at, 1)
+           if (pinned(2)) write(column(18:34), '(es17.7)') reaction_h(2) % value(at, 1)
+           print '(f8.3, a)', h_h % instant(at), column
+        end do
+     end if
   end if
 
   ! each quantity at the solution, its integral over kappa; each side

@@ -5,7 +5,9 @@
 ! An entry has a name, its group on the page, a default, bounds or
 ! choices, and its meaning.
 ! An entry may apply under one choice of another entry alone, for
-! example applies='model=navier_stokes'.
+! example applies='model=navier_stokes', or under any of several
+! choices separated by |, for example
+! applies='mean_lift_law=at_least|within'.
 ! An entry of points takes a list of points of one dimension, each
 ! coordinate within its bounds, the number of points within its least
 ! and most. Its value is the coordinates in order, x y of the first
@@ -318,6 +320,46 @@ contains
   end function find
 
   !===================================================================!
+  ! Returns the choice n of the choices of a condition, the choices
+  ! separated by |
+  !===================================================================!
+
+  function alternative(choices, n) result(choice)
+
+    character(len=*), intent(in)  :: choices
+    integer         , intent(in)  :: n
+    character(len=:), allocatable :: choice
+
+    integer :: start, bar, k
+
+    start = 1
+    do k = 1, n - 1
+       start = start + index(choices(start:), '|')
+    end do
+    bar = index(choices(start:), '|')
+    if (bar == 0) then
+       choice = choices(start:)
+    else
+       choice = choices(start:start + bar - 2)
+    end if
+
+  end function alternative
+
+  !===================================================================!
+  ! Returns the number of the choices of a condition
+  !===================================================================!
+
+  integer function num_alternatives(choices)
+
+    character(len=*), intent(in) :: choices
+
+    integer :: k
+
+    num_alternatives = 1 + count([(choices(k:k) == '|', k = 1, len(choices))])
+
+  end function num_alternatives
+
+  !===================================================================!
   ! Reads the command line of the program: --describe writes the
   ! entries and stops; each other argument is name=value or a file of
   ! such lines, a line of a file blank or beginning with # read as none
@@ -329,11 +371,11 @@ contains
     character(len=*), intent(in)    :: program
 
     character(len=:), allocatable :: item, line
-    integer                       :: k, length, unit, status, i
+    integer                       :: k, length, unit, status, i, n
 
     this % program = trim(program)
     if (.not. allocated(this % entries)) allocate(this % entries(0))
-    ! a condition names a declared entry of choices, and one of its choices
+    ! a condition names a declared entry of choices, and choices of it
     do k = 1, size(this % entries)
        if (len(this % entries(k) % applies) == 0) cycle
        i = index(this % entries(k) % applies, '=')
@@ -343,9 +385,13 @@ contains
          if (this % entries(other) % kind /= KIND_CHOICE) then
             error stop 'telemetry_link: a condition names an entry of numbers: ' // this % entries(k) % applies
          end if
-         if (.not. any(this % entries(other) % choices == this % entries(k) % applies(i + 1:))) then
-            error stop 'telemetry_link: a condition names no choice of its entry: ' // this % entries(k) % applies
-         end if
+         associate (choices => this % entries(k) % applies(i + 1:))
+           do n = 1, num_alternatives(choices)
+              if (.not. any(this % entries(other) % choices == alternative(choices, n))) then
+                 error stop 'telemetry_link: a condition names no choice of its entry: ' // this % entries(k) % applies
+              end if
+           end do
+         end associate
        end associate
     end do
 
@@ -639,8 +685,8 @@ contains
   end function points
 
   !===================================================================!
-  ! Returns whether an entry applies: its condition holds, or it has
-  ! none
+  ! Returns whether an entry applies: the other entry's word is one of
+  ! the choices of its condition, or it has no condition
   !===================================================================!
 
   logical function applies(this, name)
@@ -648,14 +694,17 @@ contains
     class(command)  , intent(in) :: this
     character(len=*), intent(in) :: name
 
-    integer :: k, i
+    integer :: k, i, n
 
     k = this % find(name)
     if (k == 0) error stop 'telemetry_link: no entry ' // name
     applies = .true.
     if (len(this % entries(k) % applies) == 0) return
     i = index(this % entries(k) % applies, '=')
-    applies = this % word(this % entries(k) % applies(:i - 1)) == this % entries(k) % applies(i + 1:)
+    associate (choices => this % entries(k) % applies(i + 1:))
+      applies = any([(this % word(this % entries(k) % applies(:i - 1)) == alternative(choices, n), &
+           &          n = 1, num_alternatives(choices))])
+    end associate
 
   end function applies
 

@@ -446,7 +446,15 @@ contains
        end if
        deallocate(this % values)
     end if
-    allocate(this % values, source=values)
+
+    ! gfortran gives a copy of no values no dynamic type, and the
+    ! field then reads as real; mold gives the copy the type of the
+    ! values
+    if (size(values) == 0) then
+       allocate(this % values(0), mold=values)
+    else
+       allocate(this % values, source=values)
+    end if
 
   end subroutine store
 

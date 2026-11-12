@@ -1,6 +1,9 @@
 !=====================================================================!
-! THE HEAT EQUATION BY THE ELEMENTS OF A DEGREE AND BY SPLINES: a law
-! solved through the method on each new basis, converging at its order.
+! LAWS OF THE SECOND ORDER BY THE ELEMENTS OF A DEGREE AND BY SPLINES:
+! the heat equation and the elastic solid, each solved through the
+! method on each new basis, converging at its order.
+!
+! The heat equation,
 !
 !      u_t - div(k grad u) - f = 0      on [0, T] x B,   k = 1 + x / 2,
 !
@@ -103,16 +106,32 @@
 ! graph-scheme,
 ! mixed_s*.msh and mixed_c*.msh from mixed.geo and periodic_*.msh from
 ! periodic.geo.
+!
+! The elastic solid of operation_elasticity is a law written once and
+! read by either method: St Venant and Kirchhoff's energy,
+! lambda / 2 (tr E)^2 + mu E : E, of Green's strain
+! E = (H + H^T + H^T H) / 2 of the slopes H of the displacement d,
+! E = 1 and nu = 0.3. Its law is the stationarity of minus the energy
+! in d (stationarity) less the force of a manufactured displacement
+! d*, the divergence of its first Piola stress P = (I + H) S, on the
+! unit cube. It is static, stated over [0, 1] at two instants, the
+! time by DIRK(2) from the first, so that the instants read one
+! equilibrium. It is clamped with d* on x = 0, and on its five other
+! faces under the traction P n of d*, a natural condition. It reads
+! the values of degree 1 and 2 on the cube's hexahedra,
+! mesh(lower, upper, divisions), and a patch of degree 2,
+! spline_patch(lower, upper, degree, spans), and the error of d in L2
+! falls at the order p + 1 in each.
 !=====================================================================!
 
-program heat_elements
+program second_order
 
   use util_precision          , only : dp
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, mesh, &
        &                               nodes, control_points, parameter, corners
   use operation_expansion     , only : expansion
   use operation_field         , only : continuous_field, discrete_field, integral
-  use operation_field         , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
+  use operation_field         , only : sin, cos, exp, operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian    , only : continuous_residual, discrete_residual, continuous_lagrangian, &
        &                               discrete_lagrangian, operator(+), operator(*)
   use operation_family        , only : dirk, chain
@@ -120,6 +139,7 @@ program heat_elements
   use operation_isogeometric  , only : isogeometric
   use operation_finite_difference, only : finite_difference
   use operation_spline        , only : knot_vector, spline_patch
+  use operation_elasticity    , only : elastic_body, elastic_solid, first_piola
 
   implicit none
 
@@ -148,6 +168,9 @@ program heat_elements
   call converges('finite differences of order 2, the slope on x = 1', 'n', 2, [16, 32], nfail, expected=2)
   call converges('finite differences of order 4, the slope on x = 1', 'n', 4, [16, 32], nfail, expected=4)
   call design_rate(nfail)
+  call elastic_converges('the values of degree 1 on hexahedra', 'e', 1, [2, 4], nfail)
+  call elastic_converges('the values of degree 2 on hexahedra', 'e', 2, [2, 4], nfail)
+  call elastic_converges('B-splines of degree 2', 's', 2, [2, 4], nfail)
   if (nfail > 0) error stop 1
 
 contains
@@ -309,17 +332,56 @@ contains
           error(k) = heat_error(method, p, divisions(k))
        end if
     end do
+    call reported_rate('heat', label, error, divisions, order, nfail)
+
+  end subroutine converges
+
+  !===================================================================!
+  ! Reports the rate of the error of the elastic solid between two
+  ! divisions (elastic_solid_error), the order p + 1 of its basis
+  !===================================================================!
+
+  subroutine elastic_converges(label, method, p, divisions, nfail)
+
+    character(len=*), intent(in)    :: label, method
+    integer         , intent(in)    :: p, divisions(2)
+    integer         , intent(inout) :: nfail
+
+    real(dp) :: error(2)
+    integer  :: k
+
+    do k = 1, 2
+       error(k) = elastic_solid_error(method, p, divisions(k))
+    end do
+    call reported_rate('elastic solid', label, error, divisions, p + 1, nfail)
+
+  end subroutine elastic_converges
+
+  !===================================================================!
+  ! Reports the rate of two errors of a law between two divisions
+  ! against the order expected, a proposition true within 0.3 of it
+  !===================================================================!
+
+  subroutine reported_rate(law, label, error, divisions, order, nfail)
+
+    character(len=*), intent(in)    :: law, label
+    real(dp)        , intent(in)    :: error(2)
+    integer         , intent(in)    :: divisions(2), order
+    integer         , intent(inout) :: nfail
+
+    real(dp) :: rate
+
     rate = log(error(1) / error(2)) / log(real(divisions(2), dp) / real(divisions(1), dp))
     if (abs(rate - real(order, dp)) < 0.3_dp) then
-       write(*,'(1x,a,a,a,2es10.2,a,f5.2,a,i0)') 'PASS : heat: ', label, ', errors ', error, ', rate ', rate, &
-            & ', expected ', order
+       write(*,'(1x,a,a,a,a,a,2es10.2,a,f5.2,a,i0)') 'PASS : ', law, ': ', label, ', errors ', error, ', rate ', &
+            & rate, ', expected ', order
     else
-       write(*,'(1x,a,a,a,2es10.2,a,f5.2,a,i0)') 'FAIL : heat: ', label, ', errors ', error, ', rate ', rate, &
-            & ', expected ', order
+       write(*,'(1x,a,a,a,a,a,2es10.2,a,f5.2,a,i0)') 'FAIL : ', law, ': ', label, ', errors ', error, ', rate ', &
+            & rate, ', expected ', order
        nfail = nfail + 1
     end if
 
-  end subroutine converges
+  end subroutine reported_rate
 
   !===================================================================!
   ! Returns the error in L2 over the square at T of the heat equation
@@ -626,6 +688,89 @@ contains
   end function line_error
 
   !===================================================================!
+  ! Returns the error in L2 of the solid of St Venant and Kirchhoff of
+  ! operation_elasticity on the unit cube, E = 1, nu = 0.3, under the
+  ! force of a manufactured displacement, clamped with its data on
+  ! x = 0, the five other faces under its traction P n: 'e', the values
+  ! of degree p on the cube's mesh of n hexahedra a side; 's', the cube
+  ! as a patch of degree p, n spans a side
+  !===================================================================!
+
+  real(dp) function elastic_solid_error(method, p, n) result(error)
+
+    character(len=*), intent(in) :: method
+    integer         , intent(in) :: p, n
+
+    real(dp), parameter :: a = 0.1_dp, modulus = 1.0_dp, poisson = 0.3_dp
+
+    type(continuous_manifold) :: omega
+    type(discrete_manifold)   :: omega_h
+    type(continuous_field)    :: x, y, z, c(3), exact(3), d(3), h(3,3), hs(3,3), ps(3,3), pu(3,3), law(3)
+    type(continuous_field)    :: lagrangian, rest, square
+    type(continuous_residual) :: residual
+    type(discrete_field)      :: estimate, solution, functional
+    type(discrete_residual)   :: R_h
+    type(elastic_body)        :: body
+    type(spline_patch)        :: patch
+    real(dp)                  :: J(1)
+    integer                   :: i, b, f
+
+    omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('cube'))
+    if (method == 'e') then
+       omega_h = omega % discretize(time=points(2), space=nodes(mesh([0.0_dp, 0.0_dp, 0.0_dp], &
+            & [1.0_dp, 1.0_dp, 1.0_dp], [n, n, n]), p))
+    else
+       patch   = spline_patch([0.0_dp, 0.0_dp, 0.0_dp], [1.0_dp, 1.0_dp, 1.0_dp], p, [n, n, n])
+       omega_h = omega % discretize(time=points(2), space=control_points(patch))
+    end if
+    x = omega % coordinate('x')
+    y = omega % coordinate('y')
+    z = omega % coordinate('z')
+    c = [x, y, z]
+    body = elastic_solid(omega, 'solid', x, y, z, 1.0_dp, modulus, poisson)
+    d = [body % u, body % v, body % w]
+
+    exact(1) = a * sin(x) * cos(y) * exp(z / 2.0_dp)
+    exact(2) = a * cos(x) * sin(z) * exp(y / 2.0_dp)
+    exact(3) = a * sin(y) * cos(z) * exp(x / 2.0_dp)
+    do i = 1, 3
+       do b = 1, 3
+          hs(i, b) = exact(i) % derivative([c(b)])
+          h(i, b)  = d(i) % derivative([c(b)])
+       end do
+    end do
+    ps = first_piola(hs, modulus, poisson)
+    pu = first_piola(h, modulus, poisson)
+    lagrangian = 0.0_dp - body % energy
+    do i = 1, 3
+       law(i) = lagrangian % stationarity(d(i), c) &
+            & - (ps(i,1) % derivative([x]) + ps(i,2) % derivative([y]) + ps(i,3) % derivative([z]))
+    end do
+    residual = continuous_residual(omega, law) &
+         & + continuous_residual(omega % boundary(x, 0.0_dp), [(d(i) - exact(i), i = 1, 3)])
+    do f = 1, 3
+       if (f > 1) residual = residual + continuous_residual(omega % boundary(c(f), 0.0_dp), &
+            & [(pu(i, f) - ps(i, f), i = 1, 3)])
+       residual = residual + continuous_residual(omega % boundary(c(f), 1.0_dp), [(pu(i, f) - ps(i, f), i = 1, 3)])
+    end do
+    square = integral((d(1) - exact(1))**2 + (d(2) - exact(2))**2 + (d(3) - exact(3))**2, &
+         & over=omega % boundary(omega % coordinate('t'), 1.0_dp))
+
+    rest     = continuous_field(omega, [0.0_dp, 0.0_dp, 0.0_dp])
+    estimate = rest % discretize(omega_h)
+    if (method == 'e') then
+       R_h = residual % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=finite_element(degree=p))
+    else
+       R_h = residual % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=isogeometric(patch))
+    end if
+    call R_h % minimize(estimate, solution)
+    functional = square % at(solution)
+    call functional % values(J)
+    error = sqrt(J(1))
+
+  end function elastic_solid_error
+
+  !===================================================================!
   ! Returns the forcing of a law, its value at the exact solution, as a
   ! function of the coordinates: every derivative of the exact solution
   ! taken, so that no flux of it is a flux of the law
@@ -721,4 +866,4 @@ contains
 
   end function moved_quadrants
 
-end program heat_elements
+end program second_order

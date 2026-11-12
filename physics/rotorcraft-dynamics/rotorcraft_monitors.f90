@@ -101,7 +101,7 @@ contains
     call listed('drivers'' power', 'W', rotor % power)
     call listed('virtual work on rates', 'W', rotor % defect(1))
     call listed('virtual work on accelerations', 'W/s', rotor % defect(2))
-    if (.not. rotor % spread) then
+    if (size(rotor % parts) == 0) then
        do d = 1, 3
           call listed('translation ' // axis(d), 'N', rotor % momentum(d) - rotor % frame(d))
        end do

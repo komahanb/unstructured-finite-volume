@@ -124,6 +124,22 @@
 ! The error in L2 at T falls at the order p + 1 as the spans or the
 ! cells are halved, for p = 3 and 4, and at 5 for Bell's triangles;
 ! each case prints its errors and its rate.
+!
+! The elastic plate of operation_elasticity is a law written once and
+! read by either method. Its energy is its membrane's, Green's strain
+! E_ab = (H_ab + H_ba + H_ia H_ib) / 2 of the slopes H_ia of the
+! displacement d = (u, v, w), and Kirchhoff's bending of w, h = 0.2,
+! E = 1 and nu = 0.3. Its law is the stationarity of minus the energy
+! in d (stationarity) less the force of a manufactured displacement
+! d*, the divergence of the membrane's first Piola stress, with the
+! bending's moments for w. The static law is stated over [0, 1] at two
+! instants, the time by DIRK(2) from the first, so that the instants
+! read one equilibrium. The plate is clamped on its four edges with d*
+! and the slope of w across each, the vertex jets of Bogner, Fox and
+! Schmit fixing too the slopes of u, v and w along the edge and the
+! twist of w. It reads the square's quadrangles and a patch of degree
+! 3 on the square, spline_patch(lower, upper, degree, spans); the
+! error of d in L2 falls at the order 4 in each.
 !=====================================================================!
 
 program fourth_order
@@ -138,6 +154,7 @@ program fourth_order
   use operation_isogeometric, only : isogeometric
   use operation_finite_element, only : finite_element
   use operation_spline    , only : knot_vector, spline_patch
+  use operation_elasticity, only : elastic_body, elastic_plate, green_strain
 
   implicit none
 
@@ -169,6 +186,10 @@ program fourth_order
        & 5, [4, 8], nfail, edge='corner', expected=5)
   call converges('Kirchhoff''s plate, nu = 0.3, free at x = 1, two patches of degree 3 joined C1 along a skewed face', &
        & 'j', 2, 3, [8, 16], nfail, edge='kirchhoff')
+  call plate_converges('the elastic plate, Green''s membrane and Kirchhoff''s bending, Bogner, Fox and Schmit', &
+       & 'b', 3, [8, 16], nfail)
+  call plate_converges('the elastic plate, Green''s membrane and Kirchhoff''s bending, B-splines of degree 3', &
+       & 's', 3, [8, 16], nfail)
   if (nfail > 0) error stop 1
 
 contains
@@ -185,7 +206,7 @@ contains
     character(len=*), intent(in), optional :: edge
     integer         , intent(in), optional :: expected
 
-    real(dp) :: error(2), rate
+    real(dp) :: error(2)
     integer  :: k, order
 
     do k = 1, 2
@@ -197,6 +218,46 @@ contains
     end do
     order = p + 1
     if (present(expected)) order = expected
+    call reported_rate(label, error, divisions, order, nfail)
+
+  end subroutine converges
+
+  !===================================================================!
+  ! Reports the rate of the error of the elastic plate of
+  ! operation_elasticity between two divisions (plate_error), the order
+  ! p + 1 of its basis
+  !===================================================================!
+
+  subroutine plate_converges(label, method, p, divisions, nfail)
+
+    character(len=*), intent(in)    :: label, method
+    integer         , intent(in)    :: p, divisions(2)
+    integer         , intent(inout) :: nfail
+
+    real(dp) :: error(2)
+    integer  :: k
+
+    do k = 1, 2
+       error(k) = plate_error(method, p, divisions(k))
+    end do
+    call reported_rate(label, error, divisions, p + 1, nfail)
+
+  end subroutine plate_converges
+
+  !===================================================================!
+  ! Reports the rate of two errors between two divisions against the
+  ! order expected, a proposition true within 0.3 of it
+  !===================================================================!
+
+  subroutine reported_rate(label, error, divisions, order, nfail)
+
+    character(len=*), intent(in)    :: label
+    real(dp)        , intent(in)    :: error(2)
+    integer         , intent(in)    :: divisions(2), order
+    integer         , intent(inout) :: nfail
+
+    real(dp) :: rate
+
     rate = log(error(1) / error(2)) / log(real(divisions(2), dp) / real(divisions(1), dp))
     if (abs(rate - real(order, dp)) < 0.3_dp) then
        write(*,'(1x,a,a,a,2es10.2,a,f5.2,a,i0)') 'PASS : fourth order: ', label, ', errors ', error, ', rate ', &
@@ -207,7 +268,7 @@ contains
        nfail = nfail + 1
     end if
 
-  end subroutine converges
+  end subroutine reported_rate
 
   !===================================================================!
   ! Returns the error in L2 at T of the clamped beam (dimension 1) or
@@ -402,6 +463,125 @@ contains
     error = sqrt(2.0_dp * J(1))
 
   end function clamped_error
+
+  !===================================================================!
+  ! Returns the error in L2 of the elastic plate of operation_elasticity
+  ! on the unit square, h = 0.2, E = 1, nu = 0.3, under the force of a
+  ! manufactured displacement, clamped on its four edges with its data:
+  ! 'b', the vertex jets of order one on the quadrangles of n cells a
+  ! side, a clamped edge fixing too the slopes of u, v and w along it
+  ! and the twist of w; 's', the square as a patch of degree p, n spans
+  ! a side
+  !===================================================================!
+
+  real(dp) function plate_error(method, p, n) result(error)
+
+    character(len=*), intent(in) :: method
+    integer         , intent(in) :: p, n
+
+    real(dp), parameter :: a = 0.1_dp, modulus = 1.0_dp, poisson = 0.3_dp, h = 0.2_dp
+
+    type(continuous_manifold) :: omega
+    type(discrete_manifold)   :: omega_h
+    type(continuous_field)    :: x, y, c(2), exact(3), d(3), hs(3,2), es(2,2), ns(2,2), ps(3,2), ms(2,2), force(3)
+    type(continuous_field)    :: lagrangian, law(3), rest, square, thickness
+    type(continuous_field), allocatable :: clamp(:)
+    type(continuous_residual) :: residual
+    type(discrete_field)      :: estimate, solution, functional
+    type(discrete_residual)   :: R_h
+    type(elastic_body)        :: body
+    type(spline_patch)        :: patch
+    real(dp)                  :: J(1), membrane, bending
+    integer                   :: i, b, e, f
+    character(len=32)         :: file
+
+    omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('square.geo'))
+    if (method == 'b') then
+       write(file,'(a,i0,a)') 'square_q', n, '.msh'
+       omega_h = omega % discretize(time=points(2), space=corners(mesh(trim(file))))
+    else
+       patch   = spline_patch([0.0_dp, 0.0_dp], [1.0_dp, 1.0_dp], p, [n, n])
+       omega_h = omega % discretize(time=points(2), space=control_points(patch))
+    end if
+    x = omega % coordinate('x')
+    y = omega % coordinate('y')
+    c = [x, y]
+    thickness = h + 0.0_dp * x
+    body = elastic_plate(omega, 'plate', x, y, 1.0_dp, modulus, poisson, thickness)
+    d = [body % u, body % v, body % w]
+
+    exact(1) = a * sin(x) * cos(y)
+    exact(2) = a * cos(x) * sin(y + 0.3_dp)
+    exact(3) = a * (cos(0.7_dp * x + 0.4_dp) * sin(0.9_dp * y + 0.5_dp) + x * y**2 / 2.0_dp)
+
+    ! the exact force: the membrane's first Piola stress P = (I + H) N
+    ! and the moments M, E_i = P_ia,a - (M_11,xx + M_22,yy + 2 M_12,xy)
+    ! for i = 3
+    membrane = modulus * h / (1.0_dp - poisson**2)
+    bending  = modulus * h**3 / (12.0_dp * (1.0_dp - poisson**2))
+    do i = 1, 3
+       do b = 1, 2
+          hs(i, b) = exact(i) % derivative([c(b)])
+       end do
+    end do
+    es = green_strain(hs)
+    ns(1,1) = membrane * (es(1,1) + poisson * es(2,2))
+    ns(2,2) = membrane * (es(2,2) + poisson * es(1,1))
+    ns(1,2) = (membrane * (1.0_dp - poisson)) * es(1,2)
+    ns(2,1) = ns(1,2)
+    do i = 1, 3
+       do b = 1, 2
+          ps(i, b) = hs(i, 1) * ns(1, b) + hs(i, 2) * ns(2, b)
+          if (i <= 2) ps(i, b) = ps(i, b) + ns(i, b)
+       end do
+    end do
+    ms(1,1) = bending * (exact(3) % derivative([x, x]) + poisson * exact(3) % derivative([y, y]))
+    ms(2,2) = bending * (exact(3) % derivative([y, y]) + poisson * exact(3) % derivative([x, x]))
+    ms(1,2) = (bending * (1.0_dp - poisson)) * exact(3) % derivative([x, y])
+    do i = 1, 3
+       force(i) = ps(i,1) % derivative([x]) + ps(i,2) % derivative([y])
+    end do
+    force(3) = force(3) - (ms(1,1) % derivative([x, x]) + ms(2,2) % derivative([y, y]) &
+         & + 2.0_dp * ms(1,2) % derivative([x, y]))
+
+    lagrangian = 0.0_dp - body % energy
+    do i = 1, 3
+       law(i) = lagrangian % stationarity(d(i), c) - force(i) % jet_form()
+    end do
+    residual = continuous_residual(omega, law)
+    do f = 1, 2
+       do e = 0, 1
+          if (method == 'b') then
+             clamp = [d(1) - exact(1), d(2) - exact(2), d(3) - exact(3), &
+                  &   d(3) % derivative([c(f)]) - exact(3) % derivative([c(f)]), &
+                  &   d(3) % derivative([c(3 - f)]) - exact(3) % derivative([c(3 - f)]), &
+                  &   d(3) % derivative([x, y]) - exact(3) % derivative([x, y]), &
+                  &   d(1) % derivative([c(3 - f)]) - exact(1) % derivative([c(3 - f)]), &
+                  &   d(2) % derivative([c(3 - f)]) - exact(2) % derivative([c(3 - f)])]
+          else
+             clamp = [d(1) - exact(1), d(2) - exact(2), d(3) - exact(3), &
+                  &   d(3) % derivative([c(f)]) - exact(3) % derivative([c(f)])]
+          end if
+          residual = residual + continuous_residual(omega % boundary(c(f), real(e, dp)), clamp)
+       end do
+    end do
+    square = integral((d(1) - exact(1))**2 + (d(2) - exact(2))**2 + (d(3) - exact(3))**2, &
+         & over=omega % boundary(omega % coordinate('t'), 1.0_dp))
+
+    rest     = continuous_field(omega, [0.0_dp, 0.0_dp, 0.0_dp])
+    estimate = rest % discretize(omega_h)
+    if (method == 'b') then
+       R_h = residual % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=finite_element(degree=3))
+    else
+       R_h = residual % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=isogeometric(patch))
+    end if
+    call R_h % minimize(estimate, solution)
+    functional = square % at(solution)
+    call functional % values(J)
+    error = sqrt(J(1))
+
+  end function plate_error
+
 
   !===================================================================!
   ! Returns the moments M_xx, M_yy and M_xy of a field's curvatures

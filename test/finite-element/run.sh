@@ -3,10 +3,12 @@
 # meshes by gmsh from the square of graph-scheme, from mixed.geo and
 # from periodic.geo, by hybrid.py through gmsh's python api, and the
 # periodic cube by box_3d.py of the Taylor-Green vortex; run the laws,
-# then the heat equation on the new bases, then the clamped beam and
-# plate by splines and by the Hermite cubic, then the law of the sixth
-# order by splines and by triangles, then the laws of flow and of
-# periodic regions, then the naming law.
+# then the laws of the second order on the new bases, the heat
+# equation and the elastic solid, then the laws of the fourth order,
+# the clamped beam and plate and the elastic plate, by splines and by
+# the Hermite cubic, then the law of the sixth order by splines and by
+# triangles, then the laws of flow and of periodic regions, then the
+# naming law.
 set -e
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -39,7 +41,7 @@ for n in 4 8; do
     python3 "$here/../../physics/taylor_green/box_3d.py" $n 6.283185307179586 box_3d_$n.msh > /dev/null
 done
 ./run
-./run_transient
+./run_second
 ./run_fourth
 ./run_sixth
 ./run_flow

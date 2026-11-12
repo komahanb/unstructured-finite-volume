@@ -97,7 +97,7 @@ module operation_manifold
   use operation_field    , only : WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
   use view_mesh          , only : mesh, values_of
   use view_mesh_builder  , only : mesh_from_gmsh, mesh_from_points, mesh_of_corners, mesh_of_nodes, mesh_of_patch, &
-       &                         mesh_of_patches
+       &                         mesh_of_patches, mesh_of_lattice
   use operation_spline   , only : spline_patch
   use view_directed_stored , only : stored_directed_graph
   use view_directed_product, only : product_graph, FIRST_FACTOR, SECOND_FACTOR
@@ -163,6 +163,7 @@ module operation_manifold
 
   interface mesh
      module procedure mesh_from_file
+     module procedure mesh_of_box
   end interface mesh
 
   ! The corners of a mesh as the points of a region, the mesh's cells
@@ -422,6 +423,21 @@ contains
     cells = mesh_from_gmsh(filename)
 
   end function mesh_from_file
+
+  !===================================================================!
+  ! Returns the mesh of the box [lower, upper] cut into divisions(a)
+  ! equal cells along each axis a (mesh_of_lattice)
+  !===================================================================!
+
+  function mesh_of_box(lower, upper, divisions) result(cells)
+
+    real(dp), intent(in) :: lower(:), upper(:)
+    integer , intent(in) :: divisions(:)
+    type(mesh)           :: cells
+
+    cells = mesh_of_lattice(lower, upper, divisions)
+
+  end function mesh_of_box
 
   !===================================================================!
   ! Returns the mesh of the corners of a mesh, its cells the elements

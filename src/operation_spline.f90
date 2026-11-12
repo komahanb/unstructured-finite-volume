@@ -154,6 +154,7 @@ module operation_spline
 
   interface spline_patch
      module procedure create_patch
+     module procedure create_box_patch
   end interface spline_patch
 
 contains
@@ -507,6 +508,53 @@ contains
     end do
 
   end function create_patch
+
+  !===================================================================!
+  ! Creates the patch of the box [lower, upper] of the degree p, of
+  ! spans(a) equal spans along each axis a: its knots open at both ends,
+  ! k / spans(a) between, and its control points at the images of their
+  ! Greville abscissae, so that the map of the parameters is the
+  ! identity scaled, x_a = lower_a + (upper_a - lower_a) u_a. Invalid
+  ! input: a box of more than three dimensions, or of upper not above
+  ! lower, a degree below one or a division below one.
+  !===================================================================!
+
+  function create_box_patch(lower, upper, degree, spans) result(this)
+
+    real(dp), intent(in) :: lower(:), upper(:)
+    integer , intent(in) :: degree, spans(:)
+    type(spline_patch)   :: this
+
+    type(knot_vector)     :: axes(size(spans))
+    real(dp), allocatable :: point(:,:), g(:)
+    integer               :: n(3), index(3), a, i, k, w
+
+    if (size(spans) < 1 .or. size(spans) > 3 .or. size(lower) /= size(spans) .or. size(upper) /= size(spans)) then
+       error stop 'operation_spline: a box patch is of one, two or three dimensions'
+    end if
+    if (any(upper <= lower) .or. degree < 1 .or. any(spans < 1)) then
+       error stop 'operation_spline: a box patch is of upper above lower, a degree and a span or more'
+    end if
+    n = 1
+    do a = 1, size(spans)
+       axes(a) = create_knots(degree, [spread(0.0_dp, 1, degree + 1), [(real(k, dp) / spans(a), k = 1, spans(a) - 1)], &
+            &                          spread(1.0_dp, 1, degree + 1)])
+       n(a) = axes(a) % num_functions()
+    end do
+    allocate(point(size(spans), product(n)))
+    do w = 1, product(n)
+       ! the first parameter outer
+       index(3) = mod(w - 1, n(3)) + 1
+       index(2) = mod((w - 1) / n(3), n(2)) + 1
+       index(1) = (w - 1) / (n(2) * n(3)) + 1
+       do a = 1, size(spans)
+          g = axes(a) % greville()
+          point(a, w) = lower(a) + (upper(a) - lower(a)) * g(index(a))
+       end do
+    end do
+    this = create_patch(axes, point)
+
+  end function create_box_patch
 
   !===================================================================!
   ! Returns the number of control points

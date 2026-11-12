@@ -19,10 +19,13 @@ endif
 F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
 LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
-MODULES  = multibody_dynamics.o rotorcraft_monitors.o
+MODULES  = multibody_dynamics.o rotorcraft_monitors.o $(SHELF)
 PROGRAMS = triple_pendulum triple_pendulum_sensitivity blade_on_hub rotorcraft_dynamics
 
 all: $(PROGRAMS)
+
+# the shelf of context templates
+include ../shelf/shelf.mk
 
 $(PROGRAMS): %: %.o $(MODULES) $(LIB)/libufvm.a
 	$(F90) $< $(MODULES) -o $@ $(LDFLAGS)
@@ -31,7 +34,7 @@ $(PROGRAMS:=.o): $(MODULES)
 rotorcraft_monitors.o: multibody_dynamics.o
 
 clean:
-	@rm -f *.o *.mod *.so $(PROGRAMS) variant.stamp
+	@rm -f *.o *.mod *.smod *.so $(PROGRAMS) variant.stamp
 
 .SUFFIXES: .f90 .o
 .PHONY: all clean FORCE

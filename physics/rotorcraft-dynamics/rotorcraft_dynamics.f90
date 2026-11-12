@@ -29,21 +29,32 @@
 ! degrees, with span 1.56 from radius 0.44 and chord 0.121. The
 ! material has density = 2500, modulus = 70e9 and poisson = 0.3.
 ! The setup key blades gives four models in that azimuth order:
-! 'rigid' or 'beam'.
+! 'rigid', 'beam', 'plate' or 'solid'.
 ! If blades is not given, blade chooses the model of all four, as
-! before. 'plate' and 'solid' are refused by error stop.
+! before. The flexible blades of one run are of one kind and share
+! one manifold, of the dimension of their kind, since discrete
+! Lagrangians are summed on the points of one manifold.
 !
-! To locate a beam's deformation, we need both an instant and a
-! position along its span. With any beam present, omega is therefore
-! time x span, with the design coordinates added when strips > 0.
-! Each beam is fixed at its root in its cap's axes, its displacement
-! and twist fields approximated along the span by hermite cubics.
+! To locate a blade's deformation, we need both an instant and a
+! place in the blade. With any flexible blade present, omega is time
+! x the blade's region: the span for a beam, the span x the chord for
+! a plate, and the span x the chord x the thickness for a solid, with
+! the design coordinates added when strips > 0. Each law is its
+! elastic body's (operation_elasticity), written once: the beam's
+! stretch, two bendings and twist, the plate's membrane of Green's
+! strain with Kirchhoff's bending, and the solid of St Venant and
+! Kirchhoff. method chooses the mesh independently of the law. By
+! finite_element, a beam reads the span's points (Hermite's cubic), a
+! plate the corners of the region's quadrangles (the vertex jets of
+! Bogner, Fox and Schmit), and a solid the nodes of degree p of its
+! hexahedra. By isogeometric, each reads a patch of degree p over its
+! region. Each flexible blade is fixed at its root in its cap's axes.
 ! A rigid blade is a rigid body on the same omega, with the plate's
 ! mass and inertia at thickness(1). Its unknowns depend on time
 ! alone, and rigid_link joins it to its cap through cap_blade_<deg>,
-! just as when all four blades are rigid. Only beams contribute
-! span fields and root conditions. With all blades rigid, omega is
-! time alone. The bodies' kinetic energy in their velocities less
+! just as when all four blades are rigid. Only the flexible blades
+! contribute fields over their regions and root conditions. With all
+! blades rigid, omega is time alone. The bodies' kinetic energy in their velocities less
 ! their potential energy gives their equations of motion, and every
 ! joint condition is stated at its three levels, the positions, the
 ! velocities and the accelerations, each with a multiplier of its own
@@ -97,10 +108,16 @@
 !
 ! THE SETUP, rotorcraft.nml:
 !
-!      blade        'rigid' or 'beam' for all blades if blades is not
-!                   given; 'plate' and 'solid' are refused
-!      blades       four models, 'rigid' or 'beam', at 0, 90, 180 and
-!                   270 degrees; omitted, every blade takes blade
+!      blade        'rigid', 'beam', 'plate' or 'solid' for all
+!                   blades if blades is not given
+!      blades       four models at 0, 90, 180 and 270 degrees, of one
+!                   flexible kind; omitted, every blade takes blade
+!      method       of the flexible blades' mesh, 'finite_element'
+!                   (by default) or 'isogeometric'
+!      degree       of the shape functions; 0, 3 for a beam and a
+!                   plate and 2 for a solid
+!      chord_cells  of a plate's or a solid's chord, 2
+!      thickness_cells of a solid's thickness, 1
 !      scenario     collective, longitudinal or lateral: the push
 !                   rods' amplitudes, 0.05 each, or 0.025, 0.025 and
 !                   0.05, or 0.025, 0.05 and 0.025 at 90, 180 and 270
@@ -114,7 +131,8 @@
 !      meshes       the directory of the bodies' surface meshes, the
 !                   case's data/mesh; none, no drawing
 !      every        the stride of the instants drawn
-!      span_points  of a blade as a beam
+!      span_points  of a flexible blade along its span; by
+!                   isogeometric, its span_points - 1 spans
 !      strips       of each beam's span, each thickness a design
 !                   coordinate; 0, thickness(1) throughout
 !      each_blade   .false. by default: shared strips; .true., each
@@ -365,8 +383,10 @@ program rotorcraft_dynamics
   use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
        &                           discrete_lagrangian, operator(+), operator(*), minimize_together
   use operation_family  , only : family, dirk, bdf, chain
-  use operation_finite_element, only : finite_element
-  use multibody_dynamics, only : rigid_body, beam_blade, mechanism, body_table, surface, spherical, revolute, &
+  use operation_elasticity  , only : elastic_body, elastic_beam, elastic_plate, elastic_solid, &
+       &                             BODY_BEAM, BODY_PLATE, BODY_SOLID
+  use shelf                 , only : body_mesh
+  use multibody_dynamics, only : rigid_body, mechanism, body_table, surface, spherical, revolute, &
        &                         cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors
   use rotorcraft_monitors, only : monitored, rotor_monitors
   use view_bdf_loader   , only : bdf_surface
@@ -393,11 +413,13 @@ program rotorcraft_dynamics
   real(dp)           :: thickness(48) = 0.02_dp, yield = 350.0e6_dp, ks_weight = 100.0_dp
   real(dp)           :: ks_bound = 0.25_dp, bounds(2) = [0.01_dp, 0.02_dp], smoothness = 1.0e-3_dp
   integer            :: revolutions = 1, steps = 360, every = 10, span_points = 9, strips = 0, order = 2
+  character(len=16)  :: method = 'finite_element'
+  integer            :: degree = 0, chord_cells = 2, thickness_cells = 1
   logical            :: sensitivities = .true., optimize = .false., lagrangian = .false., each_blade = .false.
   logical            :: monitors = .true.
   namelist /setup/ blade, blades, scenario, thickness, revolutions, steps, meshes, every, span_points, strips, &
        & yield, ks_weight, sensitivities, optimize, ks_bound, bounds, smoothness, order, lagrangian, each_blade, &
-       & monitors, blocks
+       & monitors, blocks, method, degree, chord_cells, thickness_cells
 
   type(discrete_manifold) :: omega_h
   type(discrete_residual)   :: R_h(size(scenario))
@@ -408,7 +430,7 @@ program rotorcraft_dynamics
   integer, allocatable :: flexible(:)
   character(len=8), allocatable :: designs(:)
   character(len=:), allocatable :: models
-  integer :: unit, j, ns, num_instants, np, sets, k
+  integer :: unit, j, ns, num_instants, np, sets, k, tip_point
   logical :: optimizing, continued
   type(discrete_minimizer) :: M_h
   type(newton)             :: block_minimizer
@@ -423,12 +445,23 @@ program rotorcraft_dynamics
   ! beams in azimuth order; models names the choice in the run's titles.
   if (all(len_trim(blades) == 0)) blades = blade
   do k = 1, 4
-     if (trim(blades(k)) /= 'rigid' .and. trim(blades(k)) /= 'beam') &
-          & error stop 'rotorcraft_dynamics: the blade model is rigid or beam; plate and solid are not yet stated'
+     if (all(trim(blades(k)) /= [character(len=5) :: 'rigid', 'beam', 'plate', 'solid'])) &
+          & error stop 'rotorcraft_dynamics: the blade model is rigid, beam, plate or solid'
   end do
   if (trim(blocks) /= 'steps' .and. trim(blocks) /= 'revolutions') &
        & error stop 'rotorcraft_dynamics: the blocks of the march are steps or revolutions'
-  flexible = pack([(k, k = 1, 4)], blades == 'beam')
+  flexible = pack([(k, k = 1, 4)], blades /= 'rigid')
+  ! the flexible blades share one manifold, of the dimension of their
+  ! kind; a solid's thickness is its region's, which the strips do
+  ! not design
+  if (size(flexible) > 0) then
+     if (any(blades(flexible) /= blades(flexible(1)))) &
+          & error stop 'rotorcraft_dynamics: flexible blades of different kinds lie on manifolds of different &
+          &dimensions, and discrete Lagrangians are summed on the points of one manifold'
+     if (trim(blades(flexible(1))) == 'solid' .and. strips > 0) &
+          & error stop 'rotorcraft_dynamics: the strips design the thickness of a beam or a plate; a solid''s &
+          &thickness is its region''s'
+  end if
   models   = trim(blades(1))
   if (any(blades /= blades(1))) models = trim(blades(1)) // ', ' // trim(blades(2)) // ', ' // trim(blades(3)) &
        & // ', ' // trim(blades(4))
@@ -453,7 +486,7 @@ program rotorcraft_dynamics
   if (ns == 0) error stop 'rotorcraft_dynamics: the setup lists a scenario at least'
   num_instants = revolutions * steps + 1
   np = 1
-  if (size(flexible) > 0) np = span_points
+  tip_point = 1
   optimizing = strips > 0 .and. optimize .and. size(flexible) > 0
 
   ! the convergence of every solve and of the design's iteration
@@ -580,7 +613,15 @@ contains
     logical                , intent(in), optional :: initial
 
     type(continuous_manifold) :: omega, domega, left
-    type(continuous_field)    :: t, x, motion, h(4), adjoint, lambda, nu, kappa, mu_ks, mu_bounds, mu_smooth, line_mass
+    type(region)              :: area
+    type(body_mesh)           :: blade_mesh
+    real(dp)                  :: root_corner(3), tip_corner(3), corner(3), nearest
+    real(dp), allocatable     :: place(:)
+    integer                   :: cells(3), p, body, ni
+    character(len=:), allocatable :: kind
+    type(continuous_field), allocatable :: extra(:)
+    type(continuous_field)    :: y, z, along(4), level
+    type(continuous_field)    :: t, x, motion, h(4), adjoint, lambda, nu, kappa, mu_ks, mu_bounds, mu_smooth, mass_density
     type(continuous_field), allocatable :: stresses(:), thicknesses(:), limits(:), bounded(:)
     type(continuous_residual)   :: r, g, b, d, stressed, within, smooth, residual
     type(continuous_lagrangian) :: L
@@ -588,7 +629,7 @@ contains
     type(body_table)          :: table
     type(rigid_body), allocatable :: part(:)
     type(rigid_body)          :: rigid(4)
-    type(beam_blade)          :: beams(4)
+    type(elastic_body)        :: elastic_blades(4)
     real(dp)                  :: amplitude(3)
     type(points)              :: instants
     character(len=:), allocatable :: file
@@ -607,39 +648,78 @@ contains
        error stop 'rotorcraft_dynamics: the scenario is collective, longitudinal or lateral'
     end select
 
-    ! A beam's motion needs an instant and a position along its span.
-    ! With any beam, omega is time x span, with design coordinates for
-    ! the strips; otherwise it is time alone. The rigid bodies retain
-    ! unknowns of time alone on this same manifold.
+    ! A flexible blade's motion needs an instant and a place in its
+    ! space: along its span for a beam, over its span and chord for a
+    ! plate, and through its thickness too for a solid, in the axes of
+    ! its cap, x from its root, y across the chord from its middle and
+    ! z across the thickness from its middle. With any flexible blade,
+    ! omega is time x that space, with design coordinates for the
+    ! strips; otherwise it is time alone. The rigid bodies retain
+    ! unknowns of time alone on this same manifold. The space is
+    ! discretized by the method of the setup: the elements of degree 3
+    ! of the vertex jets for a beam and a plate (Hermite's cubic,
+    ! Bogner, Fox and Schmit's) and the values of the degree for a
+    ! solid (2), or a patch of splines of the degree (3 for a beam and
+    ! a plate, 2 for a solid), span_points - 1 spans along the span,
+    ! chord_cells across the chord and thickness_cells through the
+    ! thickness.
     instants = points(num_instants)
 
     if (size(flexible) == 0) then
        omega   = continuous_manifold(time=interval(0.0_dp, revolutions * 2.0_dp * pi / speed))
        omega_h = omega % discretize(time=instants)
     else
+       kind  = trim(blades(flexible(1)))
+       p     = degree
+       if (p == 0) p = merge(2, 3, kind == 'solid')
+       root_corner = [0.0_dp, -chord / 2.0_dp, -thickness(1) / 2.0_dp]
+       tip_corner  = [tip - root, chord / 2.0_dp, thickness(1) / 2.0_dp]
+       cells = [span_points - 1, chord_cells, thickness_cells]
+       body = merge(BODY_BEAM, merge(BODY_PLATE, BODY_SOLID, kind == 'plate'), kind == 'beam')
+       if (body == BODY_BEAM) then
+          area = region(interval(0.0_dp, tip - root))
+       else
+          area = region('blade')
+       end if
+       ! the blade's mesh by the method, its points and its shape
+       ! functions, C0 for a solid and C1 for a beam and a plate
+       ! (body_mesh, the shelf)
+       blade_mesh = body_mesh(method, body, root_corner(1:body), tip_corner(1:body), p, cells(1:body))
        if (strips > 0) then
-          ! Repeat thickness(k) for strip k of each beam when its
+          ! Repeat thickness(k) for strip k of each blade when its
           ! thicknesses are separate; the shared set uses it once.
-          omega   = continuous_manifold(time=interval(0.0_dp, revolutions * 2.0_dp * pi / speed), &
-               &                        space=region(interval(0.0_dp, tip - root)), &
-               &                        design=[(parameter(designs(k), thickness(1 + mod(k - 1, strips))), &
-               &                                 k = 1, size(designs))])
+          omega = continuous_manifold(time=interval(0.0_dp, revolutions * 2.0_dp * pi / speed), space=area, &
+               &                      design=[(parameter(designs(k), thickness(1 + mod(k - 1, strips))), &
+               &                               k = 1, size(designs))])
           ! the derivatives by the expansion of order one; to optimize, by
           ! the reverse sweeps alone, the hessian by its BFGS update
           if (sensitivities .and. .not. optimize) then
-             omega_h = omega % discretize(time=instants, space=points(span_points), &
-                  &                       design=expansion(order=1))
+             omega_h = omega % discretize(time=instants, space=blade_mesh % points, design=expansion(order=1))
           else
-             omega_h = omega % discretize(time=instants, space=points(span_points), &
-                  &                       design=expansion(order=0))
+             omega_h = omega % discretize(time=instants, space=blade_mesh % points, design=expansion(order=0))
           end if
        else
-          omega   = continuous_manifold(time=interval(0.0_dp, revolutions * 2.0_dp * pi / speed), &
-               &                        space=region(interval(0.0_dp, tip - root)))
-          omega_h = omega % discretize(time=instants, space=points(span_points))
+          omega   = continuous_manifold(time=interval(0.0_dp, revolutions * 2.0_dp * pi / speed), space=area)
+          omega_h = omega % discretize(time=instants, space=blade_mesh % points)
        end if
-       x       = omega % coordinate('x')
-       left    = omega % boundary(x, 0.0_dp)
+       x    = omega % coordinate('x')
+       if (body >= BODY_PLATE) y = omega % coordinate('y')
+       if (body == BODY_SOLID) z = omega % coordinate('z')
+       left = omega % boundary(x, 0.0_dp)
+       ! the points of an instant, and the one at the corner of the tip
+       ! at the leading edge and the lower face, whose value the mesh
+       ! states there
+       np = omega_h % num_cells()
+       corner = [tip_corner(1), root_corner(2), root_corner(3)]
+       tip_point = 1
+       nearest   = huge(1.0_dp)
+       do k = 1, np
+          place = omega_h % position(omega_h % point_of(1, k))
+          if (sum((place(2:1 + body) - corner(1:body))**2) < nearest) then
+             nearest   = sum((place(2:1 + body) - corner(1:body))**2)
+             tip_point = k
+          end if
+       end do
     end if
     domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
     t       = omega % coordinate('t')
@@ -653,9 +733,9 @@ contains
             & table % inertia(:, :, k), angular_velocity=table % rate(k) * ez)
     end do
 
-    ! Build the beam thickness along the span before stating its motion.
-    ! h(1) is shared by every beam unless each_blade gives each its own
-    ! h(s), in flexible order. Without strips it is thickness(1).
+    ! Build the thickness of a beam or a plate along the span before
+    ! stating its motion. h(1) is shared by every flexible blade unless
+    ! each_blade gives each its own h(s), in flexible order. Without strips it is thickness(1).
     ! Within each set, h = h_1 + sum over j > 1 of
     ! (h_j - h_(j-1)) H(x - x_j), with x_j the inner edge of strip j.
     if (size(flexible) > 0) then
@@ -674,8 +754,10 @@ contains
     end if
     ! Each blade lies along its cap's azimuth, with chord across it and
     ! thickness along z. A rigid blade keeps thickness(1), its plate
-    ! mass and inertia, and unknowns of time alone. Only a beam adds
-    ! fields of the span and conditions fixing its root to its cap.
+    ! mass and inertia, and unknowns of time alone. A flexible blade
+    ! is an elastic body (operation_elasticity) of its kind, fixed to
+    ! its cap: it adds the fields of its space and the conditions fixing
+    ! its root to its cap.
     s = 0
     do k = 1, 4
        select case (trim(blades(k)))
@@ -685,10 +767,19 @@ contains
                & density * thickness(1) * (tip - root) * chord, plate(k - 1), angular_velocity=speed * ez)
        case ('beam')
           if (each_blade .and. strips > 0) s = s + 1
-          call rotor % beam(omega, beams(k), part(table % row('cap_' // trim(degrees(k - 1)))), &
-               & 'blade_' // trim(degrees(k - 1)), x, turned([root, 0.0_dp, height], k - 1), &
-               & reshape([turned(ex, k - 1), turned(ey, k - 1), ez], [3, 3]), density, modulus, poisson, chord, &
+          elastic_blades(k) = elastic_beam(omega, 'blade_' // trim(degrees(k - 1)), x, density, modulus, poisson, chord, &
                & h(max(s, 1)))
+       case ('plate')
+          if (each_blade .and. strips > 0) s = s + 1
+          elastic_blades(k) = elastic_plate(omega, 'blade_' // trim(degrees(k - 1)), x, y, density, modulus, poisson, &
+               & h(max(s, 1)))
+       case ('solid')
+          elastic_blades(k) = elastic_solid(omega, 'blade_' // trim(degrees(k - 1)), x, y, z, density, modulus, poisson)
+       end select
+       select case (trim(blades(k)))
+       case ('beam', 'plate', 'solid')
+          call rotor % elastic(omega, elastic_blades(k), part(table % row('cap_' // trim(degrees(k - 1)))), &
+               & turned([root, 0.0_dp, height], k - 1), reshape([turned(ex, k - 1), turned(ey, k - 1), ez], [3, 3]))
        end select
     end do
 
@@ -709,8 +800,8 @@ contains
 
       ! At each azimuth, the pitch links connect the swashplate, shaft
       ! and cap. Every rigid blade is attached by cap_blade_<deg> using
-      ! rigid_link, also when beams share omega; a beam's attachment is
-      ! already stated by its root conditions.
+      ! rigid_link, also when flexible blades share omega; a flexible
+      ! blade's attachment is already stated by its root conditions.
       do k = 1, 4
          lower = table % row('lower_link_' // trim(degrees(k - 1, 30)))
          upper = table % row('upper_link_' // trim(degrees(k - 1, 30)))
@@ -746,7 +837,8 @@ contains
 
     ! Draw the table's bodies with their meshes and each blade with a
     ! box: thickness(1) for a rigid blade, the initial strip thicknesses
-    ! for a beam. reported replaces the beam surfaces at the design found.
+    ! for a flexible blade. reported replaces the flexible blades'
+    ! surfaces at the design found.
     if (len_trim(meshes) > 0) then
        do k = 1, size(table % name)
           call rotor % draw_with(part(k), mesh_surface(trim(meshes) // '/' // trim(table % mesh(k))))
@@ -755,39 +847,42 @@ contains
           if (trim(blades(k)) == 'rigid') then
              call rotor % draw_with(rigid(k), plate_surface(k - 1, thickness(1:1)))
           else
-             call rotor % draw_beam_with(beams(k), part(table % row('cap_' // trim(degrees(k - 1)))), &
-                  & plate_surface(k - 1, thickness(1:max(strips, 1))))
+             call rotor % draw_elastic_with(elastic_blades(k), plate_surface(k - 1, thickness(1:max(strips, 1))))
           end if
        end do
     end if
 
-    ! To compare thickness distributions, mass integrates the beams'
-    ! mass over the revolutions. A rigid blade's constant mass is excluded.
-    ! ks measures the smooth maximum of the beams' failure index, the
-    ! von Mises function over ks_bound^2, at most one where the stress
-    ! is within its bound, over their sections, span and revolutions.
-    ! Each beam contributes six indices, at the corners and middles of
-    ! the long sides; with each_blade, blade_ks(s) reduces those of
-    ! flexible(s) alone. The report prints each beside its peak, the
+    ! To compare thickness distributions, mass integrates the flexible
+    ! blades' mass density over their regions and the revolutions. A
+    ! rigid blade's constant mass is excluded.
+    ! ks measures the smooth maximum of the flexible blades' failure
+    ! index, the von Mises function over ks_bound^2, at most one where
+    ! the stress is within its bound, over their regions and the
+    ! revolutions. A beam contributes six indices, at the corners and
+    ! middles of the long sides of its section, a plate two, at its
+    ! faces, and a solid one; with each_blade, blade_ks(s) reduces
+    ! those of flexible(s) alone. The report prints each beside its peak, the
     ! largest index at the nodes.
     if (size(flexible) > 0) then
        if (each_blade .and. strips > 0) then
-          line_mass = density * chord * h(1)
+          mass_density = elastic_blades(flexible(1)) % mass
           do s = 2, sets
-             line_mass = line_mass + density * chord * h(s)
+             mass_density = mass_density + elastic_blades(flexible(s)) % mass
           end do
-          mass = integral(line_mass, over=omega)
+          mass = integral(mass_density, over=omega)
        else
-          mass = integral(real(size(flexible), dp) * density * chord * h(1), over=omega)
+          mass = integral(real(size(flexible), dp) * elastic_blades(flexible(1)) % mass, over=omega)
        end if
-       stresses = [(beams(flexible(s)) % stress(yield), s = 1, size(flexible))]
+       stresses = [(elastic_blades(flexible(s)) % stress(yield), s = 1, size(flexible))]
+       ni = size(stresses) / size(flexible)
        do k = 1, size(stresses)
           stresses(k) = (1.0_dp / ks_bound**2) * stresses(k)
        end do
        ks       = maximum(continuous_field(omega, stresses), over=omega, weight=ks_weight)
        if (each_blade) then
           do s = 1, size(flexible)
-             blade_ks(s) = maximum(continuous_field(omega, stresses(6 * s - 5:6 * s)), over=omega, weight=ks_weight)
+             blade_ks(s) = maximum(continuous_field(omega, stresses(ni * (s - 1) + 1:ni * s)), over=omega, &
+                  & weight=ks_weight)
           end do
        end if
     end if
@@ -812,7 +907,7 @@ contains
     end if
 
     ! The motion laws r and initial data g apply to the whole mechanism;
-    ! b contains only the beams' root conditions. For sensitivities, d
+    ! b contains only the flexible blades' root conditions. For sensitivities, d
     ! holds every strip at its setup thickness. Pairing these laws with
     ! their multipliers and taking ks as objective gives -kappa as its
     ! derivative along each design coordinate. To optimize, release d
@@ -824,6 +919,25 @@ contains
        R_h      = residual % discretize(omega_h, time=march)
     else
        b = continuous_residual(left, rotor % root)
+       ! the vertex jets of a plate's elements on its clamped root fix
+       ! the derivatives along the root of what the clamp fixes there:
+       ! u_y, v_y, w_y and w_xy, at each level
+       if (kind == 'plate' .and. trim(method) == 'finite_element') then
+          allocate(extra(0))
+          do o = 0, 2
+             do s = 1, size(flexible)
+                along = [elastic_blades(flexible(s)) % u % derivative([y]), elastic_blades(flexible(s)) % v % derivative([y]), &
+                     &   elastic_blades(flexible(s)) % w % derivative([y]), elastic_blades(flexible(s)) % w % derivative([x, y])]
+                do k = 1, 4
+                   level = along(k)
+                   if (o == 1) level = along(k) % derivative([t])
+                   if (o == 2) level = along(k) % derivative([t, t])
+                   extra = [extra, level]
+                end do
+             end do
+          end do
+          b = b + continuous_residual(left, extra)
+       end if
        if (strips > 0) then
           thicknesses = [(omega % coordinate(designs(k)), k = 1, size(designs))]
           d = continuous_residual(omega % design(), [(thicknesses(k) - thickness(1 + mod(k - 1, strips)), &
@@ -835,10 +949,10 @@ contains
              limits(k) = stresses(k) - 1.0_dp
           end do
           if (each_blade) then
-             ! One stress inequality per beam: blade_ks(s) <= 1.
+             ! One stress inequality per flexible blade: blade_ks(s) <= 1.
              ! mu_ks consequently has one component for each flexible(s).
-             bounded = [(maximum(continuous_field(omega, limits(6 * s - 5:6 * s)), over=omega, weight=ks_weight), &
-                  &      s = 1, size(flexible))]
+             bounded = [(maximum(continuous_field(omega, limits(ni * (s - 1) + 1:ni * s)), over=omega, &
+                  &      weight=ks_weight), s = 1, size(flexible))]
           else
              bounded = [maximum(continuous_field(omega, limits), over=omega, weight=ks_weight)]
           end if
@@ -865,7 +979,7 @@ contains
              L = mass + L + mu_bounds*within + mu_smooth*smooth
           end if
        else if (strips > 0 .and. sensitivities .and. .not. marched) then
-          ! Keep ks over all beams as the one sensitivity objective.
+          ! ks over all flexible blades is the one sensitivity objective.
           ! The library does not form a sum of smooth maxima as a
           ! functional; each blade_ks derivative comes from the expansion.
           adjoint = r % multiplier('adjoint')
@@ -880,9 +994,9 @@ contains
           residual = r + g + b
        end if
        if (lagrangian_stated) then
-          L_h = L % discretize(omega_h, time=march, space=finite_element(degree=3))
+          L_h = L % discretize(omega_h, time=march, space=blade_mesh % shape_functions)
        else
-          R_h = residual % discretize(omega_h, time=march, space=finite_element(degree=3))
+          R_h = residual % discretize(omega_h, time=march, space=blade_mesh % shape_functions)
        end if
     end if
 
@@ -909,9 +1023,9 @@ contains
 
   !===================================================================!
   ! ONE SCENARIO REPORTED: the models, the rigid bodies' energy and
-  ! hub's angle, then the first beam's tip identified by azimuth and
-  ! the functions. With each_blade, report each blade_ks and name
-  ! every design coordinate in the derivative table. Draw the
+  ! hub's angle, then the first flexible blade's tip identified by
+  ! azimuth and the functions. With each_blade, report each blade_ks
+  ! and name every design coordinate in the derivative table. Draw the
   ! time history with the scenario's name where several are listed,
   ! and with initial or optimized when comparing designs.
   !===================================================================!
@@ -936,9 +1050,10 @@ contains
     character(len=:), allocatable :: drawing, tip
     integer :: k, n, s, o
 
-    ! The rigid bodies' energy includes rigid blades; it excludes beams.
-    ! Read it and the hub's angle at the first span point of each
-    ! instant. flexible(1) chooses the first beam's tip, whose azimuth
+    ! The rigid bodies' energy includes rigid blades; it excludes the
+    ! flexible blades. Read it and the hub's angle at the first point of
+    ! each instant. flexible(1) chooses the first flexible blade's tip,
+    ! whose azimuth
     ! is printed whether or not each_blade is set.
     energy   = rotor % energy
     energy_h = energy % at(solution)
@@ -998,16 +1113,23 @@ contains
             &less the frame''s force ', pairs / frame, balance / frame
     else
        tip   = 'blade_' // trim(degrees(flexible(1) - 1))
-       names = [character(len=32) :: tip // '_u', tip // '_v', tip // '_w', tip // '_phi']
+       names = [character(len=32) :: tip // '_u', tip // '_v', tip // '_w']
+       if (trim(blades(flexible(1))) == 'beam') names = [character(len=32) :: names, tip // '_phi']
        tip_h = solution % fields(names)
-       print '(a, a, a)', '   angle   bodies'' energy   hub eps3 - sin(w t/2)    the tip of the blade at ', &
-            & trim(degrees(flexible(1) - 1)), ': u, v, w, phi'
+       if (trim(blades(flexible(1))) == 'beam') then
+          print '(a, a, a)', '   angle   bodies'' energy   hub eps3 - sin(w t/2)    the tip of the blade at ', &
+               & trim(degrees(flexible(1) - 1)), ': u, v, w, phi'
+       else
+          print '(a, a, a)', '   angle   bodies'' energy   hub eps3 - sin(w t/2)    the corner of the tip of the &
+               &blade at ', trim(degrees(flexible(1) - 1)), ': u, v, w'
+       end if
        do k = 1, num_instants, n
           print '(f8.1, es16.8, es14.3, 4es14.5)', speed * omega_h % instant(k) * 180.0_dp / pi, e((k - 1) * np + 1), &
-               & hub_eps((k - 1) * np + 1) - sin(speed * omega_h % instant(k) / 2.0_dp), tip_h % value(k * np, :)
+               & hub_eps((k - 1) * np + 1) - sin(speed * omega_h % instant(k) / 2.0_dp), &
+               & tip_h % value((k - 1) * np + tip_point, :)
        end do
 
-       ! Report mass and ks over the beams, each beside the largest
+       ! Report mass and ks over the flexible blades, each beside the largest
        ! failure index at the nodes, then with each_blade the
        ! individual blade_ks values in flexible order. Their expansion
        ! derivatives follow the mass and the two ks derivatives in each
@@ -1034,7 +1156,7 @@ contains
                 print '(a)', '   the thickness found, strip by strip, and the multiplier of the stress'
                 print '(8es16.8)', found_thickness
                 ! One component for the shared stress bound, or one
-                ! per beam in flexible order with each_blade.
+                ! per flexible blade in flexible order with each_blade.
                 found = solution % fields(['mu_ks'])
                 print '(a, *(es24.16))', '   mu_ks ', found % value(1, :)
              end if
@@ -1073,9 +1195,9 @@ contains
        end do
     end if
 
-    ! Draw each beam with its own strips at the design found. flexible
-    ! locates its azimuth, and o locates its set in found_thickness;
-    ! without each_blade all beams use the shared set. The rigid blade
+    ! Draw each flexible blade with its own strips at the design found.
+    ! flexible locates its azimuth, and o locates its set in
+    ! found_thickness; without each_blade all of them use the shared set. The rigid blade
     ! surfaces retain thickness(1).
     if (len_trim(meshes) > 0) then
        drawing = 'rotor'
@@ -1083,10 +1205,10 @@ contains
        if (present(design)) drawing = drawing // '_' // design
        drawn = rotor
        if (allocated(found_thickness)) then
-          do k = 1, size(drawn % beam_surfaces)
+          do k = 1, size(drawn % part_surfaces)
              o = 0
              if (each_blade) o = (k - 1) * strips
-             drawn % beam_surfaces(k) = plate_surface(flexible(k) - 1, found_thickness(o + 1:o + strips))
+             drawn % part_surfaces(k) = plate_surface(flexible(k) - 1, found_thickness(o + 1:o + strips))
           end do
        end if
        call drawn % draw(solution, drawing, every)

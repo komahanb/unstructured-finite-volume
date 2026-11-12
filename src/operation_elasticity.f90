@@ -1,0 +1,453 @@
+!=====================================================================!
+! ELASTIC BODIES: the strain energy of a body that deforms, stated on
+! the space of its manifold as a density of its displacement and of
+! the derivatives of the displacement along that space. A body is
+! written once, and every method of discretization reads the same
+! statement. The kind of a body is the dimension of its space:
+!
+!      beam    a line: x along the span, a section of chord c and
+!              thickness h at each point
+!      plate   a surface: x along the span and y along the chord, a
+!              thickness h at each point
+!      solid   a volume: x, y and z
+!
+! The displacement d = (u, v, w) is along the body's three axes, the
+! span, the chord and the thickness, at the reference point X =
+! (x, 0, 0), (x, y, 0) or (x, y, z); a beam has also its twist phi
+! about the span. Each kind states
+!
+!      energy     the strain energy per unit of its measure: of
+!                 length, of area or of volume
+!      mass       the mass per unit of that measure
+!      moments    the moments of inertia per unit of that measure
+!                 about the three axes, of the extent its space does
+!                 not resolve: the section of a beam, the thickness of
+!                 a plate; a solid resolves its whole extent
+!      rotation   the rotation of its own about an axis that turns
+!                 those moments: the twist of a beam, the slope w_y of
+!                 a plate across the span
+!      clamp      the fields zero where it is fixed: the displacement,
+!                 and across the fixed edge the slopes of a beam and
+!                 of a plate
+!      stress     the von Mises function over the square of the yield
+!                 stress, at the places of the greatest stress across
+!                 its section
+!
+!      kind    space      unknowns        energy reads    basis
+!      beam    x          u v w phi       d_xx            C1: Hermite, splines
+!      plate   x y        u v w           d_ab            C1: Bogner-Fox-Schmit,
+!                                                         Bell, splines
+!      solid   x y z      u v w           d_a             C0: any
+!
+! Whatever states the motion forms the kinetic energy, the weight and
+! the frame from the mass, the moments and the rotation: a mechanism
+! that moves the body with the body it is fixed to, or a program
+! alone. The law of each field is the stationarity of the kinetic
+! energy less the strain energy along the body's space, in which the
+! method of discretization reads the outer derivatives as fluxes.
+!
+! THE STRAIN. A beam's strain is that of its axis with the moderate
+! rotations of its bending, its curvatures v_xx and w_xx and its rate
+! of twist phi_x, of the thin rectangle with G = E / (2 (1 + nu)),
+!
+!      eps = u_x + (v_x^2 + w_x^2) / 2
+!      W   = E c h eps^2 / 2 + E c h^3 w_xx^2 / 24 + E h c^3 v_xx^2 / 24
+!            + G (1 - 0.63 h / c) c h^3 phi_x^2 / 6.
+!
+! A plate's and a solid's is Green's, E = (F^T F - I) / 2 with F =
+! I + grad d, over the coordinates of the space: of a plate the strain
+! of its middle surface, a and b over x and y and i over u, v and w,
+!
+!      E_ab = (d_a,b + d_b,a + d_i,a d_i,b) / 2,
+!
+! with the curvatures w_xx, w_yy and w_xy of Kirchhoff,
+!
+!      W = E h / (2 (1 - nu^2)) (E_xx^2 + E_yy^2 + 2 nu E_xx E_yy + 2 (1 - nu) E_xy^2)
+!        + D / 2 (w_xx^2 + w_yy^2 + 2 nu w_xx w_yy + 2 (1 - nu) w_xy^2),
+!
+! D = E h^3 / (12 (1 - nu^2)), and of a solid the material of St
+! Venant and Kirchhoff, with the constants of Lame lambda =
+! E nu / ((1 + nu) (1 - 2 nu)) and mu = E / (2 (1 + nu)),
+!
+!      W = lambda (tr E)^2 / 2 + mu E : E,   S = lambda tr E I + 2 mu E,
+!
+! S the second stress of Piola and Kirchhoff and P = F S the first, the
+! rate of W along grad d. A narrow plate is a beam: its free edges
+! along the span relieve the strain across the chord, and its energy
+! integrated over the chord is the beam's as h / c and the strain
+! vanish.
+!
+! THE STRESS. A beam's normal stress E (eps - y v_xx - z w_xx) at the
+! corners of its section and at the middles of its long sides, with
+! the shear G h phi_x of the twist at the middles; a plate's in plane
+! stress at its two faces z = -h/2 and h/2, the strain there E_ab -
+! z w_ab; a solid's from S.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+module operation_elasticity
+
+  use util_precision    , only : dp
+  use operation_manifold, only : continuous_manifold
+  use operation_field   , only : continuous_field, operator(+), operator(-), operator(*), operator(/), operator(**)
+
+  implicit none
+
+  private
+  public :: elastic_body, elastic_beam, elastic_plate, elastic_solid
+  public :: green_strain, first_piola
+  public :: BODY_BEAM, BODY_PLATE, BODY_SOLID
+
+  ! the kinds of a body, the dimension of its space
+  integer, parameter :: BODY_BEAM = 1, BODY_PLATE = 2, BODY_SOLID = 3
+
+  !-------------------------------------------------------------------!
+  ! Type that models an elastic body: its kind, its material, the
+  ! coordinates of its space, its fields, and the densities and
+  ! conditions of its kind
+  !-------------------------------------------------------------------!
+
+  type :: elastic_body
+     ! its name, which its unknowns begin with, and its kind
+     character(len=:), allocatable :: name
+     integer  :: kind = 0
+     real(dp) :: density = 0.0_dp, modulus = 0.0_dp, poisson = 0.0_dp, chord = 0.0_dp
+     ! the coordinates of its space, x, y and z of a solid
+     type(continuous_field), allocatable :: coordinate(:)
+     ! the displacement along its axes, the twist of a beam, and the
+     ! thickness of a beam's section or of a plate
+     type(continuous_field) :: u, v, w, phi, thickness
+     type(continuous_field), allocatable :: unknowns(:)
+     ! the strain energy and the mass per unit of its measure, the
+     ! moments of inertia about its axes and its rotation about them,
+     ! each stated where rotary and turning are
+     type(continuous_field) :: energy, mass
+     type(continuous_field) :: moments(3), rotation(3)
+     logical :: rotary(3) = .false., turning(3) = .false.
+     ! the fields zero where it is fixed
+     type(continuous_field), allocatable :: clamp(:)
+   contains
+     procedure :: position
+     procedure :: gradient
+     procedure :: stress
+  end type elastic_body
+
+contains
+
+  !===================================================================!
+  ! A BEAM along the span x, of the section of chord c and the
+  ! thickness h, a field of the span and of the design; its unknowns
+  ! name_u, name_v, name_w and name_phi of the manifold omega
+  !===================================================================!
+
+  function elastic_beam(omega, name, x, density, modulus, poisson, chord, thickness) result(body)
+
+    type(continuous_manifold), intent(inout) :: omega
+    character(len=*)         , intent(in)    :: name
+    type(continuous_field)   , intent(in)    :: x, thickness
+    real(dp)                 , intent(in)    :: density, modulus, poisson, chord
+    type(elastic_body) :: body
+
+    type(continuous_field) :: slope_v, slope_w, strain, area
+    real(dp) :: shear
+
+    call declared(body, omega, name, BODY_BEAM, [x], density, modulus, poisson)
+    body % phi       = omega % unknown(name // '_phi')
+    body % unknowns  = [body % u, body % v, body % w, body % phi]
+    body % chord     = chord
+    body % thickness = thickness
+
+    shear   = modulus / (2.0_dp * (1.0_dp + poisson))
+    area    = chord * thickness
+    slope_v = body % v % derivative([x])
+    slope_w = body % w % derivative([x])
+    strain  = body % u % derivative([x]) + (slope_v * slope_v + slope_w * slope_w) / 2.0_dp
+    body % energy = (modulus * area / 2.0_dp) * strain * strain &
+         & + (modulus * chord * thickness**3 / 24.0_dp) * body % w % derivative([x, x])**2 &
+         & + (modulus * thickness * chord**3 / 24.0_dp) * body % v % derivative([x, x])**2 &
+         & + (shear * (1.0_dp - 0.63_dp * thickness / chord) * chord * thickness**3 / 6.0_dp) &
+         & * body % phi % derivative([x])**2
+    body % mass = density * area
+
+    ! the section's moments about the span, the chord and the
+    ! thickness, the first turned by the twist
+    body % moments(1) = density * ((chord * thickness**3 + thickness * chord**3) / 12.0_dp)
+    body % moments(2) = density * (chord * thickness**3 / 12.0_dp)
+    body % moments(3) = density * (thickness * chord**3 / 12.0_dp)
+    body % rotary      = .true.
+    body % rotation(1) = body % phi
+    body % turning(1)  = .true.
+
+    body % clamp = [body % u, body % v, body % w, body % phi, slope_v, slope_w]
+
+  end function elastic_beam
+
+  !===================================================================!
+  ! A PLATE over the span x and the chord y, of the thickness h, a
+  ! field of its surface and of the design; its unknowns name_u,
+  ! name_v and name_w of the manifold omega
+  !===================================================================!
+
+  function elastic_plate(omega, name, x, y, density, modulus, poisson, thickness) result(body)
+
+    type(continuous_manifold), intent(inout) :: omega
+    character(len=*)         , intent(in)    :: name
+    type(continuous_field)   , intent(in)    :: x, y, thickness
+    real(dp)                 , intent(in)    :: density, modulus, poisson
+    type(elastic_body) :: body
+
+    type(continuous_field) :: strain(2,2), w_xx, w_yy, w_xy, membrane, bending
+
+    call declared(body, omega, name, BODY_PLATE, [x, y], density, modulus, poisson)
+    body % unknowns  = [body % u, body % v, body % w]
+    body % thickness = thickness
+
+    strain = green_strain(body % gradient())
+    w_xx = body % w % derivative([x, x])
+    w_yy = body % w % derivative([y, y])
+    w_xy = body % w % derivative([x, y])
+    membrane = strain(1,1)**2 + strain(2,2)**2 + (2.0_dp * poisson) * strain(1,1) * strain(2,2) &
+         & + (2.0_dp * (1.0_dp - poisson)) * strain(1,2)**2
+    bending  = w_xx**2 + w_yy**2 + (2.0_dp * poisson) * w_xx * w_yy + (2.0_dp * (1.0_dp - poisson)) * w_xy**2
+    body % energy = (modulus / (2.0_dp * (1.0_dp - poisson**2))) * thickness * membrane &
+         & + (modulus / (24.0_dp * (1.0_dp - poisson**2))) * thickness**3 * bending
+    body % mass = density * thickness
+
+    ! the moments of the thickness about the span and the chord, the
+    ! first turned by the slope across the span
+    body % moments(1)  = density * (thickness**3 / 12.0_dp)
+    body % moments(2)  = body % moments(1)
+    body % rotary(1:2) = .true.
+    body % rotation(1) = body % w % derivative([y])
+    body % turning(1)  = .true.
+
+    body % clamp = [body % u, body % v, body % w, body % w % derivative([x])]
+
+  end function elastic_plate
+
+  !===================================================================!
+  ! A SOLID over x, y and z; its unknowns name_u, name_v and name_w of
+  ! the manifold omega
+  !===================================================================!
+
+  function elastic_solid(omega, name, x, y, z, density, modulus, poisson) result(body)
+
+    type(continuous_manifold), intent(inout) :: omega
+    character(len=*)         , intent(in)    :: name
+    type(continuous_field)   , intent(in)    :: x, y, z
+    real(dp)                 , intent(in)    :: density, modulus, poisson
+    type(elastic_body) :: body
+
+    type(continuous_field) :: strain(3,3), trace, square
+    real(dp) :: lambda, mu
+    integer  :: a, b
+
+    call declared(body, omega, name, BODY_SOLID, [x, y, z], density, modulus, poisson)
+    body % unknowns = [body % u, body % v, body % w]
+
+    call lame(modulus, poisson, lambda, mu)
+    strain = green_strain(body % gradient())
+    trace  = strain(1,1) + strain(2,2) + strain(3,3)
+    square = strain(1,1)**2
+    do a = 1, 3
+       do b = 1, 3
+          if (a == 1 .and. b == 1) cycle
+          square = square + strain(a,b)**2
+       end do
+    end do
+    body % energy = (lambda / 2.0_dp) * trace**2 + mu * square
+    body % mass   = continuous_field(omega, [density])
+    body % clamp  = [body % u, body % v, body % w]
+
+  end function elastic_solid
+
+  ! states what every kind shares: the kind, the material, the
+  ! coordinates and the displacement
+  subroutine declared(body, omega, name, kind, coordinate, density, modulus, poisson)
+    type(elastic_body)       , intent(inout) :: body
+    type(continuous_manifold), intent(inout) :: omega
+    character(len=*)         , intent(in)    :: name
+    integer                  , intent(in)    :: kind
+    type(continuous_field)   , intent(in)    :: coordinate(:)
+    real(dp)                 , intent(in)    :: density, modulus, poisson
+    body % name       = name
+    body % kind       = kind
+    body % density    = density
+    body % modulus    = modulus
+    body % poisson    = poisson
+    body % coordinate = coordinate
+    body % u = omega % unknown(name // '_u')
+    body % v = omega % unknown(name // '_v')
+    body % w = omega % unknown(name // '_w')
+  end subroutine declared
+
+  ! the constants of Lame of the modulus and Poisson's ratio
+  pure subroutine lame(modulus, poisson, lambda, mu)
+    real(dp), intent(in)  :: modulus, poisson
+    real(dp), intent(out) :: lambda, mu
+    lambda = modulus * poisson / ((1.0_dp + poisson) * (1.0_dp - 2.0_dp * poisson))
+    mu     = modulus / (2.0_dp * (1.0_dp + poisson))
+  end subroutine lame
+
+  !===================================================================!
+  ! THE POSITION of the body's point in its axes, X + d: (x + u, v, w)
+  ! of a beam, (x + u, y + v, w) of a plate, (x + u, y + v, z + w) of a
+  ! solid
+  !===================================================================!
+
+  function position(body) result(p)
+    class(elastic_body), intent(in) :: body
+    type(continuous_field) :: p(3)
+    p = [body % coordinate(1) + body % u, body % v, body % w]
+    if (body % kind >= BODY_PLATE) p(2) = body % coordinate(2) + body % v
+    if (body % kind == BODY_SOLID) p(3) = body % coordinate(3) + body % w
+  end function position
+
+  !===================================================================!
+  ! THE GRADIENT of the displacement along the body's space, H(i, a) =
+  ! d_i,a, i over u, v and w and a over its coordinates
+  !===================================================================!
+
+  function gradient(body) result(h)
+    class(elastic_body), intent(in) :: body
+    type(continuous_field) :: h(3, size(body % coordinate))
+    integer :: a
+    do a = 1, size(body % coordinate)
+       h(1, a) = body % u % derivative([body % coordinate(a)])
+       h(2, a) = body % v % derivative([body % coordinate(a)])
+       h(3, a) = body % w % derivative([body % coordinate(a)])
+    end do
+  end function gradient
+
+  !===================================================================!
+  ! GREEN'S STRAIN of the gradient h of a displacement, E_ab = (h_ab +
+  ! h_ba + h_ia h_ib) / 2, a and b over the coordinates of the space,
+  ! the columns of h, and i over the components, its rows
+  !===================================================================!
+
+  function green_strain(h) result(e)
+    type(continuous_field), intent(in) :: h(:,:)
+    type(continuous_field) :: e(size(h, 2), size(h, 2))
+    type(continuous_field) :: quadratic
+    integer :: a, b, i
+    do a = 1, size(h, 2)
+       do b = a, size(h, 2)
+          quadratic = h(1, a) * h(1, b)
+          do i = 2, size(h, 1)
+             quadratic = quadratic + h(i, a) * h(i, b)
+          end do
+          e(a, b) = (h(a, b) + h(b, a) + quadratic) / 2.0_dp
+          e(b, a) = e(a, b)
+       end do
+    end do
+  end function green_strain
+
+  !===================================================================!
+  ! THE FIRST STRESS OF PIOLA AND KIRCHHOFF of St Venant and Kirchhoff's
+  ! material at the gradient h of a displacement in three dimensions,
+  ! P = (I + h) S, S = lambda tr E I + 2 mu E, the rate of the energy W
+  ! along h: the divergence of its rows is the force per volume of the
+  ! strain
+  !===================================================================!
+
+  function first_piola(h, modulus, poisson) result(p)
+    type(continuous_field), intent(in) :: h(3,3)
+    real(dp)              , intent(in) :: modulus, poisson
+    type(continuous_field) :: p(3,3)
+    type(continuous_field) :: e(3,3), s(3,3), trace
+    real(dp) :: lambda, mu
+    integer  :: i, a, b
+    call lame(modulus, poisson, lambda, mu)
+    e     = green_strain(h)
+    trace = e(1,1) + e(2,2) + e(3,3)
+    do a = 1, 3
+       do b = 1, 3
+          s(a, b) = (2.0_dp * mu) * e(a, b)
+          if (a == b) s(a, b) = s(a, b) + lambda * trace
+       end do
+    end do
+    do i = 1, 3
+       do b = 1, 3
+          p(i, b) = s(i, b)
+          do a = 1, 3
+             p(i, b) = p(i, b) + h(i, a) * s(a, b)
+          end do
+       end do
+    end do
+  end function first_piola
+
+  !===================================================================!
+  ! THE STRESS of the body, the von Mises function over yield^2: of a
+  ! beam at the four corners of its section and at the middles of its
+  ! long sides, six fields; of a plate at its faces z = -h/2 and h/2,
+  ! two; of a solid, one
+  !===================================================================!
+
+  function stress(body, yield) result(f)
+
+    class(elastic_body), intent(in) :: body
+    real(dp)           , intent(in) :: yield
+    type(continuous_field), allocatable :: f(:)
+
+    type(continuous_field) :: x, slope_v, slope_w, strain, lag, flap, twist
+    type(continuous_field) :: e(3,3), s(3,3), curvature(2,2), z, trace, normal(2,2)
+    real(dp) :: shear, stiffness, lambda, mu
+    integer  :: k, a, b
+
+    shear = body % modulus / (2.0_dp * (1.0_dp + body % poisson))
+    select case (body % kind)
+    case (BODY_BEAM)
+       x       = body % coordinate(1)
+       slope_v = body % v % derivative([x])
+       slope_w = body % w % derivative([x])
+       strain  = body % u % derivative([x]) + (slope_v * slope_v + slope_w * slope_w) / 2.0_dp
+       lag     = (body % chord / 2.0_dp) * body % v % derivative([x, x])
+       flap    = (body % thickness / 2.0_dp) * body % w % derivative([x, x])
+       twist   = shear * body % thickness * body % phi % derivative([x])
+       allocate(f(6))
+       f(1) = (body % modulus * (strain - lag - flap))**2 / yield**2
+       f(2) = (body % modulus * (strain + lag - flap))**2 / yield**2
+       f(3) = (body % modulus * (strain - lag + flap))**2 / yield**2
+       f(4) = (body % modulus * (strain + lag + flap))**2 / yield**2
+       f(5) = ((body % modulus * (strain - flap))**2 + 3.0_dp * twist**2) / yield**2
+       f(6) = ((body % modulus * (strain + flap))**2 + 3.0_dp * twist**2) / yield**2
+    case (BODY_PLATE)
+       e(1:2, 1:2) = green_strain(body % gradient())
+       do a = 1, 2
+          do b = 1, 2
+             curvature(a, b) = body % w % derivative([body % coordinate(a), body % coordinate(b)])
+          end do
+       end do
+       stiffness = body % modulus / (1.0_dp - body % poisson**2)
+       allocate(f(2))
+       do k = 1, 2
+          z = (real(2 * k - 3, dp) / 2.0_dp) * body % thickness
+          do a = 1, 2
+             do b = 1, 2
+                normal(a, b) = e(a, b) - z * curvature(a, b)
+             end do
+          end do
+          s(1,1) = stiffness * (normal(1,1) + body % poisson * normal(2,2))
+          s(2,2) = stiffness * (normal(2,2) + body % poisson * normal(1,1))
+          s(1,2) = (2.0_dp * shear) * normal(1,2)
+          f(k) = (s(1,1)**2 + s(2,2)**2 - s(1,1) * s(2,2) + 3.0_dp * s(1,2)**2) / yield**2
+       end do
+    case (BODY_SOLID)
+       call lame(body % modulus, body % poisson, lambda, mu)
+       e     = green_strain(body % gradient())
+       trace = e(1,1) + e(2,2) + e(3,3)
+       do a = 1, 3
+          do b = 1, 3
+             s(a, b) = (2.0_dp * mu) * e(a, b)
+             if (a == b) s(a, b) = s(a, b) + lambda * trace
+          end do
+       end do
+       allocate(f(1))
+       f(1) = (((s(1,1) - s(2,2))**2 + (s(2,2) - s(3,3))**2 + (s(3,3) - s(1,1))**2) / 2.0_dp &
+            & + 3.0_dp * (s(1,2)**2 + s(2,3)**2 + s(1,3)**2)) / yield**2
+    end select
+
+  end function stress
+
+end module operation_elasticity

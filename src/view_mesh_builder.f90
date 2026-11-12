@@ -48,6 +48,7 @@ module view_mesh_builder
   public :: mesh_of_nodes
   public :: mesh_of_patch
   public :: mesh_of_patches
+  public :: mesh_of_lattice
 
 contains
 
@@ -251,6 +252,146 @@ contains
        if (all(b /= a(k))) same_set = .false.
     end do
   end function same_set
+
+  !===================================================================!
+  ! Returns the mesh of the box [lower, upper] cut into a lattice of
+  ! divisions(a) equal cells along each axis a: the points of a line in
+  ! one dimension (mesh_from_points), quadrangles in two and hexahedra
+  ! in three, each over its vertices in gmsh's order, the first axis
+  ! inner, its faces derived from them and from its boundary faces, the
+  ! segments or the quadrangles of its sides, each side's faces named
+  ! lower_x, upper_x, lower_y, upper_y, lower_z or upper_z,
+  !
+  !      4 --- 3        8 --- 7
+  !      |     |       /|    /|
+  !      1 --- 2      5 --- 6 |      the upper face over the lower
+  !                   | 4 --|-3
+  !                   |/    |/
+  !                   1 --- 2
+  !
+  ! Invalid input: a box of more than three dimensions, or of upper not
+  ! above lower, or a division below one.
+  !===================================================================!
+
+  impure type(mesh) function mesh_of_lattice(lower, upper, divisions) result(m)
+
+    real(dp), intent(in) :: lower(:), upper(:)
+    integer , intent(in) :: divisions(:)
+
+    integer , parameter   :: kinds(3) = [1, 3, 5], counts(3) = [2, 4, 8]
+    character(len=7), parameter :: sides(6) = ['lower_x', 'upper_x', 'lower_y', 'upper_y', 'lower_z', 'upper_z']
+    real(dp), allocatable :: vertices(:,:)
+    integer , allocatable :: cell_vertices(:,:), num_cell_vertices(:), cell_types(:), cell_tags(:)
+    integer , allocatable :: face_vertices(:,:), num_face_vertices(:), face_tags(:), face_types(:)
+    integer , allocatable :: vertex_cells(:,:), num_vertex_cells(:), face_cells(:,:), num_face_cells(:)
+    integer , allocatable :: bface_vertices(:,:), bnum_face_vertices(:), bface_tags(:), bface_types(:), others(:)
+    character(len=64), allocatable :: etags(:)
+    integer               :: d, n(3), index(3), corner(3, 4), nv, nc, nb, i, j, k, c, v, a, side, f, num_faces
+
+    d = size(divisions)
+    if (d < 1 .or. d > 3 .or. size(lower) /= d .or. size(upper) /= d) then
+       error stop 'view_mesh_builder: a lattice is of a box of one, two or three dimensions'
+    end if
+    if (any(upper <= lower) .or. any(divisions < 1)) then
+       error stop 'view_mesh_builder: a lattice is of a box of upper above lower, a division or more an axis'
+    end if
+    if (d == 1) then
+       m = mesh_from_points([(lower(1) + (upper(1) - lower(1)) * real(i, dp) / divisions(1), i = 0, divisions(1))])
+       return
+    end if
+
+    n = 0
+    n(1:d) = divisions
+    nv = product(n(1:d) + 1)
+    nc = product(n(1:d))
+    allocate(vertices(d, nv))
+    allocate(cell_vertices(counts(d), nc), source=0)
+    allocate(cell_types(nc), source=kinds(d))
+    allocate(cell_tags(nc), source=1)
+    allocate(num_cell_vertices(nc), source=counts(d))
+    do k = 0, n(3)
+       do j = 0, n(2)
+          do i = 0, n(1)
+             v     = vertex(i, j, k)
+             index = [i, j, k]
+             vertices(:, v) = lower + (upper - lower) * real(index(1:d), dp) / real(n(1:d), dp)
+          end do
+       end do
+    end do
+    c = 0
+    do k = 0, max(n(3) - 1, 0)
+       do j = 0, n(2) - 1
+          do i = 0, n(1) - 1
+             c = c + 1
+             cell_vertices(1:4, c) = [vertex(i, j, k), vertex(i + 1, j, k), vertex(i + 1, j + 1, k), vertex(i, j + 1, k)]
+             if (d == 3) cell_vertices(5:8, c) = [vertex(i, j, k + 1), vertex(i + 1, j, k + 1), &
+                  & vertex(i + 1, j + 1, k + 1), vertex(i, j + 1, k + 1)]
+          end do
+       end do
+    end do
+
+    ! the boundary faces: on each side a = lower or upper of each axis,
+    ! the face of every cell of the layer next to it, its corners the
+    ! square the other axes span from the cell's corner on the side
+    nb = 0
+    do a = 1, d
+       nb = nb + 2 * nc / n(a)
+    end do
+    allocate(bface_vertices(counts(d - 1), nb), source=0)
+    allocate(bnum_face_vertices(nb), source=counts(d - 1))
+    allocate(bface_types(nb), source=kinds(d - 1))
+    allocate(bface_tags(nb), source=0)
+    f = 0
+    do a = 1, d
+       others = pack([1, 2, 3], [1, 2, 3] /= a .and. [1, 2, 3] <= d)
+       do side = 0, 1
+          do k = 0, max(n(3) - 1, 0)
+             do j = 0, n(2) - 1
+                do i = 0, n(1) - 1
+                   index = [i, j, k]
+                   if (index(a) /= 0) cycle
+                   index(a) = side * n(a)
+                   f = f + 1
+                   bface_tags(f) = 2 * (a - 1) + side + 1
+                   corner = spread(index, 2, 4)
+                   corner(others(1), 2) = corner(others(1), 2) + 1
+                   if (d == 3) then
+                      corner(others(1), 3) = corner(others(1), 3) + 1
+                      corner(others(2), 3) = corner(others(2), 3) + 1
+                      corner(others(2), 4) = corner(others(2), 4) + 1
+                   end if
+                   do v = 1, counts(d - 1)
+                      bface_vertices(v, f) = vertex(corner(1, v), corner(2, v), corner(3, v))
+                   end do
+                end do
+             end do
+          end do
+       end do
+    end do
+
+    call derive_faces(d, nv, nc, cell_vertices, num_cell_vertices, cell_types, cell_tags, &
+         & nb, bface_vertices, bnum_face_vertices, bface_tags, bface_types, num_faces, face_vertices, &
+         & num_face_vertices, face_tags, face_types)
+    call transpose_padded(cell_vertices, num_cell_vertices, nv, vertex_cells, num_vertex_cells)
+    call derive_face_cells(num_faces, face_vertices, num_face_vertices, cell_vertices, num_cell_vertices, &
+         & vertex_cells, num_vertex_cells, face_cells, num_face_cells)
+    allocate(etags(num_faces))
+    etags = ''
+    do f = 1, num_faces
+       if (num_face_cells(f) < 2 .and. face_tags(f) > 0) etags(f) = sides(face_tags(f))
+    end do
+    m = mesh_from_incidence(d, vertices, cell_vertices, num_cell_vertices, face_vertices, num_face_vertices, &
+         & face_cells, num_face_cells, etags, cell_types=cell_types)
+
+  contains
+
+    ! the number of the vertex (i, j, k), the first axis inner
+    pure integer function vertex(i, j, k)
+      integer, intent(in) :: i, j, k
+      vertex = 1 + i + (n(1) + 1) * (j + (n(2) + 1) * k)
+    end function vertex
+
+  end function mesh_of_lattice
 
   !===================================================================!
   ! Returns the vertex-centred mesh of points on a line, ascending.

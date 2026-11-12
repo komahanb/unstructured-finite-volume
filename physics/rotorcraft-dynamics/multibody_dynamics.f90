@@ -150,15 +150,17 @@
 ! summed over the joints' conditions and each body's norm, zero for
 ! an exact motion and of the family's order for a computed one.
 !
-! A BLADE AS A BEAM (beam) is a field of time and of its span x, in
-! the axes of the body it is fixed to: on a manifold of time and of
-! the span, the bodies' coordinates and the multipliers are unknowns
-! of time alone. The blade's density is a density over the span, in
-! the body's velocities, and the law of a coordinate's acceleration it
-! reads gains the integral over the span of dL/dq - D(dL/dv) there;
-! the laws of the blade's fields are the stationarity of that density
-! along x less D(dL/df_t), the outer derivatives along x read by the
-! elements as fluxes. At the first instant it is at rest in the
+! AN ELASTIC PART (elastic), a blade as a beam, a plate or a solid of
+! operation_elasticity, is a deformation, fields of time and of its
+! region, the span x, the chord y and the thickness z as its kind
+! reads them, in the axes of the body it is fixed to: on a manifold of
+! time and of the region, the bodies' coordinates and the multipliers
+! are unknowns of time alone. The part's density is a density over
+! its region, in the body's velocities, and the law of a coordinate's
+! acceleration it reads gains the integral over the region of
+! dL/dq - D(dL/dv) there; the laws of the part's deformation are the
+! stationarity of that density along the region's coordinates less
+! D(dL/df_t), the outer derivatives read by the basis as fluxes. At the first instant it is at rest in the
 ! body's axes and not accelerated there: its data are its fields'
 ! rates and accelerations, and its law of motion gives its fields,
 ! the blade's equilibrium in the turning body, stretched and bent by
@@ -168,10 +170,10 @@
 ! there, their rates and their accelerations zero: at the first
 ! instant, where no relation of the family joins the levels, the
 ! acceleration's level takes the row of the law at the root, so that
-! the root's reaction loads the body from the first instant on. Its thickness
-! is a field of the span and of the design; its stress (stress) the
-! von Mises function at the corners of its section and at the middles
-! of its long sides.
+! the root's reaction loads the body from the first instant on. The
+! thickness of a beam or a plate is a field of the span and of the
+! design; its stress (stress, operation_elasticity) the von Mises
+! function of each kind.
 !
 ! A TABLE OF BODIES is read from a file of one body a line, a line
 ! that begins with # aside: the name, the name of a surface mesh, the
@@ -202,11 +204,13 @@ module multibody_dynamics
   use operation_expression, only : expression, jet_form
   use view_paraview_writer, only : paraview_writer, time_series
   use util_factorisation  , only : dense_factorisation
+  use token_identity      , only : token
+  use operation_elasticity, only : elastic_body, BODY_BEAM
 
   implicit none
 
   private
-  public :: rigid_body, beam_blade, mechanism, body_table, surface, joint_conditions
+  public :: rigid_body, mechanism, body_table, surface, joint_conditions
   public :: spherical, revolute, cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors
 
   ! a body, and its number among the bodies of its mechanism: its
@@ -229,16 +233,25 @@ module multibody_dynamics
      procedure :: potential_energy
   end type rigid_body
 
-  ! a blade as a beam in the axes of the body it is fixed to: its root
-  ! and its axes - span, chord, thickness - in that body's reference
-  ! axes, its section, and its fields of time and span
-  type :: beam_blade
-     character(len=:), allocatable :: name
-     real(dp) :: root(3) = 0.0_dp, axes(3,3) = 0.0_dp, chord = 0.0_dp, modulus = 0.0_dp, shear = 0.0_dp
-     type(continuous_field) :: x, thickness, u, v, w, phi
-   contains
-     procedure :: stress
-  end type beam_blade
+  ! an elastic part fixed to a body: the elastic body, its root and its
+  ! axes - span, chord, thickness - in that body's reference axes, the
+  ! body, and the number of the density over its space it adds to
+  type :: elastic_part
+     type(elastic_body) :: body
+     real(dp) :: root(3) = 0.0_dp, axes(3,3) = 0.0_dp
+     type(rigid_body) :: base
+     integer :: group = 0
+  end type elastic_part
+
+  ! the density over the space of one manifold, summed over the elastic
+  ! parts on it: the manifold, the density, the coordinates of the
+  ! space and the space factor
+  type :: distributed_density
+     type(token) :: on
+     type(continuous_field) :: density
+     type(continuous_field), allocatable :: coordinate(:)
+     type(continuous_manifold) :: space
+  end type distributed_density
 
   ! the points of a surface in the reference configuration, and its
   ! cells: their points, padded to four, their counts and their gmsh
@@ -270,9 +283,10 @@ module multibody_dynamics
 
   ! the roles of an unknown's law: of a coordinate, its velocity and
   ! its acceleration; of a condition's three multipliers, the condition
-  ! c, its rate Dc and its second rate D^2 c; of a field of the span
+  ! c, its rate Dc and its second rate D^2 c; of a field of the
+  ! deformation of an elastic part
   integer, parameter :: ROLE_COORDINATE = 1, ROLE_VELOCITY = 2, ROLE_ACCELERATION = 3
-  integer, parameter :: ROLE_CONDITION = 4, ROLE_RATE = 5, ROLE_SECOND_RATE = 6, ROLE_SPAN = 7
+  integer, parameter :: ROLE_CONDITION = 4, ROLE_RATE = 5, ROLE_SECOND_RATE = 6, ROLE_DEFORMATION = 7
 
   type :: mechanism
      type(continuous_field) :: t
@@ -302,31 +316,31 @@ module multibody_dynamics
      ! and the weight of its kinematic laws; every condition, of the
      ! bodies' norms and of the joints, with the multipliers of its
      ! three levels, mu of c, nu of Dc and the reaction of D^2 c; the
-     ! fields of the span; and the role of each unknown's law with its
-     ! place among those of its role
+     ! fields of the elastic parts' deformation, with the part of each;
+     ! and the role of each unknown's law with its place among those of
+     ! its role
      type(continuous_field), allocatable :: coordinate(:), velocity(:), acceleration(:)
      real(dp)              , allocatable :: weight(:)
      type(continuous_field), allocatable :: condition(:), condition_mu(:), condition_nu(:), reaction(:)
-     type(continuous_field), allocatable :: span_field(:)
+     type(continuous_field), allocatable :: deformation(:)
+     integer               , allocatable :: deformed_part(:)
      integer               , allocatable :: role(:), place(:)
-     ! the density over the span of the blades as beams, the span
-     ! coordinate and the space factor, the unknowns of time and span,
-     ! and the conditions at the root
-     type(continuous_field) :: distributed, x
-     type(continuous_manifold) :: space
-     logical :: spread = .false.
+     ! the elastic parts, the densities over the spaces of their
+     ! manifolds, which of the unknowns are of space, and the
+     ! conditions at the roots
+     type(elastic_part)       , allocatable :: parts(:)
+     type(distributed_density), allocatable :: densities(:)
      logical, allocatable :: of_space(:)
      type(continuous_field), allocatable :: root(:)
-     ! the bodies drawn, and the surface of each; the blades as beams
-     ! drawn, the body each is fixed to and its surface
+     ! the bodies drawn, and the surface of each; the elastic parts
+     ! drawn, by their numbers, and the surface of each
      type(rigid_body), allocatable :: drawn(:)
      type(surface)   , allocatable :: surfaces(:)
-     type(beam_blade), allocatable :: drawn_beams(:)
-     type(rigid_body), allocatable :: beam_bodies(:)
-     type(surface)   , allocatable :: beam_surfaces(:)
+     integer         , allocatable :: drawn_parts(:)
+     type(surface)   , allocatable :: part_surfaces(:)
    contains
      procedure :: body
-     procedure :: beam
+     procedure :: elastic
      procedure :: joint
      procedure :: force
      procedure :: rate_of_work
@@ -336,7 +350,7 @@ module multibody_dynamics
      procedure :: estimate
      procedure, private :: time_unknown
      procedure :: draw_with
-     procedure :: draw_beam_with
+     procedure :: draw_elastic_with
      procedure :: draw
   end type mechanism
 
@@ -372,12 +386,13 @@ contains
     this % pairs    = 0.0_dp * t
     this % frame    = 0.0_dp * t
     allocate(this % unknowns(0), this % initial(0), this % guess(0), this % drawn(0), this % surfaces(0))
-    allocate(this % of_space(0), this % root(0), this % drawn_beams(0), this % beam_bodies(0), this % beam_surfaces(0))
+    allocate(this % of_space(0), this % root(0), this % parts(0), this % densities(0), this % drawn_parts(0), &
+         & this % part_surfaces(0))
     allocate(this % bodies(0), this % stated_velocity(6, 0), this % velocity_row(0), this % corrected(0), &
          & this % rate(12, 0), this % explicit(0), this % rate_bodies(2, 0), this % joints(0))
     allocate(this % coordinate(0), this % velocity(0), this % acceleration(0), this % weight(0), &
          & this % condition(0), this % condition_mu(0), this % condition_nu(0), this % reaction(0), &
-         & this % span_field(0), this % role(0), this % place(0))
+         & this % deformation(0), this % deformed_part(0), this % role(0), this % place(0))
 
   end function create_mechanism
 
@@ -784,79 +799,60 @@ contains
   end subroutine restate_velocities
 
   !===================================================================!
-  ! A BLADE AS A BEAM in the axes of the body it is fixed to: the
-  ! displacement u along its span, v along its chord and w along its
-  ! thickness, and its twist phi about its span, fields of time and of
-  ! the span x, declared on the manifold under the blade's name. The
-  ! centre of the section at x is root + (x + u) e_s + v e_c + w e_f
-  ! in the body's reference axes, which the body moves; the section, of
-  ! chord c and thickness h, is of the density rho and the moduli E and
-  ! nu. The blade's density over the span is the kinetic energy of the
-  ! section - of its centre, at the rate Dp along the motion (rate_of),
-  ! and of its turning at the body's angular velocity and the twist's
-  ! rate about e_s with the section's moments of inertia - less its
-  ! strain energy and its potential energy:
+  ! AN ELASTIC PART fixed to a body: an elastic body (operation_
+  ! elasticity), a beam, a plate or a solid, its fields of time and of
+  ! the space of its manifold, in the axes of the body it is fixed to,
+  ! its point X + d at root + (X + d)_s e_s + (X + d)_c e_c + (X + d)_f
+  ! e_f in the body's reference axes, which the body moves. Its density
+  ! over its space is the kinetic energy of its point at the rate Dp
+  ! along the motion (rate_of), and of its turning, at the body's
+  ! angular velocity and the rate of its own rotation, with the moments
+  ! of inertia its space does not resolve, less its strain energy and
+  ! its potential energy,
   !
-  !      rho A |Dp|^2/2 + w.J w/2 - EA eps^2/2 - EI_f w_xx^2/2
-  !        - EI_c v_xx^2/2 - GJ phi_x^2/2 + rho A g.p,
+  !      m |Dp|^2/2 + w.J w/2 - W + m g.p,
   !
-  ! the axial strain to second order in the slopes, eps = u_x + (v_x^2
-  ! + w_x^2)/2, which stiffens the turning blade; A = c h, EI_f = E c
-  ! h^3/12, EI_c = E h c^3/12, GJ = G (1 - 0.63 h/c) c h^3/3 of the thin
-  ! rectangle, G = E/(2 (1 + nu)). The thickness h is a field of the
-  ! span and of the design, the chord a number. At the root the blade
-  ! is fixed to the body, u, v, w, phi, v_x and w_x zero; it begins at
-  ! rest in the body's axes, and its estimate is zero.
+  ! m its mass per unit of its measure and W its strain energy. The
+  ! densities of the parts on one manifold are summed, one density over
+  ! that manifold's space. At the root, where the program states its
+  ! conditions, the part's clamp is zero at each level, its fields, their
+  ! rates and their accelerations; it begins at rest in the body's axes,
+  ! and its estimate is zero.
   !===================================================================!
 
-  subroutine beam(this, omega, blade, b, name, x, root, axes, density, modulus, poisson, chord, thickness)
+  subroutine elastic(this, omega, body, b, root, axes)
 
     class(mechanism)         , intent(inout) :: this
     type(continuous_manifold), intent(inout) :: omega
-    type(beam_blade)         , intent(out)   :: blade
+    type(elastic_body)       , intent(in)    :: body
     type(rigid_body)         , intent(in)    :: b
-    character(len=*)         , intent(in)    :: name
-    type(continuous_field)   , intent(in)    :: x, thickness
-    real(dp)                 , intent(in)    :: root(3), axes(3,3), density, modulus, poisson, chord
+    real(dp)                 , intent(in)    :: root(3), axes(3,3)
 
-    type(continuous_field) :: centre(3), p(3), rate, turning(3), body_rate(3), slope_v, slope_w, strain, energy
-    type(continuous_field) :: zero, area, moments(3), inertia
-    real(dp) :: shear
-    logical  :: stated
-    integer  :: k, i, j
+    type(elastic_part) :: part
+    type(continuous_field) :: position(3), centre(3), p(3), rate, turning(3), body_rate(3), own(3), energy
+    type(continuous_field) :: zero, inertia
+    logical :: stated
+    integer :: k, i, j, n, g
 
-    blade % name      = name
-    blade % root      = root
-    blade % axes      = axes
-    blade % chord     = chord
-    blade % modulus   = modulus
-    blade % shear     = modulus / (2.0_dp * (1.0_dp + poisson))
-    blade % x         = x
-    blade % thickness = thickness
-    blade % u   = omega % unknown(name // '_u')
-    blade % v   = omega % unknown(name // '_v')
-    blade % w   = omega % unknown(name // '_w')
-    blade % phi = omega % unknown(name // '_phi')
-    this % unknowns = [this % unknowns, blade % u, blade % v, blade % w, blade % phi]
-    this % of_space = [this % of_space, .true., .true., .true., .true.]
-    this % role     = [this % role, (ROLE_SPAN, k = 1, 4)]
-    this % place    = [this % place, (size(this % span_field) + k, k = 1, 4)]
-    this % span_field = [this % span_field, blade % u, blade % v, blade % w, blade % phi]
-    this % x     = x
-    this % space = omega % space()
+    part % body = body
+    part % root = root
+    part % axes = axes
+    part % base = b
+    n = size(body % unknowns)
+    do k = 1, n
+       this % unknowns   = [this % unknowns, body % unknowns(k)]
+       this % of_space   = [this % of_space, .true.]
+       this % role       = [this % role, ROLE_DEFORMATION]
+       this % place      = [this % place, size(this % deformation) + 1]
+       this % deformation = [this % deformation, body % unknowns(k)]
+       this % deformed_part  = [this % deformed_part, size(this % parts) + 1]
+    end do
 
-    ! the section: its area, its moments of inertia per length about the
-    ! span, the chord and the thickness
-    area       = chord * thickness
-    shear      = modulus / (2.0_dp * (1.0_dp + poisson))
-    moments(1) = density * ((chord * thickness**3 + thickness * chord**3) / 12.0_dp)
-    moments(2) = density * (chord * thickness**3 / 12.0_dp)
-    moments(3) = density * (thickness * chord**3 / 12.0_dp)
-
-    ! the centre of the section and where the body moves it; its
-    ! kinetic energy and that of the section's turning
+    ! its point and where the body moves it; the kinetic energy of the
+    ! point and that of the turning
+    position = body % position()
     do k = 1, 3
-       centre(k) = root(k) + axes(k, 1) * (x + blade % u) + axes(k, 2) * blade % v + axes(k, 3) * blade % w
+       centre(k) = root(k) + axes(k, 1) * position(1) + axes(k, 2) * position(2) + axes(k, 3) * position(3)
     end do
     p = b % moved(centre)
     rate   = this % rate_of(p(1))
@@ -865,12 +861,16 @@ contains
        rate   = this % rate_of(p(k))
        energy = energy + rate * rate
     end do
-    energy    = (density * area / 2.0_dp) * energy
+    energy    = (body % mass / 2.0_dp) * energy
     body_rate = b % angular_velocity()
-    rate      = blade % phi % derivative([this % t])
+    do j = 1, 3
+       if (body % turning(j)) own(j) = body % rotation(j) % derivative([this % t])
+    end do
     do k = 1, 3
        turning(k) = body_rate(k)
-       if (axes(k, 1) /= 0.0_dp) turning(k) = turning(k) + axes(k, 1) * rate
+       do j = 1, 3
+          if (body % turning(j) .and. axes(k, j) /= 0.0_dp) turning(k) = turning(k) + axes(k, j) * own(j)
+       end do
     end do
     ! the moments of inertia in the body's reference axes, J_ij the sum
     ! of the moments about the axes k with a_ik a_jk nonzero
@@ -878,11 +878,12 @@ contains
        do j = i, 3
           stated = .false.
           do k = 1, 3
+             if (.not. body % rotary(k)) cycle
              if (axes(i, k) * axes(j, k) == 0.0_dp) cycle
              if (stated) then
-                inertia = inertia + moments(k) * (axes(i, k) * axes(j, k))
+                inertia = inertia + body % moments(k) * (axes(i, k) * axes(j, k))
              else
-                inertia = moments(k) * (axes(i, k) * axes(j, k))
+                inertia = body % moments(k) * (axes(i, k) * axes(j, k))
                 stated  = .true.
              end if
           end do
@@ -896,75 +897,49 @@ contains
     end do
 
     ! less the strain energy, and the potential energy in gravity
-    slope_v = blade % v % derivative([x])
-    slope_w = blade % w % derivative([x])
-    strain  = blade % u % derivative([x]) + (slope_v * slope_v + slope_w * slope_w) / 2.0_dp
-    energy  = energy - (modulus * area / 2.0_dp) * strain * strain &
-         & - (modulus * chord * thickness**3 / 24.0_dp) * blade % w % derivative([x, x])**2 &
-         & - (modulus * thickness * chord**3 / 24.0_dp) * blade % v % derivative([x, x])**2 &
-         & - (shear * (1.0_dp - 0.63_dp * thickness / chord) * chord * thickness**3 / 6.0_dp) &
-         & * blade % phi % derivative([x])**2 + (density * area) * combination(this % gravity, p)
-    if (this % spread) then
-       this % distributed = this % distributed + energy
+    energy = energy - body % energy + body % mass * combination(this % gravity, p)
+
+    ! summed with the densities of the parts on its manifold
+    g = 0
+    do k = 1, size(this % densities)
+       if (this % densities(k) % on % matches(body % u % on)) g = k
+    end do
+    if (g == 0) then
+       this % densities = [this % densities, distributed_density(body % u % on, energy, body % coordinate, omega % space())]
+       g = size(this % densities)
     else
-       this % distributed = energy
-       this % spread      = .true.
+       this % densities(g) % density = this % densities(g) % density + energy
     end if
+    part % group = g
+    this % parts = [this % parts, part]
 
     ! at the first instant at rest in the body's axes and not
     ! accelerated there, so that its law of motion gives its
     ! equilibrium in the turning body, stretched and bent by the
-    ! turning and by gravity; fixed to the body at the root, at each
-    ! level, the displacements and slopes, their rates and their
-    ! accelerations zero there; the estimate zero
-    this % initial = [this % initial, blade % u % derivative([this % t]), blade % v % derivative([this % t]), &
-         & blade % w % derivative([this % t]), blade % phi % derivative([this % t]), &
-         & blade % u % derivative([this % t, this % t]), blade % v % derivative([this % t, this % t]), &
-         & blade % w % derivative([this % t, this % t]), blade % phi % derivative([this % t, this % t])]
-    this % root = [this % root, blade % u, blade % v, blade % w, blade % phi, slope_v, slope_w, &
-         & blade % u % derivative([this % t]), blade % v % derivative([this % t]), &
-         & blade % w % derivative([this % t]), blade % phi % derivative([this % t]), &
-         & blade % v % derivative([x, this % t]), blade % w % derivative([x, this % t]), &
-         & blade % u % derivative([this % t, this % t]), blade % v % derivative([this % t, this % t]), &
-         & blade % w % derivative([this % t, this % t]), blade % phi % derivative([this % t, this % t]), &
-         & blade % v % derivative([x, this % t, this % t]), blade % w % derivative([x, this % t, this % t])]
+    ! turning and by gravity; its clamp zero at the root at each level,
+    ! the fields, their rates and their accelerations; the estimate
+    ! zero
+    do k = 1, n
+       this % initial = [this % initial, body % unknowns(k) % derivative([this % t])]
+    end do
+    do k = 1, n
+       this % initial = [this % initial, body % unknowns(k) % derivative([this % t, this % t])]
+    end do
+    do k = 1, size(body % clamp)
+       this % root = [this % root, body % clamp(k)]
+    end do
+    do k = 1, size(body % clamp)
+       this % root = [this % root, body % clamp(k) % derivative([this % t])]
+    end do
+    do k = 1, size(body % clamp)
+       this % root = [this % root, body % clamp(k) % derivative([this % t, this % t])]
+    end do
     zero = continuous_field(omega, [0.0_dp])
-    this % guess = [this % guess, zero, zero, zero, zero]
+    do k = 1, n
+       this % guess = [this % guess, zero]
+    end do
 
-  end subroutine beam
-
-  !===================================================================!
-  ! THE STRESS OF A BLADE AS A BEAM, the von Mises function (sigma^2 +
-  ! 3 tau^2) / sigma_y^2 of the yield stress sigma_y at the four
-  ! corners of its section and at the middles of its long sides,
-  ! fields of time and of the span: sigma = E (eps - y v_xx - z w_xx)
-  ! the normal stress at the offsets y along the chord and z along the
-  ! thickness, tau = G h phi_x the shear of the twist, at the middles
-  ! of the long sides, zero at the corners.
-  !===================================================================!
-
-  function stress(blade, yield) result(f)
-
-    class(beam_blade), intent(in) :: blade
-    real(dp)         , intent(in) :: yield
-    type(continuous_field) :: f(6)
-
-    type(continuous_field) :: slope_v, slope_w, strain, lag, flap, shear
-
-    slope_v = blade % v % derivative([blade % x])
-    slope_w = blade % w % derivative([blade % x])
-    strain  = blade % u % derivative([blade % x]) + (slope_v * slope_v + slope_w * slope_w) / 2.0_dp
-    lag     = (blade % chord / 2.0_dp) * blade % v % derivative([blade % x, blade % x])
-    flap    = (blade % thickness / 2.0_dp) * blade % w % derivative([blade % x, blade % x])
-    shear   = blade % shear * blade % thickness * blade % phi % derivative([blade % x])
-    f(1) = (blade % modulus * (strain - lag - flap))**2 / yield**2
-    f(2) = (blade % modulus * (strain + lag - flap))**2 / yield**2
-    f(3) = (blade % modulus * (strain - lag + flap))**2 / yield**2
-    f(4) = (blade % modulus * (strain + lag + flap))**2 / yield**2
-    f(5) = ((blade % modulus * (strain - flap))**2 + 3.0_dp * shear**2) / yield**2
-    f(6) = ((blade % modulus * (strain + flap))**2 + 3.0_dp * shear**2) / yield**2
-
-  end function stress
+  end subroutine elastic
 
   subroutine add(this, term)
     type(mechanism)       , intent(inout) :: this
@@ -993,11 +968,11 @@ contains
   ! summed over the conditions, L the density, the bodies' kinetic
   ! energy in the velocities less their potential energy, and D the
   ! rate along the motion the laws state (rate_of). Of an unknown of
-  ! time alone the density over the span reads, the integral over the
-  ! span of dL/dq - D(dL/dv) of that density is added; of a field f of
-  ! time and span, the stationarity of the density over the span along
-  ! x less D(dL/df_t), the outer derivatives along x read by the
-  ! elements as fluxes.
+  ! time alone the density over a region reads, the integral over the
+  ! region of dL/dq - D(dL/dv) of that density is added; of a field f
+  ! of the deformation of an elastic part, the stationarity of the
+  ! density over its region along the region's coordinates less
+  ! D(dL/df_t), the outer derivatives read by the basis as fluxes.
   !===================================================================!
 
   function laws(this) result(equations)
@@ -1007,10 +982,11 @@ contains
 
     type(continuous_field), allocatable :: slope(:,:), rate(:)
     type(continuous_field) :: law, term, f
-    type(expression) :: form, spread_form
+    type(expression) :: form
+    type(expression), allocatable :: spread_form(:)
     logical, allocatable :: reads(:,:)
     logical :: begun
-    integer :: i, j, k, nc, nq
+    integer :: i, j, k, g, nc, nq
 
     ! the rows G of the conditions, and their rates Dc
     nc = size(this % condition)
@@ -1029,7 +1005,10 @@ contains
           call accumulate(rate(i), this % condition(i) % partial(this % t), begun)
        end if
     end do
-    if (this % spread) spread_form = jet_form(this % distributed % component(1))
+    allocate(spread_form(size(this % densities)))
+    do g = 1, size(this % densities)
+       spread_form(g) = jet_form(this % densities(g) % density % component(1))
+    end do
 
     allocate(equations(size(this % unknowns)))
     do k = 1, size(this % unknowns)
@@ -1059,19 +1038,23 @@ contains
           do j = 1, nc
              if (reads(j, i)) law = law + this % reaction(j) * slope(j, i)
           end do
-          if (this % spread) then
-             if (spread_form % highest_order_read(this % coordinate(i) % index(1)) >= 0 .or. &
-                  & spread_form % highest_order_read(this % velocity(i) % index(1)) >= 0) then
-                term = this % distributed % partial(this % coordinate(i)) &
-                     & - this % rate_of(this % distributed % partial(this % velocity(i)))
-                law  = law + integral(term, over=this % space)
-             end if
-          end if
+          do g = 1, size(this % densities)
+             associate (density => this % densities(g) % density)
+               if (spread_form(g) % highest_order_read(this % coordinate(i) % index(1)) >= 0 .or. &
+                    & spread_form(g) % highest_order_read(this % velocity(i) % index(1)) >= 0) then
+                  term = density % partial(this % coordinate(i)) - this % rate_of(density % partial(this % velocity(i)))
+                  law  = law + integral(term, over=this % densities(g) % space)
+               end if
+             end associate
+          end do
           equations(k) = law
-       case (ROLE_SPAN)
-          f = this % span_field(i)
-          equations(k) = this % distributed % stationarity(f, [this % x]) &
-               & - this % rate_of(this % distributed % partial(f % derivative([this % t])))
+       case (ROLE_DEFORMATION)
+          f = this % deformation(i)
+          g = this % parts(this % deformed_part(i)) % group
+          associate (density => this % densities(g) % density)
+            equations(k) = density % stationarity(f, this % densities(g) % coordinate) &
+                 & - this % rate_of(density % partial(f % derivative([this % t])))
+          end associate
        end select
     end do
 
@@ -1081,7 +1064,7 @@ contains
   ! THE RATE OF A FIELD along the motion the laws state: its partial in
   ! time, and its partials in the coordinates times their velocities,
   ! in the velocities times their accelerations, and in the fields of
-  ! the span and their rates times the rates of those,
+  ! the deformation and their rates times the rates of those,
   !
   !      De = de/dt + de/dq v + de/dv w + de/df f_t + de/df_t f_tt,
   !
@@ -1111,9 +1094,9 @@ contains
           call accumulate(d, e % partial(this % velocity(j)) * this % acceleration(j), begun)
        end if
     end do
-    do j = 1, size(this % span_field)
-       o = form % highest_order_read(this % span_field(j) % index(1))
-       associate (f => this % span_field(j))
+    do j = 1, size(this % deformation)
+       o = form % highest_order_read(this % deformation(j) % index(1))
+       associate (f => this % deformation(j))
          if (o >= 0) call accumulate(d, e % partial(f) * f % derivative([this % t]), begun)
          if (o >= 1) call accumulate(d, e % partial(f % derivative([this % t])) * f % derivative([this % t, this % t]), &
               & begun)
@@ -1194,15 +1177,19 @@ contains
     this % surfaces = [this % surfaces, s]
   end subroutine draw_with
 
-  subroutine draw_beam_with(this, blade, b, s)
-    class(mechanism), intent(inout) :: this
-    type(beam_blade), intent(in)    :: blade
-    type(rigid_body), intent(in)    :: b
-    type(surface)   , intent(in)    :: s
-    this % drawn_beams   = [this % drawn_beams, blade]
-    this % beam_bodies   = [this % beam_bodies, b]
-    this % beam_surfaces = [this % beam_surfaces, s]
-  end subroutine draw_beam_with
+  ! draws the elastic part of the body's name with the surface s, in
+  ! the reference axes of the body it is fixed to
+  subroutine draw_elastic_with(this, body, s)
+    class(mechanism)  , intent(inout) :: this
+    type(elastic_body), intent(in)    :: body
+    type(surface)     , intent(in)    :: s
+    integer :: m
+    do m = 1, size(this % parts)
+       if (this % parts(m) % body % name /= body % name) cycle
+       this % drawn_parts   = [this % drawn_parts, m]
+       this % part_surfaces = [this % part_surfaces, s]
+    end do
+  end subroutine draw_elastic_with
 
   subroutine draw(this, solution, name, every)
 
@@ -1228,7 +1215,7 @@ contains
 
     if (this_image() /= 1) return
     nr = size(this % drawn)
-    nb = size(this % drawn_beams)
+    nb = size(this % drawn_parts)
     ! the coordinates of the bodies drawn, and of the bodies the beams
     ! are fixed to
     allocate(names(0))
@@ -1239,42 +1226,45 @@ contains
     deallocate(names)
     allocate(names(0))
     do b = 1, nb
-       names = [character(len=32) :: names, coordinate_names(this % beam_bodies(b) % name)]
+       names = [character(len=32) :: names, coordinate_names(this % parts(this % drawn_parts(b)) % base % name)]
     end do
     if (nb > 0) bodies = solution % fields(names)
     np = sum([(size(this % surfaces(b) % points, 2), b = 1, nr)]) &
-         & + sum([(size(this % beam_surfaces(b) % points, 2), b = 1, nb)])
-    nc = sum([(size(this % surfaces(b) % count), b = 1, nr)]) + sum([(size(this % beam_surfaces(b) % count), b = 1, nb)])
+         & + sum([(size(this % part_surfaces(b) % points, 2), b = 1, nb)])
+    nc = sum([(size(this % surfaces(b) % count), b = 1, nr)]) + sum([(size(this % part_surfaces(b) % count), b = 1, nb)])
     allocate(points(3, np), deflection(3, np), corners(4, nc), count(nc), kinds(nc), body(nc, 1))
     allocate(files(0), times(0))
     select type (on => solution % on)
     type is (discrete_manifold)
-       ! the points of an instant, along the span when the blades are
-       ! beams, and the span coordinate of each
+       ! the points of an instant, along the span when the drawn parts
+       ! are beams, and the span coordinate of each
        ns = on % num_cells()
        allocate(node(ns), source=0.0_dp)
-       if (nb > 0) then
+       if (any([(this % parts(this % drawn_parts(b)) % body % kind == BODY_BEAM, b = 1, nb)])) then
           do j = 1, ns
              associate (x => on % position(on % point_of(1, j)))
                node(j) = x(size(x))
              end associate
           end do
-          allocate(field(4, ns * on % num_instants(), nb), slope(4, ns * on % num_instants(), nb))
-          do b = 1, nb
+       end if
+       allocate(field(4, ns * on % num_instants(), nb), slope(4, ns * on % num_instants(), nb), source=0.0_dp)
+       do b = 1, nb
+          associate (part => this % parts(this % drawn_parts(b)))
+            if (part % body % kind /= BODY_BEAM) cycle
              do f = 1, 4
                 ! the name in an array of its own first: a constructor
                 ! with a type spec passed straight as an argument
                 ! corrupts the memory under the compiler in use
                 deallocate(names)
                 allocate(names(1))
-                names(1) = this % drawn_beams(b) % name // trim(suffix(f))
+                names(1) = part % body % name // trim(suffix(f))
                 values = solution % fields(names)
-                slopes = values % derivative([this % x])
+                slopes = values % derivative([part % body % coordinate(1)])
                 field(f, :, b) = values % value(:, 1)
                 slope(f, :, b) = slopes % value(:, 1)
              end do
-          end do
-       end if
+          end associate
+       end do
        do k = 1, on % num_instants(), every
           first = (k - 1) * ns + 1
           deflection = 0.0_dp
@@ -1294,9 +1284,18 @@ contains
           do b = 1, nb
              call body_at(bodies, b, first, u, eta, eps)
              c = rotation(eta, eps)
-             associate (s => this % beam_surfaces(b), blade => this % drawn_beams(b), r0 => this % beam_bodies(b) % centre)
+             associate (s => this % part_surfaces(b), blade => this % parts(this % drawn_parts(b)), &
+                  &     r0 => this % parts(this % drawn_parts(b)) % base % centre)
                moved = s % points
+               ! a plate or a solid moved with its body alone: its
+               ! deflection is not drawn
+               if (blade % body % kind /= BODY_BEAM) then
+                  do i = 1, size(moved, 2)
+                     moved(:, i) = r0 + u + matmul(transpose(c), s % points(:, i) - r0)
+                  end do
+               end if
                do i = 1, size(moved, 2)
+                  if (blade % body % kind /= BODY_BEAM) exit
                   ! the section through the point, and the point's offsets
                   along  = min(max(dot_product(s % points(:, i) - blade % root, blade % axes(:, 1)), node(1)), node(ns))
                   chord  = dot_product(s % points(:, i) - blade % root, blade % axes(:, 2))

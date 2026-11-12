@@ -11272,26 +11272,26 @@ contains
     logical               :: acting
     logical, allocatable  :: taken(:), claimed(:)
 
-    ! an equation on a time face enters a column per component at each
-    ! cell; one on a face of the region enters at each moment at most
-    ! one moved row, the edges into the face's point, and a column per
-    ! component. Projected, an equation on a time face enters at each
-    ! quadrature point of each element a column per component read,
-    ! node and coefficient, for each node and coefficient tested
+    ! The first capacity of the entries, of the order of the entries: an
+    ! equation on a time face enters at least a column at each cell,
+    ! and one on a face of the region enters at each moment a moved
+    ! row, the edges into the face's point and a column. A column for
+    ! every component read, and the nodes and coefficients of a
+    ! projected condition, enter more, and add doubles the capacity as
+    ! the entries fill it. A capacity counted from every component a
+    ! point stores and from the nodes and coefficients of an element
+    ! squared exceeds the default integer where a point stores many
+    ! components, as the points of a region store the unknowns of time
+    ! alone copied at each point.
     ncells = this % points % num_cells()
     bound  = 0
     do j = 1, size(this % condition)
        associate (face => this % condition(j) % manifold, count => size(this % condition(j) % equation))
-         if (face % is_time_face()) bound = bound + count * ncells * this % rule % num_components()
-         if (face % is_space_face()) bound = bound + count * nm * (1 + ncells + this % rule % num_components())
-         if (face % is_space_face() .and. allocated(this % elements)) bound = bound + count * nm * ncells &
-              & * this % rule % num_components() * this % elements % num_nodes()
-         if (face % is_time_face() .and. allocated(this % elements)) bound = bound + count &
-              & * this % elements % num_cells() * this % elements % num_quadrature_points() &
-              & * (this % elements % num_nodes() * this % elements % num_coefficients())**2 &
-              & * this % rule % num_components()
+         if (face % is_time_face()) bound = bound + count * ncells
+         if (face % is_space_face()) bound = bound + count * nm * (2 + ncells)
        end associate
     end do
+    bound = max(bound, 1)
     allocate(rows(bound), columns(bound), weights(bound), constants(bound))
     entries = 0
     ! projected, the initial data are projected onto the functions that
@@ -11402,6 +11402,7 @@ contains
       integer , intent(in) :: row, column
       real(dp), intent(in) :: weight, constant
 
+      if (entries == size(rows)) call grow()
       entries            = entries + 1
       rows(entries)      = row
       columns(entries)   = column
@@ -11409,6 +11410,29 @@ contains
       constants(entries) = constant
 
     end subroutine add
+
+    !-----------------------------------------------------------------!
+    ! Doubles the capacity of the entries, the entries added copied
+    !-----------------------------------------------------------------!
+
+    subroutine grow()
+
+      integer , allocatable :: more_rows(:), more_columns(:)
+      real(dp), allocatable :: more_weights(:), more_constants(:)
+      integer               :: capacity
+
+      capacity = 2 * size(rows)
+      allocate(more_rows(capacity), more_columns(capacity), more_weights(capacity), more_constants(capacity))
+      more_rows(1:entries)      = rows(1:entries)
+      more_columns(1:entries)   = columns(1:entries)
+      more_weights(1:entries)   = weights(1:entries)
+      more_constants(1:entries) = constants(1:entries)
+      call move_alloc(more_rows, rows)
+      call move_alloc(more_columns, columns)
+      call move_alloc(more_weights, weights)
+      call move_alloc(more_constants, constants)
+
+    end subroutine grow
 
     !-----------------------------------------------------------------!
     ! Returns whether a condition reads the unknowns of time alone and

@@ -137,7 +137,7 @@ module restriction_fixture
   implicit none
 
   private
-  public :: delegating_solver, march_residual, designed_march_residual, num_restrictions
+  public :: delegating_solver, march_residual, designed_march_residual, connected_march_residual, num_restrictions
 
   ! how many restrictions the delegating solvers have received
   integer :: num_restrictions = 0
@@ -273,6 +273,30 @@ contains
          & [(2 * (p - 1), p = 1, n)], 2 * n, 2, [0], [1, 2], [q0, -c * q0 ** 3 - nu_1 * q0])
   end function designed_march_residual
 
+  !===================================================================!
+  ! The same march with q the primary law's component and q' the
+  ! connected law's: the march's tying stencil is the connected law,
+  ! the primary law is zero, and the march's rule reads both
+  ! components. A point stores the two, of which the primary law
+  ! states one,
+  !
+  !      point p    [ q_p | q'_p ]    degrees 1, stride 2
+  !                   |      |
+  !                   |      +--  connected law  q'_p - (q_p - q_(p-1)) / h
+  !                   +---------  rule           q'_p + c q_p^3
+  !===================================================================!
+
+  function connected_march_residual(n, h, c, q0) result(residual)
+    integer , intent(in) :: n
+    real(dp), intent(in) :: h, c, q0
+    type(residual_operator) :: residual
+    type(residual_operator) :: march
+    march    = march_residual(n, h, c, q0)
+    residual = residual_operator(stencil([integer ::], [integer ::], [real(dp) ::], spread(0.0_dp, 1, 2 * n), &
+         & 'zero primary law'), march % rule(), march % points_at(), 2 * n, 1, [0], &
+         & march % fixed_unknowns(), march % fixed_values(), connected_law=march % primary_stencil())
+  end function connected_march_residual
+
 end module restriction_fixture
 
 program test_graph_minimization
@@ -312,7 +336,9 @@ program test_graph_minimization
        & operator(+), operator(*), operator(**)
   use field_stored, only : typed_field_domain
   use cubic_statement_fixture, only : cubic_statement
-  use restriction_fixture, only : delegating_solver, march_residual, designed_march_residual, num_restrictions
+  use restriction_fixture, only : delegating_solver, march_residual, designed_march_residual, &
+       & connected_march_residual, num_restrictions
+  use operation_minimization, only : block_facts, default_minimizer, system_solution
 
   implicit none
 
@@ -336,6 +362,7 @@ program test_graph_minimization
   call check_solver_restriction(num_failures)
   call check_residual_boundary(num_failures)
   call check_one_law_two_placements(num_failures)
+  call check_connected_tuple(num_failures)
 
   write(*, '(a)') ' ============================================='
   if (num_failures == 0) then
@@ -1845,6 +1872,98 @@ contains
          &same value', num_failures)
 
   end subroutine check_one_law_two_placements
+
+  !===================================================================!
+  ! ONE COUNT OF A POINT'S TUPLE. The march stated with q' the
+  ! connected law's component (connected_march_residual) stores two
+  ! components a point, its stride, of which the primary law states
+  ! one; its rows are the march's, with the march's value. The
+  ! minimizer the rows choose with space, newton(gmres(gauss-seidel)),
+  ! sweeps a block of the stride, the width of the exchange over
+  ! several images (system_solution), and reaches the march's direct
+  ! solution, as newton(dense direct) does on the same rows by their
+  ! explicit jacobian.
+  !
+  !      unknowns   [ q_1  q'_1 | q_2  q'_2 | ... ]    stride 2
+  !      sweeps     [  block 1  |  block 2  | ... ]    block_width 2
+  !===================================================================!
+
+  subroutine check_connected_tuple(num_failures)
+
+    integer, intent(inout) :: num_failures
+
+    integer , parameter :: n = 6
+    real(dp), parameter :: h = 0.1_dp, c = 0.5_dp, q0 = 1.0_dp
+    type(residual_operator) :: march, connected
+    type(stored_directed_graph) :: unknowns
+    type(stored_field) :: march_inputs(2), connected_inputs(2)
+    type(block_facts) :: facts, spaced
+    class(minimizer), allocatable :: swept, direct
+    class(field), allocatable :: image
+    real(dp), allocatable :: x(:), r_march(:), r_connected(:), reference(:), q_swept(:), q_direct(:)
+    logical :: met_reference, met_swept, met_direct
+    integer :: p, width
+
+    march     = march_residual(n, h, c, q0)
+    connected = connected_march_residual(n, h, c, q0)
+
+    ! the two statements at one tuple
+    allocate(x(2 * n))
+    do p = 1, n
+       x(2 * p - 1) = q0 * 0.9_dp ** p
+       x(2 * p)     = -0.3_dp / real(p, dp)
+    end do
+    march_inputs     = march % frozen_tuple(x, spread(0.0_dp, 1, n))
+    connected_inputs = connected % frozen_tuple(x, spread(0.0_dp, 1, n))
+    unknowns = march % unknown_graph()
+    call march % apply(unknowns, march % bind(march_inputs), image)
+    call image % real_vector(r_march)
+    unknowns = connected % unknown_graph()
+    call connected % apply(unknowns, connected % bind(connected_inputs), image)
+    call image % real_vector(r_connected)
+    call report(connected % num_degrees() == 1 .and. connected % stride() == 2 .and. &
+         & maxval(abs(r_connected - r_march)) <= 1.0e-14_dp, &
+         & 'the march stated with q'' the connected law''s component stores two components a point, of &
+         &which the primary law states one, and has the march''s value', num_failures)
+
+    ! the minimizer the rows choose with space sweeps a point's tuple
+    facts % with_space = .true.
+    facts % continued  = .true.
+    call default_minimizer(facts, swept, connected)
+    spaced = facts
+    width = 0
+    select type (swept)
+    type is (newton)
+       select type (inner => swept % inner)
+       type is (gmres)
+          select type (sweeps => inner % preconditioner)
+          type is (gauss_seidel)
+             width = sweeps % block_width
+          end select
+       end select
+    end select
+    call report(width == connected % stride(), &
+         & 'newton(gmres(gauss-seidel)) paired with the rows sweeps a block of the components a point &
+         &stores, the width of the exchange', num_failures)
+
+    ! the march's direct solution, and the connected rows' by the
+    ! sweeps and by a direct solve
+    facts % with_space = .false.
+    call default_minimizer(facts, direct, march)
+    call seeded(march, n, q0, reference)
+    call system_solution(direct, march, facts, march_inputs(2), reference, met_reference)
+    call seeded(connected, n, q0, q_swept)
+    call system_solution(swept, connected, spaced, connected_inputs(2), q_swept, met_swept)
+    call default_minimizer(facts, direct, connected)
+    call seeded(connected, n, q0, q_direct)
+    call system_solution(direct, connected, facts, connected_inputs(2), q_direct, met_direct)
+    call report(met_reference .and. met_swept .and. met_direct .and. &
+         & maxval(abs(q_swept - reference)) <= 1.0e-10_dp .and. &
+         & maxval(abs(q_direct - reference)) <= 1.0e-12_dp, &
+         & 'the rows of the connected tuple reach the march''s direct solution by &
+         &newton(gmres(gauss-seidel)) and by newton(dense direct)', num_failures)
+
+  end subroutine check_connected_tuple
 
 
 end program test_graph_minimization

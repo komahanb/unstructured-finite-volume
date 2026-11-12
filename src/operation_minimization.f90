@@ -688,11 +688,25 @@ contains
   !      elimination     the tying rows to remove; rows without them
   !                      are refused, and the reason is named
   !      gmres           its preconditioner, paired in turn
-  !      gauss-seidel    the width of a block of the sweeps: a point of
-  !                      the rows, or the whole line at one moment where
-  !                      the rows couple every point of a moment through
-  !                      the line; and the reactions of an integral over
-  !                      the region, which no block relaxes
+  !      gauss-seidel    the width of a block of the sweeps: the
+  !                      components a point of the rows stores, the
+  !                      primary law's and the connected law's (stride),
+  !                      or the whole line at one moment where the rows
+  !                      couple every point of a moment through the line;
+  !                      and the reactions of an integral over the
+  !                      region, which no block relaxes
+  !
+  ! The sweeps and the exchange read one count of the components of a
+  ! point: over several images the exchange's block is a point's tuple
+  ! (system_solution), and the sweeps relax one block at a time, the
+  ! block's owner and colour the exchange's,
+  !
+  !      unknowns   [ q_1  q'_1 | q_2  q'_2 | ... ]    stride 2
+  !      exchange   [  block 1  |  block 2  | ... ]    width 2
+  !      sweeps     [  block 1  |  block 2  | ... ]    block_width 2
+  !
+  ! so that a point whose primary law states fewer components than it
+  ! stores is one block of both.
   !===================================================================!
 
   recursive subroutine paired_with(M_b, rows, facts)
@@ -714,8 +728,8 @@ contains
     type is (gmres)
        if (allocated(M_b % preconditioner)) call paired_with(M_b % preconditioner, rows, facts)
     type is (gauss_seidel)
-       M_b % block_width = rows % degrees
-       if (facts % whole_line) M_b % block_width = rows % degrees * facts % cells
+       M_b % block_width = rows % stride()
+       if (facts % whole_line) M_b % block_width = rows % stride() * facts % cells
        ! the reactions of an integral over the region, whose rows read
        ! every point of their moment: out of their blocks
        if (allocated(rows % reaction_rows)) M_b % unrelaxed = rows % reaction_rows
@@ -773,7 +787,7 @@ contains
     own = facts
     if (present(rows)) then
        own % tying = allocated(rows % tying)
-       own % width = rows % degrees
+       own % width = rows % stride()
     end if
     if (own % with_space) then
        call require_images()

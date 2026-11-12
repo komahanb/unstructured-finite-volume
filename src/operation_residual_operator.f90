@@ -928,6 +928,9 @@ contains
             & fixed_rows=fixed_rows, fixed=fixed, connected_law=connected, fixed_rate=rate, &
             & prescribed=prescribed, positions=positions, tying=tying, graph=part % part_points)
     end if
+    ! the part's points store the components the whole's do, the width
+    ! of the exchange, with a rule or without
+    sub % connected_degrees = this % connected_degrees
     sub % summed_by = part
 
   end function part_of
@@ -1604,7 +1607,7 @@ contains
 
   !===================================================================!
   ! Returns every rule's value at every point, on the real values of
-  ! its tuple
+  ! its tuple, every component the point stores
   !===================================================================!
 
   subroutine governed_at_points(this, inputs, x, governing)
@@ -1619,7 +1622,7 @@ contains
 
     call bound_real_vector(inputs, this % argument(2), nu)
     xs  = this % gathered(x)
-    deg = this % degrees
+    deg = this % stride()
     nd  = this % designs
     allocate(governing(size(this % at), this % laws))
     do j = 1, this % laws
@@ -2024,7 +2027,8 @@ contains
     call this % require_host(input_graph)
     n    = this % unknowns
     npts = size(this % at)
-    deg  = this % degrees
+    ! a rule reads a point's tuple, every component the point stores
+    deg  = this % stride()
     is_fixed = this % fixed_indicator()
     call this % state_of(inputs, x, state)
     if (allocated(this % physics)) then
@@ -2036,7 +2040,7 @@ contains
        xs = this % gathered(x)
        allocate(g(0:deg - 1))
     end if
-    count = this % primary_law % pattern % num_edges() + npts * this % degrees * this % laws &
+    count = this % primary_law % pattern % num_edges() + npts * deg * this % laws &
          & + size(this % fixed_rows)
     if (allocated(this % projected)) count = this % primary_law % pattern % num_edges() + size(this % fixed_rows) &
          & + this % projected_count()
@@ -2316,9 +2320,9 @@ contains
   !      unknowns   1  2  3  4  5  6
   !      free          2     4  5          sub_of = [0 1 0 2 3 0]
   !
-  ! A point split across the boundary (some but not all of its degrees
-  ! in free), a law projected on the cells and prescribed rows are
-  ! refused.
+  ! A point split across the boundary (some but not all of the
+  ! components it stores in free), a law projected on the cells and
+  ! prescribed rows are refused.
   !===================================================================!
 
   function constrain(this, free, values) result(sub)
@@ -2378,6 +2382,9 @@ contains
             & fixed_rate=rate(1:ncar), positions=this % point_positions(:, points), laws=this % rules(1:this % laws))
     end if
     if (allocated(this % stated)) sub % stated = this % stated(points)
+    ! the constrained residual's points store the components this
+    ! one's do, with a rule or without
+    sub % connected_degrees = this % connected_degrees
 
     if (allocated(this % summed_rows)) sub % summed_rows = pack(sub_of(this % summed_rows), sub_of(this % summed_rows) > 0)
 
@@ -2385,17 +2392,17 @@ contains
 
   !===================================================================!
   ! Returns the points a constraint retains: the evaluation points
-  ! whose degree components all lie in free, in the order of this
-  ! residual's points. The constrained residual's j-th point is the
-  ! selected_points(j)-th point of this one, and a field on P
-  ! restricts to the constrained residual's P' by these indices.
+  ! whose components, every one the point stores, lie in free, in the
+  ! order of this residual's points. The constrained residual's j-th
+  ! point is the selected_points(j)-th point of this one, and a field
+  ! on P restricts to the constrained residual's P' by these indices.
   !
-  !      degrees = 2, at = [0, 2, 4]
+  !      stride = 2, at = [0, 2, 4]
   !      free = [3, 4, 5, 6]   -->   points = [2, 3]
   !      free = [2, 3]         -->   point 1 split: refused
   !
-  ! A point split across the boundary (some but not all of its degrees
-  ! in free) is an invalid constraint.
+  ! A point split across the boundary (some but not all of the
+  ! components it stores in free) is an invalid constraint.
   !===================================================================!
 
   function selected_points(this, free) result(points)
@@ -2424,13 +2431,13 @@ contains
     allocate(selected(size(this % at)))
     do p = 1, size(this % at)
        inside = 0
-       do d = 1, this % degrees
+       do d = 1, this % stride()
           if (chosen(this % at(p) + d)) inside = inside + 1
        end do
        if (inside == 0) cycle
-       if (inside /= this % degrees) then
+       if (inside /= this % stride()) then
           write(message,'(a,i0,a,i0,a,i0)') 'operation_lagrangian: point ', p, ' is split across &
-               &the constraint boundary; ', inside, ' of its ', this % degrees, ' degree components are free'
+               &the constraint boundary; ', inside, ' of its ', this % stride(), ' components are free'
           error stop trim(message)
        end if
        npts           = npts + 1
@@ -2487,11 +2494,13 @@ contains
     lin = residual_operator(a, at=this % at, unknowns=this % unknowns, degrees=this % degrees, &
          & primary=this % primary(1:1), fixed_rows=[integer ::], fixed=[real(dp) ::])
     ! A = D_Q R maps U to Y = U: the frozen residual is on the same
-    ! unknown and point domains as the residual it linearizes
+    ! unknown and point domains as the residual it linearizes, its
+    ! points storing the components that residual's do
     lin % unknown_vertices = this % unknown_vertices
     if (allocated(this % summed_rows)) lin % summed_rows = this % summed_rows
     lin % points           = this % points
     lin % point_positions  = this % point_positions
+    lin % connected_degrees = this % connected_degrees
     if (allocated(this % tying)) lin % tying = this % tying
     call lin % versioned(version_number, transposed=transposed)
 
@@ -3076,7 +3085,7 @@ contains
 
     integer :: k, i, c, base, stride
 
-    stride = this % rows % degrees
+    stride = this % rows % stride()
     do k = merge(this % depth + 1, 1, moments == OWN_MOMENTS), &
          & merge(this % depth, this % last - this % first + 1, moments == HISTORY_MOMENTS)
        do c = 1, this % num_cells
@@ -3113,7 +3122,7 @@ contains
 
     integer :: k, i, c, base, stride
 
-    stride = this % rows % degrees
+    stride = this % rows % stride()
     do k = merge(this % depth + 1, 1, moments == OWN_MOMENTS), &
          & merge(this % depth, this % last - this % first + 1, moments == HISTORY_MOMENTS)
        do c = 1, this % num_cells

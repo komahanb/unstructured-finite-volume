@@ -4949,7 +4949,7 @@ contains
 
     integer :: k, c, base, stride, column
 
-    stride = blk % rows % degrees
+    stride = blk % rows % stride()
     column = this % points % expansion % column(d, o)
     select type (state)
     type is (chain_state)
@@ -8200,7 +8200,7 @@ contains
        return
     end if
     is_fixed = rows % fixed_indicator()
-    deg      = rows % degrees
+    deg      = rows % stride()
     npts     = size(rows % at)
     design   = design_terms(values, seed, m, m)
     allocate(q(0:deg - 1))
@@ -8459,7 +8459,7 @@ contains
     integer              :: stride, n, k, c, i, base, unknowns, column, nsites, site
     integer, allocatable :: formed(:,:)
 
-    stride   = blk % rows % degrees
+    stride   = blk % rows % stride()
     n        = blk % last - blk % first + 1
     unknowns = size(blk % q)
     column   = this % points % expansion % column(d, o)
@@ -8538,7 +8538,7 @@ contains
     real(dp), allocatable   :: rhs(:)
     integer                 :: stride, k, c, base, unknowns, column
 
-    stride   = blk % rows % degrees
+    stride   = blk % rows % stride()
     unknowns = size(blk % q)
     column   = this % points % expansion % column(d, o)
     if (verbosity >= 1 .and. o > 0) print '(a,i0,a,i0)', 'adjoint expansion ', d, ' along the design, order ', o
@@ -8957,7 +8957,7 @@ contains
        return
     end if
     is_fixed = rows % fixed_indicator()
-    deg      = rows % degrees
+    deg      = rows % stride()
     npts     = size(rows % at)
     allocate(lower(o), partial(0:o), source=0.0_dp)
     allocate(source(size(rhs)), source=0.0_dp)
@@ -9029,7 +9029,7 @@ contains
        return
     end if
     is_fixed = rows % fixed_indicator()
-    deg      = rows % degrees
+    deg      = rows % stride()
     npts     = size(rows % at)
     allocate(total(size(values)), source=0.0_dp)
     if (o == 0) then
@@ -9807,7 +9807,7 @@ contains
           point_owner(p) = moment_owner(blk % graph % member(FIRST_FACTOR, p))
        end do
     end if
-    stride = blk % rows % degrees
+    stride = blk % rows % stride()
     allocate(owner(size(blk % q)), source=0)
     do p = 1, size(blk % rows % at)
        at = blk % rows % at(p)

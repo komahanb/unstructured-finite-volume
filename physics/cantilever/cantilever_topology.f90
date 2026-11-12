@@ -116,6 +116,9 @@
 ! design found so far is not printed. With spans=16 material=6, 40
 ! control numbers, J falls from 583.65 to 220.63 at the fiftieth,
 ! by 0.03 at the last iterate, and |dJ/ds + A^T mu| = 4.4 there.
+! With fraction=0.3 at the defaults it stops there too, J =
+! 534.44567813, |dJ/ds + A^T mu| falling from 1.9 at the 45th iterate
+! to 3.5e-4 at the fiftieth.
 ! The time of an iterate grows as the quadrature points times the
 ! control numbers, since rho is the sum over every function at each
 ! point: 11.9 s at spans=16 material=6, 1.9 s at the defaults.

@@ -85,7 +85,13 @@
 !                        along y, m even (4)
 !      fraction=f        the share of the region that the material may
 !                        fill (0.4)
-!      newton            the hessian of the model by the expansion of
+!      iterations=k      the most iterates of the design iteration,
+!                        stated on the discrete minimizer (50); where
+!                        the iteration ends there short of its
+!                        tolerance, minimize prints that it did, and
+!                        the program prints the last design it
+!                        accepted
+!      newton           the hessian of the model by the expansion of
 !                        order one along each control number, in the
 !                        place of the BFGS update
 !      pinned            the material pin stated, the analysis: each
@@ -111,14 +117,17 @@
 ! the step by 1.0e-11 of it. Where J at the uniform c = 0.4 is 582.6
 ! with E(0.4) = 0.065, the full region would give J near 38.
 !
-! Limits. The design iteration stops the program at its fiftieth
-! iterate (MAX_DESIGN_ITERATIONS, operation_lagrangian), and the
-! design found so far is not printed. With spans=16 material=6, 40
-! control numbers, J falls from 583.65 to 220.63 at the fiftieth,
-! by 0.03 at the last iterate, and |dJ/ds + A^T mu| = 4.4 there.
-! With fraction=0.3 at the defaults it stops there too, J =
-! 534.44567813, |dJ/ds + A^T mu| falling from 1.9 at the 45th iterate
-! to 3.5e-4 at the fiftieth.
+! Limits. The design iteration ends at its most iterates, 50 unless
+! iterations=k states another number. Where it ends there short of
+! its tolerance, minimize prints that it did, and the program prints
+! the last design it accepted. With iterations=5 at the defaults it ends with
+! |dJ/ds + A^T mu| = 161 against the tolerance 1.1e-7, 1e-10 of the
+! first, at J = 350.89564770. With fraction=0.3 the iteration takes
+! 54 iterates, to J = 534.44567813 and |dJ/ds + A^T mu| = 3.0e-8,
+! Lambda = 2525.4510, so that iterations=60 finds the design. With
+! spans=16 material=6, 40 control numbers, J falls from 583.65 to
+! 220.63 at the fiftieth iterate, by 0.03 at the last, and
+! |dJ/ds + A^T mu| = 4.4 there.
 ! The time of an iterate grows as the quadrature points times the
 ! control numbers, since rho is the sum over every function at each
 ! point: 11.9 s at spans=16 material=6, 1.9 s at the defaults.
@@ -151,9 +160,9 @@ program cantilever_topology
   real(dp), parameter :: E_min = 1.0e-3_dp, poisson = 0.3_dp, load = 1.0_dp
   integer , parameter :: degree = 2
 
-  integer  :: spans_x = 8, spans_y, material_x = 4, material_y
+  integer  :: spans_x = 8, spans_y, material_x = 4, material_y, most = 50
   real(dp) :: fraction = 0.4_dp
-  logical  :: quasi = .true., pinned = .false.
+  logical  :: quasi = .true., pinned = .false., converged
 
   type(knot_vector)           :: along_x, along_y, material_along_x, material_along_y
   type(spline_patch)          :: body
@@ -183,12 +192,15 @@ program cantilever_topology
         read(item(10:), *) material_x
      else if (item(1:9) == 'fraction=') then
         read(item(10:), *) fraction
+     else if (item(1:11) == 'iterations=') then
+        read(item(12:), *) most
      else if (trim(item) == 'newton') then
         quasi = .false.
      else if (trim(item) == 'pinned') then
         pinned = .true.
      else
-        error stop 'cantilever_topology: the arguments are spans=n, material=m, fraction=f, newton and pinned'
+        error stop 'cantilever_topology: the arguments are spans=n, material=m, fraction=f, iterations=k, newton &
+             &and pinned'
      end if
   end do
   if (mod(spans_x, 8) /= 0) error stop 'cantilever_topology: spans=n takes a multiple of 8'
@@ -305,9 +317,10 @@ program cantilever_topology
   L_h      = Lagrangian % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=isogeometric(body))
   rest     = continuous_field(omega, [0.0_dp, 0.0_dp])
   estimate = rest % discretize(omega_h)
-  M_h      = discrete_minimizer(L_h, newton(dense_direct(equilibrated=.true., block_triangular=.true.)))
+  M_h      = discrete_minimizer(L_h, newton(dense_direct(equilibrated=.true., block_triangular=.true.)), &
+       &                        design_iterations=most)
   if (this_image() == 1) print '(a)', tree(M_h)
-  call L_h % minimize(estimate, solution, by=M_h)
+  call L_h % minimize(estimate, solution, by=M_h, converged=converged)
 
   ! the design found, the multiplier of the volume and the bounds' multipliers
   c_h     = solution % fields(names)

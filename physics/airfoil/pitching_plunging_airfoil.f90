@@ -472,6 +472,9 @@
 ! control points with their coordinates and rates, the motion at each
 ! instant, J and the design found, each quantity with its law, and
 ! with structure = elastic the section's displacement and stress.
+! With a design the record response states how the design iteration
+! ended: stationary, within its tolerance, or most_iterates, at
+! design_iterations short of it, the design the last it accepted.
 !
 ! The drawing. The air at each instant is written for paraview,
 ! pitching_plunging_airfoil_<instant>.vtu, with the time series
@@ -562,8 +565,8 @@ program pitching_plunging_airfoil
   real(dp) :: T_final, eps, alpha_0, dmax, fmax, mu_air, prandtl
   real(dp) :: mach, p_inf, mass_ratio, x_alpha, r_alpha2, frequency_ratio, reduced_speed
   real(dp) :: zeta_h, zeta_alpha, h_0, t_w, amplitude(2), frequency(2)
-  integer  :: num_instants, spans_around, spans_out, k, at, ip, n_surface, q
-  logical  :: shaped, drawn, enclosing, viscous, structural, pinned(2), designed, shape_pinned
+  integer  :: num_instants, spans_around, spans_out, k, at, ip, n_surface, q, design_most
+  logical  :: shaped, drawn, enclosing, viscous, structural, pinned(2), designed, shape_pinned, converged
   ! the parameters of the section that the design may take: each given,
   ! pinned at its value with the rate of J along it, or free
   character(len=15), parameter :: section_names(5) = [character(len=15) :: 'mass_ratio', 'frequency_ratio', &
@@ -691,6 +694,9 @@ program pitching_plunging_airfoil
           & trim(section_names(j)) // ' the design may take; at or below ' // trim(section_names(j)) // &
           & '_least, no largest', low=0.0_dp, applies=trim(section_names(j)) // '_design=free')
   end do
+  call setup % declare('design_iterations', 'design', 50, 'the most iterates of the design iteration. Where &
+       &the iteration ends there short of its tolerance, the program prints that it did and reports the last &
+       &design it accepted, and the record response states it', low=1)
   call setup % declare('objective', 'objective', 'pitch_response', quantities, 'what the design improves, &
        &used only with a design: camber_bound or thickness_bound above 0, or a parameter of the section not &
        &given. pitch_response: how far the section pitches &
@@ -776,6 +782,7 @@ program pitching_plunging_airfoil
   spans_out       = setup % whole('spans_out')
   dmax            = setup % number('camber_bound')
   fmax            = setup % number('thickness_bound')
+  design_most     = setup % whole('design_iterations')
   shaped          = dmax > 0.0_dp .or. fmax > 0.0_dp
   shape_pinned    = shaped .and. setup % word('shape_design') == 'rate'
   drawn         = setup % word('shape') == 'drawn'
@@ -1144,7 +1151,7 @@ program pitching_plunging_airfoil
           &                        from=[(k, k = 1, num_instants)]), space=isogeometric(patch))
   end if
   M_h = discrete_minimizer(L_h, newton(elimination(dense_direct(equilibrated=.true., block_triangular=.true.)), &
-       &                               chord=.true.))
+       &                               chord=.true.), design_iterations=design_most)
 
   ! the stream everywhere and the section at alpha_0, the estimate, a
   ! value for each unknown in the order of its declaration
@@ -1155,7 +1162,7 @@ program pitching_plunging_airfoil
   rest     = continuous_field(omega, start)
   estimate = rest % discretize(omega_h)
   if (this_image() == 1) call set_verbosity(1)
-  call L_h % minimize(estimate, solution, by=M_h)
+  call L_h % minimize(estimate, solution, by=M_h, converged=converged)
 
   ! with a design: J and the design found; with the shape the design,
   ! the patch moved to it for the drawing
@@ -1189,6 +1196,7 @@ program pitching_plunging_airfoil
         call link % put('J', values(1))
         call link % put('objective', trim(quantities(q)))
         call link % put('sense', setup % word('sense'))
+        call link % put('ended', trim(merge('stationary   ', 'most_iterates', converged)))
         call link % send()
         do k = 1, size(names)
            call link % begin('design')

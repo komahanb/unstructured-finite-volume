@@ -105,6 +105,11 @@
 ! by either. Alone, bfgs finds (0.50742082, -0.30664419) in 21
 ! iterations where the expansion took 6.
 !
+! A further argument iterations=k states the most iterates of the
+! design iteration on the discrete minimizer, 50 by default. Where
+! the iteration ends there short of its tolerance, minimize prints
+! that it did, and the program prints the last design it accepted.
+!
 ! A further argument pin=v pins s1 at v, the design from (v, 0),
 !
 !      L + kappa (s1 - v),
@@ -162,9 +167,9 @@ program euler_bernoulli_beam_optimization
   real(dp), parameter :: L = 2.0_dp, T_final = 1.0_dp, EI_0 = 2.0_dp, rhoA_0 = 1.5_dp
   real(dp), parameter :: s_true(2) = [0.5_dp, -0.3_dp]
 
-  integer  :: num_instants = 21, num_points = 17
+  integer  :: num_instants = 21, num_points = 17, most = 50
   real(dp) :: s1_max, misfit_max = 0.0_dp, s1_pin = 0.0_dp
-  logical  :: bounded = .false., scenarios = .false., quasi = .false., pinned = .false.
+  logical  :: bounded = .false., scenarios = .false., quasi = .false., pinned = .false., converged
   character(len=32) :: item
 
   type(continuous_field)    :: misfit, stiffness, misfits(2), stiffnesses(2)
@@ -196,6 +201,8 @@ program euler_bernoulli_beam_optimization
         scenarios = .true.
      else if (trim(item) == 'bfgs') then
         quasi = .true.
+     else if (item(1:11) == 'iterations=') then
+        read(item(12:), *) most
      else
         read(item, *) s1_max
         bounded = .true.
@@ -212,9 +219,10 @@ program euler_bernoulli_beam_optimization
      do k = 1, 2
         call scenario(real(k, dp), L_hs(k), estimates(k), misfits(k), stiffnesses(k))
      end do
-     M_h = discrete_minimizer(L_hs(1), newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
+     M_h = discrete_minimizer(L_hs(1), newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)), &
+          &                   design_iterations=most)
      if (this_image() == 1) print '(a)', tree(M_h)
-     call minimize_together(L_hs, estimates, solutions, by=M_h)
+     call minimize_together(L_hs, estimates, solutions, by=M_h, converged=converged)
      total = 0.0_dp
      do k = 1, 2
         functional = misfits(k) % at(solutions(k))
@@ -233,9 +241,10 @@ program euler_bernoulli_beam_optimization
   end if
 
   call scenario(1.0_dp, L_h, estimate, misfit, stiffness)
-  M_h = discrete_minimizer(L_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
+  M_h = discrete_minimizer(L_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)), &
+       &                   design_iterations=most)
   if (this_image() == 1) print '(a)', tree(M_h)
-  call L_h % minimize(estimate, solution, by=M_h)
+  call L_h % minimize(estimate, solution, by=M_h, converged=converged)
 
   ! J at the design found, dJ/ds there by the expansion of the state,
   ! and the design

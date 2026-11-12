@@ -359,6 +359,12 @@ module operation_minimization
   ! the rows of every block, or none, where the rows of each block
   ! choose the default. The march visits the blocks in the order of the
   ! digraph of the blocks and the data each one writes and reads.
+  !
+  ! A free design is found by an iteration above the march, each
+  ! iterate one march at the design. Its stop is stated here as a
+  ! block's minimizer states its own: at most design_iterations
+  ! iterates, and a stationarity below design_tolerance times the
+  ! larger of one and its first value.
   !-------------------------------------------------------------------!
 
   type :: discrete_minimizer
@@ -366,6 +372,11 @@ module operation_minimization
      type(driver)     , allocatable :: march
      type(block_facts)              :: facts
      integer                        :: blocks = 0
+     integer                        :: design_iterations = 50
+     real(dp)                       :: design_tolerance  = 1.0e-10_dp
+     ! Whether the program stated the stop of the design, which the tree
+     ! then prints
+     logical                        :: design_stated = .false.
    contains
      procedure :: minimize => minimization_minimize
      procedure :: reversed => minimization_reversed
@@ -386,18 +397,22 @@ contains
 
   !===================================================================!
   ! Creates the discrete minimizer of a minimand, with the minimizer
-  ! stated for the rows of every block, or with none for the default.
-  ! The march has one rule per block. Rule b writes the datum of block
-  ! b. It reads the data of the blocks in the history of block b. For a
-  ! chain, each block reading the one before it:
+  ! stated for the rows of every block, or with none for the default,
+  ! and the stop of a free design, design_iterations and
+  ! design_tolerance, each at its default where absent. The march has
+  ! one rule per block. Rule b writes the datum of block b. It reads the
+  ! data of the blocks in the history of block b. For a chain, each
+  ! block reading the one before it:
   !
   !      rule 1 --writes--> datum 1 --read by--> rule 2 --writes--> datum 2 --read by--> rule 3
   !===================================================================!
 
-  function discrete_minimizer_of(data, block) result(this)
+  function discrete_minimizer_of(data, block, design_iterations, design_tolerance) result(this)
 
     class(minimand) , intent(in)           :: data
     class(minimizer), intent(in), optional :: block
+    integer         , intent(in), optional :: design_iterations
+    real(dp)        , intent(in), optional :: design_tolerance
     type(discrete_minimizer)               :: this
 
     integer, allocatable    :: from_part(:), from_vertex(:), to_part(:), to_vertex(:), read(:)
@@ -406,6 +421,15 @@ contains
     integer                 :: b
 
     if (present(block)) allocate(this % block, source=block)
+    if (present(design_iterations)) then
+       if (design_iterations < 1) error stop 'operation_minimization: a design is found in one iterate at least'
+       this % design_iterations = design_iterations
+    end if
+    if (present(design_tolerance)) then
+       if (.not. (design_tolerance > 0.0_dp)) error stop 'operation_minimization: the tolerance of a design is positive'
+       this % design_tolerance = design_tolerance
+    end if
+    this % design_stated = present(design_iterations) .or. present(design_tolerance)
     this % facts  = data % facts()
     this % blocks = data % num_blocks()
     allocate(from_part(0), from_vertex(0), to_part(0), to_vertex(0))
@@ -1021,8 +1045,15 @@ contains
     class(minimizer), allocatable :: M_b
     character(len=24)             :: count
 
+    text = ''
+    if (this % design_stated) then
+       write(count, '(i0)') this % design_iterations
+       text = '(design) at most ' // trim(count) // ' iterates, each a march at the design, tolerance '
+       write(count, '(es9.2)') this % design_tolerance
+       text = text // trim(adjustl(count)) // ' of the first stationarity' // new_line('a')
+    end if
     write(count, '(i0)') this % blocks
-    text = '(march) over ' // trim(count) // ' blocks, forward for the state, in reverse for the multipliers'
+    text = text // '(march) over ' // trim(count) // ' blocks, forward for the state, in reverse for the multipliers'
     if (allocated(this % block)) then
        text = text // minimizer_lines(this % block, 1, 'the rows of block b')
     else

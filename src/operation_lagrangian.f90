@@ -132,9 +132,6 @@ module operation_lagrangian
   ! The actions of a scheduled reverse sweep
   integer, parameter :: ACTION_RESTORE = 1, ACTION_ADVANCE = 2, ACTION_STORE = 3, ACTION_REVERSE = 4
 
-  ! The iterations of Newton's method on a free design
-  integer, parameter :: MAX_DESIGN_ITERATIONS = 50
-
   ! The kinds of a moment of a block, by which the placement of a
   ! condition chooses its row (placed_order): a moment of the history,
   ! the manifold's first instant as the block's own, a moment at which
@@ -1608,11 +1605,26 @@ contains
   !      s_(n+1) = s_n - H^(-1) g,    g = dJ/ds = -kappa,
   !                                   H = -dkappa/ds
   !
-  ! The iteration ends where |dJ/ds| is below 1e-10 times the larger
-  ! of one and its first value, and the solution is the zero at that
-  ! design. A free design requires an objective, the equations paired
-  ! with their multiplier, and the expansion of order one along each
-  ! design coordinate.
+  ! The iteration ends where |dJ/ds| is below the tolerance of the
+  ! design times the larger of one and its first value, and the
+  ! solution is the zero at that design. A free design requires an
+  ! objective, the equations paired with their multiplier, and the
+  ! expansion of order one along each design coordinate.
+  !
+  ! The stop. The discrete minimizer by states the tolerance of the
+  ! design and the most iterates, 1e-10 and 50 where by is absent or
+  ! does not state them. An iteration that reaches the most iterates
+  ! unconverged stops the program, or, with converged present, returns
+  ! it false with the last design accepted: the solution is the zero at
+  ! that design, and the multipliers are those of the design there, by
+  ! least squares on the inequalities active in its step. They are not
+  ! the rates of J, which the multipliers are at a stationary point
+  ! alone. The stationarity reached is printed with the iteration.
+  !
+  !      reached           converged present   converged absent
+  !      the tolerance     true                the solution
+  !      the most          false, the last     the program stops
+  !        iterates          design accepted
   !
   ! Under inequalities c(s) <= 0 on the design factor, each step is the
   ! minimizer of the quadratic model of J under the inequalities
@@ -1678,24 +1690,26 @@ contains
   ! motion the estimate does not follow.
   !===================================================================!
 
-  recursive subroutine minimize(this, estimate, solution, checkpoint, snapshots, continued, by)
+  recursive subroutine minimize(this, estimate, solution, checkpoint, snapshots, continued, by, converged)
 
-    class(discretization)     , intent(in)           :: this
-    type(discrete_field)      , intent(in)           :: estimate
-    type(discrete_field)      , intent(out)          :: solution
-    integer                   , intent(in), optional :: checkpoint, snapshots
-    logical                   , intent(in), optional :: continued
-    type(discrete_minimizer)  , intent(in), optional :: by
+    class(discretization)     , intent(in)            :: this
+    type(discrete_field)      , intent(in)            :: estimate
+    type(discrete_field)      , intent(out)           :: solution
+    integer                   , intent(in) , optional :: checkpoint, snapshots
+    logical                   , intent(in) , optional :: continued
+    type(discrete_minimizer)  , intent(in) , optional :: by
+    logical                   , intent(out), optional :: converged
 
     type(discretization)      :: iterate(1)
     type(discrete_field)      :: estimates(1), solutions(1)
 
     call this % validate()
+    if (present(converged)) converged = .true.
     if (present(continued)) then
        if (continued .neqv. this % continued) then
           iterate(1) = this
           iterate(1) % continued = continued
-          call iterate(1) % minimize(estimate, solution, checkpoint, snapshots, by=by)
+          call iterate(1) % minimize(estimate, solution, checkpoint, snapshots, by=by, converged=converged)
           return
        end if
     end if
@@ -1715,7 +1729,7 @@ contains
     ! the estimate in an array of its own: a constructor passed straight
     ! as an argument is a temporary the compiler in use mishandles
     estimates(1) = estimate
-    call design_iteration(iterate, estimates, solutions, checkpoint, snapshots, by=by)
+    call design_iteration(iterate, estimates, solutions, checkpoint, snapshots, by=by, converged=converged)
     solution = solutions(1)
 
   end subroutine minimize
@@ -3251,7 +3265,8 @@ contains
   ! pin's multiplier is the stationarity of the sum in the coordinate,
   ! minus the rate of the least sum of the objectives along its value.
   ! Where several pin it, each pin's multiplier is its own Lagrangian's
-  ! share, and their sum is that rate.
+  ! share, and their sum is that rate. The stop is minimize's, by the
+  ! discrete minimizer by, with converged as minimize returns it.
   !
   !      L = L_1 + L_2 + ... on one design s,    dL/ds = 0
   !
@@ -3259,14 +3274,15 @@ contains
   ! with an objective.
   !===================================================================!
 
-  subroutine minimize_together(lagrangians, estimates, solutions, checkpoint, snapshots, continued, by)
-    type(discrete_minimizer) , intent(in), optional :: by
+  subroutine minimize_together(lagrangians, estimates, solutions, checkpoint, snapshots, continued, by, converged)
+    type(discrete_minimizer) , intent(in) , optional :: by
+    logical                  , intent(out), optional :: converged
 
-    type(discrete_lagrangian), intent(in)           :: lagrangians(:)
-    type(discrete_field)     , intent(in)           :: estimates(:)
-    type(discrete_field)     , intent(out)          :: solutions(:)
-    integer                  , intent(in), optional :: checkpoint, snapshots
-    logical                  , intent(in), optional :: continued
+    type(discrete_lagrangian), intent(in)            :: lagrangians(:)
+    type(discrete_field)     , intent(in)            :: estimates(:)
+    type(discrete_field)     , intent(out)           :: solutions(:)
+    integer                  , intent(in) , optional :: checkpoint, snapshots
+    logical                  , intent(in) , optional :: continued
 
     type(discretization)     , allocatable :: iterates(:)
     integer                                :: k
@@ -3292,7 +3308,7 @@ contains
     if (.not. any([(allocated(iterates(k) % objective), k = 1, size(iterates))])) then
        error stop 'operation_lagrangian: Lagrangians minimized together have an objective, one at least'
     end if
-    call design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by=by)
+    call design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by=by, converged=converged)
 
   end subroutine minimize_together
 
@@ -3346,16 +3362,21 @@ contains
   !        the end          |dJ/ds + A^T mu| < tolerance, every c <= 0;
   !                         each pin's multiplier -(dJ/dnu_k + (A^T mu)_k),
   !                         of the sum where one residual pins nu_k
+  !        the most         at an iterate accepted, the stop of
+  !          iterates       minimize: converged false and that design,
+  !                         or the program stopped
   !===================================================================!
 
-  subroutine design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by)
-    type(discrete_minimizer) , intent(in), optional :: by
+  subroutine design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by, converged)
+    type(discrete_minimizer) , intent(in) , optional :: by
+    logical                  , intent(out), optional :: converged
 
-    type(discretization)     , intent(inout)        :: iterates(:)
-    type(discrete_field)     , intent(in)           :: estimates(:)
-    type(discrete_field)     , intent(out)          :: solutions(:)
-    integer                  , intent(in), optional :: checkpoint, snapshots
+    type(discretization)     , intent(inout)         :: iterates(:)
+    type(discrete_field)     , intent(in)            :: estimates(:)
+    type(discrete_field)     , intent(out)           :: solutions(:)
+    integer                  , intent(in) , optional :: checkpoint, snapshots
 
+    type(discrete_minimizer) :: defaults
     type(discrete_field)  :: functional
     real(dp), allocatable :: kappa(:,:), gradient(:), hessian(:,:), c(:), a(:,:), step(:), mu(:), weight(:)
     real(dp), allocatable :: accepted(:), accepted_gradient(:), accepted_hessian(:,:), accepted_c(:), accepted_a(:,:)
@@ -3364,10 +3385,20 @@ contains
     integer , allocatable :: active(:), first(:), pin(:), pins(:)
     logical , allocatable :: of_state(:)
     real(dp)              :: tolerance, stationarity, objective, accepted_objective, shift, reach, predicted, decrease
-    real(dp)              :: reduction, limit, theta
-    integer               :: n, j, k, iteration, quartering
-    logical               :: with_accepted, refused, quasi, solvable
-    character(len=250)    :: message
+    real(dp)              :: reduction, limit, theta, relative
+    integer               :: n, j, k, iteration, quartering, most
+    logical               :: with_accepted, refused, quasi, solvable, met
+    character(len=400)    :: message
+
+    ! the stop of the design, the discrete minimizer's or the defaults of
+    ! one that states none
+    if (present(converged)) converged = .true.
+    most     = defaults % design_iterations
+    relative = defaults % design_tolerance
+    if (present(by)) then
+       most     = by % design_iterations
+       relative = by % design_tolerance
+    end if
 
     ! the hessian of the model: the expansion's of order one along each
     ! design coordinate, or, of order zero, the damped BFGS update's of
@@ -3405,7 +3436,11 @@ contains
     reduction = 1.0_dp
     predicted = 0.0_dp
     with_accepted = .false.
-    do iteration = 1, MAX_DESIGN_ITERATIONS
+    ! the iterates are counted to the most, and the iteration ends at the
+    ! first accepted from there: a refused iterate is not a design
+    iteration = 0
+    do
+       iteration = iteration + 1
        gradient  = 0.0_dp
        hessian   = 0.0_dp
        objective = 0.0_dp
@@ -3466,11 +3501,12 @@ contains
                   &not met: no free coordinate can meet it'
           end if
        end if
-       if (iteration == 1) tolerance = 1.0e-10_dp * max(1.0_dp, norm2(gradient))
+       if (iteration == 1) tolerance = relative * max(1.0_dp, norm2(gradient))
        if (size(c) == 0 .and. .not. quasi) then
           if (verbosity >= 1) print '(a, i0, a, es12.4, a, *(es24.16))', 'design iteration ', iteration, &
                & '  |dJ/ds| = ', norm2(gradient), '  s = ', iterates(1) % points % expansion % at
-          if (norm2(gradient) < tolerance) then
+          if (norm2(gradient) < tolerance .or. iteration >= most) then
+             if (.not. norm2(gradient) < tolerance) call ended_short(norm2(gradient), 0.0_dp)
              mu = [real(dp) ::]
              call place_multipliers()
              return
@@ -3553,7 +3589,9 @@ contains
           print trim(message), 'design iteration ', iteration, '  |dJ/ds + A^T mu| = ', stationarity, &
                & '  shift = ', shift, '  s = ', iterates(1) % points % expansion % at, '  mu = ', mu
        end if
-       if (.not. refused .and. stationarity < tolerance .and. maxval(c) <= 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))) then
+       met = stationarity < tolerance .and. maxval(c) <= 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
+       if (.not. refused .and. (met .or. iteration >= most)) then
+          if (.not. met) call ended_short(stationarity, max(0.0_dp, maxval(c)))
           ! the multipliers of the design returned, not of the step:
           ! dJ/ds + A^T mu = 0 by least squares on the active inequalities
           active = pack([(j, j = 1, size(c))], mu > 0.0_dp)
@@ -3573,11 +3611,29 @@ contains
        end do
        deallocate(c, a)
     end do
-    write(message, '(a,i0,a)') 'operation_lagrangian: Newton''s iteration on the free design did not reach &
-         &dJ/ds = 0 in ', MAX_DESIGN_ITERATIONS, ' iterations'
-    error stop trim(message)
 
   contains
+
+    !-----------------------------------------------------------------!
+    ! Ends the iteration at its most iterates, short of the tolerance:
+    ! the program stopped, or, with converged present, converged false,
+    ! the stationarity reached printed with the iteration
+    !-----------------------------------------------------------------!
+
+    subroutine ended_short(reached, largest)
+
+      real(dp), intent(in) :: reached, largest
+
+      write(message, '(a, i0, a, es10.3, a, es10.3, a, es10.3, a)') 'operation_lagrangian: the design iteration &
+           &ended at its most iterates, ', most, ', short of its tolerance: |dJ/ds + A^T mu| is ', reached, &
+           & ' against the tolerance ', tolerance, ', the largest inequality ', largest, &
+           & '. The design returned is the last it accepted. Its multipliers are those of that iterate, not the &
+           &rates of J, which they are at a stationary point alone'
+      if (.not. present(converged)) error stop trim(message)
+      converged = .false.
+      if (verbosity >= 1) print '(a)', trim(message)
+
+    end subroutine ended_short
 
     !-----------------------------------------------------------------!
     ! Writes each residual's multipliers of the design into its

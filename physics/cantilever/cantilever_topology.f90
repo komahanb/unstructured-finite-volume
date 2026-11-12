@@ -32,8 +32,9 @@
 !      sigma_xy = E / (2 (1 + nu)) (xi_y + eta_x),   div sigma = 0
 !
 ! The solid is clamped at x = 0, xi = eta = 0. On x = l it bears a
-! load P downward on the band of width 2 h / spans_y about the middle
-! of the edge, so that the edges of the band are knots:
+! load P downward on the band of half-width delta = h / 4 about the
+! middle of the edge, the same at every size of the analysis; with
+! spans a multiple of 8 the edges of the band are knots:
 !
 !      sigma . n - (0, -P / (2 delta)) = 0   on |y - h/2| < delta
 !
@@ -79,7 +80,7 @@
 !
 ! Arguments, each in any place:
 !      spans=n           the spans of the analysis along x, n / 2 along
-!                        y, n a multiple of 4 (8)
+!                        y, n a multiple of 8 (8)
 !      material=m        the spans of the material along x, m / 2
 !                        along y, m even (4)
 !      fraction=f        the share of the region that the material may
@@ -101,7 +102,8 @@
 ! 0.400000, Lambda = 773.35389. The design is symmetric about the
 ! middle of the depth to every digit, mu_void is above zero only
 ! where c = 0 and mu_solid only where c = 1. The material is two
-! flanges from the wall, above and below, that meet toward the load.
+! flanges from the clamped face, above and below, that meet toward
+! the load.
 ! An iterate takes 1.9 s, the run 129 s. With pinned at f = 0.4, the
 ! sum of pi is -dJ/df = 4302.3598338702; the central differences of J
 ! from f -+ 1e-3 and -+ 1e-4 differ from it by 2.0e-5 and 2.0e-7 of
@@ -110,12 +112,13 @@
 ! with E(0.4) = 0.065, the full region would give J near 38.
 !
 ! Limits. The design iteration stops the program at its fiftieth
-! iterate (MAX_DESIGN_ITERATIONS, operation_lagrangian): with
-! spans=12 material=6, 40 control numbers, J = 218.506 there and
-! |dJ/ds + A^T mu| = 5.5, still falling. The time of an iterate grows
-! as the quadrature points times the control numbers, since rho is
-! the sum over every function at each point: 8.1 s at spans=12
-! material=6.
+! iterate (MAX_DESIGN_ITERATIONS, operation_lagrangian), and the
+! design found so far is not printed. With spans=16 material=6, 40
+! control numbers, J falls from 583.65 to 220.63 at the fiftieth,
+! by 0.03 at the last iterate, and |dJ/ds + A^T mu| = 4.4 there.
+! The time of an iterate grows as the quadrature points times the
+! control numbers, since rho is the sum over every function at each
+! point: 11.9 s at spans=16 material=6, 1.9 s at the defaults.
 ! With newton an iterate takes 117 s at the defaults.
 !=====================================================================!
 
@@ -185,7 +188,7 @@ program cantilever_topology
         error stop 'cantilever_topology: the arguments are spans=n, material=m, fraction=f, newton and pinned'
      end if
   end do
-  if (mod(spans_x, 4) /= 0) error stop 'cantilever_topology: spans=n takes a multiple of 4'
+  if (mod(spans_x, 8) /= 0) error stop 'cantilever_topology: spans=n takes a multiple of 8'
   if (mod(material_x, 2) /= 0) error stop 'cantilever_topology: material=m takes an even number'
   spans_y    = spans_x / 2
   material_y = material_x / 2
@@ -259,7 +262,7 @@ program cantilever_topology
   s_xx      = (stiffness * E) * (xi % derivative([x]) + poisson * eta % derivative([y]))
   s_yy      = (stiffness * E) * (eta % derivative([y]) + poisson * xi % derivative([x]))
   s_xy      = (shear * E) * (xi % derivative([y]) + eta % derivative([x]))
-  delta     = depth / spans_y
+  delta     = depth / 4.0_dp
   band      = heaviside(y - (depth / 2.0_dp - delta)) - heaviside(y - (depth / 2.0_dp + delta))
   r   = continuous_residual(omega, [s_xx % derivative([x]) + s_xy % derivative([y]), &
        &                            s_xy % derivative([x]) + s_yy % derivative([y])])
@@ -324,10 +327,11 @@ program cantilever_topology
   allocate(values(merge(1, 1 + nc, quasi)))
   call functional % values(values)
   share = dot_product(weight, found) / (length * depth)
-  ! -dJ/dc: with pinned the pin's multiplier; otherwise by the expansion
-  ! of order one where it is formed, and by the stationarity in c
-  ! under bfgs, Lambda w - mu_void + mu_solid
-  allocate(rate(nc))
+  ! -dJ/dc, where it is measured apart from the design iteration: with
+  ! pinned the pin's multiplier, with newton the expansion of order one.
+  ! Under bfgs alone it is not printed, since the stationarity in c
+  ! would return Lambda w - mu_void + mu_solid by construction.
+  allocate(rate(nc), source=0.0_dp)
   if (pinned) then
      pi_h = solution % fields(['pi'])
      do k = 1, nc
@@ -335,22 +339,24 @@ program cantilever_topology
      end do
   else if (.not. quasi) then
      rate = -values(2:)
-  else
-     rate = Lambda_found * weight - mu_v + mu_s
   end if
 
   if (this_image() /= 1) stop
   print '(a, i0, a, i0, a, i0, a, i0, a, f6.3)', 'the cantilever: analysis ', spans_x, ' x ', spans_y, &
        & ' spans, material ', material_x, ' x ', material_y, ' spans, fraction ', fraction
   print '(a, es24.16)', 'J, the work of the load    = ', values(1)
-  print '(a, f10.6)'  , 'the share of the region    = ', share
-  print '(a, es16.8)' , 'Lambda, of the volume law   = ', Lambda_found
+  print '(a, es24.16)', 'the share of the region    = ', share
+  print '(a, es24.16)', 'Lambda, of the volume law  = ', Lambda_found
   if (pinned) print '(a, es24.16)', 'the sum of pi = -dJ/df     = ', sum(rate)
   print '(a)', '   i   j         c_ij     -dJ/dc_ij   Lambda w_ij       mu_void      mu_solid'
   do i = 1, mx
      do j = 1, my
         k = (i - 1) * my + j
-        print '(2i4, f13.8, 4es14.5)', i, j, found(k), rate(k), Lambda_found * weight(k), mu_v(k), mu_s(k)
+        if (pinned .or. .not. quasi) then
+           print '(2i4, f13.8, 4es14.5)', i, j, found(k), rate(k), Lambda_found * weight(k), mu_v(k), mu_s(k)
+        else
+           print '(2i4, f13.8, 14x, 3es14.5)', i, j, found(k), Lambda_found * weight(k), mu_v(k), mu_s(k)
+        end if
      end do
   end do
   call draw(found)

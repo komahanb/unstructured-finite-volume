@@ -17,7 +17,7 @@
 !      rho(x, y) = sum_ij c_ij N_i(x / l) M_j(y / h),
 !
 ! N_i and M_j the functions of the knots of m equal spans along x and
-! m / 2 along y, m the argument material=m. The spline functions are
+! m / 2 along y, m the entry material. The spline functions are
 ! not negative and sum to one, so that 0 <= c_ij <= 1 keeps rho
 ! between 0 and 1 everywhere. The smoothness of the material is that
 ! of its basis, and no filter is applied. The length of a span is the
@@ -78,30 +78,43 @@
 ! model by the BFGS update, each step the least of the quadratic model
 ! under the bounds and the volume linearized there.
 !
-! Arguments, each in any place:
+! The setup. Each entry is declared once with its group, its default,
+! its bounds and its meaning (telemetry_link). Each argument is
+! name=value, or a file of such lines; with --describe the program
+! writes its entries as JSON and stops.
 !      spans=n           the spans of the analysis along x, n / 2 along
 !                        y, n a multiple of 8 (8)
 !      material=m        the spans of the material along x, m / 2
 !                        along y, m even (4)
 !      fraction=f        the share of the region that the material may
 !                        fill (0.4)
-!      iterations=k      the most iterates of the design iteration,
+!      hessian=h         bfgs: the hessian of the model by the BFGS
+!                        update (bfgs); newton: by the expansion of
+!                        order one along each control number
+!      material_design=d free: the control numbers are the design (free);
+!                        rate: each control number pinned at f by
+!                        c_ij - f = 0, paired with pi_ij, so that L
+!                        gains sum_ij pi_ij (c_ij - f), the design takes
+!                        no step and pi_ij = -dJ/dc_ij, the rate at
+!                        which J falls where material is added
+!      design_iterations=k  the most iterates of the design iteration,
 !                        stated on the discrete minimizer (50); where
 !                        the iteration ends there short of its
 !                        tolerance, minimize prints that it did, and
 !                        the program prints the last design it
 !                        accepted
-!      newton           the hessian of the model by the expansion of
-!                        order one along each control number, in the
-!                        place of the BFGS update
-!      pinned            the material pin stated, the analysis: each
-!                        control number pinned at f by c_ij - f = 0,
-!                        paired with pi_ij, so that L gains
-!                        sum_ij pi_ij (c_ij - f), the design takes no
-!                        step and pi_ij = -dJ/dc_ij, the rate at which
-!                        J falls where material is added
 !
-! Measured. With every argument at its default, 24 control numbers,
+!      cantilever_topology fraction=0.3 design_iterations=60
+!
+! The records. The program writes cantilever_topology.jsonl, one JSON
+! object a line: the setup received; response, J, the share of the
+! region, Lambda and how the design iteration ended, stationary or
+! most_iterates; control, each control number with its weight's
+! Lambda w_ij, its bounds' multipliers and, with material_design =
+! rate or hessian = newton, -dJ/dc_ij; and material, rho at the
+! centres of 40 by 20 cells of the region, row by row from y = 0.
+!
+! Measured. With every entry at its default, 24 control numbers,
 ! the design iteration takes J from 582.62019972510, the uniform
 ! c = 0.4, to 242.60425156091 in 45 iterates, |dJ/ds + A^T mu| =
 ! 6.9e-8 at the last. The volume law is met with equality, the share
@@ -110,28 +123,29 @@
 ! where c = 0 and mu_solid only where c = 1. The material is two
 ! flanges from the clamped face, above and below, that meet toward
 ! the load.
-! An iterate takes 1.9 s, the run 129 s. With pinned at f = 0.4, the
-! sum of pi is -dJ/df = 4302.3598338702; the central differences of J
+! An iterate takes 1.9 s, the run 129 s. With material_design = rate
+! at f = 0.4, the sum of pi is -dJ/df = 4302.3598338702; the central differences of J
 ! from f -+ 1e-3 and -+ 1e-4 differ from it by 2.0e-5 and 2.0e-7 of
 ! it, the gap falling by 100.005, and extrapolated in the square of
 ! the step by 1.0e-11 of it. Where J at the uniform c = 0.4 is 582.6
 ! with E(0.4) = 0.065, the full region would give J near 38.
 !
 ! Limits. The design iteration ends at its most iterates, 50 unless
-! iterations=k states another number. Where it ends there short of
-! its tolerance, minimize prints that it did, and the program prints
-! the last design it accepted. With iterations=5 at the defaults it ends with
-! |dJ/ds + A^T mu| = 161 against the tolerance 1.1e-7, 1e-10 of the
-! first, at J = 350.89564770. With fraction=0.3 the iteration takes
-! 54 iterates, to J = 534.44567813 and |dJ/ds + A^T mu| = 3.0e-8,
-! Lambda = 2525.4510, so that iterations=60 finds the design. With
+! design_iterations=k states another number. Where it ends there
+! short of its tolerance, minimize prints that it did, and the
+! program prints the last design it accepted. With
+! design_iterations=5 at the defaults it ends with |dJ/ds + A^T mu| =
+! 161 against the tolerance 1.1e-7, 1e-10 of the first, at J =
+! 350.89564770. With fraction=0.3 the iteration takes 54 iterates, to
+! J = 534.44567813 and |dJ/ds + A^T mu| = 3.0e-8, Lambda = 2525.4510,
+! so that design_iterations=60 finds the design. With
 ! spans=16 material=6, 40 control numbers, J falls from 583.65 to
 ! 220.63 at the fiftieth iterate, by 0.03 at the last, and
 ! |dJ/ds + A^T mu| = 4.4 there.
 ! The time of an iterate grows as the quadrature points times the
 ! control numbers, since rho is the sum over every function at each
 ! point: 11.9 s at spans=16 material=6, 1.9 s at the defaults.
-! With newton an iterate takes 117 s at the defaults.
+! With hessian = newton an iterate takes 117 s at the defaults.
 !=====================================================================!
 
 program cantilever_topology
@@ -152,6 +166,7 @@ program cantilever_topology
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
   use view_residual         , only : tree
+  use telemetry_link        , only : command, downlink
 
   implicit none
 
@@ -160,9 +175,11 @@ program cantilever_topology
   real(dp), parameter :: E_min = 1.0e-3_dp, poisson = 0.3_dp, load = 1.0_dp
   integer , parameter :: degree = 2
 
-  integer  :: spans_x = 8, spans_y, material_x = 4, material_y, most = 50
-  real(dp) :: fraction = 0.4_dp
-  logical  :: quasi = .true., pinned = .false., converged
+  type(command)  :: setup
+  type(downlink) :: link
+  integer  :: spans_x, spans_y, material_x, material_y, most
+  real(dp) :: fraction
+  logical  :: quasi, pinned, converged
 
   type(knot_vector)           :: along_x, along_y, material_along_x, material_along_y
   type(spline_patch)          :: body
@@ -178,37 +195,41 @@ program cantilever_topology
   type(discrete_minimizer)    :: M_h
   type(discrete_field)        :: estimate, solution, functional, c_h, volume_h, void_h, solid_h, pi_h
   character(len=16), allocatable :: names(:)
-  real(dp), allocatable       :: g(:), point(:,:), found(:), weight(:), values(:), mu_v(:), mu_s(:), rate(:)
+  real(dp), allocatable       :: g(:), point(:,:), found(:), weight(:), values(:), mu_v(:), mu_s(:), rate(:), cells(:)
   real(dp)                    :: delta, share, stiffness, shear, Lambda_found
   integer                     :: i, j, k, nx, ny, mx, my, nc
-  character(len=32)           :: item
 
-  ! the arguments, each in any place
-  do k = 1, command_argument_count()
-     call get_command_argument(k, item)
-     if (item(1:6) == 'spans=') then
-        read(item(7:), *) spans_x
-     else if (item(1:9) == 'material=') then
-        read(item(10:), *) material_x
-     else if (item(1:9) == 'fraction=') then
-        read(item(10:), *) fraction
-     else if (item(1:11) == 'iterations=') then
-        read(item(12:), *) most
-     else if (trim(item) == 'newton') then
-        quasi = .false.
-     else if (trim(item) == 'pinned') then
-        pinned = .true.
-     else
-        error stop 'cantilever_topology: the arguments are spans=n, material=m, fraction=f, iterations=k, newton &
-             &and pinned'
-     end if
-  end do
-  if (mod(spans_x, 8) /= 0) error stop 'cantilever_topology: spans=n takes a multiple of 8'
-  if (mod(material_x, 2) /= 0) error stop 'cantilever_topology: material=m takes an even number'
+  ! the setup, each entry declared once
+  call setup % declare('spans', 'discretization', 8, 'the spans of the analysis along x, half as many along y; &
+       &a multiple of 8, so that the edges of the band of the load are knots', low=8, step=8)
+  call setup % declare('material', 'design', 4, 'the spans of the splines of the material along x, half as many &
+       &along y; even', low=2, step=2)
+  call setup % declare('fraction', 'design', 0.4_dp, 'the share of the region that the material may fill', &
+       &               low=0.0_dp, high=1.0_dp, open_low=.true.)
+  call setup % declare('hessian', 'design', 'bfgs', [character(len=6) :: 'bfgs', 'newton'], 'bfgs: the hessian &
+       &of the model by the BFGS update of the reverse sweeps'' gradients. newton: by the expansion of order one &
+       &along each control number, which also gives -dJ/dc')
+  call setup % declare('material_design', 'design', 'free', [character(len=4) :: 'free', 'rate'], 'free: the &
+       &control numbers move within 0 and 1 under the volume. rate: each is pinned at the fraction, so that the &
+       &multiplier of its pin is minus the rate of J along it')
+  call setup % declare('design_iterations', 'design', 50, 'the most iterates of the design iteration. Where &
+       &the iteration ends there short of its tolerance, the program prints that it did and reports the last &
+       &design it accepted', low=1)
+  call setup % receive('cantilever_topology')
+  spans_x    = setup % whole('spans')
+  material_x = setup % whole('material')
+  fraction   = setup % number('fraction')
+  quasi      = setup % word('hessian') == 'bfgs'
+  pinned     = setup % word('material_design') == 'rate'
+  most       = setup % whole('design_iterations')
   spans_y    = spans_x / 2
   material_y = material_x / 2
 
-  if (this_image() == 1) call set_verbosity(1)
+  if (this_image() == 1) then
+     call set_verbosity(1)
+     call link % open('cantilever_topology.jsonl')
+     call setup % send(link)
+  end if
 
   ! the analysis patch: the rectangle, its control points at the images
   ! of the Greville abscissae, so that the map is the identity scaled
@@ -375,7 +396,38 @@ program cantilever_topology
         end if
      end do
   end do
-  call draw(found)
+  call draw(found, cells)
+
+  ! the records: J, the share, Lambda and how the iteration ended; each
+  ! control number; and rho at the cells of the drawing
+  call link % begin('response')
+  call link % put('J', values(1))
+  call link % put('share', share)
+  call link % put('Lambda', Lambda_found)
+  if (pinned) call link % put('sum_pi', sum(rate))
+  call link % put('ended', trim(merge('stationary   ', 'most_iterates', converged)))
+  call link % send()
+  do i = 1, mx
+     do j = 1, my
+        k = (i - 1) * my + j
+        call link % begin('control')
+        call link % put('i', i)
+        call link % put('j', j)
+        call link % put('c', found(k))
+        call link % put('Lambda_w', Lambda_found * weight(k))
+        call link % put('mu_void', mu_v(k))
+        call link % put('mu_solid', mu_s(k))
+        if (pinned .or. .not. quasi) call link % put('rate', rate(k))
+        call link % send()
+     end do
+  end do
+  call link % begin('material')
+  call link % put('columns', 40)
+  call link % put('rows', 20)
+  call link % put('length', length)
+  call link % put('depth', depth)
+  call link % put('rho', cells)
+  call link % send()
 
 contains
 
@@ -452,18 +504,21 @@ contains
 
   !===================================================================!
   ! Prints the material at the centres of 40 by 20 cells of the region:
-  ! '#' where rho >= 3/4, '+' where rho >= 1/2, '.' where rho >= 1/4
+  ! '#' where rho >= 3/4, '+' where rho >= 1/2, '.' where rho >= 1/4.
+  ! Returns rho at each cell, row by row from y = 0
   !===================================================================!
 
-  subroutine draw(control)
+  subroutine draw(control, cells)
 
-    real(dp), intent(in) :: control(:)
+    real(dp)             , intent(in)  :: control(:)
+    real(dp), allocatable, intent(out) :: cells(:)
 
     real(dp), allocatable :: along_u(:,:), along_v(:,:)
     character(len=40)     :: line
     real(dp)              :: u, v, value
     integer               :: p, q, si, sj, ii, jj
 
+    allocate(cells(40 * 20))
     print '(a)', 'the material at the cells of 40 by 20 (#: rho >= 3/4, +: >= 1/2, .: >= 1/4)'
     do q = 20, 1, -1
        v  = (q - 0.5_dp) / 20.0_dp
@@ -480,6 +535,7 @@ contains
                      &                                                                   * along_v(1, jj + 1)
              end do
           end do
+          cells((q - 1) * 40 + p) = value
           line(p:p) = merge('#', merge('+', merge('.', ' ', value >= 0.25_dp), value >= 0.5_dp), value >= 0.75_dp)
        end do
        print '(a, a, a)', '|', line, '|'

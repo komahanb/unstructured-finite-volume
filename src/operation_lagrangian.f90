@@ -1619,7 +1619,7 @@ contains
   ! that design, and the multipliers are those of the design there, by
   ! least squares on the inequalities active in its step. They are not
   ! the rates of J, which the multipliers are at a stationary point
-  ! alone. The stationarity reached is printed with the iteration.
+  ! alone. The conditions reached are printed with the iteration.
   !
   !      reached           converged present   converged absent
   !      the tolerance     true                the solution
@@ -1629,12 +1629,25 @@ contains
   ! Under inequalities c(s) <= 0 on the design factor, each step is the
   ! minimizer of the quadratic model of J under the inequalities
   ! linearized at the iterate, c + A d <= 0, with their multipliers mu,
-  ! nonnegative and zero where an inequality is not active; the
-  ! iteration ends where |dJ/ds + A^T mu| is below the same tolerance
-  ! and no inequality exceeds 1e-12 of its scale. The multipliers are
-  ! returned under the inequality's name, those of the design returned:
-  ! the stationarity of L = J + mu . c in the design there, by least
-  ! squares on the active inequalities.
+  ! nonnegative and zero where an inequality is not active. The
+  ! multipliers are returned under the inequality's name, those of the
+  ! design returned: the stationarity of L = J + mu . c in the design
+  ! there, by least squares on the inequalities active in the step.
+  ! The iteration ends where the conditions of Karush, Kuhn and Tucker
+  ! are met at the design and the multipliers it returns:
+  !
+  !      stationarity      |dJ/ds + A^T mu| below the same tolerance
+  !      feasibility       no inequality above 1e-12 of its scale
+  !      sign              every mu_k |A_k| above minus that tolerance
+  !      complementarity   every |mu_k c_k| below the tolerance of J
+  !
+  ! A product mu_k c_k is a part of L - J, so that it is a quantity of
+  ! J. Its tolerance is the tolerance of the design times the larger
+  ! of one and |J| at the first iterate, as the tolerance of the
+  ! stationarity is that times the larger of one and its first value.
+  ! mu_k |A_k| is the part of the stationarity the multiplier makes, so
+  ! that a negative multiplier smaller than the stationarity's
+  ! tolerance in it is zero to the precision of the stationarity.
   !
   ! Pins. An equality on the design pins design coordinates at the
   ! values the manifold states, nu_k - nu_k0 = 0. The step is along
@@ -3359,7 +3372,10 @@ contains
   !                         most half as long, the shift raised
   !        the step         quadratic_step under the inequalities
   !                         c + A d <= (1 - theta) max(c, 0)
-  !        the end          |dJ/ds + A^T mu| < tolerance, every c <= 0;
+  !        the end          |dJ/ds + A^T mu| < tolerance, every c <= 0,
+  !                         and at the multipliers of the design every
+  !                         mu_k |A_k| > -tolerance and every |mu_k c_k|
+  !                         below the tolerance of J;
   !                         each pin's multiplier -(dJ/dnu_k + (A^T mu)_k),
   !                         of the sum where one residual pins nu_k
   !        the most         at an iterate accepted, the stop of
@@ -3381,14 +3397,14 @@ contains
     real(dp), allocatable :: kappa(:,:), gradient(:), hessian(:,:), c(:), a(:,:), step(:), mu(:), weight(:)
     real(dp), allocatable :: accepted(:), accepted_gradient(:), accepted_hessian(:,:), accepted_c(:), accepted_a(:,:)
     real(dp), allocatable :: ck(:), ak(:,:), functional_kappa(:,:), quasi_hessian(:,:), penalty(:)
-    real(dp), allocatable :: own(:,:), whole_a(:,:), lambda(:)
+    real(dp), allocatable :: own(:,:), whole_a(:,:), lambda(:), mu_design(:)
     integer , allocatable :: active(:), first(:), pin(:), pins(:)
     logical , allocatable :: of_state(:)
     real(dp)              :: tolerance, stationarity, objective, accepted_objective, shift, reach, predicted, decrease
-    real(dp)              :: reduction, limit, theta, relative
+    real(dp)              :: reduction, limit, theta, relative, objective_tolerance, complementarity, least_mu
     integer               :: n, j, k, iteration, quartering, most
     logical               :: with_accepted, refused, quasi, solvable, met
-    character(len=400)    :: message
+    character(len=700)    :: message
 
     ! the stop of the design, the discrete minimizer's or the defaults of
     ! one that states none
@@ -3501,12 +3517,18 @@ contains
                   &not met: no free coordinate can meet it'
           end if
        end if
-       if (iteration == 1) tolerance = relative * max(1.0_dp, norm2(gradient))
+       if (iteration == 1) then
+          tolerance           = relative * max(1.0_dp, norm2(gradient))
+          objective_tolerance = relative * max(1.0_dp, abs(objective))
+       end if
+       complementarity = 0.0_dp
+       least_mu        = 0.0_dp
        if (size(c) == 0 .and. .not. quasi) then
           if (verbosity >= 1) print '(a, i0, a, es12.4, a, *(es24.16))', 'design iteration ', iteration, &
                & '  |dJ/ds| = ', norm2(gradient), '  s = ', iterates(1) % points % expansion % at
-          if (norm2(gradient) < tolerance .or. iteration >= most) then
-             if (.not. norm2(gradient) < tolerance) call ended_short(norm2(gradient), 0.0_dp)
+          met = norm2(gradient) < tolerance
+          if (met .or. iteration >= most) then
+             call stop_note(norm2(gradient), 0.0_dp)
              mu = [real(dp) ::]
              call place_multipliers()
              return
@@ -3591,14 +3613,24 @@ contains
        end if
        met = stationarity < tolerance .and. maxval(c) <= 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
        if (.not. refused .and. (met .or. iteration >= most)) then
-          if (.not. met) call ended_short(stationarity, max(0.0_dp, maxval(c)))
           ! the multipliers of the design returned, not of the step:
           ! dJ/ds + A^T mu = 0 by least squares on the active inequalities
+          mu_design = mu
           active = pack([(j, j = 1, size(c))], mu > 0.0_dp)
-          if (size(active) > 0) mu(active) = linear_solution(matmul(a(active, :), transpose(a(active, :))), &
+          if (size(active) > 0) mu_design(active) = linear_solution(matmul(a(active, :), transpose(a(active, :))), &
                & -matmul(a(active, :), gradient))
-          call place_multipliers()
-          return
+          ! the sign and the complementarity of the multipliers returned
+          if (size(c) > 0) then
+             least_mu        = minval(mu_design * norm2(a, dim=2))
+             complementarity = maxval(abs(mu_design * c))
+          end if
+          met = met .and. least_mu > -tolerance .and. complementarity < objective_tolerance
+          if (met .or. iteration >= most) then
+             call stop_note(stationarity, max(0.0_dp, maxval(c)))
+             mu = mu_design
+             call place_multipliers()
+             return
+          end if
        end if
        ! each penalty at least twice its multiplier, and the decrease of
        ! the merit the model predicts for the step
@@ -3615,25 +3647,38 @@ contains
   contains
 
     !-----------------------------------------------------------------!
-    ! Ends the iteration at its most iterates, short of the tolerance:
-    ! the program stopped, or, with converged present, converged false,
-    ! the stationarity reached printed with the iteration
+    ! States the stop with the conditions reached, at verbosity 1. Met:
+    ! the iterate that met them. At the most iterates short of them:
+    ! the program stopped, or, with converged present, converged false.
     !-----------------------------------------------------------------!
 
-    subroutine ended_short(reached, largest)
+    subroutine stop_note(reached, largest)
 
-      real(dp), intent(in) :: reached, largest
+      real(dp), intent(in)          :: reached, largest
+      character(len=:), allocatable :: conditions
+      character(len=200)            :: line
 
-      write(message, '(a, i0, a, es10.3, a, es10.3, a, es10.3, a)') 'operation_lagrangian: the design iteration &
-           &ended at its most iterates, ', most, ', short of its tolerance: |dJ/ds + A^T mu| is ', reached, &
-           & ' against the tolerance ', tolerance, ', the largest inequality ', largest, &
-           & '. The design returned is the last it accepted. Its multipliers are those of that iterate, not the &
-           &rates of J, which they are at a stationary point alone'
+      write(line, '(2(a, es10.3))') '|dJ/ds + A^T mu| is ', reached, ' against the tolerance ', tolerance
+      conditions = trim(line)
+      if (size(c) > 0) then
+         write(line, '(4(a, es10.3))') ', the largest inequality ', largest, ', the least mu_k |A_k| ', least_mu, &
+              & ', the largest |mu_k c_k| ', complementarity, ' against the tolerance of J ', objective_tolerance
+         conditions = conditions // trim(line)
+      end if
+      if (met) then
+         if (verbosity >= 1) print '(a, i0, a)', 'operation_lagrangian: the design iteration met the conditions of &
+              &Karush, Kuhn and Tucker at its iterate ', iteration, ': ' // conditions
+         return
+      end if
+      write(message, '(a, i0, a)') 'operation_lagrangian: the design iteration ended at its most iterates, ', most, &
+           & ', short of its tolerance:'
+      message = trim(message) // ' ' // conditions // '. The design returned is the last it accepted. Its &
+           &multipliers are those of that iterate, not the rates of J, which they are at a stationary point alone'
       if (.not. present(converged)) error stop trim(message)
       converged = .false.
       if (verbosity >= 1) print '(a)', trim(message)
 
-    end subroutine ended_short
+    end subroutine stop_note
 
     !-----------------------------------------------------------------!
     ! Writes each residual's multipliers of the design into its

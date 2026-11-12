@@ -363,8 +363,11 @@ module operation_minimization
   ! A free design is found by an iteration above the march, each
   ! iterate one march at the design. Its stop is stated here as a
   ! block's minimizer states its own: at most design_iterations
-  ! iterates, and a stationarity below design_tolerance times the
-  ! larger of one and its first value.
+  ! iterates, and the conditions of Karush, Kuhn and Tucker met, the
+  ! stationarity below design_tolerance times the larger of one and
+  ! its first value, and each product of a multiplier and its
+  ! inequality below design_tolerance times the larger of one and the
+  ! first |J|.
   !-------------------------------------------------------------------!
 
   type :: discrete_minimizer
@@ -1050,7 +1053,7 @@ contains
        write(count, '(i0)') this % design_iterations
        text = '(design) at most ' // trim(count) // ' iterates, each a march at the design, tolerance '
        write(count, '(es9.2)') this % design_tolerance
-       text = text // trim(adjustl(count)) // ' of the first stationarity' // new_line('a')
+       text = text // trim(adjustl(count)) // ' of the first stationarity and of the first J' // new_line('a')
     end if
     write(count, '(i0)') this % blocks
     text = text // '(march) over ' // trim(count) // ' blocks, forward for the state, in reverse for the multipliers'

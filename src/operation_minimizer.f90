@@ -100,6 +100,35 @@ module operation_minimizer
   ! leave one degree of freedom for the scatter and no more, so five is
   ! the smallest window that gives the slope a usable standard error.
   integer, parameter :: window = 5
+
+  !-------------------------------------------------------------------!
+  ! Type that models the descent of an imbalance over an iteration: the
+  ! imbalance it began at, the last window of those recorded, from
+  ! which a rate is fitted, and whether any window has yet fallen
+  ! significantly. Every iteration that stops by rate keeps one: the
+  ! minimizer of its residual, and the design iteration of its
+  ! stationarity.
+  !
+  !      record(r)       the first r is the initial; each shifts the window
+  !      initial()       the imbalance the iteration began at
+  !      samples()       the number recorded
+  !      fit(...)        the slope of log r over the window and its error
+  !      flattened()     fallen once, and the slope now inside its error
+  !-------------------------------------------------------------------!
+
+  type, public :: descent
+     real(dp), private :: began_at = 0.0_dp
+     real(dp), private :: last(window) = 0.0_dp
+     integer , private :: recorded = 0
+     logical , private :: fallen = .false.
+   contains
+     procedure :: record
+     procedure :: initial
+     procedure :: samples
+     procedure :: fit
+     procedure :: flattened
+  end type descent
+
   public :: minimizer
   public :: state
   public :: restrict
@@ -201,16 +230,10 @@ module operation_minimizer
      ! against its own scatter.
      integer :: limit_kind = by_count
 
-     ! The imbalance the iteration began at, and the last few recorded.
-     ! Updated only by the residual-history procedures.
-     real(dp), private :: initial_residual = 0.0_dp
-     real(dp), private :: residual_history(window) = 0.0_dp
-     integer , private :: num_residual_samples = 0
-
-     ! Whether any window has yet had a slope significantly below zero.
-     ! An iteration that has never descended has not flattened either,
-     ! whatever the slope over a window of its early iterations.
-     logical , private :: residual_decreased = .false.
+     ! The descent of the residual: the imbalance the iteration began
+     ! at, and the last few recorded. Updated only by the
+     ! residual-history procedures.
+     type(descent), private :: residuals
 
      ! False whenever the operator is stated: a cached block diagonal is
      ! valid only for the operator it was evaluated from
@@ -243,7 +266,6 @@ module operation_minimizer
      procedure :: stagnated
      procedure :: diverging
      procedure :: initial_residual_norm
-     procedure, private :: fit_log_residual
      procedure :: terminated
      procedure :: record_result
      procedure :: result => minimizer_result
@@ -330,11 +352,8 @@ contains
 
     class(minimizer), intent(inout) :: this
 
-    this % initial_residual     = 0.0_dp
-    this % residual_history     = 0.0_dp
-    this % num_residual_samples = 0
-    this % residual_decreased   = .false.
-    this % final_result         = solve_result()
+    this % residuals    = descent()
+    this % final_result = solve_result()
 
   end subroutine initialize_residual_history
 
@@ -350,26 +369,62 @@ contains
     class(minimizer), intent(inout) :: this
     real(dp)        , intent(in)    :: imbalance
 
+    call this % residuals % record(imbalance)
+
+  end subroutine record_residual_norm
+
+  !===================================================================!
+  ! Records an imbalance in a descent: the first is the initial; each
+  ! one shifts the window of the last five, and a window whose fitted
+  ! slope is significantly below zero records that the imbalance has
+  ! fallen
+  !===================================================================!
+
+  subroutine record(this, imbalance)
+
+    class(descent), intent(inout) :: this
+    real(dp)      , intent(in)    :: imbalance
+
     real(dp) :: slope, error
     logical  :: regression_defined
     integer  :: i
 
-    if (this % num_residual_samples == 0) then
-       this % initial_residual = imbalance
+    if (this % recorded == 0) then
+       this % began_at = imbalance
     end if
 
     do i = 1, window - 1
-       this % residual_history(i) = this % residual_history(i + 1)
+       this % last(i) = this % last(i + 1)
     end do
-    this % residual_history(window) = imbalance
+    this % last(window) = imbalance
 
-    this % num_residual_samples = this % num_residual_samples + 1
+    this % recorded = this % recorded + 1
 
-    if (.not. all(ieee_is_finite(this % residual_history))) return
-    call this % fit_log_residual(slope, error, regression_defined)
-    if (regression_defined .and. slope < -error) this % residual_decreased   = .true.
+    if (.not. all(ieee_is_finite(this % last))) return
+    call this % fit(slope, error, regression_defined)
+    if (regression_defined .and. slope < -error) this % fallen = .true.
 
-  end subroutine record_residual_norm
+  end subroutine record
+
+  !===================================================================!
+  ! Returns the imbalance a descent began at, and the number recorded
+  !===================================================================!
+
+  pure real(dp) function initial(this) result(imbalance)
+
+    class(descent), intent(in) :: this
+
+    imbalance = this % began_at
+
+  end function initial
+
+  pure integer function samples(this) result(count)
+
+    class(descent), intent(in) :: this
+
+    count = this % recorded
+
+  end function samples
 
   !===================================================================!
   ! Returns whether the imbalance meets the tolerance. Relative divides
@@ -395,7 +450,7 @@ contains
     character(len=250)           :: message
 
     criterion_met = .false.
-    if (.not. ieee_is_finite(imbalance) .or. .not. ieee_is_finite(this % initial_residual)) return
+    if (.not. ieee_is_finite(imbalance) .or. .not. ieee_is_finite(this % residuals % initial())) return
     if (imbalance < 0.0_dp) return
     if (.not. ieee_is_finite(this % tolerance)) return
     if (this % tolerance < 0.0_dp) return
@@ -405,15 +460,15 @@ contains
           criterion_met = .true.
           return
        end if
-       if (this % initial_residual <= 0.0_dp .or. this % tolerance == 0.0_dp) return
+       if (this % residuals % initial() <= 0.0_dp .or. this % tolerance == 0.0_dp) return
        ! Compare r <= tolerance*r0 without an underflowing product or an
        ! overflowing ratio. The fractions lie in [1/2, 1).
-       relative_exponent = exponent(imbalance) - exponent(this % tolerance) - exponent(this % initial_residual)
+       relative_exponent = exponent(imbalance) - exponent(this % tolerance) - exponent(this % residuals % initial())
        if (relative_exponent <= -2) then
           criterion_met = .true.
        else if (relative_exponent <= 0) then
           criterion_met = scale(fraction(imbalance), relative_exponent) <= &
-               & fraction(this % tolerance) * fraction(this % initial_residual)
+               & fraction(this % tolerance) * fraction(this % residuals % initial())
        end if
     case (absolute)
        criterion_met = imbalance <= this % tolerance
@@ -446,13 +501,21 @@ contains
 
     class(minimizer), intent(in) :: this
 
+    is_stagnating = this % residuals % flattened()
+
+  end function stagnated
+
+  logical function flattened(this) result(is_flat)
+
+    class(descent), intent(in) :: this
+
     real(dp) :: slope, error
     logical  :: regression_defined
 
-    call this % fit_log_residual(slope, error, regression_defined)
-    is_stagnating = regression_defined .and. this % residual_decreased .and. abs(slope) < error
+    call this % fit(slope, error, regression_defined)
+    is_flat = regression_defined .and. this % fallen .and. abs(slope) < error
 
-  end function stagnated
+  end function flattened
 
   !===================================================================!
   ! Returns the slope of the logarithm of the last window of
@@ -462,11 +525,11 @@ contains
   ! being no logarithm of it.
   !===================================================================!
 
-  subroutine fit_log_residual(this, slope, error, regression_defined)
+  subroutine fit(this, slope, error, regression_defined)
 
-    class(minimizer), intent(in)  :: this
-    real(dp)        , intent(out) :: slope, error
-    logical         , intent(out) :: regression_defined
+    class(descent), intent(in)  :: this
+    real(dp)      , intent(out) :: slope, error
+    logical       , intent(out) :: regression_defined
 
     real(dp) :: x(window), y(window), mx, my, sxx, sxy, scatter
     integer  :: i
@@ -475,13 +538,13 @@ contains
     error  = 0.0_dp
     regression_defined = .false.
 
-    if (this % num_residual_samples < window) return
-    if (.not. all(ieee_is_finite(this % residual_history))) return
+    if (this % recorded < window) return
+    if (.not. all(ieee_is_finite(this % last))) return
 
     do i = 1, window
-       if (this % residual_history(i) <= 0.0_dp) return
+       if (this % last(i) <= 0.0_dp) return
        x(i) = real(i, dp)
-       y(i) = log(this % residual_history(i))
+       y(i) = log(this % last(i))
     end do
 
     mx  = sum(x) / real(window, dp)
@@ -495,7 +558,7 @@ contains
 
     regression_defined = .true.
 
-  end subroutine fit_log_residual
+  end subroutine fit
 
   !===================================================================!
   ! Returns whether the imbalance is diverging: above the imbalance the
@@ -519,13 +582,13 @@ contains
     logical  :: regression_defined
 
     satisfied = .false.
-    if (.not. ieee_is_finite(imbalance) .or. .not. ieee_is_finite(this % initial_residual)) return
-    if (imbalance <= this % initial_residual .or. imbalance <= 0.0_dp) return
+    if (.not. ieee_is_finite(imbalance) .or. .not. ieee_is_finite(this % residuals % initial())) return
+    if (imbalance <= this % residuals % initial() .or. imbalance <= 0.0_dp) return
 
-    call this % fit_log_residual(slope, error, regression_defined)
+    call this % residuals % fit(slope, error, regression_defined)
     if (.not. regression_defined .or. slope <= error) return
 
-    remaining = real(max(this % max_iterations - this % num_residual_samples, 0), dp)
+    remaining = real(max(this % max_iterations - this % residuals % samples(), 0), dp)
     satisfied = log(imbalance) + (slope - error) * remaining > log(huge(1.0_dp))
 
   end function diverging
@@ -538,7 +601,7 @@ contains
 
     class(minimizer), intent(in) :: this
 
-    imbalance = this % initial_residual
+    imbalance = this % residuals % initial()
 
   end function initial_residual_norm
 
@@ -586,7 +649,7 @@ contains
     integer         , intent(in), optional :: reason
     character(len=250)                     :: message
     this % final_result % residual = imbalance
-    this % final_result % initial_residual = this % initial_residual
+    this % final_result % initial_residual = this % residuals % initial()
     this % final_result % iterations = iteration
     if (present(reason)) then
        this % final_result % reason = reason

@@ -79,7 +79,7 @@ module operation_lagrangian
   use util_derivative_terms             , only : operator(*)
   use token_identity                    , only : token
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR
-  use operation_field                   , only : operator(+)
+  use operation_field                   , only : operator(+), union_shares, union_at
   use view_expression                   , only : expression_view
   use operation_manifold                , only : continuous_manifold, discrete_manifold
   use operation_pairing                 , only : residual_term, integrated_pairing
@@ -266,6 +266,12 @@ module operation_lagrangian
      integer                        :: nm = 0
      ! the Lagrangian's differential at the nodes
      real(dp)         , allocatable :: gradient(:,:,:), partial(:,:)
+     ! in every column, the share of the objective and of each functional
+     ! an inequality states in the differential of the union of smooth
+     ! maxima each is a piece of, which the march of a join sets from the
+     ! solutions of its parts (united); unallocated, the functionals of
+     ! the part's own
+     real(dp)         , allocatable :: objective_share(:), functional_share(:,:)
      ! the multipliers, and those the later blocks pass back
      real(dp)         , allocatable :: adjoint(:,:,:,:), incoming(:,:,:,:), reaction(:,:,:), gauge(:,:,:)
      real(dp)         , allocatable :: design_multiplier(:,:)
@@ -608,6 +614,17 @@ module operation_lagrangian
      procedure :: disagreement
      procedure, private :: image_of
   end type discrete_lagrangian
+
+  !-------------------------------------------------------------------!
+  ! Type that models a member of an iteration on a design: a discrete
+  ! Lagrangian on one manifold, an iterate of its own or a part of the
+  ! join an iterate is, and the iterate whose march solves it
+  !-------------------------------------------------------------------!
+
+  type :: design_member
+     class(discretization), pointer :: one     => null()
+     integer                        :: iterate = 0
+  end type design_member
 
 contains
 
@@ -2118,9 +2135,12 @@ contains
   ! the rows of every part's block b on one set of unknowns, forward
   ! with the expansions along the design and, the equations paired, in
   ! reverse for the multipliers, each part's solution on the points of
-  ! its own manifold. A join is solved on one image, at the design its
-  ! pins state, at the instants of its parts, without a schedule of
-  ! checkpoints or snapshots.
+  ! its own manifold. A join is solved on one image, at the instants of
+  ! its parts, without a schedule of checkpoints or snapshots. Where a
+  ! design coordinate is fixed by the pin of no part, or a part states
+  ! an inequality, the design is found by the iteration on it, each
+  ! part a member (design_iteration); otherwise the join is solved at
+  ! the design its pins state.
   !===================================================================!
 
   recursive subroutine joined_march(this, estimates, solutions, checkpoint, snapshots, continued, by, converged)
@@ -2134,7 +2154,10 @@ contains
     logical                   , intent(out), optional :: converged
 
     type(discrete_minimizer) :: M_h
-    type(discretization)     :: iterate
+    type(discretization)     :: iterate, iterates(1)
+    logical    , allocatable :: pinned(:)
+    integer    , allocatable :: pin(:)
+    logical                  :: designed
     integer                  :: p
     integer(8)               :: tick, tock, rate
 
@@ -2162,17 +2185,29 @@ contains
           return
        end if
     end if
+    designed = .false.
     do p = 1, size(this % parts)
        select type (part => this % parts(p))
        class is (discretization)
           if (allocated(part % placement)) then
              error stop 'operation_lagrangian: a join is solved at the instants of its parts, which no placement moves'
           end if
-          if (free_design(part) .or. any(part % condition % inequality)) then
-             error stop 'operation_lagrangian: a join is solved at its design, every coordinate of which a pin fixes'
+          if (part % manifold % with_design) then
+             if (.not. allocated(pinned)) allocate(pinned(part % points % expansion % num_designs()), source=.false.)
+             pin = part % pinned_coordinates()
+             pinned(pin) = .true.
           end if
+          designed = designed .or. any(part % condition % inequality)
        end select
     end do
+    if (allocated(pinned)) designed = designed .or. .not. all(pinned)
+    ! a design coordinate that a pin of no part fixes, or an inequality:
+    ! the iteration on the design, each part a member of it
+    if (designed) then
+       iterates(1) = this
+       call design_iteration(iterates, estimates, solutions, by=by, converged=converged)
+       return
+    end if
 
     call system_clock(tick, rate)
     M_h = discrete_minimizer(this)
@@ -3722,12 +3757,17 @@ contains
   ! minus the rate of the least sum of the objectives along its value.
   ! Where several pin it, each pin's multiplier is its own Lagrangian's
   ! share, and their sum is that rate. The stop is minimize's, by the
-  ! discrete minimizer by, with converged as minimize returns it.
+  ! discrete minimizer by, with converged as minimize returns it. A
+  ! Lagrangian may be a join: its parts are members of the design as
+  ! the Lagrangians on one manifold are, marched together, and the
+  ! estimates and the solutions are one on the manifold of each member,
+  ! each Lagrangian on one manifold and each part of a join in turn.
   !
   !      L = L_1 + L_2 + ... on one design s,    dL/ds = 0
   !
-  ! Invalid input: Lagrangians of different design coordinates, or none
-  ! with an objective.
+  ! Invalid input: not one estimate and one solution for each member;
+  ! members of different design coordinates, or none with an
+  ! objective (design_iteration).
   !===================================================================!
 
   subroutine minimize_together(lagrangians, estimates, solutions, checkpoint, snapshots, continued, by, converged)
@@ -3741,32 +3781,22 @@ contains
     logical                  , intent(in) , optional :: continued
 
     type(discretization)     , allocatable :: iterates(:)
-    integer                                :: k
+    integer                                :: k, p
 
-    if (size(estimates) /= size(lagrangians) .or. size(solutions) /= size(lagrangians)) then
-       error stop 'operation_lagrangian: one estimate and one solution for each residual minimized together'
-    end if
     iterates = lagrangians % discretization
     do k = 1, size(iterates)
-       if (allocated(iterates(k) % parts)) then
-          error stop 'operation_lagrangian: Lagrangians minimized together are each on one manifold'
-       end if
        call iterates(k) % validate()
-       if (present(continued)) iterates(k) % continued = continued
-       if (.not. iterates(k) % with_adjoint) then
-          error stop 'operation_lagrangian: Lagrangians minimized together have their equations paired with their &
-               &multiplier'
-       end if
-       if (iterates(k) % points % expansion % num_designs() /= iterates(1) % points % expansion % num_designs()) then
-          error stop 'operation_lagrangian: Lagrangians minimized together have the same design coordinates'
-       end if
-       if (any(iterates(k) % points % expansion % values() /= iterates(1) % points % expansion % values())) then
-          error stop 'operation_lagrangian: Lagrangians minimized together begin at the same design'
-       end if
+       if (.not. present(continued)) cycle
+       iterates(k) % continued = continued
+       if (.not. allocated(iterates(k) % parts)) cycle
+       ! each part of a join continues its march
+       select type (parts => iterates(k) % parts)
+       class is (discretization)
+          do p = 1, size(parts)
+             parts(p) % continued = continued
+          end do
+       end select
     end do
-    if (.not. any([(allocated(iterates(k) % objective), k = 1, size(iterates))])) then
-       error stop 'operation_lagrangian: Lagrangians minimized together have an objective, one at least'
-    end if
     call design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by=by, converged=converged)
 
   end subroutine minimize_together
@@ -3803,12 +3833,25 @@ contains
   !===================================================================!
   ! Iterates on the free design of one residual or of several on one
   ! design, as minimize states it: the gradient and the hessian the
-  ! sums of every residual's, the inequalities those of all, the merit
+  ! sums of every member's, the inequalities those of all, the merit
   ! the sum of the objectives plus each violation times its penalty.
+  ! The members are the iterates on one manifold and the parts of each
+  ! iterate that is a join, the estimates and the solutions one on the
+  ! manifold of each member in that order: an iterate is marched as a
+  ! whole, the parts of a join together (joined_zero_at_design), and
+  ! each member reads its multipliers of the design, its inequalities
+  ! and its objective on its own solution. The smooth maxima of one
+  ! union on the parts of a join (united) are one functional: the
+  ! pieces of an objective their union's value (joined_objective), and
+  ! the pieces of inequalities one inequality, the union of their
+  ! values, whose gradient is the sum of the pieces' each times its
+  ! share, and whose multiplier weighs every piece in the reverse
+  ! sweep, which applies the shares (lagrangian_differential).
   !
   !      at each iterate s
-  !        every residual   zero_at_design: kappa, and its
+  !        every member     zero_at_design: kappa, and its
   !                         inequalities c and their gradients A
+  !        a union          c = U(c_q), A = sum_q pi_q A_q
   !        gradient         -(kappa_1 + kappa_2 + ...), less each
   !                         functional's gradient times its multiplier
   !        hessian          the expansion's, or the BFGS update's
@@ -3823,32 +3866,38 @@ contains
   !                         mu_k |A_k| > -tolerance and every |mu_k c_k|
   !                         below the tolerance of J;
   !                         each pin's multiplier -(dJ/dnu_k + (A^T mu)_k),
-  !                         of the sum where one residual pins nu_k
+  !                         of the sum where one member pins nu_k
   !        the most         at an iterate accepted, the stop of
   !          iterates       minimize: converged false and that design,
   !                         or the program stopped
+  !
+  ! Invalid input: not one estimate and one solution for each member; a
+  ! part of a join that is not a discretization; members of different
+  ! design coordinates or designs, or with their equations not paired
+  ! with their multipliers; no member with an objective; the pieces of
+  ! one union on different iterates.
   !===================================================================!
 
   subroutine design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by, converged)
     type(discrete_minimizer) , intent(in) , optional :: by
     logical                  , intent(out), optional :: converged
 
-    type(discretization)     , intent(inout)         :: iterates(:)
+    type(discretization)     , intent(inout), target :: iterates(:)
     type(discrete_field)     , intent(in)            :: estimates(:)
     type(discrete_field)     , intent(out)           :: solutions(:)
     integer                  , intent(in) , optional :: checkpoint, snapshots
 
-    type(discrete_minimizer) :: defaults
-    type(discrete_field)  :: functional
-    real(dp), allocatable :: kappa(:,:), gradient(:), hessian(:,:), c(:), a(:,:), step(:), mu(:), weight(:)
+    type(discrete_minimizer)         :: defaults
+    type(design_member), allocatable :: members(:)
+    real(dp), allocatable :: kappa(:,:,:), gradient(:), hessian(:,:), c(:), a(:,:), step(:), mu(:), weight(:)
     real(dp), allocatable :: accepted(:), accepted_gradient(:), accepted_hessian(:,:), accepted_c(:), accepted_a(:,:)
-    real(dp), allocatable :: ck(:), ak(:,:), functional_kappa(:,:), quasi_hessian(:,:), penalty(:)
-    real(dp), allocatable :: own(:,:), whole_a(:,:), lambda(:), mu_design(:)
-    integer , allocatable :: active(:), first(:), pin(:), pins(:)
+    real(dp), allocatable :: ck(:), ak(:,:), functional_kappa(:,:,:), quasi_hessian(:,:), penalty(:)
+    real(dp), allocatable :: own(:,:), lambda(:), mu_design(:), cq(:), aq(:,:), shared_a(:,:), rho(:)
+    integer , allocatable :: active(:), first(:), pin(:), pins(:), entered(:), group(:)
     logical , allocatable :: of_state(:)
     real(dp)              :: tolerance, stationarity, objective, accepted_objective, shift, reach, predicted, decrease
     real(dp)              :: reduction, limit, theta, relative, objective_tolerance, complementarity, least_mu
-    integer               :: n, j, k, iteration, quartering, most
+    integer               :: n, j, k, i, p, iteration, quartering, most
     logical               :: with_accepted, refused, quasi, solvable, met
     character(len=700)    :: message
 
@@ -3862,38 +3911,89 @@ contains
        relative = by % design_tolerance
     end if
 
+    ! the members, each iterate on one manifold and each part of a join
+    ! in turn, entered(k) the first of the k-th iterate's
+    allocate(entered(size(iterates) + 1))
+    entered(1) = 1
+    do k = 1, size(iterates)
+       entered(k + 1) = entered(k) + 1
+       if (allocated(iterates(k) % parts)) entered(k + 1) = entered(k) + size(iterates(k) % parts)
+    end do
+    allocate(members(entered(size(iterates) + 1) - 1))
+    do k = 1, size(iterates)
+       members(entered(k):entered(k + 1) - 1) % iterate = k
+       if (.not. allocated(iterates(k) % parts)) then
+          members(entered(k)) % one => iterates(k)
+          cycle
+       end if
+       ! each member's pointer assigned alone: a member formed by its
+       ! constructor in an array constructor stops the compiler in use
+       select type (parts => iterates(k) % parts)
+       class is (discretization)
+          do p = 1, size(parts)
+             members(entered(k) + p - 1) % one => parts(p)
+          end do
+       end select
+    end do
+    if (size(estimates) /= size(members) .or. size(solutions) /= size(members)) then
+       error stop 'operation_lagrangian: a design iteration reads one estimate on the manifold of each member, each &
+            &Lagrangian on one manifold and each part of a join in turn, and forms one solution on each'
+    end if
+    do i = 1, size(members)
+       if (.not. associated(members(i) % one)) then
+          error stop 'operation_lagrangian: the parts of a join on a design are discretizations'
+       end if
+       associate (one => members(i) % one)
+         if (.not. one % with_adjoint) then
+            error stop 'operation_lagrangian: Lagrangians on one design have their equations paired with their &
+                 &multiplier'
+         end if
+         if (one % points % expansion % num_designs() /= members(1) % one % points % expansion % num_designs()) then
+            error stop 'operation_lagrangian: Lagrangians on one design have the same design coordinates'
+         end if
+         if (any(one % points % expansion % values() /= members(1) % one % points % expansion % values())) then
+            error stop 'operation_lagrangian: Lagrangians on one design begin at the same design'
+         end if
+       end associate
+    end do
+    if (.not. any([(allocated(members(i) % one % objective), i = 1, size(members))])) then
+       error stop 'operation_lagrangian: Lagrangians on one design have an objective, one at least'
+    end if
+
     ! the hessian of the model: the expansion's of order one along each
     ! design coordinate, or, of order zero, the damped BFGS update's of
     ! the Lagrangian's gradient, each functional's by its own reverse
     ! sweep
-    quasi = all([(iterates(k) % points % expansion % order == 0, k = 1, size(iterates))])
-    do k = 1, size(iterates)
-       if (.not. quasi .and. (iterates(k) % points % expansion % order < 1 .or. &
-            & .not. along_each_coordinate(iterates(k) % points % expansion))) then
+    quasi = all([(members(i) % one % points % expansion % order == 0, i = 1, size(members))])
+    do i = 1, size(members)
+       if (.not. quasi .and. (members(i) % one % points % expansion % order < 1 .or. &
+            & .not. along_each_coordinate(members(i) % one % points % expansion))) then
           error stop 'operation_lagrangian: a free design is found by Newton''s iteration, whose hessian is the &
                &expansion of order one along each design coordinate, or, of order zero, its BFGS update'
        end if
     end do
-    n = iterates(1) % points % expansion % num_designs()
-    allocate(gradient(n), hessian(n, n), quasi_hessian(n, n), own(n, size(iterates)), source=0.0_dp)
-    ! the coordinates a pin of any residual fixes, pins(j) the number of
-    ! residuals that pin the coordinate j
+    n = members(1) % one % points % expansion % num_designs()
+    allocate(gradient(n), hessian(n, n), quasi_hessian(n, n), own(n, size(members)), source=0.0_dp)
+    ! the coordinates a pin of any member fixes, pins(j) the number of
+    ! members that pin the coordinate j
     allocate(pins(n), source=0)
-    do k = 1, size(iterates)
-       pin = iterates(k) % pinned_coordinates()
+    do i = 1, size(members)
+       pin = members(i) % one % pinned_coordinates()
        pins(pin) = pins(pin) + 1
     end do
     pin = pack([(j, j = 1, n)], pins > 0)
     tolerance = 0.0_dp
-    ! the inequalities of every residual in turn, first(k) the first of
-    ! the k-th residual's
-    allocate(of_state(0), first(size(iterates) + 1))
+    ! the inequalities of every member in turn, first(i) the first of
+    ! the i-th member's, and the inequality of the iteration each is
+    ! (grouped)
+    allocate(of_state(0), first(size(members) + 1))
     first(1) = 1
-    do k = 1, size(iterates)
-       of_state = [of_state, iterates(k) % functional_inequalities()]
-       first(k + 1) = size(of_state) + 1
+    do i = 1, size(members)
+       of_state = [of_state, members(i) % one % functional_inequalities()]
+       first(i + 1) = size(of_state) + 1
     end do
-    allocate(weight(size(of_state)), penalty(size(of_state)), source=0.0_dp)
+    call grouped()
+    allocate(weight(size(of_state)), penalty(size(rho)), source=0.0_dp)
     shift     = 0.0_dp
     reduction = 1.0_dp
     predicted = 0.0_dp
@@ -3906,50 +4006,51 @@ contains
        gradient  = 0.0_dp
        hessian   = 0.0_dp
        objective = 0.0_dp
-       allocate(c(0), a(0, n))
+       allocate(cq(0), aq(0, n))
        do k = 1, size(iterates)
-          ! the elements at the design, where the points move with it
-          call iterates(k) % elements_at_design()
-          if (quasi) then
-             call iterates(k) % zero_at_design(estimates(k), solutions(k), checkpoint, snapshots, kappa, &
-                  & functional_kappa, by=by)
-             call iterates(k) % inequalities_at(solutions(k), ck, ak, -functional_kappa)
-          else
-             if (any(of_state(first(k):first(k + 1) - 1))) &
-                  & iterates(k) % functional_weight = weight(first(k):first(k + 1) - 1)
-             call iterates(k) % zero_at_design(estimates(k), solutions(k), checkpoint, snapshots, kappa, by=by)
-             call iterates(k) % inequalities_at(solutions(k), ck, ak)
-          end if
-          c = [c, ck]
-          a = reshape([transpose(a), transpose(ak)], [size(c), n], order=[2, 1])
-          ! each residual's gradient of J: the Lagrangian's less the
-          ! functionals' times the multipliers the reverse sweep read
-          own(:, k) = -kappa(:, 0)
-          if (.not. quasi) then
-             do j = 1, n
-                hessian(:, j) = hessian(:, j) - kappa(:, iterates(k) % points % expansion % column(j, 1))
-             end do
-          end if
-          if (allocated(iterates(k) % objective) .and. (size(of_state) > 0 .or. quasi)) then
-             functional = iterates(k) % objective % at(solutions(k))
-             objective  = objective + functional % value(1, 1)
-          end if
+          ! the elements of each member at the design, where the points
+          ! move with it, and the weights of its functionals
+          do i = entered(k), entered(k + 1) - 1
+             call members(i) % one % elements_at_design()
+             if (.not. quasi .and. any(of_state(first(i):first(i + 1) - 1))) &
+                  & members(i) % one % functional_weight = weight(first(i):first(i + 1) - 1)
+          end do
+          call marched(k)
+          do i = entered(k), entered(k + 1) - 1
+             p = i - entered(k) + 1
+             if (quasi) then
+                call members(i) % one % inequalities_at(solutions(i), ck, ak, -functional_kappa(:, :, p))
+             else
+                call members(i) % one % inequalities_at(solutions(i), ck, ak)
+             end if
+             cq = [cq, ck]
+             aq = reshape([transpose(aq), transpose(ak)], [size(cq), n], order=[2, 1])
+             ! each member's gradient of J: the Lagrangian's less the
+             ! functionals' times the multipliers the reverse sweep read
+             own(:, i) = -kappa(:, 0, p)
+             if (.not. quasi) then
+                do j = 1, n
+                   hessian(:, j) = hessian(:, j) - kappa(:, members(i) % one % points % expansion % column(j, 1), p)
+                end do
+             end if
+          end do
+          if (size(of_state) > 0 .or. quasi) objective = objective + objective_of(k)
        end do
+       call united_inequalities()
        ! J evaluated only under inequalities or bfgs: without them the
        ! line below states the iterate by |dJ/ds| and s
        if (verbosity >= 1 .and. (size(of_state) > 0 .or. quasi)) &
             & print '(a, i0, a, es24.16, a, *(es24.16))', 'design iterate ', iteration, '  J = ', objective, &
             & '  c = ', c
        if (any(of_state) .and. .not. quasi) then
-          do k = 1, size(iterates)
-             own(:, k) = own(:, k) - matmul(weight(first(k):first(k + 1) - 1), a(first(k):first(k + 1) - 1, :))
+          do i = 1, size(members)
+             own(:, i) = own(:, i) - matmul(weight(first(i):first(i + 1) - 1), shared_a(first(i):first(i + 1) - 1, :))
           end do
        end if
        gradient = sum(own, dim=2)
        if (quasi) hessian = quasi_hessian
        ! a pinned coordinate does not move: its gradient zero, its row and
        ! column of the hessian the unit's, its column of A zero
-       whole_a = a
        gradient(pin) = 0.0_dp
        hessian(pin, :) = 0.0_dp
        hessian(:, pin) = 0.0_dp
@@ -3971,7 +4072,7 @@ contains
        least_mu        = 0.0_dp
        if (size(c) == 0 .and. .not. quasi) then
           if (verbosity >= 1) print '(a, i0, a, es12.4, a, *(es24.16))', 'design iteration ', iteration, &
-               & '  |dJ/ds| = ', norm2(gradient), '  s = ', iterates(1) % points % expansion % at
+               & '  |dJ/ds| = ', norm2(gradient), '  s = ', members(1) % one % points % expansion % at
           met = norm2(gradient) < tolerance
           if (met .or. iteration >= most) then
              call stop_note(norm2(gradient), 0.0_dp)
@@ -3979,11 +4080,11 @@ contains
              call place_multipliers()
              return
           end if
-          do k = 1, size(iterates)
-             iterates(k) % points % expansion % at = iterates(k) % points % expansion % at &
-                  & - linear_solution(hessian, gradient)
+          step = -linear_solution(hessian, gradient)
+          do i = 1, size(members)
+             members(i) % one % points % expansion % at = members(i) % one % points % expansion % at + step
           end do
-          deallocate(c, a)
+          deallocate(cq, aq, c, a, shared_a)
           cycle
        end if
 
@@ -3998,8 +4099,8 @@ contains
              if (verbosity >= 1) print '(a, es12.4, a, es12.4)', 'refused: the merit decreased by ', decrease, &
                   & ' where the model predicted ', predicted
              limit = norm2(step) / 2.0_dp
-             do k = 1, size(iterates)
-                iterates(k) % points % expansion % at = accepted
+             do i = 1, size(members)
+                members(i) % one % points % expansion % at = accepted
              end do
              gradient  = accepted_gradient
              hessian   = accepted_hessian
@@ -4018,11 +4119,11 @@ contains
           ! the update of the Lagrangian's hessian by the step accepted and
           ! the change of its gradient, at the multipliers of that step
           if (quasi .and. with_accepted) then
-             call bfgs_update(quasi_hessian, iterates(1) % points % expansion % at - accepted, &
+             call bfgs_update(quasi_hessian, members(1) % one % points % expansion % at - accepted, &
                   & gradient + matmul(transpose(a), mu) - accepted_gradient - matmul(transpose(accepted_a), mu))
              hessian = quasi_hessian
           end if
-          accepted           = iterates(1) % points % expansion % at
+          accepted           = members(1) % one % points % expansion % at
           accepted_gradient  = gradient
           accepted_hessian   = hessian
           accepted_c         = c
@@ -4055,7 +4156,7 @@ contains
        if (verbosity >= 1) then
           write(message, '(a, i0, a)') '(a, i0, a, es12.4, a, es12.4, a, ', n, 'es24.16, a, *(es24.16))'
           print trim(message), 'design iteration ', iteration, '  |dJ/ds + A^T mu| = ', stationarity, &
-               & '  shift = ', shift, '  s = ', iterates(1) % points % expansion % at, '  mu = ', mu
+               & '  shift = ', shift, '  s = ', members(1) % one % points % expansion % at, '  mu = ', mu
        end if
        met = stationarity < tolerance .and. maxval(c) <= 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
        if (.not. refused .and. (met .or. iteration >= most)) then
@@ -4083,11 +4184,13 @@ contains
        penalty   = merit_penalty(penalty, mu)
        predicted = -(dot_product(gradient, step) + dot_product(step, matmul(hessian, step)) / 2.0_dp) &
             & + dot_product(penalty, max(c, 0.0_dp) - max(c + matmul(a, step), 0.0_dp))
-       weight = merge(mu, 0.0_dp, of_state)
-       do k = 1, size(iterates)
-          iterates(k) % points % expansion % at = accepted + step
+       ! the weight of each functional in the next reverse sweep, its
+       ! inequality's multiplier
+       weight = merge(mu(group), 0.0_dp, of_state)
+       do i = 1, size(members)
+          members(i) % one % points % expansion % at = accepted + step
        end do
-       deallocate(c, a)
+       deallocate(cq, aq, c, a, shared_a)
     end do
 
   contains
@@ -4127,24 +4230,176 @@ contains
     end subroutine stop_note
 
     !-----------------------------------------------------------------!
-    ! Writes each residual's multipliers of the design into its
-    ! solution: the inequalities' mu, and each pin's, the stationarity
-    ! of L in its coordinate, lambda_k = -(dJ/dnu_k + (A^T mu)_k).
-    ! lambda_k is the sum's where one residual pins nu_k, and each
-    ! residual's own share where several do.
+    ! Writes each member's multipliers of the design into its solution:
+    ! the inequalities' mu, a piece of a union its union's, and each
+    ! pin's, the stationarity of L in its coordinate,
+    ! lambda_k = -(dJ/dnu_k + (A^T mu)_k). lambda_k is the sum's where
+    ! one member pins nu_k, and each member's own share where several
+    ! do, a piece's share of A^T mu its own.
     !-----------------------------------------------------------------!
 
     subroutine place_multipliers()
 
-      do k = 1, size(iterates)
-         own(:, k) = own(:, k) + matmul(mu(first(k):first(k + 1) - 1), whole_a(first(k):first(k + 1) - 1, :))
+      real(dp), allocatable :: mu_q(:)
+
+      mu_q = mu(group)
+      do i = 1, size(members)
+         own(:, i) = own(:, i) + matmul(mu_q(first(i):first(i + 1) - 1), shared_a(first(i):first(i + 1) - 1, :))
       end do
-      do k = 1, size(iterates)
-         lambda = -merge(sum(own, dim=2), own(:, k), pins == 1)
-         call iterates(k) % place_design_multipliers(mu(first(k):first(k + 1) - 1), lambda, solutions(k))
+      do i = 1, size(members)
+         lambda = -merge(sum(own, dim=2), own(:, i), pins == 1)
+         call members(i) % one % place_design_multipliers(mu_q(first(i):first(i + 1) - 1), lambda, solutions(i))
       end do
 
     end subroutine place_multipliers
+
+    !-----------------------------------------------------------------!
+    ! Marches the k-th iterate at the design: kappa(:, :, p), the
+    ! multipliers of the design of its p-th member, and, by BFGS,
+    ! functional_kappa(:, m, p), -dc_m/ds of the m-th functional of an
+    ! inequality of its p-th member
+    !-----------------------------------------------------------------!
+
+    subroutine marched(k)
+
+      integer, intent(in)   :: k
+      real(dp), allocatable :: one_kappa(:,:), one_functional(:,:)
+
+      if (allocated(kappa)) deallocate(kappa)
+      if (allocated(functional_kappa)) deallocate(functional_kappa)
+      if (allocated(iterates(k) % parts)) then
+         if (present(checkpoint) .or. present(snapshots)) then
+            error stop 'operation_lagrangian: a join is solved without a schedule of checkpoints or snapshots'
+         end if
+         if (quasi) then
+            call joined_zero_at_design(iterates(k), estimates(entered(k):entered(k + 1) - 1), &
+                 & solutions(entered(k):entered(k + 1) - 1), kappa, functional_kappa, by)
+         else
+            call joined_zero_at_design(iterates(k), estimates(entered(k):entered(k + 1) - 1), &
+                 & solutions(entered(k):entered(k + 1) - 1), kappa, by=by)
+         end if
+         return
+      end if
+      if (quasi) then
+         call iterates(k) % zero_at_design(estimates(entered(k)), solutions(entered(k)), checkpoint, snapshots, &
+              & one_kappa, one_functional, by=by)
+         allocate(functional_kappa(size(one_functional, 1), size(one_functional, 2), 1))
+         functional_kappa(:, :, 1) = one_functional
+      else
+         call iterates(k) % zero_at_design(estimates(entered(k)), solutions(entered(k)), checkpoint, snapshots, &
+              & one_kappa, by=by)
+      end if
+      allocate(kappa(size(one_kappa, 1), 0:ubound(one_kappa, 2), 1))
+      kappa(:, :, 1) = one_kappa
+
+    end subroutine marched
+
+    !-----------------------------------------------------------------!
+    ! Returns the objective of the k-th iterate at its solutions: of
+    ! one on one manifold, its objective's value, zero without one; of
+    ! a join, the sum of its parts' (joined_objective)
+    !-----------------------------------------------------------------!
+
+    real(dp) function objective_of(k)
+
+      integer, intent(in)  :: k
+      type(discrete_field) :: functional
+
+      if (allocated(iterates(k) % parts)) then
+         objective_of = joined_objective(iterates(k), solutions(entered(k):entered(k + 1) - 1))
+         return
+      end if
+      objective_of = 0.0_dp
+      if (.not. allocated(iterates(k) % objective)) return
+      functional   = iterates(k) % objective % at(solutions(entered(k)))
+      objective_of = functional % value(1, 1)
+
+    end function objective_of
+
+    !-----------------------------------------------------------------!
+    ! Forms the inequalities of the iteration from the members' own, cq
+    ! and aq: each its own, or the union of the pieces of one, of the
+    ! weight rho(g), c_g = U(c_q) and A_g the sum of shared_a over the
+    ! pieces, shared_a(q, :) = pi_q A_q, the share of each piece in the
+    ! union's gradient. By BFGS a piece's gradient is its own reverse
+    ! sweep's, in which the shares are applied, and shared_a is it.
+    !-----------------------------------------------------------------!
+
+    subroutine united_inequalities()
+
+      real(dp), allocatable :: value(:,:), union(:), share(:,:)
+      integer , allocatable :: pieces(:)
+      integer               :: g, q
+
+      allocate(c(size(rho)), a(size(rho), n))
+      shared_a = aq
+      do g = 1, size(rho)
+         pieces = pack([(q, q = 1, size(cq))], group == g)
+         if (.not. rho(g) > 0.0_dp) then
+            c(g)    = cq(pieces(1))
+            a(g, :) = aq(pieces(1), :)
+            cycle
+         end if
+         allocate(value(size(pieces), 1))
+         value(:, 1) = cq(pieces)
+         call union_shares(rho(g), value, union, share)
+         deallocate(value)
+         c(g) = union(1)
+         if (.not. quasi) then
+            do q = 1, size(pieces)
+               shared_a(pieces(q), :) = share(q, 1) * aq(pieces(q), :)
+            end do
+         end if
+         a(g, :) = sum(shared_a(pieces, :), dim=1)
+      end do
+
+    end subroutine united_inequalities
+
+    !-----------------------------------------------------------------!
+    ! Groups the members' inequalities into the iteration's: group(q)
+    ! the inequality the q-th is, its own or the union of the smooth
+    ! maxima of its declaration (united), rho(g) the weight of the g-th
+    ! where it is a union, zero where it is an inequality of its own
+    !-----------------------------------------------------------------!
+
+    subroutine grouped()
+
+      type(token), allocatable :: declared(:)
+      integer    , allocatable :: iterate_of(:)
+      integer                  :: q, g, e, m
+
+      allocate(group(size(of_state)), rho(0), declared(0), iterate_of(0))
+      q = 0
+      do i = 1, size(members)
+         associate (one => members(i) % one)
+           do j = 1, size(one % condition)
+              if (.not. one % condition(j) % inequality) cycle
+              do e = 1, size(one % condition(j) % equation)
+                 q = q + 1
+                 associate (piece => one % condition(j) % equation(e))
+                   g = 0
+                   if (piece % declaration % declared()) then
+                      do m = 1, size(declared)
+                         if (declared(m) % matches(piece % declaration)) g = m
+                      end do
+                   end if
+                   if (g == 0) then
+                      declared   = [declared, piece % declaration]
+                      iterate_of = [iterate_of, members(i) % iterate]
+                      rho        = [rho, 0.0_dp]
+                      g          = size(declared)
+                      if (piece % declaration % declared()) rho(g) = piece % weight
+                   else if (iterate_of(g) /= members(i) % iterate) then
+                      error stop 'operation_lagrangian: the pieces of a union are on the parts of one join'
+                   end if
+                   group(q) = g
+                 end associate
+              end do
+           end do
+         end associate
+      end do
+
+    end subroutine grouped
 
   end subroutine design_iteration
 
@@ -4794,6 +5049,162 @@ contains
     solution = solutions(1)
 
   end subroutine zero_at_design
+
+  !===================================================================!
+  ! Returns the zero of a join at the design its parts state, from an
+  ! estimate on the manifold of each part, a solution on each, and the
+  ! multipliers of the design of each part: kappa(:, :, p) the p-th
+  ! part's, -dJ/ds in every column of the expansion where the parts'
+  ! are summed, as the design iteration sums them over its members.
+  ! With functional_kappa present, functional_kappa(:, m, p) is -dc/ds
+  ! of the m-th inequality of the p-th part, a functional of the state,
+  ! by a reverse sweep of the join of its own on the same forward
+  ! sweep, every part's objective removed and the functional the
+  ! objective alone, the parts' multipliers summed: a functional of one
+  ! part reads the others through the unknowns they share. Zero for an
+  ! inequality on the design alone.
+  !===================================================================!
+
+  subroutine joined_zero_at_design(this, estimates, solutions, kappa, functional_kappa, by)
+
+    class(discretization)   , intent(in)            :: this
+    type(discrete_field)    , intent(in)            :: estimates(:)
+    type(discrete_field)    , intent(out)           :: solutions(:)
+    real(dp), allocatable   , intent(out)           :: kappa(:,:,:)
+    real(dp), allocatable   , intent(out), optional :: functional_kappa(:,:,:)
+    type(discrete_minimizer), intent(in) , optional :: by
+
+    type(discrete_minimizer)        :: M_h
+    class(march_state), allocatable :: state
+    type(discretization)            :: alone
+    logical           , allocatable :: of_state(:)
+    integer                         :: p, q, m, nc, counted
+    integer(8)                      :: tick, tock, rate
+
+    call system_clock(tick, rate)
+    M_h = discrete_minimizer(this)
+    if (present(by)) then
+       if (allocated(by % block)) M_h = discrete_minimizer(this, by % block)
+    end if
+    if (verbosity >= 2) print '(a)', M_h % tree()
+    call M_h % minimize(this, estimates, solutions, state=state)
+    call system_clock(tock)
+    if (verbosity >= 1) print '(a,f10.3,a,i0,a)', 'the march with its expansions and its adjoint took ', &
+         & real(tock - tick, dp) / real(rate, dp), ' s; resident memory ', resident_kilobytes() / 1024, ' MB'
+
+    ! each part's multipliers of the design, the instants' pins' after
+    ! them left
+    select type (state)
+    type is (joined_state)
+       do p = 1, size(state % part)
+          select type (part => this % parts(p))
+          class is (discretization)
+             if (.not. allocated(state % part(p) % design_multiplier)) then
+                error stop 'operation_lagrangian: each part of a join on a design forms the multipliers of the design'
+             end if
+             nc = size(state % part(p) % design_multiplier, 1)
+             if (allocated(part % instant_multiplier)) nc = nc - part % points % num_instants()
+             if (p == 1) allocate(kappa(nc, 0:ubound(state % part(p) % design_multiplier, 2), size(state % part)))
+             kappa(:, :, p) = state % part(p) % design_multiplier(1:nc, :)
+          end select
+       end do
+    class default
+       error stop 'operation_lagrangian: the state of the march of a join is the join''s'
+    end select
+    if (.not. present(functional_kappa)) return
+
+    ! the reverse sweep of each functional alone, every objective
+    ! removed and the functional's weight one, every other weight zero
+    alone = this
+    counted = 0
+    select type (parts => alone % parts)
+    class is (discretization)
+       do p = 1, size(parts)
+          if (allocated(parts(p) % objective)) deallocate(parts(p) % objective)
+          of_state = parts(p) % functional_inequalities()
+          parts(p) % functional_weight = [(0.0_dp, m = 1, size(of_state))]
+          counted = max(counted, size(of_state))
+       end do
+       allocate(functional_kappa(size(kappa, 1), counted, size(parts)), source=0.0_dp)
+       do p = 1, size(parts)
+          of_state = parts(p) % functional_inequalities()
+          do m = 1, size(of_state)
+             if (.not. of_state(m)) cycle
+             parts(p) % functional_weight(m) = 1.0_dp
+             call M_h % reversed(alone, solutions, state)
+             parts(p) % functional_weight(m) = 0.0_dp
+             select type (state)
+             type is (joined_state)
+                do q = 1, size(state % part)
+                   functional_kappa(:, m, p) = functional_kappa(:, m, p) + &
+                        & state % part(q) % design_multiplier(1:size(kappa, 1), 0)
+                end do
+             end select
+          end do
+       end do
+    end select
+
+  end subroutine joined_zero_at_design
+
+  !===================================================================!
+  ! Returns the objective of a join at the solutions of its parts: the
+  ! sum of its parts' objectives, the pieces of one union (united)
+  ! their union's value (union_at), counted once
+  !===================================================================!
+
+  real(dp) function joined_objective(this, solutions) result(total)
+
+    class(discretization), intent(in) :: this
+    type(discrete_field) , intent(in) :: solutions(:)
+
+    type(continuous_field), allocatable :: pieces(:), union(:)
+    type(discrete_field)                :: functional
+    logical               , allocatable :: counted(:), of_union(:)
+    integer                             :: p, n, i, k
+
+    total = 0.0_dp
+    ! the parts' objectives that are no piece of a union, summed, and
+    ! the count of the pieces
+    n = 0
+    do p = 1, size(this % parts)
+       select type (one => this % parts(p))
+       class is (discretization)
+          if (.not. allocated(one % objective)) cycle
+          if (one % objective % declaration % declared()) then
+             n = n + 1
+             cycle
+          end if
+          functional = one % objective % at(solutions(p))
+          total      = total + functional % value(1, 1)
+       end select
+    end do
+    if (n == 0) return
+    ! the pieces, and each union's value once
+    allocate(pieces(n), counted(n), of_union(n))
+    n = 0
+    do p = 1, size(this % parts)
+       select type (one => this % parts(p))
+       class is (discretization)
+          if (.not. allocated(one % objective)) cycle
+          if (.not. one % objective % declaration % declared()) cycle
+          n = n + 1
+          pieces(n) = one % objective
+       end select
+    end do
+    counted = .false.
+    do i = 1, n
+       if (counted(i)) cycle
+       of_union = .false.
+       do k = i, n
+          if (pieces(k) % declaration % matches(pieces(i) % declaration)) of_union(k) = .true.
+       end do
+       counted = counted .or. of_union
+       union   = pack(pieces, of_union)
+       functional = union_at(union, solutions)
+       total      = total + functional % value(1, 1)
+    end do
+
+  end function joined_objective
 
   !===================================================================!
   ! Marches by a schedule: both sweeps by the schedule, the state in a
@@ -5494,7 +5905,8 @@ contains
     end if
     select type (state)
     type is (chain_state)
-       call this % lagrangian_differential(solutions(1), state % gradient, state % partial)
+       call this % lagrangian_differential(solutions(1), state % gradient, state % partial, state % objective_share, &
+            & state % functional_share)
        call this % allocate_multipliers(state % partial, this % points % num_instants(), state % adjoint, &
             & state % incoming, state % reaction, state % gauge, state % design_multiplier)
        state % gauged = this % gauged_unknowns()
@@ -5692,7 +6104,7 @@ contains
 
     type(typed_field_domain)             :: designs
     real(dp)               , allocatable :: nu(:)
-    integer                              :: p, unknowns
+    integer                              :: p, unknowns, width
 
     select type (state)
     type is (joined_state)
@@ -5706,8 +6118,8 @@ contains
              end associate
           end select
        end do
-       call joined_maps(this, state % block, state % maps, unknowns)
-       blk % rows   = joined_rows(state % block % rows, state % maps, unknowns)
+       call joined_maps(this, state % block, state % maps, unknowns, width)
+       blk % rows   = joined_rows(state % block % rows, state % maps, unknowns, width)
        designs      = blk % rows % design_fields()
        blk % design = designs % design(nu)
        ! the estimate of each unknown, that of the part whose own it is
@@ -5725,29 +6137,36 @@ contains
 
   !===================================================================!
   ! Returns the maps of the unknowns of the parts' rows of a block into
-  ! the join's: each part's own unknowns after those of the parts
-  ! before it, each row added. A pullback, the unknown of another part
-  ! read on the part's manifold, is that unknown at the first point of
-  ! each moment, component by component and at every order along time,
-  ! and its row there is added into the unknown's row where both are
-  ! rows of the laws; at the other points, and in the other
-  ! coefficients of the basis, it is the part's own, tied by the part's
-  ! rows to the first point.
+  ! the join's, each row added. The join's unknowns are numbered moment
+  ! by moment: at each moment of the block, each part's own unknowns of
+  ! that moment after those of the parts before it, so that the
+  ! unknowns of one moment are contiguous, width of them where every
+  ! moment has as many, and width zero otherwise (moment_width).
+  ! A pullback, the unknown of another part read on the part's
+  ! manifold, is that unknown at the first point of each moment,
+  ! component by component and at every order along time, and its row
+  ! there is added into the unknown's row where both are rows of the
+  ! laws; at the other points, and in the other coefficients of the
+  ! basis, it is the part's own, tied by the part's rows to the first
+  ! point.
   !
   !      x_p(i)             = x_J(joined(i))
   !      r_J(joined(i))    += r_p(i)          where added(i)
+  !
+  ! Invalid input: parts whose blocks are of different counts of
+  ! moments, or whose unknowns are not stored moment by moment.
   !===================================================================!
 
-  subroutine joined_maps(this, blocks, maps, unknowns)
+  subroutine joined_maps(this, blocks, maps, unknowns, width)
 
     class(discretization)      , intent(in)  :: this
     type(chain_block)          , intent(in)  :: blocks(:)
     type(part_map), allocatable, intent(out) :: maps(:)
-    integer                    , intent(out) :: unknowns
+    integer                    , intent(out) :: unknowns, width
 
-    integer, allocatable :: first(:), owner(:), joined(:)
+    integer, allocatable :: first(:), owner(:), joined(:), counted(:)
     logical, allocatable :: law(:), sharing(:)
-    integer              :: n, p, q, f, g, m, a, i, s
+    integer              :: n, p, q, f, g, m, a, i, s, moments, lower, upper
 
     n = size(blocks)
     allocate(maps(n), first(n + 1), sharing(n))
@@ -5782,14 +6201,38 @@ contains
     do p = 1, n
        if (sharing(p)) law(first(p) + 1:first(p + 1)) = blocks(p) % rows % law_rows()
     end do
-    ! the join's unknowns, the parts' own in order
-    allocate(joined(first(n + 1)), source=0)
+    ! the join's unknowns, moment by moment and, at each moment, the
+    ! parts' own in order; the slots of a part's moment m lie after the
+    ! offset of its tuple at the first cell and up to that of moment
+    ! m + 1, the last moment up to the last slot
+    moments = size(blocks(1) % rows % at) / blocks(1) % num_cells
+    allocate(joined(first(n + 1)), counted(moments), source=0)
     unknowns = 0
-    do s = 1, first(n + 1)
-       if (owner(s) > 0) cycle
-       unknowns  = unknowns + 1
-       joined(s) = unknowns
+    do m = 1, moments
+       do p = 1, n
+          if (size(blocks(p) % rows % at) / blocks(p) % num_cells /= moments) then
+             error stop 'operation_lagrangian: the parts of a join share the moments of each block'
+          end if
+          lower = 0
+          if (m > 1) lower = blocks(p) % tuple_at(m, 1)
+          upper = size(blocks(p) % q)
+          if (m < moments) upper = blocks(p) % tuple_at(m + 1, 1)
+          if (upper < lower) error stop 'operation_lagrangian: a part of a join stores its unknowns moment by moment'
+          do s = first(p) + lower + 1, first(p) + upper
+             if (owner(s) > 0) cycle
+             unknowns   = unknowns + 1
+             joined(s)  = unknowns
+             counted(m) = counted(m) + 1
+          end do
+       end do
     end do
+    if (any(joined == 0 .and. owner == 0)) then
+       error stop 'operation_lagrangian: a part of a join stores its unknowns moment by moment'
+    end if
+    width = 0
+    if (moments > 0) then
+       if (all(counted == counted(1))) width = counted(1)
+    end if
     do p = 1, n
        allocate(maps(p) % joined(first(p + 1) - first(p)), maps(p) % added(first(p + 1) - first(p)), &
             & maps(p) % own(first(p + 1) - first(p)))
@@ -5950,6 +6393,7 @@ contains
     end if
     select type (state)
     type is (joined_state)
+       call shares_of_unions(this, solutions, state)
        do p = 1, size(this % parts)
           call this % parts(p) % adjoint_begun(solutions(p:p), state % part(p))
        end do
@@ -5958,6 +6402,129 @@ contains
     end select
 
   end subroutine joined_adjoint_begun
+
+  !===================================================================!
+  ! Sets the share of each piece of a union of smooth maxima over the
+  ! parts of a join (united) in the state of its part: the pieces are
+  ! the parts' objectives and the functionals their inequalities state
+  ! that share one declaration, each evaluated on the solution of its
+  ! part, and their union's differential is the sum of the pieces'
+  ! differentials, each times its share (union_shares). A functional of
+  ! no union is its part's own, its share one.
+  !
+  !      L_J = U(J_1, ..., J_P) + sum_p lambda_p r_p,
+  !      dL_J/dx_p = pi_p dJ_p/dx_p + lambda_p dr_p/dx_p
+  !===================================================================!
+
+  subroutine shares_of_unions(this, solutions, state)
+
+    class(discretization), intent(in)    :: this
+    type(discrete_field) , intent(in)    :: solutions(:)
+    type(joined_state)   , intent(inout) :: state
+
+    type(continuous_field), allocatable :: pieces(:)
+    integer               , allocatable :: owner(:), place(:), counted(:), union_of(:)
+    real(dp)              , allocatable :: value(:,:), union(:), share(:,:)
+    type(discrete_field)                :: piece
+    integer                             :: n, i, k, u, ncol
+
+    ! the pieces, each with its part and its place there: zero for the
+    ! objective, m for the m-th inequality; counted, each part's
+    ! inequalities
+    allocate(counted(size(this % parts)), source=0)
+    call pieces_listed(n)
+    if (n == 0) return
+    allocate(pieces(n), owner(n), place(n), union_of(n))
+    call pieces_listed(n, pieces, owner, place)
+    ! the union of each piece, the first piece of its declaration
+    do i = 1, n
+       union_of(i) = i
+       do k = 1, i - 1
+          if (pieces(k) % declaration % matches(pieces(i) % declaration)) then
+             union_of(i) = union_of(k)
+             exit
+          end if
+       end do
+    end do
+    do u = 1, n
+       if (union_of(u) /= u) cycle
+       ! the union's pieces on the solutions of their parts
+       k = 0
+       do i = 1, n
+          if (union_of(i) /= u) cycle
+          k = k + 1
+          piece = pieces(i) % at(solutions(owner(i)))
+          if (k == 1) then
+             ncol = size(piece % value, 2)
+             if (allocated(value)) deallocate(value)
+             allocate(value(count(union_of == u), ncol))
+          end if
+          value(k, :) = piece % value(1, :)
+       end do
+       call union_shares(pieces(u) % weight, value, union, share)
+       k = 0
+       do i = 1, n
+          if (union_of(i) /= u) cycle
+          k = k + 1
+          associate (own => state % part(owner(i)))
+            if (place(i) == 0) then
+               own % objective_share = share(k, :)
+            else
+               if (.not. allocated(own % functional_share)) then
+                  ! a functional of no union: its share one, and zero
+                  ! along the expansion
+                  allocate(own % functional_share(ncol, counted(owner(i))), source=0.0_dp)
+                  own % functional_share(1, :) = 1.0_dp
+               end if
+               own % functional_share(:, place(i)) = share(k, :)
+            end if
+          end associate
+       end do
+    end do
+
+  contains
+
+    ! the count of the pieces and, where arrays of that count are given,
+    ! the pieces with their parts and places
+    subroutine pieces_listed(n, pieces, owner, place)
+      integer               , intent(out)             :: n
+      type(continuous_field), intent(inout), optional :: pieces(:)
+      integer               , intent(inout), optional :: owner(:), place(:)
+      integer :: p, j, i, m
+      n = 0
+      do p = 1, size(this % parts)
+         select type (one => this % parts(p))
+         class is (discretization)
+            if (allocated(one % objective)) then
+               if (one % objective % declaration % declared()) then
+                  n = n + 1
+                  if (present(pieces)) then
+                     pieces(n) = one % objective
+                     owner(n)  = p
+                     place(n)  = 0
+                  end if
+               end if
+            end if
+            m = 0
+            do j = 1, size(one % condition)
+               if (.not. one % condition(j) % inequality) cycle
+               do i = 1, size(one % condition(j) % equation)
+                  m = m + 1
+                  if (.not. one % condition(j) % equation(i) % declaration % declared()) cycle
+                  n = n + 1
+                  if (present(pieces)) then
+                     pieces(n) = one % condition(j) % equation(i)
+                     owner(n)  = p
+                     place(n)  = m
+                  end if
+               end do
+            end do
+            counted(p) = m
+         end select
+      end do
+    end subroutine pieces_listed
+
+  end subroutine shares_of_unions
 
   recursive subroutine joined_adjoint_side(this, blk, o, d, state, rhs)
 
@@ -7524,13 +8091,19 @@ contains
   !                                             the m-th inequality,
   !                                             zero on the design
   !                                             alone
+  !
+  ! Where a functional is a piece of a union of smooth maxima over the
+  ! parts of a join (united), its differential is the piece's times its
+  ! share, objective_share, or functional_share(:, m) of the m-th
+  ! inequality, in every column (shared).
   !===================================================================!
 
-  subroutine lagrangian_differential(this, solution, gradient, partial)
+  subroutine lagrangian_differential(this, solution, gradient, partial, objective_share, functional_share)
 
-    class(discretization)     , intent(in)  :: this
-    type(discrete_field)      , intent(in)  :: solution
-    real(dp), allocatable     , intent(out) :: gradient(:,:,:), partial(:,:)
+    class(discretization)     , intent(in)           :: this
+    type(discrete_field)      , intent(in)           :: solution
+    real(dp), allocatable     , intent(out)          :: gradient(:,:,:), partial(:,:)
+    real(dp)                  , intent(in), optional :: objective_share(0:), functional_share(0:,:)
 
     real(dp), allocatable :: g(:,:,:), p(:,:)
     integer               :: ncol, ni, j, i, m
@@ -7541,6 +8114,7 @@ contains
     if (allocated(this % instant_multiplier)) ni = ni + this % points % num_instants()
     if (allocated(this % objective)) then
        call this % objective % differential(solution, gradient, partial)
+       if (present(objective_share)) call shared(objective_share, gradient, partial)
     else
        allocate(gradient(size(solution % node_jet, 1), size(solution % node_weight), 0:ncol - 1), &
             & partial(ni, 0:ncol - 1), source=0.0_dp)
@@ -7553,10 +8127,27 @@ contains
           m = m + 1
           if (this % functional_weight(m) == 0.0_dp) cycle
           call this % condition(j) % equation(i) % differential(solution, g, p)
+          if (present(functional_share)) call shared(functional_share(:, m), g, p)
           gradient = gradient + this % functional_weight(m) * g
           partial  = partial  + this % functional_weight(m) * p
        end do
     end do
+
+  contains
+
+    ! the differential of a piece times its share, along each
+    ! expansion to the first order: (pi dJ)' = pi (dJ)' + pi' dJ
+    pure subroutine shared(share, gradient, partial)
+      real(dp), intent(in)    :: share(0:)
+      real(dp), intent(inout) :: gradient(:,:,0:), partial(:,0:)
+      integer :: c
+      do c = 1, ubound(gradient, 3)
+         gradient(:, :, c) = share(0) * gradient(:, :, c) + share(c) * gradient(:, :, 0)
+         partial(:, c)     = share(0) * partial(:, c) + share(c) * partial(:, 0)
+      end do
+      gradient(:, :, 0) = share(0) * gradient(:, :, 0)
+      partial(:, 0)     = share(0) * partial(:, 0)
+    end subroutine shared
 
   end subroutine lagrangian_differential
 
@@ -7871,7 +8462,7 @@ contains
     logical                       :: staged
     integer                       :: nodes, factor
     integer , allocatable         :: related(:), added(:), single(:)
-    logical , allocatable         :: tying(:), entries(:), replaced(:), occupied(:), estimate_row(:)
+    logical , allocatable         :: tying(:), entries(:), replaced(:), occupied(:), estimate_row(:), taken(:)
     real(dp), allocatable         :: estimate_value(:)
     type(expression), allocatable :: laws(:)
     real(dp), allocatable         :: derivative(:,:,:), table(:,:,:), instant_derivative(:,:,:,:), itable(:,:,:,:)
@@ -8271,9 +8862,46 @@ contains
                 end do
              end do
           end do
+          if (present(num_supplied)) num_supplied = size(pack(estimate_row, estimate_row))
+          ! a pullback, the unknown of another part of a join read on
+          ! this manifold, is that part's at the first point of each
+          ! moment, where this part states no law of it: the component
+          ! in whose row its law would be, the value under a family that
+          ! determines the derivatives and the top derivative under one
+          ! that determines the values, is the estimate's there, the
+          ! tuple of the instant at an instant and of the instant before
+          ! at a stage of the step into the next, but where a row of the
+          ! history, the gauge or a condition takes its row. The family's
+          ! relations determine its other components, and the rows of
+          ! the unknowns of time alone its other points. Not counted in
+          ! num_supplied, which counts the fields of space.
+          if (allocated(this % manifold % pulled_back)) then
+             allocate(taken(unknowns), source=.false.)
+             taken(fixed_rows) = .true.
+             taken(gauge_rows) = .true.
+             taken(face_rows)  = .true.
+             do f = 1, min(nf, size(this % manifold % pulled_back))
+                if (.not. this % manifold % pulled_back(f)) cycle
+                do k = depth + 1, n
+                   do i = 0, max(s, 1) - 1
+                      if (i == 0) then
+                         m = instant_moment(k)
+                         e = first + k - 1
+                      else
+                         if (.not. staged .or. k <= own) exit
+                         m = stage_moment(k - 1, i)
+                         e = first + k - 2
+                      end if
+                      j = at(block_graph % vertex_of(m, 1)) + primary(f) + 1
+                      if (taken(j)) cycle
+                      estimate_row(j)   = .true.
+                      estimate_value(j) = tuple(primary(f) + 1, 1, e)
+                   end do
+                end do
+             end do
+          end if
           fixed_rows = [fixed_rows, pack([(i, i = 1, unknowns)], estimate_row)]
           fixed      = [fixed, pack(estimate_value, estimate_row)]
-          if (present(num_supplied)) num_supplied = size(pack(estimate_row, estimate_row))
        end if
     end if
     ! the tying rows, with unknowns of time alone or on a manifold

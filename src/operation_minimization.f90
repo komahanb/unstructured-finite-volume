@@ -698,8 +698,9 @@ contains
   !                      primary law's and the connected law's (stride),
   !                      or the whole line at one moment where the rows
   !                      couple every point of a moment through the line;
-  !                      and the reactions of an integral over the
-  !                      region, which no block relaxes
+  !                      of a join, the parts' unknowns of one moment
+  !                      (moment_width); and the reactions of an integral
+  !                      over the region, which no block relaxes
   !
   ! The sweeps and the exchange read one count of the components of a
   ! point: over several images the exchange's block is a point's tuple
@@ -733,8 +734,12 @@ contains
     type is (gmres)
        if (allocated(M_b % preconditioner)) call paired_with(M_b % preconditioner, rows, facts)
     type is (gauss_seidel)
-       M_b % block_width = rows % stride()
-       if (facts % whole_line) M_b % block_width = rows % stride() * facts % cells
+       if (rows % moment_width() > 0) then
+          M_b % block_width = rows % moment_width()
+       else
+          M_b % block_width = rows % stride()
+          if (facts % whole_line) M_b % block_width = rows % stride() * facts % cells
+       end if
        ! the reactions of an integral over the region, whose rows read
        ! every point of their moment: out of their blocks
        if (allocated(rows % reaction_rows)) M_b % unrelaxed = rows % reaction_rows

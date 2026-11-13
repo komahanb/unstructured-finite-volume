@@ -356,6 +356,9 @@ module operation_residual_operator
      ! every part is defined at the zero state
      integer                          , private :: joined_degree  = 0
      logical                          , private :: joined_defined = .true.
+     ! Of a join, the count of its unknowns of one moment, the same at
+     ! every moment, zero where its moments differ in it
+     integer                          , private :: joined_width   = 0
    contains
      ! The operation's partials, the stride, the coupling and the rows
      ! formed from these rows, each the join's where the rows are a
@@ -366,6 +369,7 @@ module operation_residual_operator
      procedure :: partial_action    => joined_partial_action
      procedure :: explicit_jacobian => joined_explicit_jacobian
      procedure :: stride            => joined_stride
+     procedure :: moment_width
      procedure :: coupling          => joined_coupling
      procedure :: part_of           => joined_part_of
      procedure :: constrain         => joined_constrain
@@ -736,7 +740,9 @@ contains
   ! the parts add into it; it is a tying, fixed or prescribed row, or
   ! the row of a reaction, where the part that adds it states it so.
   ! The join's design is the parts' designs one after another, one
-  ! value a vertex of its point domain.
+  ! value a vertex of its point domain. Where the join's unknowns are
+  ! numbered moment by moment, width is the count of its unknowns of
+  ! one moment (moment_width).
   !
   !      x_p(i)             = x_J(joined(i))
   !      r_J(joined(i))    += r_p(i)          where added(i)
@@ -745,15 +751,17 @@ contains
   ! another count of unknowns than its part's, or a joined unknown
   ! outside 1..unknowns; a part that is itself a join; a tying, fixed
   ! or prescribed row of a part added into a joined row beside another
-  ! row; or an unknown of the join into which no part adds a row.
+  ! row; an unknown of the join into which no part adds a row; or a
+  ! width that is negative or does not divide the count of unknowns.
   !===================================================================!
 
-  function joined_rows(parts, maps, unknowns) result(this)
+  function joined_rows(parts, maps, unknowns, width) result(this)
 
-    type(residual_operator), intent(in) :: parts(:)
-    type(part_map)         , intent(in) :: maps(:)
-    integer                , intent(in) :: unknowns
-    type(residual_operator)             :: this
+    type(residual_operator), intent(in)           :: parts(:)
+    type(part_map)         , intent(in)           :: maps(:)
+    integer                , intent(in)           :: unknowns
+    integer                , intent(in), optional :: width
+    type(residual_operator)                       :: this
 
     integer, allocatable :: entering(:), alone(:)
     logical, allocatable :: single(:)
@@ -831,6 +839,15 @@ contains
     end do
     this % joined_degree  = minval([(parts(p) % max_degree(), p = 1, size(parts))])
     this % joined_defined = all([(parts(p) % defined_at_zero(), p = 1, size(parts))])
+    if (present(width)) then
+       if (width < 0) error stop 'operation_lagrangian: the width of a moment of a join is not negative'
+       if (width > 0) then
+          if (mod(unknowns, width) /= 0) then
+             error stop 'operation_lagrangian: the moments of a join, each of one width, are its unknowns'
+          end if
+       end if
+       this % joined_width = width
+    end if
     ! a join stores no points of its own: no physics, no stencil, and a
     ! point domain of one vertex per value of its design
     this % unknowns = unknowns
@@ -2607,6 +2624,36 @@ contains
     joined_stride = this % point_residual % stride()
 
   end function joined_stride
+
+  !===================================================================!
+  ! Returns the count of the unknowns of one moment of a join: its
+  ! unknowns are numbered moment by moment, each part's own unknowns of
+  ! a moment after those of the parts before it, so that the unknowns
+  ! of one moment are contiguous and a block of the sweeps
+  !
+  !      unknowns   [ hub_1  blade_1 | hub_2  blade_2 | ... ]
+  !      sweeps     [     block 1    |     block 2    | ... ]
+  !
+  ! Of the rows of one set of points, zero: their blocks are the
+  ! tuples of their points (stride), or the line of their points at one
+  ! moment, whose count of points the rows do not store.
+  ! Invalid input: a join whose moments differ in their count of
+  ! unknowns.
+  !===================================================================!
+
+  pure integer function moment_width(this)
+
+    class(residual_operator), intent(in) :: this
+
+    moment_width = 0
+    if (.not. allocated(this % parts)) return
+    if (this % joined_width == 0) then
+       error stop 'operation_lagrangian: the moments of a join differ in their count of unknowns, and no one &
+            &block is the unknowns of a moment'
+    end if
+    moment_width = this % joined_width
+
+  end function moment_width
 
   !===================================================================!
   ! Returns the coupling of the unknowns: of a join, its parts'

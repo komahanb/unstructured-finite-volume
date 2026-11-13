@@ -29,7 +29,7 @@
 module operation_field
 
   use util_precision       , only : dp
-  use token_identity       , only : token
+  use token_identity       , only : token, next_token
   use util_derivative_terms, only : derivative_terms, coefficient, symmetric_terms
   use operation_expansion  , only : expansion
   use operation_expression , only : expression, unknown, constant, coordinate, component, component_along, design
@@ -48,6 +48,7 @@ module operation_field
   public :: continuous_support, discrete_support
   public :: continuous_field, discrete_field
   public :: unknown_field, coordinate_field, integral, maximum, representation
+  public :: united, union_at, union_shares
   public :: WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
 
   ! The parts a support can be of another
@@ -203,8 +204,11 @@ module operation_field
      ! The declaration of an unknown, a multiplier among them, one
      ! token for every copy and every pullback of it, so that two
      ! pairings read one multiplier where their declarations match and
-     ! a join reads a pullback as the unknown it pulls back; undeclared
-     ! for every other field, a field formed from an unknown among them
+     ! a join reads a pullback as the unknown it pulls back; of a smooth
+     ! maximum, one token for every piece of the union it is a piece of
+     ! (united), so that a join reads the pieces as one functional;
+     ! undeclared for every other field, a field formed from an unknown
+     ! among them
      type(token)                   :: declaration
      ! The coordinate a coordinate function is, and whether it is of
      ! the design. A parameter of the region's chart names faces of the
@@ -610,6 +614,126 @@ contains
     this % weight = weight
 
   end function maximum
+
+  !===================================================================!
+  ! Returns smooth maxima of the weight rho as the pieces of their
+  ! union, each the smooth maximum J_p over a factor of a manifold of
+  ! its own:
+  !
+  !      U = log( (exp(rho J_1) + ... + exp(rho J_P)) / P ) / rho,
+  !
+  ! the smooth maximum over the union of the factors where these are of
+  ! one measure and the pieces of one count of components, and the
+  ! mean of the pieces' means otherwise. The pieces share one
+  ! declaration, which no other field has, so that a join reads them as
+  ! one functional: the objective of its parts, or one inequality of
+  ! them. Invalid input: no piece, a field that is not a smooth
+  ! maximum, or pieces of different weights.
+  !===================================================================!
+
+  function united(pieces) result(these)
+
+    type(continuous_field), intent(in) :: pieces(:)
+    type(continuous_field)             :: these(size(pieces))
+
+    type(token) :: declaration
+    integer     :: p
+
+    if (size(pieces) == 0) error stop 'operation_field: a union has a piece at least'
+    declaration = next_token()
+    do p = 1, size(pieces)
+       if (.not. pieces(p) % weight > 0.0_dp) then
+          error stop 'operation_field: the pieces of a union are smooth maxima'
+       end if
+       if (pieces(p) % weight /= pieces(1) % weight) then
+          error stop 'operation_field: the pieces of a union are smooth maxima of one weight'
+       end if
+       these(p) = pieces(p)
+       these(p) % declaration = declaration
+    end do
+
+  end function united
+
+  !===================================================================!
+  ! Returns the union of smooth maxima of the weight rho from the
+  ! values of its pieces, value(p, 1 + c) the piece p's in the column c
+  ! of the expansion, of order one, and the share of each piece in the
+  ! union's differential, share(p, 1 + c):
+  !
+  !      U     = M + log( (exp(rho (J_1 - M)) + ...) / P ) / rho,
+  !                                          M the largest J_p
+  !      pi_p  = exp(rho (J_p - M)) / (exp(rho (J_1 - M)) + ...)
+  !      along each expansion:
+  !      U'    = pi_1 J_1' + ... + pi_P J_P'
+  !      pi_p' = rho pi_p (J_p' - U')
+  !
+  ! so that dU = pi_1 dJ_1 + ... + pi_P dJ_P, and along each expansion
+  ! (dU)' is the sum over the pieces of pi_p (dJ_p)' + pi_p' dJ_p
+  !===================================================================!
+
+  pure subroutine union_shares(weight, value, union, share)
+
+    real(dp)             , intent(in)  :: weight, value(:,:)
+    real(dp), allocatable, intent(out) :: union(:), share(:,:)
+
+    real(dp), allocatable :: e(:)
+    real(dp)              :: m
+    integer               :: c
+
+    m = maxval(value(:, 1))
+    e = exp(weight * (value(:, 1) - m))
+    allocate(union(size(value, 2)), share(size(value, 1), size(value, 2)))
+    share(:, 1) = e / sum(e)
+    union(1)    = m + log(sum(e) / real(size(value, 1), dp)) / weight
+    do c = 2, size(value, 2)
+       union(c)    = dot_product(share(:, 1), value(:, c))
+       share(:, c) = weight * share(:, 1) * (value(:, c) - union(c))
+    end do
+
+  end subroutine union_shares
+
+  !===================================================================!
+  ! Returns the union of smooth maxima on the solutions of their
+  ! manifolds, each piece evaluated on the solution of its own: a field
+  ! of the design factor, of one point and one component per column of
+  ! the expansion, as at returns a functional. Invalid input: no piece,
+  ! pieces of no one union (united), or a piece whose manifold has no
+  ! solution among those given.
+  !===================================================================!
+
+  function union_at(pieces, solutions) result(functional)
+
+    type(continuous_field), intent(in) :: pieces(:)
+    type(discrete_field)  , intent(in) :: solutions(:)
+    type(discrete_field)               :: functional
+
+    type(discrete_field)  :: piece
+    real(dp), allocatable :: value(:,:), union(:), share(:,:)
+    integer               :: p, q
+
+    if (size(pieces) == 0) error stop 'operation_field: a union has a piece at least'
+    do p = 1, size(pieces)
+       if (.not. (pieces(p) % weight > 0.0_dp .and. pieces(p) % declaration % declared())) then
+          error stop 'operation_field: the pieces evaluated are the pieces of one union'
+       end if
+       if (.not. pieces(p) % declaration % matches(pieces(1) % declaration)) then
+          error stop 'operation_field: the pieces evaluated are the pieces of one union'
+       end if
+       do q = 1, size(solutions)
+          if (pieces(p) % on % matches(solutions(q) % on % identity)) exit
+       end do
+       if (q > size(solutions)) then
+          error stop 'operation_field: each piece of a union is evaluated on the solution of its manifold'
+       end if
+       piece = pieces(p) % at(solutions(q))
+       if (p == 1) allocate(value(size(pieces), size(piece % value, 2)))
+       value(p, :) = piece % value(1, :)
+    end do
+    call union_shares(pieces(1) % weight, value, union, share)
+    functional = piece
+    functional % value(1, :) = union
+
+  end function union_at
 
   !===================================================================!
   ! Returns the value of a functional on a solution: the integral over

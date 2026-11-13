@@ -1453,18 +1453,24 @@ contains
   !===================================================================!
   ! THE DRAWING: a body drawn with a surface, and a blade as a beam
   ! with a surface of its blade - a box, or a mesh - in the reference
-  ! configuration; and on a solution, at every instant of the stride
-  ! given, the surfaces moved, <name>_<instant>.vtu, with <name>.pvd
-  ! the time series. A body's surface moves with it; a point X of a
-  ! beam's surface, at the span s = (X - root).e_s and the offsets
-  ! c and f along the chord and the thickness, moves with its section,
+  ! configuration; and on the solutions of its manifolds, at every
+  ! instant of the stride given, the surfaces moved,
+  ! <name>_<instant>.vtu, with <name>.pvd the time series, each body
+  ! read from the solution on its manifold and each part, with the body
+  ! it is fixed to, from the solution on the part's. A body's surface
+  ! moves with it; a point X of a beam's surface, at the span
+  ! s = (X - root).e_s and the offsets c and f along the chord and the
+  ! thickness, moves with its section,
   !
   !      X + u e_s + v e_c + w e_f + phi e_s x (c e_c + f e_f)
   !        - (c v_x + f w_x) e_s,
   !
   ! the fields and their slopes read from the hermite cubics at s, and
-  ! then with the body the beam is fixed to. Each cell is marked by its
-  ! body, and at each point is the deflection of the beam, in the
+  ! then with the body the beam is fixed to. A plate, a solid, and a
+  ! beam by splines, whose solution stores the coefficients of its basis
+  ! and not the slopes of its fields along the span, move with the body
+  ! they are fixed to, their deflection not drawn. Each cell is marked
+  ! by its body, and at each point is the deflection of the beam, in the
   ! fixed axes, zero on a rigid body.
   !===================================================================!
 
@@ -1490,87 +1496,116 @@ contains
     end do
   end subroutine draw_elastic_with
 
-  subroutine draw(this, solution, name, every)
+  subroutine draw(this, solutions, name, every)
 
     class(mechanism)    , intent(in) :: this
-    type(discrete_field), intent(in) :: solution
+    type(discrete_field), intent(in) :: solutions(:)
     character(len=*)    , intent(in) :: name
     integer             , intent(in) :: every
 
-    type(discrete_field) :: coordinates, bodies, values, slopes
+    type(discrete_field), allocatable :: coordinates(:), bodies(:)
+    type(discrete_field) :: values, slopes
     type(paraview_writer) :: writer
     ! the name of the drawn field: a variable, since gfortran 15
     ! finalizes a string written inside an array constructor
     type(string) :: body_name(1)
     character(len=256), allocatable :: files(:)
     character(len=32), allocatable :: names(:)
-    real(dp), allocatable :: points(:,:), body(:,:), times(:), moved(:,:), deflection(:,:), node(:)
+    real(dp), allocatable :: points(:,:), body(:,:), times(:), moved(:,:), deflection(:,:), node(:,:)
     real(dp), allocatable :: field(:,:,:), slope(:,:,:)
-    integer , allocatable :: corners(:,:), count(:), kinds(:)
+    integer , allocatable :: corners(:,:), count(:), kinds(:), cells(:), body_on(:), part_on(:)
+    logical , allocatable :: deflected(:)
     real(dp) :: c(3,3), u(3), eta, eps(3), local(4), rate(4), along, chord, across, offset(3), p(3), h, xi
     character(len=4), parameter :: suffix(4) = ['_u  ', '_v  ', '_w  ', '_phi']
     character(len=256) :: file
-    integer :: b, k, j, i, np, nc, p0, c0, ns, m, first, nb, nr, f
+    integer :: b, k, j, i, np, nc, p0, c0, ns, m, first, nb, nr, f, q
 
     if (this_image() /= 1) return
     nr = size(this % drawn)
     nb = size(this % drawn_parts)
-    ! the coordinates of the bodies drawn, and of the bodies the beams
-    ! are fixed to
-    allocate(names(0))
+    ! the points of an instant on the manifold of each solution
+    allocate(cells(size(solutions)))
+    do q = 1, size(solutions)
+       select type (on => solutions(q) % on)
+       type is (discrete_manifold)
+          cells(q) = on % num_cells()
+       class default
+          error stop 'multibody_dynamics: a mechanism is drawn on solutions of its manifolds'
+       end select
+    end do
+    ! the coordinates of each body drawn, from the solution of its
+    ! manifold, and those of the body each part drawn is fixed to, from
+    ! the solution of the part's manifold, where the body's unknowns are
+    ! its own or their pullbacks, of the body's names
+    allocate(coordinates(nr), bodies(nb), body_on(nr), part_on(nb))
     do b = 1, nr
-       names = [character(len=32) :: names, coordinate_names(this % drawn(b) % name)]
+       body_on(b)     = solution_on(this % drawn(b) % u(1) % on)
+       names          = coordinate_names(this % drawn(b) % name)
+       coordinates(b) = solutions(body_on(b)) % fields(names)
     end do
-    if (nr > 0) coordinates = solution % fields(names)
-    deallocate(names)
-    allocate(names(0))
     do b = 1, nb
-       names = [character(len=32) :: names, coordinate_names(this % parts(this % drawn_parts(b)) % base % name)]
+       associate (part => this % parts(this % drawn_parts(b)))
+         part_on(b) = solution_on(part % body % unknowns(1) % on)
+         names      = coordinate_names(part % base % name)
+         bodies(b)  = solutions(part_on(b)) % fields(names)
+       end associate
     end do
-    if (nb > 0) bodies = solution % fields(names)
     np = sum([(size(this % surfaces(b) % points, 2), b = 1, nr)]) &
          & + sum([(size(this % part_surfaces(b) % points, 2), b = 1, nb)])
     nc = sum([(size(this % surfaces(b) % count), b = 1, nr)]) + sum([(size(this % part_surfaces(b) % count), b = 1, nb)])
     allocate(points(3, np), deflection(3, np), corners(4, nc), count(nc), kinds(nc), body(nc, 1))
     allocate(files(0), times(0))
-    select type (on => solution % on)
+    select type (on => solutions(1) % on)
     type is (discrete_manifold)
-       ! the points of an instant, along the span when the drawn parts
-       ! are beams, and the span coordinate of each
-       ns = on % num_cells()
-       allocate(node(ns), source=0.0_dp)
-       if (any([(this % parts(this % drawn_parts(b)) % body % kind == BODY_BEAM, b = 1, nb)])) then
-          do j = 1, ns
-             associate (x => on % position(on % point_of(1, j)))
-               node(j) = x(size(x))
-             end associate
-          end do
-       end if
-       allocate(field(4, ns * on % num_instants(), nb), slope(4, ns * on % num_instants(), nb), source=0.0_dp)
+       ! the span coordinate of each point of an instant of a beam's
+       ! manifold, and the fields of the beam and their slopes along its
+       ! span at every point
+       allocate(node(maxval(cells), nb), source=0.0_dp)
+       allocate(field(4, maxval(cells) * on % num_instants(), nb), slope(4, maxval(cells) * on % num_instants(), nb), &
+            & source=0.0_dp)
+       allocate(deflected(nb), source=.false.)
        do b = 1, nb
           associate (part => this % parts(this % drawn_parts(b)))
             if (part % body % kind /= BODY_BEAM) cycle
-             do f = 1, 4
-                ! the name in an array of its own first: a constructor
-                ! with a type spec passed straight as an argument
-                ! corrupts the memory under the compiler in use
-                deallocate(names)
-                allocate(names(1))
-                names(1) = part % body % name // trim(suffix(f))
-                values = solution % fields(names)
-                slopes = values % derivative([part % body % coordinate(1)])
-                field(f, :, b) = values % value(:, 1)
-                slope(f, :, b) = slopes % value(:, 1)
-             end do
+            ! the deflection of a beam whose solution stores the slopes
+            ! of its fields along the span, the vertex jets of hermite's
+            ! cubics; by splines the solution stores the coefficients of
+            ! the basis alone
+            deallocate(names)
+            allocate(names(1))
+            names(1)     = part % body % name // trim(suffix(1))
+            values       = solutions(part_on(b)) % fields(names)
+            deflected(b) = slopes_stored(values, part % body % coordinate(1) % coordinate)
+            if (.not. deflected(b)) cycle
+            select type (beam_on => solutions(part_on(b)) % on)
+            type is (discrete_manifold)
+               do j = 1, cells(part_on(b))
+                  associate (x => beam_on % position(beam_on % point_of(1, j)))
+                    node(j, b) = x(size(x))
+                  end associate
+               end do
+            end select
+            do f = 1, 4
+               ! the name in an array of its own first: a constructor
+               ! with a type spec passed straight as an argument
+               ! corrupts the memory under the compiler in use
+               deallocate(names)
+               allocate(names(1))
+               names(1) = part % body % name // trim(suffix(f))
+               values = solutions(part_on(b)) % fields(names)
+               slopes = values % derivative([part % body % coordinate(1)])
+               field(f, 1:size(values % value, 1), b) = values % value(:, 1)
+               slope(f, 1:size(slopes % value, 1), b) = slopes % value(:, 1)
+            end do
           end associate
        end do
        do k = 1, on % num_instants(), every
-          first = (k - 1) * ns + 1
           deflection = 0.0_dp
           p0 = 0
           c0 = 0
           do b = 1, nr
-             call body_at(coordinates, b, first, u, eta, eps)
+             first = (k - 1) * cells(body_on(b)) + 1
+             call body_at(coordinates(b), 1, first, u, eta, eps)
              c = rotation(eta, eps)
              associate (s => this % surfaces(b), r0 => this % drawn(b) % centre)
                moved = s % points
@@ -1581,30 +1616,33 @@ contains
              end associate
           end do
           do b = 1, nb
-             call body_at(bodies, b, first, u, eta, eps)
+             ns    = cells(part_on(b))
+             first = (k - 1) * ns + 1
+             call body_at(bodies(b), 1, first, u, eta, eps)
              c = rotation(eta, eps)
              associate (s => this % part_surfaces(b), blade => this % parts(this % drawn_parts(b)), &
                   &     r0 => this % parts(this % drawn_parts(b)) % base % centre)
                moved = s % points
-               ! a plate or a solid moved with its body alone: its
-               ! deflection is not drawn
-               if (blade % body % kind /= BODY_BEAM) then
+               ! a plate, a solid or a beam by splines moved with its
+               ! body alone: its deflection is not drawn
+               if (.not. deflected(b)) then
                   do i = 1, size(moved, 2)
                      moved(:, i) = r0 + u + matmul(transpose(c), s % points(:, i) - r0)
                   end do
                end if
                do i = 1, size(moved, 2)
-                  if (blade % body % kind /= BODY_BEAM) exit
+                  if (.not. deflected(b)) exit
                   ! the section through the point, and the point's offsets
-                  along  = min(max(dot_product(s % points(:, i) - blade % root, blade % axes(:, 1)), node(1)), node(ns))
+                  along  = min(max(dot_product(s % points(:, i) - blade % root, blade % axes(:, 1)), node(1, b)), &
+                       &       node(ns, b))
                   chord  = dot_product(s % points(:, i) - blade % root, blade % axes(:, 2))
                   across = dot_product(s % points(:, i) - blade % root, blade % axes(:, 3))
                   m = 1
                   do j = 1, ns - 1
-                     if (along >= node(j)) m = j
+                     if (along >= node(j, b)) m = j
                   end do
-                  h  = node(m + 1) - node(m)
-                  xi = (along - node(m)) / h
+                  h  = node(m + 1, b) - node(m, b)
+                  xi = (along - node(m, b)) / h
                   ! the fields and their slopes by the hermite cubics
                   do f = 1, 4
                      associate (v0 => field(f, first + m - 1, b), v1 => field(f, first + m, b), &
@@ -1636,12 +1674,30 @@ contains
           files = [character(len=256) :: files, file]
           times = [times, on % instant(k)]
        end do
-    class default
-       error stop 'multibody_dynamics: a mechanism is drawn on a solution of its manifold'
     end select
     call time_series(trim(name) // '.pvd', files, times)
 
   contains
+
+    ! the solution on the manifold of the token given
+    integer function solution_on(manifold)
+      type(token), intent(in) :: manifold
+      do solution_on = 1, size(solutions)
+         if (manifold % matches(solutions(solution_on) % on % identity)) return
+      end do
+      error stop 'multibody_dynamics: a mechanism is drawn on the solutions of every manifold of its bodies drawn'
+    end function solution_on
+
+    ! whether a solution stores the slope of its field along a
+    ! coordinate of its space, a component of its jet
+    logical function slopes_stored(values, coordinate)
+      type(discrete_field), intent(in) :: values
+      integer             , intent(in) :: coordinate
+      slopes_stored = .false.
+      if (.not. allocated(values % rule)) return
+      if (coordinate > values % rule % num_coordinates()) return
+      slopes_stored = values % rule % degree_along(coordinate) >= 1
+    end function slopes_stored
 
     ! a surface's moved points and its cells, marked by the body
     subroutine placed(s, moved, mark)

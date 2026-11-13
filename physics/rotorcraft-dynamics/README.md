@@ -14,17 +14,28 @@ We use the rotor of the TACS case of `komahanb/rotorcraft-optimization`
 swashplate with the hub. The hub turns at 109.12 rad/s, and three push
 rods drive the swashplates. The bodies begin at the velocities the
 drivers require. At setup we choose the model of each of the four
-blades: a rigid body with the plate's mass and inertia, or a beam
-fixed at its root to its cap. The choices may differ between blades.
+blades: a rigid body with the plate's mass and inertia, or a beam, a
+plate or a solid fixed at its root to its cap, in any combination.
+Each flexible blade is discretized by its own method, the finite
+element or the isogeometric, and of its own degree.
 
-With any beam present, its motion varies with time and position along
-the span, so the manifold is time x span, with design coordinates
-added for the strip thicknesses. The rigid bodies, including any rigid
-blade, retain unknowns of time alone on that manifold. `rigid_link`
-joins each rigid blade to its cap through `cap_blade_<deg>`, as in the
-all-rigid rotor. Only the beams contribute span fields and root
-conditions. The reported `mass` integrates the beams' mass alone over
-the revolutions, in kg s; a rigid blade's constant mass is not counted.
+A flexible blade's motion varies with time and with the place in the
+blade, so each flexible blade lies on a manifold of its own: the time
+of the revolutions x its region, the span of a beam, the span x the
+chord of a plate, or the span x the chord x the thickness of a solid,
+with design coordinates added for the strip thicknesses. The time of
+the revolutions alone bears the table's bodies, the rigid blades and
+the joints. `rigid_link` joins each rigid blade to its cap through
+`cap_blade_<deg>`, as in the all-rigid rotor. A flexible blade reads
+its cap by the pullbacks of the cap's coordinates, velocities and
+accelerations, unknowns of time alone on the blade's manifold, and
+adds its reactions in the rows of its cap's motion. Each manifold is
+discretized on its own points along the same instants, and the
+statement solved is the join of the discretizations, in which each
+pullback is the cap's own unknown. The reported `mass` integrates each
+flexible blade's mass over its region and the revolutions, on its own
+manifold, in kg s, and sums the blades'; a rigid blade's constant mass
+is not counted.
 
 | program | what it does |
 |---|---|
@@ -67,7 +78,10 @@ the design's iteration, whose every iterate marches them in turn; the
 results follow the iterations. The title names the models in azimuth
 order when they differ, for example `rigid, beam, beam, beam blades`.
 The motion report gives the rigid bodies' energy, the hub's angle and,
-with beams, the tip of the first beam with its azimuth printed.
+with flexible blades, the tip of the first flexible blade with its
+azimuth printed: u, v, w and phi at a beam's tip, or u, v and w at the
+corner of a plate's or a solid's tip, at the leading edge and the
+lower face.
 
 ## The setup, `rotorcraft.nml`
 
@@ -77,16 +91,23 @@ with beams, the tip of the first beam with its azimuth printed.
 
 | name | meaning | default |
 |---|---|---|
-| `blade` | `'rigid'` or `'beam'` for all four blades when `blades` is omitted | `'rigid'` |
-| `blades` | four models, each `'rigid'` or `'beam'`, at azimuths 0, 90, 180 and 270 degrees; `'plate'` and `'solid'` are refused by error stop | every blade takes `blade` |
+| `blade` | `'rigid'`, `'beam'`, `'plate'` or `'solid'` for all four blades when `blades` is omitted | `'rigid'` |
+| `blades` | four models at azimuths 0, 90, 180 and 270 degrees, in any combination | every blade takes `blade` |
+| `method` | of the flexible blades' meshes, `'finite_element'` or `'isogeometric'` | `'finite_element'` |
+| `methods` | four methods in the order of `blades` | every blade takes `method` |
+| `degree` | of the shape functions; 0, 3 for a beam and a plate and 2 for a solid | 0 |
+| `degrees` | four degrees in the order of `blades`; 0, the blade takes `degree` | every blade takes `degree` |
+| `chord_cells` | of a plate's or a solid's chord | 2 |
+| `thickness_cells` | of a solid's thickness | 1 |
 | `scenario` | `'collective'`, `'longitudinal'` or `'lateral'`, or several of them | `'collective'` |
-| `thickness` | `thickness(1)` for rigid blades and beams without strips; with strips, `thickness(k)` initializes strip k of every beam | 2 cm |
+| `thickness` | `thickness(1)` for a rigid blade, a solid, and a beam or a plate without strips; with strips, `thickness(k)` initializes strip k of every beam and plate | 2 cm |
 | `revolutions` | of the hub | 1 |
 | `steps` | per revolution | 360 |
 | `order` | of the backward differences of the march, 1 or 2 | 2 |
-| `span_points` | of a blade as a beam | 9 |
-| `strips` | of each beam's span, the thickness of each a design coordinate; 0, uniform | 0 |
-| `each_blade` | with strips: `.false.`, shared thicknesses; `.true.`, each beam's own thicknesses and reported `blade_ks`, with `optimize` bounding each `blade_ks` separately | `.false.` |
+| `blocks` | `'steps'`, each step a block solved alone; `'revolutions'`, each revolution a block, its instants divided among the images where there are several and the blades are rigid | `'steps'` |
+| `span_points` | of a flexible blade along its span; by `'isogeometric'`, `span_points - 1` spans | 9 |
+| `strips` | of each beam's and plate's span, the thickness of each a design coordinate; 0, uniform | 0 |
+| `each_blade` | with strips: `.false.`, shared thicknesses; `.true.`, each beam's and plate's own thicknesses and each flexible blade's reported `blade_ks`, with `optimize` bounding each `blade_ks` separately | `.false.` |
 | `sensitivities` | with strips: the derivatives along each thickness | `.true.` |
 | `optimize` | with strips: the least mass whose stress is bounded | `.false.` |
 | `ks_bound` | the bound of the von Mises ratio: the failure index, the ratio's square over its square, has its smooth maximum at most one | 0.25 |
@@ -96,37 +117,50 @@ with beams, the tip of the first beam with its azimuth printed.
 | `yield` | the yield stress | 350e6 |
 | `meshes` | the directory of the bodies' surface meshes; none, no drawing | none |
 | `every` | the stride of the instants drawn | 10 |
-| `lagrangian` | the statement of each scenario, its Lagrangian L or its residual R, written as a formula, one equation a line, to `rotor_lagrangian.txt` | `.false.` |
+| `lagrangian` | the statement of each scenario, its Lagrangian L or its residual R on each manifold in turn, written as a formula, one equation a line, to `rotor_lagrangian.txt` | `.false.` |
+| `monitors` | the monitored quantities of each scenario: the shaft's torque, power and force, the airframe's force, the drivers' power, the defects of the principle of virtual work, and each pitch link's and servo's force, each with its least and greatest over the instants and its mean | `.true.` |
 
-With `strips`, we can vary the beam thicknesses together or separately.
-By default, `each_blade = .false.` gives every beam the same coordinates
-`h1` through `h<strips>`. The smooth maximum `ks` of the failure
-index, the von Mises function over `ks_bound^2` as TACS states it, is
-taken over all the beams, their section corners and the middles of the
-long sides, and the span and revolutions, as a mean of the
-exponentials over them: it is at most the largest index, tends to it
-as `ks_weight` grows, and is the same in any unit of time and length
-and for any count of beams. The report prints the largest index at the
-nodes beside it. With `optimize`, `ks <= 1`.
+With `strips`, we can vary the thicknesses of the beams and the plates
+together or separately. By default, `each_blade = .false.` gives every
+beam and plate the same coordinates `h1` through `h<strips>`; a
+solid's thickness is its region's, `thickness(1)`. Each flexible blade
+has the smooth maximum of its failure index, the von Mises function
+over `ks_bound^2` as TACS states it, at the corners and the middles of
+the long sides of a beam's sections, at a plate's two faces or at a
+solid's points, taken over its region and the revolutions as a mean of
+the exponentials over them: it is at most the largest index, tends to
+it as `ks_weight` grows, and is the same in any unit of time and
+length. `ks` is the union of the blades' smooth maxima, of the weight
+w over the P flexible blades,
 
-Set `each_blade = .true.` to give each beam its own strips. The
-function `strip` names the coordinates `h<deg>_<k>`: for example,
-`h90_1` through `h270_8` for eight strips on the beams at 90, 180 and
-270 degrees. Each beam's strip k begins at `thickness(k)`. Its own
-smooth maximum, `blade_ks`, is reported; with `optimize`, each
-`blade_ks <= 1` has a component of `mu_ks`. The thickness
-`bounds` apply to every strip, and `smoothness` compares adjacent
-strips within the same blade. The optimized report prints every
-thickness and every component of `mu_ks`, ordered by beam azimuth.
+    ks = (1/w) log((exp(w ks_1) + ... + exp(w ks_P)) / P),
 
-For sensitivities, we still use `ks` over all beams as the one
-objective: a sum of smooth maxima is not a functional the library
-forms. The expansion and the reverse sweep give its derivatives along
-every design coordinate. With `each_blade`, the derivative table names
-that coordinate in the first column, then gives the mass derivative,
-the two derivatives of `ks`, and the expansion derivative of each
-`blade_ks` in beam azimuth order. This lets us read both the change in
-the combined stress measure and the change in each beam's measure.
+which over blades of one kind is the smooth maximum over the union of
+their regions. The report prints the largest index at the nodes beside
+it. With `optimize` and shared strips, the blades' bounds are the
+pieces of one bound, `ks <= 1`, with one multiplier `mu_ks`.
+
+Set `each_blade = .true.` to give each beam and plate its own strips.
+The function `strip` names the coordinates `h<deg>_<k>`: for example,
+`h90_1` through `h270_8` for eight strips on the blades at 90, 180 and
+270 degrees. Each blade's strip k begins at `thickness(k)`. Each
+flexible blade's own smooth maximum, `blade_ks`, is reported; with
+`optimize`, each `blade_ks <= 1` has a component of `mu_ks`. The
+thickness `bounds` apply to every strip, and `smoothness` compares
+adjacent strips within the same blade. The optimized report prints
+every thickness and every component of `mu_ks`, ordered by blade
+azimuth.
+
+For sensitivities, `ks` is the one objective, its derivative
+pi_1 dks_1 + ... + pi_P dks_P, pi_s the share of exp(w ks_s) in the
+sum, so that the reverse sweep of each blade's manifold begins from
+its share. The expansion and the reverse sweep give its derivatives
+along every design coordinate. With `each_blade`, the derivative table
+names that coordinate in the first column, then gives the mass
+derivative, the two derivatives of `ks`, and the expansion derivative
+of each `blade_ks` in blade azimuth order. This lets us read both the
+change in the combined stress measure and the change in each blade's
+measure.
 
 ## Setups, and how long they take
 
@@ -152,6 +186,13 @@ on one image of this workstation, four setups running at once:
   smooth maximum, the thickness of each strip and the multiplier of its
   bound.
 
+The times of the setups with beams were measured with the blades on
+one manifold, before the join. On coarse marches the join takes less:
+38 s against 52 s with the second blade a beam at 24 steps, 40 s
+against 161 s for the sensitivities of that beam with two strips at 6
+steps and 3 span points, and 130 s against 244 s for those of four
+beams.
+
 At 144 steps of bdf(2) the blades' stress is the centrifugal stress of
 the turning blade, rho w^2 (R^2 - r^2)/2, 0.162 of the yield at the
 root at uniform thickness, a failure index of 0.42 at `ks_bound =
@@ -163,9 +204,10 @@ steps to 1e-7; begun unstretched, they rang, and the largest index was
 mass is every strip at its least thickness, 1.0868897164435392 kg s,
 found in two iterations. A thinner root strip under the outer
 strips' load raises the stress: on 6 steps, 3 span points and two
-strips, the derivative of `ks` along the root strip is -25.344, the
-expansion, the reverse sweep and central differences agreeing to
-9e-11. At 36 steps of bdf(1) without the rotating scissors the upper
+strips, each beam on a manifold of its own, the derivative of `ks`
+along the root strip is -25.341, the reverse sweep agreeing with the
+expansion to 1.9e-14 of it and central differences extrapolated to
+5.0e-12. At 36 steps of bdf(1) without the rotating scissors the upper
 swashplate lagged the hub by 64 degrees and the stress was 1.29 times
 the yield; the costs of the case as TACS states it in
 `doc/rotorcraft-optimization.md` were measured on that march.
@@ -186,19 +228,44 @@ conditions is met from the first step.
 
 - **Three beams with separate strips**, at 6 steps, 3 span points and
   two strips: six design coordinates. The beams' mass is
-  1.6303345746653486 kg s, three quarters of the four beams'. `ks` over
+  1.6303345746653497 kg s, three quarters of the four beams'. `ks` over
   the three beams is 0.39535 and each `blade_ks` 0.39530 to 0.39539:
   the smooth maximum of three like blades is that of one. The
-  derivatives of `ks` by expansion and reverse sweep agree to 1.3e-13
+  derivatives of `ks` by expansion and reverse sweep agree to 1.6e-13
   relative along all six strips, and each `blade_ks` moves by at most
-  4.1e-12 along another blade's strips: the driven hub decouples them.
+  3.5e-12 along another blade's strips: the driven hub decouples them.
+  The three beams on one manifold, as before the join, give the same
+  table to 5.9e-14 of the largest entry of each of its rows.
 - **The same rotor with `optimize = .true.`**, at 12 steps, 5 span
   points and eight strips: at `ks_bound = 0.25` two iterations put every
-  strip at its bound of 1 cm, mass 8.1516728733267363e-1 kg s, each
-  stress bound inactive. At `ks_bound = 0.16` all three are active: five
-  iterations bring each `blade_ks` to one within 1.2e-13, the root
-  strips to 1.0089 cm and the mass to 8.1607027003710064e-1 kg s; the
+  strip at its bound of 1 cm, mass 8.1516728733267496e-1 kg s, each
+  stress bound inactive. At `ks_bound = 0.16` all three are active:
+  after five iterations each `blade_ks` is one within 1.2e-13, the root
+  strips 1.0089 cm and the mass 8.1607037779041636e-1 kg s; the
   largest index is 1.043, the gap of the mean at `ks_weight = 100`.
+  With `each_blade` omitted the three bounds are one, `ks <= 1` with one
+  multiplier: after five iterations `ks` is one within 1.2e-13, every
+  root strip 1.0089 cm and the mass 8.1607038107549301e-1 kg s.
+  The blades on one manifold, as before the join, give the same
+  iterates to 5.3e-14 in these three optimizations, in 2.2, 2.2 and
+  1.4 times the join's time.
+- **Blades of several kinds and methods**, `blades = 'rigid', 'beam',
+  'plate', 'beam'` with `methods = 'finite_element', 'isogeometric',
+  'isogeometric', 'finite_element'` and `each_blade = .true.`, at 6
+  steps, 3 span points and one cell across the chord: the beam by
+  splines at 90 degrees, the plate by splines at 180 and the beam by
+  Hermite cubics at 270 each lie on a manifold of their own, and each
+  moves as it moves alone at its azimuth. `blade_ks` is 0.39414,
+  0.34312 and 0.39535, those of the blades alone to 6.5e-15, 2.1e-12
+  and 7.0e-16 of them; `ks`, 0.39074, is their union to 1.4e-16, and
+  the mass, 1.6303345746653493 kg s, the sum of the blades' alone to
+  1.4e-16. At these coarse marches the blades at different azimuths
+  differ by up to 2.1e-4 in their smooth maxima.
+- **Plates and solids** converge slowly in the first Newton steps of
+  each block, by finite elements, and a solid by splines too: beside
+  three rigid blades at 24 steps, a plate takes 40 to 88 Newton steps a
+  block and a solid about 100, where on one manifold, before the join,
+  they took 24 to 45 and 20 to 29.
 
 ## Drawing the motion in ParaView
 
@@ -208,11 +275,16 @@ Set `meshes` to the TACS case's surface meshes,
 
 and `every` to the stride of the instants drawn. The table's rigid
 bodies are drawn with their meshes, moved with the bodies to each
-instant. A rigid blade is drawn as a box at `thickness(1)`. Each beam
-is drawn as a box with the thickness of each strip, its points moved
-with their beam sections. Initially these are the setup thicknesses;
-at the design found, each beam uses its own strips with `each_blade`,
-or the shared strips otherwise. The run writes:
+instant. A rigid blade and a solid are drawn as boxes at
+`thickness(1)`, a beam and a plate as boxes with the thickness of each
+strip. The points of a beam by Hermite cubics, the method
+`'finite_element'`, move with their beam sections. A beam by splines,
+a plate and a solid move with their caps, their deflection not drawn:
+the solution of a beam by splines stores the coefficients of its
+basis, not the slopes of its fields along the span. Initially the
+strips have the setup thicknesses; at the design found, each beam and
+plate uses its own strips with `each_blade`, or the shared strips
+otherwise. The run writes:
 
 | setup | files |
 |---|---|
@@ -235,18 +307,23 @@ the blades 2 cm thick in the first and 1 cm in the second.
 The mixed run with `meshes`, `each_blade` and `optimize` also writes
 `rotor_initial_*` and `rotor_optimized_*`: each contains the rigid
 blade's box and the three beam boxes, with each beam drawn at its own
-strip thicknesses.
+strip thicknesses. At 6 steps, 3 span points and two strips, each
+beam's box is 2.07 cm high at the first instant of the initial design
+and 1.07 cm at the design found, every strip at 1 cm and the chord
+pitched.
 
 Each `.vtu` has `body`, the number of the body of each cell, and
-with beams `deflection`, the beam's deflection at each point in the
-fixed axes, zero on the rigid bodies. In ParaView:
+with flexible blades `deflection`, the deflection of a beam by Hermite
+cubics at each point in the fixed axes, zero on the rigid bodies and on
+the blades drawn without their deflection. In ParaView:
 
 1. File, Open, the `.pvd`; Apply. The time slider runs through the
    instants drawn; Play animates the revolution.
 2. Colour by `body` to tell the bodies apart.
-3. With beams, Filters, Warp By Vector, the vector `deflection`, a
-   scale factor of 100 or more to see the blades bend, their tips by
-   some 2 mm; colour by `deflection` to see its magnitude.
+3. With beams by Hermite cubics, Filters, Warp By Vector, the vector
+   `deflection`, a scale factor of 100 or more to see the blades bend,
+   their tips by some 2 mm; colour by `deflection` to see its
+   magnitude.
 4. To compare the initial and the optimized design, open both `.pvd`
    files, split the view, show one in each and link the cameras
    (right-click in a view, Link Camera); the time slider moves both.

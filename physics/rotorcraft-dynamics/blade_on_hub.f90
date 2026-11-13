@@ -4,15 +4,16 @@
 ! to a hub that its driver turns at 109.12 rad/s about z, over a tenth
 ! of a revolution by bdf(1), under gravity.
 !
-! As a beam (multibody_dynamics, beam) the blade is a field of time and
-! of its span in the hub's axes: the displacement along its span,
-! chord and thickness and its twist, by the hermite cubics on the span,
-! the hub's coordinates and the driver's reactions unknowns of time
-! alone, whose laws read the integral over the span of the blade's
+! As a beam (operation_elasticity, elastic_beam) the blade is an
+! elastic part of the hub (multibody_dynamics, elastic), a field of
+! time and of its span in the hub's axes: the displacement along its
+! span, chord and thickness and its twist, by the hermite cubics on the
+! span, the hub's coordinates and the driver's reactions unknowns of
+! time alone, whose laws read the integral over the span of the blade's
 ! density. As a rigid plate it is a body of the plate's mass and
 ! inertia linked to the hub. Both begin at rest in the hub's axes, the
 ! beam in its equilibrium there, stretched by the turning and bent by
-! gravity (multibody_dynamics, beam).
+! gravity (multibody_dynamics, elastic).
 !
 !      blade_on_hub beam  [steps] [span points] [E]
 !      blade_on_hub rigid [steps]
@@ -64,7 +65,8 @@ program blade_on_hub
   use operation_lagrangian    , only : continuous_residual, discrete_residual, operator(+)
   use operation_family        , only : dirk, bdf, chain
   use operation_finite_element, only : finite_element
-  use multibody_dynamics      , only : rigid_body, beam_blade, mechanism, revolute_driver, rigid_link
+  use operation_elasticity    , only : elastic_body, elastic_beam
+  use multibody_dynamics      , only : rigid_body, mechanism, revolute_driver, rigid_link
   use operation_newton        , only : newton
   use operation_elimination   , only : elimination
   use operation_dense_direct  , only : dense_direct
@@ -93,7 +95,7 @@ program blade_on_hub
   type(discrete_minimizer)    :: M_h
   type(mechanism)             :: spinner
   type(rigid_body)            :: hub, slab
-  type(beam_blade)            :: blade
+  type(elastic_body)          :: blade
   character(len=32), allocatable :: names(:)
 
   if (command_argument_count() >= 1) call get_command_argument(1, model)
@@ -133,8 +135,8 @@ program blade_on_hub
   spinner = mechanism(t)
   call spinner % body(omega, hub, 'hub', [0.0_dp, 0.0_dp, height], 20.0_dp, inertia, angular_velocity=speed * ez)
   if (trim(model) == 'beam') then
-     call spinner % beam(omega, blade, hub, 'blade', x, [root, 0.0_dp, height], axes, density, modulus, poisson, &
-          & chord, continuous_field(omega, [thickness]))
+     blade = elastic_beam(omega, 'blade', x, density, modulus, poisson, chord, continuous_field(omega, [thickness]))
+     call spinner % elastic(omega, blade, hub, [root, 0.0_dp, height], axes)
   else
      mass  = density * thickness * (tip - root) * chord
      plate = 0.0_dp

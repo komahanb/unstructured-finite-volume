@@ -57,10 +57,13 @@
 ! blades rigid, omega is time alone. The bodies' kinetic energy in their velocities less
 ! their potential energy gives their equations of motion, and every
 ! joint condition is stated at its three levels, the positions, the
-! velocities and the accelerations, each with a multiplier of its own
-! (multibody_dynamics, laws); the beams add kinetic energy less strain
-! and potential energies over the span. The initial data and the
-! beams' root conditions complete the problem.
+! velocities and the accelerations, each with a multiplier of its own;
+! the beams add kinetic energy less strain and potential energies over
+! the span. Each body, each flexible blade and each joint is a
+! Lagrangian of its own (multibody_dynamics), the rotor's Lagrangian
+! is their sum, and its laws are its stationarity in their
+! multipliers. The initial data and the beams' root conditions
+! complete the problem.
 !
 ! Now let the beam thickness vary from one strip of the span to the
 ! next. With each_blade = .false., the design coordinates h1 through
@@ -366,8 +369,10 @@
 ! coordinates, of their velocities and of their accelerations, and
 ! its 174 conditions at their three levels, and 712 initial data for
 ! its 26 bodies: 1781 lines of 1.99 MB. The four beams with eight
-! shared strips are a Lagrangian, ks and every law times its
-! multiplier: 1582 lines of 5.2 MB. The tree is not written.
+! shared strips and sensitivities are a Lagrangian, ks and the
+! pairings of every body, elastic part and joint, of the initial data
+! and of the design, each equation times its multiplier's component:
+! 6341 lines of 5.3 MB. The tree is not written.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -621,10 +626,10 @@ contains
     character(len=:), allocatable :: kind
     type(continuous_field), allocatable :: extra(:)
     type(continuous_field)    :: y, z, along(4), level
-    type(continuous_field)    :: t, x, motion, h(4), adjoint, lambda, nu, kappa, mu_ks, mu_bounds, mu_smooth, mass_density
+    type(continuous_field)    :: t, x, motion, h(4), lambda, nu, kappa, mu_ks, mu_bounds, mu_smooth, mass_density
     type(continuous_field), allocatable :: stresses(:), thicknesses(:), limits(:), bounded(:)
     type(continuous_residual)   :: r, g, b, d, stressed, within, smooth, residual
-    type(continuous_lagrangian) :: L
+    type(continuous_lagrangian) :: L, motion_lagrangian
     type(chain)               :: march
     type(body_table)          :: table
     type(rigid_body), allocatable :: part(:)
@@ -906,13 +911,15 @@ contains
        end if
     end if
 
-    ! The motion laws r and initial data g apply to the whole mechanism;
-    ! b contains only the flexible blades' root conditions. For sensitivities, d
-    ! holds every strip at its setup thickness. Pairing these laws with
-    ! their multipliers and taking ks as objective gives -kappa as its
-    ! derivative along each design coordinate. To optimize, release d
-    ! and minimize mass under stress, thickness and smoothness bounds.
-    r = continuous_residual(omega,  rotor % laws())
+    ! The motion laws r, those of the rotor's Lagrangian, and initial data
+    ! g apply to the whole mechanism; b contains only the flexible blades'
+    ! root conditions. For sensitivities, d fixes every strip at its setup
+    ! thickness. The rotor's Lagrangian with these laws paired with their
+    ! multipliers and ks as objective gives -kappa as its derivative
+    ! along each design coordinate. To optimize, release d and minimize
+    ! mass under stress, thickness and smoothness bounds.
+    motion_lagrangian = rotor % lagrangian()
+    r = continuous_residual(motion_lagrangian)
     g = continuous_residual(domega, rotor % initial)
     if (size(flexible) == 0) then
        residual = r + g
@@ -957,11 +964,10 @@ contains
              bounded = [maximum(continuous_field(omega, limits), over=omega, weight=ks_weight)]
           end if
           stressed = continuous_residual(omega % design(), bounded, inequality=.true.)
-          adjoint  = r % multiplier('adjoint')
           lambda   = g % multiplier('lambda')
           nu       = b % multiplier('nu')
           mu_ks    = stressed % multiplier('mu_ks')
-          L = adjoint*r + lambda*g + nu*b + mu_ks*stressed
+          L = motion_lagrangian + lambda*g + nu*b + mu_ks*stressed
           lagrangian_stated = .true.
           if (first) then
              ! Bound every strip, but compare neighbours only within
@@ -982,11 +988,10 @@ contains
           ! ks over all flexible blades is the one sensitivity objective.
           ! The library does not form a sum of smooth maxima as a
           ! functional; each blade_ks derivative comes from the expansion.
-          adjoint = r % multiplier('adjoint')
           lambda  = g % multiplier('lambda')
           nu      = b % multiplier('nu')
           kappa   = d % multiplier('kappa')
-          L = ks + adjoint*r + lambda*g + nu*b + kappa*d
+          L = ks + motion_lagrangian + lambda*g + nu*b + kappa*d
           lagrangian_stated = .true.
        else if (strips > 0) then
           residual = r + g + b + d

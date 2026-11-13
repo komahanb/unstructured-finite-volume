@@ -8,8 +8,10 @@
 ! Each bar is a rigid body, its coordinates the displacement of its
 ! centre of mass and the Euler parameters of its rotation, each with a
 ! velocity and an acceleration of its own; each joint is a list of
-! conditions. The laws (multibody_dynamics, laws) are the kinematics,
-! the equations of motion from the bodies' kinetic energy less their
+! conditions. Each body and each joint is a Lagrangian of its own
+! (multibody_dynamics), and the pendulum's Lagrangian is their sum. Its
+! laws, its stationarity in its multipliers, are the kinematics, the
+! equations of motion from the bodies' kinetic energy less their
 ! potential energy, and every condition of the joints and of the
 ! bodies' norms at its three levels, c, Dc and D^2 c, each with a
 ! multiplier of its own, the reaction that of D^2 c: every level holds
@@ -92,8 +94,9 @@ program triple_pendulum
   call pendulum % joint(omega, 'joint2', revolute(a, [1.0_dp, 0.0_dp, 0.0_dp], [0.0_dp, 1.0_dp, 0.0_dp], b))
   call pendulum % joint(omega, 'joint3', revolute(b, [3.0_dp, 0.0_dp, 0.0_dp], [0.0_dp, 1.0_dp, 0.0_dp], c))
 
-  ! the laws on [0, T], the initial data on {0}: one residual
-  r = continuous_residual(omega,  pendulum % laws())
+  ! the laws of the pendulum's Lagrangian on [0, T], the initial data
+  ! on {0}: one residual
+  r = continuous_residual(pendulum % lagrangian())
   g = continuous_residual(domega, pendulum % initial)
   residual = r + g
   R_h = residual % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, num_instants)], &

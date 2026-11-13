@@ -369,7 +369,7 @@ contains
     multipliers = [(L % pair(k) % integrand % multiplier, k = 1, size(L % pair))]
     allocate(s(0))
     if (allocated(L % objective)) then
-       call names_on(laws, L % objective % on, unknowns, designs)
+       call names_of(laws, most_unknowns(laws, L % objective % on), unknowns, designs)
        s = [s, field_view(L % objective, unknowns, designs)]
     end if
     s = [s, summands(laws, multipliers)]
@@ -380,7 +380,8 @@ contains
   ! Returns each equation of each condition in the order of the
   ! conditions, times the component of the condition's multiplier
   ! where multipliers are given, one per condition: the pairings of a
-  ! Lagrangian
+  ! Lagrangian. The names of a condition's unknowns are formed once and
+  ! read by each equation that names them.
   !===================================================================!
 
   function summands(term, multiplier) result(s)
@@ -390,18 +391,23 @@ contains
     type(expression_view) , allocatable          :: s(:)
 
     character(len=MAX_LABEL), allocatable :: unknowns(:), designs(:)
-    type(expression_view)                 :: summand
-    integer                               :: k, i
+    integer                               :: k, i, j, most, named
 
-    allocate(s(0))
+    allocate(s(sum([(size(term(k) % equation), k = 1, size(term))])))
+    named = -1
+    j     = 0
     do k = 1, size(term)
        associate (t => term(k))
          do i = 1, size(t % equation)
-            call names_on(term, t % equation(i) % on, unknowns, designs)
-            summand = field_view(t % equation(i), unknowns, designs)
-            if (present(multiplier)) summand = expression_view(component_name(multiplier(k) % name, i, &
-                 & size(t % equation))) * summand
-            s = [s, summand]
+            most = most_unknowns(term, t % equation(i) % on)
+            if (most /= named) then
+               call names_of(term, most, unknowns, designs)
+               named = most
+            end if
+            j = j + 1
+            s(j) = field_view(t % equation(i), unknowns, designs)
+            if (present(multiplier)) s(j) = expression_view(component_name(multiplier(k) % name, i, &
+                 & size(t % equation))) * s(j)
          end do
        end associate
     end do
@@ -469,36 +475,58 @@ contains
   end function part_name
 
   !===================================================================!
+  ! Returns the condition on the manifold a field is on that declares
+  ! the most unknowns, since a condition formed before a later
+  ! declaration does not name the later unknowns: its index among the
+  ! conditions, or zero where no condition is on that manifold.
+  !===================================================================!
+
+  pure integer function most_unknowns(term, on) result(most)
+
+    type(residual_term), intent(in) :: term(:)
+    type(token)        , intent(in) :: on
+
+    integer :: k
+
+    most = 0
+    do k = 1, size(term)
+       if (.not. term(k) % manifold % same_support(on)) cycle
+       if (most > 0) then
+          if (size(term(k) % manifold % unknown_name) <= size(term(most) % manifold % unknown_name)) cycle
+       end if
+       most = k
+    end do
+
+  end function most_unknowns
+
+  !===================================================================!
   ! Returns the names of the unknowns and of the design coordinates of
-  ! the manifold a field is on, read from the first condition on that
-  ! manifold. Without such a condition no names are returned, and the
+  ! the manifold of a condition, given by its index among the
+  ! conditions. For the index zero no names are returned, and the
   ! leaves are written q<f> and nu.
   !===================================================================!
 
-  subroutine names_on(term, on, unknowns, designs)
+  subroutine names_of(term, most, unknowns, designs)
 
     type(residual_term)                  , intent(in)  :: term(:)
-    type(token)                          , intent(in)  :: on
+    integer                              , intent(in)  :: most
     character(len=MAX_LABEL), allocatable, intent(out) :: unknowns(:), designs(:)
 
-    integer :: k, f
+    integer :: f
 
     allocate(unknowns(0), designs(0))
-    do k = 1, size(term)
-       associate (m => term(k) % manifold)
-         if (.not. m % same_support(on)) cycle
-         deallocate(unknowns)
-         allocate(unknowns(size(m % unknown_name)))
-         do f = 1, size(unknowns)
-            unknowns(f) = component_name(m % unknown_name(f), f - findloc(m % unknown_name, m % unknown_name(f), 1) &
-                 & + 1, count(m % unknown_name == m % unknown_name(f)))
-         end do
-         if (allocated(m % design_parameter)) designs = [character(len=MAX_LABEL) :: m % design_parameter % name]
-         return
-       end associate
-    end do
+    if (most == 0) return
+    associate (m => term(most) % manifold)
+      deallocate(unknowns)
+      allocate(unknowns(size(m % unknown_name)))
+      do f = 1, size(unknowns)
+         unknowns(f) = component_name(m % unknown_name(f), f - findloc(m % unknown_name, m % unknown_name(f), 1) &
+              & + 1, count(m % unknown_name == m % unknown_name(f)))
+      end do
+      if (allocated(m % design_parameter)) designs = [character(len=MAX_LABEL) :: m % design_parameter % name]
+    end associate
 
-  end subroutine names_on
+  end subroutine names_of
 
   !===================================================================!
   ! Returns the name of component k of a field of n components: the

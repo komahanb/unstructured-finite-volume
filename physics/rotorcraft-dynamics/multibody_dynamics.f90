@@ -1,8 +1,9 @@
 !=====================================================================!
 ! RIGID BODIES AND THEIR JOINTS, stated as fields of time, from which
-! a program forms the laws of a mechanism (dissertation, section
-! 4.1.4): the motion of the bodies, and every condition of the joints
-! stated at each of its three levels, each level paired with a
+! a program forms the Lagrangian of a mechanism (dissertation, section
+! 4.1.4), the sum of the Lagrangians of its bodies, its elastic parts
+! and its joints: the motion of the bodies, and every condition of the
+! joints stated at each of its three levels, each level paired with a
 ! multiplier of its own.
 !
 ! A BODY is its centre of mass r0 in the reference configuration, its
@@ -62,10 +63,11 @@
 ! velocity v of its centre and its angular velocity w; a driver adds
 ! the rate of its explicit dependence on time.
 !
-! THE MECHANISM collects the bodies and the joints: the density, the
-! sum of the bodies' actions; every condition, the bodies' norms and
-! the joints' conditions; the unknowns in the order declared; and the
-! initial data, each body in the reference configuration moving at the
+! THE MECHANISM collects the bodies and the joints: the Lagrangian of
+! each body, elastic part and joint, formed in the call that declares
+! its unknowns; every condition, the bodies' norms and the joints'
+! conditions; the unknowns in the order declared; and the initial
+! data, each body in the reference configuration moving at the
 ! velocity v and turning at the angular velocity w, and every
 ! condition's mu and nu zero, as on every compatible motion,
 !
@@ -80,9 +82,20 @@
 ! are kept, to every digit; the drivers' rates at the first instant
 ! are met where none is stated.
 !
-! Its laws (laws), each the row of its unknown, state every condition
-! c at each of its levels, with G = dc/dq and W the weight of a body's
-! kinematic laws (body):
+! ITS LAGRANGIAN (lagrangian) is the sum of those of its bodies, its
+! elastic parts and its joints in the order declared, each a type of
+! its own. A body's (rigid_body_lagrangian) pairs the rows of its
+! coordinates, of their velocities, of their accelerations and of its
+! norm's levels with its multipliers kinematics, rates, motion and
+! levels. A joint's (joint_lagrangian) pairs the levels of each of its
+! conditions with a multiplier of its own, and its reactions with the
+! multipliers of the bodies it joins; an elastic part's below. Two
+! pairings on one multiplier are the pairing of the sum of their laws,
+! lambda r_1 + lambda r_2 = lambda (r_1 + r_2), so that the laws of
+! the Lagrangian, its stationarity in its multipliers
+! (continuous_residual(L)), are each the row of its unknown and state
+! every condition c at each of its levels, with G = dc/dq and W the
+! weight of a body's kinematic laws (body):
 !
 !      q        W (q_t - v) + G^T mu = 0                  kinematics
 !      v        W (v_t - w) + G^T nu = 0
@@ -91,10 +104,13 @@
 !      nu       Dc = G v + dc/dt = 0                      velocities
 !      lambda   D^2 c = 0                                 accelerations
 !
-! L the density and D the rate along the motion, q_t and v_t read as
-! v and w (rate_of). Every level holds at every moment of every
-! family, the first instant aside, where the initial data hold c and
-! Dc and take the rows of mu and nu: a family algebraizes the
+! L the bodies' kinetic energy less their potential energy and D the
+! rate along the motion, q_t and v_t read as v and w (rate_of). A term
+! l added to the action is a Lagrangian of its own (action), its rows
+! dl/dq - D(dl/dv) paired with the multipliers of motion of the bodies
+! it reads. Every level is stated at every moment of every family, the
+! first instant aside, where the initial data state c and Dc and take
+! the rows of mu and nu: a family algebraizes the
 ! derivatives and changes no row. On a compatible motion mu and nu
 ! vanish; the reaction lambda, of the accelerations, is the load.
 ! Its estimate is each body continuing its initial motion, every
@@ -156,9 +172,12 @@
 ! reads them, in the axes of the body it is fixed to: on a manifold of
 ! time and of the region, the bodies' coordinates and the multipliers
 ! are unknowns of time alone. The part's density is a density over
-! its region, in the body's velocities, and the law of a coordinate's
-! acceleration it reads gains the integral over the region of
-! dL/dq - D(dL/dv) there; the laws of the part's deformation are the
+! its region, in the body's velocities. Its Lagrangian
+! (elastic_body_lagrangian) pairs the laws of its deformation with a
+! multiplier of its own, and the integral over the region of
+! dL/dq - D(dL/dv) in each coordinate of the body it reads with the
+! body's multiplier of motion, so that the body's law of that
+! coordinate's acceleration gains it; the laws of the part's deformation are the
 ! stationarity of that density along the region's coordinates less
 ! D(dL/df_t), the outer derivatives read by the basis as fluxes. At the first instant it is at rest in the
 ! body's axes and not accelerated there: its data are its fields'
@@ -204,13 +223,14 @@ module multibody_dynamics
   use operation_expression, only : expression, jet_form
   use view_paraview_writer, only : paraview_writer, time_series
   use util_factorisation  , only : dense_factorisation
-  use token_identity      , only : token
   use operation_elasticity, only : elastic_body, BODY_BEAM
+  use operation_lagrangian, only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
 
   implicit none
 
   private
   public :: rigid_body, mechanism, body_table, surface, joint_conditions
+  public :: rigid_body_lagrangian, elastic_body_lagrangian, joint_lagrangian
   public :: spherical, revolute, cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors
 
   ! a body, and its number among the bodies of its mechanism: its
@@ -234,24 +254,37 @@ module multibody_dynamics
   end type rigid_body
 
   ! an elastic part fixed to a body: the elastic body, its root and its
-  ! axes - span, chord, thickness - in that body's reference axes, the
-  ! body, and the number of the density over its space it adds to
+  ! axes - span, chord, thickness - in that body's reference axes, and
+  ! the body
   type :: elastic_part
      type(elastic_body) :: body
      real(dp) :: root(3) = 0.0_dp, axes(3,3) = 0.0_dp
      type(rigid_body) :: base
-     integer :: group = 0
   end type elastic_part
 
-  ! the density over the space of one manifold, summed over the elastic
-  ! parts on it: the manifold, the density, the coordinates of the
-  ! space and the space factor
-  type :: distributed_density
-     type(token) :: on
-     type(continuous_field) :: density
-     type(continuous_field), allocatable :: coordinate(:)
-     type(continuous_manifold) :: space
-  end type distributed_density
+  ! THE LAGRANGIAN OF A RIGID BODY: the rows of its coordinates, of
+  ! their velocities, of their accelerations and of its norm's three
+  ! levels, each group paired with a multiplier of its own, with which
+  ! the joints and the elastic parts fixed to the body pair their
+  ! reactions
+  type, extends(continuous_lagrangian) :: rigid_body_lagrangian
+     type(continuous_field) :: kinematics, rates, motion, levels
+  end type rigid_body_lagrangian
+
+  ! THE LAGRANGIAN OF AN ELASTIC PART, a beam, a plate or a solid, the
+  ! kind its elastic body's: the rows of its deformation, paired with a
+  ! multiplier of its own, and the reactions of its density on the body
+  ! it is fixed to, paired with that body's multiplier of motion
+  type, extends(continuous_lagrangian) :: elastic_body_lagrangian
+     type(continuous_field) :: deformation
+  end type elastic_body_lagrangian
+
+  ! THE LAGRANGIAN OF A JOINT: the three levels of each of its
+  ! conditions, paired with a multiplier of its own, and its reactions
+  ! on the bodies it joins, paired with their multipliers
+  type, extends(continuous_lagrangian) :: joint_lagrangian
+     type(continuous_field), allocatable :: levels(:)
+  end type joint_lagrangian
 
   ! the points of a surface in the reference configuration, and its
   ! cells: their points, padded to four, their counts and their gmsh
@@ -281,23 +314,18 @@ module multibody_dynamics
      integer :: body(2) = 0
   end type stated_joint
 
-  ! the roles of an unknown's law: of a coordinate, its velocity and
-  ! its acceleration; of a condition's three multipliers, the condition
-  ! c, its rate Dc and its second rate D^2 c; of a field of the
-  ! deformation of an elastic part
-  integer, parameter :: ROLE_COORDINATE = 1, ROLE_VELOCITY = 2, ROLE_ACCELERATION = 3
-  integer, parameter :: ROLE_CONDITION = 4, ROLE_RATE = 5, ROLE_SECOND_RATE = 6, ROLE_DEFORMATION = 7
+  ! the owners of the Lagrangians of a mechanism: a body, an elastic
+  ! part and a joint
+  integer, parameter :: OWNER_BODY = 1, OWNER_PART = 2, OWNER_JOINT = 3
 
   type :: mechanism
      type(continuous_field) :: t
      real(dp) :: gravity(3) = [0.0_dp, 0.0_dp, -9.81_dp]
-     type(continuous_field) :: density, energy, power
+     type(continuous_field) :: energy, power
      ! along each direction: the bodies' momentum's rate less gravity,
      ! the forces of the joints of two bodies, summed, and of the
      ! joints to the frame
      type(continuous_field) :: momentum(3), pairs(3), frame(3)
-     logical :: stated = .false.
-     type(continuous_field), allocatable :: unknowns(:)
      type(continuous_field), allocatable :: initial(:)
      type(continuous_field), allocatable :: guess(:)
      ! the bodies, the velocities stated of each - of its centre and its
@@ -312,26 +340,24 @@ module multibody_dynamics
      integer , allocatable :: rate_bodies(:,:)
      ! the joints, in the order stated
      type(stated_joint), allocatable :: joints(:)
-     ! every coordinate of the bodies, its velocity, its acceleration
-     ! and the weight of its kinematic laws; every condition, of the
-     ! bodies' norms and of the joints, with the multipliers of its
-     ! three levels, mu of c, nu of Dc and the reaction of D^2 c; the
-     ! fields of the elastic parts' deformation, with the part of each;
-     ! and the role of each unknown's law with its place among those of
-     ! its role
+     ! every coordinate of the bodies, its velocity and its
+     ! acceleration, the n-th body's seven from 7 (n - 1) + 1; every
+     ! condition, of the bodies' norms and of the joints, with the
+     ! reaction of its second rate; and the fields of the elastic
+     ! parts' deformation
      type(continuous_field), allocatable :: coordinate(:), velocity(:), acceleration(:)
-     real(dp)              , allocatable :: weight(:)
-     type(continuous_field), allocatable :: condition(:), condition_mu(:), condition_nu(:), reaction(:)
+     type(continuous_field), allocatable :: condition(:), reaction(:)
      type(continuous_field), allocatable :: deformation(:)
-     integer               , allocatable :: deformed_part(:)
-     integer               , allocatable :: role(:), place(:)
-     ! the elastic parts, the densities over the spaces of their
-     ! manifolds, which of the unknowns are of space, and the
-     ! conditions at the roots
-     type(elastic_part)       , allocatable :: parts(:)
-     type(distributed_density), allocatable :: densities(:)
-     logical, allocatable :: of_space(:)
+     ! the elastic parts, and the conditions at their roots
+     type(elastic_part)    , allocatable :: parts(:)
      type(continuous_field), allocatable :: root(:)
+     ! the Lagrangian of each body, of each elastic part and of each
+     ! joint, the n-th of each kind its n-th declared, and the owner of
+     ! each in the order declared, its kind and its number
+     type(rigid_body_lagrangian)  , allocatable :: body_lagrangians(:)
+     type(elastic_body_lagrangian), allocatable :: part_lagrangians(:)
+     type(joint_lagrangian)       , allocatable :: joint_lagrangians(:)
+     integer                      , allocatable :: declared(:,:)
      ! the bodies drawn, and the surface of each; the elastic parts
      ! drawn, by their numbers, and the surface of each
      type(rigid_body), allocatable :: drawn(:)
@@ -345,7 +371,8 @@ module multibody_dynamics
      procedure :: force
      procedure :: rate_of_work
      procedure :: defect
-     procedure :: laws
+     procedure :: lagrangian
+     procedure :: action
      procedure :: rate_of
      procedure :: estimate
      procedure, private :: time_unknown
@@ -385,27 +412,36 @@ contains
     this % momentum = 0.0_dp * t
     this % pairs    = 0.0_dp * t
     this % frame    = 0.0_dp * t
-    allocate(this % unknowns(0), this % initial(0), this % guess(0), this % drawn(0), this % surfaces(0))
-    allocate(this % of_space(0), this % root(0), this % parts(0), this % densities(0), this % drawn_parts(0), &
-         & this % part_surfaces(0))
+    allocate(this % initial(0), this % guess(0), this % drawn(0), this % surfaces(0))
+    allocate(this % root(0), this % parts(0), this % drawn_parts(0), this % part_surfaces(0))
     allocate(this % bodies(0), this % stated_velocity(6, 0), this % velocity_row(0), this % corrected(0), &
          & this % rate(12, 0), this % explicit(0), this % rate_bodies(2, 0), this % joints(0))
-    allocate(this % coordinate(0), this % velocity(0), this % acceleration(0), this % weight(0), &
-         & this % condition(0), this % condition_mu(0), this % condition_nu(0), this % reaction(0), &
-         & this % deformation(0), this % deformed_part(0), this % role(0), this % place(0))
+    allocate(this % coordinate(0), this % velocity(0), this % acceleration(0), this % condition(0), &
+         & this % reaction(0), this % deformation(0))
+    allocate(this % body_lagrangians(0), this % part_lagrangians(0), this % joint_lagrangians(0), &
+         & this % declared(2, 0))
 
   end function create_mechanism
 
   !===================================================================!
   ! A BODY of the mechanism: its coordinates, their velocities and
   ! accelerations, and the multipliers of their norm's three levels
-  ! declared on the manifold under the body's name; its action, in the
-  ! velocities, added to the density, its norm to the conditions, its
-  ! initial data and its estimate. The weight of its kinematic laws is
-  ! its mass for the displacement and 4 J for the Euler parameters, J
-  ! the mean of its principal moments, so that the multipliers of the
-  ! rates pair with them as work: nu Dc a power, the reaction's D^2 c a
-  ! power per unit time.
+  ! declared on the manifold under the body's name; its Lagrangian, its
+  ! norm to the conditions, its initial data and its estimate. Its
+  ! Lagrangian pairs the rows of its unknowns, in their order, with
+  ! four multipliers of its own, named after the body: of its density
+  ! L, its kinetic energy less its potential energy, and of its norm c,
+  ! G = dc/dq,
+  !
+  !      q                W (q_t - v) + G^T mu             kinematics
+  !      v                W (v_t - w) + G^T nu             rates
+  !      w                dL/dq - D(dL/dv) + G^T lambda    motion
+  !      lambda, mu, nu   D^2 c, c, Dc                     norm_levels
+  !
+  ! The weight W of its kinematic laws is its mass for the displacement
+  ! and 4 J for the Euler parameters, J the mean of its principal
+  ! moments, so that the multipliers of the rates pair with them as
+  ! work: nu Dc a power, the reaction's D^2 c a power per unit time.
   !===================================================================!
 
   subroutine body(this, omega, b, name, centre, mass, inertia, velocity, angular_velocity)
@@ -418,10 +454,15 @@ contains
     real(dp)                 , intent(in), optional :: velocity(3), angular_velocity(3)
 
     type(continuous_field) :: zero, unit, theta, coordinates(7), guessed(21)
-    real(dp) :: v(3), w(3), rate, axis(3), start(3), turned(3), radial(3)
+    type(continuous_field) :: density, c, rate, slope(7), kinematics(7), rates(7), motion(7)
+    type(continuous_residual) :: law(4)
+    type(rigid_body_lagrangian) :: L
+    type(expression) :: form
+    real(dp) :: v(3), w(3), speed, axis(3), start(3), turned(3), radial(3), weight(7)
     character(len=32) :: names(7)
     character(len=1), parameter :: digit(3) = ['1', '2', '3']
-    integer :: k, n0, c0
+    logical :: reads(7), begun
+    integer :: k
 
     v = 0.0_dp
     w = 0.0_dp
@@ -450,25 +491,11 @@ contains
     b % norm_mu = this % time_unknown(omega, name // '_norm_mu')
     b % norm_nu = this % time_unknown(omega, name // '_norm_nu')
     coordinates = [b % u, b % eta, b % eps]
-    this % unknowns = [this % unknowns, coordinates, b % velocity, b % acceleration, b % norm, b % norm_mu, b % norm_nu]
-    this % of_space = [this % of_space, (.false., k = 1, 24)]
-    n0 = size(this % coordinate)
-    c0 = size(this % condition)
     this % coordinate   = [this % coordinate, coordinates]
     this % velocity     = [this % velocity, b % velocity]
     this % acceleration = [this % acceleration, b % acceleration]
-    this % weight       = [this % weight, (mass, k = 1, 3), &
-         & (4.0_dp * (inertia(1, 1) + inertia(2, 2) + inertia(3, 3)) / 3.0_dp, k = 1, 4)]
-    this % role  = [this % role, (ROLE_COORDINATE, k = 1, 7), (ROLE_VELOCITY, k = 1, 7), &
-         & (ROLE_ACCELERATION, k = 1, 7), ROLE_SECOND_RATE, ROLE_CONDITION, ROLE_RATE]
-    this % place = [this % place, (n0 + k, k = 1, 7), (n0 + k, k = 1, 7), (n0 + k, k = 1, 7), &
-         & c0 + 1, c0 + 1, c0 + 1]
     this % condition    = [this % condition, normalized(b)]
     this % reaction     = [this % reaction, b % norm]
-    this % condition_mu = [this % condition_mu, b % norm_mu]
-    this % condition_nu = [this % condition_nu, b % norm_nu]
-
-    call add(this, b % kinetic_energy() - b % potential_energy(this % gravity))
     if (allocated(this % energy % component)) then
        this % energy = this % energy + b % kinetic_energy() + b % potential_energy(this % gravity)
     else
@@ -477,6 +504,41 @@ contains
     do k = 1, 3
        this % momentum(k) = this % momentum(k) + b % mass * (b % acceleration(k) - this % gravity(k))
     end do
+
+    ! its Lagrangian: the rows G of its norm, the norm's rate Dc, and
+    ! the rows of its unknowns, each group paired with its multiplier
+    weight  = [(mass, k = 1, 3), (4.0_dp * (inertia(1, 1) + inertia(2, 2) + inertia(3, 3)) / 3.0_dp, k = 1, 4)]
+    density = b % kinetic_energy() - b % potential_energy(this % gravity)
+    c       = normalized(b)
+    form    = jet_form(c % component(1))
+    begun   = .false.
+    do k = 1, 7
+       reads(k) = form % highest_order_read(coordinates(k) % index(1)) >= 0
+       if (.not. reads(k)) cycle
+       slope(k) = c % partial(coordinates(k))
+       call accumulate(rate, slope(k) * b % velocity(k), begun)
+    end do
+    do k = 1, 7
+       kinematics(k) = weight(k) * (coordinates(k) % derivative([this % t]) - b % velocity(k))
+       rates(k)      = weight(k) * (b % velocity(k) % derivative([this % t]) - b % acceleration(k))
+       motion(k)     = density % partial(coordinates(k)) - this % rate_of(density % partial(b % velocity(k)))
+       if (.not. reads(k)) cycle
+       kinematics(k) = kinematics(k) + slope(k) * b % norm_mu
+       rates(k)      = rates(k) + slope(k) * b % norm_nu
+       motion(k)     = motion(k) + b % norm * slope(k)
+    end do
+    law(1) = continuous_residual(omega, kinematics)
+    law(2) = continuous_residual(omega, rates)
+    law(3) = continuous_residual(omega, motion)
+    law(4) = continuous_residual(omega, [this % rate_of(rate), c, rate])
+    L % kinematics = law(1) % multiplier(multiplier_name(name, 'kinematics'))
+    L % rates      = law(2) % multiplier(multiplier_name(name, 'rates'))
+    L % motion     = law(3) % multiplier(multiplier_name(name, 'motion'))
+    L % levels     = law(4) % multiplier(multiplier_name(name, 'norm_levels'))
+    L % continuous_lagrangian = L % kinematics * law(1) + L % rates * law(2) + L % motion * law(3) &
+         &                    + L % levels * law(4)
+    this % body_lagrangians = [this % body_lagrangians, L]
+    call record_owner(this, OWNER_BODY, b % number)
 
     ! the initial data: at rest in the reference configuration but for
     ! the velocity of the centre and the rate of the rotation, stated
@@ -495,23 +557,23 @@ contains
     ! and accelerations
     zero = continuous_field(omega, [0.0_dp])
     unit = continuous_field(omega, [1.0_dp])
-    rate = norm2(w)
-    if (rate > 0.0_dp) then
-       axis   = w / rate
+    speed = norm2(w)
+    if (speed > 0.0_dp) then
+       axis   = w / speed
        turned = cross_product(axis, centre)
        radial = centre - axis * dot_product(axis, centre)
-       theta  = rate * this % t
+       theta  = speed * this % t
        do k = 1, 3
           guessed(k)      = v(k) * this % t + (cos(theta) - 1.0_dp) * radial(k) + turned(k) * sin(theta)
-          guessed(7 + k)  = v(k) + rate * (turned(k) * cos(theta) - radial(k) * sin(theta))
-          guessed(14 + k) = -rate**2 * (radial(k) * cos(theta) + turned(k) * sin(theta))
+          guessed(7 + k)  = v(k) + speed * (turned(k) * cos(theta) - radial(k) * sin(theta))
+          guessed(14 + k) = -speed**2 * (radial(k) * cos(theta) + turned(k) * sin(theta))
           guessed(4 + k)  = axis(k) * sin(theta / 2.0_dp)
-          guessed(11 + k) = (rate / 2.0_dp) * axis(k) * cos(theta / 2.0_dp)
-          guessed(18 + k) = -(rate**2 / 4.0_dp) * axis(k) * sin(theta / 2.0_dp)
+          guessed(11 + k) = (speed / 2.0_dp) * axis(k) * cos(theta / 2.0_dp)
+          guessed(18 + k) = -(speed**2 / 4.0_dp) * axis(k) * sin(theta / 2.0_dp)
        end do
        guessed(4)  = cos(theta / 2.0_dp)
-       guessed(11) = -(rate / 2.0_dp) * sin(theta / 2.0_dp)
-       guessed(18) = -(rate**2 / 4.0_dp) * cos(theta / 2.0_dp)
+       guessed(11) = -(speed / 2.0_dp) * sin(theta / 2.0_dp)
+       guessed(18) = -(speed**2 / 4.0_dp) * cos(theta / 2.0_dp)
     else
        guessed = zero
        do k = 1, 3
@@ -530,11 +592,22 @@ contains
   ! three levels declared under the joint's name, the reaction of D^2 c
   ! by the condition's number and mu of c and nu of Dc after it, the
   ! condition added to the conditions with them and mu and nu zero at
-  ! the first instant; of a condition that reads time explicitly, the
-  ! reaction's power -reaction dc/dt to the power; the rates of its
-  ! conditions at the first instant added to those of the joints before
-  ! it, and the initial velocities restated to meet them all. Invalid
-  ! input: a joint of a body not of this mechanism.
+  ! the first instant; its Lagrangian; of a condition that reads time
+  ! explicitly, the reaction's power -reaction dc/dt to the power; the
+  ! rates of its conditions at the first instant added to those of the
+  ! joints before it, and the initial velocities restated to meet them
+  ! all. Its Lagrangian pairs the three levels of each condition c,
+  ! G = dc/dq in the coordinates q it reads,
+  !
+  !      lambda, mu, nu   D^2 c, c, Dc = G v + dc/dt          <joint>_<k>_levels
+  !
+  ! with a multiplier of its own, and adds G^T mu, G^T nu and G^T lambda
+  ! to the kinematics, the rates and the motion of each body it joins,
+  ! paired with that body's multipliers, an exact zero in the row of a
+  ! coordinate it does not read: two pairings on one multiplier are the
+  ! pairing of the sum of their laws, so that each body's rows bear the
+  ! reactions of every joint which touches it. Invalid input: a joint
+  ! of a body not of this mechanism, or of no condition.
   !===================================================================!
 
   subroutine joint(this, omega, name, conditions)
@@ -544,10 +617,17 @@ contains
     character(len=*)         , intent(in)    :: name
     type(joint_conditions)   , intent(in)    :: conditions
 
-    type(continuous_field) :: reaction, mu, nu, force
+    type(continuous_field) :: reaction, mu, nu, force, c, rate, zero, kinematics(7), rates(7), motion(7)
+    type(continuous_field), allocatable :: slope(:)
+    type(continuous_residual) :: levels
+    type(continuous_lagrangian) :: part
+    type(joint_lagrangian) :: L
     type(stated_joint) :: added
+    type(expression) :: form
     character(len=8) :: label
-    integer :: k, n, d
+    logical, allocatable :: reads(:)
+    logical :: begun
+    integer :: k, n, d, s, i, j, nq
 
     do k = 1, 2
        if (conditions % body(k) < 0 .or. conditions % body(k) > size(this % bodies) .or. &
@@ -555,26 +635,65 @@ contains
           error stop 'multibody_dynamics: a joint is of bodies of its mechanism'
        end if
     end do
+    if (size(conditions % field) == 0) error stop 'multibody_dynamics: a joint states a condition'
     added % name      = name
     added % condition = conditions % field
     added % body      = conditions % body
-    allocate(added % reaction(0))
+    allocate(added % reaction(0), L % levels(0))
+    nq   = size(this % coordinate)
+    allocate(slope(nq), reads(nq))
+    zero = continuous_field(omega, [0.0_dp])
     do k = 1, size(conditions % field)
        write(label, '(i0)') k
        reaction = this % time_unknown(omega, name // '_' // trim(label))
        mu       = this % time_unknown(omega, name // '_' // trim(label) // '_mu')
        nu       = this % time_unknown(omega, name // '_' // trim(label) // '_nu')
        added % reaction = [added % reaction, reaction]
-       this % unknowns = [this % unknowns, reaction, mu, nu]
-       this % of_space = [this % of_space, .false., .false., .false.]
-       this % guess    = [this % guess, (continuous_field(omega, [0.0_dp]), d = 1, 3)]
-       this % role     = [this % role, ROLE_SECOND_RATE, ROLE_CONDITION, ROLE_RATE]
-       this % place    = [this % place, (size(this % condition) + 1, d = 1, 3)]
-       this % condition    = [this % condition, conditions % field(k)]
-       this % reaction     = [this % reaction, reaction]
-       this % condition_mu = [this % condition_mu, mu]
-       this % condition_nu = [this % condition_nu, nu]
-       this % initial      = [this % initial, mu, nu]
+       this % guess     = [this % guess, (continuous_field(omega, [0.0_dp]), d = 1, 3)]
+       this % condition = [this % condition, conditions % field(k)]
+       this % reaction  = [this % reaction, reaction]
+       this % initial   = [this % initial, mu, nu]
+
+       ! its Lagrangian: the rows G of the condition, its rate Dc and
+       ! its levels, and its reactions in the rows of each body it joins,
+       ! the n-th body's coordinates the seven from 7 (n - 1) + 1
+       c     = conditions % field(k)
+       form  = jet_form(c % component(1))
+       begun = .false.
+       do j = 1, nq
+          reads(j) = form % highest_order_read(this % coordinate(j) % index(1)) >= 0
+          if (.not. reads(j)) cycle
+          slope(j) = c % partial(this % coordinate(j))
+          call accumulate(rate, slope(j) * this % velocity(j), begun)
+       end do
+       if (c % component(1) % num_position_coordinates() > 0) call accumulate(rate, c % partial(this % t), begun)
+       levels   = continuous_residual(omega, [this % rate_of(rate), c, rate])
+       L % levels = [L % levels, levels % multiplier(multiplier_name(name // '_' // trim(label), 'levels'))]
+       part     = L % levels(k) * levels
+       do s = 1, 2
+          n = conditions % body(s)
+          if (n == 0) cycle
+          do i = 1, 7
+             j = 7 * (n - 1) + i
+             kinematics(i) = zero
+             rates(i)      = zero
+             motion(i)     = zero
+             if (.not. reads(j)) cycle
+             kinematics(i) = slope(j) * mu
+             rates(i)      = slope(j) * nu
+             motion(i)     = reaction * slope(j)
+          end do
+          associate (owner => this % body_lagrangians(n))
+            part = part + owner % kinematics * continuous_residual(omega, kinematics) &
+                 &      + owner % rates * continuous_residual(omega, rates) &
+                 &      + owner % motion * continuous_residual(omega, motion)
+          end associate
+       end do
+       if (k == 1) then
+          L % continuous_lagrangian = part
+       else
+          L % continuous_lagrangian = L % continuous_lagrangian + part
+       end if
        ! the forces of the reaction on the bodies along each direction,
        ! reaction dc/du: a joint of two bodies' to pairs, a joint to the
        ! frame's to frame
@@ -593,6 +712,8 @@ contains
        this % power = this % power - reaction * conditions % field(k) % partial(this % t)
     end do
     this % joints = [this % joints, added]
+    this % joint_lagrangians = [this % joint_lagrangians, L]
+    call record_owner(this, OWNER_JOINT, size(this % joint_lagrangians))
     n = size(this % explicit) + size(conditions % explicit)
     this % rate        = reshape([this % rate, conditions % rate], [12, n])
     this % explicit    = [this % explicit, conditions % explicit]
@@ -812,12 +933,22 @@ contains
   !
   !      m |Dp|^2/2 + w.J w/2 - W + m g.p,
   !
-  ! m its mass per unit of its measure and W its strain energy. The
-  ! densities of the parts on one manifold are summed, one density over
-  ! that manifold's space. At the root, where the program states its
-  ! conditions, the part's clamp is zero at each level, its fields, their
-  ! rates and their accelerations; it begins at rest in the body's axes,
-  ! and its estimate is zero.
+  ! m its mass per unit of its measure and W its strain energy. Its
+  ! Lagrangian pairs the rows of its deformation f, the stationarity of
+  ! its density L along its region less D(dL/df_t), the outer
+  ! derivatives read by the basis as fluxes, with a multiplier of its
+  ! own, named after the part, and adds the integral over its region of
+  ! dL/dq - D(dL/dv) to the motion of the body, paired with that body's
+  ! multiplier of motion, an exact zero in the row of a coordinate its
+  ! density does not read,
+  !
+  !      f   L_f - D(dL/df_t)                       <part>_deformation
+  !      w   integral of dL/dq - D(dL/dv)           the body's motion
+  !
+  ! At the root, where the program states its conditions, the part's
+  ! clamp is zero at each level, its fields, their rates and their
+  ! accelerations; it begins at rest in the body's axes, and its
+  ! estimate is zero.
   !===================================================================!
 
   subroutine elastic(this, omega, body, b, root, axes)
@@ -830,23 +961,20 @@ contains
 
     type(elastic_part) :: part
     type(continuous_field) :: position(3), centre(3), p(3), rate, turning(3), body_rate(3), own(3), energy
-    type(continuous_field) :: zero, inertia
+    type(continuous_field) :: zero, inertia, coordinates(7), reactions(7)
+    type(continuous_field), allocatable :: rows(:)
+    type(continuous_residual) :: law(2)
+    type(elastic_body_lagrangian) :: L
+    type(expression) :: form
     logical :: stated
-    integer :: k, i, j, n, g
+    integer :: k, i, j, n
 
     part % body = body
     part % root = root
     part % axes = axes
     part % base = b
     n = size(body % unknowns)
-    do k = 1, n
-       this % unknowns   = [this % unknowns, body % unknowns(k)]
-       this % of_space   = [this % of_space, .true.]
-       this % role       = [this % role, ROLE_DEFORMATION]
-       this % place      = [this % place, size(this % deformation) + 1]
-       this % deformation = [this % deformation, body % unknowns(k)]
-       this % deformed_part  = [this % deformed_part, size(this % parts) + 1]
-    end do
+    this % deformation = [this % deformation, body % unknowns]
 
     ! its point and where the body moves it; the kinetic energy of the
     ! point and that of the turning
@@ -899,19 +1027,31 @@ contains
     ! less the strain energy, and the potential energy in gravity
     energy = energy - body % energy + body % mass * combination(this % gravity, p)
 
-    ! summed with the densities of the parts on its manifold
-    g = 0
-    do k = 1, size(this % densities)
-       if (this % densities(k) % on % matches(body % u % on)) g = k
-    end do
-    if (g == 0) then
-       this % densities = [this % densities, distributed_density(body % u % on, energy, body % coordinate, omega % space())]
-       g = size(this % densities)
-    else
-       this % densities(g) % density = this % densities(g) % density + energy
-    end if
-    part % group = g
     this % parts = [this % parts, part]
+
+    ! its Lagrangian: the rows of its deformation, and its reactions in
+    ! the body's rows of motion
+    allocate(rows(n))
+    do k = 1, n
+       rows(k) = energy % stationarity(body % unknowns(k), body % coordinate) &
+            &  - this % rate_of(energy % partial(body % unknowns(k) % derivative([this % t])))
+    end do
+    zero        = continuous_field(omega, [0.0_dp])
+    coordinates = [b % u, b % eta, b % eps]
+    form        = jet_form(energy % component(1))
+    do k = 1, 7
+       reactions(k) = zero
+       if (form % highest_order_read(coordinates(k) % index(1)) < 0 .and. &
+            & form % highest_order_read(b % velocity(k) % index(1)) < 0) cycle
+       reactions(k) = integral(energy % partial(coordinates(k)) - this % rate_of(energy % partial(b % velocity(k))), &
+            &                  over=omega % space())
+    end do
+    law(1) = continuous_residual(omega, rows)
+    law(2) = continuous_residual(omega, reactions)
+    L % deformation = law(1) % multiplier(multiplier_name(body % name, 'deformation'))
+    L % continuous_lagrangian = L % deformation * law(1) + this % body_lagrangians(b % number) % motion * law(2)
+    this % part_lagrangians = [this % part_lagrangians, L]
+    call record_owner(this, OWNER_PART, size(this % part_lagrangians))
 
     ! at the first instant at rest in the body's axes and not
     ! accelerated there, so that its law of motion gives its
@@ -941,124 +1081,135 @@ contains
 
   end subroutine elastic
 
-  subroutine add(this, term)
-    type(mechanism)       , intent(inout) :: this
-    type(continuous_field), intent(in)    :: term
-    if (this % stated) then
-       this % density = this % density + term
-    else
-       this % density = term
-       this % stated  = .true.
-    end if
-  end subroutine add
+  ! records the owner of the latest Lagrangian of a mechanism, its kind
+  ! and its number among the owners of its kind
+  subroutine record_owner(this, kind, number)
+    type(mechanism), intent(inout) :: this
+    integer        , intent(in)    :: kind, number
+    this % declared = reshape([this % declared, kind, number], [2, size(this % declared, 2) + 1])
+  end subroutine record_owner
+
+  ! the name of a multiplier of a mechanism, its owner's name and the
+  ! rows it pairs with, of at most 32 characters, the length of the
+  ! name of a multiplier's column in a solution. Invalid input: a
+  ! longer name, which would share its column with another.
+  function multiplier_name(owner, rows) result(name)
+    character(len=*), intent(in)  :: owner, rows
+    character(len=:), allocatable :: name
+    name = owner // '_' // rows
+    if (len(name) > 32) error stop 'multibody_dynamics: the name of a multiplier is of at most 32 characters: ' // name
+  end function multiplier_name
 
   !===================================================================!
-  ! THE LAWS, in the order the unknowns are declared, each the row of
-  ! its unknown. Of a coordinate q, its velocity v and its acceleration
-  ! w, with the weight W, and of a condition c with the multipliers mu,
-  ! nu and the reaction lambda of its levels, G = dc/dq:
-  !
-  !      q     W (q_t - v) + G^T mu = 0                     kinematics
-  !      v     W (v_t - w) + G^T nu = 0
-  !      w     dL/dq - D(dL/dv) + G^T lambda = 0            motion
-  !      mu    c = 0
-  !      nu    Dc = G v + dc/dt = 0
-  !      lambda  D^2 c = D(Dc) = 0
-  !
-  ! summed over the conditions, L the density, the bodies' kinetic
-  ! energy in the velocities less their potential energy, and D the
-  ! rate along the motion the laws state (rate_of). Of an unknown of
-  ! time alone the density over a region reads, the integral over the
-  ! region of dL/dq - D(dL/dv) of that density is added; of a field f
-  ! of the deformation of an elastic part, the stationarity of the
-  ! density over its region along the region's coordinates less
-  ! D(dL/df_t), the outer derivatives read by the basis as fluxes.
+  ! THE LAGRANGIAN of the mechanism: the sum of the Lagrangians of its
+  ! bodies, its elastic parts and its joints in the order declared, so
+  ! that each multiplier first appears in the order of the unknowns
+  ! whose rows it pairs with, and the stationarity in the i-th row's
+  ! multiplier is the row of the i-th unknown. Its laws are
+  ! continuous_residual(L), the stationarity in its multipliers; with
+  ! the initial data and the conditions at the roots paired, it is the
+  ! Lagrangian of the motion's sensitivities. A sum of two Lagrangians
+  ! copies the pairings of both, so that the sum is taken by halves,
+  ! each pairing copied once at each level of the halving. Invalid
+  ! input: a mechanism of no body.
   !===================================================================!
 
-  function laws(this) result(equations)
+  function lagrangian(this) result(L)
 
     class(mechanism), intent(in) :: this
-    type(continuous_field), allocatable :: equations(:)
+    type(continuous_lagrangian) :: L
 
-    type(continuous_field), allocatable :: slope(:,:), rate(:)
-    type(continuous_field) :: law, term, f
+    if (size(this % declared, 2) == 0) error stop 'multibody_dynamics: a mechanism has a body'
+    L = halves(1, size(this % declared, 2))
+
+  contains
+
+    recursive function halves(first, last) result(summed)
+
+      integer, intent(in) :: first, last
+      type(continuous_lagrangian) :: summed
+
+      integer :: middle
+
+      if (first < last) then
+         middle = (first + last) / 2
+         summed = halves(first, middle) + halves(middle + 1, last)
+         return
+      end if
+      associate (n => this % declared(2, first))
+        select case (this % declared(1, first))
+        case (OWNER_BODY)
+           summed = this % body_lagrangians(n) % continuous_lagrangian
+        case (OWNER_PART)
+           summed = this % part_lagrangians(n) % continuous_lagrangian
+        case default
+           summed = this % joint_lagrangians(n) % continuous_lagrangian
+        end select
+      end associate
+
+    end function halves
+
+  end function lagrangian
+
+  !===================================================================!
+  ! THE LAGRANGIAN OF A TERM OF THE ACTION, a density l of time added
+  ! to the bodies' kinetic energy less their potential energy: its rows
+  ! dl/dq - D(dl/dv) in the coordinates of each body it reads, an exact
+  ! zero in the row of a coordinate it does not read, paired with that
+  ! body's multiplier of motion, so that the motion of the mechanism
+  ! with the term is the stationarity of the sum
+  !
+  !      L  =  this % lagrangian() + this % action(omega, l).
+  !
+  ! Invalid input: a term that reads no body's coordinate or velocity,
+  ! or one that reads the deformation of an elastic part, whose density
+  ! over its region is that part's own.
+  !===================================================================!
+
+  function action(this, omega, term) result(L)
+
+    class(mechanism)         , intent(in) :: this
+    type(continuous_manifold), intent(in) :: omega
+    type(continuous_field)   , intent(in) :: term
+    type(continuous_lagrangian) :: L
+
+    type(continuous_field) :: zero, coordinates(7), rows(7)
     type(expression) :: form
-    type(expression), allocatable :: spread_form(:)
-    logical, allocatable :: reads(:,:)
-    logical :: begun
-    integer :: i, j, k, g, nc, nq
+    logical :: reads(7), begun
+    integer :: n, k
 
-    ! the rows G of the conditions, and their rates Dc
-    nc = size(this % condition)
-    nq = size(this % coordinate)
-    allocate(slope(nc, nq), reads(nc, nq), rate(nc))
-    do i = 1, nc
-       form  = jet_form(this % condition(i) % component(1))
-       begun = .false.
-       do j = 1, nq
-          reads(i, j) = form % highest_order_read(this % coordinate(j) % index(1)) >= 0
-          if (.not. reads(i, j)) cycle
-          slope(i, j) = this % condition(i) % partial(this % coordinate(j))
-          call accumulate(rate(i), slope(i, j) * this % velocity(j), begun)
-       end do
-       if (this % condition(i) % component(1) % num_position_coordinates() > 0) then
-          call accumulate(rate(i), this % condition(i) % partial(this % t), begun)
+    form = jet_form(term % component(1))
+    do k = 1, size(this % deformation)
+       if (form % highest_order_read(this % deformation(k) % index(1)) >= 0) then
+          error stop 'multibody_dynamics: a term of the action reads the coordinates of the bodies, not an elastic &
+               &part''s deformation, whose density is the part''s own'
        end if
     end do
-    allocate(spread_form(size(this % densities)))
-    do g = 1, size(this % densities)
-       spread_form(g) = jet_form(this % densities(g) % density % component(1))
+    zero  = continuous_field(omega, [0.0_dp])
+    begun = .false.
+    do n = 1, size(this % bodies)
+       associate (b => this % bodies(n))
+         coordinates = [b % u, b % eta, b % eps]
+         do k = 1, 7
+            reads(k) = form % highest_order_read(coordinates(k) % index(1)) >= 0 .or. &
+                 &     form % highest_order_read(b % velocity(k) % index(1)) >= 0
+         end do
+         if (.not. any(reads)) cycle
+         do k = 1, 7
+            rows(k) = zero
+            if (reads(k)) rows(k) = term % partial(coordinates(k)) - this % rate_of(term % partial(b % velocity(k)))
+         end do
+       end associate
+       if (begun) then
+          L = L + this % body_lagrangians(n) % motion * continuous_residual(omega, rows)
+       else
+          L = this % body_lagrangians(n) % motion * continuous_residual(omega, rows)
+          begun = .true.
+       end if
     end do
+    if (.not. begun) error stop 'multibody_dynamics: a term of the action reads a coordinate or a velocity of a body'
 
-    allocate(equations(size(this % unknowns)))
-    do k = 1, size(this % unknowns)
-       i = this % place(k)
-       select case (this % role(k))
-       case (ROLE_CONDITION)
-          equations(k) = this % condition(i)
-       case (ROLE_RATE)
-          equations(k) = rate(i)
-       case (ROLE_SECOND_RATE)
-          equations(k) = this % rate_of(rate(i))
-       case (ROLE_COORDINATE)
-          law = this % weight(i) * (this % coordinate(i) % derivative([this % t]) - this % velocity(i))
-          do j = 1, nc
-             if (reads(j, i)) law = law + slope(j, i) * this % condition_mu(j)
-          end do
-          equations(k) = law
-       case (ROLE_VELOCITY)
-          law = this % weight(i) * (this % velocity(i) % derivative([this % t]) - this % acceleration(i))
-          do j = 1, nc
-             if (reads(j, i)) law = law + slope(j, i) * this % condition_nu(j)
-          end do
-          equations(k) = law
-       case (ROLE_ACCELERATION)
-          law = this % density % partial(this % coordinate(i)) &
-               & - this % rate_of(this % density % partial(this % velocity(i)))
-          do j = 1, nc
-             if (reads(j, i)) law = law + this % reaction(j) * slope(j, i)
-          end do
-          do g = 1, size(this % densities)
-             associate (density => this % densities(g) % density)
-               if (spread_form(g) % highest_order_read(this % coordinate(i) % index(1)) >= 0 .or. &
-                    & spread_form(g) % highest_order_read(this % velocity(i) % index(1)) >= 0) then
-                  term = density % partial(this % coordinate(i)) - this % rate_of(density % partial(this % velocity(i)))
-                  law  = law + integral(term, over=this % densities(g) % space)
-               end if
-             end associate
-          end do
-          equations(k) = law
-       case (ROLE_DEFORMATION)
-          f = this % deformation(i)
-          g = this % parts(this % deformed_part(i)) % group
-          associate (density => this % densities(g) % density)
-            equations(k) = density % stationarity(f, this % densities(g) % coordinate) &
-                 & - this % rate_of(density % partial(f % derivative([this % t])))
-          end associate
-       end select
-    end do
-
-  end function laws
+  end function action
 
   !===================================================================!
   ! THE RATE OF A FIELD along the motion the laws state: its partial in

@@ -68,7 +68,8 @@ module operation_lagrangian
   use operation_expression              , only : expression, euler_lagrange, multiplier, constant, jet_form, represented_component
   use operation_expression              , only : flux_form, coefficient_form, on_domain, paired
   use operation_expression              , only : operator(+), operator(-), operator(*), unknown, partial_derivative
-  use operation_expression              , only : expression_vertex, VERTEX_LEAF, ARGUMENT_STATE, FIRST_COORDINATE
+  use operation_expression              , only : expression_vertex, VERTEX_LEAF, VERTEX_CONSTANT, ARGUMENT_STATE
+  use operation_expression              , only : FIRST_COORDINATE
   use operation_expression              , only : ARGUMENT_COORDINATE
   use operation_expression              , only : ALONG_SEVERAL, orders_of
   use operation_expression              , only : ARGUMENT_DESIGN, total_derivative, partial_in_design, coordinate
@@ -173,6 +174,7 @@ module operation_lagrangian
 
   interface continuous_residual
      module procedure create_continuous
+     module procedure lagrangian_laws
   end interface continuous_residual
 
   !-------------------------------------------------------------------!
@@ -629,6 +631,38 @@ contains
   end function create_continuous
 
   !===================================================================!
+  ! Creates the laws of a Lagrangian, its stationarity in its
+  ! multipliers: the law of each pairing unpaired, in the order of the
+  ! pairings, the laws paired with one multiplier summed in the place
+  ! of the first (united_terms), so that the i-th equation of the
+  ! physics is the row of the i-th unknown, as in the Lagrangian.
+  ! Minimizing them returns the state that minimizing the Lagrangian
+  ! returns, without the multipliers and without the adjoint's sweep.
+  ! The objective, a function of the state, enters no law.
+  !
+  !      L = J + lambda r_1 + mu g + lambda r_2  ->  R = [r_1 + r_2, g]
+  !===================================================================!
+
+  function lagrangian_laws(L) result(this)
+
+    class(continuous_lagrangian), intent(in) :: L
+    type(continuous_residual)                :: this
+
+    type(stated_term), allocatable :: united(:)
+    character(len=32), allocatable :: names(:)
+    integer                        :: physics, k
+
+    call united_terms(stated_pairs(L % pair), united, physics, names)
+    allocate(this % term(size(united)))
+    do k = 1, size(united)
+       this % term(k) % manifold   = united(k) % manifold
+       this % term(k) % equation   = united(k) % equation
+       this % term(k) % inequality = united(k) % inequality
+    end do
+
+  end function lagrangian_laws
+
+  !===================================================================!
   ! Returns the sum of two residuals: the conditions of both in the
   ! order summed
   !===================================================================!
@@ -862,7 +896,8 @@ contains
   ! pairing of the sum of their equations: the equations of the later
   ! term are added to those of the earlier, in its place, so that a
   ! Lagrangian of several pairings on one multiplier has the rows of
-  ! the multiplier's law once.
+  ! the multiplier's law once. An equation of a later term that is the
+  ! constant zero adds nothing, lambda r + lambda 0 = lambda r.
   !
   !      L = lambda r_1 + lambda r_2  =  lambda (r_1 + r_2)
   !
@@ -944,7 +979,7 @@ contains
        do i = 1, size(stated(k) % equation)
           j = offset(first(k)) + i
           if (first(k) /= k) then
-             equation(j) = equation(j) + stated(k) % equation(i)
+             if (.not. constant_zero(stated(k) % equation(i))) equation(j) = equation(j) + stated(k) % equation(i)
              cycle
           end if
           equation(j) = stated(k) % equation(i)
@@ -970,6 +1005,26 @@ contains
     end do
 
   end subroutine united_terms
+
+  !===================================================================!
+  ! Returns whether an equation is the constant zero: one component,
+  ! one vertex, a constant of value zero, and no integral
+  !===================================================================!
+
+  logical function constant_zero(equation)
+
+    type(continuous_field), intent(in) :: equation
+
+    type(expression_vertex), allocatable :: vertices(:)
+
+    constant_zero = .false.
+    if (allocated(equation % integrand) .or. equation % is_integral()) return
+    if (size(equation % component) /= 1) return
+    vertices = equation % component(1) % vertices()
+    if (size(vertices) /= 1) return
+    constant_zero = vertices(1) % kind == VERTEX_CONSTANT .and. vertices(1) % coefficient == 0.0_dp
+
+  end function constant_zero
 
   !===================================================================!
   ! Returns the unknowns the manifold of the physics declares, each

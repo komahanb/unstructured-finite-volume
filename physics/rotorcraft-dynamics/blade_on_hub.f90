@@ -13,7 +13,9 @@
 ! density. As a rigid plate it is a body of the plate's mass and
 ! inertia linked to the hub. Both begin at rest in the hub's axes, the
 ! beam in its equilibrium there, stretched by the turning and bent by
-! gravity (multibody_dynamics, elastic).
+! gravity (multibody_dynamics, elastic). The hub, the blade and each
+! joint are a Lagrangian of their own, and the laws are those of their
+! sum, its stationarity in their multipliers.
 !
 !      blade_on_hub beam  [steps] [span points] [E]
 !      blade_on_hub rigid [steps]
@@ -149,9 +151,9 @@ program blade_on_hub
   end if
   call spinner % joint(omega, 'driver', revolute_driver(hub, ez, speed, t))
 
-  ! the laws, the initial data, and for the beam its root fixed to the
-  ! hub: one residual
-  residual = continuous_residual(omega, spinner % laws()) + continuous_residual(initial, spinner % initial)
+  ! the laws of the spinner's Lagrangian, the initial data, and for the
+  ! beam its root fixed to the hub: one residual
+  residual = continuous_residual(spinner % lagrangian()) + continuous_residual(initial, spinner % initial)
   if (trim(model) == 'beam') then
      residual = residual + continuous_residual(left, spinner % root)
      omega_h  = omega % discretize(time=points(num_instants), space=points(span_points))

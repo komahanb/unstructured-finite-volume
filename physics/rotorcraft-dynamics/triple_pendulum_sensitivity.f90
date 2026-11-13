@@ -3,11 +3,15 @@
 ! expansion along the design: the pendulum of triple_pendulum.f90 over
 ! one second, 101 instants, with two design coordinates. s1 scales the
 ! mass of A's translation, (s1 - 1) times A's kinetic energy of
-! translation added to the action; s2 moves the fixed point of joint 1
-! along z by (s2 - 1) 0.01 (1 - cos 2t), a condition that reads time,
-! s2 entering its rates through their partial in t.
+! translation a term of the action, whose Lagrangian pairs its rows
+! with A's multipliers of motion (multibody_dynamics, action); s2 moves
+! the fixed point of joint 1 along z by (s2 - 1) 0.01 (1 - cos 2t), a
+! condition that reads time, s2 entering its rates through their
+! partial in t.
 ! The objective is J, the integral over time of the square of C's fall,
-! and the design conditions s - s_0 pair with kappa = -dJ/ds.
+! and the design conditions s - s_0 pair with kappa = -dJ/ds. The
+! Lagrangian is J, the pendulum's Lagrangian, the term's, the initial
+! data's pairing and the design's pairing, summed.
 !
 ! At s = (1, 1), J = 3.8529588019912211: dJ/ds by the adjoint
 ! -2.6035124475266319e-2 and -8.7719323555169124e-3, by the expansion
@@ -58,10 +62,10 @@ program triple_pendulum_sensitivity
 
   type(continuous_manifold)   :: omega, domega
   type(discrete_manifold)     :: omega_h
-  type(continuous_field)      :: t, s1, s2, motion, objective, lambda_r, lambda, kappa
+  type(continuous_field)      :: t, s1, s2, motion, objective, mass_term, lambda, kappa
   type(joint_conditions)      :: g1
   type(discrete_field)        :: estimate, solution, kappa_h, functional
-  type(continuous_residual)   :: r, g, d
+  type(continuous_residual)   :: g, d
   type(continuous_lagrangian) :: L
   type(discrete_lagrangian)   :: L_h
   type(discrete_minimizer)    :: M_h
@@ -94,9 +98,8 @@ program triple_pendulum_sensitivity
   call pendulum % body(omega, b, 'b', [2.0_dp, 0.0_dp, 0.0_dp], 2.0_dp, bar(2.0_dp, 2.0_dp), angular_velocity=turning)
   call pendulum % body(omega, c, 'c', [4.5_dp, 0.0_dp, 0.0_dp], 3.0_dp, bar(3.0_dp, 3.0_dp), angular_velocity=turning)
 
-  ! the design s1 in the mass of A: (s1 - 1) times A's kinetic energy of translation added
-  pendulum % density = pendulum % density + (s1 - 1.0_dp) * (1.0_dp / 2.0_dp) * (a % velocity(1)**2 &
-       & + a % velocity(2)**2 + a % velocity(3)**2)
+  ! the design s1 in the mass of A: (s1 - 1) times A's kinetic energy of translation, a term of the action
+  mass_term = (s1 - 1.0_dp) * (1.0_dp / 2.0_dp) * (a % velocity(1)**2 + a % velocity(2)**2 + a % velocity(3)**2)
 
   ! the design s2 in joint 1: its point moved along z by (s2 - 1) 0.01 (1 - cos 2t),
   ! whose rate at the first instant is zero
@@ -109,13 +112,11 @@ program triple_pendulum_sensitivity
   ! J, the integral of the square of C's fall
   objective = integral(c % u(3) * c % u(3), over=omega % time())
 
-  r = continuous_residual(omega,  pendulum % laws())
   g = continuous_residual(domega, pendulum % initial)
   d = continuous_residual(omega % design(), [s1 - s1_value, s2 - s2_value])
-  lambda_r = r % multiplier('adjoint')
-  lambda   = g % multiplier('lambda')
-  kappa    = d % multiplier('kappa')
-  L = objective + lambda_r * r + lambda * g + kappa * d
+  lambda = g % multiplier('lambda')
+  kappa  = d % multiplier('kappa')
+  L = objective + pendulum % lagrangian() + pendulum % action(omega, mass_term) + lambda * g + kappa * d
   L_h = L % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, num_instants)], &
        &                                   from=[(k, k = 1, num_instants)]))
 

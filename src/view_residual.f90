@@ -95,8 +95,8 @@ contains
 
   function residual_formula(R) result(text)
 
-    type(continuous_residual), intent(in)  :: R
-    character(len=:)         , allocatable :: text
+    class(continuous_residual), intent(in)  :: R
+    character(len=:)          , allocatable :: text
 
     type(expression_view), allocatable :: s(:)
     integer                            :: k
@@ -119,8 +119,8 @@ contains
 
   function lagrangian_formula(L) result(text)
 
-    type(continuous_lagrangian), intent(in)  :: L
-    character(len=:)           , allocatable :: text
+    class(continuous_lagrangian), intent(in)  :: L
+    character(len=:)            , allocatable :: text
 
     type(expression_view), allocatable :: s(:)
     integer                            :: k
@@ -173,8 +173,8 @@ contains
 
   function residual_tree(R) result(text)
 
-    type(continuous_residual), intent(in)  :: R
-    character(len=:)         , allocatable :: text
+    class(continuous_residual), intent(in)  :: R
+    character(len=:)          , allocatable :: text
 
     type(expression_view) :: view
 
@@ -189,8 +189,8 @@ contains
 
   function lagrangian_tree(L) result(text)
 
-    type(continuous_lagrangian), intent(in)  :: L
-    character(len=:)           , allocatable :: text
+    class(continuous_lagrangian), intent(in)  :: L
+    character(len=:)            , allocatable :: text
 
     type(expression_view) :: view
 
@@ -218,8 +218,8 @@ contains
 
   function residual_diagram(R) result(text)
 
-    type(continuous_residual), intent(in)  :: R
-    character(len=:)         , allocatable :: text
+    class(continuous_residual), intent(in)  :: R
+    character(len=:)          , allocatable :: text
 
     type(expression_view) :: view
 
@@ -234,8 +234,8 @@ contains
 
   function lagrangian_diagram(L) result(text)
 
-    type(continuous_lagrangian), intent(in)  :: L
-    character(len=:)           , allocatable :: text
+    class(continuous_lagrangian), intent(in)  :: L
+    character(len=:)            , allocatable :: text
 
     type(expression_view) :: view
 
@@ -250,8 +250,8 @@ contains
 
   function residual_brackets(R) result(text)
 
-    type(continuous_residual), intent(in)  :: R
-    character(len=:)         , allocatable :: text
+    class(continuous_residual), intent(in)  :: R
+    character(len=:)          , allocatable :: text
 
     type(expression_view) :: view
 
@@ -266,8 +266,8 @@ contains
 
   function lagrangian_brackets(L) result(text)
 
-    type(continuous_lagrangian), intent(in)  :: L
-    character(len=:)           , allocatable :: text
+    class(continuous_lagrangian), intent(in)  :: L
+    character(len=:)            , allocatable :: text
 
     type(expression_view) :: view
 
@@ -282,8 +282,8 @@ contains
 
   function residual_digraph(R) result(text)
 
-    type(continuous_residual), intent(in)  :: R
-    character(len=:)         , allocatable :: text
+    class(continuous_residual), intent(in)  :: R
+    character(len=:)          , allocatable :: text
 
     type(expression_view) :: view
 
@@ -298,8 +298,8 @@ contains
 
   function lagrangian_digraph(L) result(text)
 
-    type(continuous_lagrangian), intent(in)  :: L
-    character(len=:)           , allocatable :: text
+    class(continuous_lagrangian), intent(in)  :: L
+    character(len=:)            , allocatable :: text
 
     type(expression_view) :: view
 
@@ -315,8 +315,8 @@ contains
 
   function residual_view(R) result(view)
 
-    type(continuous_residual), intent(in) :: R
-    type(expression_view)                 :: view
+    class(continuous_residual), intent(in) :: R
+    type(expression_view)                  :: view
 
     type(expression_view), allocatable :: s(:)
     integer                            :: k
@@ -336,8 +336,8 @@ contains
 
   function lagrangian_view(L) result(view)
 
-    type(continuous_lagrangian), intent(in) :: L
-    type(expression_view)                   :: view
+    class(continuous_lagrangian), intent(in) :: L
+    type(expression_view)                    :: view
 
     type(expression_view), allocatable :: s(:)
     integer                            :: k
@@ -357,8 +357,8 @@ contains
 
   function lagrangian_summands(L) result(s)
 
-    type(continuous_lagrangian), intent(in)  :: L
-    type(expression_view)      , allocatable :: s(:)
+    class(continuous_lagrangian), intent(in)  :: L
+    type(expression_view)       , allocatable :: s(:)
 
     character(len=MAX_LABEL), allocatable :: unknowns(:), designs(:)
     type(residual_term)     , allocatable :: laws(:)

@@ -203,6 +203,9 @@ module operation_lagrangian
 
   end type continuous_lagrangian
 
+  ! The sums and the pairing read their arguments by class: an
+  ! extension of a Lagrangian, a residual or a discrete Lagrangian
+  ! enters as its parent does, and the result is of the parent's type.
   interface operator(+)
      module procedure residual_sum
      module procedure lagrangian_sum
@@ -589,10 +592,10 @@ contains
 
   function create_continuous(manifold, equations, inequality) result(this)
 
-    type(continuous_manifold), intent(in)           :: manifold
-    type(continuous_field)   , intent(in)           :: equations(:)
-    logical                  , intent(in), optional :: inequality
-    type(continuous_residual)                       :: this
+    class(continuous_manifold), intent(in)           :: manifold
+    type(continuous_field)    , intent(in)           :: equations(:)
+    logical                   , intent(in), optional :: inequality
+    type(continuous_residual)                        :: this
 
     integer            :: k
     character(len=250) :: message
@@ -627,8 +630,8 @@ contains
 
   function residual_sum(a, b) result(this)
 
-    type(continuous_residual), intent(in) :: a, b
-    type(continuous_residual)             :: this
+    class(continuous_residual), intent(in) :: a, b
+    type(continuous_residual)              :: this
 
     this % term = [a % term, b % term]
 
@@ -642,8 +645,8 @@ contains
 
   function lagrangian_sum(a, b) result(this)
 
-    type(continuous_lagrangian), intent(in) :: a, b
-    type(continuous_lagrangian)             :: this
+    class(continuous_lagrangian), intent(in) :: a, b
+    type(continuous_lagrangian)              :: this
 
     this % pair = [a % pair, b % pair]
     if (allocated(a % objective) .and. allocated(b % objective)) then
@@ -663,9 +666,9 @@ contains
 
   function objective_sum(objective, lagrangian) result(this)
 
-    type(continuous_field)     , intent(in) :: objective
-    type(continuous_lagrangian), intent(in) :: lagrangian
-    type(continuous_lagrangian)             :: this
+    type(continuous_field)      , intent(in) :: objective
+    class(continuous_lagrangian), intent(in) :: lagrangian
+    type(continuous_lagrangian)              :: this
 
     if (.not. objective % is_integral()) then
        error stop 'operation_lagrangian: the objective is the integral of a field over the manifold, or its &
@@ -718,7 +721,7 @@ contains
   function paired_term(lambda, g) result(this)
 
     type(continuous_field)     , intent(in) :: lambda
-    type(continuous_residual)  , intent(in) :: g
+    class(continuous_residual) , intent(in) :: g
     type(continuous_lagrangian)             :: this
 
     if (size(g % term) /= 1) then
@@ -1497,8 +1500,8 @@ contains
 
   function discrete_sum(a, b) result(this)
 
-    type(discrete_lagrangian), intent(in) :: a, b
-    type(discrete_lagrangian)             :: this
+    class(discrete_lagrangian), intent(in) :: a, b
+    type(discrete_lagrangian)              :: this
 
     integer :: k
 

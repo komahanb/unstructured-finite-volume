@@ -143,10 +143,10 @@ contains
 
   function elastic_beam(omega, name, x, density, modulus, poisson, chord, thickness) result(body)
 
-    type(continuous_manifold), intent(inout) :: omega
-    character(len=*)         , intent(in)    :: name
-    type(continuous_field)   , intent(in)    :: x, thickness
-    real(dp)                 , intent(in)    :: density, modulus, poisson, chord
+    class(continuous_manifold), intent(inout) :: omega
+    character(len=*)          , intent(in)    :: name
+    type(continuous_field)    , intent(in)    :: x, thickness
+    real(dp)                  , intent(in)    :: density, modulus, poisson, chord
     type(elastic_body) :: body
 
     type(continuous_field) :: slope_v, slope_w, strain, area
@@ -191,10 +191,10 @@ contains
 
   function elastic_plate(omega, name, x, y, density, modulus, poisson, thickness) result(body)
 
-    type(continuous_manifold), intent(inout) :: omega
-    character(len=*)         , intent(in)    :: name
-    type(continuous_field)   , intent(in)    :: x, y, thickness
-    real(dp)                 , intent(in)    :: density, modulus, poisson
+    class(continuous_manifold), intent(inout) :: omega
+    character(len=*)          , intent(in)    :: name
+    type(continuous_field)    , intent(in)    :: x, y, thickness
+    real(dp)                  , intent(in)    :: density, modulus, poisson
     type(elastic_body) :: body
 
     type(continuous_field) :: strain(2,2), w_xx, w_yy, w_xy, membrane, bending
@@ -233,10 +233,10 @@ contains
 
   function elastic_solid(omega, name, x, y, z, density, modulus, poisson) result(body)
 
-    type(continuous_manifold), intent(inout) :: omega
-    character(len=*)         , intent(in)    :: name
-    type(continuous_field)   , intent(in)    :: x, y, z
-    real(dp)                 , intent(in)    :: density, modulus, poisson
+    class(continuous_manifold), intent(inout) :: omega
+    character(len=*)          , intent(in)    :: name
+    type(continuous_field)    , intent(in)    :: x, y, z
+    real(dp)                  , intent(in)    :: density, modulus, poisson
     type(elastic_body) :: body
 
     type(continuous_field) :: strain(3,3), trace, square
@@ -265,12 +265,12 @@ contains
   ! states what every kind shares: the kind, the material, the
   ! coordinates and the displacement
   subroutine declared(body, omega, name, kind, coordinate, density, modulus, poisson)
-    type(elastic_body)       , intent(inout) :: body
-    type(continuous_manifold), intent(inout) :: omega
-    character(len=*)         , intent(in)    :: name
-    integer                  , intent(in)    :: kind
-    type(continuous_field)   , intent(in)    :: coordinate(:)
-    real(dp)                 , intent(in)    :: density, modulus, poisson
+    type(elastic_body)        , intent(inout) :: body
+    class(continuous_manifold), intent(inout) :: omega
+    character(len=*)          , intent(in)    :: name
+    integer                   , intent(in)    :: kind
+    type(continuous_field)    , intent(in)    :: coordinate(:)
+    real(dp)                  , intent(in)    :: density, modulus, poisson
     body % name       = name
     body % kind       = kind
     body % density    = density

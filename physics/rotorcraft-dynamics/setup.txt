@@ -1,0 +1,19 @@
+# THE SETUP of rotorcraft_dynamics, one name = value a line; an entry
+# not named takes its default, and a line that begins with # is a
+# comment. ./rotorcraft_dynamics --describe writes every entry with
+# its group, kind, default, bounds and meaning.
+#
+# the model of the blade at each azimuth: rigid, beam, plate or solid
+blade_0     = rigid
+blade_90    = rigid
+blade_180   = rigid
+blade_270   = rigid
+# the scenarios marched, each yes or no: collective, longitudinal, lateral
+collective  = yes
+# of the blades, in m
+thickness   = 0.02
+revolutions = 1
+# per revolution
+steps       = 360
+# of a flexible blade along its span
+span_points = 9

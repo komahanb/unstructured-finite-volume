@@ -1,5 +1,5 @@
 !=====================================================================!
-! TELEMETRY: the channel between a program and the page that runs it.
+! TELEMETRY: the link between a program and the page that runs it.
 !
 ! A program declares each entry of its setup once (declare).
 ! An entry has a name, its group on the page, a default, bounds or
@@ -12,6 +12,8 @@
 ! coordinate within its bounds, the number of points within its least
 ! and most. Its value is the coordinates in order, x y of the first
 ! point, then of the second, separated by spaces or commas.
+! An entry of text takes the rest of its line, one pair of enclosing
+! quotes removed, for example the name of a directory.
 !
 ! receive reads the command line.
 ! With --describe the program writes its entries as one JSON object
@@ -55,8 +57,8 @@ module telemetry_link
   public :: command, downlink
 
   ! the kinds of an entry
-  integer, parameter :: KIND_REAL = 1, KIND_INTEGER = 2, KIND_CHOICE = 3, KIND_POINTS = 4
-  character(len=7), parameter :: KIND_NAME(4) = ['real   ', 'integer', 'choice ', 'points ']
+  integer, parameter :: KIND_REAL = 1, KIND_INTEGER = 2, KIND_CHOICE = 3, KIND_POINTS = 4, KIND_TEXT = 5
+  character(len=7), parameter :: KIND_NAME(5) = ['real   ', 'integer', 'choice ', 'points ', 'text   ']
 
   !-------------------------------------------------------------------!
   ! One entry of a setup: its declaration and the value received
@@ -72,6 +74,7 @@ module telemetry_link
      logical                       :: open_low = .false., open_high = .false.
      integer                       :: step     = 1
      character(len=32), allocatable :: choices(:)
+     ! the default of an entry of choices or of text
      character(len=:), allocatable :: chosen_default
      ! an entry of points: the default, a column a point; the bounds of
      ! each coordinate; the least and the most number of points
@@ -79,6 +82,7 @@ module telemetry_link
      integer                        :: least = 0, most = 0
      ! the value received
      real(dp)                      :: value = 0.0_dp
+     ! the word of an entry of choices or of text
      character(len=:), allocatable :: chosen
      real(dp)        , allocatable :: points(:,:)
   end type entry
@@ -91,8 +95,8 @@ module telemetry_link
      character(len=:), allocatable :: program
      type(entry)     , allocatable :: entries(:)
    contains
-     procedure, private :: declare_real, declare_integer, declare_choice, declare_points
-     generic            :: declare => declare_real, declare_integer, declare_choice, declare_points
+     procedure, private :: declare_real, declare_integer, declare_choice, declare_points, declare_text
+     generic            :: declare => declare_real, declare_integer, declare_choice, declare_points, declare_text
      procedure          :: receive
      procedure          :: number
      procedure          :: whole
@@ -119,8 +123,8 @@ module telemetry_link
    contains
      procedure          :: open  => link_open
      procedure          :: begin => link_begin
-     procedure, private :: put_number, put_numbers, put_whole, put_wholes, put_word, put_points
-     generic            :: put   => put_number, put_numbers, put_whole, put_wholes, put_word, put_points
+     procedure, private :: put_number, put_numbers, put_whole, put_wholes, put_word, put_words, put_points
+     generic            :: put   => put_number, put_numbers, put_whole, put_wholes, put_word, put_words, put_points
      procedure          :: send  => link_send
      procedure          :: close => link_close
   end type downlink
@@ -263,6 +267,26 @@ contains
   end subroutine declare_points
 
   !===================================================================!
+  ! Declares an entry of text: any word, a name of a file or of a
+  ! directory, or none
+  !===================================================================!
+
+  subroutine declare_text(this, name, group, default, meaning, applies)
+
+    class(command)  , intent(inout)        :: this
+    character(len=*), intent(in)           :: name, group, default, meaning
+    character(len=*), intent(in), optional :: applies
+
+    type(entry) :: e
+
+    e = declared(name, group, meaning, KIND_TEXT, applies)
+    e % chosen_default = trim(default)
+    e % chosen         = trim(default)
+    call this % append(e)
+
+  end subroutine declare_text
+
+  !===================================================================!
   ! Returns an entry with its name, group, meaning, kind and condition
   !===================================================================!
 
@@ -383,7 +407,7 @@ contains
        associate (other => this % find(this % entries(k) % applies(:i - 1)))
          if (other == 0) error stop 'telemetry_link: a condition names no entry: ' // this % entries(k) % applies
          if (this % entries(other) % kind /= KIND_CHOICE) then
-            error stop 'telemetry_link: a condition names an entry of numbers: ' // this % entries(k) % applies
+            error stop 'telemetry_link: a condition names an entry without choices: ' // this % entries(k) % applies
          end if
          associate (choices => this % entries(k) % applies(i + 1:))
            do n = 1, num_alternatives(choices)
@@ -486,6 +510,10 @@ contains
             error stop reason
          end if
          e % chosen = text
+         return
+      end if
+      if (e % kind == KIND_TEXT) then
+         e % chosen = unquoted(text)
          return
       end if
       if (e % kind == KIND_POINTS) then
@@ -618,7 +646,8 @@ contains
 
     k = this % find(name)
     if (k == 0) error stop 'telemetry_link: no entry ' // name
-    if (this % entries(k) % kind == KIND_CHOICE) error stop 'telemetry_link: the entry ' // name // ' is a word'
+    if (this % entries(k) % kind == KIND_CHOICE .or. this % entries(k) % kind == KIND_TEXT) &
+         & error stop 'telemetry_link: the entry ' // name // ' is a word'
     if (this % entries(k) % kind == KIND_POINTS) error stop 'telemetry_link: the entry ' // name // &
          & ' is a list of points'
     number = this % entries(k) % value
@@ -645,7 +674,8 @@ contains
   end function whole
 
   !===================================================================!
-  ! Returns the choice of an entry of words
+  ! Returns the choice of an entry of words, or the text of an entry of
+  ! text
   !===================================================================!
 
   function word(this, name) result(chosen)
@@ -658,8 +688,8 @@ contains
 
     k = this % find(name)
     if (k == 0) error stop 'telemetry_link: no entry ' // name
-    if (this % entries(k) % kind /= KIND_CHOICE) error stop 'telemetry_link: the entry ' // name // &
-         & ' is not of words'
+    if (this % entries(k) % kind /= KIND_CHOICE .and. this % entries(k) % kind /= KIND_TEXT) &
+         & error stop 'telemetry_link: the entry ' // name // ' is not of words'
     chosen = this % entries(k) % chosen
 
   end function word
@@ -730,6 +760,8 @@ contains
          select case (e % kind)
          case (KIND_CHOICE)
             text = text // ',"default":' // quoted(e % chosen_default) // ',"choices":' // quoted_list(e % choices)
+         case (KIND_TEXT)
+            text = text // ',"default":' // quoted(e % chosen_default)
          case (KIND_INTEGER)
             text = text // ',"default":' // whole_text(nint(e % default)) // ',"step":' // whole_text(e % step)
          case (KIND_POINTS)
@@ -769,7 +801,7 @@ contains
        associate (e => this % entries(k))
          if (.not. this % applies(e % name)) cycle
          select case (e % kind)
-         case (KIND_CHOICE)
+         case (KIND_CHOICE, KIND_TEXT)
             call link % put(e % name, e % chosen)
          case (KIND_INTEGER)
             call link % put(e % name, nint(e % value))
@@ -854,6 +886,12 @@ contains
     this % line = this % line // ',' // quoted(name) // ':' // quoted(value)
   end subroutine put_word
 
+  subroutine put_words(this, name, values)
+    class(downlink) , intent(inout) :: this
+    character(len=*), intent(in)    :: name, values(:)
+    this % line = this % line // ',' // quoted(name) // ':' // quoted_list(values)
+  end subroutine put_words
+
   subroutine put_points(this, name, values)
     class(downlink) , intent(inout) :: this
     character(len=*), intent(in)    :: name
@@ -906,6 +944,9 @@ contains
     character(len=32)             :: buffer
     if (value == aint(value) .and. abs(value) < 1.0e9_dp) then
        write(buffer, '(i0)') nint(value)
+    else if (abs(value) >= 1.0e100_dp .or. (value /= 0.0_dp .and. abs(value) < 1.0e-99_dp)) then
+       ! an exponent of three digits, which es13.6 writes without its E
+       write(buffer, '(es14.6e3)') value
     else
        write(buffer, '(es13.6)') value
     end if
@@ -974,6 +1015,17 @@ contains
     end do
     text = text // ']'
   end function point_list
+
+  ! a text without one pair of enclosing quotes, ' or "
+  function unquoted(text) result(bare)
+    character(len=*), intent(in)  :: text
+    character(len=:), allocatable :: bare
+    integer :: n
+    n    = len(text)
+    bare = text
+    if (n < 2) return
+    if ((text(1:1) == '"' .or. text(1:1) == "'") .and. text(n:n) == text(1:1)) bare = text(2:n - 1)
+  end function unquoted
 
   function choice_list(words) result(text)
     character(len=*), intent(in)  :: words(:)

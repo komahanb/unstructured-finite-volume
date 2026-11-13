@@ -17,9 +17,10 @@
 #                        the beam approaches the plate as E grows
 #   rotorcraft_dynamics  the rotor of komahanb/rotorcraft-optimization,
 #                        26 bodies and 35 joints, one revolution by
-#                        bdf(2), the setup read from rotorcraft.nml:
-#                        the blade model, the scenario, the steps, the
-#                        meshes the bodies are drawn with
+#                        bdf(2), the setup read from setup.txt, one
+#                        name = value a line: the model of each blade,
+#                        the scenarios, the steps, the meshes the
+#                        bodies are drawn with
 #
 # Each program prints on image 1 the convergence of every solve, and of
 # the design's iteration, before its results, as van_der_pol does.
@@ -43,4 +44,4 @@ echo "== triple_pendulum_sensitivity"
 echo "== blade_on_hub"
 ./blade_on_hub
 echo "== rotorcraft_dynamics"
-./rotorcraft_dynamics
+./rotorcraft_dynamics setup.txt

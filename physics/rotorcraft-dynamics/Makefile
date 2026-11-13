@@ -19,7 +19,10 @@ endif
 F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
 LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
-MODULES  = multibody_dynamics.o rotorcraft_monitors.o $(SHELF)
+# the setup a page sends to a program and the records it sends back
+vpath %.f90 ../../telemetry
+
+MODULES  = multibody_dynamics.o rotorcraft_monitors.o telemetry_link.o $(SHELF)
 PROGRAMS = triple_pendulum triple_pendulum_sensitivity blade_on_hub rotorcraft_dynamics
 
 all: $(PROGRAMS)

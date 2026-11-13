@@ -28,11 +28,11 @@
 ! Each blade extends along its cap's azimuth, 0, 90, 180 or 270
 ! degrees, with span 1.56 from radius 0.44 and chord 0.121. The
 ! material has density = 2500, modulus = 70e9 and poisson = 0.3.
-! The setup key blades gives four models in that azimuth order:
-! 'rigid', 'beam', 'plate' or 'solid', in any combination. If blades
-! is not given, blade chooses the model of all four, as before. Each
-! flexible blade is stated on a manifold of its own and discretized
-! by its own method, and the discretizations are joined.
+! The setup's blade_0, blade_90, blade_180 and blade_270 give the
+! model of the blade at each azimuth, rigid, beam, plate or solid, in
+! any combination. Each flexible blade is stated on a manifold of its
+! own and discretized by its own method, and the discretizations are
+! joined.
 !
 ! To locate a blade's deformation, we need both an instant and a
 ! place in the blade. The time of the revolutions, omega_0, bears the
@@ -44,9 +44,9 @@
 ! share. Each law is its elastic body's (operation_elasticity),
 ! written once: the beam's stretch, two bendings and twist, the
 ! plate's membrane of Green's strain with Kirchhoff's bending, and the
-! solid of St Venant and Kirchhoff. methods chooses each blade's mesh
-! independently of its law. By finite_element, a beam reads the span's
-! points (Hermite's cubic), a plate the corners of the region's
+! solid of St Venant and Kirchhoff. method_<deg> chooses each blade's
+! mesh independently of its law. By finite_element, a beam reads the
+! span's points (Hermite's cubic), a plate the corners of the region's
 ! quadrangles (the vertex jets of Bogner, Fox and Schmit), and a solid
 ! the nodes of degree p of its hexahedra. By isogeometric, each reads
 ! a patch of degree p over its region. Each flexible blade is fixed at
@@ -76,9 +76,9 @@
 ! unknown's row.
 !
 ! Now let the thickness of the beams and the plates vary from one
-! strip of the span to the next. With each_blade = .false., the design
+! strip of the span to the next. With each_blade = no, the design
 ! coordinates h1 through h<strips> give one distribution shared by
-! every beam and plate. With each_blade = .true., each has its own
+! every beam and plate. With each_blade = yes, each has its own
 ! coordinates h<deg>_<k>, named by strip: for example, h90_1 through
 ! h270_8 for eight strips on the blades at 90, 180 and 270 degrees.
 ! Strip k begins at thickness(k). Without strips, every beam and plate
@@ -133,78 +133,91 @@
 ! while the first states mass and the inequalities on thickness alone
 ! (minimize_together, the scenarios' joins iterated together).
 !
-! THE SETUP, rotorcraft.nml:
+! THE SETUP is declared entry by entry (telemetry_link, command): its
+! group on the page, its kind, its default, its bounds or choices and
+! its meaning. rotorcraft_dynamics --describe writes the entries as
+! one JSON object, from which a page draws its panel; a run reads
+! name=value arguments, or a file of such lines, each value checked
+! against its entry, and an entry no line names takes its default.
+! A name the program does not declare, a value of another kind, a
+! value past a bound and a word that is not a choice stop the program
+! with the reason before anything is computed.
 !
-!      blade        'rigid', 'beam', 'plate' or 'solid' for all
-!                   blades if blades is not given
-!      blades       four models at 0, 90, 180 and 270 degrees, in any
-!                   combination; omitted, every blade takes blade
-!      method       of the flexible blades' meshes, 'finite_element'
-!                   (by default) or 'isogeometric'
-!      methods      four methods in the order of blades; omitted, every
-!                   blade takes method
-!      degree       of the shape functions; 0, 3 for a beam and a
+!   blades
+!      blade_<deg>  the model of the blade at 0, 90, 180 or 270
+!                   degrees: rigid (by default), beam, plate or solid
+!      method_<deg> of that blade's mesh where it is flexible,
+!                   finite_element (by default) or isogeometric
+!      degree_<deg> of its shape functions; 0, 3 for a beam and a
 !                   plate and 2 for a solid
-!      degrees      four degrees in the order of blades; omitted or 0,
-!                   every blade takes degree
+!      span_points  of a flexible blade along its span, 9; by
+!                   isogeometric, its span_points - 1 spans
 !      chord_cells  of a plate's or a solid's chord, 2
 !      thickness_cells of a solid's thickness, 1
-!      scenario     collective, longitudinal or lateral: the push
+!      thickness    a list of thicknesses, each above zero, 0.02:
+!                   thickness(1) for a rigid blade, a solid, and a
+!                   beam or a plate without strips; with strips,
+!                   thickness(k) initializes strip k of every beam
+!                   and plate, a strip beyond the list at 0.02
+!   scenarios
+!      collective, longitudinal, lateral
+!                   yes or no, yes, no and no by default: the push
 !                   rods' amplitudes, 0.05 each, or 0.025, 0.025 and
 !                   0.05, or 0.025, 0.05 and 0.025 at 90, 180 and 270
-!                   degrees; several listed, each is stated on a
-!                   manifold of its own and marched in turn
-!      thickness    thickness(1) for a rigid blade, a solid, and a beam
-!                   or a plate without strips; with strips,
-!                   thickness(k) initializes strip k of every beam
-!                   and plate
-!      revolutions  of the hub
-!      steps        per revolution
-!      meshes       the directory of the bodies' surface meshes, the
-!                   case's data/mesh; none, no drawing
-!      every        the stride of the instants drawn
-!      span_points  of a flexible blade along its span; by
-!                   isogeometric, its span_points - 1 spans
-!      strips       of each beam's and plate's span, each thickness a
-!                   design coordinate; 0, thickness(1) throughout
-!      each_blade   .false. by default: shared strips; .true., each
-!                   beam's and plate's own strips and each flexible
-!                   blade's reported blade_ks, with optimize bounding
-!                   each blade_ks separately
-!      yield        the yield stress, 350e6
-!      ks_weight    the weight of the smooth maximum of the failure
-!                   index, 100
-!      sensitivities with strips, the functions' derivatives along each
-!                   thickness (.true.), or the functions alone
-!      optimize     with strips, find the least mass under the stress,
-!                   thickness and smoothness bounds (.false. by default)
-!      ks_bound     the bound of the von Mises ratio, 0.25: the failure
-!                   index is the ratio's square over its square, and
-!                   its smooth maximum is at most one in each scenario
-!      bounds       the least and the greatest thickness, 0.01 and 0.02
-!      smoothness   the largest difference of adjacent strips of the
-!                   same blade, 1e-3
+!                   degrees; each of yes is stated on manifolds of its
+!                   own and marched in turn, in this order, one at
+!                   least
+!   march
+!      revolutions  of the hub, 1
+!      steps        per revolution, 360
 !      order        of the backward differences of the march, 1 or 2
 !                   (2), from one step of bdf(1)
-!      blocks       'steps', each step a block solved alone (by
-!                   default); or 'revolutions', each revolution a
+!      blocks       steps, each step a block solved alone (by
+!                   default); or revolutions, each revolution a
 !                   block, its instants divided among the images
 !                   where there are several and the blades are rigid;
 !                   with beam blades a block of the sweeps is a
-!                   moment's whole line, factorised dense, 4.1 GB an
+!                   moment's whole line, factorized dense, 4.1 GB an
 !                   instant at 9 span points
-!      lagrangian   the statement of each scenario, its Lagrangian
-!                   or its residual on each manifold in turn, written
-!                   as a formula, one equation a line, to
-!                   rotor_lagrangian.txt (.true.), or not (.false.)
+!   functions
+!      yield        the yield stress, 350e6
+!      ks_bound     the bound of the von Mises ratio, 0.25: the failure
+!                   index is the ratio's square over its square, and
+!                   its smooth maximum is at most one in each scenario
+!      ks_weight    the weight of the smooth maximum of the failure
+!                   index, 100
+!   design
+!      strips       of each beam's and plate's span, each thickness a
+!                   design coordinate; 0, thickness(1) throughout
+!      each_blade   no by default: shared strips; yes, each beam's and
+!                   plate's own strips and each flexible blade's
+!                   reported blade_ks, with optimize bounding each
+!                   blade_ks separately
+!      sensitivities with strips, the functions' derivatives along each
+!                   thickness (yes), or the functions alone (no)
+!      optimize     with strips, find the least mass under the stress,
+!                   thickness and smoothness bounds (yes), or not (no
+!                   by default)
+!      least_thickness, greatest_thickness
+!                   the bounds of every strip, 0.01 and 0.02
+!      smoothness   the largest difference of adjacent strips of the
+!                   same blade, 1e-3
+!   output
 !      monitors     the monitored quantities of each scenario
 !                   (rotorcraft_monitors): the shaft's torque, power
 !                   and force, the airframe's force, the drivers'
 !                   power, the defects of the principle of virtual
 !                   work, each pitch link's and each servo's force,
 !                   the least and the greatest over the instants with
-!                   the hub's angle at each, and the mean (.true.), or
-!                   not (.false.)
+!                   the hub's angle at each, and the mean (yes), or
+!                   not (no)
+!      lagrangian   the statement of each scenario, its Lagrangian
+!                   or its residual on each manifold in turn, written
+!                   as a formula, one equation a line, to
+!                   rotor_lagrangian.txt (yes), or not (no)
+!      meshes       the directory of the bodies' surface meshes, the
+!                   case's data/mesh; none, no drawing
+!      every        the stride of the instants drawn, 10
 !
 ! We can check the motion first with all blades rigid. At 360 steps
 ! of bdf(2), from one step of bdf(1), the energy is 4.99432169e5 J
@@ -342,8 +355,8 @@
 ! where with their accelerations alone stated (c88e810) the stress at
 ! 12 steps was near 200 times its value.
 !
-! With blades = 'rigid', 'beam', 'beam', 'beam' and
-! each_blade = .true., at 6 steps, 3 span points and two strips, there
+! With blade_0 rigid, blade_90, blade_180 and blade_270 beams and
+! each_blade = yes, at 6 steps, 3 span points and two strips, there
 ! are six design coordinates. The beams' mass is 1.6303345746653497
 ! kg s, three quarters of the four beams' 2.1737794328871329. Over the
 ! three beams ks is 0.39534695181108215; blade_ks at 90, 180 and 270
@@ -385,10 +398,10 @@
 ! of each value, in 565, 1361 and 838 s where the join takes 252, 608
 ! and 599 s.
 !
-! The blades need not be of one kind or of one method. With blades =
-! 'rigid', 'beam', 'plate', 'beam', methods = 'finite_element',
-! 'isogeometric', 'isogeometric', 'finite_element' and each_blade, at
-! 6 steps, 3 span points and one cell across the chord, the beam by
+! The blades need not be of one kind or of one method. With blade_0
+! rigid, blade_90 a beam, blade_180 a plate and blade_270 a beam,
+! method_90 and method_180 isogeometric and each_blade = yes, at 6
+! steps, 3 span points and one cell across the chord, the beam by
 ! splines at 90 degrees, the plate by splines at 180 and the beam by
 ! Hermite cubics at 270 each lie on a manifold of its own, and each
 ! moves as it moves alone at its azimuth: the first beam's tip is at
@@ -423,6 +436,22 @@
 ! each blade_ks derivative by expansion in azimuth order. The
 ! optimized report gives every thickness found and every component of
 ! mu_ks.
+!
+! Image 1 writes these numbers as records as well (telemetry_link,
+! downlink), one JSON object a line, to rotorcraft_dynamics.jsonl,
+! each flushed as it is written, so that a page reads them through
+! the service while the run proceeds. The first record is the setup
+! received. Each report then writes, with its scenario and, where
+! designs are compared, initial or optimized: the march, the hub's
+! angle, the energy and the hub's defect at every instant, with rigid
+! blades the drivers' work, the energy less its first value and that
+! work, the frame's largest force and the defects of the joints'
+! pairs and of the balance relative to it, and with flexible blades
+! the tip of the first flexible blade at every instant; the functions;
+! a record of derivatives a design coordinate; the design found; and
+! a record a monitored quantity, its value at every instant beside
+! its least, its mean and its greatest. Each value is the one the
+! report prints, before its format.
 !
 ! The drawing lets us compare these thickness distributions with
 ! their motion, each body read from the solution on its manifold and
@@ -497,6 +526,7 @@ program rotorcraft_dynamics
   use operation_gmres       , only : gmres
   use operation_gauss_seidel, only : gauss_seidel
   use operation_minimization, only : discrete_minimizer
+  use telemetry_link        , only : command, downlink
 
   implicit none
 
@@ -506,20 +536,18 @@ program rotorcraft_dynamics
   real(dp), parameter :: density = 2500.0_dp, root = 0.44_dp, tip = 2.0_dp, chord = 0.121_dp, height = 0.9_dp
   real(dp), parameter :: modulus = 70.0e9_dp, poisson = 0.3_dp
 
-  ! the setup
-  character(len=16)  :: blade = 'rigid', blades(4) = '', scenario(3) = [character(len=16) :: 'collective', '', '']
-  character(len=16)  :: blocks = 'steps'
-  character(len=256) :: meshes = ''
-  real(dp)           :: thickness(48) = 0.02_dp, yield = 350.0e6_dp, ks_weight = 100.0_dp
-  real(dp)           :: ks_bound = 0.25_dp, bounds(2) = [0.01_dp, 0.02_dp], smoothness = 1.0e-3_dp
-  integer            :: revolutions = 1, steps = 360, every = 10, span_points = 9, strips = 0, order = 2
-  character(len=16)  :: method = 'finite_element', methods(4) = ''
-  integer            :: degree = 0, degrees(4) = 0, chord_cells = 2, thickness_cells = 1
-  logical            :: sensitivities = .true., optimize = .false., lagrangian = .false., each_blade = .false.
-  logical            :: monitors = .true.
-  namelist /setup/ blade, blades, scenario, thickness, revolutions, steps, meshes, every, span_points, strips, &
-       & yield, ks_weight, sensitivities, optimize, ks_bound, bounds, smoothness, order, lagrangian, each_blade, &
-       & monitors, blocks, method, methods, degree, degrees, chord_cells, thickness_cells
+  ! the setup, each entry declared once, and the records of the run
+  ! (telemetry_link); the scenarios in the order they are marched
+  type(command)      :: setup
+  type(downlink)     :: link
+  character(len=12), parameter :: scenarios(3) = [character(len=12) :: 'collective', 'longitudinal', 'lateral']
+  character(len=16)  :: blades(4), methods(4), scenario(3) = '', blocks
+  character(len=:), allocatable :: meshes
+  real(dp)           :: thickness(48) = 0.02_dp, yield, ks_weight, ks_bound, bounds(2), smoothness
+  real(dp), allocatable :: given(:,:)
+  integer            :: revolutions, steps, every, span_points, strips, order, degrees(4), chord_cells, &
+       &                thickness_cells
+  logical            :: sensitivities, optimize, lagrangian, each_blade, monitors
 
   type(discrete_manifold) :: time_h
   type(discrete_residual)   :: R_h(size(scenario))
@@ -530,39 +558,150 @@ program rotorcraft_dynamics
   integer, allocatable :: flexible(:), designed(:), np(:), tip_point(:)
   character(len=8), allocatable :: designs(:)
   character(len=:), allocatable :: models
-  integer :: unit, j, ns, num_instants, sets, k
+  integer :: j, ns, num_instants, sets, k
   logical :: optimizing, continued
   type(discrete_minimizer) :: M_h
   type(newton)             :: block_minimizer
   logical                  :: lagrangian_stated
 
-  open(newunit=unit, file='rotorcraft.nml', status='old', action='read')
-  read(unit, nml=setup)
-  close(unit)
-
-  ! Choose the models at 0, 90, 180 and 270 degrees. With blades
-  ! omitted, blade retains its choice for all four. flexible lists the
-  ! beams in azimuth order; models names the choice in the run's titles.
-  if (all(len_trim(blades) == 0)) blades = blade
+  ! THE SETUP, each entry declared once (telemetry_link): the model of
+  ! each blade, its mesh and its thickness; the scenarios; the march;
+  ! the functions; the design of the strips; and what is written. With
+  ! --describe the program writes these entries as JSON and stops; else
+  ! it reads name=value arguments or a file of such lines, each value
+  ! checked against its entry, an entry no argument names at its
+  ! default.
   do k = 1, 4
-     if (all(trim(blades(k)) /= [character(len=5) :: 'rigid', 'beam', 'plate', 'solid'])) &
-          & error stop 'rotorcraft_dynamics: the blade model is rigid, beam, plate or solid'
+     call setup % declare('blade_' // trim(azimuth(k - 1)), 'blades', 'rigid', &
+          & [character(len=5) :: 'rigid', 'beam', 'plate', 'solid'], 'the model of the blade at ' // &
+          & trim(azimuth(k - 1)) // ' degrees: rigid, a beam, a plate or a solid, each flexible blade on a &
+          &manifold of its own')
+     call setup % declare('method_' // trim(azimuth(k - 1)), 'blades', 'finite_element', &
+          & [character(len=14) :: 'finite_element', 'isogeometric'], 'the mesh of the blade at ' // &
+          & trim(azimuth(k - 1)) // ' degrees, independent of its law. finite_element: Hermite''s cubics &
+          &along a beam''s span, the vertex jets of Bogner, Fox and Schmit on a plate''s quadrangles and the &
+          &nodes of the degree in a solid''s hexahedra. isogeometric: a patch of splines of the degree', &
+          & applies='blade_' // trim(azimuth(k - 1)) // '=beam|plate|solid')
+     call setup % declare('degree_' // trim(azimuth(k - 1)), 'blades', 0, 'the degree of the shape functions &
+          &of the blade at ' // trim(azimuth(k - 1)) // ' degrees; 0, 3 for a beam and a plate and 2 for a &
+          &solid', low=0, applies='blade_' // trim(azimuth(k - 1)) // '=beam|plate|solid')
   end do
-  if (trim(blocks) /= 'steps' .and. trim(blocks) /= 'revolutions') &
-       & error stop 'rotorcraft_dynamics: the blocks of the march are steps or revolutions'
+  call setup % declare('span_points', 'blades', 9, 'the points of a flexible blade along its span; by &
+       &isogeometric, span_points - 1 spans', low=2)
+  call setup % declare('chord_cells', 'blades', 2, 'the cells across the chord of a plate or a solid', low=1)
+  call setup % declare('thickness_cells', 'blades', 1, 'the cells through the thickness of a solid', low=1)
+  call setup % declare('thickness', 'blades', reshape([0.02_dp], [1, 1]), 'the thickness in m, each above &
+       &zero: its first point for a rigid blade, a solid, and a beam or a plate without strips; with strips, &
+       &its k-th point begins strip k of every beam and plate, a strip beyond its points at 0.02', &
+       & low=[0.0_dp], high=[huge(1.0_dp)], least=1, most=48)
+  call setup % declare('collective', 'scenarios', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the push &
+       &rods at 90, 180 and 270 degrees move along z by 0.05 sin(w t) m each, w a quarter of the hub''s rate. &
+       &Each scenario of yes is stated on manifolds of its own and marched in turn, collective, longitudinal &
+       &and lateral in this order, the first stating the mass to optimize; one at least')
+  call setup % declare('longitudinal', 'scenarios', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the push &
+       &rods move by 0.025, 0.025 and 0.05 m at 90, 180 and 270 degrees')
+  call setup % declare('lateral', 'scenarios', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the push rods &
+       &move by 0.025, 0.05 and 0.025 m at 90, 180 and 270 degrees')
+  call setup % declare('revolutions', 'march', 1, 'the revolutions of the hub', low=1)
+  call setup % declare('steps', 'march', 360, 'the steps of the march a revolution', low=1)
+  call setup % declare('order', 'march', 2, 'the order of the backward differences of the march, from one &
+       &step of bdf(1)', low=1, high=2)
+  call setup % declare('blocks', 'march', 'steps', [character(len=11) :: 'steps', 'revolutions'], 'steps: &
+       &each step a block solved alone. revolutions: each revolution a block, solved by GMRES with one &
+       &Gauss-Seidel sweep, its instants divided among the images where there are several and the blades &
+       &are rigid')
+  call setup % declare('yield', 'functions', 350.0e6_dp, 'the yield stress, in Pa', low=0.0_dp, &
+       & open_low=.true.)
+  call setup % declare('ks_bound', 'functions', 0.25_dp, 'the bound of the von Mises ratio: the failure index &
+       &is the ratio''s square over its square, its smooth maximum at most one where the stress is within &
+       &its bound', low=0.0_dp, open_low=.true.)
+  call setup % declare('ks_weight', 'functions', 100.0_dp, 'the weight of the smooth maximum of the failure &
+       &index, which tends to the largest index as the weight grows', low=0.0_dp, open_low=.true.)
+  call setup % declare('strips', 'design', 0, 'the strips of each beam''s and plate''s span, the thickness of &
+       &each a design coordinate; 0, the first thickness throughout', low=0, high=48)
+  call setup % declare('each_blade', 'design', 'no', [character(len=3) :: 'no', 'yes'], 'with strips, no: the &
+       &beams and the plates share their strips; yes: each has its own, and each flexible blade''s smooth &
+       &maximum is reported and, to optimize, bounded alone')
+  call setup % declare('sensitivities', 'design', 'yes', [character(len=3) :: 'no', 'yes'], 'with strips, &
+       &yes: the derivatives of the mass and of the smooth maximum along each thickness, by the expansion and &
+       &by the reverse sweep; no: the functions alone')
+  call setup % declare('optimize', 'design', 'no', [character(len=3) :: 'no', 'yes'], 'with strips, yes: the &
+       &least mass whose stress is within its bound in each scenario, each strip within the least and the &
+       &greatest thickness and adjacent strips of a blade at most smoothness apart')
+  call setup % declare('least_thickness', 'design', 0.01_dp, 'the least thickness of a strip, in m', &
+       & low=0.0_dp, open_low=.true.)
+  call setup % declare('greatest_thickness', 'design', 0.02_dp, 'the greatest thickness of a strip, in m', &
+       & low=0.0_dp, open_low=.true.)
+  call setup % declare('smoothness', 'design', 1.0e-3_dp, 'the largest difference of adjacent strips of the &
+       &same blade, in m', low=0.0_dp)
+  call setup % declare('monitors', 'output', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the monitored &
+       &quantities of each scenario, the shaft''s torque, power and force, the airframe''s force, the &
+       &drivers'' power, the defects of the principle of virtual work and each pitch link''s and servo''s &
+       &force, with their least, mean and greatest over the instants')
+  call setup % declare('lagrangian', 'output', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the statement &
+       &of each scenario, its Lagrangian or its residual on each manifold in turn, written as a formula, one &
+       &equation a line, to rotor_lagrangian.txt')
+  call setup % declare('meshes', 'output', '', 'the directory of the bodies'' surface meshes, the case''s &
+       &data/mesh; none, no drawing')
+  call setup % declare('every', 'output', 10, 'the stride of the instants drawn', low=1)
+  call setup % receive('rotorcraft_dynamics')
+
+  ! the values received: the models, methods and degrees in azimuth
+  ! order, the scenarios of yes in the order of scenarios, and the
+  ! thicknesses given, the strips beyond them at 0.02
+  do k = 1, 4
+     blades(k)  = setup % word('blade_' // trim(azimuth(k - 1)))
+     methods(k) = setup % word('method_' // trim(azimuth(k - 1)))
+     degrees(k) = setup % whole('degree_' // trim(azimuth(k - 1)))
+  end do
+  j = 0
+  do k = 1, size(scenarios)
+     if (setup % word(scenarios(k)) == 'no') cycle
+     j = j + 1
+     scenario(j) = scenarios(k)
+  end do
+  given = setup % points('thickness')
+  thickness(1:size(given, 2)) = given(1, :)
+  if (any(thickness <= 0.0_dp)) error stop 'rotorcraft_dynamics: each thickness is above zero'
+  span_points     = setup % whole('span_points')
+  chord_cells     = setup % whole('chord_cells')
+  thickness_cells = setup % whole('thickness_cells')
+  revolutions     = setup % whole('revolutions')
+  steps           = setup % whole('steps')
+  order           = setup % whole('order')
+  blocks          = setup % word('blocks')
+  yield           = setup % number('yield')
+  ks_bound        = setup % number('ks_bound')
+  ks_weight       = setup % number('ks_weight')
+  strips          = setup % whole('strips')
+  each_blade      = setup % word('each_blade') == 'yes'
+  sensitivities   = setup % word('sensitivities') == 'yes'
+  optimize        = setup % word('optimize') == 'yes'
+  bounds          = [setup % number('least_thickness'), setup % number('greatest_thickness')]
+  smoothness      = setup % number('smoothness')
+  monitors        = setup % word('monitors') == 'yes'
+  lagrangian      = setup % word('lagrangian') == 'yes'
+  meshes          = setup % word('meshes')
+  every           = setup % whole('every')
+
+  ! the records, written by image 1 as the run proceeds, the setup
+  ! received first
+  if (this_image() == 1) then
+     call link % open('rotorcraft_dynamics.jsonl')
+     call setup % send(link)
+  end if
+
   ! flexible lists the flexible blades in azimuth order, each on a
   ! manifold of its own, and designed those of them the strips design:
   ! the beams and the plates, a solid's thickness being its region's.
-  ! Each flexible blade is discretized by its own method and degree;
-  ! where methods and degrees are omitted, method and degree serve, and
-  ! a degree of zero is 2 for a solid and 3 for a beam or a plate.
+  ! Each flexible blade is discretized by its own method and degree, a
+  ! degree of zero 2 for a solid and 3 for a beam or a plate; models
+  ! names the choice in the run's titles.
   flexible = pack([(k, k = 1, 4)], blades /= 'rigid')
   designed = pack([(k, k = 1, 4)], blades == 'beam' .or. blades == 'plate')
   if (strips > 0 .and. size(flexible) > 0 .and. size(designed) == 0) &
        & error stop 'rotorcraft_dynamics: the strips design the thickness of a beam or a plate; a solid''s &
        &thickness is its region''s'
-  where (len_trim(methods) == 0) methods = method
-  where (degrees == 0) degrees = degree
   where (degrees == 0 .and. blades == 'solid') degrees = 2
   where (degrees == 0) degrees = 3
   models   = trim(blades(1))
@@ -697,6 +836,7 @@ program rotorcraft_dynamics
         call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), solutions(:, j))
      end do
   end if
+  if (this_image() == 1) call link % close()
 
 contains
 
@@ -1178,7 +1318,13 @@ contains
   ! blades. With each_blade, report each blade's ks and name every
   ! design coordinate in the derivative table. Draw the time history
   ! with the scenario's name where several are listed, and with initial
-  ! or optimized when comparing designs.
+  ! or optimized when comparing designs. Image 1 writes what is printed
+  ! as records as well, each with the scenario's name and the design
+  ! compared: the march, every instant's hub angle in degrees, energy
+  ! and hub's defect, and the drivers' work and the joints' forces with
+  ! rigid blades or the first flexible blade's tip; the functions; a
+  ! record a design coordinate of the derivatives; the design found;
+  ! and a record a monitored quantity, its value at every instant.
   !===================================================================!
 
   subroutine reported(name, alone, rotor, masses, kss, solutions, design)
@@ -1196,6 +1342,7 @@ contains
     type(monitored)        :: watched
     real(dp), allocatable  :: e(:), p(:), work(:), a(:), b(:), c(:), hub_eps(:), found_thickness(:), v(:)
     real(dp), allocatable  :: mass(:), ks(:), blade_ks(:,:), kappa(:), multipliers(:)
+    real(dp), allocatable  :: angle(:), defect(:), blade_peak(:)
     real(dp)               :: pairs, balance, frame, peak
     character(len=32), allocatable :: names(:)
     character(len=:), allocatable :: drawing, tip
@@ -1213,6 +1360,17 @@ contains
     call energy_h % values(e)
     hub_h = solutions(1) % fields(['hub_eps3'])
     call hub_h % values(hub_eps)
+    ! the hub's angle in degrees and its defect at every instant, as the
+    ! tables print them. The defect is of the size of round-off, and
+    ! the loop is not vectorized: at -O3 a vectorized loop calls the
+    ! vector sine of the system's library, a few units in the last
+    ! place from the sine, which would be the whole of the defect.
+    angle = [(speed * time_h % instant(k) * 180.0_dp / pi, k = 1, num_instants)]
+    allocate(defect(num_instants))
+    !GCC$ novector
+    do k = 1, num_instants
+       defect(k) = hub_eps(k) - sin(speed * time_h % instant(k) / 2.0_dp)
+    end do
     if (present(design)) then
        print '(a, a, a, a, a, i0, a, a, a)', 'the rotor, ', models, ' blades, ', trim(name), ', ', &
             & num_instants, ' instants, the ', design, ' design:'
@@ -1236,8 +1394,7 @@ contains
        end do
        print '(a)', '   angle         energy   hub eps3 - sin(w t/2)   drivers'' work   energy - E(0) - work'
        do k = 1, num_instants, n
-          print '(f8.1, es16.8, es14.3, es16.8, es14.3)', speed * time_h % instant(k) * 180.0_dp / pi, e(k), &
-               & hub_eps(k) - sin(speed * time_h % instant(k) / 2.0_dp), work(k), e(k) - e(1) - work(k)
+          print '(f8.1, es16.8, es14.3, es16.8, es14.3)', angle(k), e(k), defect(k), work(k), e(k) - e(1) - work(k)
        end do
        print '(a, 3es16.8)', '   at the end: the energy less its first value, the drivers'' work, their difference ', &
             & e(num_instants) - e(1), work(num_instants), e(num_instants) - e(1) - work(num_instants)
@@ -1263,6 +1420,19 @@ contains
        print '(a, es12.3, a)', '   the joints'' forces: the frame''s at most ', frame, ' N, and relative to it at most'
        print '(a, 2es12.3)', '   the forces of each joint of two bodies summed, the momentum''s rate less gravity &
             &less the frame''s force ', pairs / frame, balance / frame
+       if (this_image() == 1) then
+          call scenario_record('march', name, design)
+          call link % put('models', models)
+          call link % put('angle', angle)
+          call link % put('energy', e)
+          call link % put('hub_defect', defect)
+          call link % put('drivers_work', work)
+          call link % put('energy_less_work', e - e(1) - work)
+          call link % put('frame', frame)
+          call link % put('pairs', pairs / frame)
+          call link % put('balance', balance / frame)
+          call link % send()
+       end if
     else
        tip   = 'blade_' // trim(azimuth(flexible(1) - 1))
        names = [character(len=32) :: tip // '_u', tip // '_v', tip // '_w']
@@ -1276,10 +1446,22 @@ contains
                &blade at ', trim(azimuth(flexible(1) - 1)), ': u, v, w'
        end if
        do k = 1, num_instants, n
-          print '(f8.1, es16.8, es14.3, 4es14.5)', speed * time_h % instant(k) * 180.0_dp / pi, e(k), &
-               & hub_eps(k) - sin(speed * time_h % instant(k) / 2.0_dp), &
+          print '(f8.1, es16.8, es14.3, 4es14.5)', angle(k), e(k), defect(k), &
                & tip_h % value((k - 1) * np(1) + tip_point(1), :)
        end do
+       if (this_image() == 1) then
+          call scenario_record('march', name, design)
+          call link % put('models', models)
+          call link % put('angle', angle)
+          call link % put('energy', e)
+          call link % put('hub_defect', defect)
+          call link % put('tip_blade', trim(azimuth(flexible(1) - 1)))
+          do o = 1, size(names)
+             call link % put('tip_' // trim(names(o)(len(tip) + 2:)), &
+                  & [(tip_h % value((k - 1) * np(1) + tip_point(1), o), k = 1, num_instants)])
+          end do
+          call link % send()
+       end if
 
        ! THE FUNCTIONS over the flexible blades, each blade on its own
        ! manifold, with their derivatives along the design where it is
@@ -1305,17 +1487,30 @@ contains
           measured = kss(s) % at(solutions(1 + s))
           blade_ks(:, s) = measured % value(1, :)
        end do
-       measured = union_at(kss(1:nf), solutions(2:1 + nf))
-       ks       = measured % value(1, :)
-       peak     = maxval([(kss(s) % peak(solutions(1 + s)), s = 1, nf)])
+       measured   = union_at(kss(1:nf), solutions(2:1 + nf))
+       ks         = measured % value(1, :)
+       blade_peak = [(kss(s) % peak(solutions(1 + s)), s = 1, nf)]
+       peak       = maxval(blade_peak)
        print '(a, es24.16)', '   the blades'' mass over the revolutions, kg s     ', mass(1)
        print '(a, es24.16)', '   the smooth maximum of their failure index      ', ks(1)
        print '(a, es24.16)', '   the largest failure index at the nodes         ', peak
        if (each_blade) then
           do s = 1, nf
              print '(a, a, a, 2es24.16)', '   the smooth maximum and the largest of the blade at ', &
-                  & azimuth(flexible(s) - 1), '  ', blade_ks(1, s), kss(s) % peak(solutions(1 + s))
+                  & azimuth(flexible(s) - 1), '  ', blade_ks(1, s), blade_peak(s)
           end do
+       end if
+       if (this_image() == 1) then
+          call scenario_record('functions', name, design)
+          call link % put('mass', mass(1))
+          call link % put('ks', ks(1))
+          call link % put('peak', peak)
+          if (each_blade) then
+             call link % put('blades', [(azimuth(flexible(s) - 1), s = 1, nf)])
+             call link % put('blade_ks', blade_ks(1, :))
+             call link % put('blade_peak', blade_peak)
+          end if
+          call link % send()
        end if
        if (strips > 0 .and. optimize) then
           if (present(design)) then
@@ -1335,6 +1530,13 @@ contains
                    multipliers = [multipliers, found % value(1, 1)]
                 end do
                 print '(a, *(es24.16))', '   mu_ks ', multipliers
+                if (this_image() == 1) then
+                   call scenario_record('design', name, design)
+                   call link % put('coordinates', designs)
+                   call link % put('thickness', found_thickness)
+                   call link % put('mu_ks', multipliers)
+                   call link % send()
+                end if
              end if
           end if
        else if (strips > 0 .and. sensitivities) then
@@ -1354,6 +1556,15 @@ contains
              else
                 print '(i8, 3es24.16)', k, mass(1 + k), ks(1 + k), -kappa(k)
              end if
+             if (this_image() == 1) then
+                call scenario_record('sensitivity', name, design)
+                call link % put('coordinate', trim(designs(k)))
+                call link % put('mass', mass(1 + k))
+                call link % put('ks_expansion', ks(1 + k))
+                call link % put('ks_reverse', -kappa(k))
+                if (each_blade) call link % put('blade_ks', blade_ks(1 + k, :))
+                call link % send()
+             end if
           end do
        end if
     end if
@@ -1371,8 +1582,19 @@ contains
           sampled = watched % field(k) % at(solutions(1))
           call sampled % values(v)
           print '(3x, a30, a5, es15.6, f8.1, es15.6, es15.6, f8.1)', watched % name(k), watched % unit(k), &
-               & minval(v), speed * time_h % instant(minloc(v, 1)) * 180.0_dp / pi, sum(v) / size(v), &
-               & maxval(v), speed * time_h % instant(maxloc(v, 1)) * 180.0_dp / pi
+               & minval(v), angle(minloc(v, 1)), sum(v) / size(v), maxval(v), angle(maxloc(v, 1))
+          if (this_image() == 1) then
+             call scenario_record('monitor', name, design)
+             call link % put('name', trim(watched % name(k)))
+             call link % put('unit', trim(watched % unit(k)))
+             call link % put('least', minval(v))
+             call link % put('least_at', angle(minloc(v, 1)))
+             call link % put('mean', sum(v) / size(v))
+             call link % put('greatest', maxval(v))
+             call link % put('greatest_at', angle(maxloc(v, 1)))
+             call link % put('values', v)
+             call link % send()
+          end if
        end do
     end if
 
@@ -1397,6 +1619,16 @@ contains
     end if
 
   end subroutine reported
+
+  ! begins a record of a scenario's report: its kind, the scenario's
+  ! name and, where designs are compared, the design
+  subroutine scenario_record(kind, name, design)
+    character(len=*), intent(in)           :: kind, name
+    character(len=*), intent(in), optional :: design
+    call link % begin(kind)
+    call link % put('scenario', trim(name))
+    if (present(design)) call link % put('design', design)
+  end subroutine scenario_record
 
   ! the surface of a body's mesh
   function mesh_surface(file) result(s)

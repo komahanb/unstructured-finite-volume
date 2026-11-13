@@ -223,6 +223,12 @@ module operation_manifold
      integer                              :: num_unknowns = 0
      character(len=MAX_NAME), allocatable :: unknown_name(:)
 
+     ! The declaration of each unknown, one token for the components of
+     ! one declaration, and whether the unknown is the pullback of an
+     ! unknown of another manifold, whose declaration it shares
+     type(token)            , allocatable :: unknown_token(:)
+     logical                , allocatable :: pulled_back(:)
+
      ! An unknown of a manifold of space that is a function of no
      ! coordinate of space: of time alone, or of the design alone
      logical, allocatable :: of_time_alone(:)
@@ -230,6 +236,7 @@ module operation_manifold
    contains
 
      procedure :: unknown         => manifold_unknown
+     procedure :: pullback        => manifold_pullback
      procedure :: coordinate      => manifold_coordinate
      procedure :: boundary        => manifold_boundary
      procedure :: submanifold     => manifold_submanifold
@@ -572,7 +579,7 @@ contains
        this % with_design = .true.
        this % design_parameter = [design]
     end if
-    allocate(this % unknown_name(0), this % of_time_alone(0))
+    allocate(this % unknown_name(0), this % unknown_token(0), this % pulled_back(0), this % of_time_alone(0))
 
   end function create_manifold
 
@@ -681,7 +688,9 @@ contains
   ! of the manifold when none are given, of those alone otherwise, so
   ! that its derivative along any other coordinate is zero. An argument
   ! may be a coordinate of the manifold or of its parent, since the
-  ! equations on a part are written in the parent's coordinates.
+  ! equations on a part are written in the parent's coordinates. Each
+  ! declaration is a token of its own, which the unknown, every copy of
+  ! it and every pullback of it share.
   ! Invalid input: a name already declared, an argument that is not a
   ! coordinate function, one of another manifold, or one repeated.
   !===================================================================!
@@ -753,13 +762,63 @@ contains
     end if
 
     u = unknown_field(this, name, this % num_unknowns + 1, n, names)
+    u % declaration = next_token()
     padded = name
     this % unknown_name  = [this % unknown_name, (padded, k = 1, n)]
+    this % unknown_token = [this % unknown_token, (u % declaration, k = 1, n)]
+    this % pulled_back   = [this % pulled_back, (.false., k = 1, n)]
     this % of_time_alone = [this % of_time_alone, (this % with_space .and. .not. any(names == 'x' .or. names == 'y' &
          & .or. names == 'z'), k = 1, n)]
     this % num_unknowns  = this % num_unknowns + n
 
   end function manifold_unknown
+
+  !===================================================================!
+  ! Returns the pullback of an unknown of another manifold of the same
+  ! time, a function of time alone or of time and the design: an
+  ! unknown of this manifold of the same name, components and
+  ! arguments, which shares the unknown's declaration, so that a join
+  ! of the images of the two manifolds reads the two as one unknown.
+  ! Its law is the other manifold's: a law of this manifold adds its
+  ! share to it, paired with a multiplier in the pullback's rows.
+  !
+  !      q on T,  B = T x D:      (pi* q)(t, x) = q(t)
+  !
+  ! Invalid input: a field that is not an unknown, an unknown of this
+  ! manifold, one of a coordinate this manifold does not have or of a
+  ! coordinate of space, or a name this manifold declares.
+  !===================================================================!
+
+  function manifold_pullback(this, q) result(u)
+
+    class(continuous_manifold), intent(inout) :: this
+    type(continuous_field)    , intent(in)    :: q
+    type(continuous_field)                    :: u
+
+    type(continuous_field), allocatable :: arguments(:)
+    integer :: k, n
+
+    if (.not. q % declaration % declared() .or. .not. allocated(q % index)) then
+       error stop 'operation_manifold: a pullback is of an unknown'
+    end if
+    if (any(q % index < 1)) error stop 'operation_manifold: a pullback is of an unknown'
+    if (q % on % matches(this % identity)) then
+       error stop 'operation_manifold: a pullback is of an unknown of another manifold'
+    end if
+    allocate(arguments(size(q % argument)))
+    do k = 1, size(q % argument)
+       if (any(q % argument(k) == ['x', 'y', 'z'])) then
+          error stop 'operation_manifold: a pullback is of an unknown of time alone or of time and the design'
+       end if
+       arguments(k) = this % coordinate(trim(q % argument(k)))
+    end do
+    n = size(q % index)
+    u = this % unknown(q % name, arguments, components=n)
+    u % declaration = q % declaration
+    this % unknown_token(this % num_unknowns - n + 1:this % num_unknowns) = q % declaration
+    this % pulled_back(this % num_unknowns - n + 1:this % num_unknowns)   = .true.
+
+  end function manifold_pullback
 
   !===================================================================!
   ! Returns the coordinate function named t, x, y or z, or the design
@@ -1042,7 +1101,7 @@ contains
     if (allocated(this % design_parameter)) sub % design_parameter = this % design_parameter
     sub % part        = part
     sub % parent      = this % identity
-    allocate(sub % unknown_name(0), sub % of_time_alone(0))
+    allocate(sub % unknown_name(0), sub % unknown_token(0), sub % pulled_back(0), sub % of_time_alone(0))
 
   end function part_of
 

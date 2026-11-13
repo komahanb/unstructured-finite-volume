@@ -29,7 +29,9 @@
 ! earlier blocks each one reads. It gives the rows of a block at the
 ! state. It gives the right sides of every order of the expansion and
 ! of the adjoint. It places the multipliers and assembles the solution.
-! M_h reads nothing else of L_h.
+! M_h reads nothing else of L_h. Its estimate and its solution are one
+! field for each manifold of L_h, which M_h passes to it and reads
+! nothing in.
 !
 ! The factors of a block. The jacobian of the rows of a block at its
 ! solution is formed once. It serves every order of the expansion
@@ -122,7 +124,7 @@ module operation_minimization
      ! owning each unknown of a block's rows
      procedure(facts_of_blocks)   , deferred :: facts
      procedure(owners_of_rows)    , deferred :: unknown_owners
-     ! The state from the estimate; block b's rows at the state, its
+     ! The state from the estimates; block b's rows at the state, its
      ! estimate, its design and its owners, at the solution, with the
      ! jets of every column, where reversed; a column of the block
      ! written into the state
@@ -134,12 +136,13 @@ module operation_minimization
      ! state
      procedure(columns_of_expansion), deferred :: expansion_columns
      procedure(expansion_side)    , deferred :: expansion_right_side
-     ! The solution of the march, the state at every point
+     ! The solutions of the march, the state at every point of each
+     ! manifold
      procedure(solution_of_state) , deferred :: march_solution
      ! Whether the equations are paired with their multiplier, and the
-     ! adjoint: its data from the solution, the right side of order o
+     ! adjoint: its data from the solutions, the right side of order o
      ! along d at a block, the multiplier of that order received, the
-     ! multipliers of the block placed, the solution with them
+     ! multipliers of the block placed, the solutions with them
      procedure(pairing_stated)    , deferred :: equation_pairing
      procedure(adjoint_of_solution), deferred :: adjoint_begun
      procedure(adjoint_side)      , deferred :: adjoint_right_side
@@ -212,13 +215,14 @@ module operation_minimization
      end function owners_of_rows
 
      !----------------------------------------------------------------!
-     ! Interface for the state of the march from the estimate
+     ! Interface for the state of the march from the estimates, one on
+     ! each manifold
      !----------------------------------------------------------------!
 
-     subroutine state_of_estimate(this, estimate, state)
+     subroutine state_of_estimate(this, estimates, state)
        import :: minimand, march_state, discrete_field
        class(minimand)                , intent(in)  :: this
-       type(discrete_field)           , intent(in)  :: estimate
+       type(discrete_field)           , intent(in)  :: estimates(:)
        class(march_state), allocatable, intent(out) :: state
      end subroutine state_of_estimate
 
@@ -272,14 +276,14 @@ module operation_minimization
      end subroutine expansion_side
 
      !----------------------------------------------------------------!
-     ! Interface for the solution of the march
+     ! Interface for the solutions of the march, one on each manifold
      !----------------------------------------------------------------!
 
-     subroutine solution_of_state(this, state, solution)
+     subroutine solution_of_state(this, state, solutions)
        import :: minimand, march_state, discrete_field
        class(minimand)     , intent(in)    :: this
        class(march_state)  , intent(inout) :: state
-       type(discrete_field), intent(out)   :: solution
+       type(discrete_field), intent(out)   :: solutions(:)
      end subroutine solution_of_state
 
      !----------------------------------------------------------------!
@@ -293,13 +297,13 @@ module operation_minimization
      end function pairing_stated
 
      !----------------------------------------------------------------!
-     ! Interface for the adjoint's data from the solution
+     ! Interface for the adjoint's data from the solutions
      !----------------------------------------------------------------!
 
-     subroutine adjoint_of_solution(this, solution, state)
+     subroutine adjoint_of_solution(this, solutions, state)
        import :: minimand, march_state, discrete_field
        class(minimand)     , intent(in)    :: this
-       type(discrete_field), intent(in)    :: solution
+       type(discrete_field), intent(in)    :: solutions(:)
        class(march_state)  , intent(inout) :: state
      end subroutine adjoint_of_solution
 
@@ -342,14 +346,14 @@ module operation_minimization
      end subroutine multipliers_placed
 
      !----------------------------------------------------------------!
-     ! Interface for the solution completed with the multipliers
+     ! Interface for the solutions completed with the multipliers
      !----------------------------------------------------------------!
 
-     subroutine solution_with_multipliers(this, state, solution)
+     subroutine solution_with_multipliers(this, state, solutions)
        import :: minimand, march_state, discrete_field
        class(minimand)     , intent(in)    :: this
        class(march_state)  , intent(inout) :: state
-       type(discrete_field), intent(inout) :: solution
+       type(discrete_field), intent(inout) :: solutions(:)
      end subroutine solution_with_multipliers
 
   end interface
@@ -456,18 +460,19 @@ contains
   ! Minimizes: the march. Forward, each block's rows at the state solved
   ! by its minimizer, the solution written, and each column of the
   ! expansion solved against the factors of the jacobian at the
-  ! solution; the solution assembled; with the equations paired, the
-  ! adjoint in reverse (reversed) and the solution completed with the
-  ! multipliers. converged present, a block whose rows do not converge
-  ! returns it false at once; state present, the state of the march.
+  ! solution; the solutions assembled, one on each manifold of the
+  ! data; with the equations paired, the adjoint in reverse (reversed)
+  ! and the solutions completed with the multipliers. converged
+  ! present, a block whose rows do not converge returns it false at
+  ! once; state present, the state of the march.
   !===================================================================!
 
-  subroutine minimization_minimize(this, data, estimate, solution, converged, state)
+  subroutine minimization_minimize(this, data, estimates, solutions, converged, state)
 
     class(discrete_minimizer)      , intent(in)            :: this
     class(minimand)                , intent(in)            :: data
-    type(discrete_field)           , intent(in)            :: estimate
-    type(discrete_field)           , intent(out)           :: solution
+    type(discrete_field)           , intent(in)            :: estimates(:)
+    type(discrete_field)           , intent(out)           :: solutions(:)
     logical                        , intent(out), optional :: converged
     class(march_state), allocatable, intent(out), optional :: state
 
@@ -483,7 +488,7 @@ contains
 
     call data % validate()
     if (present(converged)) converged = .true.
-    call data % begun(estimate, march)
+    call data % begun(estimates, march)
     columns = data % expansion_columns()
 
     order = this % march % visits()
@@ -517,11 +522,11 @@ contains
           call data % written(blk, x, columns(3, j), march)
        end do
     end do
-    call data % march_solution(march, solution)
+    call data % march_solution(march, solutions)
 
     if (data % equation_pairing()) then
-       call this % reversed(data, solution, march)
-       call data % adjoint_solution(march, solution)
+       call this % reversed(data, solutions, march)
+       call data % adjoint_solution(march, solutions)
     end if
     if (present(state)) call move_alloc(march, state)
 
@@ -538,11 +543,11 @@ contains
   !      orders(:, 2:)   the columns of the expansion, (d, m, column)
   !===================================================================!
 
-  subroutine minimization_reversed(this, data, solution, state)
+  subroutine minimization_reversed(this, data, solutions, state)
 
     class(discrete_minimizer), intent(in)    :: this
     class(minimand)          , intent(in)    :: data
-    type(discrete_field)     , intent(in)    :: solution
+    type(discrete_field)     , intent(in)    :: solutions(:)
     class(march_state)       , intent(inout) :: state
 
     type(chain_block)             :: blk
@@ -558,7 +563,7 @@ contains
     allocate(orders(3, 1 + size(columns, 2)))
     orders(:, 1)  = [1, 0, 0]
     orders(:, 2:) = columns
-    call data % adjoint_begun(solution, state)
+    call data % adjoint_begun(solutions, state)
     order = this % march % visits()
     do i = size(order), 1, -1
        b = order(i)
@@ -785,10 +790,7 @@ contains
     type(block_facts) :: own
 
     own = facts
-    if (present(rows)) then
-       own % tying = allocated(rows % tying)
-       own % width = rows % stride()
-    end if
+    if (present(rows)) own % tying = allocated(rows % tying)
     if (own % with_space) then
        call require_images()
        if (own % tying) then

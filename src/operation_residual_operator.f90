@@ -52,6 +52,20 @@
 !      design nu and its directions      P        designs per point
 !      residual, tangents, partials      Y = U    one per unknown
 !
+! Joins. The rows of several parts, each the rows of one set of
+! points, form one residual operator, the join: each part reads the
+! join's state through the map of its unknowns, and each row it adds
+! enters the join's row of the unknown it is mapped to. A tying, fixed
+! or prescribed row of a part enters its joined row alone. The design
+! of a join is its parts' designs one after another, its point domain
+! one vertex per value. The residual operator extends the rows of one
+! set of points (point_residual) with the parts, so that a part is not
+! a join by its type: each of its partials is the join's where the
+! rows are a join, and the rows of one set of points' otherwise.
+!
+!      x_p(i)             = x_J(joined_p(i))
+!      r_J(joined_p(i))  += r_p(i)          where added_p(i)
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -81,6 +95,7 @@ module operation_residual_operator
   private
   public :: residual_operator, projection, stationarities, chain_block, lower_bounds
   public :: origin, HISTORY_MOMENTS, OWN_MOMENTS, EVERY_MOMENT
+  public :: part_map, joined_rows
 
   !-------------------------------------------------------------------!
   ! Type that models the projection of a law on the cells: the law
@@ -145,12 +160,32 @@ module operation_residual_operator
   end type projection
 
   !-------------------------------------------------------------------!
-  ! Type that models the residual operator: its stencils and rules,
-  ! its points and unknowns, its fixed and prescribed rows, and, where
-  ! the law is projected on the cells, its sites
+  ! Type that models the place of a part in a join: the joined unknown
+  ! of each of the part's unknowns, whether each of the part's rows
+  ! enters the joined row of its unknown, and whether each unknown is
+  ! the part's own or another part's that the part reads; the join sets
+  ! the slice of its design that is the part's, from design_first,
+  ! design_count values long
+  !
+  !      x_p(i)             = x_J(joined(i))
+  !      r_J(joined(i))    += r_p(i)          where added(i)
   !-------------------------------------------------------------------!
 
-  type, extends(operation) :: residual_operator
+  type :: part_map
+     integer, allocatable :: joined(:)
+     logical, allocatable :: added(:)
+     logical, allocatable :: own(:)
+     integer, private     :: design_first = 1
+     integer, private     :: design_count = 0
+  end type part_map
+
+  !-------------------------------------------------------------------!
+  ! Type that models the rows of one set of points: its stencils and
+  ! rules, its points and unknowns, its fixed and prescribed rows, and,
+  ! where the law is projected on the cells, its sites
+  !-------------------------------------------------------------------!
+
+  type, extends(operation) :: point_residual
 
      ! The laws: the two stencils, the physics and its rules
      type(stencil)                            , private :: primary_law
@@ -236,6 +271,7 @@ module operation_residual_operator
      procedure :: num_unknowns
      procedure :: fixed_unknowns
      procedure :: fixed_indicator
+     procedure :: law_rows
      procedure :: fixed_values
      procedure :: fixed_rates
      procedure :: num_fixed
@@ -298,6 +334,49 @@ module operation_residual_operator
      procedure, private :: instance_owned
      procedure, private :: projected_edges
      procedure, private :: projected_part
+
+     ! The count of the design's values, and the refusal of variations
+     ! of another order, host or domain than the residual's
+     procedure, private :: design_values
+     procedure, private :: require_partial
+  end type point_residual
+
+  !-------------------------------------------------------------------!
+  ! Type that models the residual operator: the rows of one set of
+  ! points, or the join of the rows of several, the sum of the rows of
+  ! parts on points of their own. Each part is the rows of one set of
+  ! points, and its map places its unknowns and its rows among the
+  ! join's; the parts are unallocated for the rows of one set of points
+  !-------------------------------------------------------------------!
+
+  type, extends(point_residual) :: residual_operator
+     type(point_residual), allocatable, private :: parts(:)
+     type(part_map)      , allocatable, private :: maps(:)
+     ! Of a join, the highest degree every part states, and whether
+     ! every part is defined at the zero state
+     integer                          , private :: joined_degree  = 0
+     logical                          , private :: joined_defined = .true.
+   contains
+     ! The operation's partials, the stride, the coupling and the rows
+     ! formed from these rows, each the join's where the rows are a
+     ! join and the rows of one set of points' otherwise
+     procedure :: apply             => joined_apply
+     procedure :: max_degree        => joined_max_degree
+     procedure :: defined_at_zero   => joined_defined_at_zero
+     procedure :: partial_action    => joined_partial_action
+     procedure :: explicit_jacobian => joined_explicit_jacobian
+     procedure :: stride            => joined_stride
+     procedure :: coupling          => joined_coupling
+     procedure :: part_of           => joined_part_of
+     procedure :: constrain         => joined_constrain
+     procedure, private :: design_values => joined_design_values
+     ! The rows of a join: its design, each part's inputs, and the sums
+     ! of the parts' values, triples and partials
+     procedure, private :: design_of
+     procedure, private :: part_inputs
+     procedure, private :: joined_value
+     procedure, private :: joined_triples
+     procedure, private :: joined_partial
   end type residual_operator
 
   interface residual_operator
@@ -652,12 +731,127 @@ contains
   end function create
 
   !===================================================================!
+  ! Creates the rows of a join from the rows of its parts and the place
+  ! of each in the join's unknowns. A joined row is the sum of the rows
+  ! the parts add into it; it is a tying, fixed or prescribed row, or
+  ! the row of a reaction, where the part that adds it states it so.
+  ! The join's design is the parts' designs one after another, one
+  ! value a vertex of its point domain.
+  !
+  !      x_p(i)             = x_J(joined(i))
+  !      r_J(joined(i))    += r_p(i)          where added(i)
+  !
+  ! Invalid input: no part, or not one map for each part; a map of
+  ! another count of unknowns than its part's, or a joined unknown
+  ! outside 1..unknowns; a part that is itself a join; a tying, fixed
+  ! or prescribed row of a part added into a joined row beside another
+  ! row; or an unknown of the join into which no part adds a row.
+  !===================================================================!
+
+  function joined_rows(parts, maps, unknowns) result(this)
+
+    type(residual_operator), intent(in) :: parts(:)
+    type(part_map)         , intent(in) :: maps(:)
+    integer                , intent(in) :: unknowns
+    type(residual_operator)             :: this
+
+    integer, allocatable :: entering(:), alone(:)
+    logical, allocatable :: single(:)
+    integer              :: p, i, e, f, first
+
+    if (size(parts) < 1 .or. size(parts) /= size(maps)) then
+       error stop 'operation_lagrangian: a join has one part at least and one map for each of its parts'
+    end if
+    ! the count of rows entering each joined row, and of those that
+    ! enter it alone: a part's tying, fixed and prescribed rows; the
+    ! join has tying rows where a part has them, since a minimizer
+    ! chooses the elimination by their presence
+    allocate(entering(unknowns), alone(unknowns), source=0)
+    if (any([(allocated(parts(p) % tying), p = 1, size(parts))])) allocate(this % tying(unknowns), source=.false.)
+    allocate(this % fixed_rows(0), this % fixed(0), this % fixed_rate(0), this % reaction_rows(0))
+    this % maps = maps
+    first = 1
+    do p = 1, size(parts)
+       associate (m => this % maps(p), part => parts(p))
+         if (allocated(part % parts)) then
+            error stop 'operation_lagrangian: a part of a join is the rows of one set of points, not a join'
+         end if
+         if (size(m % joined) /= part % unknowns .or. size(m % added) /= part % unknowns) then
+            error stop 'operation_lagrangian: the map of a part of a join places each of the part''s unknowns &
+                 &and rows'
+         end if
+         if (any(m % joined < 1) .or. any(m % joined > unknowns)) then
+            error stop 'operation_lagrangian: a part of a join places its unknowns among the join''s unknowns'
+         end if
+         allocate(single(part % unknowns), source=.false.)
+         if (allocated(part % tying)) single = part % tying
+         single(part % fixed_rows) = .true.
+         if (allocated(part % prescribed_row)) single = single .or. part % prescribed_row
+         do i = 1, part % unknowns
+            if (.not. m % added(i)) cycle
+            entering(m % joined(i)) = entering(m % joined(i)) + 1
+            if (single(i)) alone(m % joined(i)) = alone(m % joined(i)) + 1
+            if (allocated(part % tying)) then
+               if (part % tying(i)) this % tying(m % joined(i)) = .true.
+            end if
+            if (allocated(part % prescribed_row)) then
+               if (part % prescribed_row(i)) then
+                  if (.not. allocated(this % prescribed_row)) allocate(this % prescribed_row(unknowns), source=.false.)
+                  this % prescribed_row(m % joined(i)) = .true.
+               end if
+            end if
+         end do
+         deallocate(single)
+         do e = 1, size(part % fixed_rows)
+            f = part % fixed_rows(e)
+            if (.not. m % added(f)) cycle
+            this % fixed_rows = [this % fixed_rows, m % joined(f)]
+            this % fixed      = [this % fixed, part % fixed(e)]
+            this % fixed_rate = [this % fixed_rate, part % fixed_rate(e)]
+         end do
+         if (allocated(part % reaction_rows)) then
+            this % reaction_rows = [this % reaction_rows, pack(m % joined(part % reaction_rows), &
+                 & m % added(part % reaction_rows))]
+         end if
+         m % design_first = first
+         m % design_count = size(part % at) * part % designs
+         first = first + m % design_count
+       end associate
+    end do
+    if (any(entering == 0)) then
+       error stop 'operation_lagrangian: every unknown of a join is the unknown of a row which a part adds &
+            &into it'
+    end if
+    if (any(alone > 0 .and. entering > 1)) then
+       error stop 'operation_lagrangian: a tying, fixed or prescribed row of a part enters its joined row alone'
+    end if
+    allocate(this % parts(size(parts)))
+    do p = 1, size(parts)
+       this % parts(p) = parts(p) % point_residual
+    end do
+    this % joined_degree  = minval([(parts(p) % max_degree(), p = 1, size(parts))])
+    this % joined_defined = all([(parts(p) % defined_at_zero(), p = 1, size(parts))])
+    ! a join stores no points of its own: no physics, no stencil, and a
+    ! point domain of one vertex per value of its design
+    this % unknowns = unknowns
+    this % degrees  = 1
+    this % designs  = 1
+    this % primary  = [0]
+    this % laws     = 0
+    allocate(this % at(0), this % rules(0), this % point_positions(0, 0))
+    this % unknown_vertices = stored_directed_graph(unknowns, tails=[integer ::], heads=[integer ::])
+    this % points           = stored_directed_graph(first - 1, tails=[integer ::], heads=[integer ::])
+    call this % declare_arguments(2, [contract(FIELD_REAL, 1), contract(FIELD_REAL, 1)])
+
+  end function joined_rows
+
+  !===================================================================!
   ! Returns the count of unknowns
   !===================================================================!
 
   pure integer function num_unknowns(this)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     num_unknowns = this % unknowns
 
@@ -669,7 +863,7 @@ contains
 
   pure function fixed_unknowns(this) result(c)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     integer, allocatable                 :: c(:)
 
     c = this % fixed_rows
@@ -683,7 +877,7 @@ contains
 
   pure function fixed_indicator(this) result(is_fixed)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     logical, allocatable                 :: is_fixed(:)
 
     allocate(is_fixed(this % unknowns), source=.false.)
@@ -693,6 +887,28 @@ contains
   end function fixed_indicator
 
   !===================================================================!
+  ! Returns whether each row is a row of the laws: neither a tying row
+  ! (the history, the family's relations, the copies and the zero
+  ! coefficients of the unknowns of time alone) nor a fixed or a
+  ! prescribed row. A join adds the row of a part into the row of an
+  ! unknown that another part shares where both are rows of the laws.
+  ! Invalid input: rows that state no tying rows.
+  !===================================================================!
+
+  function law_rows(this) result(law)
+
+    class(point_residual)   , intent(in) :: this
+    logical, allocatable                 :: law(:)
+
+    if (.not. allocated(this % tying)) then
+       error stop 'operation_lagrangian: the rows of a part that shares unknowns with another part state their &
+            &tying rows'
+    end if
+    law = .not. (this % tying .or. this % fixed_indicator())
+
+  end function law_rows
+
+  !===================================================================!
   ! Writes the prescribed rows into r: the affine relation of the
   ! state, or its partial along a direction, in place of the residual's
   ! own terms on those rows
@@ -700,7 +916,7 @@ contains
 
   subroutine write_prescribed(this, values, r, along)
 
-    class(residual_operator), intent(in)    :: this
+    class(point_residual)   , intent(in)    :: this
     real(dp)                , intent(in)    :: values(:)
     real(dp)                , intent(inout) :: r(:)
     logical                 , intent(in)    :: along
@@ -735,7 +951,7 @@ contains
 
   pure subroutine zero_prescribed_rows(this, r)
 
-    class(residual_operator), intent(in)    :: this
+    class(point_residual)   , intent(in)    :: this
     real(dp)                , intent(inout) :: r(:)
 
     if (.not. allocated(this % prescribed_row)) return
@@ -749,7 +965,7 @@ contains
 
   pure function fixed_values(this) result(h)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     real(dp), allocatable                :: h(:)
 
     h = this % fixed
@@ -763,7 +979,7 @@ contains
 
   pure integer function stride(this)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     stride = this % degrees + this % connected_degrees
 
@@ -785,7 +1001,7 @@ contains
 
   function coupling(this) result(graph_of)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     type(stored_directed_graph)          :: graph_of
 
     integer , allocatable :: heads(:), tails(:)
@@ -811,7 +1027,7 @@ contains
 
   subroutine terms(this, heads, tails, w)
 
-    class(residual_operator), intent(in)  :: this
+    class(point_residual)   , intent(in)  :: this
     integer , allocatable   , intent(out) :: heads(:), tails(:)
     real(dp), allocatable   , intent(out) :: w(:)
 
@@ -856,7 +1072,7 @@ contains
 
   function part_of(this, part) result(sub)
 
-    class(residual_operator), intent(in)    :: this
+    class(point_residual)   , intent(in)    :: this
     ! the part, given the terms of the summed rows it adds
     type(exchange)          , intent(inout) :: part
     type(residual_operator)                 :: sub
@@ -965,7 +1181,7 @@ contains
 
   pure integer function num_degrees(this)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     num_degrees = this % degrees
 
@@ -977,7 +1193,7 @@ contains
 
   pure integer function primary_degree(this)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     primary_degree = this % primary(1)
 
@@ -989,7 +1205,7 @@ contains
 
   pure integer function primary_row(this, j)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     integer                 , intent(in) :: j
 
     primary_row = this % primary(j)
@@ -1002,7 +1218,7 @@ contains
 
   pure integer function num_rules(this)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     num_rules = this % laws
 
@@ -1014,7 +1230,7 @@ contains
 
   function rule_of(this, j) result(law)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     integer                 , intent(in) :: j
     type(expression)                     :: law
 
@@ -1028,7 +1244,7 @@ contains
 
   pure integer function num_points(this)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     num_points = size(this % at)
 
@@ -1040,7 +1256,7 @@ contains
 
   pure function points_at(this) result(at)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     integer, allocatable                 :: at(:)
 
     at = this % at
@@ -1054,7 +1270,7 @@ contains
 
   pure function first_fixed(this) result(x)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     real(dp), allocatable                :: x(:)
 
     allocate(x(this % degrees), source=0.0_dp)
@@ -1068,7 +1284,7 @@ contains
 
   pure function fixed_rates(this) result(rate)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     real(dp), allocatable                :: rate(:)
 
     rate = this % fixed_rate
@@ -1081,7 +1297,7 @@ contains
 
   pure integer function num_fixed(this)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     num_fixed = size(this % fixed_rows)
 
@@ -1093,7 +1309,7 @@ contains
 
   pure function residual_name(this) result(name)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     character(len=:), allocatable        :: name
 
     associate (u1 => this); end associate
@@ -1110,7 +1326,7 @@ contains
 
   pure integer function residual_max_degree(this)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     residual_max_degree = max_subset_width()
     if (allocated(this % physics)) residual_max_degree = this % physics % max_degree()
@@ -1128,7 +1344,7 @@ contains
 
   pure logical function residual_defined_at_zero(this) result(defined)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     integer :: j
 
@@ -1146,7 +1362,7 @@ contains
 
   type(expression) function rule(this) result(law)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     if (.not. allocated(this % physics)) then
        error stop 'operation_lagrangian: rule was read from a residual without a rule, the frozen linearization'
@@ -1161,7 +1377,7 @@ contains
 
   type(stencil) function primary_stencil(this) result(law)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     law = this % primary_law
 
@@ -1173,7 +1389,7 @@ contains
 
   pure logical function has_connected_stencil(this)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     has_connected_stencil = allocated(this % connected_law)
 
@@ -1185,7 +1401,7 @@ contains
 
   type(stencil) function connected_stencil(this) result(law)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     law = this % connected_law
 
@@ -1199,7 +1415,7 @@ contains
 
   subroutine attach_connected_stencil(this, law)
 
-    class(residual_operator), intent(inout) :: this
+    class(point_residual)   , intent(inout) :: this
     type(stencil)           , intent(in)    :: law
 
     this % connected_law = law
@@ -1213,7 +1429,7 @@ contains
 
   type(stored_directed_graph) function point_domain(this) result(points)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     points = this % points
 
@@ -1227,7 +1443,7 @@ contains
 
   type(stored_directed_graph) function unknown_graph(this) result(unknowns)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     unknowns = this % unknown_vertices
 
@@ -1240,7 +1456,7 @@ contains
 
   type(graph) function unknown_domain(this) result(domain)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     domain = this % unknown_vertices % vertex_set()
 
@@ -1253,7 +1469,7 @@ contains
 
   type(graph) function design_domain(this) result(domain)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     domain = this % points % vertex_set()
 
@@ -1267,7 +1483,7 @@ contains
 
   type(typed_field_domain) function state_fields(this) result(fields)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     fields = typed_field_domain(this % unknown_vertices)
 
@@ -1280,7 +1496,7 @@ contains
 
   type(typed_field_domain) function residual_fields(this) result(fields)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     fields = typed_field_domain(this % unknown_vertices)
 
@@ -1293,7 +1509,7 @@ contains
 
   type(typed_field_domain) function design_fields(this) result(fields)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     fields = typed_field_domain(this % points, this % designs)
 
@@ -1310,7 +1526,7 @@ contains
 
   function frozen_tuple(this, x, nu) result(inputs)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     real(dp)                , intent(in) :: x(:), nu(:)
     type(stored_field)                   :: inputs(2)
 
@@ -1322,10 +1538,10 @@ contains
             &degree per unknown point; size(x) = ', size(x), ', unknowns = ', this % unknowns
        error stop trim(message)
     end if
-    if (size(nu) /= size(this % at) * this % designs) then
+    if (size(nu) /= this % design_values()) then
        write(message,'(a,i0,a,i0)') 'operation_lagrangian: the design must contain one value per design &
             &per evaluation point; size(nu) = ', size(nu), ', size(at) * designs = ', &
-            & size(this % at) * this % designs
+            & this % design_values()
        error stop trim(message)
     end if
     states    = this % state_fields()
@@ -1342,7 +1558,7 @@ contains
 
   subroutine residual_domain(this, input_graph, domain, num_entries)
 
-    class(residual_operator), intent(in)  :: this
+    class(point_residual)   , intent(in)  :: this
     class(directed_graph)   , intent(in)  :: input_graph
     type(graph)             , intent(out) :: domain
     integer                 , intent(out) :: num_entries
@@ -1362,7 +1578,7 @@ contains
 
   subroutine require_host(this, input_graph)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     class(directed_graph)   , intent(in) :: input_graph
 
     type(graph) :: given, own
@@ -1408,7 +1624,7 @@ contains
 
   pure function gathered(this, x) result(y)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     real(dp)                , intent(in) :: x(:)
     real(dp), allocatable                :: y(:)
 
@@ -1432,7 +1648,7 @@ contains
 
   subroutine point_inputs(this, inputs, x, point_data)
 
-    class(residual_operator)       , intent(in)  :: this
+    class(point_residual)          , intent(in)  :: this
     type(binding)                  , intent(in)  :: inputs(:)
     real(dp)                       , intent(in)  :: x(:)
     type(stored_field), allocatable, intent(out) :: point_data(:)
@@ -1475,7 +1691,7 @@ contains
 
   pure subroutine placed(this, governing, r)
 
-    class(residual_operator), intent(in)    :: this
+    class(point_residual)   , intent(in)    :: this
     real(dp)                , intent(in)    :: governing(:,:)
     real(dp)                , intent(inout) :: r(:)
 
@@ -1503,7 +1719,7 @@ contains
 
   pure subroutine loaded(this, r)
 
-    class(residual_operator), intent(in)    :: this
+    class(point_residual)   , intent(in)    :: this
     real(dp)                , intent(inout) :: r(:)
 
     integer :: l, p
@@ -1526,7 +1742,7 @@ contains
 
   pure logical function stated_at(this, p)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     integer                 , intent(in) :: p
 
     stated_at = .true.
@@ -1542,7 +1758,7 @@ contains
 
   subroutine governed(this, point_data, governing, variations)
 
-    class(residual_operator), intent(in)           :: this
+    class(point_residual)   , intent(in)           :: this
     type(stored_field)      , intent(in)           :: point_data(:)
     real(dp), allocatable   , intent(out)          :: governing(:,:)
     type(variation)         , intent(in), optional :: variations(:)
@@ -1612,7 +1828,7 @@ contains
 
   subroutine governed_at_points(this, inputs, x, governing)
 
-    class(residual_operator), intent(in)  :: this
+    class(point_residual)   , intent(in)  :: this
     type(binding)           , intent(in)  :: inputs(:)
     real(dp)                , intent(in)  :: x(:)
     real(dp), allocatable   , intent(out) :: governing(:,:)
@@ -1644,7 +1860,7 @@ contains
 
   subroutine governed_on_reals(this, inputs, x, governing)
 
-    class(residual_operator), intent(in)  :: this
+    class(point_residual)   , intent(in)  :: this
     type(binding)           , intent(in)  :: inputs(:)
     real(dp)                , intent(in)  :: x(:)
     real(dp), allocatable   , intent(out) :: governing(:,:)
@@ -1698,7 +1914,7 @@ contains
 
   logical function instance_owned(this, n)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     integer                 , intent(in) :: n
 
     instance_owned = .not. this % divided
@@ -1715,7 +1931,7 @@ contains
 
   function residual_positions(this, coordinates) result(positions)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     integer                 , intent(in) :: coordinates
     type(stored_field)                   :: positions
 
@@ -1746,7 +1962,7 @@ contains
 
   pure integer function point_of(this, row) result(p)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     integer                 , intent(in) :: row
 
     integer :: q
@@ -1764,7 +1980,7 @@ contains
 
   pure logical function any_load_rate(this) result(yes)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     yes = .false.
     if (.not. allocated(this % projected)) return
@@ -1779,7 +1995,7 @@ contains
 
   pure logical function any_fixed_rate(this) result(yes)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     yes = any(this % fixed_rate /= 0.0_dp)
 
@@ -1792,7 +2008,7 @@ contains
 
   subroutine state_of(this, inputs, x, state)
 
-    class(residual_operator), intent(in)  :: this
+    class(point_residual)   , intent(in)  :: this
     type(binding)           , intent(in)  :: inputs(:)
     real(dp), allocatable   , intent(out) :: x(:)
     type(stored_field)      , intent(out) :: state
@@ -1819,7 +2035,7 @@ contains
 
   subroutine require_direction(this, given)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     type(variation)         , intent(in) :: given
 
     type(graph)           :: along
@@ -1831,7 +2047,7 @@ contains
        call require_field(along, size(v), this % unknown_domain(), this % unknowns, &
             & 'a direction in the state must be defined on the unknown domain with one value per unknown')
     else if (given % argument_is(this % argument(2))) then
-       call require_field(along, size(v), this % design_domain(), size(this % at) * this % designs, &
+       call require_field(along, size(v), this % design_domain(), this % design_values(), &
             & 'a direction in the design must be defined on the point domain with one value per point')
     else
        error stop 'operation_lagrangian: require_direction received a variation naming neither the state nor the design'
@@ -1845,7 +2061,7 @@ contains
 
   subroutine placed_output(this, r, output)
 
-    class(residual_operator) , intent(in)    :: this
+    class(point_residual)    , intent(in)    :: this
     real(dp)                 , intent(in)    :: r(:)
     class(field), allocatable, intent(inout) :: output
 
@@ -1874,7 +2090,7 @@ contains
 
   subroutine residual_apply(this, input_graph, inputs, output)
 
-    class(residual_operator) , intent(in)           :: this
+    class(point_residual)    , intent(in)           :: this
     class(directed_graph)    , intent(in)           :: input_graph
     type(binding)            , intent(in), optional :: inputs(:)
     class(field), allocatable, intent(inout)        :: output
@@ -1906,7 +2122,7 @@ contains
 
   subroutine discretized(this, inputs, state, x, r, governing, v)
 
-    class(residual_operator), intent(in)           :: this
+    class(point_residual)   , intent(in)           :: this
     type(binding)           , intent(in)           :: inputs(:)
     type(stored_field)      , intent(in)           :: state
     real(dp)                , intent(in)           :: x(:)
@@ -2007,7 +2223,7 @@ contains
   subroutine residual_explicit_jacobian(this, input_graph, inputs, which, &
        & rows, columns, weights, jacobian_defined)
 
-    class(residual_operator), intent(in)  :: this
+    class(point_residual)   , intent(in)  :: this
     class(directed_graph)   , intent(in)  :: input_graph
     type(binding)           , intent(in)  :: inputs(:)
     integer                 , intent(in)  :: which
@@ -2154,7 +2370,7 @@ contains
 
   subroutine residual_partial_action(this, input_graph, inputs, variations, output)
 
-    class(residual_operator) , intent(in)    :: this
+    class(point_residual)    , intent(in)    :: this
     class(directed_graph)    , intent(in)    :: input_graph
     type(binding)            , intent(in)    :: inputs(:)
     type(variation)          , intent(in)    :: variations(:)
@@ -2163,18 +2379,8 @@ contains
     type(stored_field)    :: state
     real(dp), allocatable :: r(:), governing(:,:), v(:), x(:)
     integer               :: i
-    character(len=250)    :: message
 
-    call this % require_owned(variations)
-    if (size(variations) < 1 .or. size(variations) > this % max_degree()) then
-       write(message,'(a,i0,a,i0)') 'operation_lagrangian: the requested order must lie within &
-            &max_degree; size(variations) = ', size(variations), ', max_degree = ', this % max_degree()
-       error stop trim(message)
-    end if
-    call this % require_host(input_graph)
-    do i = 1, size(variations)
-       call this % require_direction(variations(i))
-    end do
+    call this % require_partial(input_graph, variations)
     call this % state_of(inputs, x, state)
     if (size(variations) >= 2) then
        ! A mixed or repeated partial of x(row) - h(nu) in the state is
@@ -2236,6 +2442,432 @@ contains
   end subroutine residual_partial_action
 
   !===================================================================!
+  ! Returns the count of the design's values: designs values at every
+  ! evaluation point
+  !===================================================================!
+
+  pure integer function design_values(this)
+
+    class(point_residual)   , intent(in) :: this
+
+    design_values = size(this % at) * this % designs
+
+  end function design_values
+
+  !===================================================================!
+  ! Refuses variations of an order outside 1..max_degree, a host graph
+  ! of another identity than the points', or a direction on another
+  ! domain than the state's or the design's
+  !===================================================================!
+
+  subroutine require_partial(this, input_graph, variations)
+
+    class(point_residual)   , intent(in) :: this
+    class(directed_graph)   , intent(in) :: input_graph
+    type(variation)         , intent(in) :: variations(:)
+
+    integer            :: i
+    character(len=250) :: message
+
+    call this % require_owned(variations)
+    if (size(variations) < 1 .or. size(variations) > this % max_degree()) then
+       write(message,'(a,i0,a,i0)') 'operation_lagrangian: the requested order must lie within &
+            &max_degree; size(variations) = ', size(variations), ', max_degree = ', this % max_degree()
+       error stop trim(message)
+    end if
+    call this % require_host(input_graph)
+    do i = 1, size(variations)
+       call this % require_direction(variations(i))
+    end do
+
+  end subroutine require_partial
+
+  !===================================================================!
+  ! Applies the residual at the frozen tuple: a join's value
+  ! (joined_value), or the rows of one set of points'
+  !===================================================================!
+
+  subroutine joined_apply(this, input_graph, inputs, output)
+
+    class(residual_operator) , intent(in)           :: this
+    class(directed_graph)    , intent(in)           :: input_graph
+    type(binding)            , intent(in), optional :: inputs(:)
+    class(field), allocatable, intent(inout)        :: output
+
+    if (.not. allocated(this % parts)) then
+       call this % point_residual % apply(input_graph, inputs, output)
+       return
+    end if
+    if (.not. present(inputs)) then
+       error stop 'operation_lagrangian: a join is applied at its inputs (the state and the design), but the &
+            &optional inputs argument was not given'
+    end if
+    call this % require_host(input_graph)
+    call this % joined_value(inputs, output)
+
+  end subroutine joined_apply
+
+  !===================================================================!
+  ! Returns the explicit tangent in the state as triples: a join's
+  ! (joined_triples), or the rows of one set of points'
+  !===================================================================!
+
+  subroutine joined_explicit_jacobian(this, input_graph, inputs, which, &
+       & rows, columns, weights, jacobian_defined)
+
+    class(residual_operator), intent(in)  :: this
+    class(directed_graph)   , intent(in)  :: input_graph
+    type(binding)           , intent(in)  :: inputs(:)
+    integer                 , intent(in)  :: which
+    integer , allocatable   , intent(out) :: rows(:), columns(:)
+    real(dp), allocatable   , intent(out) :: weights(:)
+    logical                 , intent(out) :: jacobian_defined
+
+    if (.not. allocated(this % parts)) then
+       call this % point_residual % explicit_jacobian(input_graph, inputs, which, rows, columns, weights, &
+            & jacobian_defined)
+       return
+    end if
+    jacobian_defined = which == 1
+    if (.not. jacobian_defined) return
+    call this % require_host(input_graph)
+    call this % joined_triples(inputs, rows, columns, weights)
+
+  end subroutine joined_explicit_jacobian
+
+  !===================================================================!
+  ! Applies the partial action along the variations: a join's
+  ! (joined_partial), or the rows of one set of points'
+  !===================================================================!
+
+  subroutine joined_partial_action(this, input_graph, inputs, variations, output)
+
+    class(residual_operator) , intent(in)    :: this
+    class(directed_graph)    , intent(in)    :: input_graph
+    type(binding)            , intent(in)    :: inputs(:)
+    type(variation)          , intent(in)    :: variations(:)
+    class(field), allocatable, intent(inout) :: output
+
+    if (.not. allocated(this % parts)) then
+       call this % point_residual % partial_action(input_graph, inputs, variations, output)
+       return
+    end if
+    call this % require_partial(input_graph, variations)
+    call this % joined_partial(inputs, variations, output)
+
+  end subroutine joined_partial_action
+
+  !===================================================================!
+  ! Returns the highest exact degree: of a join, the least of its
+  ! parts'
+  !===================================================================!
+
+  pure integer function joined_max_degree(this)
+
+    class(residual_operator), intent(in) :: this
+
+    if (allocated(this % parts)) then
+       joined_max_degree = this % joined_degree
+    else
+       joined_max_degree = this % point_residual % max_degree()
+    end if
+
+  end function joined_max_degree
+
+  !===================================================================!
+  ! Returns whether the zero state lies in the residual's domain: a
+  ! join's where it lies in every part's
+  !===================================================================!
+
+  pure logical function joined_defined_at_zero(this) result(defined)
+
+    class(residual_operator), intent(in) :: this
+
+    if (allocated(this % parts)) then
+       defined = this % joined_defined
+    else
+       defined = this % point_residual % defined_at_zero()
+    end if
+
+  end function joined_defined_at_zero
+
+  !===================================================================!
+  ! Returns the components a point stores. A join stores no points of
+  ! its own, and its parts each a stride of their own: it is refused.
+  !===================================================================!
+
+  pure integer function joined_stride(this)
+
+    class(residual_operator), intent(in) :: this
+
+    if (allocated(this % parts)) then
+       error stop 'operation_lagrangian: a join has no one stride; each of its parts stores the components &
+            &of its own points'
+    end if
+    joined_stride = this % point_residual % stride()
+
+  end function joined_stride
+
+  !===================================================================!
+  ! Returns the coupling of the unknowns: of a join, its parts'
+  ! couplings, each edge into a row the part adds mapped to the joined
+  ! unknowns
+  !===================================================================!
+
+  function joined_coupling(this) result(graph_of)
+
+    class(residual_operator), intent(in) :: this
+    type(stored_directed_graph)          :: graph_of
+
+    type(stored_directed_graph) :: own
+    integer, allocatable        :: heads(:), tails(:), eh(:), et(:)
+    integer                     :: p, e
+
+    if (.not. allocated(this % parts)) then
+       graph_of = this % point_residual % coupling()
+       return
+    end if
+    allocate(heads(0), tails(0))
+    do p = 1, size(this % parts)
+       own = this % parts(p) % coupling()
+       eh  = [(own % edge_head(e), e = 1, own % num_edges())]
+       et  = [(own % edge_tail(e), e = 1, own % num_edges())]
+       associate (m => this % maps(p))
+         heads = [heads, pack(m % joined(eh), m % added(eh))]
+         tails = [tails, pack(m % joined(et), m % added(eh))]
+       end associate
+    end do
+    graph_of = stored_directed_graph(this % unknowns, tails=tails, heads=heads)
+
+  end function joined_coupling
+
+  !===================================================================!
+  ! Returns the part an image forms of the rows; the part of a join is
+  ! refused, each of its parts cut on its own points
+  !===================================================================!
+
+  function joined_part_of(this, part) result(sub)
+
+    class(residual_operator), intent(in)    :: this
+    type(exchange)          , intent(inout) :: part
+    type(residual_operator)                 :: sub
+
+    if (allocated(this % parts)) then
+       error stop 'operation_lagrangian: the part of a join that an image forms is not stated; each of its &
+            &parts is cut on its own points'
+    end if
+    sub = this % point_residual % part_of(part)
+
+  end function joined_part_of
+
+  !===================================================================!
+  ! Returns the rows restricted to the free unknowns; a join is
+  ! refused, each of its parts restricted on its own points
+  !===================================================================!
+
+  function joined_constrain(this, free, values) result(sub)
+
+    class(residual_operator), intent(in) :: this
+    integer                 , intent(in) :: free(:)
+    real(dp)                , intent(in) :: values(:)
+    type(residual_operator)              :: sub
+
+    if (allocated(this % parts)) then
+       error stop 'operation_lagrangian: a join is not restricted; each of its parts is restricted on its own &
+            &points'
+    end if
+    sub = this % point_residual % constrain(free, values)
+
+  end function joined_constrain
+
+  !===================================================================!
+  ! Returns the count of the design's values: of a join, its parts'
+  ! values one after another, one a vertex of its point domain
+  !===================================================================!
+
+  pure integer function joined_design_values(this)
+
+    class(residual_operator), intent(in) :: this
+
+    if (allocated(this % parts)) then
+       joined_design_values = this % points % num_vertices() * this % designs
+    else
+       joined_design_values = this % point_residual % design_values()
+    end if
+
+  end function joined_design_values
+
+  !===================================================================!
+  ! Returns the design of a join read from the frozen tuple; another
+  ! domain or count of values is refused
+  !===================================================================!
+
+  subroutine design_of(this, inputs, nu)
+
+    class(residual_operator), intent(in)  :: this
+    type(binding)           , intent(in)  :: inputs(:)
+    real(dp), allocatable   , intent(out) :: nu(:)
+
+    if (.not. bound_on(inputs, this % argument(2), this % design_domain(), this % design_values())) then
+       error stop 'operation_lagrangian: the design of a join is defined on its point domain, its parts'' &
+            &values one after another'
+    end if
+    call bound_real_vector(inputs, this % argument(2), nu)
+
+  end subroutine design_of
+
+  !===================================================================!
+  ! Returns the inputs of the p-th part of a join: the part's state,
+  ! read from the join's through the part's map, and its slice of the
+  ! join's design
+  !===================================================================!
+
+  subroutine part_inputs(this, p, x, nu, inputs)
+
+    class(residual_operator)  , intent(in)  :: this
+    integer                   , intent(in)  :: p
+    real(dp)                  , intent(in)  :: x(:), nu(:)
+    type(binding), allocatable, intent(out) :: inputs(:)
+
+    type(stored_field) :: tuple(2)
+
+    associate (m => this % maps(p), part => this % parts(p))
+      tuple  = part % frozen_tuple(x(m % joined), nu(m % design_first:m % design_first + m % design_count - 1))
+      inputs = part % bind(tuple)
+    end associate
+
+  end subroutine part_inputs
+
+  !===================================================================!
+  ! Applies a join: each part at its inputs, each row it adds summed
+  ! into the joined row of its unknown
+  !
+  !      r_J(joined_p(i)) += r_p(x_J(joined_p), nu_p)(i)   where added_p(i)
+  !===================================================================!
+
+  subroutine joined_value(this, inputs, output)
+
+    class(residual_operator) , intent(in)    :: this
+    type(binding)            , intent(in)    :: inputs(:)
+    class(field), allocatable, intent(inout) :: output
+
+    type(binding), allocatable :: given(:)
+    type(stored_field)         :: state
+    class(field) , allocatable :: part_output
+    real(dp)     , allocatable :: x(:), nu(:), r(:), rp(:)
+    integer                    :: p, i
+
+    call this % state_of(inputs, x, state)
+    call this % design_of(inputs, nu)
+    allocate(r(this % unknowns), source=0.0_dp)
+    do p = 1, size(this % parts)
+       call this % part_inputs(p, x, nu, given)
+       associate (part => this % parts(p))
+         call part % apply(part % unknown_vertices, given, part_output)
+       end associate
+       call part_output % real_vector(rp)
+       associate (m => this % maps(p))
+         do i = 1, size(rp)
+            if (m % added(i)) r(m % joined(i)) = r(m % joined(i)) + rp(i)
+         end do
+       end associate
+    end do
+    call this % placed_output(r, output)
+
+  end subroutine joined_value
+
+  !===================================================================!
+  ! Returns the explicit tangent of a join in the state as triples:
+  ! each part's triples in the rows it adds, its rows and columns
+  ! mapped to the joined unknowns; duplicate pairs are combined
+  !===================================================================!
+
+  subroutine joined_triples(this, inputs, rows, columns, weights)
+
+    class(residual_operator), intent(in)  :: this
+    type(binding)           , intent(in)  :: inputs(:)
+    integer , allocatable   , intent(out) :: rows(:), columns(:)
+    real(dp), allocatable   , intent(out) :: weights(:)
+
+    type(binding), allocatable :: given(:)
+    type(stored_field)         :: state
+    real(dp)     , allocatable :: x(:), nu(:), wp(:), w(:)
+    integer      , allocatable :: rp(:), cp(:), r(:), c(:)
+    logical      , allocatable :: entered(:)
+    logical                    :: defined
+    integer                    :: p
+
+    call this % state_of(inputs, x, state)
+    call this % design_of(inputs, nu)
+    allocate(r(0), c(0), w(0))
+    do p = 1, size(this % parts)
+       call this % part_inputs(p, x, nu, given)
+       associate (part => this % parts(p))
+         call part % explicit_jacobian(part % unknown_vertices, given, 1, rp, cp, wp, defined)
+       end associate
+       associate (m => this % maps(p))
+         entered = m % added(rp)
+         r = [r, pack(m % joined(rp), entered)]
+         c = [c, pack(m % joined(cp), entered)]
+         w = [w, pack(wp, entered)]
+       end associate
+    end do
+    call combine_triples(this % unknowns, this % unknowns, r, c, w, rows, columns, weights)
+
+  end subroutine joined_triples
+
+  !===================================================================!
+  ! Applies the partial action of a join along the variations: each
+  ! part's partial along the variations read through its map, a
+  ! direction in the state at the part's unknowns and one in the design
+  ! on the part's slice, each row it adds summed into the joined row
+  !===================================================================!
+
+  subroutine joined_partial(this, inputs, variations, output)
+
+    class(residual_operator) , intent(in)    :: this
+    type(binding)            , intent(in)    :: inputs(:)
+    type(variation)          , intent(in)    :: variations(:)
+    class(field), allocatable, intent(inout) :: output
+
+    type(binding)  , allocatable :: given(:)
+    type(variation), allocatable :: along(:)
+    type(stored_field)           :: state
+    type(typed_field_domain)     :: domain
+    class(field)   , allocatable :: part_output
+    real(dp)       , allocatable :: x(:), nu(:), v(:), r(:), rp(:)
+    integer                      :: p, i, k
+
+    call this % state_of(inputs, x, state)
+    call this % design_of(inputs, nu)
+    allocate(r(this % unknowns), source=0.0_dp)
+    allocate(along(size(variations)))
+    do p = 1, size(this % parts)
+       call this % part_inputs(p, x, nu, given)
+       associate (m => this % maps(p), part => this % parts(p))
+         do k = 1, size(variations)
+            call variations(k) % direction(v)
+            if (variations(k) % argument_is(this % argument(1))) then
+               domain   = part % state_fields()
+               along(k) = variation(part % argument(1), domain % direction(v(m % joined)))
+            else
+               domain   = part % design_fields()
+               along(k) = variation(part % argument(2), domain % direction(v(m % design_first:m % design_first &
+                    & + m % design_count - 1)))
+            end if
+         end do
+         call part % partial_action(part % unknown_vertices, given, along, part_output)
+         call part_output % real_vector(rp)
+         do i = 1, size(rp)
+            if (m % added(i)) r(m % joined(i)) = r(m % joined(i)) + rp(i)
+         end do
+       end associate
+    end do
+    call this % placed_output(r, output)
+
+  end subroutine joined_partial
+
+  !===================================================================!
   ! Returns every rule's partial at the points along the variations,
   ! each restated on the rules' own arguments; without physics, no
   ! column
@@ -2243,7 +2875,7 @@ contains
 
   subroutine physics_tangent(this, inputs, variations, x, governing)
 
-    class(residual_operator), intent(in)  :: this
+    class(point_residual)   , intent(in)  :: this
     type(binding)           , intent(in)  :: inputs(:)
     type(variation)         , intent(in)  :: variations(:)
     real(dp)                , intent(in)  :: x(:)
@@ -2278,7 +2910,7 @@ contains
 
   function physics_variation(this, given) result(at_points)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     type(variation)         , intent(in) :: given
     type(variation)                      :: at_points
 
@@ -2327,7 +2959,7 @@ contains
 
   function constrain(this, free, values) result(sub)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     integer                 , intent(in) :: free(:)
     real(dp)                , intent(in) :: values(:)
     type(residual_operator)              :: sub
@@ -2407,7 +3039,7 @@ contains
 
   function selected_points(this, free) result(points)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     integer                 , intent(in) :: free(:)
     integer, allocatable                 :: points(:)
 
@@ -2461,7 +3093,7 @@ contains
 
   function linearize(this, input_graph, inputs, rhs, transposed, version_number) result(lin)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     class(directed_graph)   , intent(in) :: input_graph
     type(binding)           , intent(in) :: inputs(:)
     real(dp)                , intent(in) :: rhs(:)
@@ -2520,7 +3152,7 @@ contains
 
   pure function formed_at_sites(this, x, along) result(y)
 
-    class(residual_operator), intent(in)           :: this
+    class(point_residual)   , intent(in)           :: this
     real(dp)                , intent(in)           :: x(:)
     integer                 , intent(in), optional :: along
     real(dp), allocatable                          :: y(:)
@@ -2565,7 +3197,7 @@ contains
 
   pure function design_at_sites(this, v) result(w)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     real(dp)                , intent(in) :: v(:)
     real(dp), allocatable                :: w(:)
 
@@ -2595,7 +3227,7 @@ contains
 
   pure subroutine tested_into(this, governing, r)
 
-    class(residual_operator), intent(in)    :: this
+    class(point_residual)   , intent(in)    :: this
     real(dp)                , intent(in)    :: governing(:,:)
     real(dp)                , intent(inout) :: r(:)
 
@@ -2636,7 +3268,7 @@ contains
 
   integer function projected_count(this) result(count)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
 
     integer , allocatable :: offsets(:), slot(:,:), columns_of(:), first(:), column(:)
     integer               :: nodes, nk
@@ -2663,7 +3295,7 @@ contains
 
   subroutine projected_columns(this, offsets, slot, columns_of, first, column)
 
-    class(residual_operator), intent(in)  :: this
+    class(point_residual)   , intent(in)  :: this
     integer , allocatable   , intent(out) :: offsets(:), slot(:,:), columns_of(:), first(:), column(:)
 
     integer , allocatable :: reads(:), place(:)
@@ -2772,7 +3404,7 @@ contains
 
   subroutine projected_triples(this, x, nu, is_fixed, r, c, w, num_triples)
 
-    class(residual_operator), intent(in)    :: this
+    class(point_residual)   , intent(in)    :: this
     real(dp)                , intent(in)    :: x(:), nu(:)
     logical                 , intent(in)    :: is_fixed(:)
     integer                 , intent(inout) :: r(:), c(:)
@@ -2909,7 +3541,7 @@ contains
 
   subroutine projected_edges(this, heads, tails)
 
-    class(residual_operator), intent(in)    :: this
+    class(point_residual)   , intent(in)    :: this
     integer , allocatable   , intent(inout) :: heads(:), tails(:)
 
     integer , allocatable :: offsets(:), h(:), t(:)
@@ -2960,7 +3592,7 @@ contains
 
   function projected_part(this, place_of, owned) result(sub)
 
-    class(residual_operator), intent(in) :: this
+    class(point_residual)   , intent(in) :: this
     ! the part's point of each point, zero outside the part, and
     ! whether the part owns it
     integer                 , intent(in) :: place_of(:)

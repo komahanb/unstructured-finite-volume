@@ -216,6 +216,7 @@ module multibody_dynamics
 
   use util_precision      , only : dp
   use util_string         , only : string
+  use token_identity      , only : token
   use relation_binary     , only : ragged
   use operation_manifold  , only : continuous_manifold, discrete_manifold
   use operation_field     , only : continuous_field, discrete_field, integral, sin, cos, &
@@ -330,12 +331,14 @@ module multibody_dynamics
      type(continuous_field), allocatable :: guess(:)
      ! the bodies, the velocities stated of each - of its centre and its
      ! angular velocity - the row of its velocity in the initial data,
-     ! and whether the joints corrected it; the rates of the joints'
+     ! and whether the joints corrected it; the velocity and the angular
+     ! velocity each body's estimate continues; the rates of the joints'
      ! conditions at the first instant, and the bodies each reads
      type(rigid_body), allocatable :: bodies(:)
      real(dp), allocatable :: stated_velocity(:,:)
      integer , allocatable :: velocity_row(:)
      logical , allocatable :: corrected(:)
+     real(dp), allocatable :: estimated_velocity(:,:)
      real(dp), allocatable :: rate(:,:), explicit(:)
      integer , allocatable :: rate_bodies(:,:)
      ! the joints, in the order stated
@@ -353,11 +356,13 @@ module multibody_dynamics
      type(continuous_field), allocatable :: root(:)
      ! the Lagrangian of each body, of each elastic part and of each
      ! joint, the n-th of each kind its n-th declared, and the owner of
-     ! each in the order declared, its kind and its number
+     ! each in the order declared, its kind and its number, and the
+     ! manifold it is stated on
      type(rigid_body_lagrangian)  , allocatable :: body_lagrangians(:)
      type(elastic_body_lagrangian), allocatable :: part_lagrangians(:)
      type(joint_lagrangian)       , allocatable :: joint_lagrangians(:)
      integer                      , allocatable :: declared(:,:)
+     type(token)                  , allocatable :: declared_on(:)
      ! the bodies drawn, and the surface of each; the elastic parts
      ! drawn, by their numbers, and the surface of each
      type(rigid_body), allocatable :: drawn(:)
@@ -375,6 +380,8 @@ module multibody_dynamics
      procedure :: action
      procedure :: rate_of
      procedure :: estimate
+     procedure :: initial_data
+     procedure :: root_conditions
      procedure, private :: time_unknown
      procedure :: draw_with
      procedure :: draw_elastic_with
@@ -415,13 +422,69 @@ contains
     allocate(this % initial(0), this % guess(0), this % drawn(0), this % surfaces(0))
     allocate(this % root(0), this % parts(0), this % drawn_parts(0), this % part_surfaces(0))
     allocate(this % bodies(0), this % stated_velocity(6, 0), this % velocity_row(0), this % corrected(0), &
-         & this % rate(12, 0), this % explicit(0), this % rate_bodies(2, 0), this % joints(0))
+         & this % estimated_velocity(6, 0), this % rate(12, 0), this % explicit(0), this % rate_bodies(2, 0), &
+         & this % joints(0))
     allocate(this % coordinate(0), this % velocity(0), this % acceleration(0), this % condition(0), &
          & this % reaction(0), this % deformation(0))
     allocate(this % body_lagrangians(0), this % part_lagrangians(0), this % joint_lagrangians(0), &
-         & this % declared(2, 0))
+         & this % declared(2, 0), this % declared_on(0))
 
   end function create_mechanism
+
+  !===================================================================!
+  ! The estimate of a rigid body's coordinates, their velocities and
+  ! their accelerations on a manifold of its time t: the initial motion
+  ! continued, the rotation by the angle |w| t about the axis a = w/|w|
+  ! through the origin of its axes and the translation v t,
+  !
+  !      u(t)   = v t + (cos(|w| t) - 1) r + sin(|w| t) a x c
+  !      eta(t) = cos(|w| t / 2),     eps(t) = a sin(|w| t / 2)
+  !
+  ! c its centre and r = c - a (a.c) the centre's distance from the
+  ! axis; the seven coordinates, then their velocities, then their
+  ! accelerations. Where w is zero, the translation alone.
+  !===================================================================!
+
+  function continued_motion(omega, t, centre, v, w) result(guessed)
+
+    type(continuous_manifold), intent(in) :: omega
+    type(continuous_field)   , intent(in) :: t
+    real(dp)                 , intent(in) :: centre(3), v(3), w(3)
+    type(continuous_field)                :: guessed(21)
+
+    type(continuous_field) :: zero, unit, theta
+    real(dp) :: speed, axis(3), turned(3), radial(3)
+    integer  :: k
+
+    zero  = continuous_field(omega, [0.0_dp])
+    unit  = continuous_field(omega, [1.0_dp])
+    speed = norm2(w)
+    if (speed > 0.0_dp) then
+       axis   = w / speed
+       turned = cross_product(axis, centre)
+       radial = centre - axis * dot_product(axis, centre)
+       theta  = speed * t
+       do k = 1, 3
+          guessed(k)      = v(k) * t + (cos(theta) - 1.0_dp) * radial(k) + turned(k) * sin(theta)
+          guessed(7 + k)  = v(k) + speed * (turned(k) * cos(theta) - radial(k) * sin(theta))
+          guessed(14 + k) = -speed**2 * (radial(k) * cos(theta) + turned(k) * sin(theta))
+          guessed(4 + k)  = axis(k) * sin(theta / 2.0_dp)
+          guessed(11 + k) = (speed / 2.0_dp) * axis(k) * cos(theta / 2.0_dp)
+          guessed(18 + k) = -(speed**2 / 4.0_dp) * axis(k) * sin(theta / 2.0_dp)
+       end do
+       guessed(4)  = cos(theta / 2.0_dp)
+       guessed(11) = -(speed / 2.0_dp) * sin(theta / 2.0_dp)
+       guessed(18) = -(speed**2 / 4.0_dp) * cos(theta / 2.0_dp)
+    else
+       guessed = zero
+       do k = 1, 3
+          guessed(k)     = v(k) * t
+          guessed(7 + k) = v(k) * unit
+       end do
+       guessed(4) = unit
+    end if
+
+  end function continued_motion
 
   !===================================================================!
   ! A BODY of the mechanism: its coordinates, their velocities and
@@ -453,12 +516,12 @@ contains
     real(dp)                 , intent(in)    :: centre(3), mass, inertia(3,3)
     real(dp)                 , intent(in), optional :: velocity(3), angular_velocity(3)
 
-    type(continuous_field) :: zero, unit, theta, coordinates(7), guessed(21)
+    type(continuous_field) :: zero, coordinates(7), guessed(21)
     type(continuous_field) :: density, c, rate, slope(7), kinematics(7), rates(7), motion(7)
     type(continuous_residual) :: law(4)
     type(rigid_body_lagrangian) :: L
     type(expression) :: form
-    real(dp) :: v(3), w(3), speed, axis(3), start(3), turned(3), radial(3), weight(7)
+    real(dp) :: v(3), w(3), start(3), weight(7)
     character(len=32) :: names(7)
     character(len=1), parameter :: digit(3) = ['1', '2', '3']
     logical :: reads(7), begun
@@ -538,7 +601,7 @@ contains
     L % continuous_lagrangian = L % kinematics * law(1) + L % rates * law(2) + L % motion * law(3) &
          &                    + L % levels * law(4)
     this % body_lagrangians = [this % body_lagrangians, L]
-    call record_owner(this, OWNER_BODY, b % number)
+    call record_owner(this, OWNER_BODY, b % number, omega)
 
     ! the initial data: at rest in the reference configuration but for
     ! the velocity of the centre and the rate of the rotation, stated
@@ -552,36 +615,11 @@ contains
          & (b % velocity(k) - start(k), k = 1, 3), b % velocity(4), &
          & (b % velocity(4 + k) - w(k) / 2.0_dp, k = 1, 3), b % norm_mu, b % norm_nu]
 
-    ! the estimate: the initial motion continued, the rotation by the
-    ! angle |w| t about w and the translation v t, with its velocities
+    ! the estimate: the initial motion continued, with its velocities
     ! and accelerations
-    zero = continuous_field(omega, [0.0_dp])
-    unit = continuous_field(omega, [1.0_dp])
-    speed = norm2(w)
-    if (speed > 0.0_dp) then
-       axis   = w / speed
-       turned = cross_product(axis, centre)
-       radial = centre - axis * dot_product(axis, centre)
-       theta  = speed * this % t
-       do k = 1, 3
-          guessed(k)      = v(k) * this % t + (cos(theta) - 1.0_dp) * radial(k) + turned(k) * sin(theta)
-          guessed(7 + k)  = v(k) + speed * (turned(k) * cos(theta) - radial(k) * sin(theta))
-          guessed(14 + k) = -speed**2 * (radial(k) * cos(theta) + turned(k) * sin(theta))
-          guessed(4 + k)  = axis(k) * sin(theta / 2.0_dp)
-          guessed(11 + k) = (speed / 2.0_dp) * axis(k) * cos(theta / 2.0_dp)
-          guessed(18 + k) = -(speed**2 / 4.0_dp) * axis(k) * sin(theta / 2.0_dp)
-       end do
-       guessed(4)  = cos(theta / 2.0_dp)
-       guessed(11) = -(speed / 2.0_dp) * sin(theta / 2.0_dp)
-       guessed(18) = -(speed**2 / 4.0_dp) * cos(theta / 2.0_dp)
-    else
-       guessed = zero
-       do k = 1, 3
-          guessed(k)     = v(k) * this % t
-          guessed(7 + k) = v(k) * unit
-       end do
-       guessed(4) = unit
-    end if
+    this % estimated_velocity = reshape([this % estimated_velocity, v, w], [6, b % number])
+    zero    = continuous_field(omega, [0.0_dp])
+    guessed = continued_motion(omega, this % t, centre, v, w)
     this % guess = [this % guess, guessed, zero, zero, zero]
     this % bodies = [this % bodies, b]
 
@@ -713,7 +751,7 @@ contains
     end do
     this % joints = [this % joints, added]
     this % joint_lagrangians = [this % joint_lagrangians, L]
-    call record_owner(this, OWNER_JOINT, size(this % joint_lagrangians))
+    call record_owner(this, OWNER_JOINT, size(this % joint_lagrangians), omega)
     n = size(this % explicit) + size(conditions % explicit)
     this % rate        = reshape([this % rate, conditions % rate], [12, n])
     this % explicit    = [this % explicit, conditions % explicit]
@@ -949,6 +987,18 @@ contains
   ! clamp is zero at each level, its fields, their rates and their
   ! accelerations; it begins at rest in the body's axes, and its
   ! estimate is zero.
+  !
+  ! On a manifold of its own, of the body's time, the part reads the
+  ! body by pullbacks of its coordinates, their velocities and their
+  ! accelerations, whose laws are the body's own manifold's: its
+  ! Lagrangian adds nothing in the rows of the coordinates and the
+  ! velocities and its reactions in the rows of the accelerations, each
+  ! paired with a multiplier of its manifold named as the body's, and
+  ! the join of the images of the two manifolds adds them into the
+  ! body's rows (joined_residual),
+  !
+  !      q, v    0                                      <body>_kinematics, _rates
+  !      w       integral of dL/dq - D(dL/dv)           <body>_motion
   !===================================================================!
 
   subroutine elastic(this, omega, body, b, root, axes)
@@ -960,13 +1010,15 @@ contains
     real(dp)                 , intent(in)    :: root(3), axes(3,3)
 
     type(elastic_part) :: part
+    type(mechanism) :: frame
+    type(rigid_body) :: carrier
     type(continuous_field) :: position(3), centre(3), p(3), rate, turning(3), body_rate(3), own(3), energy
-    type(continuous_field) :: zero, inertia, coordinates(7), reactions(7)
+    type(continuous_field) :: zero, inertia, coordinates(7), reactions(7), kinematics, rates, motion
     type(continuous_field), allocatable :: rows(:)
-    type(continuous_residual) :: law(2)
+    type(continuous_residual) :: law(3)
     type(elastic_body_lagrangian) :: L
     type(expression) :: form
-    logical :: stated
+    logical :: stated, pulled
     integer :: k, i, j, n
 
     part % body = body
@@ -976,23 +1028,56 @@ contains
     n = size(body % unknowns)
     this % deformation = [this % deformation, body % unknowns]
 
+    ! the body as the part reads it, and the mechanism on the part's
+    ! manifold that forms the rates there: on the body's manifold, the
+    ! body and the mechanism's own unknowns; on a manifold of its own,
+    ! the pullbacks of the body's unknowns and the part's deformation
+    pulled  = .not. b % u(1) % on % matches(omega % identity)
+    carrier = b
+    if (pulled) then
+       frame = mechanism(omega % coordinate('t'), this % gravity)
+       do k = 1, 3
+          carrier % u(k) = omega % pullback(b % u(k))
+       end do
+       carrier % eta = omega % pullback(b % eta)
+       do k = 1, 3
+          carrier % eps(k) = omega % pullback(b % eps(k))
+       end do
+       do k = 1, 7
+          carrier % velocity(k) = omega % pullback(b % velocity(k))
+       end do
+       do k = 1, 7
+          carrier % acceleration(k) = omega % pullback(b % acceleration(k))
+       end do
+       frame % coordinate   = [carrier % u, carrier % eta, carrier % eps]
+       frame % velocity     = carrier % velocity
+       frame % acceleration = carrier % acceleration
+       frame % deformation  = body % unknowns
+    else
+       frame = mechanism(this % t, this % gravity)
+       frame % coordinate   = this % coordinate
+       frame % velocity     = this % velocity
+       frame % acceleration = this % acceleration
+       frame % deformation  = this % deformation
+    end if
+
     ! its point and where the body moves it; the kinetic energy of the
     ! point and that of the turning
     position = body % position()
     do k = 1, 3
        centre(k) = root(k) + axes(k, 1) * position(1) + axes(k, 2) * position(2) + axes(k, 3) * position(3)
     end do
-    p = b % moved(centre)
-    rate   = this % rate_of(p(1))
+    p = carrier % moved(centre)
+    rate   = frame % rate_of(p(1))
     energy = rate * rate
     do k = 2, 3
-       rate   = this % rate_of(p(k))
+       rate   = frame % rate_of(p(k))
        energy = energy + rate * rate
     end do
     energy    = (body % mass / 2.0_dp) * energy
-    body_rate = b % angular_velocity()
+    body_rate = carrier % angular_velocity()
     do j = 1, 3
-       if (body % turning(j)) own(j) = body % rotation(j) % derivative([this % t])
+       if (body % turning(j)) own(j) = body % rotation(j) % derivative([frame % t])
     end do
     do k = 1, 3
        turning(k) = body_rate(k)
@@ -1034,59 +1119,76 @@ contains
     allocate(rows(n))
     do k = 1, n
        rows(k) = energy % stationarity(body % unknowns(k), body % coordinate) &
-            &  - this % rate_of(energy % partial(body % unknowns(k) % derivative([this % t])))
+            &  - frame % rate_of(energy % partial(body % unknowns(k) % derivative([frame % t])))
     end do
     zero        = continuous_field(omega, [0.0_dp])
-    coordinates = [b % u, b % eta, b % eps]
+    coordinates = [carrier % u, carrier % eta, carrier % eps]
     form        = jet_form(energy % component(1))
     do k = 1, 7
        reactions(k) = zero
        if (form % highest_order_read(coordinates(k) % index(1)) < 0 .and. &
-            & form % highest_order_read(b % velocity(k) % index(1)) < 0) cycle
-       reactions(k) = integral(energy % partial(coordinates(k)) - this % rate_of(energy % partial(b % velocity(k))), &
-            &                  over=omega % space())
+            & form % highest_order_read(carrier % velocity(k) % index(1)) < 0) cycle
+       reactions(k) = integral(energy % partial(coordinates(k)) &
+            &                  - frame % rate_of(energy % partial(carrier % velocity(k))), over=omega % space())
     end do
     law(1) = continuous_residual(omega, rows)
     law(2) = continuous_residual(omega, reactions)
     L % deformation = law(1) % multiplier(multiplier_name(body % name, 'deformation'))
-    L % continuous_lagrangian = L % deformation * law(1) + this % body_lagrangians(b % number) % motion * law(2)
+    if (pulled) then
+       law(3)     = continuous_residual(omega, [(zero, k = 1, 7)])
+       kinematics = law(3) % multiplier(multiplier_name(b % name, 'kinematics'))
+       rates      = law(3) % multiplier(multiplier_name(b % name, 'rates'))
+       motion     = law(2) % multiplier(multiplier_name(b % name, 'motion'))
+       L % continuous_lagrangian = L % deformation * law(1) + kinematics * law(3) + rates * law(3) + motion * law(2)
+    else
+       L % continuous_lagrangian = L % deformation * law(1) + this % body_lagrangians(b % number) % motion * law(2)
+    end if
     this % part_lagrangians = [this % part_lagrangians, L]
-    call record_owner(this, OWNER_PART, size(this % part_lagrangians))
+    call record_owner(this, OWNER_PART, size(this % part_lagrangians), omega)
 
     ! at the first instant at rest in the body's axes and not
     ! accelerated there, so that its law of motion gives its
     ! equilibrium in the turning body, stretched and bent by the
     ! turning and by gravity; its clamp zero at the root at each level,
     ! the fields, their rates and their accelerations; the estimate
-    ! zero
+    ! zero, and that of each pullback the body's estimate on the time
+    ! of the part's manifold, at every point of its space as at the
+    ! first, where the pullback is the body's unknown
     do k = 1, n
-       this % initial = [this % initial, body % unknowns(k) % derivative([this % t])]
+       this % initial = [this % initial, body % unknowns(k) % derivative([frame % t])]
     end do
     do k = 1, n
-       this % initial = [this % initial, body % unknowns(k) % derivative([this % t, this % t])]
+       this % initial = [this % initial, body % unknowns(k) % derivative([frame % t, frame % t])]
     end do
     do k = 1, size(body % clamp)
        this % root = [this % root, body % clamp(k)]
     end do
     do k = 1, size(body % clamp)
-       this % root = [this % root, body % clamp(k) % derivative([this % t])]
+       this % root = [this % root, body % clamp(k) % derivative([frame % t])]
     end do
     do k = 1, size(body % clamp)
-       this % root = [this % root, body % clamp(k) % derivative([this % t, this % t])]
+       this % root = [this % root, body % clamp(k) % derivative([frame % t, frame % t])]
     end do
     zero = continuous_field(omega, [0.0_dp])
     do k = 1, n
        this % guess = [this % guess, zero]
     end do
+    if (pulled) then
+       this % guess = [this % guess, continued_motion(omega, frame % t, b % centre, &
+            & this % estimated_velocity(1:3, b % number), this % estimated_velocity(4:6, b % number))]
+    end if
 
   end subroutine elastic
 
   ! records the owner of the latest Lagrangian of a mechanism, its kind
-  ! and its number among the owners of its kind
-  subroutine record_owner(this, kind, number)
-    type(mechanism), intent(inout) :: this
-    integer        , intent(in)    :: kind, number
-    this % declared = reshape([this % declared, kind, number], [2, size(this % declared, 2) + 1])
+  ! and its number among the owners of its kind, and the manifold the
+  ! Lagrangian is stated on
+  subroutine record_owner(this, kind, number, omega)
+    type(mechanism)          , intent(inout) :: this
+    integer                  , intent(in)    :: kind, number
+    type(continuous_manifold), intent(in)    :: omega
+    this % declared    = reshape([this % declared, kind, number], [2, size(this % declared, 2) + 1])
+    this % declared_on = [this % declared_on, omega % identity]
   end subroutine record_owner
 
   ! the name of a multiplier of a mechanism, its owner's name and the
@@ -1110,17 +1212,30 @@ contains
   ! the initial data and the conditions at the roots paired, it is the
   ! Lagrangian of the motion's sensitivities. A sum of two Lagrangians
   ! copies the pairings of both, so that the sum is taken by halves,
-  ! each pairing copied once at each level of the halving. Invalid
-  ! input: a mechanism of no body.
+  ! each pairing copied once at each level of the halving. Given a
+  ! manifold, the sum of those stated on it, the Lagrangian of a
+  ! mechanism whose bodies and parts lie on several manifolds of one
+  ! time being one on each, discretized each by its own method and
+  ! joined (joined_residual). Invalid input: a mechanism of no body, or
+  ! no Lagrangian stated on the manifold given.
   !===================================================================!
 
-  function lagrangian(this) result(L)
+  function lagrangian(this, omega) result(L)
 
-    class(mechanism), intent(in) :: this
+    class(mechanism)         , intent(in)           :: this
+    type(continuous_manifold), intent(in), optional :: omega
     type(continuous_lagrangian) :: L
 
+    integer, allocatable :: chosen(:)
+    integer :: k
+
     if (size(this % declared, 2) == 0) error stop 'multibody_dynamics: a mechanism has a body'
-    L = halves(1, size(this % declared, 2))
+    chosen = [(k, k = 1, size(this % declared, 2))]
+    if (present(omega)) then
+       chosen = pack(chosen, [(this % declared_on(k) % matches(omega % identity), k = 1, size(chosen))])
+       if (size(chosen) == 0) error stop 'multibody_dynamics: the mechanism states no Lagrangian on the manifold'
+    end if
+    L = halves(1, size(chosen))
 
   contains
 
@@ -1136,8 +1251,8 @@ contains
          summed = halves(first, middle) + halves(middle + 1, last)
          return
       end if
-      associate (n => this % declared(2, first))
-        select case (this % declared(1, first))
+      associate (n => this % declared(2, chosen(first)))
+        select case (this % declared(1, chosen(first)))
         case (OWNER_BODY)
            summed = this % body_lagrangians(n) % continuous_lagrangian
         case (OWNER_PART)
@@ -1180,6 +1295,7 @@ contains
 
     form = jet_form(term % component(1))
     do k = 1, size(this % deformation)
+       if (.not. this % deformation(k) % on % matches(term % on)) cycle
        if (form % highest_order_read(this % deformation(k) % index(1)) >= 0) then
           error stop 'multibody_dynamics: a term of the action reads the coordinates of the bodies, not an elastic &
                &part''s deformation, whose density is the part''s own'
@@ -1221,7 +1337,7 @@ contains
   !
   ! the total derivative along time with q_t and v_t read as v and w,
   ! which they equal on every compatible motion. Each partial is formed
-  ! only in an unknown the field reads.
+  ! only in an unknown of the field's manifold that the field reads.
   !===================================================================!
 
   function rate_of(this, e) result(d)
@@ -1238,6 +1354,7 @@ contains
     begun = .false.
     if (e % component(1) % num_position_coordinates() > 0) call accumulate(d, e % partial(this % t), begun)
     do j = 1, size(this % coordinate)
+       if (.not. this % coordinate(j) % on % matches(e % on)) cycle
        if (form % highest_order_read(this % coordinate(j) % index(1)) >= 0) then
           call accumulate(d, e % partial(this % coordinate(j)) * this % velocity(j), begun)
        end if
@@ -1246,6 +1363,7 @@ contains
        end if
     end do
     do j = 1, size(this % deformation)
+       if (.not. this % deformation(j) % on % matches(e % on)) cycle
        o = form % highest_order_read(this % deformation(j) % index(1))
        associate (f => this % deformation(j))
          if (o >= 0) call accumulate(d, e % partial(f) * f % derivative([this % t]), begun)
@@ -1294,13 +1412,43 @@ contains
     u = omega % unknown(name, arguments)
   end function time_unknown
 
-  ! the estimate: the tuple of the unknowns' estimates
+  ! the estimate on a manifold: the tuple of the estimates of its
+  ! unknowns
   function estimate(this, omega) result(tuple)
     class(mechanism)         , intent(in) :: this
     type(continuous_manifold), intent(in) :: omega
     type(continuous_field) :: tuple
-    tuple = continuous_field(omega, this % guess)
+    tuple = continuous_field(omega, on_manifold(this % guess, omega))
   end function estimate
+
+  ! the initial data stated on a manifold, of its bodies, its joints and
+  ! its elastic parts
+  function initial_data(this, omega) result(fields)
+    class(mechanism)         , intent(in) :: this
+    type(continuous_manifold), intent(in) :: omega
+    type(continuous_field), allocatable :: fields(:)
+    fields = on_manifold(this % initial, omega)
+  end function initial_data
+
+  ! the conditions at the roots of the elastic parts on a manifold
+  function root_conditions(this, omega) result(fields)
+    class(mechanism)         , intent(in) :: this
+    type(continuous_manifold), intent(in) :: omega
+    type(continuous_field), allocatable :: fields(:)
+    fields = on_manifold(this % root, omega)
+  end function root_conditions
+
+  ! the fields of a list that are stated on a manifold, in their order
+  function on_manifold(fields, omega) result(chosen)
+    type(continuous_field)   , intent(in) :: fields(:)
+    type(continuous_manifold), intent(in) :: omega
+    type(continuous_field), allocatable :: chosen(:)
+    integer :: k
+    allocate(chosen(0))
+    do k = 1, size(fields)
+       if (fields(k) % on % matches(omega % identity)) chosen = [chosen, fields(k)]
+    end do
+  end function on_manifold
 
   !===================================================================!
   ! THE DRAWING: a body drawn with a surface, and a blade as a beam

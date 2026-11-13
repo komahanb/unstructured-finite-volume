@@ -100,12 +100,13 @@ module operation_lagrangian
   use operation_minimization            , only : system_solution, rows_evaluated
   use operation_residual_operator       , only : residual_operator, projection, stationarities, chain_block, lower_bounds
   use operation_residual_operator       , only : origin, HISTORY_MOMENTS, OWN_MOMENTS, EVERY_MOMENT
+  use operation_residual_operator       , only : joined_rows, part_map
 
   implicit none
 
   private
   public :: continuous_residual, discrete_residual, continuous_lagrangian, discrete_lagrangian
-  public :: minimize_together
+  public :: minimize_together, joined_lagrangian, joined_residual
   public :: equidistribution
   public :: operator(+), operator(*)
 
@@ -275,6 +276,18 @@ module operation_lagrangian
   end type chain_state
 
   !-------------------------------------------------------------------!
+  ! Type that models the state of the march of a join: the state of
+  ! each part and, at the block in hand, each part's rows and the map
+  ! of its unknowns into the join's
+  !-------------------------------------------------------------------!
+
+  type, extends(march_state) :: joined_state
+     type(chain_state), allocatable :: part(:)
+     type(chain_block), allocatable :: block(:)
+     type(part_map)   , allocatable :: maps(:)
+  end type joined_state
+
+  !-------------------------------------------------------------------!
   ! Type that models the equidistribution, a placement of the instants
   ! of a discrete image of L in place of their positions: the count of
   ! the instants of the manifold's image, the instants moved by
@@ -441,12 +454,20 @@ module operation_lagrangian
      ! the laws of the physics and the unknowns they read: an arc from
      ! the f-th unknown to the i-th equation where the equation reads it
      type(bipartite_digraph)                      :: connectivity
+     ! The parts of a join, each a discrete Lagrangian on the points of
+     ! a manifold of its own, at the instants and on the chain of blocks
+     ! of the others: block b of the join is the rows of every part's
+     ! block b on one set of unknowns (joined_rows). Unallocated, the
+     ! discretization is on the one manifold of its points.
+     class(minimand)                , allocatable :: parts(:)
 
    contains
 
      ! The minimization, the placement of the instants, the pool of
      ! families and the design
-     procedure :: minimize
+     procedure, private :: minimize_field
+     procedure, private :: minimize_fields
+     generic :: minimize => minimize_field, minimize_fields
      procedure, private :: time_disagreement
      procedure, private :: chain_of_enrichment
      procedure, private :: placement_iteration
@@ -839,7 +860,10 @@ contains
   ! Marks the unknowns the laws read, and the objective where present,
   ! among those the manifold of the physics, term physics, declares:
   ! reads(f) where the f-th is read, nf the highest read, within reads
-  ! or past it
+  ! or past it. A pullback is read whether or not a law reads it: its
+  ! value is that of the unknown it pulls back, and its row is the
+  ! row of that unknown, to which the law paired with the pullback
+  ! here adds, a zero where the physics of this manifold adds none.
   !===================================================================!
 
   subroutine read_unknowns(term, physics, reads, nf, objective)
@@ -850,7 +874,7 @@ contains
     integer               , intent(out)             :: nf
     type(continuous_field), intent(in)   , optional :: objective
 
-    integer :: k, i
+    integer :: k, i, f
 
     allocate(reads(term(physics) % manifold % num_unknowns), source=.false.)
     nf = 0
@@ -860,6 +884,15 @@ contains
        end do
     end do
     if (present(objective)) call mark_reads(objective, reads, nf)
+    associate (m => term(physics) % manifold)
+      if (allocated(m % pulled_back)) then
+         do f = 1, min(size(reads), size(m % pulled_back))
+            if (.not. m % pulled_back(f)) cycle
+            reads(f) = .true.
+            nf       = max(nf, f)
+         end do
+      end if
+    end associate
 
   end subroutine read_unknowns
 
@@ -1594,20 +1627,27 @@ contains
   ! own chain, the i-th law of the physics the row of the i-th unknown
   ! (united_terms). The points, the approximation along space and the
   ! placement are those of the first; the second shares them, and at
-  ! most one states the objective.
+  ! most one states the objective. On the points of two manifolds, or
+  ! where either is a join, the sum is their join (joined_lagrangian).
   !
   !      L1_h + L2_h + Lc_h       the laws of u1, u2 and f in that order
+  !      L_T,h + L_B,h            the join of the parts on T_h and B_h
   !===================================================================!
 
-  function discrete_sum(a, b) result(this)
+  recursive function discrete_sum(a, b) result(this)
 
     class(discrete_lagrangian), intent(in) :: a, b
     type(discrete_lagrangian)              :: this
 
     integer :: k
 
-    if (.not. a % points % identity % matches(b % points % identity) .or. &
-         & a % points % num_instants() /= b % points % num_instants()) then
+    if (allocated(a % parts) .or. allocated(b % parts) .or. .not. a % points % identity % matches(b % points % identity)) then
+       call part_added(this, a)
+       call part_added(this, b)
+       call joined_checked(this)
+       return
+    end if
+    if (a % points % num_instants() /= b % points % num_instants()) then
        error stop 'operation_lagrangian: discrete Lagrangians are summed on the points of one manifold'
     end if
     if (any([(a % points % instant(k) /= b % points % instant(k), k = 1, a % points % num_instants())]) .or. &
@@ -1628,6 +1668,195 @@ contains
     end if
 
   end function discrete_sum
+
+  !===================================================================!
+  ! Returns the join of discrete Lagrangians on manifolds of one time,
+  ! in the order of the terms: the terms on the points of one manifold
+  ! summed into one part, a join entering by its parts. Of one term,
+  ! the join of that term alone. Every part is at the instants and on
+  ! the chain of blocks of the first, and reads its design.
+  !
+  !      [L_T,h, L_B,h]    the join of the parts on T_h and on B_h
+  !===================================================================!
+
+  function joined_lagrangian(terms) result(this)
+
+    class(discrete_lagrangian), intent(in) :: terms(:)
+    type(discrete_lagrangian)              :: this
+
+    integer :: k
+
+    if (size(terms) == 0) error stop 'operation_lagrangian: a join has one part at least'
+    do k = 1, size(terms)
+       call part_added(this, terms(k))
+    end do
+    call joined_checked(this)
+
+  end function joined_lagrangian
+
+  !===================================================================!
+  ! Returns the join of discrete residuals on manifolds of one time, in
+  ! the order of the terms, one on the points of each manifold, a join
+  ! entering by its parts
+  !
+  !      [R_T,h, R_B,h]    the join of the parts on T_h and on B_h
+  !===================================================================!
+
+  function joined_residual(terms) result(this)
+
+    class(discrete_residual), intent(in) :: terms(:)
+    type(discrete_residual)              :: this
+
+    integer :: k
+
+    if (size(terms) == 0) error stop 'operation_lagrangian: a join has one part at least'
+    do k = 1, size(terms)
+       call part_added(this, terms(k))
+    end do
+    call joined_checked(this)
+
+  end function joined_residual
+
+  !===================================================================!
+  ! Adds a discretization to a join: a part of its own after the
+  ! others, or, a discrete Lagrangian on the points of a part's
+  ! manifold, summed into that part by their terms as stated; a join
+  ! enters by its parts. Each part is stored as a discrete Lagrangian,
+  ! its terms as stated those of a discrete Lagrangian added, none
+  ! those of a discrete residual, whose bindings are the
+  ! discretization's either way.
+  !===================================================================!
+
+  recursive subroutine part_added(this, term)
+
+    class(discretization)     , intent(inout) :: this
+    class(discretization)     , intent(in)    :: term
+
+    class(minimand), allocatable :: previous(:)
+    type(discrete_lagrangian)    :: one
+    integer                      :: p, n
+
+    if (allocated(term % parts)) then
+       select type (inner => term % parts)
+       type is (discrete_lagrangian)
+          do p = 1, size(inner)
+             call part_added(this, inner(p))
+          end do
+       end select
+       return
+    end if
+    ! the term's discretization, and its terms as stated where it is a
+    ! discrete Lagrangian
+    one % discretization = term
+    select type (term)
+    class is (discrete_lagrangian)
+       if (allocated(term % stated)) one % stated = term % stated
+    end select
+    n = 0
+    if (allocated(this % parts)) n = size(this % parts)
+    ! on the points of a part's manifold, summed into that part
+    if (n > 0) then
+       select type (old => this % parts)
+       type is (discrete_lagrangian)
+          do p = 1, n
+             if (.not. old(p) % points % identity % matches(one % points % identity)) cycle
+             if (.not. (allocated(old(p) % stated) .and. allocated(one % stated))) then
+                error stop 'operation_lagrangian: a join has one discrete residual on the points of each manifold'
+             end if
+             old(p) = discrete_sum(old(p), one)
+             return
+          end do
+       end select
+    end if
+    ! otherwise a part of its own after the others
+    call move_alloc(this % parts, previous)
+    allocate(discrete_lagrangian :: this % parts(n + 1))
+    select type (grown => this % parts)
+    type is (discrete_lagrangian)
+       if (n > 0) then
+          select type (previous)
+          type is (discrete_lagrangian)
+             grown(1:n) = previous
+          end select
+       end if
+       grown(n + 1) = one
+    end select
+
+  end subroutine part_added
+
+  !===================================================================!
+  ! Checks the parts of a join and sets what they share: each part at
+  ! the instants and on the chain of blocks of the first, the families
+  ! of its blocks the first's, with the first's design and expansion,
+  ! its equations paired with their multipliers where the first's are,
+  ! its march continued where the first's is, and each of its pullbacks
+  ! of an unknown which another part declares
+  !===================================================================!
+
+  subroutine joined_checked(this)
+
+    class(discretization)    , intent(inout) :: this
+
+    integer :: p, k, b, d, f, q, g, first, last, depth, first_1, last_1, depth_1
+
+    select type (parts => this % parts)
+    type is (discrete_lagrangian)
+       do p = 2, size(parts)
+          if (parts(p) % points % num_instants() /= parts(1) % points % num_instants()) then
+             error stop 'operation_lagrangian: the parts of a join are at the instants of one time'
+          end if
+          if (any([(parts(p) % points % instant(k) /= parts(1) % points % instant(k), &
+               & k = 1, parts(1) % points % num_instants())])) then
+             error stop 'operation_lagrangian: the parts of a join are at the instants of one time'
+          end if
+          if ((parts(p) % with_chain .neqv. parts(1) % with_chain) .or. &
+               & parts(p) % num_blocks() /= parts(1) % num_blocks()) then
+             error stop 'operation_lagrangian: the parts of a join march on one chain of blocks'
+          end if
+          if (parts(1) % with_chain) then
+             do b = 1, parts(1) % schemes % num_blocks()
+                call parts(1) % block_extent(b, first_1, last_1, depth_1)
+                call parts(p) % block_extent(b, first, last, depth)
+                if (first /= first_1 .or. last /= last_1 .or. depth /= depth_1 .or. &
+                     & parts(p) % schemes % scheme(b) % name() /= parts(1) % schemes % scheme(b) % name()) then
+                   error stop 'operation_lagrangian: the parts of a join march on one chain of blocks'
+                end if
+             end do
+          end if
+          associate (e => parts(p) % points % expansion, e_1 => parts(1) % points % expansion)
+            if (e % num_designs() /= e_1 % num_designs() .or. e % order /= e_1 % order .or. &
+                 & e % num_expansions() /= e_1 % num_expansions() .or. e % num_columns() /= e_1 % num_columns()) then
+               error stop 'operation_lagrangian: the parts of a join read one design and expand along it alike'
+            end if
+            if (any(e % values() /= e_1 % values())) then
+               error stop 'operation_lagrangian: the parts of a join read one design and expand along it alike'
+            end if
+            do d = 1, e % num_expansions()
+               if (any(e % seed(d) /= e_1 % seed(d))) then
+                  error stop 'operation_lagrangian: the parts of a join read one design and expand along it alike'
+               end if
+            end do
+          end associate
+          if (parts(p) % with_adjoint .neqv. parts(1) % with_adjoint) then
+             error stop 'operation_lagrangian: the parts of a join pair their equations with their multipliers alike'
+          end if
+          if (parts(p) % continued .neqv. parts(1) % continued) then
+             error stop 'operation_lagrangian: the parts of a join continue their march alike'
+          end if
+       end do
+       do p = 1, size(parts)
+          if (.not. allocated(parts(p) % manifold % pulled_back)) cycle
+          do f = 1, parts(p) % manifold % num_unknowns
+             if (parts(p) % manifold % pulled_back(f)) call declaration_of(this, p, f, q, g)
+          end do
+       end do
+       this % with_adjoint = parts(1) % with_adjoint
+       this % continued    = parts(1) % continued
+       this % with_chain   = parts(1) % with_chain
+       this % formed       = all(parts % formed)
+    end select
+
+  end subroutine joined_checked
 
   !===================================================================!
   ! Sets the image of the terms stated on the points: discretized where
@@ -1807,7 +2036,7 @@ contains
   ! motion the estimate does not follow.
   !===================================================================!
 
-  recursive subroutine minimize(this, estimate, solution, checkpoint, snapshots, continued, by, converged)
+  recursive subroutine minimize_field(this, estimate, solution, checkpoint, snapshots, continued, by, converged)
 
     class(discretization)     , intent(in)            :: this
     type(discrete_field)      , intent(in)            :: estimate
@@ -1820,6 +2049,10 @@ contains
     type(discretization)      :: iterate(1)
     type(discrete_field)      :: estimates(1), solutions(1)
 
+    if (allocated(this % parts)) then
+       error stop 'operation_lagrangian: a join reads one estimate on the manifold of each of its parts, and forms one &
+            &solution on each'
+    end if
     call this % validate()
     if (present(converged)) converged = .true.
     if (present(continued)) then
@@ -1849,7 +2082,113 @@ contains
     call design_iteration(iterate, estimates, solutions, checkpoint, snapshots, by=by, converged=converged)
     solution = solutions(1)
 
-  end subroutine minimize
+  end subroutine minimize_field
+
+  !===================================================================!
+  ! Minimizes on the manifolds of a join: the estimates and the
+  ! solutions one field on the points of each part's manifold, in the
+  ! order of the parts; on one manifold, the one field of each
+  !
+  !      L_h % minimize(estimates, solutions)    [q_T, q_B] on [T_h, B_h]
+  !===================================================================!
+
+  recursive subroutine minimize_fields(this, estimates, solutions, checkpoint, snapshots, continued, by, converged)
+
+    class(discretization)     , intent(in)            :: this
+    type(discrete_field)      , intent(in)            :: estimates(:)
+    type(discrete_field)      , intent(out)           :: solutions(:)
+    integer                   , intent(in) , optional :: checkpoint, snapshots
+    logical                   , intent(in) , optional :: continued
+    type(discrete_minimizer)  , intent(in) , optional :: by
+    logical                   , intent(out), optional :: converged
+
+    if (.not. allocated(this % parts)) then
+       if (size(estimates) /= 1 .or. size(solutions) /= 1) then
+          error stop 'operation_lagrangian: a discretization on one manifold reads one estimate and forms one solution'
+       end if
+       call this % minimize(estimates(1), solutions(1), checkpoint, snapshots, continued, by, converged)
+       return
+    end if
+    call joined_march(this, estimates, solutions, checkpoint, snapshots, continued, by, converged)
+
+  end subroutine minimize_fields
+
+  !===================================================================!
+  ! Minimizes a join at its design: the march of its blocks, block b
+  ! the rows of every part's block b on one set of unknowns, forward
+  ! with the expansions along the design and, the equations paired, in
+  ! reverse for the multipliers, each part's solution on the points of
+  ! its own manifold. A join is solved on one image, at the design its
+  ! pins state, at the instants of its parts, without a schedule of
+  ! checkpoints or snapshots.
+  !===================================================================!
+
+  recursive subroutine joined_march(this, estimates, solutions, checkpoint, snapshots, continued, by, converged)
+
+    class(discretization)     , intent(in)            :: this
+    type(discrete_field)      , intent(in)            :: estimates(:)
+    type(discrete_field)      , intent(out)           :: solutions(:)
+    integer                   , intent(in) , optional :: checkpoint, snapshots
+    logical                   , intent(in) , optional :: continued
+    type(discrete_minimizer)  , intent(in) , optional :: by
+    logical                   , intent(out), optional :: converged
+
+    type(discrete_minimizer) :: M_h
+    type(discretization)     :: iterate
+    integer                  :: p
+    integer(8)               :: tick, tock, rate
+
+    call this % validate()
+    if (size(estimates) /= size(this % parts) .or. size(solutions) /= size(this % parts)) then
+       error stop 'operation_lagrangian: a join reads one estimate on the manifold of each of its parts, and forms one &
+            &solution on each'
+    end if
+    if (present(checkpoint) .or. present(snapshots)) then
+       error stop 'operation_lagrangian: a join is solved without a schedule of checkpoints or snapshots'
+    end if
+    if (num_images() > 1) error stop 'operation_lagrangian: a join is solved on one image'
+    ! continued, each part continues its march
+    if (present(continued)) then
+       if (continued .neqv. this % continued) then
+          iterate = this
+          iterate % continued = continued
+          select type (parts => iterate % parts)
+          class is (discretization)
+             do p = 1, size(parts)
+                parts(p) % continued = continued
+             end do
+          end select
+          call joined_march(iterate, estimates, solutions, by=by, converged=converged)
+          return
+       end if
+    end if
+    do p = 1, size(this % parts)
+       select type (part => this % parts(p))
+       class is (discretization)
+          if (allocated(part % placement)) then
+             error stop 'operation_lagrangian: a join is solved at the instants of its parts, which no placement moves'
+          end if
+          if (free_design(part) .or. any(part % condition % inequality)) then
+             error stop 'operation_lagrangian: a join is solved at its design, every coordinate of which a pin fixes'
+          end if
+       end select
+    end do
+
+    call system_clock(tick, rate)
+    M_h = discrete_minimizer(this)
+    if (present(by)) then
+       if (allocated(by % block)) M_h = discrete_minimizer(this, by % block)
+    end if
+    if (verbosity >= 2) print '(a)', M_h % tree()
+    call M_h % minimize(this, estimates, solutions, converged)
+    if (present(converged)) then
+       if (.not. converged) return
+    end if
+    call system_clock(tock)
+    if (verbosity >= 1) print '(a,f10.3,a,i0,a)', 'the march with its expansions and its adjoint took ', &
+         & real(tock - tick, dp) / real(rate, dp), ' s; resident memory ', resident_kilobytes() / 1024, ' MB'
+
+  end subroutine joined_march
 
   !===================================================================!
   ! Minimizes by the rounds of an equidistribution. Each round solves
@@ -3409,6 +3748,9 @@ contains
     end if
     iterates = lagrangians % discretization
     do k = 1, size(iterates)
+       if (allocated(iterates(k) % parts)) then
+          error stop 'operation_lagrangian: Lagrangians minimized together are each on one manifold'
+       end if
        call iterates(k) % validate()
        if (present(continued)) iterates(k) % continued = continued
        if (.not. iterates(k) % with_adjoint) then
@@ -4336,6 +4678,7 @@ contains
     type(discrete_minimizer)        :: M_h
     class(march_state), allocatable :: state
     type(discretization)            :: halves
+    type(discrete_field)            :: estimates(1), solutions(1)
     integer                         :: ninst, segment, shots, nc, k
     logical                         :: wavefront, scheduled
     integer(8)                      :: tick, tock, rate
@@ -4396,10 +4739,14 @@ contains
        if (allocated(by % block)) M_h = discrete_minimizer(this, by % block)
     end if
     if (verbosity >= 2) print '(a)', M_h % tree()
+    ! the estimate and the solution, the one field of this manifold, in
+    ! arrays of their own: a constructor passed straight as an argument
+    ! is a temporary the compiler in use mishandles
+    estimates(1) = estimate
     if (wavefront) then
-       call this % wavefront_march(estimate, solution, state, by=by)
+       call this % wavefront_march(estimates, solutions, state, by=by)
     else
-       call M_h % minimize(this, estimate, solution, converged, state)
+       call M_h % minimize(this, estimates, solutions, converged, state)
        if (present(converged)) then
           if (.not. converged) return
        end if
@@ -4436,7 +4783,7 @@ contains
             if (.not. of_state(m)) cycle
             alone % functional_weight    = [(0.0_dp, k = 1, size(of_state))]
             alone % functional_weight(m) = 1.0_dp
-            call M_h % reversed(alone, solution, state)
+            call M_h % reversed(alone, solutions, state)
             select type (state)
             type is (chain_state)
                functional_kappa(:, m) = state % design_multiplier(:, 0)
@@ -4444,6 +4791,7 @@ contains
          end do
        end block separate
     end if
+    solution = solutions(1)
 
   end subroutine zero_at_design
 
@@ -4522,22 +4870,22 @@ contains
   !      image 3              b1   b2         order 2
   !===================================================================!
 
-  subroutine wavefront_march(this, estimate, solution, state, by)
+  subroutine wavefront_march(this, estimates, solutions, state, by)
     type(discrete_minimizer)       , intent(in), optional :: by
 
     class(discretization)          , intent(in)           :: this
-    type(discrete_field)           , intent(in)           :: estimate
-    type(discrete_field)           , intent(out)          :: solution
+    type(discrete_field)           , intent(in)           :: estimates(:)
+    type(discrete_field)           , intent(out)          :: solutions(:)
     class(march_state), allocatable, intent(out)          :: state
 
-    call this % begun(estimate, state)
+    call this % begun(estimates, state)
     select type (state)
     type is (chain_state)
        call this % wavefront_expansion(state % rows_along, state % tuple, state % stages, by=by)
     end select
-    call this % march_solution(state, solution)
+    call this % march_solution(state, solutions)
     if (.not. this % with_adjoint) return
-    call this % adjoint_begun(solution, state)
+    call this % adjoint_begun(solutions, state)
     select type (state)
     type is (chain_state)
        state % design_multiplier = 0.0_dp
@@ -4550,7 +4898,7 @@ contains
        call co_sum(state % gauge)
        call co_sum(state % design_multiplier)
     end select
-    call this % adjoint_solution(state, solution)
+    call this % adjoint_solution(state, solutions)
 
   end subroutine wavefront_march
 
@@ -4563,10 +4911,14 @@ contains
   ! minimizer is chosen from.
   !===================================================================!
 
-  integer function march_blocks(this)
+  recursive integer function march_blocks(this)
 
     class(discretization)     , intent(in) :: this
 
+    if (allocated(this % parts)) then
+       march_blocks = this % parts(1) % num_blocks()
+       return
+    end if
     march_blocks = 1
     if (this % with_chain) march_blocks = this % schemes % num_blocks()
 
@@ -4582,16 +4934,84 @@ contains
   !
   !      r1(u), r2(u), r3(u, v, w)    three laws, three unknowns:
   !                                   v and w share r3 alone
+  !
+  ! In a join the unknowns are the join's and so are their laws: each
+  ! part's own unknowns after those of the parts before it, the i-th
+  ! law of a part the row of its i-th unknown, and a pullback the
+  ! unknown it pulls back, its law added into that unknown's. A
+  ! pullback that no law of its part reads is paired as that unknown
+  ! is.
+  !
+  !      part 1   q          law r1(q)
+  !      part 2   f, q*      laws r2(f, q*), r3(f)     q* = q
+  !      join     q, f       laws r1(q) + r3(f), r2(f, q)
   !===================================================================!
 
-  subroutine validate(this)
+  recursive subroutine validate(this)
 
     class(discretization)     , intent(in) :: this
 
-    integer           , allocatable :: paired(:)
-    integer                         :: f
+    type(bipartite_digraph)         :: joined
+    integer           , allocatable :: paired(:), first(:), whole(:), tails(:), heads(:), near(:)
+    character(len=32) , allocatable :: names(:)
+    integer                         :: f, p, q, g, i, n
     character(len=250)              :: message
 
+    if (allocated(this % parts)) then
+       select type (parts => this % parts)
+       type is (discrete_lagrangian)
+          ! the join's number of each unknown of each part, a pullback's
+          ! that of the unknown it pulls back
+          allocate(first(size(parts) + 1), names(0))
+          first(1) = 0
+          do p = 1, size(parts)
+             if (.not. parts(p) % formed) then
+                error stop 'operation_lagrangian: the laws of the discrete Lagrangian leave an unknown they read &
+                     &without a law; sum it with the discrete Lagrangians that state the others'
+             end if
+             first(p + 1) = first(p) + parts(p) % connectivity % order_of_part(SECOND_PART)
+          end do
+          allocate(whole(first(size(parts) + 1)), source=0)
+          n = 0
+          do p = 1, size(parts)
+             do f = 1, first(p + 1) - first(p)
+                if (pulled(parts(p), f)) cycle
+                n = n + 1
+                whole(first(p) + f) = n
+                names = [names, parts(p) % manifold % unknown_name(f)]
+             end do
+          end do
+          do p = 1, size(parts)
+             do f = 1, first(p + 1) - first(p)
+                if (.not. pulled(parts(p), f)) cycle
+                call declaration_of(this, p, f, q, g)
+                whole(first(p) + f) = whole(first(q) + g)
+             end do
+          end do
+          ! the arcs of each part, from an unknown into a law that reads
+          ! it, in the join's numbers
+          allocate(tails(0), heads(0))
+          do p = 1, size(parts)
+             do i = 1, first(p + 1) - first(p)
+                call parts(p) % connectivity % in_neighbourhood(FIRST_PART, i, near)
+                tails = [tails, whole(first(p) + near)]
+                heads = [heads, spread(whole(first(p) + i), 1, size(near))]
+             end do
+          end do
+          joined = bipartite_digraph(n, n, spread(SECOND_PART, 1, size(tails)), tails, &
+               & spread(FIRST_PART, 1, size(heads)), heads)
+          paired = joined % pairing(SECOND_PART)
+          f      = findloc(paired, 0, 1)
+          if (f > 0) then
+             write(message,'(a)') 'operation_lagrangian: the laws leave the unknown ' // trim(names(f)) // &
+                  & ' without a law of its own; each law that reads it is the law of another unknown'
+             error stop trim(message)
+          end if
+       class default
+          error stop 'operation_lagrangian: the parts of a join are discrete Lagrangians'
+       end select
+       return
+    end if
     if (.not. this % formed) then
        error stop 'operation_lagrangian: the laws of the discrete Lagrangian leave an unknown they read without a &
             &law; sum it with the discrete Lagrangians that state the others'
@@ -4605,6 +5025,16 @@ contains
        error stop trim(message)
     end if
 
+  contains
+
+    ! whether the f-th unknown of a part is a pullback
+    logical function pulled(part, f)
+      type(discrete_lagrangian), intent(in) :: part
+      integer                  , intent(in) :: f
+      pulled = .false.
+      if (allocated(part % manifold % pulled_back)) pulled = part % manifold % pulled_back(f)
+    end function pulled
+
   end subroutine validate
 
   !===================================================================!
@@ -4613,7 +5043,7 @@ contains
   ! one of b's first depth instants
   !===================================================================!
 
-  function block_history(this, b) result(read)
+  recursive function block_history(this, b) result(read)
 
     class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: b
@@ -4621,6 +5051,10 @@ contains
 
     integer :: first, last, depth, k, c, cf, cl, cd
 
+    if (allocated(this % parts)) then
+       read = this % parts(1) % history_of(b)
+       return
+    end if
     allocate(read(0))
     if (.not. this % with_chain) return
     call this % block_extent(b, first, last, depth)
@@ -4639,7 +5073,7 @@ contains
   ! instants, their times and its history
   !===================================================================!
 
-  function block_label(this, b) result(line)
+  recursive function block_label(this, b) result(line)
 
     class(discretization)     , intent(in) :: this
     integer                   , intent(in) :: b
@@ -4648,6 +5082,10 @@ contains
     character(len=250) :: text
     integer            :: first, last, depth
 
+    if (allocated(this % parts)) then
+       line = this % parts(1) % block_label(b)
+       return
+    end if
     line = ''
     if (.not. this % with_chain) return
     call this % block_extent(b, first, last, depth)
@@ -4662,11 +5100,26 @@ contains
   ! Returns the facts a block's default minimizer is chosen from
   !===================================================================!
 
-  function blocks_facts(this) result(facts)
+  recursive function blocks_facts(this) result(facts)
 
     class(discretization)     , intent(in) :: this
     type(block_facts)                      :: facts
 
+    type(block_facts) :: one
+    integer           :: p
+
+    ! of a join, the first part's, with space and tying rows where a
+    ! part has them, and a block the whole line where every part's is
+    if (allocated(this % parts)) then
+       facts = this % parts(1) % facts()
+       do p = 2, size(this % parts)
+          one = this % parts(p) % facts()
+          facts % with_space = facts % with_space .or. one % with_space
+          facts % whole_line = facts % whole_line .and. one % whole_line
+          facts % tying      = facts % tying .or. one % tying
+       end do
+       return
+    end if
     facts % with_space = this % manifold % with_space
     facts % whole_line = this % whole_line()
     facts % continued  = this % continued
@@ -4720,7 +5173,8 @@ contains
   end function rows_design
 
   !===================================================================!
-  ! Returns the state from the estimate: the tuples at every instant
+  ! Returns the state from the estimate, the one field of its manifold
+  ! among the estimates: the tuples at every instant
   ! and cell, in every column of the expansion along the design, and
   ! the stages of the step into each instant, one set per family that
   ! marches by stages, retained for the adjoint
@@ -4735,27 +5189,34 @@ contains
   !      stages(:, c, i, k, :)   stage i of the step into instant k
   !===================================================================!
 
-  subroutine march_begun(this, estimate, state)
+  recursive subroutine march_begun(this, estimates, state)
 
     class(discretization)          , intent(in)  :: this
-    type(discrete_field)           , intent(in)  :: estimate
+    type(discrete_field)           , intent(in)  :: estimates(:)
     class(march_state), allocatable, intent(out) :: state
 
     type(chain_state), allocatable :: march
     integer                        :: stride, nf, ncells, ninst, ncol, top, b, k, c, f
     character(len=250)             :: message
 
+    if (allocated(this % parts)) then
+       call joined_begun(this, estimates, state)
+       return
+    end if
+    if (size(estimates) /= 1) then
+       error stop 'operation_lagrangian: a discretization on one manifold reads one estimate'
+    end if
     stride = this % rule % num_components()
     nf     = this % manifold % num_unknowns
     ncells = this % points % num_cells()
     ninst  = this % points % num_instants()
     ncol   = this % points % expansion % num_columns()
-    if (.not. estimate % on % identity % matches(this % points % identity)) then
+    if (.not. estimates(1) % on % identity % matches(this % points % identity)) then
        error stop 'operation_lagrangian: the estimate is a field on another manifold than the residual''s'
     end if
-    if (estimate % num_components() /= nf) then
+    if (estimates(1) % num_components() /= nf) then
        write(message,'(a,i0,a,i0)') 'operation_lagrangian: the estimate has one component per unknown; &
-            &components = ', estimate % num_components(), ', unknowns = ', nf
+            &components = ', estimates(1) % num_components(), ', unknowns = ', nf
        error stop trim(message)
     end if
     call this % blocks_checked()
@@ -4763,9 +5224,9 @@ contains
     allocate(march % tuple(stride, ncells, ninst, 0:ncol - 1), source=0.0_dp)
     do k = 1, ninst
        do c = 1, ncells
-          do f = 1, estimate % num_components()
+          do f = 1, estimates(1) % num_components()
              march % tuple(this % rule % offset_of_field(f) + 1, c, k, 0) = &
-                  & estimate % value(this % points % point_of(k, c), f)
+                  & estimates(1) % value(this % points % point_of(k, c), f)
           end do
        end do
     end do
@@ -4800,7 +5261,7 @@ contains
   !      jets(:, o, d)   their column of order o along the expansion d
   !===================================================================!
 
-  subroutine march_block_system(this, b, state, reversed, blk)
+  recursive subroutine march_block_system(this, b, state, reversed, blk)
 
     class(discretization)     , intent(in)    :: this
     integer                   , intent(in)    :: b
@@ -4812,6 +5273,10 @@ contains
     integer               :: first, last, depth, m, c, stride, order, nd, d, o, column
     logical               :: met
 
+    if (allocated(this % parts)) then
+       call joined_block_system(this, b, state, reversed, blk)
+       return
+    end if
     select type (state)
     type is (chain_state)
        if (this % with_chain) then
@@ -4862,7 +5327,7 @@ contains
   ! block's own instants and the stages of its steps
   !===================================================================!
 
-  subroutine block_written(this, blk, x, column, state)
+  recursive subroutine block_written(this, blk, x, column, state)
 
     class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(in)    :: blk
@@ -4870,6 +5335,10 @@ contains
     integer                   , intent(in)    :: column
     class(march_state)        , intent(inout) :: state
 
+    if (allocated(this % parts)) then
+       call joined_written(this, x, column, state)
+       return
+    end if
     select type (state)
     type is (chain_state)
        call blk % to_points(OWN_MOMENTS, origin, x, state % tuple(:, :, :, column), state % stages(:, :, :, :, column))
@@ -4884,13 +5353,17 @@ contains
   !      (1, 1, c11) (1, 2, c12) ... (2, 1, c21) (2, 2, c22) ...
   !===================================================================!
 
-  function march_columns(this) result(columns)
+  recursive function march_columns(this) result(columns)
 
     class(discretization)     , intent(in) :: this
     integer, allocatable                   :: columns(:,:)
 
     integer :: d, m
 
+    if (allocated(this % parts)) then
+       columns = this % parts(1) % expansion_columns()
+       return
+    end if
     allocate(columns(3, 0))
     do d = 1, this % points % expansion % num_expansions()
        if (.not. this % expansion_owned(d)) cycle
@@ -4906,7 +5379,7 @@ contains
   ! block
   !===================================================================!
 
-  subroutine march_expansion_side(this, blk, d, m, state, rhs)
+  recursive subroutine march_expansion_side(this, blk, d, m, state, rhs)
 
     class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(in)    :: blk
@@ -4914,6 +5387,10 @@ contains
     class(march_state)        , intent(inout) :: state
     real(dp), allocatable     , intent(out)   :: rhs(:)
 
+    if (allocated(this % parts)) then
+       call joined_expansion_side(this, blk, d, m, state, rhs)
+       return
+    end if
     select type (state)
     type is (chain_state)
        call this % expansion_source(blk, origin, d, m, state % tuple, state % stages, rhs)
@@ -4929,15 +5406,22 @@ contains
   ! block, every image forms every column, and nothing is summed.
   !===================================================================!
 
-  subroutine march_solved(this, state, solution)
+  recursive subroutine march_solved(this, state, solutions)
 
     class(discretization)     , intent(in)    :: this
     class(march_state)        , intent(inout) :: state
-    type(discrete_field)      , intent(out)   :: solution
+    type(discrete_field)      , intent(out)   :: solutions(:)
 
     real(dp), allocatable :: above(:,:,:,:), stages_above(:,:,:,:,:)
     integer               :: nf, ncells, ninst, stride, k, c, f
 
+    if (allocated(this % parts)) then
+       call joined_solved(this, state, solutions)
+       return
+    end if
+    if (size(solutions) /= 1) then
+       error stop 'operation_lagrangian: a discretization on one manifold forms one solution'
+    end if
     nf     = this % manifold % num_unknowns
     ncells = this % points % num_cells()
     ninst  = this % points % num_instants()
@@ -4964,11 +5448,11 @@ contains
              state % jet(1:stride, this % points % point_of(k, c), :) = state % tuple(:, c, k, :)
           end do
        end do
-       solution = discrete_field(this % points, state % value(:, 1:nf), state % names(1:nf))
-       solution % jet  = state % jet
-       solution % slot = state % slot(1:nf)
-       solution % rule = this % rule
-       call this % quadrature_nodes(origin, state % tuple, state % stages, solution, state % stage_node)
+       solutions(1) = discrete_field(this % points, state % value(:, 1:nf), state % names(1:nf))
+       solutions(1) % jet  = state % jet
+       solutions(1) % slot = state % slot(1:nf)
+       solutions(1) % rule = this % rule
+       call this % quadrature_nodes(origin, state % tuple, state % stages, solutions(1), state % stage_node)
     end select
 
   end subroutine march_solved
@@ -4977,10 +5461,14 @@ contains
   ! Returns whether the equations are paired with their multiplier
   !===================================================================!
 
-  logical function pairing_of_equations(this)
+  recursive logical function pairing_of_equations(this)
 
     class(discretization)     , intent(in) :: this
 
+    if (allocated(this % parts)) then
+       pairing_of_equations = this % parts(1) % equation_pairing()
+       return
+    end if
     pairing_of_equations = this % with_adjoint
 
   end function pairing_of_equations
@@ -4991,15 +5479,22 @@ contains
   ! zero
   !===================================================================!
 
-  subroutine march_adjoint_begun(this, solution, state)
+  recursive subroutine march_adjoint_begun(this, solutions, state)
 
     class(discretization)     , intent(in)    :: this
-    type(discrete_field)      , intent(in)    :: solution
+    type(discrete_field)      , intent(in)    :: solutions(:)
     class(march_state)        , intent(inout) :: state
 
+    if (allocated(this % parts)) then
+       call joined_adjoint_begun(this, solutions, state)
+       return
+    end if
+    if (size(solutions) /= 1) then
+       error stop 'operation_lagrangian: a discretization on one manifold reads one solution'
+    end if
     select type (state)
     type is (chain_state)
-       call this % lagrangian_differential(solution, state % gradient, state % partial)
+       call this % lagrangian_differential(solutions(1), state % gradient, state % partial)
        call this % allocate_multipliers(state % partial, this % points % num_instants(), state % adjoint, &
             & state % incoming, state % reaction, state % gauge, state % design_multiplier)
        state % gauged = this % gauged_unknowns()
@@ -5016,7 +5511,7 @@ contains
   ! orders below
   !===================================================================!
 
-  subroutine march_adjoint_side(this, blk, o, d, state, rhs)
+  recursive subroutine march_adjoint_side(this, blk, o, d, state, rhs)
 
     class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(in)    :: blk
@@ -5024,6 +5519,10 @@ contains
     class(march_state)        , intent(inout) :: state
     real(dp), allocatable     , intent(out)   :: rhs(:)
 
+    if (allocated(this % parts)) then
+       call joined_adjoint_side(this, blk, o, d, state, rhs)
+       return
+    end if
     select type (state)
     type is (chain_state)
        call this % adjoint_right_side_of(origin, blk, o, d, state % jets(:, 0:o, d), &
@@ -5043,7 +5542,7 @@ contains
   !                                    zero
   !===================================================================!
 
-  subroutine march_adjoint_received(this, blk, o, d, x, state)
+  recursive subroutine march_adjoint_received(this, blk, o, d, x, state)
 
     class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(in)    :: blk
@@ -5053,6 +5552,10 @@ contains
 
     integer :: k, c, base, stride, column
 
+    if (allocated(this % parts)) then
+       call joined_adjoint_received(this, o, d, x, state)
+       return
+    end if
     stride = blk % rows % stride()
     column = this % points % expansion % column(d, o)
     select type (state)
@@ -5078,7 +5581,7 @@ contains
   ! the face conditions and of the design conditions, of every order
   !===================================================================!
 
-  subroutine march_adjoint_placed(this, blk, state)
+  recursive subroutine march_adjoint_placed(this, blk, state)
 
     class(discretization)     , intent(in)    :: this
     type(chain_block)         , intent(inout) :: blk
@@ -5086,6 +5589,10 @@ contains
 
     integer :: d, o, order, nd
 
+    if (allocated(this % parts)) then
+       call joined_adjoint_placed(this, state)
+       return
+    end if
     order = this % points % expansion % order
     nd    = max(1, this % points % expansion % num_expansions())
     select type (state)
@@ -5106,22 +5613,441 @@ contains
   ! among the images summed once first
   !===================================================================!
 
-  subroutine march_adjoint_solution(this, state, solution)
+  recursive subroutine march_adjoint_solution(this, state, solutions)
 
     class(discretization)     , intent(in)    :: this
     class(march_state)        , intent(inout) :: state
-    type(discrete_field)      , intent(inout) :: solution
+    type(discrete_field)      , intent(inout) :: solutions(:)
 
+    if (allocated(this % parts)) then
+       call joined_adjoint_solution(this, state, solutions)
+       return
+    end if
+    if (size(solutions) /= 1) then
+       error stop 'operation_lagrangian: a discretization on one manifold completes one solution'
+    end if
     select type (state)
     type is (chain_state)
        if (.not. this % pipelined()) call this % shared_expansions_summed(state % adjoint, state % reaction, &
             & state % gauge, state % design_multiplier)
        call this % multipliers_assembled(this % rule % num_components(), state % adjoint, state % reaction, &
             & state % gauge, state % design_multiplier, state % names, state % jet, state % value, state % slot)
-       call solution_completed(this, state % value, state % names, state % jet, state % slot, solution)
+       call solution_completed(this, state % value, state % names, state % jet, state % slot, solutions(1))
     end select
 
   end subroutine march_adjoint_solution
+
+  !===================================================================!
+  ! The minimand of a join, each binding read on the parts. The state:
+  ! every part's from its estimate. Block b: the rows of every part's
+  ! block b on the join's unknowns (joined_rows), its estimate and its
+  ! design the parts' in their order. A column: written into each
+  ! part's state through the map of its unknowns. The right side of an
+  ! expansion: each part's at its added rows, summed into the join's
+  ! rows. The right side of the adjoint: each part's at every one of
+  ! its unknowns, summed into the join's unknown. The multipliers of a
+  ! part: the join's at its added rows, zero at the others. All of it
+  ! follows from the Lagrangian of the join,
+  !
+  !      L_J = sum_p sum_{i added} lambda_J(joined_p(i)) r_p(i),
+  !      x_p = x_J(joined_p),    lambda_p(i) = lambda_J(joined_p(i))
+  !                                            where added_p(i), else 0
+  !===================================================================!
+
+  recursive subroutine joined_begun(this, estimates, state)
+
+    class(discretization)          , intent(in)  :: this
+    type(discrete_field)           , intent(in)  :: estimates(:)
+    class(march_state), allocatable, intent(out) :: state
+
+    type(joined_state), allocatable :: march
+    class(march_state), allocatable :: one
+    integer                         :: p
+
+    if (size(estimates) /= size(this % parts)) then
+       error stop 'operation_lagrangian: a join reads one estimate on the manifold of each of its parts'
+    end if
+    allocate(march)
+    allocate(march % part(size(this % parts)), march % block(size(this % parts)))
+    do p = 1, size(this % parts)
+       call this % parts(p) % begun(estimates(p:p), one)
+       select type (one)
+       type is (chain_state)
+          march % part(p) = one
+       class default
+          error stop 'operation_lagrangian: the part of a join marches on a chain of its own'
+       end select
+    end do
+    call move_alloc(march, state)
+
+  end subroutine joined_begun
+
+  recursive subroutine joined_block_system(this, b, state, reversed, blk)
+
+    class(discretization)     , intent(in)    :: this
+    integer                   , intent(in)    :: b
+    class(march_state)        , intent(inout) :: state
+    logical                   , intent(in)    :: reversed
+    type(chain_block)         , intent(out)   :: blk
+
+    type(typed_field_domain)             :: designs
+    real(dp)               , allocatable :: nu(:)
+    integer                              :: p, unknowns
+
+    select type (state)
+    type is (joined_state)
+       allocate(nu(0))
+       do p = 1, size(this % parts)
+          call this % parts(p) % block_system(b, state % part(p), reversed, state % block(p))
+          select type (part => this % parts(p))
+          class is (discretization)
+             associate (rows => state % block(p) % rows)
+               nu = [nu, design_at_points(part % points % expansion % values(), rows % designs, size(rows % at))]
+             end associate
+          end select
+       end do
+       call joined_maps(this, state % block, state % maps, unknowns)
+       blk % rows   = joined_rows(state % block % rows, state % maps, unknowns)
+       designs      = blk % rows % design_fields()
+       blk % design = designs % design(nu)
+       ! the estimate of each unknown, that of the part whose own it is
+       allocate(blk % q(unknowns), source=0.0_dp)
+       do p = 1, size(this % parts)
+          associate (m => state % maps(p))
+            blk % q(pack(m % joined, m % own)) = pack(state % block(p) % q, m % own)
+          end associate
+       end do
+    class default
+       error stop 'operation_lagrangian: the state of the march of a join is the join''s'
+    end select
+
+  end subroutine joined_block_system
+
+  !===================================================================!
+  ! Returns the maps of the unknowns of the parts' rows of a block into
+  ! the join's: each part's own unknowns after those of the parts
+  ! before it, each row added. A pullback, the unknown of another part
+  ! read on the part's manifold, is that unknown at the first point of
+  ! each moment, component by component and at every order along time,
+  ! and its row there is added into the unknown's row where both are
+  ! rows of the laws; at the other points, and in the other
+  ! coefficients of the basis, it is the part's own, tied by the part's
+  ! rows to the first point.
+  !
+  !      x_p(i)             = x_J(joined(i))
+  !      r_J(joined(i))    += r_p(i)          where added(i)
+  !===================================================================!
+
+  subroutine joined_maps(this, blocks, maps, unknowns)
+
+    class(discretization)      , intent(in)  :: this
+    type(chain_block)          , intent(in)  :: blocks(:)
+    type(part_map), allocatable, intent(out) :: maps(:)
+    integer                    , intent(out) :: unknowns
+
+    integer, allocatable :: first(:), owner(:), joined(:)
+    logical, allocatable :: law(:), sharing(:)
+    integer              :: n, p, q, f, g, m, a, i, s
+
+    n = size(blocks)
+    allocate(maps(n), first(n + 1), sharing(n))
+    first(1) = 0
+    do p = 1, n
+       first(p + 1) = first(p) + size(blocks(p) % q)
+    end do
+    ! the slot of the unknown each pullback is, the parts' slots one
+    ! after another; zero for a part's own unknown
+    allocate(owner(first(n + 1)), source=0)
+    sharing = .false.
+    select type (parts => this % parts)
+    type is (discrete_lagrangian)
+       do p = 1, n
+          if (.not. allocated(parts(p) % manifold % pulled_back)) cycle
+          do f = 1, parts(p) % manifold % num_unknowns
+             if (.not. parts(p) % manifold % pulled_back(f)) cycle
+             call declaration_of(this, p, f, q, g)
+             do m = 1, size(blocks(p) % rows % at) / blocks(p) % num_cells
+                do a = 0, parts(p) % rule % degree_of_field(f)
+                   owner(first(p) + blocks(p) % tuple_at(m, 1) + parts(p) % rule % offset_of_field(f) + a + 1) = &
+                        & first(q) + blocks(q) % tuple_at(m, 1) + parts(q) % rule % offset_of_field(g) + a + 1
+                end do
+             end do
+             sharing(p) = .true.
+             sharing(q) = .true.
+          end do
+       end do
+    end select
+    ! the rows of the laws of the parts that share an unknown
+    allocate(law(first(n + 1)), source=.true.)
+    do p = 1, n
+       if (sharing(p)) law(first(p) + 1:first(p + 1)) = blocks(p) % rows % law_rows()
+    end do
+    ! the join's unknowns, the parts' own in order
+    allocate(joined(first(n + 1)), source=0)
+    unknowns = 0
+    do s = 1, first(n + 1)
+       if (owner(s) > 0) cycle
+       unknowns  = unknowns + 1
+       joined(s) = unknowns
+    end do
+    do p = 1, n
+       allocate(maps(p) % joined(first(p + 1) - first(p)), maps(p) % added(first(p + 1) - first(p)), &
+            & maps(p) % own(first(p + 1) - first(p)))
+       do i = 1, first(p + 1) - first(p)
+          s = first(p) + i
+          maps(p) % own(i) = owner(s) == 0
+          if (owner(s) == 0) then
+             maps(p) % joined(i) = joined(s)
+             maps(p) % added(i)  = .true.
+          else
+             maps(p) % joined(i) = joined(owner(s))
+             maps(p) % added(i)  = law(s) .and. law(owner(s))
+          end if
+       end do
+    end do
+
+  end subroutine joined_maps
+
+  !===================================================================!
+  ! Returns the part q of a join and its unknown g which the pullback f
+  ! of the part p pulls back: the unknown of q of f's declaration that
+  ! is no pullback, at f's place among the components of that
+  ! declaration.
+  ! Invalid input: a pullback of an unknown which no other part
+  ! declares, of another count of components than the unknown's, or
+  ! read at an order along time which the unknown does not store.
+  !===================================================================!
+
+  subroutine declaration_of(this, p, f, q, g)
+
+    class(discretization)     , intent(in)  :: this
+    integer                   , intent(in)  :: p, f
+    integer                   , intent(out) :: q, g
+
+    integer :: k, first_p, count_p, first_q, count_q
+
+    select type (parts => this % parts)
+    type is (discrete_lagrangian)
+       associate (mp => parts(p) % manifold)
+         first_p = 0
+         count_p = 0
+         do k = 1, mp % num_unknowns
+            if (.not. mp % unknown_token(k) % matches(mp % unknown_token(f))) cycle
+            if (first_p == 0) first_p = k
+            count_p = count_p + 1
+         end do
+         do q = 1, size(parts)
+            if (q == p .or. .not. allocated(parts(q) % manifold % pulled_back)) cycle
+            first_q = 0
+            count_q = 0
+            do k = 1, parts(q) % manifold % num_unknowns
+               if (parts(q) % manifold % pulled_back(k)) cycle
+               if (.not. parts(q) % manifold % unknown_token(k) % matches(mp % unknown_token(f))) cycle
+               if (first_q == 0) first_q = k
+               count_q = count_q + 1
+            end do
+            if (first_q == 0) cycle
+            if (count_q /= count_p) then
+               error stop 'operation_lagrangian: a pullback has the components of the unknown it pulls back'
+            end if
+            g = first_q + f - first_p
+            if (parts(p) % rule % degree_of_field(f) > parts(q) % rule % degree_of_field(g)) then
+               error stop 'operation_lagrangian: a pullback is read at the orders along time which the unknown it &
+                    &pulls back stores'
+            end if
+            return
+         end do
+       end associate
+    end select
+    error stop 'operation_lagrangian: a pullback is of an unknown which another part of the join declares'
+
+  end subroutine declaration_of
+
+  recursive subroutine joined_written(this, x, column, state)
+
+    class(discretization)     , intent(in)    :: this
+    real(dp)                  , intent(in)    :: x(:)
+    integer                   , intent(in)    :: column
+    class(march_state)        , intent(inout) :: state
+
+    real(dp), allocatable :: x_p(:)
+    integer               :: p
+
+    select type (state)
+    type is (joined_state)
+       do p = 1, size(this % parts)
+          x_p = x(state % maps(p) % joined)
+          ! the part's rows at the solution, which its right sides read
+          if (column == 0) state % block(p) % q = x_p
+          call this % parts(p) % written(state % block(p), x_p, column, state % part(p))
+       end do
+    class default
+       error stop 'operation_lagrangian: the state of the march of a join is the join''s'
+    end select
+
+  end subroutine joined_written
+
+  recursive subroutine joined_expansion_side(this, blk, d, m, state, rhs)
+
+    class(discretization)     , intent(in)    :: this
+    type(chain_block)         , intent(in)    :: blk
+    integer                   , intent(in)    :: d, m
+    class(march_state)        , intent(inout) :: state
+    real(dp), allocatable     , intent(out)   :: rhs(:)
+
+    real(dp), allocatable :: side(:)
+    integer               :: p, i, j
+
+    select type (state)
+    type is (joined_state)
+       allocate(rhs(size(blk % q)), source=0.0_dp)
+       do p = 1, size(this % parts)
+          call this % parts(p) % expansion_right_side(state % block(p), d, m, state % part(p), side)
+          do i = 1, size(side)
+             if (.not. state % maps(p) % added(i)) cycle
+             j = state % maps(p) % joined(i)
+             rhs(j) = rhs(j) + side(i)
+          end do
+       end do
+    class default
+       error stop 'operation_lagrangian: the state of the march of a join is the join''s'
+    end select
+
+  end subroutine joined_expansion_side
+
+  recursive subroutine joined_solved(this, state, solutions)
+
+    class(discretization)     , intent(in)    :: this
+    class(march_state)        , intent(inout) :: state
+    type(discrete_field)      , intent(out)   :: solutions(:)
+
+    integer :: p
+
+    if (size(solutions) /= size(this % parts)) then
+       error stop 'operation_lagrangian: a join forms one solution on the manifold of each of its parts'
+    end if
+    select type (state)
+    type is (joined_state)
+       do p = 1, size(this % parts)
+          call this % parts(p) % march_solution(state % part(p), solutions(p:p))
+       end do
+    class default
+       error stop 'operation_lagrangian: the state of the march of a join is the join''s'
+    end select
+
+  end subroutine joined_solved
+
+  recursive subroutine joined_adjoint_begun(this, solutions, state)
+
+    class(discretization)     , intent(in)    :: this
+    type(discrete_field)      , intent(in)    :: solutions(:)
+    class(march_state)        , intent(inout) :: state
+
+    integer :: p
+
+    if (size(solutions) /= size(this % parts)) then
+       error stop 'operation_lagrangian: a join reads one solution on the manifold of each of its parts'
+    end if
+    select type (state)
+    type is (joined_state)
+       do p = 1, size(this % parts)
+          call this % parts(p) % adjoint_begun(solutions(p:p), state % part(p))
+       end do
+    class default
+       error stop 'operation_lagrangian: the state of the march of a join is the join''s'
+    end select
+
+  end subroutine joined_adjoint_begun
+
+  recursive subroutine joined_adjoint_side(this, blk, o, d, state, rhs)
+
+    class(discretization)     , intent(in)    :: this
+    type(chain_block)         , intent(in)    :: blk
+    integer                   , intent(in)    :: o, d
+    class(march_state)        , intent(inout) :: state
+    real(dp), allocatable     , intent(out)   :: rhs(:)
+
+    real(dp), allocatable :: side(:)
+    integer               :: p, i, j
+
+    select type (state)
+    type is (joined_state)
+       allocate(rhs(size(blk % q)), source=0.0_dp)
+       do p = 1, size(this % parts)
+          call this % parts(p) % adjoint_right_side(state % block(p), o, d, state % part(p), side)
+          do i = 1, size(side)
+             j = state % maps(p) % joined(i)
+             rhs(j) = rhs(j) + side(i)
+          end do
+       end do
+    class default
+       error stop 'operation_lagrangian: the state of the march of a join is the join''s'
+    end select
+
+  end subroutine joined_adjoint_side
+
+  recursive subroutine joined_adjoint_received(this, o, d, x, state)
+
+    class(discretization)     , intent(in)    :: this
+    integer                   , intent(in)    :: o, d
+    real(dp)                  , intent(in)    :: x(:)
+    class(march_state)        , intent(inout) :: state
+
+    real(dp), allocatable :: x_p(:)
+    integer               :: p
+
+    select type (state)
+    type is (joined_state)
+       do p = 1, size(this % parts)
+          x_p = x(state % maps(p) % joined)
+          where (.not. state % maps(p) % added) x_p = 0.0_dp
+          call this % parts(p) % adjoint_received(state % block(p), o, d, x_p, state % part(p))
+       end do
+    class default
+       error stop 'operation_lagrangian: the state of the march of a join is the join''s'
+    end select
+
+  end subroutine joined_adjoint_received
+
+  recursive subroutine joined_adjoint_placed(this, state)
+
+    class(discretization)     , intent(in)    :: this
+    class(march_state)        , intent(inout) :: state
+
+    integer :: p
+
+    select type (state)
+    type is (joined_state)
+       do p = 1, size(this % parts)
+          call this % parts(p) % adjoint_placed(state % block(p), state % part(p))
+       end do
+    class default
+       error stop 'operation_lagrangian: the state of the march of a join is the join''s'
+    end select
+
+  end subroutine joined_adjoint_placed
+
+  recursive subroutine joined_adjoint_solution(this, state, solutions)
+
+    class(discretization)     , intent(in)    :: this
+    class(march_state)        , intent(inout) :: state
+    type(discrete_field)      , intent(inout) :: solutions(:)
+
+    integer :: p
+
+    if (size(solutions) /= size(this % parts)) then
+       error stop 'operation_lagrangian: a join completes one solution on the manifold of each of its parts'
+    end if
+    select type (state)
+    type is (joined_state)
+       do p = 1, size(this % parts)
+          call this % parts(p) % adjoint_solution(state % part(p), solutions(p:p))
+       end do
+    class default
+       error stop 'operation_lagrangian: the state of the march of a join is the join''s'
+    end select
+
+  end subroutine joined_adjoint_solution
 
   !===================================================================!
   ! Returns the columns of a solution: one per unknown and, with the
@@ -9894,6 +10820,11 @@ contains
     integer, allocatable :: point_owner(:), cell_owner(:), moment_owner(:), own_owner(:)
     integer              :: p, at, stride, history
 
+    ! a join is solved on one image
+    if (allocated(this % parts)) then
+       allocate(owner(size(blk % q)), source=this_image())
+       return
+    end if
     allocate(point_owner(blk % graph % num_vertices()), source=this_image())
     if (num_images() > 1 .and. this % manifold % with_space .and. .not. this % whole_line()) then
        cell_owner = this % cell_owners()

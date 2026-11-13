@@ -200,10 +200,11 @@ module operation_field
      character(len=8), allocatable :: argument(:)
      type(expression), allocatable :: component(:)
      integer         , allocatable :: index(:)
-     ! The declaration of a multiplier, one token for every copy of
-     ! it, so that two pairings read one multiplier where their
-     ! declarations match; undeclared for every other field, a field
-     ! formed from a multiplier among them
+     ! The declaration of an unknown, a multiplier among them, one
+     ! token for every copy and every pullback of it, so that two
+     ! pairings read one multiplier where their declarations match and
+     ! a join reads a pullback as the unknown it pulls back; undeclared
+     ! for every other field, a field formed from an unknown among them
      type(token)                   :: declaration
      ! The coordinate a coordinate function is, and whether it is of
      ! the design. A parameter of the region's chart names faces of the
@@ -2520,7 +2521,7 @@ contains
   !===================================================================!
   ! Returns the undeclared token, which matches nothing: the
   ! declaration of a field formed from another, as a derivative or an
-  ! integral of a multiplier, which is not that multiplier
+  ! integral of an unknown, which is not that unknown
   !===================================================================!
 
   type(token) function undeclared()

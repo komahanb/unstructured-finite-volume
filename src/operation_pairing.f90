@@ -44,7 +44,6 @@
 
 module operation_pairing
 
-  use token_identity      , only : next_token
   use operation_expression, only : expression
   use operation_manifold  , only : continuous_manifold
   use operation_field     , only : continuous_field, operator(+), operator(-), operator(*)
@@ -131,8 +130,9 @@ contains
   ! numbered after the law's unknowns on a copy of the manifold, and is
   ! an unknown of the Lagrangian the law is paired in, not of the law:
   ! the law is unchanged. Each multiplier is a declaration of its own,
-  ! a token which every copy of it shares, so that two multipliers of
-  ! one name declared by two laws remain two unknowns.
+  ! as every unknown is, a token which every copy of it shares, so that
+  ! two multipliers of one name declared by two laws remain two
+  ! unknowns.
   !
   !      lambda = r % multiplier('adjoint')    r: unknowns u
   !      lambda * r                            L: unknowns u, adjoint
@@ -152,7 +152,6 @@ contains
 
     manifold = this % manifold
     lambda   = manifold % unknown(name, arguments, components=size(this % equation))
-    lambda % declaration = next_token()
 
   end function law_multiplier
 

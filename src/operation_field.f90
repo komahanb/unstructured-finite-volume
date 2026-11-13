@@ -181,6 +181,8 @@ module operation_field
   !                           its manifold, and its arguments, the
   !                           names of the coordinates it is a
   !                           function of
+  !      multiplier           an unknown, and its declaration, the
+  !                           identity which every copy of it shares
   !      coordinate function  the coordinate it is, and itself as its
   !                           argument; the design coordinate reads
   !                           the design of the point, not a position
@@ -198,6 +200,11 @@ module operation_field
      character(len=8), allocatable :: argument(:)
      type(expression), allocatable :: component(:)
      integer         , allocatable :: index(:)
+     ! The declaration of a multiplier, one token for every copy of
+     ! it, so that two pairings read one multiplier where their
+     ! declarations match; undeclared for every other field, a field
+     ! formed from a multiplier among them
+     type(token)                   :: declaration
      ! The coordinate a coordinate function is, and whether it is of
      ! the design. A parameter of the region's chart names faces of the
      ! region alone: no derivative is along it. A component of the
@@ -561,6 +568,7 @@ contains
     type(continuous_field)                :: this
 
     this = f
+    this % declaration       = undeclared()
     this % integrated_over   = over % identity
     this % integrated_part   = over % part
     this % integrated_parent = over % parent
@@ -1838,7 +1846,8 @@ contains
     ! the operator, one order per entry of the multi-index, replaced by
     ! jet components when the law is discretized
     d = this
-    d % index = [0]
+    d % index       = [0]
+    d % declaration = undeclared()
     do k = 1, size(along)
        d % component = [derivative(d % component(1), along(k) % coordinate, 1)]
     end do
@@ -2003,7 +2012,8 @@ contains
        error stop 'operation_field: the partial derivative is of a scalar field in a scalar component'
     end if
     d = this
-    d % index = [0]
+    d % index       = [0]
+    d % declaration = undeclared()
     if (in % design_coordinate) then
        if (allocated(in % direction)) then
           error stop 'operation_field: the partial derivative is in a design coordinate, not a direction'
@@ -2056,8 +2066,9 @@ contains
        error stop 'operation_field: the stationarity integrates by parts along a coordinate of time or space'
     end if
     d = this
-    d % index = [0]
-    d % component = [stationarity(jet_form(this % component(1)), in % index(1), along % coordinate)]
+    d % index       = [0]
+    d % declaration = undeclared()
+    d % component   = [stationarity(jet_form(this % component(1)), in % index(1), along % coordinate)]
 
   end function field_stationarity
 
@@ -2505,6 +2516,20 @@ contains
     end if
 
   end subroutine require_one_manifold
+
+  !===================================================================!
+  ! Returns the undeclared token, which matches nothing: the
+  ! declaration of a field formed from another, as a derivative or an
+  ! integral of a multiplier, which is not that multiplier
+  !===================================================================!
+
+  type(token) function undeclared()
+
+    type(token) :: none
+
+    undeclared = none
+
+  end function undeclared
 
   !===================================================================!
   ! Returns the field of one expression on the support of a

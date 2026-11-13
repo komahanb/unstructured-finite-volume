@@ -78,6 +78,7 @@ module operation_lagrangian
   use util_derivative_terms             , only : operator(*)
   use token_identity                    , only : token
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR
+  use operation_field                   , only : operator(+)
   use view_expression                   , only : expression_view
   use operation_manifold                , only : continuous_manifold, discrete_manifold
   use operation_pairing                 , only : residual_term, integrated_pairing
@@ -186,7 +187,11 @@ module operation_lagrangian
   !            objective     pairing          pairing
   !
   ! Every condition of a Lagrangian is paired, and a residual and a
-  ! Lagrangian are not added. Minimizing a Lagrangian returns the
+  ! Lagrangian are not added. Two pairings on one multiplier are the
+  ! pairing of the sum of their laws, lambda r_1 + lambda r_2 =
+  ! lambda (r_1 + r_2), so that a law stated in parts by several
+  ! Lagrangians, a part reading unknowns declared after the
+  ! multiplier, has its rows once. Minimizing a Lagrangian returns the
   ! states and their jets, each multiplier under its name, and the
   ! design and its jet.
   !-------------------------------------------------------------------!
@@ -852,7 +857,18 @@ contains
   ! unpaired, and of_term(i) the term it is stated in. Its manifold is
   ! the latest copy among the terms', the one that declares the most
   ! unknowns. Every other term keeps its order.
-  ! Invalid input: terms of the physics on two manifolds.
+  !
+  ! Two terms paired with one multiplier, of one declaration, are the
+  ! pairing of the sum of their equations: the equations of the later
+  ! term are added to those of the earlier, in its place, so that a
+  ! Lagrangian of several pairings on one multiplier has the rows of
+  ! the multiplier's law once.
+  !
+  !      L = lambda r_1 + lambda r_2  =  lambda (r_1 + r_2)
+  !
+  ! Invalid input: terms of the physics on two manifolds; two terms on
+  ! one multiplier of different counts of equations, or discretized
+  ! along time by different chains.
   !
   !      L = lambda_1 r_1 + lambda_2 r_2 + lambda_c r_c + mu r_ic
   !      united    r_1  r_2  r_c     names  lambda_1  lambda_2  lambda_c
@@ -869,10 +885,11 @@ contains
 
     type(continuous_field), allocatable :: equation(:)
     logical               , allocatable :: of_physics(:)
+    integer               , allocatable :: first(:), offset(:)
     type(stated_term)                   :: united
-    integer                             :: k, i, n, latest
+    integer                             :: k, i, j, m, n, latest
 
-    allocate(of_physics(size(stated)))
+    allocate(of_physics(size(stated)), first(size(stated)), offset(size(stated)))
     do k = 1, size(stated)
        of_physics(k) = stated(k) % manifold % part == WHOLE .and. .not. represents(stated(k))
     end do
@@ -892,18 +909,47 @@ contains
           error stop 'operation_lagrangian: the terms of the physics lie on one manifold'
        end if
        if (stated(k) % manifold % num_unknowns > stated(latest) % manifold % num_unknowns) latest = k
+       ! the first term paired with the multiplier of this one, whose
+       ! place its equations take
+       first(k) = k
+       do m = 1, k - 1
+          if (.not. of_physics(m)) cycle
+          if (.not. (stated(m) % paired .and. stated(k) % paired)) cycle
+          if (.not. stated(m) % multiplier % declaration % matches(stated(k) % multiplier % declaration)) cycle
+          if (size(stated(m) % equation) /= size(stated(k) % equation)) then
+             error stop 'operation_lagrangian: the terms paired with one multiplier state one equation for each of &
+                  &its components'
+          end if
+          if (allocated(stated(m) % time) .neqv. allocated(stated(k) % time)) then
+             error stop 'operation_lagrangian: the terms paired with one multiplier are discretized along time by &
+                  &one chain'
+          end if
+          if (allocated(stated(m) % time)) then
+             if (.not. (stated(m) % time == stated(k) % time)) then
+                error stop 'operation_lagrangian: the terms paired with one multiplier are discretized along time by &
+                     &one chain'
+             end if
+          end if
+          first(k) = m
+          exit
+       end do
+       if (first(k) /= k) cycle
+       offset(k) = n
        n = n + size(stated(k) % equation)
     end do
     deallocate(names)
     allocate(equation(n), names(n))
-    n = 0
     do k = 1, size(stated)
        if (.not. of_physics(k)) cycle
        do i = 1, size(stated(k) % equation)
-          n = n + 1
-          equation(n) = stated(k) % equation(i)
-          names(n)    = ''
-          if (stated(k) % paired) names(n) = stated(k) % multiplier % name
+          j = offset(first(k)) + i
+          if (first(k) /= k) then
+             equation(j) = equation(j) + stated(k) % equation(i)
+             cycle
+          end if
+          equation(j) = stated(k) % equation(i)
+          names(j)    = ''
+          if (stated(k) % paired) names(j) = stated(k) % multiplier % name
           if (present(of_term)) of_term = [of_term, k]
        end do
     end do

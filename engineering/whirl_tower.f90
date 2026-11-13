@@ -13,8 +13,10 @@
 ! that the stand's force on the hub is the mount's load and its rate
 ! of work over the rate is the motor's torque. The air is not stated:
 ! the blades turn in vacuum, and the motor does no work on a blade in
-! its equilibrium. The blades begin in their equilibrium at the rate,
-! stretched and bent by gravity (multibody_dynamics, beam).
+! its equilibrium. Each blade is the elastic beam (operation_elasticity,
+! elastic_beam) fixed to the hub at its root (multibody_dynamics,
+! elastic). The blades begin in their equilibrium at the rate,
+! stretched and bent by gravity.
 !
 !   blade_0   blade_90   blade_180   blade_270
 !        \        |         |         /
@@ -77,7 +79,8 @@ program whirl_tower
   use operation_elimination   , only : elimination
   use operation_dense_direct  , only : dense_direct
   use operation_minimization  , only : discrete_minimizer
-  use multibody_dynamics      , only : rigid_body, beam_blade, mechanism, revolute_driver
+  use operation_elasticity    , only : elastic_body, elastic_beam
+  use multibody_dynamics      , only : rigid_body, mechanism, revolute_driver
   use engineering_measure     , only : measurand, limit, monitor, record, FRAME_FIXED, SOURCE_FACILITY, &
        &                               SOURCE_RIG, CATEGORY_DEVELOPMENT, LEVEL_FULL_SCALE, MC8_SIMULATION
 
@@ -108,7 +111,7 @@ program whirl_tower
   type(discrete_minimizer)  :: M_h
   type(mechanism)           :: tower
   type(rigid_body)          :: hub
-  type(beam_blade)          :: blades(4)
+  type(elastic_body)        :: blades(4)
   type(monitor)             :: watched(5)
   type(measurand)           :: certificate
   type(record)              :: whirled
@@ -152,14 +155,15 @@ program whirl_tower
      write(deg, '(i0)') 90 * (k - 1)
      axes = reshape([cos(azimuth), sin(azimuth), 0.0_dp, -sin(azimuth), cos(azimuth), 0.0_dp, 0.0_dp, 0.0_dp, &
           &          1.0_dp], [3, 3])
-     call tower % beam(omega, blades(k), hub, 'blade_' // trim(deg), x, &
-          & [root * cos(azimuth), root * sin(azimuth), height], axes, density, modulus, poisson, chord, &
-          & continuous_field(omega, [thickness]))
+     blades(k) = elastic_beam(omega, 'blade_' // trim(deg), x, density, modulus, poisson, chord, &
+          &                   continuous_field(omega, [thickness]))
+     call tower % elastic(omega, blades(k), hub, [root * cos(azimuth), root * sin(azimuth), height], axes)
   end do
   call tower % joint(omega, 'stand', revolute_driver(hub, ez, speed, t))
 
-  ! the laws, the initial data and the blades' roots fixed to the hub
-  residual = continuous_residual(omega, tower % laws()) + continuous_residual(initial, tower % initial) &
+  ! the laws of the tower's Lagrangian, the initial data and the
+  ! blades' roots fixed to the hub
+  residual = continuous_residual(tower % lagrangian()) + continuous_residual(initial, tower % initial) &
        &   + continuous_residual(left, tower % root)
   omega_h  = omega % discretize(time=points(num_instants), space=points(span_points))
   R_h      = residual % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, num_instants)], &

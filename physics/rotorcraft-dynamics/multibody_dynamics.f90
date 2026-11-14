@@ -250,6 +250,7 @@ module multibody_dynamics
      procedure :: moved
      procedure :: direction
      procedure :: angular_velocity
+     procedure :: angular_acceleration
      procedure :: kinetic_energy
      procedure :: potential_energy
   end type rigid_body
@@ -1797,7 +1798,7 @@ contains
   ! THE KINEMATICS OF A BODY: the point x of the reference
   ! configuration, r0 + u + C^T (x - r0); the direction e of the body,
   ! C^T e = e + 2 eta eps x e + 2 eps x (eps x e); the angular velocity
-  ! in the body's axes.
+  ! in the body's axes, and its rate.
   !===================================================================!
 
   function position(b, x) result(p)
@@ -1861,6 +1862,24 @@ contains
        w(k) = 2.0_dp * (b % eta * rate(k) - b % velocity(4) * b % eps(k) - c(k))
     end do
   end function angular_velocity
+
+  ! in the accelerations of the Euler parameters, the rate of the
+  ! angular velocity in the body's axes: the products of the
+  ! velocities in that rate cancel,
+  !
+  !      d/dt (eta eps' - eta' eps - eps x eps')
+  !           = eta eps'' - eta'' eps - eps x eps''
+  function angular_acceleration(b) result(a)
+    class(rigid_body), intent(in) :: b
+    type(continuous_field) :: a(3)
+    type(continuous_field) :: rate(3), c(3)
+    integer :: k
+    rate = b % acceleration(5:7)
+    c = cross(b % eps, rate)
+    do k = 1, 3
+       a(k) = 2.0_dp * (b % eta * rate(k) - b % acceleration(4) * b % eps(k) - c(k))
+    end do
+  end function angular_acceleration
 
   ! m v.v/2 + omega.J omega/2, in the velocities
   function kinetic_energy(b) result(energy)

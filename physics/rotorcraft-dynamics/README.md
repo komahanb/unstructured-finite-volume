@@ -155,9 +155,18 @@ scenario and, where designs are compared, `initial` or `optimized`:
 | `sensitivity` | one a design coordinate: its name, the mass's derivative, the derivative of `ks` by the expansion and by the reverse sweep and, with `each_blade`, each `blade_ks`'s |
 | `design` | the design found: each coordinate's name and thickness, and `mu_ks` |
 | `monitor` | one a monitored quantity: its name and unit, its least and the hub's angle there, its mean, its greatest and its angle, and its value at every instant |
+| `scene` | once, before the first report: each body's name, its centre in the reference configuration, its mass and the mesh of its surface in `rotor_bodies.txt`, none for a blade; each blade's azimuth and model and the eight corners of its box at the first `thickness`, corner i at the tip where bit 0 of i is set, at the chord's far edge for bit 1 and at the far face for bit 2; each elastic part's body, root and axes, span, chord and thickness; each joint's two bodies and the kind of each condition, `p` on a point, its reaction a force, or `d` on a direction or a rotation, its reaction a moment; and the root and the tip of each blade, each on the body that bears it, the blade or, where flexible, its cap |
+| `body` | one a body: at every instant the displacement `u` of its centre, its velocity `v` and its acceleration `a`, in the ground's axes; its Euler parameters `e`, eta then eps; its angular velocity `w` and its rate `dw`, in its own axes; its kinetic and potential energies `T` and `V`; where the solution is a Lagrangian's, `motion_multiplier`, the multiplier of each of its motion's seven rows, its adjoint; and where the design is expanded, `u_along_<d>` and `e_along_<d>` along each design coordinate |
+| `joint` | one a joint: at every instant its force `f` on its first body, in the ground's axes, its rate of work `P`, -lambda dc/dt summed over its conditions that read time explicitly, and the reaction `l` of each condition |
+| `field` | one a flexible blade: its azimuth, model, method and degree, the body it is fixed to, its root and its axes; the coordinates of its region and the positions of its points and of the nodes of the quadrature at one instant; `stored`, `coefficients` by splines and `values` by finite elements; for each field `u`, `v`, `w` and, of a beam, `phi`, at every instant, its values at the nodes, `nodes_<f>`, and what its method stores at the points, `points_<f>`; where the design is expanded, both along each design coordinate, `nodes_<f>_along_<d>` and `points_<f>_along_<d>`; and where the solution is a Lagrangian's, `points_deformation_<f>`, the multiplier of the rows of each field at the points, its adjoint, stored as the fields are |
 
 The design's iterates and the solver's lines remain in the program's
-log.
+log. From the records of the scene, the bodies, the joints and the
+fields, the rotor's page draws each instant of a run observed from
+the ground, from any body or from a point of a rigid blade, and each
+field of a flexible blade, its tangents and its adjoint, over the
+march and the span; the frame of observation changes what is drawn,
+never the solution.
 
 With `strips`, we can vary the thicknesses of the beams and the plates
 together or separately. By default, `each_blade = no` gives every

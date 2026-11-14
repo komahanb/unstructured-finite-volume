@@ -559,7 +559,7 @@ program rotorcraft_dynamics
   character(len=8), allocatable :: designs(:)
   character(len=:), allocatable :: models
   integer :: j, ns, num_instants, sets, k
-  logical :: optimizing, continued
+  logical :: optimizing, continued, scene_sent = .false.
   type(discrete_minimizer) :: M_h
   type(newton)             :: block_minimizer
   logical                  :: lagrangian_stated
@@ -783,6 +783,8 @@ program rotorcraft_dynamics
      do j = 1, ns
         call stated(scenario(j), j == 1, R_h(j), L_h(j), lagrangian_stated, estimates(:, j), rotors(j), &
              & masses(:, j), kss(:, j), time_h, initial=.true.)
+        if (.not. scene_sent) call scene_record(rotors(j))
+        scene_sent = .true.
         if (this_image() == 1) print '(a, a, a, a, a)', 'the march of the rotor, ', models, ' blades, ', &
              & trim(scenario(j)), ', the initial design'
         M_h = discrete_minimizer(R_h(j), block_minimizer)
@@ -794,6 +796,7 @@ program rotorcraft_dynamics
      call stated(scenario(j), j == 1, R_h(j), L_h(j), lagrangian_stated, estimates(:, j), rotors(j), masses(:, j), &
           & kss(:, j), time_h)
   end do
+  if (.not. scene_sent) call scene_record(rotors(1))
 
   ! the minimizer of every block: the march over the blocks, and the
   ! minimizer of a block, of the Lagrangian or of the residual stated
@@ -1569,6 +1572,13 @@ contains
        end if
     end if
 
+    ! the motion of every body, the loads of every joint and the fields
+    ! of every flexible blade, at every instant
+    call motion_records(rotor, solutions(1), name, design)
+    do s = 1, nf
+       call field_record(rotor, s, solutions(1 + s), name, design)
+    end do
+
     ! The monitored quantities (rotorcraft_monitors), fields of the
     ! time of the revolutions: the least and the hub's angle in degrees
     ! where it is, the mean, and the greatest and its angle, over the
@@ -1619,6 +1629,416 @@ contains
     end if
 
   end subroutine reported
+
+  !===================================================================!
+  ! THE SCENE of the run, once, before the march: each body with its
+  ! centre in the reference configuration, its mass and the mesh of
+  ! its surface in rotor_bodies.txt, none for a blade; each blade's
+  ! model and the corners of its box at thickness(1), in the order of
+  ! plate_surface; each elastic part with the body it is fixed to, its
+  ! root and its axes, span, chord and thickness; each joint with its
+  ! bodies and the kind of each condition, p on a point, its reaction a
+  ! force, and d on a direction or a rotation, its reaction a moment;
+  ! and the root and the tip of each blade, each on the body that
+  ! bears it, the blade or, where flexible, its cap.
+  !===================================================================!
+
+  subroutine scene_record(rotor)
+
+    type(mechanism), intent(in) :: rotor
+
+    type(body_table) :: table
+    character(len=32), allocatable :: words(:), meshes_of(:), on(:), other(:), kinds(:), carriers(:), marks(:)
+    real(dp), allocatable :: centres(:,:), masses_of(:), corners(:,:), roots(:,:), axes(:,:), places(:,:)
+    character(len=32) :: letters
+    integer :: b, j, k, i, c, n, row_of
+
+    if (this_image() /= 1) return
+    table = body_table('rotor_bodies.txt')
+    n = size(rotor % bodies)
+    allocate(words(n), meshes_of(n), centres(3, n), masses_of(n))
+    do b = 1, n
+       words(b)      = rotor % bodies(b) % name
+       centres(:, b) = rotor % bodies(b) % centre
+       masses_of(b)  = rotor % bodies(b) % mass
+       meshes_of(b)  = ''
+       do row_of = 1, size(table % name)
+          if (table % name(row_of) == words(b)) meshes_of(b) = table % mesh(row_of)
+       end do
+    end do
+    call link % begin('scene')
+    call link % put('bodies', words)
+    call link % put('centres', centres)
+    call link % put('masses', masses_of)
+    call link % put('meshes', meshes_of)
+    ! the blades: their models, and the corners of each box
+    deallocate(words)
+    allocate(words(4), corners(3, 32), carriers(8), places(3, 8), marks(8))
+    do k = 1, 4
+       words(k) = azimuth(k - 1)
+       do i = 1, 8
+          corners(:, 8 * (k - 1) + i) = turned([merge(tip, root, btest(i - 1, 0)), &
+               & merge(chord, -chord, btest(i - 1, 1)) / 2.0_dp, &
+               & height + merge(1.0_dp, -1.0_dp, btest(i - 1, 2)) * thickness(1) / 2.0_dp], k - 1)
+       end do
+       if (trim(blades(k)) == 'rigid') then
+          carriers(2 * k - 1:2 * k) = 'blade_' // trim(azimuth(k - 1))
+       else
+          carriers(2 * k - 1:2 * k) = 'cap_' // trim(azimuth(k - 1))
+       end if
+       places(:, 2 * k - 1) = turned([root, 0.0_dp, height], k - 1)
+       places(:, 2 * k)     = turned([tip, 0.0_dp, height], k - 1)
+       marks(2 * k - 1)     = 'root of blade_' // trim(words(k))
+       marks(2 * k)         = 'tip of blade_' // trim(words(k))
+    end do
+    call link % put('blades', words)
+    call link % put('models', blades)
+    call link % put('boxes', corners)
+    call link % put('marks', marks)
+    call link % put('mark_bodies', carriers)
+    call link % put('mark_points', places)
+    ! the elastic parts
+    n = size(rotor % parts)
+    deallocate(words)
+    allocate(words(n), on(n), roots(3, n), axes(3, 3 * n))
+    do j = 1, n
+       words(j)    = rotor % parts(j) % body % name
+       on(j)       = rotor % parts(j) % base % name
+       roots(:, j) = rotor % parts(j) % root
+       axes(:, 3 * j - 2:3 * j) = rotor % parts(j) % axes
+    end do
+    call link % put('parts', words)
+    call link % put('part_bodies', on)
+    call link % put('part_roots', roots)
+    call link % put('part_axes', axes)
+    ! the joints, and the kind of each condition by its rate at the
+    ! first instant: a condition on a point moves with the velocity of
+    ! a body's centre, one on a direction or a rotation does not
+    n = size(rotor % joints)
+    deallocate(words, on)
+    allocate(words(n), on(n), other(n), kinds(n))
+    c = 0
+    do j = 1, n
+       associate (g => rotor % joints(j))
+         words(j) = g % name
+         on(j)    = rotor % bodies(g % body(1)) % name
+         other(j) = ''
+         if (g % body(2) > 0) other(j) = rotor % bodies(g % body(2)) % name
+         letters = ''
+         do i = 1, size(g % condition)
+            c = c + 1
+            if (any(rotor % rate(1:3, c) /= 0.0_dp) .or. any(rotor % rate(7:9, c) /= 0.0_dp)) then
+               letters = trim(letters) // 'p'
+            else
+               letters = trim(letters) // 'd'
+            end if
+         end do
+         kinds(j) = letters
+       end associate
+    end do
+    call link % put('joints', words)
+    call link % put('joint_bodies', on)
+    call link % put('joint_others', other)
+    call link % put('joint_kinds', kinds)
+    call link % send()
+
+  end subroutine scene_record
+
+  !===================================================================!
+  ! THE MOTION of each body and the loads of each joint at every
+  ! instant, on the time of the revolutions. Of a body: the
+  ! displacement u of its centre, its velocity v and acceleration a, in
+  ! the frame's axes; its Euler parameters e, eta then eps; its angular
+  ! velocity w and acceleration dw, in its own axes; its kinetic and
+  ! potential energies; where the solution is a Lagrangian's, the
+  ! multiplier of its motion's rows, its adjoint; and where the design
+  ! is expanded, the derivatives of u and e along each design
+  ! coordinate. Of a joint: its force on its first body in the frame's
+  ! axes, its rate of work, and the reaction of each condition.
+  !===================================================================!
+
+  subroutine motion_records(rotor, solution, name, design)
+
+    type(mechanism)     , intent(in) :: rotor
+    type(discrete_field), intent(in) :: solution
+    character(len=*)    , intent(in) :: name
+    character(len=*)    , intent(in), optional :: design
+
+    type(continuous_field) :: w(3), f(3)
+    real(dp), allocatable :: series(:,:)
+    character(len=32), allocatable :: names(:), multipliers_of(:)
+    integer :: b, d, j, k, columns
+
+    if (this_image() /= 1) return
+    columns = 0
+    if (allocated(solution % jet)) columns = size(solution % jet, 3) - 1
+    allocate(series(num_instants, 7))
+    do b = 1, size(rotor % bodies)
+       associate (body => rotor % bodies(b))
+         call scenario_record('body', name, design)
+         call link % put('name', body % name)
+         names = [character(len=32) :: body % name // '_u1', body % name // '_u2', body % name // '_u3', &
+              & body % name // '_eta', body % name // '_eps1', body % name // '_eps2', body % name // '_eps3']
+         call stored(solution, names, 0, series)
+         call link % put('u', series(:, 1:3))
+         call link % put('e', series(:, 4:7))
+         do d = 1, 3
+            series(:, d)     = sampled(body % velocity(d), solution)
+            series(:, 3 + d) = sampled(body % acceleration(d), solution)
+         end do
+         call link % put('v', series(:, 1:3))
+         call link % put('a', series(:, 4:6))
+         w = body % angular_velocity()
+         do d = 1, 3
+            series(:, d) = sampled(w(d), solution)
+         end do
+         w = body % angular_acceleration()
+         do d = 1, 3
+            series(:, 3 + d) = sampled(w(d), solution)
+         end do
+         call link % put('w', series(:, 1:3))
+         call link % put('dw', series(:, 4:6))
+         series(:, 1) = sampled(body % kinetic_energy(), solution)
+         series(:, 2) = sampled(body % potential_energy(rotor % gravity), solution)
+         call link % put('T', series(:, 1))
+         call link % put('V', series(:, 2))
+         if (count(solution % name == body % name // '_motion') == 7) then
+            multipliers_of = [character(len=32) :: (body % name // '_motion', d = 1, 7)]
+            call stored(solution, multipliers_of, 0, series)
+            call link % put('motion_multiplier', series)
+         end if
+         do k = 1, min(columns, size(designs))
+            call stored(solution, names, k, series)
+            call link % put('u_along_' // trim(designs(k)), series(:, 1:3))
+            call link % put('e_along_' // trim(designs(k)), series(:, 4:7))
+         end do
+         call link % send()
+       end associate
+    end do
+    do j = 1, size(rotor % joints)
+       associate (g => rotor % joints(j))
+         call scenario_record('joint', name, design)
+         call link % put('name', g % name)
+         f = rotor % force(g % name, rotor % bodies(g % body(1)) % name)
+         do d = 1, 3
+            series(:, d) = sampled(f(d), solution)
+         end do
+         call link % put('f', series(:, 1:3))
+         series(:, 1) = sampled(rotor % rate_of_work(g % name), solution)
+         call link % put('P', series(:, 1))
+         deallocate(series)
+         allocate(series(num_instants, size(g % reaction)))
+         do k = 1, size(g % reaction)
+            series(:, k) = sampled(g % reaction(k), solution)
+         end do
+         call link % put('l', series)
+         deallocate(series)
+         allocate(series(num_instants, 7))
+         call link % send()
+       end associate
+    end do
+
+  end subroutine motion_records
+
+  ! the components of a solution of time named, in order, at every
+  ! instant, in the column given of the jet, 0 the value and k the
+  ! derivative along the k-th design coordinate; a name repeated reads
+  ! its next component
+  subroutine stored(solution, named, column, out)
+    type(discrete_field), intent(in)    :: solution
+    character(len=*)    , intent(in)    :: named(:)
+    integer             , intent(in)    :: column
+    real(dp)            , intent(inout) :: out(:,:)
+    integer :: i, m, left, c
+    do i = 1, size(named)
+       left = count(named(1:i) == named(i))
+       c = 0
+       do m = 1, size(solution % name)
+          if (solution % name(m) /= named(i)) cycle
+          left = left - 1
+          if (left == 0) then
+             c = m
+             exit
+          end if
+       end do
+       if (c == 0) error stop 'rotorcraft_dynamics: a record reads a component the solution does not have: ' &
+            & // trim(named(i))
+       if (column == 0) then
+          out(:, i) = solution % value(:, c)
+       else
+          out(:, i) = solution % jet(solution % slot(c), :, 1 + column)
+       end if
+    end do
+  end subroutine stored
+
+  ! a field of the time of the revolutions at every instant
+  function sampled(field, solution) result(v)
+    type(continuous_field), intent(in) :: field
+    type(discrete_field)  , intent(in) :: solution
+    real(dp) :: v(num_instants)
+    type(discrete_field) :: at
+    at = field % at(solution)
+    call at % values(v)
+  end function sampled
+
+  !===================================================================!
+  ! THE FIELDS of the s-th flexible blade at every instant, on its own
+  ! manifold. The blade's model, method and degree; the body it is
+  ! fixed to, its root and its axes; the coordinates of its region,
+  ! along the span from its root, then across the chord and the
+  ! thickness from their middles; the positions of its points and of
+  ! the nodes of the quadrature of one instant. Its fields, u, v and w
+  ! along its axes and, of a beam, phi the twist about its span, at
+  ! the nodes, the values its method forms there, and at the points,
+  ! the values its method stores, the coefficients of the basis by
+  ! splines; where the design is expanded, the derivative of each
+  ! along each design coordinate at both; and where the solution is a
+  ! Lagrangian's, the multiplier of the blade's deformation at the
+  ! points, its adjoint, each component the multiplier of the rows of
+  ! one field. Each is a list over the instants of its values at the
+  ! points, or at the nodes.
+  !===================================================================!
+
+  subroutine field_record(rotor, s, solution, name, design)
+
+    type(mechanism)     , intent(in) :: rotor
+    integer             , intent(in) :: s
+    type(discrete_field), intent(in) :: solution
+    character(len=*)    , intent(in) :: name
+    character(len=*)    , intent(in), optional :: design
+
+    character(len=4), parameter :: suffix(4) = ['u   ', 'v   ', 'w   ', 'phi ']
+    ! two coordinates x formed by the same arithmetic are one place
+    ! where they differ by less than round_off (1 + |x|), far beneath
+    ! the distance between two nodes
+    real(dp), parameter :: round_off = 1.0e-12_dp
+    character(len=32), allocatable :: fields_of(:), coordinates_of(:), short(:), adjoint(:), units(:)
+    character(len=:), allocatable :: blade
+    real(dp), allocatable :: points(:,:), nodes(:,:), at_points(:,:), at_nodes(:,:)
+    integer , allocatable :: chosen(:), slot_of(:), row_of(:), node_of(:,:)
+    integer :: k, body, nf_, j, c, m, i, n, part, columns, nn, column, f, q
+    real(dp) :: t
+
+    if (this_image() /= 1) return
+    k     = flexible(s)
+    body  = kind_of(blades(k))
+    blade = 'blade_' // trim(azimuth(k - 1))
+    nf_   = merge(4, 3, body == BODY_BEAM)
+    part  = 0
+    do j = 1, size(rotor % parts)
+       if (rotor % parts(j) % body % name == blade) part = j
+    end do
+    columns = 0
+    if (allocated(solution % jet)) columns = min(size(solution % jet, 3) - 1, size(designs))
+    call scenario_record('field', name, design)
+    call link % put('blade', trim(azimuth(k - 1)))
+    call link % put('model', trim(blades(k)))
+    call link % put('method', trim(methods(k)))
+    call link % put('degree', degrees(k))
+    call link % put('host', rotor % parts(part) % base % name)
+    call link % put('root', rotor % parts(part) % root)
+    call link % put('axes', rotor % parts(part) % axes)
+    coordinates_of = [character(len=32) :: 'x', 'y', 'z']
+    call link % put('coordinates', coordinates_of(1:body))
+    ! the points of one instant, and the nodes of one instant: those at
+    ! the time of the first instant of nonzero weight in its face
+    select type (on => solution % on)
+    type is (discrete_manifold)
+       allocate(points(body, np(s)))
+       do j = 1, np(s)
+          associate (x => on % position(on % point_of(1, j)))
+            points(:, j) = x(2:1 + body)
+          end associate
+       end do
+    end select
+    t = solution % node_position(1, 1)
+    chosen = pack([(n, n = 1, size(solution % node_face_weight))], &
+         & solution % node_position(1, :) == t .and. solution % node_face_weight > 0.0_dp)
+    nn = size(chosen)
+    nodes = solution % node_position(2:1 + body, chosen)
+    call link % put('points', points)
+    call link % put('nodes', nodes)
+    call link % put('stored', merge('coefficients', 'values      ', trim(methods(k)) == 'isogeometric'))
+    fields_of = [character(len=32) :: (blade // '_' // trim(suffix(j)), j = 1, nf_)]
+    short     = [character(len=32) :: (trim(suffix(j)), j = 1, nf_)]
+    units     = [character(len=32) :: 'm', 'm', 'm', 'rad']
+    call link % put('fields', short)
+    call link % put('units', units(1:nf_))
+    ! the slot of each field in the rule of the points, and its row in
+    ! the rule of the nodes, by the number of its field in both
+    allocate(slot_of(nf_), row_of(nf_))
+    do j = 1, nf_
+       c = findloc(solution % name, fields_of(j), 1)
+       if (c == 0) error stop 'rotorcraft_dynamics: a blade''s solution has no component ' // trim(fields_of(j))
+       slot_of(j) = solution % slot(c)
+       row_of(j)  = 0
+       do f = 1, solution % rule % num_fields()
+          if (solution % rule % offset_of_field(f) + 1 /= slot_of(j)) cycle
+          if (allocated(solution % node_rule)) then
+             row_of(j) = solution % node_rule % offset_of_field(f) + 1
+          else
+             row_of(j) = slot_of(j)
+          end if
+       end do
+       if (row_of(j) == 0) error stop 'rotorcraft_dynamics: a blade''s field has no row at the nodes: ' &
+            & // trim(fields_of(j))
+    end do
+    ! the node of each instant at the place of each node of the first,
+    ! the nodes of nonzero weight in their faces read in order, the
+    ! instants increasing
+    allocate(node_of(nn, num_instants), source=0)
+    i = 1
+    do q = 1, size(solution % node_face_weight)
+       if (solution % node_face_weight(q) <= 0.0_dp) cycle
+       do while (i < num_instants .and. solution % node_position(1, q) > time_h % instant(i) &
+            & + round_off * (1.0_dp + abs(time_h % instant(i))))
+          i = i + 1
+       end do
+       if (abs(solution % node_position(1, q) - time_h % instant(i)) > round_off * (1.0_dp + abs(time_h % instant(i)))) &
+            & cycle
+       do m = 1, nn
+          if (all(abs(solution % node_position(2:1 + body, q) - nodes(:, m)) <= round_off * (1.0_dp + abs(nodes(:, m))))) then
+             if (node_of(m, i) == 0) node_of(m, i) = q
+             exit
+          end if
+       end do
+    end do
+    if (any(node_of == 0)) error stop 'rotorcraft_dynamics: an instant of a blade has no node at the place of a node &
+         &of the first'
+    allocate(at_points(np(s), num_instants), at_nodes(nn, num_instants))
+    do column = 0, columns
+       do j = 1, nf_
+          do i = 1, num_instants
+             at_points(:, i) = solution % jet(slot_of(j), (i - 1) * np(s) + 1:i * np(s), 1 + column)
+             at_nodes(:, i)  = solution % node_jet(row_of(j), node_of(:, i), 1 + column)
+          end do
+          if (column == 0) then
+             call link % put('points_' // trim(suffix(j)), at_points)
+             call link % put('nodes_' // trim(suffix(j)), at_nodes)
+          else
+             call link % put('points_' // trim(suffix(j)) // '_along_' // trim(designs(column)), at_points)
+             call link % put('nodes_' // trim(suffix(j)) // '_along_' // trim(designs(column)), at_nodes)
+          end if
+       end do
+    end do
+    if (columns > 0) call link % put('designs', designs(1:columns))
+    ! the multiplier of the deformation, at the points
+    if (count(solution % name == blade // '_deformation') == nf_) then
+       c = 0
+       do m = 1, size(solution % name)
+          if (solution % name(m) /= blade // '_deformation') cycle
+          c = c + 1
+          do i = 1, num_instants
+             at_points(:, i) = solution % value((i - 1) * np(s) + 1:i * np(s), m)
+          end do
+          call link % put('points_deformation_' // trim(suffix(c)), at_points)
+       end do
+       adjoint = [character(len=32) :: ('deformation_' // trim(suffix(j)), j = 1, nf_)]
+       call link % put('adjoint', adjoint)
+    end if
+    call link % send()
+
+  end subroutine field_record
 
   ! begins a record of a scenario's report: its kind, the scenario's
   ! name and, where designs are compared, the design

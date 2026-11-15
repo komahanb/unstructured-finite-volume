@@ -378,56 +378,60 @@ program cantilever_topology
      rate = -values(2:)
   end if
 
-  if (this_image() /= 1) stop
-  print '(a, i0, a, i0, a, i0, a, i0, a, f6.3)', 'the cantilever: analysis ', spans_x, ' x ', spans_y, &
-       & ' spans, material ', material_x, ' x ', material_y, ' spans, fraction ', fraction
-  print '(a, es24.16)', 'J, the work of the load    = ', values(1)
-  print '(a, es24.16)', 'the share of the region    = ', share
-  print '(a, es24.16)', 'Lambda, of the volume law  = ', Lambda_found
-  if (pinned) print '(a, es24.16)', 'the sum of pi = -dJ/df     = ', sum(rate)
-  print '(a)', '   i   j         c_ij     -dJ/dc_ij   Lambda w_ij       mu_void      mu_solid'
-  do i = 1, mx
-     do j = 1, my
-        k = (i - 1) * my + j
-        if (pinned .or. .not. quasi) then
-           print '(2i4, f13.8, 4es14.5)', i, j, found(k), rate(k), Lambda_found * weight(k), mu_v(k), mu_s(k)
-        else
-           print '(2i4, f13.8, 14x, 3es14.5)', i, j, found(k), Lambda_found * weight(k), mu_v(k), mu_s(k)
-        end if
+  ! the report and the records are image 1's; every image then ends the
+  ! program together, since a stop on one image while another still
+  ! writes ends both under the coarray runtime
+  if (this_image() == 1) then
+     print '(a, i0, a, i0, a, i0, a, i0, a, f6.3)', 'the cantilever: analysis ', spans_x, ' x ', spans_y, &
+          & ' spans, material ', material_x, ' x ', material_y, ' spans, fraction ', fraction
+     print '(a, es24.16)', 'J, the work of the load    = ', values(1)
+     print '(a, es24.16)', 'the share of the region    = ', share
+     print '(a, es24.16)', 'Lambda, of the volume law  = ', Lambda_found
+     if (pinned) print '(a, es24.16)', 'the sum of pi = -dJ/df     = ', sum(rate)
+     print '(a)', '   i   j         c_ij     -dJ/dc_ij   Lambda w_ij       mu_void      mu_solid'
+     do i = 1, mx
+        do j = 1, my
+           k = (i - 1) * my + j
+           if (pinned .or. .not. quasi) then
+              print '(2i4, f13.8, 4es14.5)', i, j, found(k), rate(k), Lambda_found * weight(k), mu_v(k), mu_s(k)
+           else
+              print '(2i4, f13.8, 14x, 3es14.5)', i, j, found(k), Lambda_found * weight(k), mu_v(k), mu_s(k)
+           end if
+        end do
      end do
-  end do
-  call draw(found, cells)
+     call draw(found, cells)
 
-  ! the records: J, the share, Lambda and how the iteration ended; each
-  ! density coefficient; and rho at the cells of the drawing
-  call link % begin('response')
-  call link % put('J', values(1))
-  call link % put('share', share)
-  call link % put('Lambda', Lambda_found)
-  if (pinned) call link % put('sum_pi', sum(rate))
-  call link % put('ended', trim(merge('stationary   ', 'most_iterates', converged)))
-  call link % send()
-  do i = 1, mx
-     do j = 1, my
-        k = (i - 1) * my + j
-        call link % begin('control')
-        call link % put('i', i)
-        call link % put('j', j)
-        call link % put('c', found(k))
-        call link % put('Lambda_w', Lambda_found * weight(k))
-        call link % put('mu_void', mu_v(k))
-        call link % put('mu_solid', mu_s(k))
-        if (pinned .or. .not. quasi) call link % put('rate', rate(k))
-        call link % send()
+     ! the records: J, the share, Lambda and how the iteration ended; each
+     ! density coefficient; and rho at the cells of the drawing
+     call link % begin('response')
+     call link % put('J', values(1))
+     call link % put('share', share)
+     call link % put('Lambda', Lambda_found)
+     if (pinned) call link % put('sum_pi', sum(rate))
+     call link % put('ended', trim(merge('stationary   ', 'most_iterates', converged)))
+     call link % send()
+     do i = 1, mx
+        do j = 1, my
+           k = (i - 1) * my + j
+           call link % begin('control')
+           call link % put('i', i)
+           call link % put('j', j)
+           call link % put('c', found(k))
+           call link % put('Lambda_w', Lambda_found * weight(k))
+           call link % put('mu_void', mu_v(k))
+           call link % put('mu_solid', mu_s(k))
+           if (pinned .or. .not. quasi) call link % put('rate', rate(k))
+           call link % send()
+        end do
      end do
-  end do
-  call link % begin('material')
-  call link % put('columns', 40)
-  call link % put('rows', 20)
-  call link % put('length', length)
-  call link % put('depth', depth)
-  call link % put('rho', cells)
-  call link % send()
+     call link % begin('material')
+     call link % put('columns', 40)
+     call link % put('rows', 20)
+     call link % put('length', length)
+     call link % put('depth', depth)
+     call link % put('rho', cells)
+     call link % send()
+  end if
 
 contains
 

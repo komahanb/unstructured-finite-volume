@@ -13435,6 +13435,7 @@ contains
     integer , allocatable    :: load_condition(:), load_equation(:), load_moment(:)
     real(dp), allocatable    :: load_unit(:)
     integer , allocatable    :: meet(:), order(:), placed(:), rate_leaves(:,:), force_leaves(:,:)
+    integer , allocatable    :: rate_at(:,:), force_at(:,:)
     real(dp), allocatable    :: slopes(:), flux_slopes(:), values(:), position(:), load_value(:), load_rate(:,:)
     real(dp), allocatable    :: rate(:), rate_slopes(:), force_slopes(:)
     real(dp)                 :: given, flux_given, alpha, data, outward, rate_given, force_given, alpha_rate, factor
@@ -13603,11 +13604,19 @@ contains
           designed = reads_design(condition) .or. reads_design(stated_flux)
           if (designed) then
              allocate(condition_rate(size(values)), force_rate(size(values)))
+             allocate(rate_at(size(leaves, 2), size(values)), force_at(size(flux_leaves, 2), size(values)))
              do q = 1, size(values)
                 condition_rate(q) = partial_in_design(condition, q)
                 force_rate(q)     = partial_in_design(stated_flux, q)
                 if (reads_design(condition_rate(q)) .or. reads_design(force_rate(q)) .or. &
                      & condition_rate(q) % reads_state() .or. force_rate(q) % reads_state()) affine = .false.
+                ! the places of the condition's leaves among its rate's,
+                ! and of the force's among its rate's, fixed by the
+                ! expressions alone
+                call affine_leaves(condition_rate(q), rate_leaves)
+                call affine_leaves(force_rate(q), force_leaves)
+                rate_at(:, q)  = places_of(rate_leaves, leaves)
+                force_at(:, q) = places_of(force_leaves, flux_leaves)
              end do
           end if
           allocate(placed(faces % dimension), source=0)
@@ -13619,8 +13628,8 @@ contains
              do s = 1, faces % num_cells()
                 ! the moment's time, the site's place
                 position = site_position(positions(:, graph % vertex_of(m, 1)), s)
-                call affine_part(condition, values, position, slopes, given, leaves)
-                call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
+                call affine_slopes(condition, values, position, slopes, given)
+                call affine_slopes(stated_flux, values, position, flux_slopes, flux_given)
                 data = given / alpha - flux_given
                 ! the data's design rate: D = given / alpha - F_given,
                 ! alpha the ratio of the two's slopes in a component
@@ -13628,10 +13637,10 @@ contains
                 if (designed) then
                    call reference_slopes(leaves, slopes, flux_leaves, flux_slopes, reference, flux_reference)
                    do q = 1, size(values)
-                      call affine_part(condition_rate(q), values, position, rate_slopes, rate_given, rate_leaves)
-                      call affine_part(force_rate(q), values, position, force_slopes, force_given, force_leaves)
-                      alpha_rate = (slope_of(rate_leaves, rate_slopes, leaves(:, reference)) &
-                           & - alpha * slope_of(force_leaves, force_slopes, flux_leaves(:, flux_reference))) &
+                      call affine_slopes(condition_rate(q), values, position, rate_slopes, rate_given)
+                      call affine_slopes(force_rate(q), values, position, force_slopes, force_given)
+                      alpha_rate = (slope_at(rate_slopes, rate_at(reference, q)) &
+                           & - alpha * slope_at(force_slopes, force_at(flux_reference, q))) &
                            & / flux_slopes(flux_reference)
                       rate(q) = rate_given / alpha - given * alpha_rate / alpha**2 - force_given
                    end do
@@ -13663,7 +13672,7 @@ contains
                 end do
              end do
           end do
-          if (allocated(condition_rate)) deallocate(condition_rate, force_rate)
+          if (allocated(condition_rate)) deallocate(condition_rate, force_rate, rate_at, force_at)
        end do
     end do
     if (size(load_point) > 0) then
@@ -13751,17 +13760,28 @@ contains
       end do
     end subroutine reference_slopes
 
-    ! the slope of an affine part in the component of a leaf, zero for
-    ! one it does not read
-    real(dp) function slope_of(of_leaves, of_slopes, leaf)
-      integer , intent(in) :: of_leaves(:,:), leaf(:)
-      real(dp), intent(in) :: of_slopes(:)
-      integer              :: p
-      slope_of = 0.0_dp
-      do p = 1, size(of_slopes)
-         if (same_leaf(of_leaves(:, p), leaf)) slope_of = of_slopes(p)
+    ! the place of each of the leaves among the leaves of another affine
+    ! part, zero for one that part does not read
+    function places_of(of_leaves, leaves) result(at)
+      integer, intent(in)  :: of_leaves(:,:), leaves(:,:)
+      integer, allocatable :: at(:)
+      integer              :: p, r
+      allocate(at(size(leaves, 2)), source=0)
+      do p = 1, size(leaves, 2)
+         do r = 1, size(of_leaves, 2)
+            if (same_leaf(of_leaves(:, r), leaves(:, p))) at(p) = r
+         end do
       end do
-    end function slope_of
+    end function places_of
+
+    ! the slope of an affine part at a place among its leaves, zero at
+    ! the place of a leaf it does not read
+    real(dp) function slope_at(of_slopes, at)
+      real(dp), intent(in) :: of_slopes(:)
+      integer , intent(in) :: at
+      slope_at = 0.0_dp
+      if (at > 0) slope_at = of_slopes(at)
+    end function slope_at
 
     ! whether two affine parts read the same components with slopes in
     ! one ratio alpha, r = alpha G
@@ -14755,17 +14775,51 @@ contains
     real(dp)                  , intent(out) :: given
     integer , allocatable     , intent(out) :: leaves(:,:)
 
-    type(expression_vertex), allocatable :: v(:)
-    integer , allocatable                :: reads(:)
-    real(dp), allocatable                :: q(:), grad(:)
-    real(dp)                             :: value
-    integer                              :: k, i, along
+    call affine_slopes(g, values, position, slopes, given)
+    call affine_leaves(g, leaves)
+
+  end subroutine affine_part
+
+  !===================================================================!
+  ! Returns the slopes and the given value of an expression's affine
+  ! part at one point, in the order of its leaves (affine_part): the
+  ! part that changes from point to point
+  !===================================================================!
+
+  subroutine affine_slopes(g, values, position, slopes, given)
+
+    type(expression)          , intent(in)  :: g
+    real(dp)                  , intent(in)  :: values(:), position(:)
+    real(dp), allocatable     , intent(out) :: slopes(:)
+    real(dp)                  , intent(out) :: given
+
+    integer , allocatable :: reads(:)
+    real(dp), allocatable :: q(:), grad(:)
+    real(dp)              :: value
 
     call g % read_components(reads)
     allocate(q(0:g % num_components() - 1), grad(0:g % num_components() - 1), source=0.0_dp)
     call g % gradient_at(q, values, value, grad, position)
     given  = -value
     slopes = grad(reads)
+
+  end subroutine affine_slopes
+
+  !===================================================================!
+  ! Returns the leaves of an expression's affine part (affine_part):
+  ! the part the expression alone fixes, the same at every point
+  !===================================================================!
+
+  subroutine affine_leaves(g, leaves)
+
+    type(expression)          , intent(in)  :: g
+    integer , allocatable     , intent(out) :: leaves(:,:)
+
+    type(expression_vertex), allocatable :: v(:)
+    integer , allocatable                :: reads(:)
+    integer                              :: k, i, along
+
+    call g % read_components(reads)
     v = g % vertices()
     allocate(leaves(4 + max(g % num_coordinates() - FIRST_COORDINATE, 0), size(reads)), source=0)
     do k = 1, size(reads)
@@ -14784,7 +14838,7 @@ contains
        end do
     end do
 
-  end subroutine affine_part
+  end subroutine affine_leaves
 
   !===================================================================!
   ! Returns the field that a condition on a face of the region

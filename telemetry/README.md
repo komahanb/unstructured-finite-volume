@@ -59,7 +59,7 @@ and of `engineering/` use it, and it uses neither: a program compiles
 - `physics/cantilever/cantilever_topology`: the groups discretization
   and design. The records are the setup received, the response (J,
   the share of material, its multiplier Lambda and how the iteration
-  ended), each control number with its multipliers, and the material
+  ended), each density coefficient with its multipliers, and the material
   at the cells of the drawing.
 
       cantilever_topology --describe

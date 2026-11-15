@@ -12,7 +12,7 @@
 ! the region where rho = 0, and the region itself does not change.
 !
 ! The material is a field in a basis of splines of degree 2 over the
-! region, a control number c_ij for each function,
+! region, a density coefficient c_ij for each function,
 !
 !      rho(x, y) = sum_ij c_ij N_i(x / l) M_j(y / h),
 !
@@ -57,7 +57,7 @@
 ! which J falls for each unit of material added to V_0, and mu >= 0
 ! the multipliers of the bounds. Its
 ! stationarity in the multipliers is the solid with its conditions,
-! in the displacement the adjoint, and in each control number
+! in the displacement the adjoint, and in each density coefficient
 !
 !      dJ/dc_ij + Lambda w_ij - mu_void,ij + mu_solid,ij = 0,
 !      w_ij = integral of N_i M_j,
@@ -90,9 +90,9 @@
 !                        fill (0.4)
 !      hessian=h         bfgs: the hessian of the model by the BFGS
 !                        update (bfgs); newton: by the expansion of
-!                        order one along each control number
-!      material_design=d free: the control numbers are the design (free);
-!                        rate: each control number pinned at f by
+!                        order one along each density coefficient
+!      material_design=d free: the density coefficients are the design (free);
+!                        rate: each density coefficient pinned at f by
 !                        c_ij - f = 0, paired with pi_ij, so that L
 !                        gains sum_ij pi_ij (c_ij - f), the design takes
 !                        no step and pi_ij = -dJ/dc_ij, the rate at
@@ -109,12 +109,12 @@
 ! The records. The program writes cantilever_topology.jsonl, one JSON
 ! object a line: the setup received; response, J, the share of the
 ! region, Lambda and how the design iteration ended, stationary or
-! most_iterates; control, each control number with its weight's
+! most_iterates; control, each density coefficient with its weight's
 ! Lambda w_ij, its bounds' multipliers and, with material_design =
 ! rate or hessian = newton, -dJ/dc_ij; and material, rho at the
 ! centres of 40 by 20 cells of the region, row by row from y = 0.
 !
-! Measured. With every entry at its default, 24 control numbers,
+! Measured. With every entry at its default, 24 density coefficients,
 ! the design iteration takes J from 582.62019972510, the uniform
 ! c = 0.4, to 242.60425156091 in 45 iterates, |dJ/ds + A^T mu| =
 ! 6.9e-8 at the last. The volume law is met with equality, the share
@@ -139,11 +139,11 @@
 ! 350.89564770. With fraction=0.3 the iteration takes 54 iterates, to
 ! J = 534.44567813 and |dJ/ds + A^T mu| = 3.0e-8, Lambda = 2525.4510,
 ! so that design_iterations=60 finds the design. With
-! spans=16 material=6, 40 control numbers, J falls from 583.65 to
+! spans=16 material=6, 40 density coefficients, J falls from 583.65 to
 ! 220.63 at the fiftieth iterate, by 0.03 at the last, and
 ! |dJ/ds + A^T mu| = 4.4 there.
 ! The time of an iterate grows as the quadrature points times the
-! control numbers, since rho is the sum over every function at each
+! density coefficients, since rho is the sum over every function at each
 ! point: 11.9 s at spans=16 material=6, 1.9 s at the defaults.
 ! With hessian = newton an iterate takes 117 s at the defaults.
 !=====================================================================!
@@ -208,9 +208,9 @@ program cantilever_topology
        &               low=0.0_dp, high=1.0_dp, open_low=.true.)
   call setup % declare('hessian', 'design', 'bfgs', [character(len=6) :: 'bfgs', 'newton'], 'bfgs: the hessian &
        &of the model by the BFGS update of the reverse sweeps'' gradients. newton: by the expansion of order one &
-       &along each control number, which also gives -dJ/dc')
+       &along each density coefficient, which also gives -dJ/dc')
   call setup % declare('material_design', 'design', 'free', [character(len=4) :: 'free', 'rate'], 'free: the &
-       &control numbers move within 0 and 1 under the volume. rate: each is pinned at the fraction, so that the &
+       &density coefficients move within 0 and 1 under the volume. rate: each is pinned at the fraction, so that the &
        &multiplier of its pin is minus the rate of J along it')
   call setup % declare('design_iterations', 'design', 50, 'the most iterates of the design iteration. Where &
        &the iteration ends there short of its tolerance, the program prints that it did and reports the last &
@@ -252,7 +252,7 @@ program cantilever_topology
   end do
   body = spline_patch([along_x, along_y], point)
 
-  ! the material's basis and its control numbers, each a coordinate of
+  ! the material's basis and its density coefficients, each a coordinate of
   ! the design from the share of the region the material may fill
   material_along_x = uniform(material_x)
   material_along_y = uniform(material_y)
@@ -315,7 +315,7 @@ program cantilever_topology
   work = s_xx * xi % derivative([x]) + s_yy * eta % derivative([y]) + s_xy * (xi % derivative([y]) + eta % derivative([x]))
   objective = integral(work, over=omega)
 
-  ! the volume of the material and the bounds of each control number
+  ! the volume of the material and the bounds of each density coefficient
   volume = continuous_residual(omega % design(), [integral(rho - fraction, over=omega)], inequality=.true.)
   void   = continuous_residual(omega % design(), [(0.0_dp - c(k), k = 1, nc)], inequality=.true.)
   solid  = continuous_residual(omega % design(), [(c(k) - 1.0_dp, k = 1, nc)], inequality=.true.)
@@ -399,7 +399,7 @@ program cantilever_topology
   call draw(found, cells)
 
   ! the records: J, the share, Lambda and how the iteration ended; each
-  ! control number; and rho at the cells of the drawing
+  ! density coefficient; and rho at the cells of the drawing
   call link % begin('response')
   call link % put('J', values(1))
   call link % put('share', share)

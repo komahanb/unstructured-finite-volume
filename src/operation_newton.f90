@@ -194,6 +194,7 @@ module operation_newton
   use util_verbosity         , only : verbosity
   use operation_dense_direct , only : dense_direct
   use operation_elimination  , only : elimination
+  use operation_substructured, only : substructured
   use field_stored           , only : stored_field
   use field_calculus         , only : field
   use operation_linearization, only : linearization, jacobian_of
@@ -532,7 +533,8 @@ contains
 
   !===================================================================!
   ! Returns whether a minimizer iterates toward its tolerance: a direct
-  ! one does not, nor an elimination before a direct one
+  ! one does not, nor an elimination or a substructured solve by a
+  ! direct one
   !===================================================================!
 
   recursive pure logical function iterates(m) result(iterative)
@@ -543,6 +545,9 @@ contains
     type is (dense_direct)
        iterative = .false.
     type is (elimination)
+       iterative = .true.
+       if (allocated(m % inner)) iterative = iterates(m % inner)
+    type is (substructured)
        iterative = .true.
        if (allocated(m % inner)) iterative = iterates(m % inner)
     class default

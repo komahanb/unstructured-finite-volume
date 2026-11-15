@@ -52,11 +52,12 @@
 module operation_minimization
 
   use util_precision             , only : dp
-  use util_verbosity             , only : verbosity
+  use util_verbosity             , only : verbosity, set_verbosity
   use operation_minimizer        , only : minimizer, solve_result
   use operation_newton           , only : newton
   use operation_dense_direct     , only : dense_direct
   use operation_elimination      , only : elimination
+  use operation_substructured    , only : substructured
   use operation_gmres            , only : gmres
   use operation_gauss_seidel     , only : gauss_seidel
   use operation_stencil          , only : stencil
@@ -622,7 +623,7 @@ contains
 
     call minimizer_of(blk % rows, data % facts(), M_b, this)
     if (rows_in_parts(this, data, blk)) then
-       call system_solution(M_b, blk % rows, data % facts(), blk % design, blk % q, converged, &
+       call system_solution(parted(M_b), blk % rows, data % facts(), blk % design, blk % q, converged, &
             & owners=data % unknown_owners(blk))
     else
        call system_solution(M_b, blk % rows, data % facts(), blk % design, blk % q, converged)
@@ -635,8 +636,8 @@ contains
   ! Returns whether the rows of a block are solved in parts over the
   ! images: whether its unknowns have several owners, the cells of a
   ! region or the instants of the block divided among the images
-  ! (unknown_owners), and its minimizer solves a part (distributed).
-  ! The same on every image.
+  ! (unknown_owners), and its minimizer, in the form that solves parts
+  ! (parted), solves a part (distributed). The same on every image.
   !===================================================================!
 
   logical function rows_in_parts(this, data, blk)
@@ -649,15 +650,56 @@ contains
     rows_in_parts = minval(owner) /= maxval(owner)
     if (.not. rows_in_parts) return
     call minimizer_of(blk % rows, data % facts(), M_b, this)
-    rows_in_parts = distributed(M_b)
+    rows_in_parts = distributed(parted(M_b))
   end function rows_in_parts
+
+  !===================================================================!
+  ! Returns the minimizer of rows cut into parts over the images, the
+  ! strategy of the solve in parts chosen by the minimizer stated:
+  !
+  !      a minimizer that solves a part    itself, iterated over the
+  !      (gmres, gauss-seidel)             parts, the halo exchanged at
+  !                                        each product
+  !      newton over a direct solve        the direct solve
+  !                                        substructured: each part's
+  !                                        interior eliminated by it,
+  !                                        the interface solved by it
+  !                                        on every image
+  !      any other                         itself, solving the whole
+  !                                        rows on every image
+  !
+  ! The program states its method once, a direct solve or an iterated
+  ! one, and the method solves the parts: no program states how its
+  ! rows are cut.
+  !===================================================================!
+
+  function parted(M_b) result(P_b)
+    class(minimizer), intent(in)  :: M_b
+    class(minimizer), allocatable :: P_b
+    class(minimizer), allocatable :: wrapped
+    logical                       :: direct
+    allocate(P_b, source=M_b)
+    if (distributed(P_b)) return
+    select type (P_b)
+    type is (newton)
+       if (.not. allocated(P_b % inner)) return
+       direct = .false.
+       select type (inner => P_b % inner)
+       type is (dense_direct)
+          direct = .true.
+       end select
+       if (.not. direct) return
+       allocate(wrapped, source=substructured(P_b % inner))
+       call move_alloc(wrapped, P_b % inner)
+    end select
+  end function parted
 
   !===================================================================!
   ! Returns whether a minimizer solves its part of rows cut over the
   ! images. Newton solves a part where its inner minimizer does.
   ! GMRES solves a part where its preconditioner does, or without one.
-  ! Gauss-Seidel solves a part. An elimination and a direct solve
-  ! factorise whole rows only.
+  ! Gauss-Seidel and a substructured solve solve a part. An elimination
+  ! and a direct solve factorise whole rows only.
   !===================================================================!
 
   recursive logical function distributed(M_b) result(parts)
@@ -670,6 +712,8 @@ contains
        parts = .true.
        if (allocated(M_b % preconditioner)) parts = distributed(M_b % preconditioner)
     type is (gauss_seidel)
+       parts = .true.
+    type is (substructured)
        parts = .true.
     end select
   end function distributed
@@ -1061,14 +1105,20 @@ contains
     type(typed_field_domain)                 :: designs
     class(minimizer), allocatable            :: M_b
     logical                                  :: met
+    integer                                  :: level
     call inputs_ensured(this, data, blk)
     lin = blk % rows % linearize(blk % rows % unknown_graph(), blk % rows % bind(blk % inputs), rhs, &
          & transposed=transposed, version_number=blk % rows % version())
     call minimizer_of(lin, data % facts(), M_b, this)
     allocate(x(size(rhs)), source=0.0_dp)
     designs = lin % design_fields()
-    call system_solution(M_b, lin, data % facts(), designs % design(spread(0.0_dp, 1, size(lin % at) * lin % designs)), &
-         & x, met, owners=data % unknown_owners(blk))
+    ! the solve prints no line, as a substitution against factors prints
+    ! none
+    level = verbosity
+    call set_verbosity(0)
+    call system_solution(parted(M_b), lin, data % facts(), &
+         & designs % design(spread(0.0_dp, 1, size(lin % at) * lin % designs)), x, met, owners=data % unknown_owners(blk))
+    call set_verbosity(level)
     if (.not. met) error stop 'operation_minimization: a block''s linear system was not solved over its parts'
   end subroutine linearized_solution
 

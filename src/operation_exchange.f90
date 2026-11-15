@@ -189,9 +189,9 @@ module operation_exchange
      integer, allocatable :: sent_first(:,:), received_first(:,:), remote_first(:,:)
 
      ! Of a part: the summed rows, each one's row in this part when it
-     ! owns it (zero otherwise), and the terms of this part's owned
-     ! columns in the rows it does not own
-     integer , allocatable :: summed_row(:), term_row(:), term_column(:)
+     ! owns it (zero otherwise) and its whole unknown, and the terms of
+     ! this part's owned columns in the rows it does not own
+     integer , allocatable :: summed_row(:), summed_whole(:), term_row(:), term_column(:)
      real(dp), allocatable :: term_weight(:)
 
    contains
@@ -841,7 +841,8 @@ contains
     allocate(place_of(size(this % owner)), index_of(size(this % owner)), source=0)
     place_of(this % whole_index) = [(i, i = 1, size(this % whole_index))]
     index_of(summed) = [(i, i = 1, size(summed))]
-    this % summed_row = merge(place_of(summed), 0, this % owner(summed) == this % image)
+    this % summed_row   = merge(place_of(summed), 0, this % owner(summed) == this % image)
+    this % summed_whole = summed
     from_here = index_of(rows) > 0 .and. this % owner(rows) /= this % image .and. this % owner(columns) == this % image
     this % term_row    = index_of(pack(rows, from_here))
     this % term_column = place_of(pack(columns, from_here))

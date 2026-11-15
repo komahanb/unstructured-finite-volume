@@ -63,7 +63,7 @@ module operation_minimization
   use operation_exchange         , only : exchange
   use operation_residual_operator, only : residual_operator, chain_block
   use operation_field            , only : discrete_field
-  use field_stored               , only : stored_field
+  use field_stored               , only : stored_field, typed_field_domain
   use operation_driver           , only : driver
   use view_read_write            , only : bipartite_digraph, FIRST_PART, SECOND_PART
 
@@ -537,7 +537,13 @@ contains
   ! block's transposed rows at the solution, every order of the adjoint
   ! along every direction the march expanded, column zero first, solved
   ! against their factors, the multipliers of each order received and
-  ! the block's placed.
+  ! the block's placed. A right side that is zero has the zero
+  ! solution, which no factorisation forms: a block is factorised at
+  ! its first right side not zero, so that the sweep of a functional
+  ! that reads no unknown, whose right sides are all zero, factorises
+  ! nothing. Where the rows are cut over the images the right side is
+  ! zero when it is zero on every image; elsewhere one image may sweep
+  ! a block alone, and decides alone.
   !
   !      orders(:, 1)    (1, 0, 0)     the multipliers of the solution
   !      orders(:, 2:)   the columns of the expansion, (d, m, column)
@@ -555,9 +561,9 @@ contains
     character(len=:), allocatable :: label
     integer         , allocatable :: order(:), columns(:,:), orders(:,:)
     real(dp)        , allocatable :: rhs(:), x(:)
-    logical                       :: parts
+    logical                       :: parts, factors
     real(dp)                      :: tolerance
-    integer                       :: i, b, j
+    integer                       :: i, b, j, nonzero
 
     columns = data % expansion_columns()
     allocate(orders(3, 1 + size(columns, 2)))
@@ -570,16 +576,23 @@ contains
        label = data % block_label(b)
        if (verbosity >= 1 .and. len(label) > 0) print '(a)', 'adjoint  ' // label
        call data % block_system(b, state, .true., blk)
-       parts = rows_in_parts(this, data, blk)
-       call inputs_ensured(this, data, blk)
-       if (.not. parts) call factorised(this, data, blk, .true., system, tolerance)
+       parts   = rows_in_parts(this, data, blk)
+       factors = .false.
        do j = 1, size(orders, 2)
           if (verbosity >= 1 .and. orders(2, j) > 0) print '(a,i0,a,i0)', 'adjoint expansion ', orders(1, j), &
                & ' along the design, order ', orders(2, j)
           call data % adjoint_right_side(blk, orders(2, j), orders(1, j), state, rhs)
-          if (parts) then
+          ! zero here; where the rows are cut over the images, zero on
+          ! every image, the same decision on each
+          nonzero = merge(1, 0, any(rhs /= 0.0_dp))
+          if (parts) call co_max(nonzero)
+          if (nonzero == 0) then
+             x = spread(0.0_dp, 1, size(rhs))
+          else if (parts) then
              call linearized_solution(this, data, blk, .true., rhs, x)
           else
+             if (.not. factors) call factorised(this, data, blk, .true., system, tolerance)
+             factors = .true.
              call substituted(system, rhs, tolerance, x)
           end if
           call data % adjoint_received(blk, orders(2, j), orders(1, j), x, state)
@@ -1031,7 +1044,10 @@ contains
   !===================================================================!
   ! Returns the solution x of J x = rhs, transposed for the adjoint, by
   ! the minimizer of the block on its rows linearized at the solution,
-  ! part by part over the images
+  ! part by part over the images. The linearized rows are a frozen
+  ! matrix that reads no design: their stored input is the design their
+  ! own declaration accepts, never the design of the rows they freeze,
+  ! whose components per point the matrix does not declare.
   !===================================================================!
 
   subroutine linearized_solution(this, data, blk, transposed, rhs, x)
@@ -1042,6 +1058,7 @@ contains
     real(dp)                 , intent(in)    :: rhs(:)
     real(dp), allocatable    , intent(out)   :: x(:)
     type(residual_operator)                  :: lin
+    type(typed_field_domain)                 :: designs
     class(minimizer), allocatable            :: M_b
     logical                                  :: met
     call inputs_ensured(this, data, blk)
@@ -1049,8 +1066,9 @@ contains
          & transposed=transposed, version_number=blk % rows % version())
     call minimizer_of(lin, data % facts(), M_b, this)
     allocate(x(size(rhs)), source=0.0_dp)
-    call system_solution(M_b, lin, data % facts(), blk % design, x, met, &
-         & owners=data % unknown_owners(blk))
+    designs = lin % design_fields()
+    call system_solution(M_b, lin, data % facts(), designs % design(spread(0.0_dp, 1, size(lin % at) * lin % designs)), &
+         & x, met, owners=data % unknown_owners(blk))
     if (.not. met) error stop 'operation_minimization: a block''s linear system was not solved over its parts'
   end subroutine linearized_solution
 

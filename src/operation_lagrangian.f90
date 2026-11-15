@@ -226,6 +226,24 @@ module operation_lagrangian
   end interface operator(*)
 
   !-------------------------------------------------------------------!
+  ! Type that models the natural load of a block at one design: the
+  ! block's instants and moments and the design it was formed at, and
+  ! its loads in the law's rows (natural_load). The load reads the
+  ! design and the block, never the state, so that the march of the
+  ! block, its expansions and every sweep of its adjoint read one
+  ! formation of it.
+  !-------------------------------------------------------------------!
+
+  type :: block_loads
+     logical               :: formed = .false.
+     integer               :: first = 0, last = 0, depth = 0, nm = 0
+     integer , allocatable :: instant_moment(:)
+     logical , allocatable :: implicit_moment(:)
+     real(dp), allocatable :: design(:)
+     type(projection)      :: load
+  end type block_loads
+
+  !-------------------------------------------------------------------!
   ! Type that models the state of a march of the discrete residual:
   ! the tuples at every instant and cell and the stages of every step,
   ! in every column of the expansion; the space rows; the solution's
@@ -279,6 +297,8 @@ module operation_lagrangian
      ! expansion and the multipliers of each order; the gauged unknowns
      real(dp)         , allocatable :: jets(:,:,:), mu(:,:,:)
      logical          , allocatable :: gauged(:)
+     ! the natural load of each block, formed once at the design
+     type(block_loads), allocatable :: loads(:)
   end type chain_state
 
   !-------------------------------------------------------------------!
@@ -5697,8 +5717,9 @@ contains
              call this % completed_estimate(this % schemes % scheme(b), first, last, depth, state % rows_along, &
                   & origin, state % tuple(:, :, :, 0), state % stages(:, :, :, :, 0), completed, met)
           end if
+          if (.not. allocated(state % loads)) allocate(state % loads(this % schemes % num_blocks()))
           call this % block_rows(this % schemes % scheme(b), first, last, depth, state % rows_along, origin, &
-               & state % tuple(:, :, :, 0), state % stages(:, :, :, :, 0), reversed, blk)
+               & state % tuple(:, :, :, 0), state % stages(:, :, :, :, 0), reversed, blk, loads=state % loads(b))
           if (met) blk % q = completed
           if (this % continued .and. depth > 0 .and. .not. reversed) then
              stride    = this % rule % num_components()
@@ -8428,7 +8449,7 @@ contains
   !===================================================================!
 
   subroutine block_rows(this, scheme, first, last, depth, rows_along, lb, tuple, stages, solved_stages, blk, supplied, &
-       & num_supplied)
+       & num_supplied, loads)
 
     class(discretization)     , intent(in)  :: this
     type(family)              , intent(in)  :: scheme
@@ -8440,8 +8461,10 @@ contains
     type(chain_block)         , intent(out) :: blk
     logical                   , intent(in), optional :: supplied
     integer                   , intent(out), optional :: num_supplied
+    type(block_loads)         , intent(inout), optional :: loads
 
     integer , allocatable         :: at(:), instant_moment(:), primary(:), cross(:,:), stated(:,:)
+    real(dp), allocatable         :: design_values(:)
     type(stencil)                 :: relations, gauge
     type(connectivity_graph)      :: connectivity, moments
     type(product_graph)           :: block_graph, instances, unknowns_graph
@@ -8959,8 +8982,21 @@ contains
           end do
        end do
        call this % formed_components(projected % formed)
-       call this % natural_load(first, depth, nm, instant_moment, implicit_moment, block_graph, point_positions, &
-            & projected)
+       ! the natural load, formed once at the design where the march
+       ! records it
+       if (present(loads)) then
+          design_values = this % points % expansion % values()
+          if (loads_formed(loads, first, last, depth, nm, instant_moment, implicit_moment, design_values)) then
+             call loads_copied(loads % load, projected)
+          else
+             call this % natural_load(first, depth, nm, instant_moment, implicit_moment, block_graph, point_positions, &
+                  & projected)
+             call loads_recorded(loads, first, last, depth, nm, instant_moment, implicit_moment, design_values, projected)
+          end if
+       else
+          call this % natural_load(first, depth, nm, instant_moment, implicit_moment, block_graph, point_positions, &
+               & projected)
+       end if
        rule_primary = [(primary(this % tested(1, j)), j = 1, size(this % tested, 2))]
        rule = this % flux
        laws = this % rule_laws
@@ -13852,6 +13888,82 @@ contains
     end function reads_design
 
   end subroutine natural_load
+
+  !===================================================================!
+  ! Returns whether a block's natural load was formed for these
+  ! instants and moments at this design (block_loads)
+  !===================================================================!
+
+  pure logical function loads_formed(record, first, last, depth, nm, instant_moment, implicit_moment, design)
+
+    type(block_loads), intent(in) :: record
+    integer          , intent(in) :: first, last, depth, nm, instant_moment(:)
+    logical          , intent(in) :: implicit_moment(:)
+    real(dp)         , intent(in) :: design(:)
+
+    loads_formed = .false.
+    if (.not. record % formed) return
+    if (record % first /= first .or. record % last /= last .or. record % depth /= depth .or. record % nm /= nm) return
+    if (size(record % instant_moment) /= size(instant_moment)) return
+    if (any(record % instant_moment /= instant_moment)) return
+    if (size(record % implicit_moment) /= size(implicit_moment)) return
+    if (any(record % implicit_moment .neqv. implicit_moment)) return
+    if (size(record % design) /= size(design)) return
+    loads_formed = all(record % design == design)
+
+  end function loads_formed
+
+  !===================================================================!
+  ! Records a block's natural load, formed in the projection, with the
+  ! instants, the moments and the design it was formed at
+  !===================================================================!
+
+  pure subroutine loads_recorded(record, first, last, depth, nm, instant_moment, implicit_moment, design, projected)
+
+    type(block_loads), intent(inout) :: record
+    integer          , intent(in)    :: first, last, depth, nm, instant_moment(:)
+    logical          , intent(in)    :: implicit_moment(:)
+    real(dp)         , intent(in)    :: design(:)
+    type(projection) , intent(in)    :: projected
+
+    type(projection) :: unformed
+
+    record % formed          = .true.
+    record % first           = first
+    record % last            = last
+    record % depth           = depth
+    record % nm              = nm
+    record % instant_moment  = instant_moment
+    record % implicit_moment = implicit_moment
+    record % design          = design
+    record % load            = unformed
+    call loads_copied(projected, record % load)
+
+  end subroutine loads_recorded
+
+  !===================================================================!
+  ! Copies the natural load of one projection into another: the loads'
+  ! points, rows, values, rates in the design, conditions, equations,
+  ! moments and units, and whether they are affine in the design; what
+  ! the first lacks, the second does not receive
+  !===================================================================!
+
+  pure subroutine loads_copied(from, to)
+
+    type(projection), intent(in)    :: from
+    type(projection), intent(inout) :: to
+
+    if (allocated(from % load_point))     to % load_point     = from % load_point
+    if (allocated(from % load_row))       to % load_row       = from % load_row
+    if (allocated(from % load_value))     to % load_value     = from % load_value
+    if (allocated(from % load_rate))      to % load_rate      = from % load_rate
+    if (allocated(from % load_condition)) to % load_condition = from % load_condition
+    if (allocated(from % load_equation))  to % load_equation  = from % load_equation
+    if (allocated(from % load_moment))    to % load_moment    = from % load_moment
+    if (allocated(from % load_unit))      to % load_unit      = from % load_unit
+    to % load_affine = from % load_affine
+
+  end subroutine loads_copied
 
   !===================================================================!
   ! Returns the disagreement of another representation with a solution:

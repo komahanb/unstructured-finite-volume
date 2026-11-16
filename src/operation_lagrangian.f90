@@ -79,6 +79,7 @@ module operation_lagrangian
   use util_derivative_terms             , only : operator(*)
   use token_identity                    , only : token
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR
+  use operation_field                   , only : SPACE_FACE, DESIGN_FACTOR
   use operation_field                   , only : operator(+), union_shares, union_at
   use view_expression                   , only : expression_view
   use operation_manifold                , only : continuous_manifold, discrete_manifold
@@ -108,6 +109,16 @@ module operation_lagrangian
   public :: continuous_residual, discrete_residual, continuous_lagrangian, discrete_lagrangian
   public :: minimize_together, joined_lagrangian, joined_residual
   public :: equidistribution
+
+  interface joined_residual
+     module procedure joined_discrete
+     module procedure joined_pieces
+  end interface joined_residual
+
+  interface joined_lagrangian
+     module procedure joined_discrete_lagrangians
+     module procedure joined_lagrangian_pieces
+  end interface joined_lagrangian
   public :: operator(+), operator(*)
 
   !-------------------------------------------------------------------!
@@ -168,6 +179,7 @@ module operation_lagrangian
    contains
 
      procedure :: discretize => residual_discretize
+     procedure :: partition  => residual_partition
      procedure :: multiplier => residual_multiplier
      procedure :: unknowns   => residual_unknowns
 
@@ -207,6 +219,7 @@ module operation_lagrangian
    contains
 
      procedure :: discretize => lagrangian_discretize
+     procedure :: partition  => lagrangian_partition
      procedure :: unknowns   => lagrangian_unknowns
 
   end type continuous_lagrangian
@@ -525,6 +538,7 @@ module operation_lagrangian
      procedure, private :: completed_estimate
      procedure, private :: cell_owners
      procedure, private :: divides_points
+     procedure, private :: alone_in_time
      procedure, private :: shares_expansions
      procedure, private :: divides_instants
      procedure, private :: expansion_order
@@ -571,6 +585,8 @@ module operation_lagrangian
      procedure, private :: leaf_time_order
      procedure, private :: formed_components
      procedure, private :: points_on_face
+     procedure, private :: points_on
+     procedure, private :: points_shared
      procedure, private :: stored_order
      procedure, private :: placed_order
      procedure, private :: face_order
@@ -1622,6 +1638,237 @@ contains
   end function residual_discretize
 
   !===================================================================!
+  ! Returns the residual on each part of a partition of its manifold
+  ! (manifold_partition), the restriction of each term: a law on the
+  ! whole manifold is a law on each part; a condition on a face of time,
+  ! or on a face of the region along another coordinate than the cuts',
+  ! is on that face of each part, and one on a face along the cuts'
+  ! coordinate on that face of the part whose end it is; a law on the
+  ! region's factor is on each part's region, a condition on the time
+  ! factor or an inequality on the design the first part's, stated once,
+  ! and a pin of the design every part's (term_restricted). The parts
+  ! declare the unknowns of the manifold in its order, so that each
+  ! equation reads them on a part as it read them on the whole, the
+  ! equation itself unchanged. At each cut the pullback of the later
+  ! part makes the field continuous, and the join of the parts' images
+  ! balances its flux there (joined_pieces): the parts' rows add to the
+  ! whole's.
+  !
+  !      R on B  ->  R_p on B_p,    sum over p of R_p = R
+  !
+  ! Invalid input: parts not cut from the manifold of every term; an
+  ! equation that integrates over a factor, whose sum over the parts is
+  ! not stated; a condition where faces of the region meet.
+  !===================================================================!
+
+  function residual_partition(this, parts) result(pieces)
+
+    class(continuous_residual), intent(in)  :: this
+    type(continuous_manifold) , intent(in)  :: parts(:)
+    type(continuous_residual) , allocatable :: pieces(:)
+
+    type(residual_term), allocatable :: taken(:)
+    type(residual_term)              :: t
+    integer                          :: p, k
+    logical                          :: on_part
+
+    if (size(parts) < 1) error stop 'operation_lagrangian: a partition has one part at least'
+    allocate(pieces(size(parts)))
+    do p = 1, size(parts)
+       allocate(taken(0))
+       do k = 1, size(this % term)
+          call term_restricted(this % term(k), parts(p), p == 1, t, on_part)
+          if (on_part) taken = [taken, t]
+       end do
+       pieces(p) % term = taken
+       deallocate(taken)
+    end do
+
+  end function residual_partition
+
+  !===================================================================!
+  ! Returns the Lagrangian on each part of a partition of its manifold
+  ! (manifold_partition): each pairing's law restricted to the part as
+  ! a residual's term is (term_restricted), paired with its multiplier
+  ! on the part's manifold of the law, of the same declaration, so that
+  ! the pairings on one multiplier pair the sum of their laws on each
+  ! part as on the whole; and the objective's integral over the part
+  ! (objective_restricted). The join of the parts' images adds their
+  ! rows at each cut, and its objective is the sum of its parts', the
+  ! pieces of one smooth maximum their union's value (joined_objective):
+  !
+  !      L on B  ->  L_p on B_p,    J = sum over p of J_p
+  !===================================================================!
+
+  function lagrangian_partition(this, parts) result(pieces)
+
+    class(continuous_lagrangian), intent(in)  :: this
+    type(continuous_manifold)   , intent(in)  :: parts(:)
+    type(continuous_lagrangian) , allocatable :: pieces(:)
+
+    type(integrated_pairing), allocatable :: taken(:)
+    type(residual_term)                   :: t
+    type(continuous_field)                :: lambda
+    integer                               :: p, k
+    logical                               :: on_part
+
+    if (size(parts) < 1) error stop 'operation_lagrangian: a partition has one part at least'
+    allocate(pieces(size(parts)))
+    do p = 1, size(parts)
+       allocate(taken(0))
+       do k = 1, size(this % pair)
+          call term_restricted(this % pair(k) % integrand % law, parts(p), p == 1, t, on_part)
+          if (.not. on_part) cycle
+          lambda      = this % pair(k) % integrand % multiplier
+          lambda % on = t % manifold % identity
+          taken = [taken, integrated_pairing(lambda, t)]
+       end do
+       pieces(p) % pair = taken
+       deallocate(taken)
+       if (allocated(this % objective)) pieces(p) % objective = objective_restricted(this % objective, parts(p))
+    end do
+
+  end function lagrangian_partition
+
+  !===================================================================!
+  ! Returns the restriction of a term to a part of a partition of its
+  ! manifold, and whether the part states it: a law on the whole
+  ! manifold is a law on the part; a condition on a face of time, or on
+  ! a face of the region along another coordinate than the cuts', is on
+  ! that face of the part, and one on a face along the cuts' coordinate
+  ! on that face of the part whose end it is; a law on the region's
+  ! factor is on the part's region; a condition on the time factor, or
+  ! an inequality on the design, is the first part's, stated once; and a
+  ! pin of the design is every part's, as each body of a join pins the
+  ! design it reads, so that each part's multiplier balances its own
+  ! part of the design's stationarity and the whole's multiplier is the
+  ! sum of the parts', kappa = sum over p of kappa_p. The part declares
+  ! the unknowns of the manifold in its order, so that each equation
+  ! reads them on the part as it read them on the whole, the equation
+  ! itself unchanged but for its support.
+  ! Invalid input: a part not cut from the term's manifold; an equation
+  ! that integrates over a factor, whose sum over the parts is not
+  ! stated; a condition where faces of the region meet.
+  !===================================================================!
+
+  subroutine term_restricted(term, part, first, t, on_part)
+
+    type(residual_term)      , intent(in)  :: term
+    type(continuous_manifold), intent(in)  :: part
+    logical                  , intent(in)  :: first
+    type(residual_term)      , intent(out) :: t
+    logical                  , intent(out) :: on_part
+
+    character(len=1), parameter :: names(4) = ['t', 'x', 'y', 'z']
+    type(continuous_field) :: x
+    type(token)            :: uncut
+    real(dp)               :: tolerance
+    integer                :: i, axis
+
+    associate (m => term % manifold)
+      uncut = m % identity
+      if (m % part /= WHOLE) uncut = m % parent
+      if (.not. part % cut_from % matches(uncut)) then
+         error stop 'operation_lagrangian: a partition cuts the manifold of each of its terms'
+      end if
+      t       = term
+      on_part = .true.
+      select case (m % part)
+      case (WHOLE)
+         t % manifold = part
+      case (TIME_FACE)
+         t % manifold = part % boundary(part % coordinate('t'), m % face_value)
+      case (SPACE_FACE)
+         if (allocated(m % meets_axis)) then
+            if (size(m % meets_axis) > 0) then
+               error stop 'operation_lagrangian: a partition cuts no condition where faces of the region meet'
+            end if
+         end if
+         axis = m % face_axis + merge(0, 1, m % with_time)
+         x    = part % coordinate('x')
+         if (m % face_axis == x % coordinate) then
+            associate (e => part % geometry % extent)
+              tolerance = 4.0_dp * epsilon(1.0_dp) * max(abs(e % a), abs(e % b))
+              on_part   = abs(m % face_value - e % a) <= tolerance .or. abs(m % face_value - e % b) <= tolerance
+            end associate
+         end if
+         if (on_part) t % manifold = part % boundary(part % coordinate(names(axis)), m % face_value)
+      case (TIME_FACTOR)
+         on_part = first
+         if (on_part) t % manifold = part % time()
+      case (SPACE_FACTOR)
+         t % manifold = part % space()
+      case (DESIGN_FACTOR)
+         on_part = first .or. .not. term % inequality
+         if (on_part) t % manifold = part % design()
+      case default
+         error stop 'operation_lagrangian: a partition restricts laws on a manifold, its faces and its factors'
+      end select
+      if (.not. on_part) return
+      ! each equation read on the part: a field of the whole on the part,
+      ! a field of the face on the part's face
+      do i = 1, size(t % equation)
+         if (t % equation(i) % is_integral() .or. allocated(t % equation(i) % integrand)) then
+            error stop 'operation_lagrangian: a partition of an equation that integrates over a factor, the sum of &
+                 &its parts, is not stated'
+         end if
+         if (t % equation(i) % on % matches(uncut)) then
+            t % equation(i) % on = part % identity
+         else if (t % equation(i) % on % matches(m % identity)) then
+            t % equation(i) % on = t % manifold % identity
+         else
+            error stop 'operation_lagrangian: a partition restricts equations on the manifold of their term'
+         end if
+      end do
+    end associate
+
+  end subroutine term_restricted
+
+  !===================================================================!
+  ! Returns the restriction of an objective to a part of a partition of
+  ! its manifold: its integral over the part, or over the part's face
+  ! at its instant, the integrand unchanged, so that the parts'
+  ! integrals sum to the whole's.
+  ! Invalid input: an objective integrated over a factor of a product,
+  ! which a part of the region does not cover.
+  !===================================================================!
+
+  function objective_restricted(objective, part) result(piece)
+
+    type(continuous_field)   , intent(in) :: objective
+    type(continuous_manifold), intent(in) :: part
+    type(continuous_field)                :: piece
+
+    type(continuous_manifold) :: face
+
+    piece = objective
+    select case (objective % integrated_part)
+    case (WHOLE)
+       if (.not. objective % integrated_over % matches(part % cut_from)) then
+          error stop 'operation_lagrangian: a partition restricts an objective on the manifold it cuts'
+       end if
+       if (piece % on % matches(part % cut_from)) piece % on = part % identity
+       piece % integrated_over = part % identity
+    case (TIME_FACE)
+       if (.not. objective % integrated_parent % matches(part % cut_from)) then
+          error stop 'operation_lagrangian: a partition restricts an objective on the manifold it cuts'
+       end if
+       face = part % boundary(part % coordinate('t'), objective % integrated_time)
+       if (piece % on % matches(part % cut_from)) then
+          piece % on = part % identity
+       else if (piece % on % matches(objective % integrated_over)) then
+          piece % on = face % identity
+       end if
+       piece % integrated_over   = face % identity
+       piece % integrated_parent = part % identity
+    case default
+       error stop 'operation_lagrangian: a partition restricts an objective integrated over the whole manifold or &
+            &over its face at an instant'
+    end select
+
+  end function objective_restricted
+
+  !===================================================================!
   ! Returns the unknowns of the residual, read, the state it solves
   ! for, or those its manifold declares that no law reads, not read
   ! (declared_unknowns)
@@ -1716,7 +1963,7 @@ contains
   !      [L_T,h, L_B,h]    the join of the parts on T_h and on B_h
   !===================================================================!
 
-  function joined_lagrangian(terms) result(this)
+  function joined_discrete_lagrangians(terms) result(this)
 
     class(discrete_lagrangian), intent(in) :: terms(:)
     type(discrete_lagrangian)              :: this
@@ -1729,7 +1976,39 @@ contains
     end do
     call joined_checked(this)
 
-  end function joined_lagrangian
+  end function joined_discrete_lagrangians
+
+  !===================================================================!
+  ! Returns the join of the pieces of a Lagrangian on the parts of a
+  ! partition (lagrangian_partition), each discretized on the image of
+  ! its part (discrete_partition) by the chain and the method given:
+  ! the assembly of the parts, whose rows the join adds at each cut and
+  ! whose objectives it sums
+  !
+  !      L_h = [L_1,h, ..., L_P,h],   L_p,h = L_p % discretize(B_p,h)
+  !===================================================================!
+
+  function joined_lagrangian_pieces(pieces, images, time, space) result(this)
+
+    type(continuous_lagrangian)    , intent(in)           :: pieces(:)
+    type(discrete_manifold)        , intent(in)           :: images(:)
+    type(chain)                    , intent(in), optional :: time
+    class(derivative_approximation), intent(in), optional :: space
+    type(discrete_lagrangian)                             :: this
+
+    type(discrete_lagrangian), allocatable :: parts(:)
+    integer                                :: p
+
+    if (size(pieces) /= size(images)) then
+       error stop 'operation_lagrangian: the pieces of a partition are discretized on one image each'
+    end if
+    allocate(parts(size(pieces)))
+    do p = 1, size(pieces)
+       parts(p) = pieces(p) % discretize(images(p), time, space)
+    end do
+    this = joined_discrete_lagrangians(parts)
+
+  end function joined_lagrangian_pieces
 
   !===================================================================!
   ! Returns the join of discrete residuals on manifolds of one time, in
@@ -1739,7 +2018,7 @@ contains
   !      [R_T,h, R_B,h]    the join of the parts on T_h and on B_h
   !===================================================================!
 
-  function joined_residual(terms) result(this)
+  function joined_discrete(terms) result(this)
 
     class(discrete_residual), intent(in) :: terms(:)
     type(discrete_residual)              :: this
@@ -1752,7 +2031,38 @@ contains
     end do
     call joined_checked(this)
 
-  end function joined_residual
+  end function joined_discrete
+
+  !===================================================================!
+  ! Returns the join of the pieces of a residual on the parts of a
+  ! partition (residual_partition), each discretized on the image of
+  ! its part (discrete_partition) by the chain and the method given:
+  ! the assembly of the parts, whose rows the join adds at each cut
+  !
+  !      R_h = [R_1,h, ..., R_P,h],   R_p,h = R_p % discretize(B_p,h)
+  !===================================================================!
+
+  function joined_pieces(pieces, images, time, space) result(this)
+
+    type(continuous_residual)      , intent(in)           :: pieces(:)
+    type(discrete_manifold)        , intent(in)           :: images(:)
+    type(chain)                    , intent(in), optional :: time
+    class(derivative_approximation), intent(in), optional :: space
+    type(discrete_residual)                               :: this
+
+    type(discrete_residual), allocatable :: parts(:)
+    integer                              :: p
+
+    if (size(pieces) /= size(images)) then
+       error stop 'operation_lagrangian: the pieces of a partition are discretized on one image each'
+    end if
+    allocate(parts(size(pieces)))
+    do p = 1, size(pieces)
+       parts(p) = pieces(p) % discretize(images(p), time, space)
+    end do
+    this = joined_discrete(parts)
+
+  end function joined_pieces
 
   !===================================================================!
   ! Adds a discretization to a join: a part of its own after the
@@ -2155,8 +2465,10 @@ contains
   ! the rows of every part's block b on one set of unknowns, forward
   ! with the expansions along the design and, the equations paired, in
   ! reverse for the multipliers, each part's solution on the points of
-  ! its own manifold. A join is solved on one image, at the instants of
-  ! its parts, without a schedule of checkpoints or snapshots. Where a
+  ! its own manifold. A join is solved on any count of images, each
+  ! image's part of a block the part its exchange gives it (owners_of_
+  ! unknowns), at the instants of its parts, without a schedule of
+  ! checkpoints or snapshots. Where a
   ! design coordinate is fixed by the pin of no part, or a part states
   ! an inequality, the design is found by the iteration on it, each
   ! part a member (design_iteration); otherwise the join is solved at
@@ -2189,7 +2501,6 @@ contains
     if (present(checkpoint) .or. present(snapshots)) then
        error stop 'operation_lagrangian: a join is solved without a schedule of checkpoints or snapshots'
     end if
-    if (num_images() > 1) error stop 'operation_lagrangian: a join is solved on one image'
     ! continued, each part continues its march
     if (present(continued)) then
        if (continued .neqv. this % continued) then
@@ -4993,7 +5304,7 @@ contains
     ! sweep instead, image 2 solving the blocks again while image 1
     ! forms the multipliers of the blocks after them
     wavefront = this % pipelined() .and. .not. scheduled
-    if (scheduled .and. num_images() == 2 .and. .not. this % manifold % with_space .and. .not. this % overlapped) then
+    if (scheduled .and. num_images() == 2 .and. this % alone_in_time() .and. .not. this % overlapped) then
        halves = this
        halves % overlapped = .true.
        call halves % zero_at_design(estimate, solution, checkpoint, snapshots, kappa, by=by)
@@ -5861,7 +6172,7 @@ contains
     select type (state)
     type is (chain_state)
        ! with the instants divided every image has formed every column
-       if (this % points % expansion % order > 0 .and. num_images() > 1 .and. .not. this % manifold % with_space &
+       if (this % points % expansion % order > 0 .and. num_images() > 1 .and. this % alone_in_time() &
             & .and. .not. this % divides_instants()) then
           above = state % tuple(:, :, :, 1:)
           call co_sum(above)
@@ -6169,13 +6480,21 @@ contains
   ! there is added into the unknown's row where both are rows of the
   ! laws; at the other points, and in the other coefficients of the
   ! basis, it is the part's own, tied by the part's rows to the first
-  ! point.
+  ! point. A pullback of a field of space is that unknown at the other
+  ! part's points on the face it is across, at every order along time,
+  ! and its rows there, its law's and those a condition prescribes,
+  ! each tested against the basis, are added into the unknown's rows,
+  ! each part's by its share of the point's measure (part_map), where
+  ! neither part fixes the row's value: the field continuous across the
+  ! face, and its flux balanced there.
   !
   !      x_p(i)             = x_J(joined(i))
-  !      r_J(joined(i))    += r_p(i)          where added(i)
+  !      r_J(joined(i))    += w(i) r_p(i)     where added(i)
   !
   ! Invalid input: parts whose blocks are of different counts of
-  ! moments, or whose unknowns are not stored moment by moment.
+  ! moments, or whose unknowns are not stored moment by moment; a row
+  ! at a point a face shares that one part fixes or prescribes and the
+  ! other does not.
   !===================================================================!
 
   subroutine joined_maps(this, blocks, maps, unknowns, width)
@@ -6185,9 +6504,10 @@ contains
     type(part_map), allocatable, intent(out) :: maps(:)
     integer                    , intent(out) :: unknowns, width
 
-    integer, allocatable :: first(:), owner(:), joined(:), counted(:)
-    logical, allocatable :: law(:), sharing(:)
-    integer              :: n, p, q, f, g, m, a, i, s, moments, lower, upper
+    integer , allocatable :: first(:), owner(:), joined(:), counted(:), here(:), there(:)
+    logical , allocatable :: law(:), sharing(:), across(:), fixed(:), prescribed(:)
+    real(dp), allocatable :: share(:), total(:)
+    integer               :: n, p, q, f, g, m, a, i, j, s, moments, lower, upper
 
     n = size(blocks)
     allocate(maps(n), first(n + 1), sharing(n))
@@ -6196,8 +6516,11 @@ contains
        first(p + 1) = first(p) + size(blocks(p) % q)
     end do
     ! the slot of the unknown each pullback is, the parts' slots one
-    ! after another; zero for a part's own unknown
+    ! after another; zero for a part's own unknown. Across a face, the
+    ! slot's share of its point, the point's measure in its own part
     allocate(owner(first(n + 1)), source=0)
+    allocate(across(first(n + 1)), source=.false.)
+    allocate(share(first(n + 1)), source=0.0_dp)
     sharing = .false.
     select type (parts => this % parts)
     type is (discrete_lagrangian)
@@ -6205,6 +6528,23 @@ contains
           if (.not. allocated(parts(p) % manifold % pulled_back)) cycle
           do f = 1, parts(p) % manifold % num_unknowns
              if (.not. parts(p) % manifold % pulled_back(f)) cycle
+             if (across_face(parts(p) % manifold, f)) then
+                call neighbour_of(this, p, f, q, g)
+                call parts(p) % points_shared(f, parts(q), here, there)
+                do m = 1, size(blocks(p) % rows % at) / blocks(p) % num_cells
+                   do j = 1, size(here)
+                      do a = 0, parts(p) % rule % degree_of_field(f)
+                         s = first(p) + blocks(p) % tuple_at(m, here(j)) + parts(p) % rule % offset_of_field(f) + a + 1
+                         owner(s) = first(q) + blocks(q) % tuple_at(m, there(j)) + parts(q) % rule % offset_of_field(g) &
+                              & + a + 1
+                         across(s)       = .true.
+                         share(s)        = parts(p) % points % volume(here(j))
+                         share(owner(s)) = parts(q) % points % volume(there(j))
+                      end do
+                   end do
+                end do
+                cycle
+             end if
              call declaration_of(this, p, f, q, g)
              do m = 1, size(blocks(p) % rows % at) / blocks(p) % num_cells
                 do a = 0, parts(p) % rule % degree_of_field(f)
@@ -6221,6 +6561,30 @@ contains
     allocate(law(first(n + 1)), source=.true.)
     do p = 1, n
        if (sharing(p)) law(first(p) + 1:first(p + 1)) = blocks(p) % rows % law_rows()
+    end do
+    ! the fixed rows, a value each, and the prescribed rows, a
+    ! condition's own tested rows, which every part that meets at a
+    ! point of a face states there or none does: a fixed row is the
+    ! owner's alone, the value of both, and a prescribed row, as the
+    ! law's, the sum of the parts' tested rows by their shares
+    allocate(fixed(first(n + 1)), prescribed(first(n + 1)), source=.false.)
+    do p = 1, n
+       fixed(first(p) + blocks(p) % rows % fixed_unknowns()) = .true.
+       prescribed(first(p) + 1:first(p + 1)) = blocks(p) % rows % fixed_indicator()
+    end do
+    prescribed = prescribed .and. .not. fixed
+    do s = 1, first(n + 1)
+       if (.not. across(s)) cycle
+       if ((fixed(s) .neqv. fixed(owner(s))) .or. (prescribed(s) .neqv. prescribed(owner(s)))) then
+          error stop 'operation_lagrangian: a row at a point of a face two parts share is fixed or prescribed by &
+               &both parts or by neither'
+       end if
+    end do
+    ! the measure of each point a face shares, the shares of the parts
+    ! that add their rows there
+    total = share
+    do s = 1, first(n + 1)
+       if (across(s) .and. .not. fixed(s)) total(owner(s)) = total(owner(s)) + share(s)
     end do
     ! the join's unknowns, moment by moment and, at each moment, the
     ! parts' own in order; the slots of a part's moment m lie after the
@@ -6257,12 +6621,18 @@ contains
     do p = 1, n
        allocate(maps(p) % joined(first(p + 1) - first(p)), maps(p) % added(first(p + 1) - first(p)), &
             & maps(p) % own(first(p + 1) - first(p)))
+       allocate(maps(p) % weight(first(p + 1) - first(p)), source=1.0_dp)
        do i = 1, first(p + 1) - first(p)
           s = first(p) + i
           maps(p) % own(i) = owner(s) == 0
           if (owner(s) == 0) then
              maps(p) % joined(i) = joined(s)
              maps(p) % added(i)  = .true.
+             if (share(s) > 0.0_dp) maps(p) % weight(i) = share(s) / total(s)
+          else if (across(s)) then
+             maps(p) % joined(i) = joined(owner(s))
+             maps(p) % added(i)  = .not. fixed(s)
+             if (.not. fixed(s)) maps(p) % weight(i) = share(s) / total(owner(s))
           else
              maps(p) % joined(i) = joined(owner(s))
              maps(p) % added(i)  = law(s) .and. law(owner(s))
@@ -6327,6 +6697,58 @@ contains
 
   end subroutine declaration_of
 
+  !===================================================================!
+  ! Returns the part q of a join that the pullback f of part p, a field
+  ! of space, meets across its face, and the place g in q of the
+  ! unknown of the same declaration: the part that has such an unknown,
+  ! its own or a pullback itself, and a point at each point of the
+  ! face, so that each cut of a partition joins the two parts it
+  ! divides.
+  ! Invalid input: a pullback of another count of components than the
+  ! unknown's, read at an order along time that q does not store, or a
+  ! face that no other part meets.
+  !===================================================================!
+
+  subroutine neighbour_of(this, p, f, q, g)
+
+    class(discretization), intent(in)  :: this
+    integer              , intent(in)  :: p, f
+    integer              , intent(out) :: q, g
+
+    integer, allocatable :: here(:), there(:)
+    logical, allocatable :: same_p(:), same_q(:)
+    logical              :: met
+    integer              :: k
+
+    select type (parts => this % parts)
+    type is (discrete_lagrangian)
+       associate (mp => parts(p) % manifold)
+         same_p = [(mp % unknown_token(k) % matches(mp % unknown_token(f)), k = 1, mp % num_unknowns)]
+         do q = 1, size(parts)
+            if (q == p) cycle
+            associate (mq => parts(q) % manifold)
+              same_q = [(mq % unknown_token(k) % matches(mp % unknown_token(f)), k = 1, mq % num_unknowns)]
+            end associate
+            if (.not. any(same_q)) cycle
+            call parts(p) % points_shared(f, parts(q), here, there, met)
+            if (.not. met) cycle
+            if (count(same_q) /= count(same_p)) then
+               error stop 'operation_lagrangian: a pullback has the components of the unknown it pulls back'
+            end if
+            g = findloc(same_q, .true., 1) + f - findloc(same_p, .true., 1)
+            if (parts(p) % rule % degree_of_field(f) > parts(q) % rule % degree_of_field(g)) then
+               error stop 'operation_lagrangian: a pullback is read at the orders along time which the unknown it &
+                    &pulls back stores'
+            end if
+            return
+         end do
+       end associate
+    end select
+    error stop 'operation_lagrangian: a pullback across a face meets another part of the join at each point of &
+         &the face'
+
+  end subroutine neighbour_of
+
   recursive subroutine joined_written(this, x, column, state)
 
     class(discretization)     , intent(in)    :: this
@@ -6370,7 +6792,7 @@ contains
           do i = 1, size(side)
              if (.not. state % maps(p) % added(i)) cycle
              j = state % maps(p) % joined(i)
-             rhs(j) = rhs(j) + side(i)
+             rhs(j) = rhs(j) + state % maps(p) % weight(i) * side(i)
           end do
        end do
     class default
@@ -6587,7 +7009,7 @@ contains
     select type (state)
     type is (joined_state)
        do p = 1, size(this % parts)
-          x_p = x(state % maps(p) % joined)
+          x_p = state % maps(p) % weight * x(state % maps(p) % joined)
           where (.not. state % maps(p) % added) x_p = 0.0_dp
           call this % parts(p) % adjoint_received(state % block(p), o, d, x_p, state % part(p))
        end do
@@ -7818,7 +8240,7 @@ contains
          call this % block_extent(b, first, last, depth)
          call this % solve_block(this % schemes % scheme(b), first, last, depth, rows_along, lb, state, stages, by=by)
       end do
-      if (order > 0 .and. num_images() > 1 .and. .not. this % manifold % with_space .and. .not. this % overlapped) then
+      if (order > 0 .and. num_images() > 1 .and. this % alone_in_time() .and. .not. this % overlapped) then
          from = this % schemes % from(b1)
          own  = state(:, :, from:whi, 1:)
          call co_sum(own)
@@ -8904,7 +9326,7 @@ contains
              taken(gauge_rows) = .true.
              taken(face_rows)  = .true.
              do f = 1, min(nf, size(this % manifold % pulled_back))
-                if (.not. this % manifold % pulled_back(f)) cycle
+                if (.not. this % manifold % pulled_back(f) .or. across_face(this % manifold, f)) cycle
                 do k = depth + 1, n
                    do i = 0, max(s, 1) - 1
                       if (i == 0) then
@@ -9721,7 +10143,7 @@ contains
     integer :: order
 
     order = this % points % expansion % order
-    pipelined = this % with_chain .and. .not. this % manifold % with_space .and. order >= 1 &
+    pipelined = this % with_chain .and. this % alone_in_time() .and. order >= 1 &
          & .and. this % points % expansion % num_expansions() == 1 .and. num_images() == order + 1
 
   end function pipelined
@@ -11344,6 +11766,21 @@ contains
   end function divides_points
 
   !===================================================================!
+  ! Returns whether the march is of one manifold of time alone, whose
+  ! images share its expansions, divide its instants or pipeline its
+  ! orders. A join is not: it has no manifold of its own, and the
+  ! exchange of each of its blocks gives each image its part.
+  !===================================================================!
+
+  logical function alone_in_time(this)
+
+    class(discretization)     , intent(in) :: this
+
+    alone_in_time = .not. this % manifold % with_space .and. .not. allocated(this % parts)
+
+  end function alone_in_time
+
+  !===================================================================!
   ! Returns whether this image runs the expansion d. On a manifold with
   ! a region the images share the cells, and every expansion runs on
   ! every image over its owned points; so too on one image, and where
@@ -11371,32 +11808,33 @@ contains
 
   !===================================================================!
   ! Returns whether the images share the expansions: on a manifold of
-  ! time alone over several images, which have no cells to divide,
-  ! unless two images overlap a scheduled sweep or divide the instants
-  ! of a block. Each expansion then runs on one image
-  ! (expansion_owned), and a column it forms is zero on the other
-  ! images until summed over the images once.
+  ! time alone (alone_in_time) over several images, which have no cells
+  ! to divide, unless two images overlap a scheduled sweep or divide the
+  ! instants of a block. Each expansion then runs on one image
+  ! (expansion_owned), and a column it forms is zero on the other images
+  ! until summed over the images once.
   !===================================================================!
 
   logical function shares_expansions(this)
 
     class(discretization)     , intent(in) :: this
 
-    shares_expansions = num_images() > 1 .and. .not. this % manifold % with_space .and. .not. this % overlapped &
+    shares_expansions = num_images() > 1 .and. this % alone_in_time() .and. .not. this % overlapped &
          & .and. .not. this % divides_instants()
 
   end function shares_expansions
 
   !===================================================================!
   ! Returns whether the images divide the instants of a block among
-  ! them: on a manifold of time alone over several images, unless two
-  ! images overlap a scheduled sweep or the images pipeline the orders
-  ! of an expansion (pipelined), where a block has an own instant for
-  ! every image at least. Each image then owns the rows of its own
-  ! instants, and solves them where the block's minimizer solves a part
-  ! (operation_minimization); every image solves every block together.
-  ! A block of fewer instants every image solves whole. With blk,
-  ! whether the images divide the instants of that block.
+  ! them: on a manifold of time alone (alone_in_time) over several
+  ! images, unless two images overlap a scheduled sweep or the images
+  ! pipeline the orders of an expansion (pipelined), where a block has
+  ! an own instant for every image at least. Each image then owns the
+  ! rows of its own instants, and solves them where the block's
+  ! minimizer solves a part (operation_minimization); every image solves
+  ! every block together. A block of fewer instants every image solves
+  ! whole. With blk, whether the images divide the instants of that
+  ! block.
   !
   !      two images, blocks of 1, 1 and 35 own instants
   !                             the third block divided, 18 and 17
@@ -11409,7 +11847,7 @@ contains
 
     integer :: b, first, last, depth
 
-    divides_instants = num_images() > 1 .and. .not. this % manifold % with_space .and. .not. this % overlapped &
+    divides_instants = num_images() > 1 .and. this % alone_in_time() .and. .not. this % overlapped &
          & .and. this % with_chain .and. .not. this % pipelined()
     if (.not. divides_instants) return
     if (present(blk)) then
@@ -12575,6 +13013,21 @@ contains
     integer                   , intent(in) :: j
     integer, allocatable                   :: on_face(:)
 
+    on_face = this % points_on(this % condition(j) % manifold)
+
+  end function points_on_face
+
+  !===================================================================!
+  ! Returns the points on a face of the region, a part of the
+  ! manifold, as points_on_face for a condition's face
+  !===================================================================!
+
+  function points_on(this, face) result(on_face)
+
+    class(discretization)     , intent(in) :: this
+    type(continuous_manifold) , intent(in) :: face
+    integer, allocatable                   :: on_face(:)
+
     integer , allocatable :: axes(:), chart(:)
     real(dp), allocatable :: values(:), distance(:)
     real(dp)              :: tolerance
@@ -12583,32 +13036,101 @@ contains
     ncells = this % points % num_cells()
     d      = this % points % dimension
     on_face = [(c, c = 1, ncells)]
-    associate (face => this % condition(j) % manifold)
-      ! the face's axis, and on an intersection of faces those of each
-      axes   = [face % face_axis]
-      values = [face % face_value]
-      if (allocated(face % meets_axis)) then
-         axes   = [axes, face % meets_axis]
-         values = [values, face % meets_value]
-      end if
-      do q = 1, size(axes)
-         k = face % chart_parameter(axes(q))
-         if (k > 0) then
-            chart   = this % differences % chart_face(k, values(q), size(face % geometry % parameters))
-            on_face = pack(on_face, [(any(chart == on_face(c)), c = 1, size(on_face))])
-            cycle
-         end if
-         axis      = axes(q) - merge(1, 0, this % manifold % with_time)
-         distance  = abs(this % points % centre(axis:d * ncells:d) - values(q))
-         tolerance = 4.0_dp * epsilon(1.0_dp) * max(abs(values(q)), maxval(distance))
-         on_face   = pack(on_face, distance(on_face) <= tolerance)
-      end do
-    end associate
+    ! the face's axis, and on an intersection of faces those of each
+    axes   = [face % face_axis]
+    values = [face % face_value]
+    if (allocated(face % meets_axis)) then
+       axes   = [axes, face % meets_axis]
+       values = [values, face % meets_value]
+    end if
+    do q = 1, size(axes)
+       k = face % chart_parameter(axes(q))
+       if (k > 0) then
+          chart   = this % differences % chart_face(k, values(q), size(face % geometry % parameters))
+          on_face = pack(on_face, [(any(chart == on_face(c)), c = 1, size(on_face))])
+          cycle
+       end if
+       axis      = axes(q) - merge(1, 0, this % manifold % with_time)
+       distance  = abs(this % points % centre(axis:d * ncells:d) - values(q))
+       tolerance = 4.0_dp * epsilon(1.0_dp) * max(abs(values(q)), maxval(distance))
+       on_face   = pack(on_face, distance(on_face) <= tolerance)
+    end do
     if (size(on_face) == 0) then
        error stop 'operation_lagrangian: a condition on a face of the region requires a point on the face'
     end if
 
-  end function points_on_face
+  end function points_on
+
+  !===================================================================!
+  ! Returns the points of this part of a join on the face across which
+  ! its pullback f of a field of space meets the unknown it pulls back,
+  ! here, and at each the point of the other part that lies there,
+  ! there: the point of the same position, to the rounding of the
+  ! generated positions; with met, whether the other part has a point
+  ! at each point of the face, in place of stopping where it has not.
+  ! Invalid input: a point of the face at no point of the other part.
+  !===================================================================!
+
+  subroutine points_shared(this, f, other, here, there, met)
+
+    class(discretization)     , intent(in)            :: this
+    integer                   , intent(in)            :: f
+    class(discretization)     , intent(in)            :: other
+    integer, allocatable      , intent(out)           :: here(:), there(:)
+    logical                   , intent(out), optional :: met
+
+    character(len=1), parameter :: names(4) = ['t', 'x', 'y', 'z']
+    type(continuous_manifold) :: face
+    real(dp), allocatable     :: distance(:)
+    real(dp)                  :: tolerance
+    integer                   :: d, j, c, k
+
+    associate (m => this % manifold)
+      k    = m % across_axis(f) + merge(0, 1, m % with_time)
+      face = m % boundary(m % coordinate(names(k)), m % across_value(f))
+    end associate
+    here = this % points_on(face)
+    d    = this % points % dimension
+    if (other % points % dimension /= d) then
+       error stop 'operation_lagrangian: a pullback across a face meets the points of a region of its dimension'
+    end if
+    tolerance = 4.0_dp * epsilon(1.0_dp) * max(maxval(abs(this % points % centre)), &
+         & maxval(abs(other % points % centre)))
+    allocate(there(size(here)), distance(other % points % num_cells()))
+    do j = 1, size(here)
+       c = here(j)
+       do k = 1, size(distance)
+          distance(k) = norm2(other % points % centre(d * (k - 1) + 1:d * k) - this % points % centre(d * (c - 1) &
+               & + 1:d * c))
+       end do
+       there(j) = minloc(distance, 1)
+       if (distance(there(j)) > tolerance) then
+          if (present(met)) then
+             met = .false.
+             return
+          end if
+          error stop 'operation_lagrangian: a pullback across a face meets the other part at a point of its own &
+               &at each point of the face'
+       end if
+    end do
+    if (present(met)) met = .true.
+
+  end subroutine points_shared
+
+  !===================================================================!
+  ! Returns whether the unknown f of a manifold is a pullback of a field
+  ! of space, across a face
+  !===================================================================!
+
+  pure logical function across_face(m, f)
+
+    type(continuous_manifold), intent(in) :: m
+    integer                  , intent(in) :: f
+
+    across_face = .false.
+    if (allocated(m % across_axis)) across_face = m % across_axis(f) > 0
+
+  end function across_face
 
   !===================================================================!
   ! Sets the estimate's derivatives along time at its instants, those

@@ -162,21 +162,26 @@ module operation_residual_operator
   !-------------------------------------------------------------------!
   ! Type that models the place of a part in a join: the joined unknown
   ! of each of the part's unknowns, whether each of the part's rows
-  ! enters the joined row of its unknown, and whether each unknown is
-  ! the part's own or another part's that the part reads; the join sets
-  ! the slice of its design that is the part's, from design_first,
-  ! design_count values long
+  ! enters the joined row of its unknown and with what weight, and
+  ! whether each unknown is the part's own or another part's that the
+  ! part reads; the join sets the slice of its design that is the
+  ! part's, from design_first, design_count values long. The weight is
+  ! one but at a point a face of two parts shares, where each part's
+  ! row, the law's average over the point's share in the part, enters
+  ! with the share's fraction of the point's measure, so that the
+  ! joined row is the law's average over the whole point.
   !
   !      x_p(i)             = x_J(joined(i))
-  !      r_J(joined(i))    += r_p(i)          where added(i)
+  !      r_J(joined(i))    += w(i) r_p(i)     where added(i)
   !-------------------------------------------------------------------!
 
   type :: part_map
-     integer, allocatable :: joined(:)
-     logical, allocatable :: added(:)
-     logical, allocatable :: own(:)
-     integer, private     :: design_first = 1
-     integer, private     :: design_count = 0
+     integer , allocatable :: joined(:)
+     logical , allocatable :: added(:)
+     logical , allocatable :: own(:)
+     real(dp), allocatable :: weight(:)
+     integer , private     :: design_first = 1
+     integer , private     :: design_count = 0
   end type part_map
 
   !-------------------------------------------------------------------!
@@ -737,15 +742,16 @@ contains
   !===================================================================!
   ! Creates the rows of a join from the rows of its parts and the place
   ! of each in the join's unknowns. A joined row is the sum of the rows
-  ! the parts add into it; it is a tying, fixed or prescribed row, or
-  ! the row of a reaction, where the part that adds it states it so.
-  ! The join's design is the parts' designs one after another, one
-  ! value a vertex of its point domain. Where the join's unknowns are
-  ! numbered moment by moment, width is the count of its unknowns of
-  ! one moment (moment_width).
+  ! the parts add into it, each by its weight, one where the map
+  ! states none; it is a tying, fixed or prescribed row, or the row of
+  ! a reaction, where the part that adds it states it so. The join's
+  ! design is the parts' designs one after another, one value a vertex
+  ! of its point domain. Where the join's unknowns are numbered moment
+  ! by moment, width is the count of its unknowns of one moment
+  ! (moment_width).
   !
   !      x_p(i)             = x_J(joined(i))
-  !      r_J(joined(i))    += r_p(i)          where added(i)
+  !      r_J(joined(i))    += w(i) r_p(i)     where added(i)
   !
   ! Invalid input: no part, or not one map for each part; a map of
   ! another count of unknowns than its part's, or a joined unknown
@@ -763,18 +769,20 @@ contains
     integer                , intent(in), optional :: width
     type(residual_operator)                       :: this
 
-    integer, allocatable :: entering(:), alone(:)
+    integer, allocatable :: entering(:), alone(:), tested(:)
     logical, allocatable :: single(:)
     integer              :: p, i, e, f, first
 
     if (size(parts) < 1 .or. size(parts) /= size(maps)) then
        error stop 'operation_lagrangian: a join has one part at least and one map for each of its parts'
     end if
-    ! the count of rows entering each joined row, and of those that
-    ! enter it alone: a part's tying, fixed and prescribed rows; the
-    ! join has tying rows where a part has them, since a minimizer
-    ! chooses the elimination by their presence
-    allocate(entering(unknowns), alone(unknowns), source=0)
+    ! the count of rows entering each joined row, of those that enter
+    ! it alone, a part's tying and fixed rows, and of its prescribed
+    ! rows, a condition's tested rows, which enter it with the
+    ! prescribed rows of the other parts alone, the condition's whole
+    ! tested row their sum; the join has tying rows where a part has
+    ! them, since a minimizer chooses the elimination by their presence
+    allocate(entering(unknowns), alone(unknowns), tested(unknowns), source=0)
     if (any([(allocated(parts(p) % tying), p = 1, size(parts))])) allocate(this % tying(unknowns), source=.false.)
     allocate(this % fixed_rows(0), this % fixed(0), this % fixed_rate(0), this % reaction_rows(0))
     this % maps = maps
@@ -784,7 +792,9 @@ contains
          if (allocated(part % parts)) then
             error stop 'operation_lagrangian: a part of a join is the rows of one set of points, not a join'
          end if
-         if (size(m % joined) /= part % unknowns .or. size(m % added) /= part % unknowns) then
+         if (.not. allocated(m % weight)) allocate(m % weight(part % unknowns), source=1.0_dp)
+         if (size(m % joined) /= part % unknowns .or. size(m % added) /= part % unknowns .or. &
+              & size(m % weight) /= part % unknowns) then
             error stop 'operation_lagrangian: the map of a part of a join places each of the part''s unknowns &
                  &and rows'
          end if
@@ -794,11 +804,13 @@ contains
          allocate(single(part % unknowns), source=.false.)
          if (allocated(part % tying)) single = part % tying
          single(part % fixed_rows) = .true.
-         if (allocated(part % prescribed_row)) single = single .or. part % prescribed_row
          do i = 1, part % unknowns
             if (.not. m % added(i)) cycle
             entering(m % joined(i)) = entering(m % joined(i)) + 1
             if (single(i)) alone(m % joined(i)) = alone(m % joined(i)) + 1
+            if (allocated(part % prescribed_row)) then
+               if (part % prescribed_row(i) .and. .not. single(i)) tested(m % joined(i)) = tested(m % joined(i)) + 1
+            end if
             if (allocated(part % tying)) then
                if (part % tying(i)) this % tying(m % joined(i)) = .true.
             end if
@@ -831,7 +843,11 @@ contains
             &into it'
     end if
     if (any(alone > 0 .and. entering > 1)) then
-       error stop 'operation_lagrangian: a tying, fixed or prescribed row of a part enters its joined row alone'
+       error stop 'operation_lagrangian: a tying or fixed row of a part enters its joined row alone'
+    end if
+    if (any(tested > 0 .and. tested /= entering)) then
+       error stop 'operation_lagrangian: a prescribed row of a part enters its joined row with prescribed rows &
+            &alone'
     end if
     allocate(this % parts(size(parts)))
     do p = 1, size(parts)
@@ -2826,7 +2842,7 @@ contains
        call part_output % real_vector(rp)
        associate (m => this % maps(p))
          do i = 1, size(rp)
-            if (m % added(i)) r(m % joined(i)) = r(m % joined(i)) + rp(i)
+            if (m % added(i)) r(m % joined(i)) = r(m % joined(i)) + m % weight(i) * rp(i)
          end do
        end associate
     end do
@@ -2867,7 +2883,7 @@ contains
          entered = m % added(rp)
          r = [r, pack(m % joined(rp), entered)]
          c = [c, pack(m % joined(cp), entered)]
-         w = [w, pack(wp, entered)]
+         w = [w, pack(m % weight(rp) * wp, entered)]
        end associate
     end do
     call combine_triples(this % unknowns, this % unknowns, r, c, w, rows, columns, weights)
@@ -2917,7 +2933,7 @@ contains
          call part % partial_action(part % unknown_vertices, given, along, part_output)
          call part_output % real_vector(rp)
          do i = 1, size(rp)
-            if (m % added(i)) r(m % joined(i)) = r(m % joined(i)) + rp(i)
+            if (m % added(i)) r(m % joined(i)) = r(m % joined(i)) + m % weight(i) * rp(i)
          end do
        end associate
     end do

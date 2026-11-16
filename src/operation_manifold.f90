@@ -229,14 +229,25 @@ module operation_manifold
      type(token)            , allocatable :: unknown_token(:)
      logical                , allocatable :: pulled_back(:)
 
+     ! The face of space across which a pullback of a field of space
+     ! meets the unknown it pulls back: the coordinate, zero for every
+     ! other unknown, and its value there
+     integer                , allocatable :: across_axis(:)
+     real(dp)               , allocatable :: across_value(:)
+
      ! An unknown of a manifold of space that is a function of no
      ! coordinate of space: of time alone, or of the design alone
      logical, allocatable :: of_time_alone(:)
+
+     ! The manifold a part of a partition is cut from (manifold_
+     ! partition); undeclared for a manifold that is no such part
+     type(token) :: cut_from
 
    contains
 
      procedure :: unknown         => manifold_unknown
      procedure :: pullback        => manifold_pullback
+     procedure :: partition       => manifold_partition
      procedure :: coordinate      => manifold_coordinate
      procedure :: boundary        => manifold_boundary
      procedure :: submanifold     => manifold_submanifold
@@ -279,10 +290,14 @@ module operation_manifold
      real(dp), allocatable :: volume(:)
      ! The points, the product of the instants and the cells
      type(product_graph)   :: graph
+     ! The points that discretize the region of an interval, where
+     ! points discretize it, of the degree of their nodes
+     type(points), allocatable :: spaced
 
    contains
 
      procedure :: num_points      => discrete_num_points
+     procedure :: partition       => discrete_partition
      procedure :: num_coordinates => discrete_num_coordinates
      procedure :: position        => discrete_position
      procedure :: measure         => discrete_measure
@@ -580,6 +595,7 @@ contains
        this % design_parameter = [design]
     end if
     allocate(this % unknown_name(0), this % unknown_token(0), this % pulled_back(0), this % of_time_alone(0))
+    allocate(this % across_axis(0), this % across_value(0))
 
   end function create_manifold
 
@@ -751,14 +767,7 @@ contains
           names(k) = arguments(k) % name
        end do
     else
-       allocate(names(0))
-       if (this % with_time)   names = [character(len=8) :: names, 't']
-       if (this % with_space)  names = [character(len=8) :: names, 'x', 'y', 'z']
-       if (this % with_design) then
-          do k = 1, size(this % design_parameter)
-             names = [character(len=8) :: names, this % design_parameter(k) % name(1:8)]
-          end do
-       end if
+       names = default_arguments(this)
     end if
 
     u = unknown_field(this, name, this % num_unknowns + 1, n, names)
@@ -767,6 +776,8 @@ contains
     this % unknown_name  = [this % unknown_name, (padded, k = 1, n)]
     this % unknown_token = [this % unknown_token, (u % declaration, k = 1, n)]
     this % pulled_back   = [this % pulled_back, (.false., k = 1, n)]
+    this % across_axis   = [this % across_axis, (0, k = 1, n)]
+    this % across_value  = [this % across_value, (0.0_dp, k = 1, n)]
     this % of_time_alone = [this % of_time_alone, (this % with_space .and. .not. any(names == 'x' .or. names == 'y' &
          & .or. names == 'z'), k = 1, n)]
     this % num_unknowns  = this % num_unknowns + n
@@ -775,27 +786,67 @@ contains
 
   !===================================================================!
   ! Returns the pullback of an unknown of another manifold of the same
-  ! time, a function of time alone or of time and the design: an
-  ! unknown of this manifold of the same name, components and
+  ! time: an unknown of this manifold of the same name, components and
   ! arguments, which shares the unknown's declaration, so that a join
   ! of the images of the two manifolds reads the two as one unknown.
   ! Its law is the other manifold's: a law of this manifold adds its
-  ! share to it, paired with a multiplier in the pullback's rows.
+  ! share to it, paired with a multiplier in the pullback's rows. Of an
+  ! unknown of time alone, or of time and the design, it is the unknown
+  ! at every point of this manifold.
   !
   !      q on T,  B = T x D:      (pi* q)(t, x) = q(t)
   !
+  ! Of a field of space, the pullback is across a face of this manifold
+  ! where the other manifold meets it, the two parts of a partition of
+  ! a region: the unknown of this manifold whose trace on the face is
+  ! the other's, the continuity of the field across the face. Its law
+  ! is this manifold's law of the field, which a join adds at the face
+  ! to the other manifold's, the balance of the field's flux across it;
+  ! the face's points are the other manifold's points there.
+  !
+  !      u on A,  F a face of B on A:   (pi* u)|F = u|F
+  !
   ! Invalid input: a field that is not an unknown, an unknown of this
-  ! manifold, one of a coordinate this manifold does not have or of a
-  ! coordinate of space, or a name this manifold declares.
+  ! manifold, or one of a coordinate this manifold does not have; one
+  ! of a coordinate of space without a face, or one of time alone with
+  ! one; a face of time, of another manifold, or where two faces meet;
+  ! or a name this manifold declares.
   !===================================================================!
 
-  function manifold_pullback(this, q) result(u)
+  !===================================================================!
+  ! Returns the names of the arguments of an unknown declared without
+  ! them: t, x, y and z where the manifold has them, and the design
+  ! coordinates
+  !===================================================================!
 
-    class(continuous_manifold), intent(inout) :: this
-    type(continuous_field)    , intent(in)    :: q
-    type(continuous_field)                    :: u
+  function default_arguments(this) result(names)
+
+    class(continuous_manifold), intent(in) :: this
+    character(len=8), allocatable          :: names(:)
+
+    integer :: k
+
+    allocate(names(0))
+    if (this % with_time)   names = [character(len=8) :: names, 't']
+    if (this % with_space)  names = [character(len=8) :: names, 'x', 'y', 'z']
+    if (this % with_design) then
+       do k = 1, size(this % design_parameter)
+          names = [character(len=8) :: names, this % design_parameter(k) % name(1:8)]
+       end do
+    end if
+
+  end function default_arguments
+
+  function manifold_pullback(this, q, across) result(u)
+
+    class(continuous_manifold), intent(inout)        :: this
+    type(continuous_field)    , intent(in)           :: q
+    type(continuous_manifold) , intent(in), optional :: across
+    type(continuous_field)                           :: u
 
     type(continuous_field), allocatable :: arguments(:)
+    character(len=8)      , allocatable :: defaults(:)
+    logical :: of_space
     integer :: k, n
 
     if (.not. q % declaration % declared() .or. .not. allocated(q % index)) then
@@ -805,20 +856,111 @@ contains
     if (q % on % matches(this % identity)) then
        error stop 'operation_manifold: a pullback is of an unknown of another manifold'
     end if
-    allocate(arguments(size(q % argument)))
+    of_space = .false.
     do k = 1, size(q % argument)
-       if (any(q % argument(k) == ['x', 'y', 'z'])) then
-          error stop 'operation_manifold: a pullback is of an unknown of time alone or of time and the design'
-       end if
-       arguments(k) = this % coordinate(trim(q % argument(k)))
+       if (any(q % argument(k) == ['x', 'y', 'z'])) of_space = .true.
     end do
+    if (of_space .neqv. present(across)) then
+       error stop 'operation_manifold: a pullback of a field of space is across a face of this manifold, and &
+            &one of an unknown of time alone across none'
+    end if
+    if (present(across)) then
+       if (across % part /= SPACE_FACE .or. .not. across % parent % matches(this % identity)) then
+          error stop 'operation_manifold: a pullback is across a face of space of this manifold'
+       end if
+       if (allocated(across % meets_axis)) then
+          if (size(across % meets_axis) > 0) then
+             error stop 'operation_manifold: a pullback is across a face, not where two faces meet'
+          end if
+       end if
+    end if
+    ! a field of the default arguments, those of this manifold
     n = size(q % index)
-    u = this % unknown(q % name, arguments, components=n)
+    defaults = default_arguments(this)
+    if (size(defaults) == size(q % argument)) then
+       if (all(defaults == q % argument)) then
+          u = this % unknown(q % name, components=n)
+       end if
+    end if
+    if (.not. allocated(u % index)) then
+       allocate(arguments(size(q % argument)))
+       do k = 1, size(q % argument)
+          arguments(k) = this % coordinate(trim(q % argument(k)))
+       end do
+       u = this % unknown(q % name, arguments, components=n)
+    end if
     u % declaration = q % declaration
     this % unknown_token(this % num_unknowns - n + 1:this % num_unknowns) = q % declaration
     this % pulled_back(this % num_unknowns - n + 1:this % num_unknowns)   = .true.
+    if (present(across)) then
+       this % across_axis(this % num_unknowns - n + 1:this % num_unknowns)  = across % face_axis
+       this % across_value(this % num_unknowns - n + 1:this % num_unknowns) = across % face_value
+    end if
 
   end function manifold_pullback
+
+  !===================================================================!
+  ! Returns the parts of a partition of the region along its coordinate
+  ! of space at the cuts given: each the manifold of the region between
+  ! two successive cuts, of the time, the design and the unknowns of
+  ! this one in its order, so that an equation on this manifold reads
+  ! them on each part as it reads them here. The unknowns of the first
+  ! part are this manifold's, of the same declarations; those of each
+  ! later part are their pullbacks, a field of space across the face at
+  ! the cut before it, the field continuous there, and an unknown of
+  ! time alone or of the design at every point. The laws of a residual
+  ! on this manifold are each part's (residual_partition), and the join
+  ! of the parts' images adds their rows at each cut, the flux balanced
+  ! there.
+  !
+  !      B = B_1 u ... u B_P,   B_p = {x : c_(p-1) <= x <= c_p}
+  !
+  ! Invalid input: a manifold whose region is not an interval or that
+  ! is a part of another, a field that is not its coordinate of space,
+  ! or cuts that do not ascend strictly inside the interval.
+  !===================================================================!
+
+  function manifold_partition(this, along, at) result(parts)
+
+    class(continuous_manifold), intent(in)  :: this
+    type(continuous_field)    , intent(in)  :: along
+    real(dp)                  , intent(in)  :: at(:)
+    type(continuous_manifold) , allocatable :: parts(:)
+
+    type(continuous_field) :: x
+    real(dp), allocatable  :: cuts(:)
+    integer                :: p, f
+
+    if (.not. this % with_space .or. this % part /= WHOLE) then
+       error stop 'operation_manifold: a partition cuts the region of a whole manifold'
+    end if
+    if (.not. allocated(this % geometry % extent)) then
+       error stop 'operation_manifold: a partition cuts the region of an interval'
+    end if
+    x = this % coordinate('x')
+    if (.not. along % on % matches(this % identity) .or. along % coordinate /= x % coordinate) then
+       error stop 'operation_manifold: a partition cuts the region along its coordinate of space'
+    end if
+    cuts = [this % geometry % extent % a, at, this % geometry % extent % b]
+    if (any(cuts(2:) <= cuts(:size(cuts) - 1))) then
+       error stop 'operation_manifold: the cuts of a partition ascend strictly inside the interval'
+    end if
+    allocate(parts(size(cuts) - 1))
+    do p = 1, size(parts)
+       parts(p) = this
+       parts(p) % identity = next_token()
+       parts(p) % cut_from = this % identity
+       parts(p) % geometry % extent = interval(cuts(p), cuts(p + 1))
+       if (p == 1) cycle
+       do f = 1, this % num_unknowns
+          parts(p) % pulled_back(f) = .true.
+          if (this % of_time_alone(f)) cycle
+          parts(p) % across_axis(f)  = x % coordinate
+          parts(p) % across_value(f) = cuts(p)
+       end do
+    end do
+
+  end function manifold_partition
 
   !===================================================================!
   ! Returns the coordinate function named t, x, y or z, or the design
@@ -1102,6 +1244,7 @@ contains
     sub % part        = part
     sub % parent      = this % identity
     allocate(sub % unknown_name(0), sub % unknown_token(0), sub % pulled_back(0), sub % of_time_alone(0))
+    allocate(sub % across_axis(0), sub % across_value(0))
 
   end function part_of
 
@@ -1265,6 +1408,8 @@ contains
           end if
           image % cells = mesh_from_points(positions_on(space, this % geometry % extent))
           if (space % degree > 1) image % cells = mesh_of_nodes(image % cells, space % degree)
+          image % spaced = create_points_at(positions_on(space, this % geometry % extent))
+          image % spaced % degree = space % degree
        class default
           error stop 'operation_manifold: a region is discretized by a mesh or by points'
        end select
@@ -1275,6 +1420,63 @@ contains
     call image % points_formed()
 
   end function manifold_discretize
+
+  !===================================================================!
+  ! Returns the images of the parts of a partition of this image's
+  ! manifold (manifold_partition): the instants and the expansion of
+  ! this image, and of the points that discretize its region those on
+  ! each part, the cuts among them, of the degree of their nodes, so
+  ! that the parts' points are this image's, each cut a point of both
+  ! parts it divides.
+  ! Invalid input: an image whose region is not discretized by points,
+  ! a part not cut from this image's manifold, or a cut at no point.
+  !===================================================================!
+
+  function discrete_partition(this, parts) result(images)
+
+    class(discrete_manifold) , intent(in)  :: this
+    type(continuous_manifold), intent(in)  :: parts(:)
+    type(discrete_manifold)  , allocatable :: images(:)
+
+    type(points)          :: spaced
+    real(dp), allocatable :: at(:)
+    real(dp)              :: tolerance
+    integer               :: p
+
+    if (.not. allocated(this % spaced)) then
+       error stop 'operation_manifold: a partition of an image cuts the points that discretize the region of an &
+            &interval'
+    end if
+    tolerance = 4.0_dp * epsilon(1.0_dp) * maxval(abs(this % spaced % position))
+    allocate(images(size(parts)))
+    do p = 1, size(parts)
+       if (.not. parts(p) % cut_from % matches(this % identity)) then
+          error stop 'operation_manifold: a part of a partition of an image is cut from the image''s manifold'
+       end if
+       associate (x => this % spaced % position, e => parts(p) % geometry % extent)
+         at = pack(x, x >= e % a - tolerance .and. x <= e % b + tolerance)
+         if (size(at) < 2) error stop 'operation_manifold: a partition of an image cuts its region at its points'
+         if (abs(at(1) - e % a) > tolerance .or. abs(at(size(at)) - e % b) > tolerance) then
+            error stop 'operation_manifold: a partition of an image cuts its region at its points'
+         end if
+         at(1)        = e % a
+         at(size(at)) = e % b
+       end associate
+       spaced        = create_points_at(at)
+       spaced % degree = this % spaced % degree
+       if (parts(p) % with_time .and. parts(p) % with_design) then
+          images(p) = parts(p) % discretize(time=create_points_at(this % instant), space=spaced, &
+               & design=this % expansion)
+       else if (parts(p) % with_time) then
+          images(p) = parts(p) % discretize(time=create_points_at(this % instant), space=spaced)
+       else if (parts(p) % with_design) then
+          images(p) = parts(p) % discretize(space=spaced, design=this % expansion)
+       else
+          images(p) = parts(p) % discretize(space=spaced)
+       end if
+    end do
+
+  end function discrete_partition
 
   !===================================================================!
   ! Returns the positions of points on an interval: those listed, which

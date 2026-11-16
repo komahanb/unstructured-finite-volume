@@ -99,6 +99,33 @@
 ! integrated over time is kappa_w = -dJ/dw, the condition's reaction
 ! to a shift of the flux at every point of its face.
 !
+! The Lagrangian partitions itself. On the line, its flux on x = 1
+! stated as s times the exact solution's, the pin s = 1.3 paired with
+! kappa and J the integral of (u - u_exact)^2 / 2 over the manifold,
+! the manifold is cut at x = 1/2, and at 1/4 and 5/8 (partition), its
+! image's points cut at the same values, the Lagrangian restricted to
+! each part, the estimate restricted by position, and the join of the
+! parts' images solved,
+!
+!      parts  = omega % partition(x, at=cuts)
+!      images = omega_h % partition(parts)
+!      L_h    = joined_lagrangian(Lagrangian % partition(parts), images, time=..., space=...)
+!
+! each later part's unknown the pullback of the first's across the cut
+! before it, the field continuous there, and the parts' tested rows
+! added at each cut by their shares of its point, so that the join's
+! rows are the whole's: J, the sum of the parts' objectives, dJ/ds by
+! the expansion and -kappa by the adjoint are the whole's to rounding,
+! by the values of degree 1 and 2. Each part pins the design it reads,
+! and the parts' multipliers are its shares, kappa = sum over p of
+! kappa_p; a bound on the design, s <= 0.9 paired with mu in place of
+! the pin, is stated once, on the first part, and the design iteration
+! moves the one design of the parts, its members: the design found and
+! mu are the whole's. The linear solution u = 0.3 + 0.7 x, which the
+! values of degree 1 state exactly, is exact in two parts of unequal
+! spacing, 1/4 beside 1/16, at s = 1: the rows of the cut add only by
+! their shares.
+!
 ! The error falls at the order p + 1 as the cells or the spans are
 ! halved; each case prints its errors and its rate, the splines from 8
 ! spans, where their rates have settled. run.sh makes the meshes,
@@ -133,7 +160,7 @@ program second_order
   use operation_field         , only : continuous_field, discrete_field, integral
   use operation_field         , only : sin, cos, exp, operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian    , only : continuous_residual, discrete_residual, continuous_lagrangian, &
-       &                               discrete_lagrangian, operator(+), operator(*)
+       &                               discrete_lagrangian, joined_lagrangian, operator(+), operator(*)
   use operation_family        , only : dirk, chain
   use operation_finite_element, only : finite_element
   use operation_isogeometric  , only : isogeometric
@@ -168,6 +195,7 @@ program second_order
   call converges('finite differences of order 2, the slope on x = 1', 'n', 2, [16, 32], nfail, expected=2)
   call converges('finite differences of order 4, the slope on x = 1', 'n', 4, [16, 32], nfail, expected=4)
   call design_rate(nfail)
+  call partitioned(nfail)
   call elastic_converges('the values of degree 1 on hexahedra', 'e', 1, [2, 4], nfail)
   call elastic_converges('the values of degree 2 on hexahedra', 'e', 2, [2, 4], nfail)
   call elastic_converges('B-splines of degree 2', 's', 2, [2, 4], nfail)
@@ -208,6 +236,159 @@ contains
          & abs(at(4) - at(5)) <= 1.0e-9_dp * abs(at(5)), [at(4), at(5)], nfail)
 
   end subroutine design_rate
+
+  !===================================================================!
+  ! Reports the Lagrangian of the heat equation on a line partitioned:
+  ! J, dJ/ds by the expansion and -kappa by the adjoint of the join of
+  ! two parts and of three are the whole's, by the values of degree 1
+  ! and 2, and so are J, the design found and mu under the bound s <=
+  ! 0.9; and the linear solution is exact in two parts of unequal
+  ! spacing, its error within a hundred roundings of its largest value,
+  ! one
+  !===================================================================!
+
+  subroutine partitioned(nfail)
+
+    integer, intent(inout) :: nfail
+
+    real(dp), allocatable :: uniform(:), unequal(:)
+    real(dp)              :: whole(3), two(3), three(3), linear(3), deviation(2)
+    integer               :: p, k, b
+    character(len=1)      :: degree
+
+    uniform = [(0.0625_dp * k, k = 0, 16)]
+    unequal = [0.0_dp, 0.25_dp, (0.5_dp + 0.0625_dp * k, k = 0, 8)]
+    do b = 0, 1
+       do p = 1, 2
+          whole    = line_partitioned(p, uniform, [real(dp) ::], .false., b == 1)
+          two      = line_partitioned(p, uniform, [0.5_dp], .false., b == 1)
+          three    = line_partitioned(p, uniform, [0.25_dp, 0.625_dp], .false., b == 1)
+          deviation(1) = maxval(abs(two - whole) / abs(whole))
+          deviation(2) = maxval(abs(three - whole) / abs(whole))
+          write(degree, '(i1)') p
+          if (b == 0) then
+             call reported('the Lagrangian on a line of degree ' // degree // ' cut into two parts and into three, &
+                  &J, dJ/ds and -kappa against the whole''s', all(deviation <= 1.0e-11_dp), &
+                  & [whole(1), deviation], nfail)
+          else
+             call reported('the Lagrangian on a line of degree ' // degree // ' under s <= 0.9 cut into two parts &
+                  &and into three, J, s and mu against the whole''s', all(deviation <= 1.0e-11_dp), &
+                  & [whole(1), deviation], nfail)
+          end if
+       end do
+    end do
+    linear = line_partitioned(1, unequal, [0.5_dp], .true., .false.)
+    call reported('the linear solution on a line in two parts of spacing 1/4 beside 1/16, the error sqrt(2 J)', &
+         & sqrt(2.0_dp * linear(1)) <= 100.0_dp * epsilon(1.0_dp), [sqrt(2.0_dp * linear(1))], nfail)
+
+  end subroutine partitioned
+
+  !===================================================================!
+  ! Returns J, dJ/ds by the expansion and -kappa by the adjoint of the
+  ! Lagrangian of the heat equation on a line at the points given, by
+  ! the values of degree p, its flux on x = 1 s times the exact
+  ! solution's at the pin s = 1.3: of the whole where no cut is given,
+  ! and otherwise of the join of its parts, the parts' objectives
+  ! summed and their pins' multipliers summed. Linear, of k = 1 and u =
+  ! 0.3 + 0.7 x at the pin s = 1. Bounded, J, the design found and the
+  ! multiplier mu of the bound s <= 0.9 in place of the pin, from s =
+  ! 0.5, the bound stated by the first part.
+  !===================================================================!
+
+  function line_partitioned(p, spaced, cuts, linear, bounded) result(rates)
+
+    integer , intent(in) :: p
+    real(dp), intent(in) :: spaced(:), cuts(:)
+    logical , intent(in) :: linear, bounded
+    real(dp)             :: rates(3)
+
+    type(continuous_manifold)                :: omega
+    type(continuous_manifold)  , allocatable :: parts(:)
+    type(discrete_manifold)                  :: omega_h
+    type(discrete_manifold)    , allocatable :: images(:)
+    type(continuous_field)                   :: t, x, s, u, u_exact, exact, q, q_exact, square, kappa
+    type(continuous_residual)                :: law, initial, left, right, design
+    type(continuous_lagrangian)              :: Lagrangian
+    type(continuous_lagrangian), allocatable :: pieces(:)
+    type(discrete_field)                     :: estimate, functional, kappa_h
+    type(discrete_field)       , allocatable :: solutions(:)
+    type(discrete_lagrangian)                :: L_h
+    type(chain)                              :: schemes
+    real(dp)                                 :: J(2), c, s0
+    integer                                  :: k
+
+    c       = merge(0.0_dp, 0.5_dp, linear)
+    s0      = merge(1.0_dp, 1.3_dp, linear)
+    if (bounded) s0 = 0.5_dp
+    omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region(interval(0.0_dp, 1.0_dp)), &
+         &                        design=[parameter('s', s0)])
+    omega_h = omega % discretize(time=points(num_instants), space=nodes(points(spaced), p), design=expansion(order=1))
+    t       = omega % coordinate('t')
+    x       = omega % coordinate('x')
+    s       = omega % coordinate('s')
+    if (linear) then
+       u_exact = 0.3_dp + 0.7_dp * x
+    else
+       u_exact = cos(0.7_dp * x + 0.4_dp) + sin(pi * x / 2.0_dp) * cos(t)
+    end if
+    exact   = continuous_field(omega, [u_exact])
+    u       = omega % unknown('u')
+    q       = (1.0_dp + c * x) * u % derivative([x])
+    q_exact = (1.0_dp + c * x) * u_exact % derivative([x])
+    law     = continuous_residual(omega, [u % derivative([t]) - q % derivative([x]) &
+         &  - forcing(u_exact % derivative([t]) - q_exact % derivative([x]))])
+    initial = continuous_residual(omega % boundary(t, 0.0_dp), [u - u_exact])
+    left    = continuous_residual(omega % boundary(x, 0.0_dp), [u - u_exact])
+    right   = continuous_residual(omega % boundary(x, 1.0_dp), [q - s * forcing(q_exact)])
+    if (bounded) then
+       design = continuous_residual(omega % design(), [s - 0.9_dp], inequality=.true.)
+       kappa  = design % multiplier('mu')
+    else
+       design = continuous_residual(omega % design(), [s - s0])
+       kappa  = design % multiplier('kappa')
+    end if
+    square  = integral((u - u_exact)**2 / 2.0_dp, over=omega)
+    Lagrangian = square + law % multiplier('lambda') * law + initial % multiplier('mu') * initial &
+         &     + left % multiplier('nu_0') * left + right % multiplier('nu_1') * right + kappa * design
+    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    estimate = exact % discretize(omega_h)
+    rates    = 0.0_dp
+    if (size(cuts) == 0) then
+       allocate(solutions(1))
+       L_h = Lagrangian % discretize(omega_h, time=schemes, space=finite_element(degree=p))
+       call L_h % minimize(estimate, solutions(1))
+       functional = square % at(solutions(1))
+       call functional % values(J)
+       rates(1:2) = J(1:2)
+    else
+       parts  = omega % partition(x, at=cuts)
+       images = omega_h % partition(parts)
+       pieces = Lagrangian % partition(parts)
+       L_h    = joined_lagrangian(pieces, images, time=schemes, space=finite_element(degree=p))
+       allocate(solutions(size(parts)))
+       call L_h % minimize(estimate % partition(images), solutions)
+       do k = 1, size(parts)
+          functional = pieces(k) % objective % at(solutions(k))
+          call functional % values(J)
+          rates(1:2) = rates(1:2) + J
+       end do
+    end if
+    if (bounded) then
+       ! the design found, the parts', and the bound's multiplier on the
+       ! first part, which states it
+       kappa_h  = solutions(1) % fields(['s'])
+       rates(2) = kappa_h % value(1, 1)
+       kappa_h  = solutions(1) % fields(['mu'])
+       rates(3) = kappa_h % value(1, 1)
+       return
+    end if
+    ! each part's pin balances its own part of the design's stationarity
+    do k = 1, size(solutions)
+       kappa_h  = solutions(k) % fields(['kappa'])
+       rates(3) = rates(3) - kappa_h % value(1, 1)
+    end do
+
+  end function line_partitioned
 
   !===================================================================!
   ! Prints a proposition of the heat program and its numbers

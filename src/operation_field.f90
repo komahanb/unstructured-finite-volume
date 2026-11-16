@@ -363,6 +363,7 @@ module operation_field
 
      procedure :: values
      procedure :: fields
+     procedure :: partition      => field_partition
      procedure :: derivative     => discrete_derivative
      procedure :: norm
      procedure :: num_points     => discrete_num_points
@@ -2376,6 +2377,46 @@ contains
     if (present(name)) this % name = name
 
   end function create_discrete
+
+  !===================================================================!
+  ! Returns the field on each image of a partition of its support
+  ! (discrete_partition), its restriction to the parts: at each point
+  ! of an image the value at the point of this field's support at the
+  ! same position, to the rounding of the generated positions
+  ! Invalid input: a point of an image at no point of the support.
+  !===================================================================!
+
+  function field_partition(this, images) result(parts)
+
+    class(discrete_field)  , intent(in)  :: this
+    class(discrete_support), intent(in)  :: images(:)
+    type(discrete_field)   , allocatable :: parts(:)
+
+    real(dp), allocatable :: value(:,:), positions(:,:), here(:)
+    real(dp)              :: tolerance
+    integer               :: p, j, i, at
+
+    allocate(positions(this % on % num_coordinates(), this % on % num_points()))
+    do i = 1, this % on % num_points()
+       positions(:, i) = this % on % position(i)
+    end do
+    tolerance = 4.0_dp * epsilon(1.0_dp) * max(1.0_dp, maxval(abs(positions)))
+    allocate(parts(size(images)))
+    do p = 1, size(images)
+       allocate(value(images(p) % num_points(), size(this % value, 2)))
+       do j = 1, images(p) % num_points()
+          here = images(p) % position(j)
+          at   = minloc(sum((positions - spread(here, 2, size(positions, 2)))**2, dim=1), 1)
+          if (norm2(positions(:, at) - here) > tolerance) then
+             error stop 'operation_field: each point of the image of a part lies at a point of the field''s support'
+          end if
+          value(j, :) = this % value(at, :)
+       end do
+       parts(p) = create_discrete(images(p), value, this % name)
+       deallocate(value)
+    end do
+
+  end function field_partition
 
   !===================================================================!
   ! Returns the count of points

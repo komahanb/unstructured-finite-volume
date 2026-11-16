@@ -225,7 +225,7 @@ contains
     integer , allocatable                  :: colours(:), ordered(:), first(:), halo(:), halo_first(:)
     logical , allocatable                  :: active(:)
     integer                                :: it, b, w, nb, i, j, num_colours
-    logical                                :: explicit, distributed, zero_start, formed
+    logical                                :: explicit, zero_start, formed
     character(len=250)                     :: message
 
     call this % record_event(linear_solves)
@@ -244,7 +244,7 @@ contains
     zero_start = all(x == 0.0_dp)
     ! Over several images every image takes the same branch, the one
     ! that exchanges or the one that does not
-    if (allocated(this % distribution)) zero_start = this % distribution % maximum(merge(0.0_dp, 1.0_dp, zero_start)) == 0.0_dp
+    zero_start = this % distribution % maximum(merge(0.0_dp, 1.0_dp, zero_start)) == 0.0_dp
     if (zero_start) then
        r = rhs
     else
@@ -257,7 +257,6 @@ contains
     ! number itself, and a wider one is factorised once for the operator
     w  = this % block_width
     nb = size(x) / w
-    distributed = allocated(this % distribution)
 
     formed = .not. this % diagonal_valid
     if (formed) then
@@ -270,13 +269,9 @@ contains
        allocate(this % relaxed(size(x)), source=.true.)
        if (allocated(this % place)) deallocate(this % place)
        if (allocated(this % unrelaxed)) then
-          this % place = this % unrelaxed
-          if (distributed) then
-             if (allocated(this % distribution % whole_index)) then
-                this % place = [(findloc(this % distribution % whole_index, this % unrelaxed(j), dim=1), &
-                     &           j = 1, size(this % unrelaxed))]
-             end if
-          end if
+          ! each reaction's place in the part, by its whole unknown
+          this % place = [(findloc(this % distribution % whole_index, this % unrelaxed(j), dim=1), &
+               &           j = 1, size(this % unrelaxed))]
           do j = 1, size(this % place)
              if (this % place(j) > 0) this % relaxed(this % place(j)) = .false.
           end do
@@ -291,9 +286,7 @@ contains
           do b = 1, nb
              ! A block of another image's is never relaxed here, and its
              ! rows are not in this image's part
-             if (distributed) then
-                if (.not. this % distribution % is_owned((b - 1) * w + 1)) cycle
-             end if
+             if (.not. this % distribution % is_owned((b - 1) * w + 1)) cycle
              ! a reaction's row and column out of its block: the block
              ! solves its other rows for its other unknowns
              do i = 1, w
@@ -312,9 +305,10 @@ contains
           end do
        end if
 
-       ! Over several images, the colours of the whole blocks, the same on
-       ! every image, restricted to this image's part
-       if (distributed) then
+       ! The colours of the whole blocks, the same on every image,
+       ! restricted to this image's part; the rows' own where the part is
+       ! the whole, which no partitioner coloured
+       if (allocated(this % distribution % block_colour)) then
           colours = this % distribution % block_colour
        else
           call this % colouring(nb, colours)
@@ -329,21 +323,17 @@ contains
        this % diagonal_valid = .true.
 
     end if
-    num_colours = maxval(this % stored_colours)
-    allocate(block_solution(w))
     ! Every image sweeps the colours of the whole
-    if (distributed) num_colours = this % distribution % num_colours
+    num_colours = max(maxval(this % stored_colours), this % distribution % num_colours)
+    allocate(block_solution(w))
     if (explicit) then
        allocate(dx(size(x)), source=0.0_dp)
-       ! The columns this image changes, by colour: every column, or over
-       ! several images the owned; the halo's columns by colour apart,
-       ! subtracted once their increments are received
-       allocate(active(size(x)), source=.true.)
-       if (distributed) then
-          active = this % distribution % is_owned
-          call columns_by_colour(this % stored_colours, w, num_colours, .not. active, halo, halo_first)
-          allocate(pending(size(x)), source=0.0_dp)
-       end if
+       ! The columns this image changes, by colour: the owned; the halo's
+       ! columns by colour apart, subtracted once their increments are
+       ! received
+       active = this % distribution % is_owned
+       call columns_by_colour(this % stored_colours, w, num_colours, .not. active, halo, halo_first)
+       allocate(pending(size(x)), source=0.0_dp)
        call columns_by_colour(this % stored_colours, w, num_colours, active, ordered, first)
     end if
 
@@ -383,9 +373,7 @@ contains
          ! Every block of this colour, corrected by its diagonal
          do b = 1, nb
             if (this % stored_colours(b) /= col) cycle
-            if (distributed) then
-               if (.not. this % distribution % is_owned((b - 1) * w + 1)) cycle
-            end if
+            if (.not. this % distribution % is_owned((b - 1) * w + 1)) cycle
             if (w == 1) then
                block_solution(1) = rs(b) / this % stored_diagonal(1, 1, b)
             else
@@ -400,27 +388,25 @@ contains
          end do
          if (explicit) then
             ! This image's increments of this colour subtracted at once,
-            ! and over several images stored until they are sent
+            ! and stored until they are sent
             associate (columns => ordered(first(col):first(col + 1) - 1))
               call subtracted_columns(this, columns, dx, rs)
-              if (distributed) pending(columns) = dx(columns)
+              pending(columns) = dx(columns)
               dx(columns) = 0.0_dp
             end associate
-            if (distributed) then
-               if (this % distribution % read_later(col) .or. col == num_colours) then
-                  ! The owned increments of the colours since the last
-                  ! exchange sent and the halo's received, subtracted
-                  ! from the owned rows, and the other parts' increments
-                  ! in the summed rows this part owns, in the same sum
-                  call this % distribution % gather(pending, colours=[since, col], summed_into=rs, factor=-1.0_dp)
-                  associate (received => halo(halo_first(since):halo_first(col + 1) - 1), &
-                       &     sent     => ordered(first(since):first(col + 1) - 1))
-                    call subtracted_columns(this, received, pending, rs)
-                    pending(received) = 0.0_dp
-                    pending(sent)     = 0.0_dp
-                  end associate
-                  since = col + 1
-               end if
+            if (this % distribution % read_later(col) .or. col == num_colours) then
+               ! The owned increments of the colours since the last
+               ! exchange sent and the halo's received, subtracted from
+               ! the owned rows, and the other parts' increments in the
+               ! summed rows this part owns, in the same sum
+               call this % distribution % gather(pending, colours=[since, col], summed_into=rs, factor=-1.0_dp)
+               associate (received => halo(halo_first(since):halo_first(col + 1) - 1), &
+                    &     sent     => ordered(first(since):first(col + 1) - 1))
+                 call subtracted_columns(this, received, pending, rs)
+                 pending(received) = 0.0_dp
+                 pending(sent)     = 0.0_dp
+               end associate
+               since = col + 1
             end if
          end if
       end do
@@ -480,7 +466,7 @@ contains
       real(dp), allocatable, intent(inout) :: rs(:)
 
       real(dp), allocatable :: gap(:), step(:)
-      integer               :: k, nk
+      integer               :: k, nk, owned
 
       nk = size(this % unrelaxed)
       allocate(gap(nk), step(nk))
@@ -489,13 +475,8 @@ contains
       end do
       call this % complement % substituted(gap, step, transposed=.false.)
       xs = xs + matmul(this % response, step)
-      if (distributed) then
-         associate (own => this % distribution % owned)
-           rs(own) = rs(own) - matmul(this % response_product(own, :), step)
-         end associate
-      else
-         rs = rs - matmul(this % response_product, step)
-      end if
+      owned = this % distribution % num_owned(size(rs))
+      rs(:owned) = rs(:owned) - matmul(this % response_product(:owned, :), step)
 
     end subroutine reactions_moved
 
@@ -510,13 +491,10 @@ contains
       integer , intent(in) :: k
 
       entry = 0.0_dp
-      if (this % place(k) > 0) entry = v(this % place(k))
-      if (distributed) then
-         if (this % place(k) > 0) then
-            if (.not. this % distribution % is_owned(this % place(k))) entry = 0.0_dp
-         end if
-         entry = this % distribution % total(entry)
+      if (this % place(k) > 0) then
+         if (this % distribution % is_owned(this % place(k))) entry = v(this % place(k))
       end if
+      entry = this % distribution % total(entry)
 
     end function reaction_entry
 

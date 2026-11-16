@@ -42,8 +42,10 @@
 !
 ! The two limits. An interior that is empty, every owned unknown on the
 ! interface, is the replicated solve, S = A assembled whole on every
-! image. Without a distribution the interior is every unknown and the
-! interface empty: the inner solve alone.
+! image. On the whole, one image's (replicated), the interior is every
+! unknown and the interface empty: the inner solve alone. The direct
+! solve of rows over an exchange (direct_over) is the inner solve
+! itself on the whole, and substructured where the rows are cut.
 !
 ! Every image reaches each sum and each decision together: a failure
 ! of an interior solve on one image is agreed over the images before
@@ -68,13 +70,14 @@ module operation_substructured
   use operation_minimizer , only : minimizer, state, solve_result, SOLVE_INNER_FAILED, SOLVE_EXHAUSTED, &
        &                           SOLVE_CONTINUE
   use operation_stencil   , only : stencil
+  use operation_exchange  , only : exchange
   use field_stored        , only : stored_field
 
   implicit none
 
   private
 
-  public :: substructured
+  public :: substructured, direct_over
 
   !-------------------------------------------------------------------!
   ! Type that models the substructured solve: the direct solve of the
@@ -191,8 +194,7 @@ contains
     real(dp), allocatable       :: weights(:), s(:,:), column(:), y(:), ii_weight(:), term_weight(:)
     logical , allocatable       :: owned(:), bound(:), read(:), nonzero(:,:), inward(:)
     real(dp)                    :: achieved
-    integer                     :: n, e, i, k, ni, nb, images, image
-    logical                     :: parted
+    integer                     :: n, e, i, k, ni, nb
     character(len=250)          :: message
 
     call state(this, action, context, unknown_domain, num_unknowns, num_components, coupling, stored_inputs)
@@ -204,16 +206,9 @@ contains
             &rows state no explicit jacobian'
     end select
 
-    n      = this % num_unknowns * this % num_components
-    parted = allocated(this % distribution)
-    images = 1
-    image  = 1
-    allocate(owned(n), source=.true.)
-    if (parted) then
-       images = this % distribution % images
-       image  = this % distribution % image
-       owned  = this % distribution % is_owned
-    end if
+    n = this % num_unknowns * this % num_components
+    associate (part => this % distribution)
+    owned = part % is_owned
 
     ! The interface of this image: the owned unknowns whose rows read
     ! the halo, those a neighbour reads, and the summed rows it owns
@@ -221,13 +216,11 @@ contains
     do e = 1, size(rows)
        if (owned(rows(e)) .and. .not. owned(columns(e))) bound(rows(e)) = .true.
     end do
-    if (parted) then
-       if (allocated(this % distribution % sent)) bound(this % distribution % sent) = .true.
-       if (allocated(this % distribution % summed_row)) then
-          do e = 1, size(this % distribution % summed_row)
-             if (this % distribution % summed_row(e) > 0) bound(this % distribution % summed_row(e)) = .true.
-          end do
-       end if
+    if (allocated(part % sent)) bound(part % sent) = .true.
+    if (allocated(part % summed_row)) then
+       do e = 1, size(part % summed_row)
+          if (part % summed_row(e) > 0) bound(part % summed_row(e)) = .true.
+       end do
     end if
     bound            = bound .and. owned
     this % bound_at    = pack([(i, i = 1, n)], bound)
@@ -236,24 +229,16 @@ contains
 
     ! The interface's places over every image: the images' interfaces
     ! in the order of the images, each by its whole unknowns
-    allocate(count_of(images), source=0)
-    count_of(image) = size(this % bound_at)
-    if (parted) call co_sum(count_of)
+    allocate(count_of(part % images), source=0)
+    count_of(part % image) = size(this % bound_at)
+    call part % summed(count_of)
     this % num_bound   = sum(count_of)
-    this % first_bound = sum(count_of(1:image - 1))
-    if (parted) then
-       local_whole = this % distribution % whole_index
-    else
-       local_whole = [(i, i = 1, n)]
-    end if
+    this % first_bound = sum(count_of(1:part % image - 1))
+    local_whole = part % whole_index
     allocate(whole(this % num_bound), source=0)
     whole(this % first_bound + 1:this % first_bound + size(this % bound_at)) = local_whole(this % bound_at)
-    if (parted) call co_sum(whole)
-    if (parted) then
-       allocate(position_of(size(this % distribution % owner)), source=0)
-    else
-       allocate(position_of(n), source=0)
-    end if
+    call part % summed(whole)
+    allocate(position_of(size(part % owner)), source=0)
     position_of(whole) = [(k, k = 1, this % num_bound)]
     this % place = position_of(local_whole)
     allocate(index_of(n), source=0)
@@ -295,21 +280,19 @@ contains
     ! The terms this image adds to the summed rows other images own, in
     ! its owned columns: those of an interior column in A_BI, the
     ! others in S
-    if (parted) then
-       if (allocated(this % distribution % term_row)) then
-          term_place  = position_of(this % distribution % summed_whole(this % distribution % term_row))
-          term_column = this % distribution % term_column
-          term_weight = this % distribution % term_weight
-          inward      = index_of(term_column) > 0
-          this % bi_row    = [this % bi_row, pack(term_place, inward)]
-          this % bi_column = [this % bi_column, index_of(pack(term_column, inward))]
-          this % bi_weight = [this % bi_weight, pack(term_weight, inward)]
-          do e = 1, size(term_place)
-             if (inward(e)) cycle
-             s(term_place(e), this % place(term_column(e))) = s(term_place(e), this % place(term_column(e))) &
-                  & + term_weight(e)
-          end do
-       end if
+    if (allocated(part % term_row)) then
+       term_place  = position_of(part % summed_whole(part % term_row))
+       term_column = part % term_column
+       term_weight = part % term_weight
+       inward      = index_of(term_column) > 0
+       this % bi_row    = [this % bi_row, pack(term_place, inward)]
+       this % bi_column = [this % bi_column, index_of(pack(term_column, inward))]
+       this % bi_weight = [this % bi_weight, pack(term_weight, inward)]
+       do e = 1, size(term_place)
+          if (inward(e)) cycle
+          s(term_place(e), this % place(term_column(e))) = s(term_place(e), this % place(term_column(e))) &
+               & + term_weight(e)
+       end do
     end if
 
     ! The interior, factorised by the inner solve at its first right
@@ -340,7 +323,8 @@ contains
     end if
 
     ! The complement on every image, stated on the interface's solve
-    if (parted) call co_sum(s)
+    call part % summed(s)
+    end associate
     if (nb > 0) then
        nonzero    = s /= 0.0_dp
        complement = stencil(pack(spread([(i, i = 1, nb)], 2, nb), nonzero), &
@@ -428,12 +412,14 @@ contains
 
       real(dp), allocatable :: interior(:), g(:), bound(:), reduced(:)
       real(dp)              :: inner_achieved
-      integer               :: e, i, flag
+      integer               :: e, i
 
       failed = .false.
       allocate(interior(size(this % interior_at)), source=0.0_dp)
       allocate(g(this % num_bound), source=0.0_dp)
-      if (size(this % interior_at) > 0) then
+      ! the interior's right side eliminated into the interface's, where
+      ! there is an interface
+      if (size(this % interior_at) > 0 .and. this % num_bound > 0) then
          call this % inner % solve(b(this % interior_at), interior, inner_achieved)
          failed = .not. succeeded(this % inner, inner_achieved)
       end if
@@ -441,12 +427,8 @@ contains
       do e = 1, size(this % bi_row)
          g(this % bi_row(e)) = g(this % bi_row(e)) - this % bi_weight(e) * interior(this % bi_column(e))
       end do
-      if (allocated(this % distribution)) then
-         call co_sum(g)
-         flag = merge(1, 0, failed)
-         call co_max(flag)
-         failed = flag == 1
-      end if
+      call this % distribution % summed(g)
+      failed = this % distribution % maximum(merge(1.0_dp, 0.0_dp, failed)) > 0.0_dp
       if (failed) return
 
       ! the interface, the same on every image
@@ -467,11 +449,7 @@ contains
          call this % inner % solve(reduced, interior, inner_achieved)
          failed = .not. succeeded(this % inner, inner_achieved)
       end if
-      if (allocated(this % distribution)) then
-         flag = merge(1, 0, failed)
-         call co_max(flag)
-         failed = flag == 1
-      end if
+      failed = this % distribution % maximum(merge(1.0_dp, 0.0_dp, failed)) > 0.0_dp
       if (failed) return
       y(this % interior_at) = interior
       do i = 1, size(y)
@@ -495,6 +473,24 @@ contains
     outcome   = solver % result()
     succeeded = ieee_is_finite(achieved) .and. achieved <= huge(1.0_dp) / 2.0_dp .and. .not. outcome % failed()
   end function succeeded
+
+  !===================================================================!
+  ! Returns the direct solve of rows over an exchange: the direct solve
+  ! itself where the part is the whole, and elsewhere its substructured
+  ! form, each part's interior eliminated by it and the interface solved
+  ! by it on every image
+  !===================================================================!
+
+  function direct_over(direct, part) result(solve)
+    class(minimizer), intent(in)  :: direct
+    type(exchange)  , intent(in)  :: part
+    class(minimizer), allocatable :: solve
+    if (part % identity) then
+       allocate(solve, source=direct)
+    else
+       allocate(solve, source=substructured(direct))
+    end if
+  end function direct_over
 
   !===================================================================!
   ! Creates a substructured solve whose parts and interface are solved

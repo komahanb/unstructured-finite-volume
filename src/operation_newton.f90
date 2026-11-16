@@ -168,11 +168,12 @@
 ! program prints once in a run that a step was solved again, with the
 ! iterative minimizer's name, its cycles and the reduction of its
 ! residual. At verbosity one the row of each step names the jacobian
-! of its solve, dense after the change. Where the jacobian is a
-! matrix-vector product alone, or the solve is divided among images,
-! the step is the iteration's, and the program prints so once.
+! of its solve, dense after the change; where the rows are cut over
+! the images, the parts' direct solve, substructured (direct_over).
+! Where the jacobian is a matrix-vector product alone, the step is the
+! iteration's, and the program prints so once.
 !
-!      the inner minimizer    a matrix, one image       otherwise
+!      the inner minimizer    a matrix                  a product alone
 !      converged              the step                  the step
 !      at its limit           solved again directly,    the step, printed
 !                             and the block's later
@@ -194,7 +195,7 @@ module operation_newton
   use util_verbosity         , only : verbosity
   use operation_dense_direct , only : dense_direct
   use operation_elimination  , only : elimination
-  use operation_substructured, only : substructured
+  use operation_substructured, only : substructured, direct_over
   use field_stored           , only : stored_field
   use field_calculus         , only : field
   use operation_linearization, only : linearization, jacobian_of
@@ -409,7 +410,7 @@ contains
              else
                 call jacobian % versioned(this % action % version(), this % action % transpose_version())
              end if
-             if (allocated(this % distribution)) this % inner % distribution = this % distribution
+             this % inner % distribution = this % distribution
              if (allocated(this % coupling)) then
                 call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
                      & this % num_unknowns, num_components = this % num_components, &
@@ -426,22 +427,24 @@ contains
        end if
        dq = 0.0_dp
        call this % inner % solve(-residual, dq, linear_achieved)
-       ! The step of a distributed solve is owned in parts: every image
-       ! gathers the whole before the residual is evaluated
-       if (allocated(this % distribution)) call this % distribution % gather(dq)
+       ! The step is owned in parts: every image gathers the whole before
+       ! the residual is evaluated
+       call this % distribution % gather(dq)
 
        ! An inner minimizer that encountered a singular jacobian reports
        ! a residual no completed solve produces, and one that overflowed
        ! reports a value that is not a number. Neither yields a step.
        outcome = this % inner % result()
        ! An iterative inner minimizer at its limit or flattened: with the
-       ! jacobian a matrix on one image, this step and each after it are
-       ! solved directly
+       ! jacobian a matrix, this step and each after it are solved
+       ! directly, over the parts where the rows are cut (direct_over)
        if (iterates(this % inner) .and. (outcome % reason == SOLVE_EXHAUSTED .or. &
             & outcome % reason == SOLVE_STAGNATED)) then
-          if (jacobian_defined .and. .not. allocated(this % distribution)) then
+          if (jacobian_defined) then
              call print_short(this, outcome, directly=.true.)
-             this % inner = dense_direct(equilibrated=.true., block_triangular=.true.)
+             this % inner = direct_over(dense_direct(equilibrated=.true., block_triangular=.true.), &
+                  & this % distribution)
+             this % inner % distribution = this % distribution
              if (allocated(this % coupling)) then
                 call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
                      & this % num_unknowns, num_components = this % num_components, &

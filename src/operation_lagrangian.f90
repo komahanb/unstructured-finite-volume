@@ -11199,21 +11199,14 @@ contains
     logical                   , intent(out), optional :: converged
 
     class(minimizer), allocatable :: M_b
-    integer         , allocatable :: owner(:)
     logical                       :: met
 
     ! the rows solved by the minimizer of by, or by the default they
-    ! choose (operation_minimization);
-    ! where the unknowns have several owners each image solves its part
-    ! of the rows, from the partitioner's cut of the residual's
-    ! coupling (owners_of_unknowns)
+    ! choose (operation_minimization), on the part of the rows the
+    ! owners of their unknowns give this image (owners_of_unknowns)
     call minimizer_of(rows, this % facts(), M_b, by)
-    owner = this % owners_of_unknowns(blk)
-    if (minval(owner) /= maxval(owner)) then
-       call system_solution(M_b, rows, this % facts(), this % rows_design(rows), q, met, owners=owner)
-    else
-       call system_solution(M_b, rows, this % facts(), this % rows_design(rows), q, met)
-    end if
+    call system_solution(M_b, rows, this % facts(), this % rows_design(rows), q, met, &
+         & owners=this % owners_of_unknowns(blk))
     if (present(converged)) then
        converged = met
        return

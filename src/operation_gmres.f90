@@ -127,7 +127,7 @@ contains
     call state(this, action, context, unknown_domain, num_unknowns, &
          & num_components, coupling, stored_inputs)
     if (allocated(this % preconditioner)) then
-       if (allocated(this % distribution)) this % preconditioner % distribution = this % distribution
+       this % preconditioner % distribution = this % distribution
        if (this % preconditioner % block_width > 1) then
           if (present(coupling)) then
              call this % preconditioner % state(action, context, unknown_domain, num_unknowns, &
@@ -231,13 +231,15 @@ contains
     real(dp), allocatable :: basis(:,:), h(:,:), cs(:), sn(:), s(:)
     real(dp), allocatable :: r(:), w(:), y(:), z(:)
     real(dp)              :: beta, hik, radius, subdiag, unpreconditioned, first_residual
-    integer               :: n, m, outer, i, j, k
+    integer               :: n, m, owned, outer, i, j, k
     logical               :: direction_admissible, breakdown, invariant
 
     call this % record_event(linear_solves)
 
     n = size(x)
     m = min(max(this % restart, 1), n)
+    ! the owned entries, a part's first, the whole on one image
+    owned = this % distribution % num_owned(n)
 
     allocate(basis(n, m + 1), h(m + 1, m), cs(m), sn(m), s(m + 1))
 
@@ -285,17 +287,11 @@ contains
              return
           end if
           call this % matvec(z, w)
-          ! Over the images, the orthogonalisation runs on the owned
-          ! entries; every other entry of w is zero and stays so
+          ! The orthogonalisation runs on the owned entries; every other
+          ! entry of w is zero and stays so
           do i = 1, j
              h(i, j) = this % inner_product(w, basis(:, i))
-             if (allocated(this % distribution)) then
-                associate (own => this % distribution % owned)
-                  w(own) = w(own) - h(i, j) * basis(own, i)
-                end associate
-             else
-                w = w - h(i, j) * basis(:, i)
-             end if
+             w(:owned) = w(:owned) - h(i, j) * basis(:owned, i)
           end do
           subdiag     = this % norm(w)
           h(j + 1, j) = subdiag
@@ -347,13 +343,7 @@ contains
        end do
        z = 0.0_dp
        do i = 1, k
-          if (allocated(this % distribution)) then
-             associate (own => this % distribution % owned)
-               z(own) = z(own) + y(i) * basis(own, i)
-             end associate
-          else
-             z = z + y(i) * basis(:, i)
-          end if
+          z(:owned) = z(:owned) + y(i) * basis(:owned, i)
        end do
        deallocate(y)
        call preconditioned(this, z, w, direction_admissible)

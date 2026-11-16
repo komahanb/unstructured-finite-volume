@@ -61,7 +61,7 @@ module operation_minimization
   use operation_newton           , only : newton
   use operation_dense_direct     , only : dense_direct
   use operation_elimination      , only : elimination
-  use operation_substructured    , only : substructured
+  use operation_substructured    , only : substructured, direct_over
   use operation_gmres            , only : gmres
   use operation_gauss_seidel     , only : gauss_seidel
   use operation_stencil          , only : stencil
@@ -625,44 +625,43 @@ contains
     class(minimizer), allocatable :: M_b
 
     call minimizer_of(blk % rows, data % facts(), M_b, this)
-    if (rows_in_parts(this, data, blk)) then
-       call system_solution(parted(M_b), blk % rows, data % facts(), blk % design, blk % q, converged, &
-            & owners=data % unknown_owners(blk))
-    else
-       call system_solution(M_b, blk % rows, data % facts(), blk % design, blk % q, converged)
-    end if
+    call system_solution(M_b, blk % rows, data % facts(), blk % design, blk % q, converged, &
+         & owners=data % unknown_owners(blk))
 
   end subroutine block_solved
 
   !===================================================================!
-  ! Returns whether the rows of a block are solved in parts over the
-  ! images: whether its unknowns have several owners, the cells of a
-  ! region or the instants of the block divided among the images
-  ! (unknown_owners), and its minimizer, in the form that solves parts
-  ! (parted), solves a part (distributed). The same on every image.
-  !===================================================================!
-
-  logical function rows_in_parts(this, data, blk)
-    class(discrete_minimizer), intent(in) :: this
-    class(minimand)          , intent(in) :: data
-    type(chain_block)        , intent(in) :: blk
-    class(minimizer), allocatable         :: M_b
-    integer         , allocatable         :: owner(:)
-    owner = data % unknown_owners(blk)
-    rows_in_parts = minval(owner) /= maxval(owner)
-    if (.not. rows_in_parts) return
-    call minimizer_of(blk % rows, data % facts(), M_b, this)
-    rows_in_parts = distributed(parted(M_b))
-  end function rows_in_parts
-
-  !===================================================================!
-  ! Returns the exchange of a block: the part of its rows this image
-  ! forms, and the restriction and the assembly that pass a vector of
-  ! the block to the part and back. Where the rows are solved in parts
-  ! (rows_in_parts), the part the partitioner cuts from the coupling of
+  ! Returns the exchange of rows solved by M_b: the part of the rows
+  ! this image forms, and the restriction and the assembly that pass a
+  ! vector of the rows to the part and back. Where the owners of the
+  ! unknowns are several, the cells of a region or the instants of a
+  ! block divided among the images, and M_b solves a part
+  ! (distributed), the part the partitioner cuts from the coupling of
   ! the rows' points with their owners adopted; elsewhere the whole,
   ! which each image that forms the rows forms whole (replicated), its
-  ! restriction and assembly the identity, reading no other image.
+  ! restriction and assembly the identity, reading no other image. The
+  ! same on every image.
+  !===================================================================!
+
+  function rows_exchange(M_b, rows, owners) result(part)
+    class(minimizer)       , intent(in)           :: M_b
+    type(residual_operator), intent(in)           :: rows
+    integer                , intent(in), optional :: owners(:)
+    type(exchange)                                :: part
+    type(exchange)                                :: whole
+    if (present(owners)) then
+       if (minval(owners) /= maxval(owners) .and. distributed(M_b)) then
+          whole = exchange(owners, width=rows % stride())
+          part  = whole % part(rows % coupling(), rows % point_domain())
+          return
+       end if
+    end if
+    part = replicated(rows % num_unknowns(), rows % stride())
+  end function rows_exchange
+
+  !===================================================================!
+  ! Returns the exchange of a block (rows_exchange), its unknowns'
+  ! owners the block's
   !===================================================================!
 
   function block_exchange(this, data, blk) result(part)
@@ -670,62 +669,53 @@ contains
     class(minimand)          , intent(in) :: data
     type(chain_block)        , intent(in) :: blk
     type(exchange)                        :: part
-    type(exchange)                        :: whole
-    if (rows_in_parts(this, data, blk)) then
-       whole = exchange(data % unknown_owners(blk), width=blk % rows % stride())
-       part  = whole % part(blk % rows % coupling(), blk % rows % point_domain())
-    else
-       part = replicated(size(blk % q), blk % rows % stride())
-    end if
+    class(minimizer), allocatable         :: M_b
+    call minimizer_of(blk % rows, data % facts(), M_b, this)
+    part = rows_exchange(M_b, blk % rows, data % unknown_owners(blk))
   end function block_exchange
 
   !===================================================================!
-  ! Returns the minimizer of rows cut into parts over the images, the
-  ! strategy of the solve in parts chosen by the minimizer stated:
+  ! Returns the minimizer of rows over the part of an exchange, the
+  ! strategy of the solve chosen by the minimizer stated:
   !
   !      a minimizer that solves a part    itself, iterated over the
   !      (gmres, gauss-seidel)             parts, the halo exchanged at
   !                                        each product
-  !      newton over a direct solve        the direct solve
-  !                                        substructured: each part's
-  !                                        interior eliminated by it,
-  !                                        the interface solved by it
-  !                                        on every image
-  !      any other                         itself, solving the whole
-  !                                        rows on every image
+  !      newton over a direct solve        the direct solve over the
+  !                                        part (direct_over): itself
+  !                                        on the whole, substructured
+  !                                        where the rows are cut
+  !      any other                         itself, the part the whole
   !
   ! The program states its method once, a direct solve or an iterated
   ! one, and the method solves the parts: no program states how its
   ! rows are cut.
   !===================================================================!
 
-  function parted(M_b) result(P_b)
+  function parted(M_b, part) result(P_b)
     class(minimizer), intent(in)  :: M_b
+    type(exchange)  , intent(in)  :: part
     class(minimizer), allocatable :: P_b
-    class(minimizer), allocatable :: wrapped
-    logical                       :: direct
+    class(minimizer), allocatable :: direct
     allocate(P_b, source=M_b)
-    if (distributed(P_b)) return
     select type (P_b)
     type is (newton)
        if (.not. allocated(P_b % inner)) return
-       direct = .false.
        select type (inner => P_b % inner)
        type is (dense_direct)
-          direct = .true.
+          allocate(direct, source=direct_over(inner, part))
        end select
-       if (.not. direct) return
-       allocate(wrapped, source=substructured(P_b % inner))
-       call move_alloc(wrapped, P_b % inner)
+       if (allocated(direct)) call move_alloc(direct, P_b % inner)
     end select
   end function parted
 
   !===================================================================!
   ! Returns whether a minimizer solves its part of rows cut over the
-  ! images. Newton solves a part where its inner minimizer does.
-  ! GMRES solves a part where its preconditioner does, or without one.
-  ! Gauss-Seidel and a substructured solve solve a part. An elimination
-  ! and a direct solve factorise whole rows only.
+  ! images. Newton solves a part where its inner minimizer does, and
+  ! over a direct solve, substructured (parted). GMRES solves a part
+  ! where its preconditioner does, or without one. Gauss-Seidel and a
+  ! substructured solve solve a part. An elimination and a direct solve
+  ! alone factorise whole rows only.
   !===================================================================!
 
   recursive logical function distributed(M_b) result(parts)
@@ -733,7 +723,12 @@ contains
     parts = .false.
     select type (M_b)
     type is (newton)
-       if (allocated(M_b % inner)) parts = distributed(M_b % inner)
+       if (.not. allocated(M_b % inner)) return
+       parts = distributed(M_b % inner)
+       select type (inner => M_b % inner)
+       type is (dense_direct)
+          parts = .true.
+       end select
     type is (gmres)
        parts = .true.
        if (allocated(M_b % preconditioner)) parts = distributed(M_b % preconditioner)
@@ -898,18 +893,18 @@ contains
   end subroutine default_minimizer
 
   !===================================================================!
-  ! Solves a system by its minimizer M_b, from q. M_b is stated on the
-  ! rows, with their design as the stored input. With owners, over
-  ! several images each image solves its part of the rows, the
+  ! Solves a system by its minimizer M_b, from q, on the part of the
+  ! rows' exchange (rows_exchange) with the owners of their unknowns:
+  ! where they are several, each image solves its part of the rows, the
   ! partitioner's cut of the coupling of the rows' points, and the
-  ! parts' owned entries are assembled whole. M_b is paired with the
-  ! part's rows, which it solves, from the facts of the block. A
-  ! minimizer that solves no part (distributed) solves the whole rows
-  ! on every image, each image to the same state. The
-  ! state and the design, fields on the points, reach the part along
-  ! the relation the cut wrote, and the state returns along it. inputs
-  ! present, the rows' inputs at the solution, from which their
-  ! jacobian there is formed.
+  ! parts' owned entries are assembled whole; elsewhere, or without
+  ! owners, the part is the whole. M_b, in its form over the part
+  ! (parted), is paired with the part's rows, which it solves, from the
+  ! facts of the block, and stated on them with their design as the
+  ! stored input, its distribution the part. The state and the design,
+  ! fields on the points, reach the part along the relation the cut
+  ! wrote, and the state returns along it. inputs present, the rows'
+  ! inputs at the solution, from which their jacobian there is formed.
   !
   !      q (whole) --restriction--> local --solve--> local --assembled--> q
   !      design    --restricted---> the part's design
@@ -928,33 +923,20 @@ contains
 
     class(minimizer), allocatable :: solver
     type(solve_result)            :: outcome
-    type(exchange)                :: whole, part
+    type(exchange)                :: part
     type(residual_operator)       :: sub
     real(dp)        , allocatable :: local(:), y(:)
     real(dp)                      :: achieved
-    logical                       :: in_parts
 
-    allocate(solver, source=M_b)
-    in_parts = present(owners)
-    if (in_parts) in_parts = distributed(solver)
-    if (in_parts) then
-       whole = exchange(owners, width=rows % stride())
-       part  = whole % part(rows % coupling(), rows % point_domain())
-       sub   = rows % part_of(part)
-       ! the minimizer paired with the part's rows, which it solves
-       call paired_with(solver, sub, facts)
-       select type (solver)
-       type is (newton)
-          solver % distribution = part
-       end select
-       call stated(solver, sub, part % restricted(design))
-       local = part % restriction(q)
-       call solver % solve(spread(0.0_dp, 1, size(local)), local, achieved)
-       q = part % assembled(local)
-    else
-       call stated(solver, rows, design)
-       call solver % solve(spread(0.0_dp, 1, size(q)), q, achieved)
-    end if
+    part = rows_exchange(M_b, rows, owners)
+    allocate(solver, source=parted(M_b, part))
+    sub  = rows % part_of(part)
+    call paired_with(solver, sub, facts)
+    solver % distribution = part
+    call stated(solver, sub, part % restricted(design))
+    local = part % restriction(q)
+    call solver % solve(spread(0.0_dp, 1, size(local)), local, achieved)
+    q = part % assembled(local)
     outcome   = solver % result()
     converged = outcome % converged()
     if (present(inputs) .and. converged) call rows_evaluated(rows, design, q, y, inputs)
@@ -1020,9 +1002,9 @@ contains
   ! inputs alone. The transpose reads the operator by its columns,
   ! which the terms the neighbours state in the rows of the halo
   ! complete (columns_completed): it is then the pattern reversed, on
-  ! any number of images. Over several images the minimizer is the
-  ! form that solves parts (parted), paired with the part's rows, its
-  ! distribution the part. The jacobian is numbered, so that a direct
+  ! any number of images. The minimizer is its form over the part
+  ! (parted), paired with the part's rows, its distribution the part.
+  ! The jacobian is numbered, so that a direct
   ! minimizer keeps its factorisation for every right side substituted
   ! after. tolerance is the one of the block's newton; the solves are
   ! refined to it. The rows that read every point (summed rows) read
@@ -1054,7 +1036,7 @@ contains
     call minimizer_of(blk % rows, data % facts(), M_b, this)
     tolerance = M_b % tolerance
     sub = blk % rows % part_of(part)
-    if (transposed .and. part % images > 1 .and. allocated(part % summed_row)) then
+    if (transposed .and. allocated(part % summed_row)) then
        if (size(part % summed_row) > 0) return
     end if
     local = part % restriction(blk % q)
@@ -1068,10 +1050,8 @@ contains
     if (transposed) call jacobian % reverse()
     systems_stated = systems_stated + 1
     call jacobian % versioned(systems_stated)
-    if (part % images > 1) then
-       allocate(P_b, source=parted(M_b))
-       call move_alloc(P_b, M_b)
-    end if
+    allocate(P_b, source=parted(M_b, part))
+    call move_alloc(P_b, M_b)
     call paired_with(M_b, sub, data % facts())
     select type (M_b)
     type is (newton)
@@ -1079,7 +1059,7 @@ contains
     class default
        call move_alloc(M_b, system)
     end select
-    if (part % images > 1) system % distribution = part
+    system % distribution = part
     ! The coupling newton gives its inner minimizer: the rows' own, the
     ! jacobian's pattern after an elimination
     if (allocated(sub % tying)) then
@@ -1176,7 +1156,7 @@ contains
     ! none
     level = verbosity
     call set_verbosity(0)
-    call system_solution(parted(M_b), lin, data % facts(), &
+    call system_solution(M_b, lin, data % facts(), &
          & designs % design(spread(0.0_dp, 1, size(lin % at) * lin % designs)), x, met, owners=data % unknown_owners(blk))
     call set_verbosity(level)
     if (.not. met) error stop 'operation_minimization: a block''s linear system was not solved over its parts'

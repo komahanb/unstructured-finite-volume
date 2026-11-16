@@ -186,8 +186,8 @@ module operation_exchange
      integer              :: num_colours = 0
 
      ! Of a part: whether each colour is read later, by a block of a
-     ! later colour in another part
-     logical, allocatable :: read_later(:)
+     ! later colour in another part (read_later)
+     logical, allocatable :: later(:)
 
      ! Of a part: the neighbouring images, ascending; the entries sent,
      ! in the order of the outbox, those of neighbour k and colour c at
@@ -212,6 +212,10 @@ module operation_exchange
      procedure :: gather
      procedure :: total
      procedure :: maximum
+     procedure, private :: summed_reals, summed_integers
+     generic   :: summed => summed_reals, summed_integers
+     procedure :: num_owned
+     procedure :: read_later
 
      ! The part, and the passage of fields and operators to it
      procedure :: part
@@ -434,15 +438,20 @@ contains
     local % num_colours  = maxval(colours)
     ! a colour read later: an edge between two parts whose head, the
     ! block that reads, is of a later colour than its tail
-    allocate(local % read_later(local % num_colours), source=.false.)
+    allocate(local % later(local % num_colours), source=.false.)
     do e = 1, blocks % num_edges()
        if (.not. blocks % edge_has_head(e)) cycle
        t = blocks % edge_tail(e)
        h = blocks % edge_head(e)
        if (block_owner(t) == block_owner(h)) cycle
-       if (colours(h) > colours(t)) local % read_later(colours(t)) = .true.
+       if (colours(h) > colours(t)) local % later(colours(t)) = .true.
     end do
     local % owned        = pack([(i, i = 1, length)], local % is_owned)
+    ! the owned entries first, which the products over them read as one
+    ! segment (num_owned)
+    if (any(local % owned /= [(i, i = 1, size(local % owned))])) then
+       error stop 'operation_exchange: a part numbers its owned entries first'
+    end if
 
     call segments(local, blocks, block_owner, colours, local_blocks, owned_blocks)
     call allocate_outbox(size(local % sent))
@@ -924,27 +933,24 @@ contains
     end if
     stated = this % is_owned(rows)
     passed = stated .and. .not. this % is_owned(columns)
-    allocate(passed_row(0), passed_column(0), passed_weight(0))
 
     ! The terms of the owned rows in the columns of the halo, in a
-    ! segment of this image, each image's in the order of the images
-    if (this % images > 1) then
-       own = count(passed)
-       allocate(count_of(this % images), source=0)
-       count_of(this % image) = own
-       call co_sum(count_of)
-       if (sum(count_of) > 0) then
-          first = sum(count_of(1:this % image - 1))
-          deallocate(passed_row, passed_column, passed_weight)
-          allocate(passed_row(sum(count_of)), passed_column(sum(count_of)), source=0)
-          allocate(passed_weight(sum(count_of)), source=0.0_dp)
-          passed_row(first + 1:first + own)    = this % whole_index(pack(rows, passed))
-          passed_column(first + 1:first + own) = this % whole_index(pack(columns, passed))
-          passed_weight(first + 1:first + own) = pack(weights, passed)
-          call co_sum(passed_row)
-          call co_sum(passed_column)
-          call co_sum(passed_weight)
-       end if
+    ! segment of this image, each image's in the order of the images;
+    ! none on the whole
+    own = count(passed)
+    allocate(count_of(this % images), source=0)
+    count_of(this % image) = own
+    call this % summed(count_of)
+    first = sum(count_of(1:this % image - 1))
+    allocate(passed_row(sum(count_of)), passed_column(sum(count_of)), source=0)
+    allocate(passed_weight(sum(count_of)), source=0.0_dp)
+    passed_row(first + 1:first + own)    = this % whole_index(pack(rows, passed))
+    passed_column(first + 1:first + own) = this % whole_index(pack(columns, passed))
+    passed_weight(first + 1:first + own) = pack(weights, passed)
+    if (sum(count_of) > 0) then
+       call this % summed(passed_row)
+       call this % summed(passed_column)
+       call this % summed(passed_weight)
     end if
 
     ! The rows this part owns, and the terms of its own columns in the
@@ -1081,5 +1087,55 @@ contains
     maximum = s
     if (this % images > 1) call co_max(maximum)
   end function maximum
+
+  !===================================================================!
+  ! Sums an array over the images, in place: the array itself where one
+  ! image forms the vector
+  !===================================================================!
+
+  subroutine summed_reals(this, a)
+    class(exchange), intent(in)    :: this
+    real(dp)       , intent(inout) :: a(..)
+    if (this % images == 1) return
+    select rank (a)
+    rank (1)
+       call co_sum(a)
+    rank (2)
+       call co_sum(a)
+    rank default
+       error stop 'operation_exchange: a sum over the images reads a vector or a matrix'
+    end select
+  end subroutine summed_reals
+
+  subroutine summed_integers(this, a)
+    class(exchange), intent(in)    :: this
+    integer        , intent(inout) :: a(:)
+    if (this % images > 1) call co_sum(a)
+  end subroutine summed_integers
+
+  !===================================================================!
+  ! Returns the number of owned entries of a vector of n entries: a
+  ! part's first, which the products over the owned entries read as one
+  ! segment, and every entry where no part is stated
+  !===================================================================!
+
+  integer function num_owned(this, n)
+    class(exchange), intent(in) :: this
+    integer        , intent(in) :: n
+    num_owned = n
+    if (allocated(this % owned)) num_owned = size(this % owned)
+  end function num_owned
+
+  !===================================================================!
+  ! Returns whether a block of a later colour in another part reads the
+  ! blocks of colour col: never in the whole, which no other part reads
+  !===================================================================!
+
+  logical function read_later(this, col)
+    class(exchange), intent(in) :: this
+    integer        , intent(in) :: col
+    read_later = .false.
+    if (allocated(this % later)) read_later = this % later(col)
+  end function read_later
 
 end module operation_exchange

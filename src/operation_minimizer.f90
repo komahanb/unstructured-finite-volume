@@ -55,7 +55,7 @@ module operation_minimizer
   use operation_reduction, only : reduction, REDUCE_SUM, REDUCE_NORM
   use operation_traversal, only : traversal, TRAVERSAL_COLOURING
   use operation_stencil  , only : stencil
-  use operation_exchange , only : exchange
+  use operation_exchange , only : exchange, replicated
   use util_tally         , only : tally
 
   implicit none
@@ -247,11 +247,13 @@ module operation_minimizer
      ! references no other execution's tally.
      type(tally), pointer :: account => null()
 
-     ! The distribution of the unknowns over the images, when the solve
-     ! is distributed: products of an explicit operator are formed on
-     ! the owned rows after a halo update, and every inner product and
-     ! norm is reduced over the images
-     type(exchange), allocatable :: distribution
+     ! The distribution of the unknowns over the images: the part the
+     ! caller states, or the whole on this image (replicated), and
+     ! before any statement this image alone. Products of an explicit
+     ! operator are formed on the owned rows after a halo update, and
+     ! every inner product and norm is reduced over the images; on the
+     ! whole, the products of the whole on one image
+     type(exchange) :: distribution
 
    contains
 
@@ -789,6 +791,12 @@ contains
 
     n = this % num_unknowns
 
+    ! The distribution: the part the caller states, or the whole of
+    ! this statement on this image, formed again at each statement
+    if (this % distribution % identity .or. .not. allocated(this % distribution % whole_index)) then
+       this % distribution = replicated(n * this % num_components)
+    end if
+
     ! The constant part is the statement at the zero state. A(0) is the
     ! contribution of boundary values and sources alone when
     ! A(x) = A(0) + L x, and matvec and the operations built on it, the
@@ -1083,8 +1091,8 @@ contains
 
   !===================================================================!
   ! Returns the matrix-vector product A x = R(x) - R(0), the first of
-  ! the solver's operations, each a delegation. A distributed explicit
-  ! operator forms its owned rows from the state with its halo updated.
+  ! the solver's operations, each a delegation. An explicit operator
+  ! forms its owned rows from the state with its halo updated.
   !===================================================================!
 
   subroutine matvec(this, x, y)
@@ -1096,19 +1104,17 @@ contains
 
     real(dp), allocatable :: xh(:)
 
-    ! A distributed explicit operator: the owned rows of A x from the
-    ! state with its halo updated, zero elsewhere
-    if (allocated(this % distribution)) then
-       select type (a => this % action)
-       type is (stencil)
-          xh = x
-          call this % distribution % gather(xh)
-          allocate(y(size(x)), source=0.0_dp)
-          call a % row_product(this % distribution % owned, xh, y)
-          call this % distribution % add_summed_rows(xh, y)
-          return
-       end select
-    end if
+    ! An explicit operator: the owned rows of A x from the state with
+    ! its halo updated, zero elsewhere
+    select type (a => this % action)
+    type is (stencil)
+       xh = x
+       call this % distribution % gather(xh)
+       allocate(y(size(x)), source=0.0_dp)
+       call a % row_product(this % distribution % owned, xh, y)
+       call this % distribution % add_summed_rows(xh, y)
+       return
+    end select
 
     call evaluate(this, x, y)
 
@@ -1143,8 +1149,8 @@ contains
   end subroutine imbalance
 
   !===================================================================!
-  ! Returns the inner product sum u v, over the images the sum of the
-  ! owned products, reduced
+  ! Returns the inner product sum u v: the sum of the owned products,
+  ! reduced over the images
   !===================================================================!
 
   real(dp) function inner_product(this, u, v) result(prod)
@@ -1152,22 +1158,18 @@ contains
     class(minimizer), intent(in) :: this
     real(dp)        , intent(in) :: u(:), v(:)
 
+    integer :: owned
+
     ! A sum reduction of u weighted by v is the sum of the products,
-    ! taken here without a field allocated to store one number; over the
-    ! images, the sum of the owned products, reduced
-    if (allocated(this % distribution)) then
-       associate (owned => this % distribution % owned)
-         prod = this % distribution % total(sum(u(owned) * v(owned)))
-       end associate
-       return
-    end if
-    prod = sum(u * v)
+    ! taken here without a field allocated to store one number
+    owned = this % distribution % num_owned(size(u))
+    prod  = this % distribution % total(sum(u(:owned) * v(:owned)))
 
   end function inner_product
 
   !===================================================================!
-  ! Returns the Euclidean norm, over the images each image's norm of
-  ! its owned entries combined as largest * sqrt(sum (own/largest)^2)
+  ! Returns the Euclidean norm: each image's norm of its owned entries
+  ! combined as largest * sqrt(sum (own/largest)^2)
   !===================================================================!
 
   real(dp) function norm(this, u) result(length)
@@ -1177,19 +1179,14 @@ contains
 
     real(dp) :: own, largest
 
-    ! Over the images: each image's norm of its owned entries, then the
-    ! norm of those, scaled by the largest so that the squares neither
-    ! overflow nor underflow
-    if (allocated(this % distribution)) then
-       own     = euclidean_norm(u(this % distribution % owned))
-       largest = this % distribution % maximum(own)
-       length  = 0.0_dp
-       if (largest == 0.0_dp) return
-       length = largest * sqrt(this % distribution % total((own / largest) ** 2))
-       return
-    end if
-
-    length = euclidean_norm(u)
+    ! Each image's norm of its owned entries, then the norm of those,
+    ! scaled by the largest so that the squares neither overflow nor
+    ! underflow; on one image the norm itself
+    own     = euclidean_norm(u(:this % distribution % num_owned(size(u))))
+    largest = this % distribution % maximum(own)
+    length  = largest
+    if (largest == 0.0_dp .or. .not. ieee_is_finite(largest)) return
+    length  = largest * sqrt(this % distribution % total((own / largest) ** 2))
 
   end function norm
 

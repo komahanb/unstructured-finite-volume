@@ -23,25 +23,28 @@
 !      E_r[n] = int_(r-1)^r n(sigma)^2 / (2 c_r) dsigma
 !      law      n - (s_r - s_(r-1)) = 0           lambda_r(sigma)
 !
-! and L = sum over r of (E_r + lambda_r law) + the terms of the
-! scenario. The stationarity in n gives lambda_r = -n / c_r, minus the
-! time image r takes for its share; the stationarity in the cuts makes
-! that time the same on every image. Each scenario adds a law with
-! its multiplier, or a term of the objective, never a rule:
+! and L = sum over r of (E_r + lambda_r law), with the objectives and
+! the constraints of the scenario. The stationarity in n gives lambda_r
+! = -n / c_r, minus the time image r takes for its share; the
+! stationarity in the cuts makes that time the same on every image.
+! Each scenario adds a constraint with its multiplier, or an
+! objective, never a rule. They are written from the catalogue of
+! objectives and constraints on the manifold of an image,
+! distribution_catalogue:
 !
-!      scenario            term                                  multiplier
-!      speeds              c_r in E_r                            -
-!      preference          s_k - S = 0, a pin                    kappa = -dE/ds_k
-!      memory              M(s_r) - M(s_(r-1)) - M_r <= 0         mu_r >= 0
-!      a body whole        s_1 - B_1 <= 0, B_2 - s_2 <= 0         mu_r >= 0
-!      communication       alpha gamma(s_r), each cut            -
-!      a second phase      beta (V(s_r) - V(s_(r-1)))^2 / 2 c_r   -
-!      migration           a (s_r - s_r^0)^2 / 2, each cut       -
-!      an absent image     s_a - s_(a-1) <= 0                     mu_a >= 0
+!      scenario            from the catalogue                     multiplier
+!      speeds              c_r in load_energy                     -
+!      preference          pinned_cut, s_k - S = 0                kappa = -dE/ds_k
+!      memory              memory_capacity, M(s_r) - M(s_(r-1)) <= M_r   mu_r >= 0
+!      a body undivided    undivided_body, s_1 <= B_1, s_2 >= B_2  mu_r >= 0
+!      communication       exchange_volume, alpha s_r, each cut   -
+!      a second phase      phase_energy, beta V^2 / 2 c_r         -
+!      migration           migration_cost, a (s_r - s_r^0)^2 / 2  -
+!      an absent image     absent_image, s_a - s_(a-1) <= 0       mu_a >= 0
 !
 ! M and V are the cumulative memory and second-phase work as functions
 ! of the cumulative degrees of freedom, B_1 and B_2 the ends of a body,
-! gamma(s) the values a cut at s exchanges and alpha the time of one
+! alpha s_r the values a cut at s_r exchanges, alpha the time of one
 ! value exchanged per unit of time of one degree of freedom, a that of
 ! one degree of freedom moved.
 !
@@ -74,8 +77,9 @@ program rank_distribution
   use operation_newton        , only : newton
   use operation_dense_direct  , only : dense_direct
   use operation_minimization  , only : discrete_minimizer
-  use distribution_terms      , only : ranked_image, term_entry, preference, memory_cap, whole_body, absent_image, &
-       &                               exchange, migration, second_phase
+  use distribution_catalogue  , only : ranked_image, any_objective, any_constraint, load_energy, density_law, &
+       &                               exchange_volume, migration_cost, phase_energy, pinned_cut, &
+       &                               memory_capacity, undivided_body, absent_image
 
   implicit none
 
@@ -89,14 +93,16 @@ program rank_distribution
   real(dp), parameter :: bytes(3)  = 8.0_dp * dofs
 
   !-------------------------------------------------------------------!
-  ! The terms a scenario adds to the Lagrangian, and its data
+  ! A scenario: the speeds of its images, and the objectives and the
+  ! constraints it adds to the uniform distribution's
   !-------------------------------------------------------------------!
 
-  type :: setting
-     character(len=24)             :: name = ''
-     real(dp)        , allocatable :: speeds(:)   ! c_r
-     type(term_entry), allocatable :: terms(:)    ! the models of the scenario
-  end type setting
+  type :: scenario
+     character(len=24)                 :: name = ''
+     real(dp)            , allocatable :: speeds(:)        ! c_r
+     type(any_objective) , allocatable :: objectives(:)
+     type(any_constraint), allocatable :: constraints(:)
+  end type scenario
 
   !-------------------------------------------------------------------!
   ! The machine each image runs on
@@ -128,33 +134,35 @@ program rank_distribution
   ! the uniform distribution on two, three and four images
   if (.not. alone) then
   do P = 2, 4
-     call distributed(P, setting('uniform', unit(P)), [(real(k, dp) * N / real(P, dp), k = 1, P - 1)])
+     call distributed(P, scenario('uniform', unit(P)), [(real(k, dp) * N / real(P, dp), k = 1, P - 1)])
   end do
 
   ! each scenario on four images, a list of models, against its closed form
   P = 4
-  call distributed(P, setting('speeds', [1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]), [144.0_dp, 432.0_dp, 576.0_dp])
+  call distributed(P, scenario('speeds', [1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]), [144.0_dp, 432.0_dp, 576.0_dp])
 
-  call distributed(P, setting('preference', unit(P), [term_entry(preference(cut=1, at=ends(2)))]), &
+  call distributed(P, scenario('preference', unit(P), constraints=[any_constraint(pinned_cut(cut=1, at=ends(2)))]), &
        & [240.0_dp, 400.0_dp, 560.0_dp])
 
-  call distributed(P, setting('memory', unit(P), [term_entry(memory_cap([(650.0_dp, k = 1, P)], memory, ends))]), &
+  call distributed(P, scenario('memory', unit(P), &
+       &                       constraints=[any_constraint(memory_capacity([(650.0_dp, k = 1, P)], memory, ends))]), &
        & [225.0_dp, 395.0_dp, 557.5_dp])
 
-  call distributed(P, setting('a body whole', unit(P), [term_entry(whole_body(image=2, first=ends(1), last=ends(2)))]), &
+  call distributed(P, scenario('a body undivided', unit(P), &
+       &                       constraints=[any_constraint(undivided_body(image=2, first=ends(1), last=ends(2)))]), &
        & [60.0_dp, 280.0_dp, 500.0_dp])
 
-  call distributed(P, setting('communication', unit(P), [term_entry(exchange(alpha=20.0_dp))]), &
+  call distributed(P, scenario('communication', unit(P), objectives=[any_objective(exchange_volume(alpha=20.0_dp))]), &
        & [150.0_dp, 320.0_dp, 510.0_dp])
 
-  call distributed(P, setting('a second phase', unit(P), [term_entry(second_phase(1.0_dp, phase, ends))]), &
+  call distributed(P, scenario('a second phase', unit(P), objectives=[any_objective(phase_energy(1.0_dp, phase, ends))]), &
        & [135.0_dp, 330.0_dp, 525.0_dp])
 
   before = [100.0_dp, 300.0_dp, 500.0_dp]
-  call distributed(P, setting('migration', unit(P), [term_entry(migration(moved=1.0_dp, before=before))]), &
+  call distributed(P, scenario('migration', unit(P), objectives=[any_objective(migration_cost(moved=1.0_dp, before=before))]), &
        & migrated(before, 1.0_dp))
 
-  call distributed(P, setting('an absent image', unit(P), [term_entry(absent_image(image=2))]), &
+  call distributed(P, scenario('an absent image', unit(P), constraints=[any_constraint(absent_image(image=2))]), &
        & [240.0_dp, 240.0_dp, 480.0_dp])
   end if
 
@@ -168,8 +176,9 @@ program rank_distribution
      write(*,'(a,*(es10.3))') '   memory, bytes             ', hardware % memory
      write(*,'(a,*(i10))')    '   node                      ', hardware % node
   end if
-  call distributed(P, setting('this machine', hardware % speed, &
-       &                       [term_entry(memory_cap(hardware % memory, bytes, ends))]), speed_shares(hardware % speed))
+  call distributed(P, scenario('this machine', hardware % speed, &
+       &                       constraints=[any_constraint(memory_capacity(hardware % memory, bytes, ends))]), &
+       & speed_shares(hardware % speed))
 
 contains
 
@@ -180,10 +189,10 @@ contains
   ! multipliers and the degrees of freedom each image owns
   !===================================================================!
 
-  subroutine distributed(P, set, expected)
+  subroutine distributed(P, setup, expected)
 
     integer      , intent(in) :: P
-    type(setting), intent(in) :: set
+    type(scenario), intent(in) :: setup
     real(dp)     , intent(in) :: expected(:)
 
     type(continuous_manifold)   , allocatable :: omega(:)
@@ -192,25 +201,32 @@ contains
     type(discrete_lagrangian)   , allocatable :: L_h(:)
     type(discrete_field)        , allocatable :: estimates(:), solutions(:)
     type(continuous_field)      , allocatable :: s(:)
-    type(continuous_field)      :: rho, integrand, rest
-    type(continuous_residual)   :: law
+    type(any_objective)         , allocatable :: objectives(:)
+    type(any_constraint)        , allocatable :: constraints(:)
+    type(continuous_field)      :: integrand, rest
+    type(continuous_residual)   :: c
     type(ranked_image)          :: image
     type(discrete_minimizer)    :: M_h
     type(discrete_field)        :: chosen
     character(len=16)           :: names(P - 1), label
     real(dp)                    :: start(P - 1), found(P - 1), cut(0:P), share(P), mu(P), time(P)
-    integer                     :: owner, r, k, j, b, m, terms
-    logical                     :: converged
+    integer                     :: owner, r, k, j, b, m
+    logical                     :: converged, first
 
     ! the design: the cuts, from the uniform distribution or the pin
     do k = 1, P - 1
        write(names(k), '(a,i0)') 's', k
        start(k) = real(k, dp) * N / real(P, dp)
     end do
-    terms = 0
-    if (allocated(set % terms)) terms = size(set % terms)
-    do m = 1, terms
-       call set % terms(m) % term % started(start)
+
+    ! the uniform distribution's objective and constraint, then the
+    ! scenario's
+    objectives  = [any_objective(load_energy())]
+    constraints = [any_constraint(density_law())]
+    if (allocated(setup % objectives))  objectives  = [objectives, setup % objectives]
+    if (allocated(setup % constraints)) constraints = [constraints, setup % constraints]
+    do m = 1, size(constraints)
+       call constraints(m) % entry % started(start)
     end do
     allocate(omega(P), omega_h(P), L(P), L_h(P), estimates(P), solutions(P), s(P - 1))
 
@@ -227,16 +243,28 @@ contains
           s(k) = omega(r) % coordinate(trim(names(k)))
        end do
 
-       ! the image, and the law of its density: n - (s_r - s_(r-1)) = 0
-       image = ranked_image(r=r, P=P, total=N, speed=set % speeds(r), omega=omega(r), s=s)
-       rho   = omega(r) % unknown('n')
-       law   = continuous_residual(omega(r), [rho - image % load()])
-       L(r)  = law % multiplier(image % named('lambda')) * law
+       ! the image: its density, declared on its manifold first, then
+       ! its manifold, speed and cuts
+       rest  = omega(r) % unknown('n')
+       image = ranked_image(r=r, P=P, total=N, speed=setup % speeds(r), omega=omega(r), density=rest, s=s)
 
-       ! Euler's scalar of the image, and the term each model imposes
-       integrand = rho * rho / (2.0_dp * image % speed)
-       do m = 1, terms
-          call set % terms(m) % term % impose(image, integrand, L(r))
+       ! each constraint that restricts the image, paired with its multiplier
+       first = .true.
+       do m = 1, size(constraints)
+          if (.not. constraints(m) % entry % restricts(image)) cycle
+          c = constraints(m) % entry % residual(image)
+          if (first) then
+             L(r) = c % multiplier(constraints(m) % entry % multiplier(image)) * c
+          else
+             L(r) = L(r) + c % multiplier(constraints(m) % entry % multiplier(image)) * c
+          end if
+          first = .false.
+       end do
+
+       ! the objective, the integral of the objectives' integrands
+       integrand = objectives(1) % entry % integrand(image)
+       do m = 2, size(objectives)
+          integrand = integrand + objectives(m) % entry % integrand(image)
        end do
        L(r) = integral(integrand, over=omega(r)) + L(r)
 
@@ -275,17 +303,23 @@ contains
 
     ! image 1 prints them
     if (this_image() == 1) then
-       write(*,'(a,a,a,i0,a,l1)') ' ', trim(set % name), ', P = ', P, ', converged ', converged
-       do m = 1, terms
-          write(*,'(a,a)')     '   term                      ', set % terms(m) % term % description()
+       write(*,'(a,a,a,i0,a,l1)') ' ', trim(setup % name), ', P = ', P, ', converged ', converged
+       do m = 2, size(objectives)
+          write(*,'(a,a)')     '   objective                 ', objectives(m) % entry % description()
+       end do
+       do m = 2, size(constraints)
+          write(*,'(a,a)')     '   constraint                ', constraints(m) % entry % description()
        end do
        write(*,'(a,*(f10.4))')  '   cuts                      ', found
        write(*,'(a,es10.3)')    '   |cuts - closed form|      ', maxval(abs(found - expected))
        write(*,'(a,*(f10.4))')  '   loads                     ', share
        write(*,'(a,*(es10.3))') '   time, -lambda             ', time
        if (any(mu /= 0.0_dp)) write(*,'(a,*(f10.4))') '   mu by image               ', mu
-       do m = 1, terms
-          call set % terms(m) % term % report(cut, set % speeds, solutions(1))
+       do m = 1, size(objectives)
+          call objectives(m) % entry % report(cut, setup % speeds, solutions(1))
+       end do
+       do m = 1, size(constraints)
+          call constraints(m) % entry % report(cut, setup % speeds, solutions(1))
        end do
     end if
 

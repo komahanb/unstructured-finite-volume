@@ -277,6 +277,7 @@ module operation_expression
      procedure :: num_fields
      procedure :: num_multipliers
      procedure :: num_designs
+     procedure :: design_step_arguments
      procedure :: leaf_field
      procedure :: leaf_order
      procedure :: leaf_along
@@ -2335,8 +2336,11 @@ contains
   end function root_of
 
   !===================================================================!
-  ! Returns the step H(a); a step of anything but the coordinates
-  ! stops the program
+  ! Returns the step H(a), of the coordinates and the design; a step
+  ! of the state or of a multiplier stops the program. A step that
+  ! reads the design is integrated over its manifold cut at the roots
+  ! of its argument, where its derivative in the design, a measure at
+  ! a point, is the coarea term of the integral (operation_field)
   !===================================================================!
 
   function step_of(a) result(this)
@@ -2347,8 +2351,9 @@ contains
     integer :: i
 
     do i = 1, a % num_vertices()
-       if (a % kind(i) == VERTEX_LEAF .and. a % position(i) /= ARGUMENT_COORDINATE) then
-          error stop 'operation_expression: a step is a function of the coordinates alone'
+       if (a % kind(i) /= VERTEX_LEAF) cycle
+       if (a % position(i) == ARGUMENT_STATE .or. a % position(i) == ARGUMENT_MULTIPLIER) then
+          error stop 'operation_expression: a step is a function of the coordinates and the design alone'
        end if
     end do
     this = applied(a, VERTEX_FUNCTION, UNIT_STEP, 0.0_dp)
@@ -3499,6 +3504,58 @@ contains
     num_designs = this % designs
 
   end function num_designs
+
+  !===================================================================!
+  ! Returns the arguments of the steps that read the design, each the
+  ! expression g of its step H(g), in the order of the vertices
+  !===================================================================!
+
+  function design_step_arguments(this) result(arguments)
+
+    class(expression), intent(in) :: this
+    type(expression), allocatable :: arguments(:)
+
+    logical :: reads_design(this % num_vertices())
+    integer :: i, n
+
+    ! whether each vertex's subtree reads a design coordinate
+    do i = 1, this % num_vertices()
+       select case (this % kind(i))
+       case (VERTEX_LEAF)
+          reads_design(i) = this % position(i) == ARGUMENT_DESIGN
+       case (VERTEX_CONSTANT)
+          reads_design(i) = .false.
+       case default
+          reads_design(i) = .false.
+          if (this % first(i) > 0) reads_design(i) = reads_design(this % first(i))
+          if (this % second(i) > 0) reads_design(i) = reads_design(i) .or. reads_design(this % second(i))
+       end select
+    end do
+
+    ! the steps among them, and their arguments
+    n = 0
+    do i = 1, this % num_vertices()
+       if (is_design_step(i)) n = n + 1
+    end do
+    allocate(arguments(n))
+    n = 0
+    do i = 1, this % num_vertices()
+       if (.not. is_design_step(i)) cycle
+       n = n + 1
+       arguments(n) = subtree(this, this % first(i))
+    end do
+
+  contains
+
+    logical function is_design_step(i)
+      integer, intent(in) :: i
+      is_design_step = .false.
+      if (this % kind(i) /= VERTEX_FUNCTION) return
+      if (this % order(i) /= UNIT_STEP) return
+      is_design_step = reads_design(this % first(i))
+    end function is_design_step
+
+  end function design_step_arguments
 
   !===================================================================!
   ! Returns the field of the one leaf of an expression that is a leaf

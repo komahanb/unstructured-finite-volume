@@ -32,26 +32,29 @@
 !
 !      E[rho] = int_0^42 w(xi)^2 / (2 rho_xi) dxi
 !
-! The partition is the design: rho(xi) = sum over k of c_k N_k(xi),
-! the nodal functions of degree 1 on the points' ends, its
-! coefficients c_0 .. c_42 the design variables, as the cantilever's
-! density is the design of its material. The state is the time t,
-! with its law, and the faces and the preference are conditions on
-! the design:
+! The partition is the design: the capacity of each point, rho_xi_k
+! on point k, its 42 values the design variables, as the cantilever's
+! density is the design of its material, and rho their cumulative
+! sum. The design is the measure and not its cumulative: moving a
+! level set then changes every capacity before it by a little, where
+! nodal values of rho would change two of them by much, and the order
+! of the images is the bound rho_xi_k >= 0. The state is the time t,
+! with its law, and the machine's capacity a condition on the design:
 !
-!      law      t rho_xi - w = 0                           lambda(xi)
-!      faces    c_0 = 0, c_42 = C_P                        nu_0, nu_1
+!      law       t rho_xi - w = 0                           lambda(xi)
+!      capacity  sum of rho_xi_k - C_P <= 0                 nu
+!      order     -rho_xi_k <= 0                             mu_order
 !
 ! E reads rho, not t, so that lambda = 0, and t = w / rho_xi is the
-! time each point takes, exact where it is constant and smeared by the
-! nodal functions where it jumps. A law of the time along the points,
-! -(w / rho_xi)_xi = 0, with its two faces is a complete problem and
-! would fix rho whatever else the Lagrangian contains; as the design,
-! rho is fixed by the stationarity of the whole objective, so that the
-! entries of the catalogue may be added. The stationary point is
-! rho = C_P W(xi) / N, each image's degrees of freedom N c_r / C_P;
-! the time is t = N / C_P, the faces' multipliers are t^2 / 2 in
-! magnitude, -dE/dC_P, and E = N^2 / (2 C_P), the oracle's value.
+! time each point takes. The capacity is active, since E falls as it
+! grows, so that rho(42) = C_P and nu = -dE/dC_P. A law of the time
+! along the points, -(w / rho_xi)_xi = 0, with two faces is a complete
+! problem and would fix rho whatever else the Lagrangian contains; as
+! the design, rho is fixed by the stationarity of the whole
+! objective, so that the entries of the catalogue may be added. The
+! stationary point is rho = C_P W(xi) / N, each image's degrees of
+! freedom N c_r / C_P; the time is t = N / C_P, nu = t^2 / 2, and
+! E = N^2 / (2 C_P), the oracle's value.
 ! Since t^2 / 2 is convex, rho is affine in W within each image at
 ! the stationary point of every case, and E there is the oracle's
 ! sum exactly: the two statements give the same cuts and the same
@@ -60,8 +63,28 @@
 ! decreases with time, so that it trades capacity against demand in
 ! the wrong sense, and its minimum C_P^2 / (2 N) grows with capacity.)
 ! An absent image is an image of speed zero, whose interval has no
-! length. A preference is the condition c_k = C_k on the coefficient
-! at xi_k, its multiplier kappa = -dE/dC_k, the jump of t^2 / 2 there.
+! length. A preference splits the capacity: the points below the
+! plate's end at most C_k, the rest at most C_P - C_k, so that
+! rho(xi_k) = C_k and kappa = -dE/dC_k = nu_below - nu_above, the jump
+! of t^2 / 2 there.
+!
+! The machine's memory, where it states it, is a condition on the
+! design for each image: the program's memory on image r, the integral
+! of its density m w between the level sets C_(r-1) and C_r,
+!
+!      int m(xi) w(xi) (H(rho - C_(r-1)) - H(rho - C_r)) dxi - M_r <= 0      mu_r,
+!
+! by steps of rho, which the library integrates cut at the roots of
+! their arguments, its derivative the coarea term m w N / |rho_xi| at
+! each root. With M_r = 650 the three conditions of images 2 to 4 are
+! active and fix the three cuts, 225, 395 and 557.5, whatever the
+! design's representation; E exceeds the oracle's 66168.75 by 1.09 in
+! closed form, from point 28, in which t falls from 170 to 162.5 under
+! one capacity. The cut 225 lies on the end of point 21, where the
+! field's E has a kink in it, t falling there from 225 to 170: the
+! multipliers are those of the one side, mu_2 = 362.1 / 15 = 24.1
+! from image 1's slope, against the oracle's 27.5, the mean of the
+! two sides.
 !
 ! The frequencies f_r of the images, a design, multiply each image's
 ! capacity, C_P(f) = sum of c_r f_r, under the machine's power cap
@@ -77,21 +100,17 @@
 ! C_r(f) / C_P(f) the statement would then read.
 !
 ! The design is found by the quasi-Newton iteration of minimize; its
-! stop, 1e-13 of the rate t^2 / 2 of a coefficient, is the least it
-! attains (1e-15 is under its rounding). In the uniform and pinned
-! cases the start is the stationary point or its pairing, and rho is
-! exact; with the frequencies it is found to 1.3e-11, above the
-! arithmetic's resolution, so that the one node whose value lies on
-! the level C_1 is counted with image 1 rather than image 2. The
-! points' owners, read at their middles, are those of the oracle.
+! stop, 1e-13 of the rate t^2 / 2 of a capacity, is the least it
+! attains (1e-15 is under its rounding). With the frequencies rho is
+! found to 1e-8 in the cuts; the points' owners, read at their
+! middles, are those of the oracle.
 !
 ! The partition is a function from the domain of the Lagrangian, every
 ! unknown it declares, to the image axis {1, ..., P}: an unknown z is
 ! assigned the image r whose interval [C_(r-1), C_r) contains rho on the
 ! support of z, the set where its law acts. The states and the
-! multiplier of the law on the whole lie at the nodes; nu_0 and nu_1 at
-! the faces xi = 0 and xi = 42; kappa on the level set at xi_k, which
-! the half-open interval gives to the image above.
+! multiplier of the law on the whole lie at the nodes, the capacity
+! of a point at its middle, and nu with the last point.
 !=====================================================================!
 
 program partition_field
@@ -109,7 +128,6 @@ program partition_field
   use operation_newton        , only : newton
   use operation_dense_direct  , only : dense_direct
   use operation_minimization  , only : discrete_minimizer
-  use operation_spline        , only : knot_vector
   use distribution_program    , only : program_demand, beam_plate_solid
   use distribution_machine    , only : machine_supply, uniform_machine
 
@@ -149,6 +167,14 @@ program partition_field
        &                                                power_cap=32.0_dp), &
        &                         [180.0_dp, 360.0_dp, 540.0_dp])
 
+  ! the program's memory per degree of freedom against the machine's
+  ! memory of each image, 650: the program's memory on image r the
+  ! integral of its density between the level sets C_(r-1) and C_r,
+  ! by the steps of rho, against rank_distribution's cuts and
+  ! multipliers
+  call find_stationary_partition(demand, machine_supply(speed=[(1.0_dp, k = 1, 4)], memory=[(650.0_dp, k = 1, 4)]), &
+       &                         [225.0_dp, 395.0_dp, 557.5_dp], expected_mu=[0.0_dp, 27.5_dp, 29.375_dp, 29.375_dp])
+
 contains
 
   !===================================================================!
@@ -160,28 +186,33 @@ contains
   ! energy
   !===================================================================!
 
-  subroutine find_stationary_partition(program, machine, expected, pinned)
+  subroutine find_stationary_partition(program, machine, expected, pinned, expected_mu)
 
     type(program_demand), intent(in)           :: program
     type(machine_supply), intent(in)           :: machine
     real(dp)            , intent(in)           :: expected(:)
-    integer             , intent(in), optional :: pinned   ! the level set pinned at the plate's end
+    integer             , intent(in), optional :: pinned          ! the level set pinned at the plate's end
+    real(dp)            , intent(in), optional :: expected_mu(:)  ! rank_distribution's multipliers of the memory
 
     type(continuous_manifold)   :: omega
     type(discrete_manifold)     :: omega_h
     type(continuous_field)      :: xi, w, rho, slope, time, energy, rest, controlled_capacity
-    type(continuous_field), allocatable :: coefficient(:)
-    type(continuous_residual)   :: law, left, right, pin, power
-    type(knot_vector)           :: nodal
+    type(continuous_field), allocatable :: share(:)
+    type(continuous_field)      :: below_share, above_share
+    type(continuous_residual)   :: law, capacity_law, power, order
+    type(continuous_residual), allocatable :: memory_law(:)
+    type(continuous_field)      :: memory_density, inside
+    character(len=16)           :: mu_name
     type(discrete_minimizer)    :: M_h
     type(continuous_lagrangian) :: L
     type(discrete_lagrangian)   :: L_h
     type(discrete_field)        :: estimate, solution, chosen, functional
     real(dp), allocatable       :: v(:), position(:), E(:), c(:), capacity(:), at(:), rank(:), cuts(:), owned(:)
     real(dp), allocatable       :: ends(:), oracle_cuts(:), time_found(:)
-    real(dp)                    :: nu(2), N, length, middle, kappa, below, support, resolution, t, oracle, scale
+    real(dp)                    :: N, length, middle, kappa, below, support, resolution, t, oracle, scale
+    real(dp), allocatable       :: nu(:)
     real(dp), allocatable       :: frequency(:)
-    character(len=16), allocatable :: frequency_names(:), coefficient_names(:), design_names(:)
+    character(len=16), allocatable :: frequency_names(:), share_names(:), design_names(:)
     real(dp)         , allocatable :: design_starts(:)
     integer                     :: P, point_count, j, k, r, b, owner, u
     integer , allocatable       :: unknowns(:,:)
@@ -212,26 +243,25 @@ contains
     end do
     frequency = 1.0_dp
 
-    ! the design: the coefficients of rho at the points' ends, from the
-    ! pairing, C_P W(xi_k) / N, then the frequencies where they vary
-    allocate(coefficient_names(0:point_count))
-    do k = 0, point_count
-       write(coefficient_names(k), '(a,i0)') 'c', k
+    ! the design: the capacity of each point, rho_xi on it, from the
+    ! pairing, C_P w_k / N, w_k its degrees of freedom; then the
+    ! frequencies where they vary
+    allocate(share_names(0:point_count - 1))
+    do k = 0, point_count - 1
+       write(share_names(k), '(a,i0)') 'rho_xi_', k
     end do
-    design_names  = [coefficient_names]
-    design_starts = [(capacity(P) * program % degrees_of_freedom_below(real(k, dp)) / N, k = 0, point_count)]
+    design_names  = [share_names]
+    design_starts = [(capacity(P) * (program % degrees_of_freedom_below(real(k + 1, dp)) &
+         &                         - program % degrees_of_freedom_below(real(k, dp))) / N, k = 0, point_count - 1)]
 
     ! with a preference, the pairing on either side of it: the demand
-    ! below the plate's end onto [0, C_k], the rest onto [C_k, C_P], so
-    ! that the pinned coefficient starts at the value its condition
-    ! states
+    ! below the plate's end onto [0, C_k], the rest onto [C_k, C_P]
     if (present(pinned)) then
        below = program % degrees_of_freedom_below(ends(2))
-       do k = 0, point_count
-          design_starts(k + 1) = merge(capacity(pinned) * program % degrees_of_freedom_below(real(k, dp)) / below, &
-               &                       capacity(pinned) + (capacity(P) - capacity(pinned)) &
-               &                       * (program % degrees_of_freedom_below(real(k, dp)) - below) / (N - below), &
-               &                       real(k, dp) <= ends(2))
+       do k = 0, point_count - 1
+          design_starts(k + 1) = design_starts(k + 1) * N &
+               & * merge(capacity(pinned) / (capacity(P) * below), &
+               &         (capacity(P) - capacity(pinned)) / (capacity(P) * (N - below)), real(k, dp) < ends(2))
        end do
     end if
     if (controlled) then
@@ -253,25 +283,44 @@ contains
        w = w + real(program % dofs(b + 1) - program % dofs(b), dp) * heaviside(xi - ends(b))
     end do
 
-    ! the partition, the design: rho = sum of c_k N_k, the nodal
-    ! functions of degree 1 on the points' ends, and its slope rho_xi,
-    ! the capacity per point, from the derivatives of the N_k
-    nodal = knot_vector(1, [0.0_dp, [(real(k, dp) / length, k = 0, point_count)], 1.0_dp])
-    allocate(coefficient(0:point_count))
+    ! the partition: its slope rho_xi the design, each point's
+    ! capacity on the point, and rho its cumulative sum, rising on each
+    ! point by the point's capacity
+    allocate(share(0:point_count - 1))
     rho   = 0.0_dp * xi
     slope = 0.0_dp * xi
-    do k = 0, point_count
-       coefficient(k) = omega % coordinate(trim(coefficient_names(k)))
-       rho            = rho + coefficient(k) * nodal % basis_field(xi / length, k)
-       slope          = slope + (coefficient(k) / length) * nodal % basis_field(xi / length, k, order=1)
+    do k = 0, point_count - 1
+       share(k) = omega % coordinate(trim(share_names(k)))
+       rho      = rho + share(k) * ((xi - real(k, dp)) * heaviside(xi - real(k, dp)) &
+            &                     - (xi - real(k + 1, dp)) * heaviside(xi - real(k + 1, dp)))
+       slope    = slope + share(k) * (heaviside(xi - real(k, dp)) - heaviside(xi - real(k + 1, dp)))
     end do
 
-    ! the state, the time each point takes, and its law; the faces,
-    ! conditions on the design
+    ! the state, the time each point takes, and its law
     time  = omega % unknown('t')
     law   = continuous_residual(omega, [time * slope - w])
-    left  = continuous_residual(omega % design(), [coefficient(0) - 0.0_dp])
-    right = continuous_residual(omega % design(), [coefficient(point_count) - capacity(P)])
+
+    ! the machine's capacity: the capacities of the points sum to at
+    ! most C_P, a condition on the design, active since E falls as the
+    ! capacity grows, its multiplier nu = -dE/dC_P = t^2 / 2. With a
+    ! preference, the points below the plate's end sum to at most C_k
+    ! and the rest to at most C_P - C_k, so that rho(xi_k) = C_k, and
+    ! kappa = -dE/dC_k = nu_below - nu_above
+    below_share = 0.0_dp * share(0)
+    above_share = 0.0_dp * share(0)
+    do k = 0, point_count - 1
+       if (present(pinned) .and. real(k, dp) < ends(2)) then
+          below_share = below_share + share(k)
+       else
+          above_share = above_share + share(k)
+       end if
+    end do
+    if (present(pinned)) then
+       capacity_law = continuous_residual(omega % design(), [below_share - capacity(pinned), &
+            &                             above_share - (capacity(P) - capacity(pinned))], inequality=.true.)
+    else
+       capacity_law = continuous_residual(omega % design(), [above_share - capacity(P)], inequality=.true.)
+    end if
 
     ! Euler's scalar, rank_distribution's objective on the points, and
     ! the Lagrangian
@@ -283,8 +332,13 @@ contains
        end do
        energy = integral(capacity(P) / controlled_capacity * w * w / (2.0_dp * slope), over=omega)
     end if
-    L      = energy + law % multiplier('lambda') * law + left % multiplier('nu_0') * left &
-         & + right % multiplier('nu_1') * right
+    L      = energy + law % multiplier('lambda') * law + capacity_law % multiplier('nu') * capacity_law
+
+    ! the order of the images along the points: rho never decreases,
+    ! -rho_xi_k <= 0, the field form of the rank axis's ordered cuts;
+    ! E, of the domain rho_xi > 0, is not defined beyond it
+    order = continuous_residual(omega % design(), [(0.0_dp - share(k), k = 0, point_count - 1)], inequality=.true.)
+    L     = L + order % multiplier('mu_order') * order
 
     ! the machine's power at most its cap, a condition on the design
     if (controlled) then
@@ -294,20 +348,36 @@ contains
        L     = L + power % multiplier('mu_power') * power
     end if
 
-    ! a preference: the level set C_k pinned at the plate's end, its
-    ! multiplier kappa = -dE/dC_k, the jump of t^2 / 2 there
-    if (present(pinned)) then
-       pin = continuous_residual(omega % design(), [coefficient(nint(ends(2))) - capacity(pinned)])
-       L   = L + pin % multiplier('kappa') * pin
+
+    ! the machine's memory, where it states it: the program's memory on
+    ! image r, the integral of its density between the level sets
+    ! C_(r-1) and C_r by the steps of rho, at most M_r, a condition on
+    ! the design, its multiplier mu_r the time a byte of image r is
+    ! worth
+    if (allocated(machine % memory)) then
+       memory_density = program % memory(1) * real(program % dofs(1), dp) + 0.0_dp * xi
+       do b = 1, size(ends)
+          memory_density = memory_density + (program % memory(b + 1) * real(program % dofs(b + 1), dp) &
+               &         - program % memory(b) * real(program % dofs(b), dp)) * heaviside(xi - ends(b))
+       end do
+       allocate(memory_law(P))
+       do r = 1, P
+          inside = 1.0_dp + 0.0_dp * xi
+          if (r > 1) inside = heaviside(rho - capacity(r - 1))
+          if (r < P) inside = inside - heaviside(rho - capacity(r))
+          memory_law(r) = continuous_residual(omega % design(), &
+               &          [integral(memory_density * inside - machine % memory(r) / length, over=omega)], inequality=.true.)
+          write(mu_name, '(a,i0)') 'mu_', r
+          L = L + memory_law(r) % multiplier(trim(mu_name)) * memory_law(r)
+       end do
     end if
 
     ! its discrete counterpart, from the time of the pairing without
     ! preference, N / C_P, and its minimization over the design by the
-    ! quasi-Newton iteration (the expansion along each of the 43
-    ! coefficients costs 43 marches an iterate); its stationarity in
-    ! the unit of a coefficient's rate, the face multiplier t^2 / 2,
-    ! since a start at the stationary point leaves the iteration's own
-    ! first value no scale
+    ! quasi-Newton iteration (the expansion along each of the 42
+    ! capacities would cost 42 marches an iterate); its stationarity in
+    ! the unit of a capacity's rate, t^2 / 2, since a start at the
+    ! stationary point leaves the iteration's own first value no scale
     L_h      = L % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=finite_element(degree=1))
     rest     = continuous_field(omega, [N / capacity(P) + 0.0_dp * xi])
     estimate = rest % discretize(omega_h)
@@ -327,11 +397,14 @@ contains
        end do
     end if
 
-    ! the partition at the points' ends, its coefficients found
-    chosen = solution % fields(coefficient_names)
-    do k = 0, point_count
+    ! the partition at the points' ends, the cumulative sum of the
+    ! capacities found
+    chosen  = solution % fields(share_names)
+    at(0)   = 0.0_dp
+    rank(0) = 0.0_dp
+    do k = 1, point_count
        at(k)   = real(k, dp)
-       rank(k) = chosen % value(1, k + 1)
+       rank(k) = rank(k - 1) + chosen % value(1, k)
     end do
 
     ! the time at the last instant, by the position of its nodes
@@ -373,10 +446,10 @@ contains
 
     ! every unknown of the Lagrangian, by the image of rho on its
     ! support: at every node, or at the one node of its face; and the
-    ! design's coefficients, each at its node
+    ! capacities of the points, each by the image at its middle
     allocate(unknowns(size(solution % name) + 1, P), source=0)
-    do k = 0, point_count
-       owner = owning_image(rank(k), capacity(1:P - 1), resolution)
+    do k = 1, point_count
+       owner = owning_image((rank(k - 1) + rank(k)) / 2.0_dp, capacity(1:P - 1), resolution)
        unknowns(size(solution % name) + 1, owner) = unknowns(size(solution % name) + 1, owner) + 1
     end do
     do u = 1, size(solution % name)
@@ -388,11 +461,9 @@ contains
        end do
     end do
 
-    ! the multipliers of the faces, and the energy
-    chosen = solution % fields(['nu_0'])
-    nu(1)  = chosen % value(1, 1)
-    chosen = solution % fields(['nu_1'])
-    nu(2)  = chosen % value(1, 1)
+    ! the multipliers of the capacity, and the energy
+    chosen = solution % fields(['nu'])
+    nu     = [(chosen % value(1, k), k = 1, chosen % num_components())]
     functional = energy % at(solution)
     allocate(E(functional % num_points() * functional % num_components()))
     call functional % values(E)
@@ -404,8 +475,8 @@ contains
     write(*,'(a,es10.3)')    '   |cuts - rank_distribution| ', maxval(abs(cuts - expected))
     write(*,'(a,*(f10.4))')  '   degrees of freedom owned   ', owned
     t = N / capacity(P)
-    write(*,'(a,2es12.4,a,es12.4)') '   nu_0, nu_1 ', nu, ', t^2 / 2   ', scale * t**2 / 2.0_dp
-    write(*,'(a,a8,a,*(i4))') '   unknowns by image ', 'c', '  ', unknowns(size(solution % name) + 1, :)
+    write(*,'(a,*(es12.4))') '   nu, and t^2 / 2         ', nu, scale * t**2 / 2.0_dp
+    write(*,'(a,a8,a,*(i4))') '   unknowns by image ', 'rho_xi', '  ', unknowns(size(solution % name) + 1, :)
     do u = 1, size(solution % name)
        write(*,'(a,a8,a,*(i4))') '   unknowns by image ', trim(solution % name(u)), '  ', unknowns(u, :)
     end do
@@ -416,8 +487,7 @@ contains
     write(*,'(a,2es12.4)')   '   max |lambda|, |t - N / C_P| ', maxval(abs(v)), &
          & maxval(abs(time_found - N / capacity(P)))
     if (present(pinned)) then
-       chosen = solution % fields(['kappa'])
-       kappa  = chosen % value(1, 1)
+       kappa  = nu(1) - nu(2)
        below  = program % degrees_of_freedom_below(ends(2))
        write(*,'(a,es12.4,a,es12.4)') '   kappa ', kappa, ', its closed form (t_1^2 - t_2^2) / 2 ', &
             & ((below / capacity(pinned))**2 - ((N - below) / (capacity(P) - capacity(pinned)))**2) / 2.0_dp
@@ -436,9 +506,31 @@ contains
        write(*,'(a,f10.4,a,f10.4)') '   mu_power ', chosen % value(1, 1), ', its closed form N^2 c_1 / (6 k f_1^2 C_P(f)^2) ', &
             & N**2 * c(1) / (6.0_dp * machine % power_scale * frequency(1)**2 * sum(c * frequency)**2)
     end if
+    if (present(expected_mu)) then
+       write(*,'(a,*(f10.4))') '   mu_r                       ', &
+            & [(field_value(solution, 'mu_' // achar(iachar('0') + r)), r = 1, P)]
+       write(*,'(a,*(f10.4))') '   rank_distribution''s mu_r   ', expected_mu
+    end if
     write(*,'(a,2es12.4)')   '   E and the oracle''s E       ', E(1), oracle
 
   end subroutine find_stationary_partition
+
+  !===================================================================!
+  ! Returns the value of a field of the design factor, a multiplier of
+  ! a condition on the design, by its name
+  !===================================================================!
+
+  real(dp) function field_value(solution, name) result(value)
+
+    type(discrete_field), intent(in) :: solution
+    character(len=*)    , intent(in) :: name
+
+    type(discrete_field) :: chosen
+
+    chosen = solution % fields([character(len=16) :: name])
+    value  = chosen % value(1, 1)
+
+  end function field_value
 
   !===================================================================!
   ! Returns the sum of the cubes of the frequencies, fields of the
@@ -469,12 +561,8 @@ contains
     character(len=*), intent(in) :: name
     real(dp)        , intent(in) :: length, plate_end
     select case (trim(name))
-    case ('nu_0')
-       position = 0.0_dp
-    case ('nu_1')
+    case ('nu')
        position = length
-    case ('kappa')
-       position = plate_end
     case default
        position = -1.0_dp
     end select

@@ -112,6 +112,7 @@ module operation_field
      procedure(measure_interface)     , deferred :: measure
      procedure(factor_interface)      , deferred :: design_factor
      procedure(face_measure_interface), deferred :: measure_on_face
+     procedure                                  :: cell_ends => support_cell_ends
 
   end type discrete_support
 
@@ -835,6 +836,21 @@ contains
   end function field_on_points
 
   !===================================================================!
+  ! Returns the ends of the support's cells along its one dimension of
+  ! space, ascending, one more than the cells; none where the support
+  ! has no cells of one dimension
+  !===================================================================!
+
+  pure function support_cell_ends(this) result(ends)
+
+    class(discrete_support), intent(in) :: this
+    real(dp), allocatable               :: ends(:)
+
+    allocate(ends(0))
+
+  end function support_cell_ends
+
+  !===================================================================!
   ! Returns the differential of a functional on a solution: its
   ! gradient in the jet at every point, in the layout of the
   ! solution's rule, the source of the adjoint equation, and its
@@ -957,6 +973,7 @@ contains
     logical                             :: over_nodes, moving, points_move
     type(expression_view)               :: view
     type(expression)                    :: integrand
+    type(expression), allocatable       :: steps(:)
 
     if (.not. this % is_integral()) then
        error stop 'operation_field: a functional is the integral of a field over its manifold'
@@ -1052,6 +1069,14 @@ contains
     if (order > 0) unit(1) = 1.0_dp
     if (present(density)) allocate(density(nnodes), source=0.0_dp)
     if (present(density_jet)) allocate(density_jet(nnodes, 0:expanded % num_columns() - 1), source=0.0_dp)
+
+    ! a step that reads the design: the sum cut at the roots of its
+    ! argument in each cell, and the derivative of that sum
+    steps = integrand % design_step_arguments()
+    if (size(steps) > 0) then
+       call cut_sum()
+       return
+    end if
 
     do p = 1, nnodes
        if (over_nodes) then
@@ -1174,6 +1199,220 @@ contains
     end if
 
   contains
+
+    !-----------------------------------------------------------------!
+    ! Sums a functional whose integrand has steps that read the design,
+    ! on a manifold of one dimension of space. In each cell the cell's
+    ! rule is mapped onto each interval between the roots of the
+    ! steps' arguments that lie in it, so that each step is constant on
+    ! each interval and the sum is exact where the rule is. Its partial
+    ! in the design is the derivative of that sum, the roots moving
+    ! with the design, xi*' = -g_s / g_xi, and each step constant
+    ! within its interval; its terms at the roots are the coarea
+    ! formula of the steps' derivatives,
+    !
+    !      d/ds int F H(g) = int F_s H(g) + sum over the roots of
+    !                        F g_s / |g_xi|
+    !
+    ! A root lies in the cell over whose ends H(g) changes, so that a
+    ! root at the end two cells share is counted once.
+    !-----------------------------------------------------------------!
+
+    subroutine cut_sum()
+
+      real(dp), allocatable :: cells(:), ends(:), ends_rate(:,:), at(:), fd(:), fx(:), root_rate(:)
+      real(dp)              :: a, b, x, xhat, width, f, share, root
+      integer               :: space, c, j, m, n_ends
+      logical               :: found
+
+      ! the setups of the cut: one dimension of space, an integrand of
+      ! the coordinates and the design, to the first order, on points
+      ! that do not move with the design
+      cells = solution % on % cell_ends()
+      if (size(cells) < 2) then
+         error stop 'operation_field: a step that reads the design is integrated on a manifold of one dimension of &
+              &space, where its level sets are points'
+      end if
+      if (integrand % reads_state()) then
+         error stop 'operation_field: the integrand of a step that reads the design reads the coordinates and the &
+              &design alone'
+      end if
+      if (order > 0) then
+         error stop 'operation_field: a step that reads the design is differentiated to the first order, under an &
+              &expansion of order zero'
+      end if
+      if (points_move .or. npin > 0) then
+         error stop 'operation_field: a step that reads the design is integrated on points and instants that do not &
+              &move with the design'
+      end if
+      if (over_nodes) then
+         if (allocated(solution % node_weight_derivative)) then
+            error stop 'operation_field: a step that reads the design is integrated on instants that do not move'
+         end if
+      end if
+      if (this % integrated_part == TIME_FACE) then
+         error stop 'operation_field: a step that reads the design is integrated over the manifold or its region'
+      end if
+      if (present(density) .or. present(density_jet)) then
+         error stop 'operation_field: a step that reads the design has no density at the nodes; its integral is cut'
+      end if
+      allocate(fd(nv), root_rate(nv))
+
+      do p = 1, nnodes
+
+         ! the node's weight and position, and its cell
+         if (over_nodes) then
+            if (solution % node_image(p) /= this_image()) cycle
+            measure  = solution % node_weight(p)
+            position = solution % node_position(:, p)
+         else
+            measure  = solution % on % measure(p)
+            position = solution % on % position(p)
+         end if
+         if (measure == 0.0_dp) cycle
+         space = size(position)
+         if (.not. allocated(fx)) allocate(fx(space))
+         x     = position(space)
+         c     = containing_cell(cells, x)
+         a     = cells(c)
+         b     = cells(c + 1)
+         xhat  = (x - a) / (b - a)
+         share = measure / (b - a)
+
+         ! the cell's ends and the roots within it, ascending, each with
+         ! its rate in the design
+         ends = [a]
+         if (allocated(ends_rate)) deallocate(ends_rate)
+         allocate(ends_rate(nv, size(steps) + 2), source=0.0_dp)
+         n_ends = 1
+         do j = 1, size(steps)
+            call root_in_cell(steps(j), a, b, root, root_rate, found)
+            if (.not. found) cycle
+            m = n_ends
+            do while (m > 1)
+               if (ends(m) <= root) exit
+               m = m - 1
+            end do
+            ends = [ends(1:m), root, ends(m + 1:n_ends)]
+            ends_rate(:, m + 2:n_ends + 1) = ends_rate(:, m + 1:n_ends)
+            ends_rate(:, m + 1) = root_rate
+            n_ends = n_ends + 1
+         end do
+         ends = [ends, b]
+         ends_rate(:, n_ends + 1) = 0.0_dp
+         n_ends = n_ends + 1
+
+         ! the rule mapped onto each interval, its value and its
+         ! derivative in the design
+         do m = 1, n_ends - 1
+            width = ends(m + 1) - ends(m)
+            at = position
+            at(space) = ends(m) + xhat * width
+            call integrand % gradient_at(q, values, f, g, at, fd, fx)
+            total(1) = total(1) + share * width * f
+            partial(1:nv, 0) = partial(1:nv, 0) + share * ((ends_rate(:, m + 1) - ends_rate(:, m)) * f &
+                 & + width * (fd + fx(space) * (ends_rate(:, m) + xhat * (ends_rate(:, m + 1) - ends_rate(:, m)))))
+         end do
+
+      end do
+
+      ! the sums over the owned nodes, summed over the images once
+      if (over_nodes) then
+         if (solution % nodes_divided) call co_sum(total)
+         if (solution % nodes_divided) call co_sum(partial)
+      end if
+
+    end subroutine cut_sum
+
+    !-----------------------------------------------------------------!
+    ! Returns the cell that contains the position x along space, from
+    ! the cells' ascending ends, by bisection
+    !-----------------------------------------------------------------!
+
+    pure integer function containing_cell(cells, x) result(c)
+
+      real(dp), intent(in) :: cells(:), x
+
+      integer :: low, high, middle
+
+      low  = 1
+      high = size(cells) - 1
+      do while (low < high)
+         middle = (low + high + 1) / 2
+         if (cells(middle) <= x) then
+            low = middle
+         else
+            high = middle - 1
+         end if
+      end do
+      c = low
+
+    end function containing_cell
+
+    !-----------------------------------------------------------------!
+    ! Returns the root of a step's argument g within the cell [a, b]
+    ! at the node's other coordinates, where H(g) changes over the
+    ! cell's ends, and its rate in the design, -g_s / g_xi: Newton's
+    ! steps on g confined to the bracket, a bisection where a step
+    ! leaves it, to the resolution of the arithmetic
+    !-----------------------------------------------------------------!
+
+    subroutine root_in_cell(argument, a, b, root, rate, found)
+
+      type(expression), intent(in)  :: argument
+      real(dp)        , intent(in)  :: a, b
+      real(dp)        , intent(out) :: root, rate(:)
+      logical         , intent(out) :: found
+
+      real(dp), allocatable :: here(:), slope(:), none(:)
+      real(dp)              :: low, high, g_low, g_high, g_here, next
+      integer               :: space
+
+      ! the argument at the cell's ends
+      space = size(position)
+      allocate(slope(space), none(0:ns - 1))
+      here = position
+      here(space) = a
+      call argument % gradient_at(q, values, g_low, none, here, rate, slope)
+      here(space) = b
+      call argument % gradient_at(q, values, g_high, none, here, rate, slope)
+      found = (g_low >= 0.0_dp) .neqv. (g_high >= 0.0_dp)
+      if (.not. found) return
+
+      ! the root, from the secant of the ends
+      low  = a
+      high = b
+      root = a
+      if (g_low /= 0.0_dp) then
+         root = a - g_low * (b - a) / (g_high - g_low)
+         do
+            here(space) = root
+            call argument % gradient_at(q, values, g_here, none, here, rate, slope)
+            if (g_here == 0.0_dp) exit
+            if ((g_here >= 0.0_dp) .eqv. (g_low >= 0.0_dp)) then
+               low = root
+            else
+               high = root
+            end if
+            if (high - low <= 2.0_dp * epsilon(1.0_dp) * max(abs(low), abs(high))) exit
+            next = 0.5_dp * (low + high)
+            if (slope(space) /= 0.0_dp) next = root - g_here / slope(space)
+            if (.not. (next > low .and. next < high)) next = 0.5_dp * (low + high)
+            if (next == root) exit
+            root = next
+         end do
+      end if
+
+      ! its rate in the design
+      here(space) = root
+      call argument % gradient_at(q, values, g_here, none, here, rate, slope)
+      if (slope(space) == 0.0_dp) then
+         error stop 'operation_field: a step that reads the design has a root of zero slope along space, where its &
+              &level set is not a point'
+      end if
+      rate = -rate / slope(space)
+
+    end subroutine root_in_cell
 
     !-----------------------------------------------------------------!
     ! Returns the jet at a node or a point, in the column c

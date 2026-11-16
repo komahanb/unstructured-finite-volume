@@ -309,6 +309,7 @@ module operation_manifold
      procedure :: point_of
      procedure :: instant_of
      procedure :: cell_of
+     procedure :: cell_ends => discrete_cell_ends
      procedure :: set_instants
      procedure, private :: points_formed
 
@@ -1605,6 +1606,29 @@ contains
     integer                 , intent(in) :: p
     instant_of = this % graph % member(FIRST_FACTOR, p)
   end function instant_of
+
+  !===================================================================!
+  ! Returns the ends of the cells along the one dimension of space,
+  ! ascending, one more than the cells: each cell's centre less half
+  ! its volume, and the last cell's centre and half its volume; none
+  ! on a manifold without cells of one dimension
+  !===================================================================!
+
+  pure function discrete_cell_ends(this) result(ends)
+
+    class(discrete_manifold), intent(in) :: this
+    real(dp), allocatable                :: ends(:)
+
+    integer :: n
+
+    if (this % dimension /= 1 .or. .not. allocated(this % volume)) then
+       allocate(ends(0))
+       return
+    end if
+    n    = size(this % volume)
+    ends = [this % centre(1:n) - this % volume / 2.0_dp, this % centre(n) + this % volume(n) / 2.0_dp]
+
+  end function discrete_cell_ends
 
   !===================================================================!
   ! Returns the cell of point p, its member of the cells

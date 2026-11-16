@@ -278,8 +278,8 @@ program cantilever_topology
 
   ! the material field, rho = sum_i N_i (sum_j c_ij M_j)
   c = [(omega % coordinate(trim(names(k))), k = 1, nc)]
-  basis_x = [(basis_function(x / length, material_along_x, i - 1), i = 1, mx)]
-  basis_y = [(basis_function(y / depth, material_along_y, j - 1), j = 1, my)]
+  basis_x = [(material_along_x % basis_field(x / length, i - 1), i = 1, mx)]
+  basis_y = [(material_along_y % basis_field(y / depth, j - 1), j = 1, my)]
   rho = 0.0_dp * x
   do i = 1, mx
      inner = 0.0_dp * y
@@ -450,51 +450,6 @@ contains
          &                       spread(1.0_dp, 1, degree + 1)])
 
   end function uniform
-
-  !===================================================================!
-  ! Returns the spline function N_i of a knot vector as a field of the
-  ! coordinate z, over the spans on which it is not zero. On each span
-  ! the Taylor expansion of its polynomial about the span's middle, of
-  ! the degree of the knots, is exact. The first span is open below and
-  ! the last above, so that the ends of the domain are covered.
-  !===================================================================!
-
-  function basis_function(z, knots, i) result(f)
-
-    type(continuous_field), intent(in) :: z
-    type(knot_vector)     , intent(in) :: knots
-    integer               , intent(in) :: i
-    type(continuous_field)             :: f
-
-    type(continuous_field) :: piece, window
-    real(dp), allocatable  :: jets(:,:)
-    real(dp)               :: middle
-    integer                :: k, s, q, m, factorial
-
-    q = knots % degree
-    f = 0.0_dp * z
-    do k = 1, knots % num_spans()
-       s = knots % span_knot(k)
-       if (i < s - q .or. i > s) cycle
-       middle = (knots % knot(s) + knots % knot(s + 1)) / 2.0_dp
-       jets   = knots % basis_jets(s, middle, q)
-       piece  = jets(1, i - s + q + 1) + 0.0_dp * z
-       factorial = 1
-       do m = 1, q
-          factorial = factorial * m
-          piece = piece + (jets(m + 1, i - s + q + 1) / factorial) * (z - middle)**m
-       end do
-       if (k == 1) then
-          window = 1.0_dp - heaviside(z - knots % knot(s + 1))
-       else if (k == knots % num_spans()) then
-          window = heaviside(z - knots % knot(s))
-       else
-          window = heaviside(z - knots % knot(s)) - heaviside(z - knots % knot(s + 1))
-       end if
-       f = f + window * piece
-    end do
-
-  end function basis_function
 
   !===================================================================!
   ! Returns the integral of N_i over [0, 1], (u_(i+q+1) - u_i) / (q + 1)

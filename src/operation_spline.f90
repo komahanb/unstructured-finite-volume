@@ -82,6 +82,8 @@ module operation_spline
   use view_directed_product      , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use operation_reference_element, only : quadrature_rule, mapped_point, CELL_SEGMENT, composed_jets, taylor_indices
   use operation_reference_element, only : taylor_product, factorial_of
+  use operation_field            , only : continuous_field, heaviside, operator(+), operator(-), operator(*), &
+       &                                  operator(**)
 
   implicit none
 
@@ -109,6 +111,7 @@ module operation_spline
      procedure :: inserted
      procedure :: elevated
      procedure :: contained
+     procedure :: basis_field
 
   end type knot_vector
 
@@ -423,6 +426,63 @@ contains
        if (count(other % knot == this % knot(k)) < count(this % knot == this % knot(k)) + rise) contained = .false.
     end do
   end function contained
+
+  !===================================================================!
+  ! Returns the spline function N_i of the knots as a field of the
+  ! coordinate z, or its derivative of the order given along z, over the
+  ! spans on which it is not zero. On each span the Taylor expansion of
+  ! its polynomial about the span's middle, of the degree of the knots,
+  ! is exact, and its derivative the derivative of that polynomial: the
+  ! windows of the spans contribute no measure where N_i is continuous,
+  ! up to the order q - 1 of its continuity. The first span is open
+  ! below and the last above, so that the ends of the domain are
+  ! covered.
+  !===================================================================!
+
+  function basis_field(this, z, i, order) result(f)
+
+    class(knot_vector)    , intent(in)           :: this
+    type(continuous_field), intent(in)           :: z
+    integer               , intent(in)           :: i
+    integer               , intent(in), optional :: order   ! of the derivative along z, 0 if absent
+    type(continuous_field)                       :: f
+
+    type(continuous_field) :: piece, window
+    real(dp), allocatable  :: jets(:,:)
+    real(dp)               :: middle
+    integer                :: k, s, q, m, d, factorial
+
+    ! the order of the derivative, at most the degree
+    d = 0
+    if (present(order)) d = order
+    if (d > this % degree) error stop 'operation_spline: a derivative of N_i above its degree is a measure'
+
+    ! each span on which N_i is not zero, its polynomial's derivative
+    ! about the span's middle in a window of the span
+    q = this % degree
+    f = 0.0_dp * z
+    do k = 1, this % num_spans()
+       s = this % span_knot(k)
+       if (i < s - q .or. i > s) cycle
+       middle = (this % knot(s) + this % knot(s + 1)) / 2.0_dp
+       jets   = this % basis_jets(s, middle, q)
+       piece  = jets(d + 1, i - s + q + 1) + 0.0_dp * z
+       factorial = 1
+       do m = 1, q - d
+          factorial = factorial * m
+          piece = piece + (jets(m + d + 1, i - s + q + 1) / factorial) * (z - middle)**m
+       end do
+       if (k == 1) then
+          window = 1.0_dp - heaviside(z - this % knot(s + 1))
+       else if (k == this % num_spans()) then
+          window = heaviside(z - this % knot(s))
+       else
+          window = heaviside(z - this % knot(s)) - heaviside(z - this % knot(s + 1))
+       end if
+       f = f + window * piece
+    end do
+
+  end function basis_field
 
   !===================================================================!
   ! Creates a patch: a knot vector along each parameter, the control

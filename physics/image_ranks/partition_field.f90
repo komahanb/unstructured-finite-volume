@@ -23,7 +23,8 @@
 !
 ! Its stationary point is rho = C_P W(xi) / N, so that each image's
 ! degrees of freedom are N c_r / C_P, the load of rank_distribution's
-! speeds; nu_0 = -nu_1 = C_P / N; E = C_P^2 / (2 N). The rank-axis
+! speeds; nu_0 = -nu_1 = C_P / N; E = C_P^2 / (2 N). An absent image
+! is an image of speed zero, whose interval has no length. The rank-axis
 ! density n(sigma) of rank_distribution is the derivative of the
 ! inverse of this map: the one Lagrangian pulled back.
 !=====================================================================!
@@ -55,6 +56,10 @@ program partition_field
 
   ! speeds 1, 2, 1, 1, the metric of the machine's space
   call partitioned([1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp], [144.0_dp, 432.0_dp, 576.0_dp])
+
+  ! an absent image, of speed zero: its interval of the machine's space
+  ! has no length, and it owns nothing
+  call partitioned([1.0_dp, 0.0_dp, 1.0_dp, 1.0_dp], [240.0_dp, 240.0_dp, 480.0_dp])
 
 contains
 

@@ -84,7 +84,23 @@
 ! field's E has a kink in it, t falling there from 225 to 170: the
 ! multipliers are those of the one side, mu_2 = 362.1 / 15 = 24.1
 ! from image 1's slope, against the oracle's 27.5, the mean of the
-! two sides.
+! two sides: the field's multipliers there are one of a set, the
+! subdifferential of its E, chosen by the side its iterate came from.
+!
+! A body undivided on an image is two conditions on the capacities,
+! rho at the body's ends within the image's interval; the plate on
+! image 2 gives the oracle's cuts 60, 280 and 500 and E = 74400.
+! Migration is int a (W - s_r^0) w (1 - H(rho - C_r)) + a s_r^0^2 / 2,
+! exact on each point; it finds 140.34, 317.27 and 512.05 against the
+! oracle's 139.05, 317.14 and 512.38, its times jumping within points
+! 15, 25 and 33 under one capacity each. The exchange, the second
+! phase and the makespan are stated and not yet verified: where t
+! jumps within a point, neighbouring points have unequal capacities,
+! and a cut's rate -w / rho_xi jumps as its level set crosses their
+! ends, so that the objective is not differentiable there; the design
+! iteration on the exchange stalls at 153.39, 323.99 and 512.50,
+! against 150, 320 and 510, and on the second phase and the makespan
+! the dual method of the design's inequalities does not settle.
 !
 ! The frequencies f_r of the images, a design, multiply each image's
 ! capacity, C_P(f) = sum of c_r f_r, under the machine's power cap
@@ -130,12 +146,15 @@ program partition_field
   use operation_minimization  , only : discrete_minimizer
   use distribution_program    , only : program_demand, beam_plate_solid
   use distribution_machine    , only : machine_supply, uniform_machine
+  use distribution_catalogue  , only : any_objective, migration_cost
+  use distribution_lagrangian , only : partition_lagrangian
 
   implicit none
 
-  type(program_demand) :: demand
-  real(dp)             :: N
-  integer              :: P, k
+  type(program_demand)       :: demand
+  type(partition_lagrangian) :: L_rho
+  real(dp)                   :: N
+  integer                    :: P, k
 
   ! the program: a beam, a plate and a solid
   demand = beam_plate_solid()
@@ -175,6 +194,17 @@ program partition_field
   call find_stationary_partition(demand, machine_supply(speed=[(1.0_dp, k = 1, 4)], memory=[(650.0_dp, k = 1, 4)]), &
        &                         [225.0_dp, 395.0_dp, 557.5_dp], expected_mu=[0.0_dp, 27.5_dp, 29.375_dp, 29.375_dp])
 
+  ! the program's plate undivided on image 2: rho at the plate's ends
+  ! within image 2's interval, two conditions on the capacities
+  call find_stationary_partition(demand, uniform_machine(4), [60.0_dp, 280.0_dp, 500.0_dp], undivided=[2, 2])
+
+  ! the program's previous cuts against the machine's time of a degree
+  ! of freedom moved, against the closed form of rank_distribution
+  L_rho = partition_lagrangian('migration', beam_plate_solid(before=[100.0_dp, 300.0_dp, 500.0_dp]), &
+       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], move_time=1.0_dp), &
+       &                       objectives=[any_objective(migration_cost())])
+  call find_stationary_partition(L_rho % program, L_rho % machine, L_rho % cuts_after_migration())
+
 contains
 
   !===================================================================!
@@ -186,13 +216,17 @@ contains
   ! energy
   !===================================================================!
 
-  subroutine find_stationary_partition(program, machine, expected, pinned, expected_mu)
+  subroutine find_stationary_partition(program, machine, expected, pinned, expected_mu, undivided, phase_weight, &
+       &                               makespan_bound)
 
     type(program_demand), intent(in)           :: program
     type(machine_supply), intent(in)           :: machine
     real(dp)            , intent(in)           :: expected(:)
     integer             , intent(in), optional :: pinned          ! the level set pinned at the plate's end
     real(dp)            , intent(in), optional :: expected_mu(:)  ! rank_distribution's multipliers of the memory
+    integer             , intent(in), optional :: undivided(2)    ! a body, and the image it lies on whole
+    real(dp)            , intent(in), optional :: phase_weight    ! beta, of the second phase's energy
+    logical             , intent(in), optional :: makespan_bound  ! the epigraph of the largest time
 
     type(continuous_manifold)   :: omega
     type(discrete_manifold)     :: omega_h
@@ -200,8 +234,12 @@ contains
     type(continuous_field), allocatable :: share(:)
     type(continuous_field)      :: below_share, above_share
     type(continuous_residual)   :: law, capacity_law, power, order
-    type(continuous_residual), allocatable :: memory_law(:)
-    type(continuous_field)      :: memory_density, inside
+    type(continuous_residual), allocatable :: memory_law(:), phase_law(:), time_law(:)
+    type(continuous_residual)   :: body_law
+    type(continuous_field)      :: memory_density, phase_density, load_density, density, demand_below, objective
+    type(continuous_field)      :: bound
+    type(continuous_field), allocatable :: inside(:), work(:)
+    real(dp), allocatable       :: start_cuts(:)
     character(len=16)           :: mu_name
     type(discrete_minimizer)    :: M_h
     type(continuous_lagrangian) :: L
@@ -216,7 +254,7 @@ contains
     real(dp)         , allocatable :: design_starts(:)
     integer                     :: P, point_count, j, k, r, b, owner, u
     integer , allocatable       :: unknowns(:,:)
-    logical                     :: controlled
+    logical                     :: controlled, met
 
     ! the machine's space: each image's capacity, zero where it is
     ! absent, and the cumulative capacities
@@ -267,6 +305,22 @@ contains
     if (controlled) then
        design_names  = [design_names, frequency_names]
        design_starts = [design_starts, frequency]
+    end if
+
+    ! the epigraphs' design variables: each image's second-phase work
+    ! V_r, and the time bound T, from the pairing's cuts
+    start_cuts = [0.0_dp, (N * capacity(r) / capacity(P), r = 1, P)]
+    if (present(phase_weight)) then
+       do r = 1, P
+          write(mu_name, '(a,i0)') 'V_', r
+          design_names  = [design_names, mu_name]
+          design_starts = [design_starts, work_below(program, start_cuts(r + 1)) - work_below(program, start_cuts(r))]
+       end do
+    end if
+    if (present(makespan_bound)) then
+       mu_name       = 'T'
+       design_names  = [design_names, mu_name]
+       design_starts = [design_starts, N / capacity(P)]
     end if
 
     ! the points' manifold, one node a point's end, with its design
@@ -322,17 +376,75 @@ contains
        capacity_law = continuous_residual(omega % design(), [above_share - capacity(P)], inequality=.true.)
     end if
 
-    ! Euler's scalar, rank_distribution's objective on the points, and
-    ! the Lagrangian
-    energy = integral(w * w / (2.0_dp * slope), over=omega)
+    ! Euler's scalar, rank_distribution's objective on the points
+    load_density = w * w / (2.0_dp * slope)
     if (controlled) then
        controlled_capacity = c(1) * omega % coordinate('f1')
        do r = 2, P
           controlled_capacity = controlled_capacity + c(r) * omega % coordinate(trim(frequency_names(r)))
        end do
-       energy = integral(capacity(P) / controlled_capacity * w * w / (2.0_dp * slope), over=omega)
+       load_density = capacity(P) / controlled_capacity * load_density
     end if
-    L      = energy + law % multiplier('lambda') * law + capacity_law % multiplier('nu') * capacity_law
+    energy  = integral(load_density, over=omega)
+    density = load_density
+
+    ! the image of each point, by the steps of rho: one on image r,
+    ! between the level sets C_(r-1) and C_r, zero elsewhere
+    if (allocated(machine % memory) .or. present(phase_weight) .or. present(makespan_bound)) then
+       allocate(inside(P))
+       do r = 1, P
+          inside(r) = 1.0_dp + 0.0_dp * xi
+          if (r > 1) inside(r) = heaviside(rho - capacity(r - 1))
+          if (r < P) inside(r) = inside(r) - heaviside(rho - capacity(r))
+       end do
+    end if
+
+    ! the values a cut exposes, against the machine's time of one
+    ! value: alpha s_r below each cut, s_r = int w (1 - H(rho - C_r))
+    if (machine % exchange_time > 0.0_dp) then
+       do r = 1, P - 1
+          density = density + machine % exchange_time * program % exposed * w * (1.0_dp - heaviside(rho - capacity(r)))
+       end do
+    end if
+
+    ! the previous cuts s_r^0, against the machine's time of a degree of
+    ! freedom moved: a (s_r - s_r^0)^2 / 2 = int a (W - s_r^0) w
+    ! (1 - H(rho - C_r)) + a s_r^0^2 / 2, W the degrees of freedom below
+    ! xi, an integrand of no step but rho's, linear on each point, so
+    ! that the rule mapped between the roots is exact; the constant is
+    ! no part of the objective
+    if (machine % move_time > 0.0_dp .and. allocated(program % before)) then
+       demand_below = real(program % dofs(1), dp) * xi
+       do b = 1, size(ends)
+          demand_below = demand_below + real(program % dofs(b + 1) - program % dofs(b), dp) * (xi - ends(b)) &
+               &       * heaviside(xi - ends(b))
+       end do
+       do r = 1, P - 1
+          density = density + machine % move_time * (demand_below - program % before(r)) * w &
+               &  * (1.0_dp - heaviside(rho - capacity(r)))
+       end do
+    end if
+
+    ! the second phase, beta V_r^2 / (2 c_r) on each image, by the
+    ! epigraph of its work V_r
+    if (present(phase_weight)) then
+       allocate(work(P))
+       do r = 1, P
+          write(mu_name, '(a,i0)') 'V_', r
+          work(r) = omega % coordinate(trim(mu_name))
+          density = density + phase_weight * work(r) * work(r) / (2.0_dp * c(r) * length)
+       end do
+    end if
+
+    ! the makespan, the time bound T
+    if (present(makespan_bound)) then
+       bound   = omega % coordinate('T')
+       density = density + bound / length
+    end if
+
+    ! the objective, one integral, and the Lagrangian
+    objective = integral(density, over=omega)
+    L         = objective + law % multiplier('lambda') * law + capacity_law % multiplier('nu') * capacity_law
 
     ! the order of the images along the points: rho never decreases,
     ! -rho_xi_k <= 0, the field form of the rank axis's ordered cuts;
@@ -362,14 +474,59 @@ contains
        end do
        allocate(memory_law(P))
        do r = 1, P
-          inside = 1.0_dp + 0.0_dp * xi
-          if (r > 1) inside = heaviside(rho - capacity(r - 1))
-          if (r < P) inside = inside - heaviside(rho - capacity(r))
           memory_law(r) = continuous_residual(omega % design(), &
-               &          [integral(memory_density * inside - machine % memory(r) / length, over=omega)], inequality=.true.)
+               &          [integral(memory_density * inside(r) - machine % memory(r) / length, over=omega)], &
+               &          inequality=.true.)
           write(mu_name, '(a,i0)') 'mu_', r
           L = L + memory_law(r) % multiplier(trim(mu_name)) * memory_law(r)
        end do
+    end if
+
+    ! the second phase's work on image r, the integral of its density
+    ! v w between the level sets, at most V_r, its multiplier
+    ! mu_phase_r = beta V_r / c_r
+    if (present(phase_weight)) then
+       phase_density = program % phase(1) * real(program % dofs(1), dp) + 0.0_dp * xi
+       do b = 1, size(ends)
+          phase_density = phase_density + (program % phase(b + 1) * real(program % dofs(b + 1), dp) &
+               &        - program % phase(b) * real(program % dofs(b), dp)) * heaviside(xi - ends(b))
+       end do
+       allocate(phase_law(P))
+       do r = 1, P
+          phase_law(r) = continuous_residual(omega % design(), &
+               &         [integral(phase_density * inside(r) - work(r) / length, over=omega)], inequality=.true.)
+          write(mu_name, '(a,i0)') 'mu_phase_', r
+          L = L + phase_law(r) % multiplier(trim(mu_name)) * phase_law(r)
+       end do
+    end if
+
+    ! each image's time, its degrees of freedom over its speed, at most
+    ! the bound T, its multiplier mu_time_r
+    if (present(makespan_bound)) then
+       allocate(time_law(P))
+       do r = 1, P
+          time_law(r) = continuous_residual(omega % design(), &
+               &        [integral(w * inside(r) / c(r) - bound / length, over=omega)], inequality=.true.)
+          write(mu_name, '(a,i0)') 'mu_time_', r
+          L = L + time_law(r) % multiplier(trim(mu_name)) * time_law(r)
+       end do
+    end if
+
+    ! a body undivided on an image: rho at the body's ends within the
+    ! image's interval, C_(q-1) <= rho(xi_(b-1)) and rho(xi_b) <= C_q,
+    ! two conditions on the capacities, mu_body
+    if (present(undivided)) then
+       below_share = 0.0_dp * share(0)
+       above_share = 0.0_dp * share(0)
+       do k = 0, point_count - 1
+          if (undivided(1) > 1) then
+             if (real(k, dp) < ends(undivided(1) - 1)) below_share = below_share + share(k)
+          end if
+          if (real(k, dp) < ends(undivided(1))) above_share = above_share + share(k)
+       end do
+       body_law = continuous_residual(omega % design(), [capacity(undivided(2) - 1) - below_share, &
+            &                         above_share - capacity(undivided(2))], inequality=.true.)
+       L        = L + body_law % multiplier('mu_body') * body_law
     end if
 
     ! its discrete counterpart, from the time of the pairing without
@@ -383,7 +540,7 @@ contains
     estimate = rest % discretize(omega_h)
     M_h      = discrete_minimizer(L_h, newton(dense_direct()), design_iterations=200, &
          &                        design_tolerance=1.0e-13_dp * (N / capacity(P))**2 / 2.0_dp)
-    call L_h % minimize(estimate, solution, by=M_h)
+    call L_h % minimize(estimate, solution, by=M_h, converged=met)
 
     ! the frequencies found, and the levels of the controlled machine in
     ! the measured machine's capacity, C_P C_r(f) / C_P(f)
@@ -471,6 +628,7 @@ contains
     write(*,'(a,i0,a,*(f6.2))') ' P = ', P, ', speeds ', c
     write(*,'(a,es10.3)')    '   |rho - C_P W / N|          ', &
          & maxval([(abs(rank(j) - capacity(P) * program % degrees_of_freedom_below(at(j)) / N), j = 0, point_count)])
+    if (.not. met) write(*,'(a)') '   the design iteration ended short of its stop; the design is its last accepted'
     write(*,'(a,*(f10.4))')  '   level sets as cuts         ', cuts
     write(*,'(a,es10.3)')    '   |cuts - rank_distribution| ', maxval(abs(cuts - expected))
     write(*,'(a,*(f10.4))')  '   degrees of freedom owned   ', owned
@@ -506,6 +664,24 @@ contains
        write(*,'(a,f10.4,a,f10.4)') '   mu_power ', chosen % value(1, 1), ', its closed form N^2 c_1 / (6 k f_1^2 C_P(f)^2) ', &
             & N**2 * c(1) / (6.0_dp * machine % power_scale * frequency(1)**2 * sum(c * frequency)**2)
     end if
+    if (present(undivided)) then
+       chosen = solution % fields(['mu_body'])
+       write(*,'(a,*(es12.4))') '   mu_body                    ', (chosen % value(1, k), k = 1, 2)
+    end if
+    if (present(phase_weight)) then
+       write(*,'(a,*(f10.4))') '   V_r                        ', &
+            & [(field_value(solution, 'V_' // achar(iachar('0') + r)), r = 1, P)]
+       write(*,'(a,*(f10.4))') '   mu_phase_r                 ', &
+            & [(field_value(solution, 'mu_phase_' // achar(iachar('0') + r)), r = 1, P)]
+       write(*,'(a,*(f10.4))') '   beta V_r / c_r             ', &
+            & [(phase_weight * field_value(solution, 'V_' // achar(iachar('0') + r)) / c(r), r = 1, P)]
+    end if
+    if (present(makespan_bound)) then
+       write(*,'(a,f10.4)')    '   T                          ', field_value(solution, 'T')
+       write(*,'(a,*(f10.4))') '   mu_time_r                  ', &
+            & [(field_value(solution, 'mu_time_' // achar(iachar('0') + r)), r = 1, P)]
+       write(*,'(a,*(f10.4))') '   c_r / sum of c             ', c / sum(c)
+    end if
     if (present(expected_mu)) then
        write(*,'(a,*(f10.4))') '   mu_r                       ', &
             & [(field_value(solution, 'mu_' // achar(iachar('0') + r)), r = 1, P)]
@@ -514,6 +690,30 @@ contains
     write(*,'(a,2es12.4)')   '   E and the oracle''s E       ', E(1), oracle
 
   end subroutine find_stationary_partition
+
+  !===================================================================!
+  ! Returns the second-phase work of the degrees of freedom below s,
+  ! each body's work per degree of freedom times its degrees of freedom
+  ! below s
+  !===================================================================!
+
+  real(dp) function work_below(program, s) result(work)
+
+    type(program_demand), intent(in) :: program
+    real(dp)            , intent(in) :: s
+
+    real(dp) :: below, count
+    integer  :: b
+
+    below = 0.0_dp
+    work  = 0.0_dp
+    do b = 1, size(program % counts)
+       count = min(max(s - below, 0.0_dp), real(program % counts(b) * program % dofs(b), dp))
+       work  = work + program % phase(b) * count
+       below = below + real(program % counts(b) * program % dofs(b), dp)
+    end do
+
+  end function work_below
 
   !===================================================================!
   ! Returns the value of a field of the design factor, a multiplier of

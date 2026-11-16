@@ -13,7 +13,8 @@
 ! and a solid, or a fine mesh beside a coarse one, differ only in w.
 ! There are N = int_0^1 w(xi) dxi of them in all. The unknown rho(xi)
 ! is the coordinate along the axis of the image ranks [0, P]; image r
-! owns the points with rho in [r - 1, r).
+! owns the points with rho in [r - 1, r), a point on a boundary rho = r
+! the image above it.
 !
 ! The distribution is the minimum of
 !
@@ -82,7 +83,7 @@ contains
     type(discrete_lagrangian)   :: L_h
     type(discrete_field)        :: estimate, solution, chosen, functional
     real(dp), allocatable       :: v(:), position(:), at(:), rank(:), work(:), share(:), E(:)
-    real(dp)                    :: N, spaced(num_cells + 1), nu(2), largest
+    real(dp)                    :: N, spaced(num_cells + 1), nu(2), largest, resolution
     integer , allocatable       :: owner(:)
     integer                     :: j, k
 
@@ -128,13 +129,18 @@ contains
     end do
 
     ! image r owns the points with rho in [r - 1, r); each point
-    ! carries the degrees of freedom of its half cells
+    ! carries the degrees of freedom of its half cells. The solve
+    ! resolves rho to the arithmetic's epsilon times its scale P times
+    ! the condition of its rows, n^2 w_max / w_min; a point within that
+    ! of an integer r lies on the boundary of two images, which belongs
+    ! to the image above it, so that rounding decides no owner
     N = densities(1) * breaks(1) + densities(2) * (breaks(2) - breaks(1)) + densities(3) * (1.0_dp - breaks(2))
+    resolution = epsilon(1.0_dp) * real(P, dp) * real(num_cells, dp)**2 * maxval(densities) / minval(densities)
     call sorted(at, rank)
     allocate(owner(size(at)), source=0)
     allocate(work(size(at)), share(P), source=0.0_dp)
     do j = 1, size(at)
-       owner(j) = min(P, int(rank(j)) + 1)
+       owner(j) = min(P, int(rank(j) + resolution) + 1)
        work(j)  = mass(at, j)
     end do
     share = 0.0_dp

@@ -1,0 +1,180 @@
+!=====================================================================!
+! The partition as a field on the manifold of the points.
+!
+! The points of a discretization, a beam, a plate and a solid of 10,
+! 12 and 20 points with 6, 15 and 24 degrees of freedom, lie along the
+! axis xi in [0, 42], one unit a point, with w(xi) degrees of freedom
+! per unit, N = 720 in all. The partition is the field rho(xi), the map
+! from the points' manifold to the machine's: the axis of the ranks
+! [0, C_P], cut at the cumulative capacities C_r = c_1 + ... + c_r, so
+! that image r owns the points whose rho lies in [C_(r-1), C_r). The
+! speeds are the metric of the machine's space; the cuts of
+! rank_distribution are the level sets rho = C_r, counted in degrees
+! of freedom, s_r = W(xi) where rho(xi) = C_r.
+!
+! The hierarchy: rho is the unknown of the partition Lagrangian and
+! the design of the computation the physics runs on; its multipliers
+! nu are read by the computation as the capacity per degree of
+! freedom.
+!
+!      E[rho] = int_0^42 rho_xi^2 / (2 w) dxi
+!      law      -(rho_xi / w)_xi = 0                       lambda(xi)
+!      faces    rho(0) = 0, rho(42) = C_P                  nu_0, nu_1
+!
+! Its stationary point is rho = C_P W(xi) / N, so that each image's
+! degrees of freedom are N c_r / C_P, the load of rank_distribution's
+! speeds; nu_0 = -nu_1 = C_P / N; E = C_P^2 / (2 N). The rank-axis
+! density n(sigma) of rank_distribution is the derivative of the
+! inverse of this map: the one Lagrangian pulled back.
+!=====================================================================!
+
+program partition_field
+
+  use util_precision          , only : dp
+  use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, nodes
+  use operation_field         , only : continuous_field, discrete_field, integral, heaviside
+  use operation_field         , only : operator(+), operator(-), operator(*), operator(/)
+  use operation_lagrangian    , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
+       &                               operator(+), operator(*)
+  use operation_family        , only : dirk, chain
+  use operation_finite_element, only : finite_element
+
+  implicit none
+
+  ! the bodies: their points and their degrees of freedom per point
+  integer , parameter :: counts(3) = [10, 12, 20], dofs(3) = [6, 15, 24]
+  real(dp), parameter :: ends(2)   = [10.0_dp, 22.0_dp], length = 42.0_dp
+
+  integer :: P, k
+
+  ! the uniform distribution on two, three and four images, against
+  ! rank_distribution's cuts
+  do P = 2, 4
+     call partitioned([(1.0_dp, k = 1, P)], [(real(k, dp) * 720.0_dp / real(P, dp), k = 1, P - 1)])
+  end do
+
+  ! speeds 1, 2, 1, 1, the metric of the machine's space
+  call partitioned([1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp], [144.0_dp, 432.0_dp, 576.0_dp])
+
+contains
+
+  !===================================================================!
+  ! States the partition Lagrangian on the points' manifold for images
+  ! of speeds c, minimizes it, and prints the level sets rho = C_r as
+  ! cuts in degrees of freedom against rank_distribution's, the
+  ! degrees of freedom each image owns, the multipliers and the energy
+  !===================================================================!
+
+  subroutine partitioned(c, expected)
+
+    real(dp), intent(in) :: c(:), expected(:)
+
+    type(continuous_manifold)   :: omega
+    type(discrete_manifold)     :: omega_h
+    type(continuous_field)      :: xi, w, rho, q, energy, rest
+    type(continuous_residual)   :: law, left, right
+    type(continuous_lagrangian) :: L
+    type(discrete_lagrangian)   :: L_h
+    type(discrete_field)        :: estimate, solution, chosen, functional
+    real(dp), allocatable       :: v(:), position(:), E(:)
+    real(dp)                    :: capacity(0:size(c)), at(0:42), rank(0:42), cuts(size(c) - 1), owned(size(c))
+    real(dp)                    :: nu(2), N, middle
+    integer                     :: P, j, r, b, owner
+
+    ! the machine's space: the cumulative capacities
+    P = size(c)
+    capacity(0) = 0.0_dp
+    do r = 1, P
+       capacity(r) = capacity(r - 1) + c(r)
+    end do
+    N = real(sum(counts * dofs), dp)
+
+    ! the points' manifold, one node a point's end
+    omega   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region(interval(0.0_dp, length)))
+    omega_h = omega % discretize(time=points(2), space=nodes(points([(real(j, dp), j = 0, 42)]), 1))
+    xi      = omega % coordinate('x')
+
+    ! the degrees of freedom per unit along the points
+    w = real(dofs(1), dp) + real(dofs(2) - dofs(1), dp) * heaviside(xi - ends(1)) &
+         &                + real(dofs(3) - dofs(2), dp) * heaviside(xi - ends(2))
+
+    ! the partition field, its law and its faces
+    rho   = omega % unknown('rho')
+    q     = rho % derivative([xi]) / w
+    law   = continuous_residual(omega, [0.0_dp - q % derivative([xi])])
+    left  = continuous_residual(omega % boundary(xi, 0.0_dp), [rho - 0.0_dp])
+    right = continuous_residual(omega % boundary(xi, length), [rho - capacity(P)])
+
+    ! Euler's scalar and the Lagrangian
+    energy = integral(q * q * w / 2.0_dp, over=omega)
+    L      = energy + law % multiplier('lambda') * law + left % multiplier('nu_0') * left &
+         & + right % multiplier('nu_1') * right
+
+    ! its discrete counterpart, from a linear estimate
+    L_h      = L % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=finite_element(degree=1))
+    rest     = continuous_field(omega, [capacity(P) * xi / length])
+    estimate = rest % discretize(omega_h)
+    call L_h % minimize(estimate, solution)
+
+    ! the field at the last instant, by the position of its nodes
+    chosen = solution % fields(['rho'])
+    allocate(v(chosen % num_points()))
+    call chosen % values(v)
+    do j = 1, size(v)
+       position = chosen % on % position(j)
+       if (abs(position(1) - 1.0_dp) > 1.0e-12_dp) cycle
+       k       = nint(position(2))
+       at(k)   = position(2)
+       rank(k) = v(j)
+    end do
+
+    ! the level sets rho = C_r, as cuts in degrees of freedom
+    do r = 1, P - 1
+       j       = count(rank(1:42) < capacity(r))
+       middle  = at(j) + (capacity(r) - rank(j)) / (rank(j + 1) - rank(j))
+       cuts(r) = cumulative(middle)
+    end do
+
+    ! the owner of each point, the field at its middle
+    owned = 0.0_dp
+    j = 0
+    do b = 1, 3
+       do k = 1, counts(b)
+          j      = j + 1
+          middle = (rank(j - 1) + rank(j)) / 2.0_dp
+          owner  = 1 + count(capacity(1:P - 1) <= middle)
+          owned(owner) = owned(owner) + real(dofs(b), dp)
+       end do
+    end do
+
+    ! the multipliers of the faces, and the energy
+    chosen = solution % fields(['nu_0'])
+    nu(1)  = chosen % value(chosen % num_points(), 1)
+    chosen = solution % fields(['nu_1'])
+    nu(2)  = chosen % value(chosen % num_points(), 1)
+    functional = energy % at(solution)
+    allocate(E(functional % num_points()))
+    call functional % values(E)
+
+    write(*,'(a,i0,a,*(f6.2))') ' P = ', P, ', speeds ', c
+    write(*,'(a,es10.3)')    '   |rho - C_P W / N|          ', &
+         & maxval([(abs(rank(j) - capacity(P) * cumulative(at(j)) / N), j = 0, 42)])
+    write(*,'(a,*(f10.4))')  '   level sets as cuts         ', cuts
+    write(*,'(a,es10.3)')    '   |cuts - rank_distribution| ', maxval(abs(cuts - expected))
+    write(*,'(a,*(f10.4))')  '   degrees of freedom owned   ', owned
+    write(*,'(a,2es12.4,a,es12.4)') '   nu_0, nu_1 ', nu, ', C_P / N ', capacity(P) / N
+    write(*,'(a,2es12.4)')   '   E and C_P^2 / (2 N)        ', E(1), capacity(P)**2 / (2.0_dp * N)
+
+  end subroutine partitioned
+
+  !===================================================================!
+  ! Returns W(xi), the degrees of freedom on [0, xi]
+  !===================================================================!
+
+  pure real(dp) function cumulative(x)
+    real(dp), intent(in) :: x
+    cumulative = dofs(1) * min(x, ends(1)) + dofs(2) * max(0.0_dp, min(x, ends(2)) - ends(1)) &
+         &     + dofs(3) * max(0.0_dp, x - ends(2))
+  end function cumulative
+
+end program partition_field

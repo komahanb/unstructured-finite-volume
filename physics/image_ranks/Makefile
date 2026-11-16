@@ -19,7 +19,7 @@ endif
 F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
 LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
-PROGRAMS = rank_distribution
+PROGRAMS = rank_distribution partition_field
 
 # the catalogue of objectives and constraints of the distribution Lagrangian
 CATALOGUE = distribution_catalogue.o

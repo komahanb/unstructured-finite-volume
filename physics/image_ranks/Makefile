@@ -21,10 +21,15 @@ LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
 PROGRAMS = rank_distribution
 
+# the terms of the distribution Lagrangian, one model a type
+TERMS = distribution_terms.o
+
 all: $(PROGRAMS)
 
-$(PROGRAMS): %: %.o $(LIB)/libufvm.a
-	$(F90) $< -o $@ $(LDFLAGS)
+$(PROGRAMS): %: %.o $(TERMS) $(LIB)/libufvm.a
+	$(F90) $< $(TERMS) -o $@ $(LDFLAGS)
+
+rank_distribution.o: $(TERMS)
 
 clean:
 	@rm -f *.o *.mod *.so $(PROGRAMS) variant.stamp

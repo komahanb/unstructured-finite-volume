@@ -64,7 +64,7 @@ program rank_distribution
   use util_precision          , only : dp
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, nodes, &
        &                               parameter
-  use operation_field         , only : continuous_field, discrete_field, integral, sqrt
+  use operation_field         , only : continuous_field, discrete_field, integral
   use operation_field         , only : operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian    , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
        &                               operator(+), operator(*), minimize_together
@@ -74,6 +74,8 @@ program rank_distribution
   use operation_newton        , only : newton
   use operation_dense_direct  , only : dense_direct
   use operation_minimization  , only : discrete_minimizer
+  use distribution_terms      , only : ranked_image, term_entry, preference, memory_cap, whole_body, absent_image, &
+       &                               exchange, migration, second_phase
 
   implicit none
 
@@ -91,18 +93,9 @@ program rank_distribution
   !-------------------------------------------------------------------!
 
   type :: setting
-     character(len=24)     :: name   = ''
-     real(dp), allocatable :: speeds(:)          ! c_r
-     real(dp), allocatable :: caps(:)            ! M_r, no law where absent
-     real(dp)              :: density(3) = 0.0_dp ! memory per degree of freedom
-     integer               :: pinned = 0         ! the cut a preference pins
-     real(dp)              :: at     = 0.0_dp    ! its value
-     logical               :: whole  = .false.   ! the plate on image 2
-     real(dp)              :: alpha  = 0.0_dp    ! time of one value exchanged
-     real(dp)              :: beta   = 0.0_dp    ! weight of the second phase
-     real(dp)              :: moved  = 0.0_dp    ! time of one degree moved
-     real(dp), allocatable :: before(:)          ! s^0, the cuts before
-     integer               :: absent = 0         ! an image without capacity
+     character(len=24)             :: name = ''
+     real(dp)        , allocatable :: speeds(:)   ! c_r
+     type(term_entry), allocatable :: terms(:)    ! the models of the scenario
   end type setting
 
   !-------------------------------------------------------------------!
@@ -116,7 +109,7 @@ program rank_distribution
   end type machine
 
   real(dp)      :: N, ends(2)
-  type(setting) :: case
+  real(dp)      :: before(3)
   type(machine) :: hardware
   integer       :: P, k
   character(len=16) :: argument
@@ -135,23 +128,34 @@ program rank_distribution
   ! the uniform distribution on two, three and four images
   if (.not. alone) then
   do P = 2, 4
-     call distributed(P, setting('uniform', speeds=unit(P)), [(real(k, dp) * N / real(P, dp), k = 1, P - 1)])
+     call distributed(P, setting('uniform', unit(P)), [(real(k, dp) * N / real(P, dp), k = 1, P - 1)])
   end do
 
-  ! each scenario on four images, against its closed form
+  ! each scenario on four images, a list of models, against its closed form
   P = 4
-  call distributed(P, setting('speeds', speeds=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]), [144.0_dp, 432.0_dp, 576.0_dp])
-  call distributed(P, setting('preference', speeds=unit(P), pinned=1, at=ends(2)), [240.0_dp, 400.0_dp, 560.0_dp])
-  call distributed(P, setting('memory', speeds=unit(P), caps=[(650.0_dp, k = 1, P)], density=memory), &
+  call distributed(P, setting('speeds', [1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]), [144.0_dp, 432.0_dp, 576.0_dp])
+
+  call distributed(P, setting('preference', unit(P), [term_entry(preference(cut=1, at=ends(2)))]), &
+       & [240.0_dp, 400.0_dp, 560.0_dp])
+
+  call distributed(P, setting('memory', unit(P), [term_entry(memory_cap([(650.0_dp, k = 1, P)], memory, ends))]), &
        & [225.0_dp, 395.0_dp, 557.5_dp])
-  call distributed(P, setting('a body whole', speeds=unit(P), whole=.true.), [60.0_dp, 280.0_dp, 500.0_dp])
-  call distributed(P, setting('communication', speeds=unit(P), alpha=20.0_dp), [150.0_dp, 320.0_dp, 510.0_dp])
-  call distributed(P, setting('a second phase', speeds=unit(P), beta=1.0_dp), [135.0_dp, 330.0_dp, 525.0_dp])
 
-  case = setting('migration', speeds=unit(P), moved=1.0_dp, before=[100.0_dp, 300.0_dp, 500.0_dp])
-  call distributed(P, case, migrated(case % before, case % moved))
+  call distributed(P, setting('a body whole', unit(P), [term_entry(whole_body(image=2, first=ends(1), last=ends(2)))]), &
+       & [60.0_dp, 280.0_dp, 500.0_dp])
 
-  call distributed(P, setting('an absent image', speeds=unit(P), absent=2), [240.0_dp, 240.0_dp, 480.0_dp])
+  call distributed(P, setting('communication', unit(P), [term_entry(exchange(alpha=20.0_dp))]), &
+       & [150.0_dp, 320.0_dp, 510.0_dp])
+
+  call distributed(P, setting('a second phase', unit(P), [term_entry(second_phase(1.0_dp, phase, ends))]), &
+       & [135.0_dp, 330.0_dp, 525.0_dp])
+
+  before = [100.0_dp, 300.0_dp, 500.0_dp]
+  call distributed(P, setting('migration', unit(P), [term_entry(migration(moved=1.0_dp, before=before))]), &
+       & migrated(before, 1.0_dp))
+
+  call distributed(P, setting('an absent image', unit(P), [term_entry(absent_image(image=2))]), &
+       & [240.0_dp, 240.0_dp, 480.0_dp])
   end if
 
   ! the machine this runs on: its images, or four sharing this node
@@ -164,8 +168,8 @@ program rank_distribution
      write(*,'(a,*(es10.3))') '   memory, bytes             ', hardware % memory
      write(*,'(a,*(i10))')    '   node                      ', hardware % node
   end if
-  call distributed(P, setting('this machine', speeds=hardware % speed, caps=hardware % memory, density=bytes), &
-       & speed_shares(hardware % speed))
+  call distributed(P, setting('this machine', hardware % speed, &
+       &                       [term_entry(memory_cap(hardware % memory, bytes, ends))]), speed_shares(hardware % speed))
 
 contains
 
@@ -188,13 +192,14 @@ contains
     type(discrete_lagrangian)   , allocatable :: L_h(:)
     type(discrete_field)        , allocatable :: estimates(:), solutions(:)
     type(continuous_field)      , allocatable :: s(:)
-    type(continuous_field)      :: rho, load, objective, rest
-    type(continuous_residual)   :: law, rule
+    type(continuous_field)      :: rho, integrand, rest
+    type(continuous_residual)   :: law
+    type(ranked_image)          :: image
     type(discrete_minimizer)    :: M_h
     type(discrete_field)        :: chosen
     character(len=16)           :: names(P - 1), label
-    real(dp)                    :: start(P - 1), found(P - 1), cut(0:P), share(P), resident(P), mu(P), time(P)
-    integer                     :: owner, r, k, j, b
+    real(dp)                    :: start(P - 1), found(P - 1), cut(0:P), share(P), mu(P), time(P)
+    integer                     :: owner, r, k, j, b, m, terms
     logical                     :: converged
 
     ! the design: the cuts, from the uniform distribution or the pin
@@ -202,7 +207,11 @@ contains
        write(names(k), '(a,i0)') 's', k
        start(k) = real(k, dp) * N / real(P, dp)
     end do
-    if (set % pinned > 0) start(set % pinned) = set % at
+    terms = 0
+    if (allocated(set % terms)) terms = size(set % terms)
+    do m = 1, terms
+       call set % terms(m) % term % started(start)
+    end do
     allocate(omega(P), omega_h(P), L(P), L_h(P), estimates(P), solutions(P), s(P - 1))
 
     do r = 1, P
@@ -218,46 +227,18 @@ contains
           s(k) = omega(r) % coordinate(trim(names(k)))
        end do
 
-       ! the load of the image, s_r - s_(r-1), and the law of its density
-       load = loaded(r, P, s)
-       rho  = omega(r) % unknown('n')
-       law  = continuous_residual(omega(r), [rho - load])
+       ! the image, and the law of its density: n - (s_r - s_(r-1)) = 0
+       image = ranked_image(r=r, P=P, total=N, speed=set % speeds(r), omega=omega(r), s=s)
+       rho   = omega(r) % unknown('n')
+       law   = continuous_residual(omega(r), [rho - image % load()])
+       L(r)  = law % multiplier(image % named('lambda')) * law
 
-       ! Euler's scalar of the image, with the terms of the scenario
-       objective = rho * rho / (2.0_dp * set % speeds(r))
-       if (r < P .and. set % alpha > 0.0_dp) objective = objective + set % alpha * s(r)
-       if (r < P .and. set % moved > 0.0_dp) &
-            & objective = objective + set % moved * (s(r) - set % before(r)) * (s(r) - set % before(r)) / 2.0_dp
-       if (set % beta > 0.0_dp) &
-            & objective = objective + set % beta * difference(r, P, s, phase) * difference(r, P, s, phase) &
-            &                         / (2.0_dp * set % speeds(r))
-
-       ! the Lagrangian of the image
-       write(label, '(a,i0)') '_', r
-       L(r) = integral(objective, over=omega(r)) + law % multiplier('lambda' // trim(label)) * law
-
-       ! the laws of the scenario, each with its multiplier
-       if (set % pinned > 0 .and. r == 1) then
-          rule = continuous_residual(omega(r) % design(), [s(set % pinned) - set % at])
-          L(r) = L(r) + rule % multiplier('kappa') * rule
-       end if
-       if (allocated(set % caps)) then
-          rule = continuous_residual(omega(r) % design(), [difference(r, P, s, set % density) - set % caps(r)], &
-               &                     inequality=.true.)
-          L(r) = L(r) + rule % multiplier('mu' // trim(label)) * rule
-       end if
-       if (set % whole .and. r == 1) then
-          rule = continuous_residual(omega(r) % design(), [s(1) - ends(1)], inequality=.true.)
-          L(r) = L(r) + rule % multiplier('mu' // trim(label)) * rule
-       end if
-       if (set % whole .and. r == 2) then
-          rule = continuous_residual(omega(r) % design(), [ends(2) - s(2)], inequality=.true.)
-          L(r) = L(r) + rule % multiplier('mu' // trim(label)) * rule
-       end if
-       if (set % absent == r) then
-          rule = continuous_residual(omega(r) % design(), [s(r) - s(r - 1)], inequality=.true.)
-          L(r) = L(r) + rule % multiplier('mu' // trim(label)) * rule
-       end if
+       ! Euler's scalar of the image, and the term each model imposes
+       integrand = rho * rho / (2.0_dp * image % speed)
+       do m = 1, terms
+          call set % terms(m) % term % impose(image, integrand, L(r))
+       end do
+       L(r) = integral(integrand, over=omega(r)) + L(r)
 
        ! the discrete counterparts, the estimate the load at the start
        L_h(r) = L(r) % discretize(omega_h(r), time=chain([dirk(2), dirk(2)], from=[1, 2]), &
@@ -282,33 +263,30 @@ contains
     mu = 0.0_dp
     do r = 1, P
        share(r) = cut(r) - cut(r - 1)
-       resident(r)  = cumulative(cut(r), set % density) - cumulative(cut(r - 1), set % density)
        write(label, '(a,i0)') 'lambda_', r
        chosen  = solutions(r) % fields([label])
        time(r) = -chosen % value(chosen % num_points(), 1)
-       write(label, '(a,i0)') 'mu_', r
-       if (any(solutions(r) % name == label)) then
-          chosen = solutions(r) % fields([label])
-          mu(r)  = chosen % value(1, 1)
-       end if
+       do k = 1, size(solutions(r) % name)
+          if (index(solutions(r) % name(k), 'mu_') /= 1) cycle
+          chosen = solutions(r) % fields([solutions(r) % name(k)])
+          mu(r)  = mu(r) + chosen % value(1, 1)
+       end do
     end do
 
     ! image 1 prints them
     if (this_image() == 1) then
        write(*,'(a,a,a,i0,a,l1)') ' ', trim(set % name), ', P = ', P, ', converged ', converged
+       do m = 1, terms
+          write(*,'(a,a)')     '   term                      ', set % terms(m) % term % description()
+       end do
        write(*,'(a,*(f10.4))')  '   cuts                      ', found
        write(*,'(a,es10.3)')    '   |cuts - closed form|      ', maxval(abs(found - expected))
        write(*,'(a,*(f10.4))')  '   loads                     ', share
        write(*,'(a,*(es10.3))') '   time, -lambda             ', time
-       if (allocated(set % caps)) write(*,'(a,*(es10.3))') '   memory                    ', resident
-       if (set % beta > 0.0_dp) write(*,'(a,*(f10.4))') '   second-phase work         ', &
-            & [(cumulative(cut(r), phase) - cumulative(cut(r - 1), phase), r = 1, P)]
        if (any(mu /= 0.0_dp)) write(*,'(a,*(f10.4))') '   mu by image               ', mu
-       if (set % pinned > 0) then
-          chosen = solutions(1) % fields(['kappa'])
-          write(*,'(a,f10.4,a,f10.4)') '   kappa ', chosen % value(1, 1), ', its closed form ', &
-               & -(share(1) / set % speeds(1) - share(2) / set % speeds(2))
-       end if
+       do m = 1, terms
+          call set % terms(m) % term % report(cut, set % speeds, solutions(1))
+       end do
     end if
 
     ! the points to the images: a point's degrees of freedom about its
@@ -326,77 +304,6 @@ contains
 
   end subroutine distributed
 
-  !===================================================================!
-  ! Returns the load of image r, s_r - s_(r-1), as a field of the cuts
-  !===================================================================!
-
-  function loaded(r, P, s) result(d)
-
-    integer               , intent(in) :: r, P
-    type(continuous_field), intent(in) :: s(:)
-    type(continuous_field)             :: d
-
-    if (r == 1) then
-       d = s(1) - 0.0_dp
-    else if (r == P) then
-       d = N - s(P - 1)
-    else
-       d = s(r) - s(r - 1)
-    end if
-
-  end function loaded
-
-  !===================================================================!
-  ! Returns the quantity of density per degree of freedom given that
-  ! image r holds, X(s_r) - X(s_(r-1)), as a field of the cuts
-  !===================================================================!
-
-  function difference(r, P, s, density) result(d)
-
-    integer               , intent(in) :: r, P
-    type(continuous_field), intent(in) :: s(:)
-    real(dp)              , intent(in) :: density(3)
-    type(continuous_field)             :: d
-
-    if (r == 1) then
-       d = accumulated(s(1), density)
-    else if (r == P) then
-       d = cumulative(N, density) - accumulated(s(P - 1), density)
-    else
-       d = accumulated(s(r), density) - accumulated(s(r - 1), density)
-    end if
-
-  end function difference
-
-  !===================================================================!
-  ! Returns X(z), the quantity on the first z degrees of freedom, as a
-  ! field of a cut z and as a number of a count. The density changes
-  ! at the ends of the bodies, each change entering by the ramp
-  ! (t + |t|) / 2 of the distance past its end
-  !===================================================================!
-
-  function accumulated(z, density) result(X)
-
-    type(continuous_field), intent(in) :: z
-    real(dp)              , intent(in) :: density(3)
-    type(continuous_field)             :: X
-
-    X = density(1) * z + (density(2) - density(1)) * ramp(z - ends(1)) &
-         &             + (density(3) - density(2)) * ramp(z - ends(2))
-
-  end function accumulated
-
-  function ramp(t) result(h)
-    type(continuous_field), intent(in) :: t
-    type(continuous_field)             :: h
-    h = (t + sqrt(t * t)) / 2.0_dp
-  end function ramp
-
-  pure real(dp) function cumulative(z, density)
-    real(dp), intent(in) :: z, density(3)
-    cumulative = density(1) * z + (density(2) - density(1)) * max(0.0_dp, z - ends(1)) &
-         &     + (density(3) - density(2)) * max(0.0_dp, z - ends(2))
-  end function cumulative
 
   !===================================================================!
   ! Returns the machine of P images. Each image measures its own speed,

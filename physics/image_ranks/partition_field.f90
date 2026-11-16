@@ -22,21 +22,34 @@
 !
 ! The hierarchy: rho is the unknown of the partition Lagrangian and
 ! the design of the computation the physics runs on; its multipliers
-! nu are read by the computation as the capacity per degree of
-! freedom.
+! are read by the computation as exchange rates of time for capacity.
 !
-!      E[rho] = int_0^42 rho_xi^2 / (2 w) dxi
-!      law      -(rho_xi / w)_xi = 0                       lambda(xi)
+! The objective is rank_distribution's, pulled back to the points.
+! There, E = sum over r of n_r^2 / (2 c_r) = int t^2 / 2 drho, t the
+! degrees of freedom per unit of capacity, dW/drho, which on image r
+! is its time n_r / c_r. On the points drho = rho_xi dxi and t = w /
+! rho_xi, so that
+!
+!      E[rho] = int_0^42 w(xi)^2 / (2 rho_xi) dxi
+!      law      -(w / rho_xi)_xi = 0                       lambda(xi)
 !      faces    rho(0) = 0, rho(42) = C_P                  nu_0, nu_1
 !
-! Its stationary point is rho = C_P W(xi) / N, so that each image's
-! degrees of freedom are N c_r / C_P, the load of rank_distribution's
-! speeds; nu_0 = -nu_1 = C_P / N; E = C_P^2 / (2 N). An absent image
-! is an image of speed zero, whose interval has no length. A preference
-! is the law rho(xi_k) = C_k on the face within the points' manifold at
-! xi_k, its multiplier kappa = -dE/dC_k. The rank-axis
-! density n(sigma) of rank_distribution is the derivative of the
-! inverse of this map: the one Lagrangian pulled back.
+! The law states that the time is the same along the points; it is
+! E's own stationarity, so that lambda = 0. The stationary point is
+! rho = C_P W(xi) / N, each image's degrees of freedom N c_r / C_P;
+! the time is t = N / C_P, the faces' multipliers are t^2 / 2 in
+! magnitude, -dE/dC_P, and E = N^2 / (2 C_P), the oracle's value.
+! Since t^2 / 2 is convex, rho is affine in W within each image at
+! the stationary point of every scenario, and E there is the oracle's
+! sum exactly: the two statements give the same cuts and the same
+! multipliers. (The Dirichlet energy int rho_xi^2 / (2 w), of 3bd3ad7,
+! is int 1 / (2 t) drho: it has the same uniform stationary point but
+! decreases with time, so that it trades capacity against demand in
+! the wrong sense, and its minimum C_P^2 / (2 N) grows with capacity.)
+! An absent image is an image of speed zero, whose interval has no
+! length. A preference is the law rho(xi_k) = C_k on the face within
+! the points' manifold at xi_k, its multiplier kappa = -dE/dC_k, the
+! jump of t^2 / 2 there.
 !
 ! The partition is a function from the domain of the Lagrangian, every
 ! unknown it declares, to the image axis {1, ..., P}: an unknown z is
@@ -110,14 +123,14 @@ contains
 
     type(continuous_manifold)   :: omega
     type(discrete_manifold)     :: omega_h
-    type(continuous_field)      :: xi, w, rho, q, energy, rest
+    type(continuous_field)      :: xi, w, rho, time, energy, rest, demand
     type(continuous_residual)   :: law, left, right, pin
     type(continuous_lagrangian) :: L
     type(discrete_lagrangian)   :: L_h
     type(discrete_field)        :: estimate, solution, chosen, functional
     real(dp), allocatable       :: v(:), position(:), E(:), c(:), capacity(:), at(:), rank(:), cuts(:), owned(:)
-    real(dp), allocatable       :: ends(:)
-    real(dp)                    :: nu(2), N, length, middle, kappa, below, support, resolution
+    real(dp), allocatable       :: ends(:), oracle_cuts(:)
+    real(dp)                    :: nu(2), N, length, middle, kappa, below, support, resolution, t, oracle
     integer                     :: P, point_count, j, k, r, b, owner, u
     integer , allocatable       :: unknowns(:,:)
 
@@ -150,28 +163,38 @@ contains
        w = w + real(program % dofs(b + 1) - program % dofs(b), dp) * heaviside(xi - ends(b))
     end do
 
-    ! the partition field, its law and its faces
+    ! the partition field, its time along the points, its law and its
+    ! faces
     rho   = omega % unknown('rho')
-    q     = rho % derivative([xi]) / w
-    law   = continuous_residual(omega, [0.0_dp - q % derivative([xi])])
+    time  = w / rho % derivative([xi])
+    law   = continuous_residual(omega, [0.0_dp - time % derivative([xi])])
     left  = continuous_residual(omega % boundary(xi, 0.0_dp), [rho - 0.0_dp])
     right = continuous_residual(omega % boundary(xi, length), [rho - capacity(P)])
 
-    ! Euler's scalar and the Lagrangian
-    energy = integral(q * q * w / 2.0_dp, over=omega)
+    ! Euler's scalar, rank_distribution's objective on the points, and
+    ! the Lagrangian
+    energy = integral(time * w / 2.0_dp, over=omega)
     L      = energy + law % multiplier('lambda') * law + left % multiplier('nu_0') * left &
          & + right % multiplier('nu_1') * right
 
     ! a preference: the level set C_k pinned at the plate's end, its
-    ! multiplier kappa = -dE/dC_k, the jump of rho_xi / w there
+    ! multiplier kappa = -dE/dC_k, the jump of t^2 / 2 there
     if (present(pinned)) then
        pin = continuous_residual(omega % boundary(xi, ends(2)), [rho - capacity(pinned)])
        L   = L + pin % multiplier('kappa') * pin
     end if
 
-    ! its discrete counterpart, from a linear estimate
+    ! its discrete counterpart, from the pairing without preference,
+    ! the program's cumulative demand carried to the machine's capacity
+    ! (the stationary point of a uniform case; a pinned case starts
+    ! within 0.75 and 1.125 of its slopes, where Newton on 1 / rho_xi
+    ! converges, below sqrt(3) times them)
     L_h      = L % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=finite_element(degree=1))
-    rest     = continuous_field(omega, [capacity(P) * xi / length])
+    demand   = real(program % dofs(1), dp) * xi
+    do b = 1, size(ends)
+       demand = demand + real(program % dofs(b + 1) - program % dofs(b), dp) * (xi - ends(b)) * heaviside(xi - ends(b))
+    end do
+    rest     = continuous_field(omega, [capacity(P) * demand / N])
     estimate = rest % discretize(omega_h)
     call L_h % minimize(estimate, solution)
 
@@ -238,7 +261,8 @@ contains
     write(*,'(a,*(f10.4))')  '   level sets as cuts         ', cuts
     write(*,'(a,es10.3)')    '   |cuts - rank_distribution| ', maxval(abs(cuts - expected))
     write(*,'(a,*(f10.4))')  '   degrees of freedom owned   ', owned
-    write(*,'(a,2es12.4,a,es12.4)') '   nu_0, nu_1 ', nu, ', C_P / N ', capacity(P) / N
+    t = N / capacity(P)
+    write(*,'(a,2es12.4,a,es12.4)') '   nu_0, nu_1 ', nu, ', t^2 / 2   ', t**2 / 2.0_dp
     do u = 1, size(solution % name)
        write(*,'(a,a6,a,*(i4))') '   unknowns by image   ', trim(solution % name(u)), '  ', unknowns(u, :)
     end do
@@ -246,13 +270,18 @@ contains
        chosen = solution % fields(['kappa'])
        kappa  = chosen % value(chosen % num_points(), 1)
        below  = program % degrees_of_freedom_below(ends(2))
-       write(*,'(a,es12.4,a,es12.4)') '   kappa ', kappa, ', its closed form -dE/dC_k ', &
-            & -(capacity(pinned) / below - (capacity(P) - capacity(pinned)) / (N - below))
-       write(*,'(a,2es12.4)')   '   E and its closed form      ', E(1), &
-            & capacity(pinned)**2 / (2.0_dp * below) + (capacity(P) - capacity(pinned))**2 / (2.0_dp * (N - below))
-    else
-       write(*,'(a,2es12.4)')   '   E and C_P^2 / (2 N)        ', E(1), capacity(P)**2 / (2.0_dp * N)
+       write(*,'(a,es12.4,a,es12.4)') '   kappa ', kappa, ', its closed form (t_1^2 - t_2^2) / 2 ', &
+            & ((below / capacity(pinned))**2 - ((N - below) / (capacity(P) - capacity(pinned)))**2) / 2.0_dp
     end if
+
+    ! the oracle's objective at its cuts, the sum of n_r^2 / (2 c_r)
+    ! over the images of capacity
+    oracle_cuts = [0.0_dp, expected, N]
+    oracle      = 0.0_dp
+    do r = 1, P
+       if (c(r) > 0.0_dp) oracle = oracle + (oracle_cuts(r + 1) - oracle_cuts(r))**2 / (2.0_dp * c(r))
+    end do
+    write(*,'(a,2es12.4)')   '   E and the oracle''s E       ', E(1), oracle
 
   end subroutine find_stationary_partition
 

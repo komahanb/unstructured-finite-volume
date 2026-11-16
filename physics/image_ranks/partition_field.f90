@@ -29,6 +29,14 @@
 ! xi_k, its multiplier kappa = -dE/dC_k. The rank-axis
 ! density n(sigma) of rank_distribution is the derivative of the
 ! inverse of this map: the one Lagrangian pulled back.
+!
+! The partition is a function from the domain of the Lagrangian, every
+! unknown it declares, to the image axis {1, ..., P}: an unknown z is
+! assigned the image r whose interval [C_(r-1), C_r) holds rho on the
+! support of z, the set where its law acts. The states and the
+! multiplier of the law on the whole lie at the nodes; nu_0 and nu_1 at
+! the faces xi = 0 and xi = 42; kappa on the level set at xi_k, which
+! the half-open interval gives to the image above.
 !=====================================================================!
 
 program partition_field
@@ -90,8 +98,9 @@ contains
     type(discrete_field)        :: estimate, solution, chosen, functional
     real(dp), allocatable       :: v(:), position(:), E(:)
     real(dp)                    :: capacity(0:size(c)), at(0:42), rank(0:42), cuts(size(c) - 1), owned(size(c))
-    real(dp)                    :: nu(2), N, middle, kappa, below
-    integer                     :: P, j, r, b, owner
+    real(dp)                    :: nu(2), N, middle, kappa, below, support, resolution
+    integer                     :: P, j, r, b, owner, u
+    integer , allocatable       :: unknowns(:,:)
 
     ! the machine's space: the cumulative capacities
     P = size(c)
@@ -166,6 +175,22 @@ contains
        end do
     end do
 
+    ! every unknown of the Lagrangian, by the image of rho on its
+    ! support: at every node, or at the one node of its face. The solve
+    ! resolves rho to the arithmetic's epsilon times its scale C_P times
+    ! the condition of its rows, n^2 w_max / w_min; within that of a
+    ! level set an unknown lies on it, and belongs to the image above
+    resolution = epsilon(1.0_dp) * capacity(P) * 42.0_dp**2 * real(maxval(dofs), dp) / real(minval(dofs), dp)
+    allocate(unknowns(size(solution % name), P), source=0)
+    do u = 1, size(solution % name)
+       support = support_of(solution % name(u))
+       do k = 0, 42
+          if (support >= 0.0_dp .and. k /= nint(support)) cycle
+          owner = image_of(rank(k), capacity(1:P - 1), resolution)
+          unknowns(u, owner) = unknowns(u, owner) + 1
+       end do
+    end do
+
     ! the multipliers of the faces, and the energy
     chosen = solution % fields(['nu_0'])
     nu(1)  = chosen % value(chosen % num_points(), 1)
@@ -182,6 +207,9 @@ contains
     write(*,'(a,es10.3)')    '   |cuts - rank_distribution| ', maxval(abs(cuts - expected))
     write(*,'(a,*(f10.4))')  '   degrees of freedom owned   ', owned
     write(*,'(a,2es12.4,a,es12.4)') '   nu_0, nu_1 ', nu, ', C_P / N ', capacity(P) / N
+    do u = 1, size(solution % name)
+       write(*,'(a,a6,a,*(i4))') '   unknowns by image   ', trim(solution % name(u)), '  ', unknowns(u, :)
+    end do
     if (present(pinned)) then
        chosen = solution % fields(['kappa'])
        kappa  = chosen % value(chosen % num_points(), 1)
@@ -195,6 +223,37 @@ contains
     end if
 
   end subroutine partitioned
+
+  !===================================================================!
+  ! Returns the support of an unknown of the Lagrangian: the position
+  ! of its face, or -1 for an unknown at every node
+  !===================================================================!
+
+  real(dp) function support_of(name)
+    character(len=*), intent(in) :: name
+    select case (trim(name))
+    case ('nu_0')
+       support_of = 0.0_dp
+    case ('nu_1')
+       support_of = length
+    case ('kappa')
+       support_of = ends(2)
+    case default
+       support_of = -1.0_dp
+    end select
+  end function support_of
+
+  !===================================================================!
+  ! Returns the image of a value y of rho: r where y lies in
+  ! [C_(r-1), C_r), the levels C_1 .. C_(P-1); a level set, within the
+  ! resolution of the solve, the image above; an image of no length
+  ! never
+  !===================================================================!
+
+  pure integer function image_of(y, levels, resolution)
+    real(dp), intent(in) :: y, levels(:), resolution
+    image_of = 1 + count(levels <= y + resolution)
+  end function image_of
 
   !===================================================================!
   ! Returns W(xi), the degrees of freedom on [0, xi]

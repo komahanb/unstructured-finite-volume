@@ -51,6 +51,19 @@
 ! the points' manifold at xi_k, its multiplier kappa = -dE/dC_k, the
 ! jump of t^2 / 2 there.
 !
+! The frequencies f_r of the images, a design, multiply each image's
+! capacity, C_P(f) = sum of c_r f_r, under the machine's power cap
+! sum of k f_r^3 <= W, its multiplier mu_power. The field rho remains
+! in the capacity of the measured machine, rho(42) = C_P, so that no
+! face reads the design; the oracle's least E over the cuts at given
+! frequencies is N^2 / (2 C_P(f)) for any f, and the field form states
+! it exactly by the factor C_P / C_P(f) on its objective:
+!
+!      E[rho, f] = (C_P / C_P(f)) int_0^42 w^2 / (2 rho_xi) dxi
+!
+! This is exact while no entry acts on a single image, whose levels
+! C_r(f) / C_P(f) the statement would then read.
+!
 ! The partition is a function from the domain of the Lagrangian, every
 ! unknown it declares, to the image axis {1, ..., P}: an unknown z is
 ! assigned the image r whose interval [C_(r-1), C_r) contains rho on the
@@ -63,13 +76,18 @@
 program partition_field
 
   use util_precision          , only : dp
-  use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, nodes
+  use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, nodes, &
+       &                               parameter
   use operation_field         , only : continuous_field, discrete_field, integral, heaviside
   use operation_field         , only : operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian    , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
        &                               operator(+), operator(*)
   use operation_family        , only : dirk, chain
   use operation_finite_element, only : finite_element
+  use operation_expansion     , only : expansion
+  use operation_newton        , only : newton
+  use operation_dense_direct  , only : dense_direct
+  use operation_minimization  , only : discrete_minimizer
   use distribution_program    , only : program_demand, beam_plate_solid
   use distribution_machine    , only : machine_supply, uniform_machine
 
@@ -103,6 +121,12 @@ program partition_field
   ! rho(22) = C_1, a law on the face within the points' manifold
   call find_stationary_partition(demand, uniform_machine(4), [240.0_dp, 400.0_dp, 560.0_dp], pinned=1)
 
+  ! the machine's power under a cap of 32, k = 1: the frequencies a
+  ! design, f_r = 2 and mu_power = N^2 c_r / (6 k f_r^2 C_P(f)^2) = 337.5
+  call find_stationary_partition(demand, machine_supply(speed=[(1.0_dp, k = 1, 4)], power_scale=1.0_dp, &
+       &                                                power_cap=32.0_dp), &
+       &                         [180.0_dp, 360.0_dp, 540.0_dp])
+
 contains
 
   !===================================================================!
@@ -123,16 +147,20 @@ contains
 
     type(continuous_manifold)   :: omega
     type(discrete_manifold)     :: omega_h
-    type(continuous_field)      :: xi, w, rho, time, energy, rest, demand
-    type(continuous_residual)   :: law, left, right, pin
+    type(continuous_field)      :: xi, w, rho, time, energy, rest, demand, controlled_capacity
+    type(continuous_residual)   :: law, left, right, pin, power
+    type(discrete_minimizer)    :: M_h
     type(continuous_lagrangian) :: L
     type(discrete_lagrangian)   :: L_h
     type(discrete_field)        :: estimate, solution, chosen, functional
     real(dp), allocatable       :: v(:), position(:), E(:), c(:), capacity(:), at(:), rank(:), cuts(:), owned(:)
     real(dp), allocatable       :: ends(:), oracle_cuts(:)
-    real(dp)                    :: nu(2), N, length, middle, kappa, below, support, resolution, t, oracle
+    real(dp)                    :: nu(2), N, length, middle, kappa, below, support, resolution, t, oracle, scale
+    real(dp), allocatable       :: frequency(:)
+    character(len=16), allocatable :: frequency_names(:)
     integer                     :: P, point_count, j, k, r, b, owner, u
     integer , allocatable       :: unknowns(:,:)
+    logical                     :: controlled
 
     ! the machine's space: each image's capacity, zero where it is
     ! absent, and the cumulative capacities
@@ -151,10 +179,26 @@ contains
     ends        = program % body_ends_in_points()
     allocate(at(0:point_count), rank(0:point_count))
 
-    ! the points' manifold, one node a point's end
-    omega   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region(interval(0.0_dp, length)))
-    omega_h = omega % discretize(time=points(2), space=nodes(points([(real(j, dp), j = 0, point_count)]), 1))
-    xi      = omega % coordinate('x')
+    ! the frequencies, a design where the machine caps its power
+    controlled = machine % power_cap > 0.0_dp
+    allocate(frequency_names(P), frequency(P))
+    do r = 1, P
+       write(frequency_names(r), '(a,i0)') 'f', r
+    end do
+    frequency = 1.0_dp
+
+    ! the points' manifold, one node a point's end, with the frequencies
+    ! as its design where they vary
+    if (controlled) then
+       omega   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region(interval(0.0_dp, length)), &
+            &                        design=[(parameter(trim(frequency_names(r)), 1.0_dp), r = 1, P)])
+       omega_h = omega % discretize(time=points(2), space=nodes(points([(real(j, dp), j = 0, point_count)]), 1), &
+            &                       design=expansion(order=1))
+    else
+       omega   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region(interval(0.0_dp, length)))
+       omega_h = omega % discretize(time=points(2), space=nodes(points([(real(j, dp), j = 0, point_count)]), 1))
+    end if
+    xi = omega % coordinate('x')
 
     ! the program's measure: its degrees of freedom per unit along the
     ! points, changing at the ends of its bodies
@@ -174,8 +218,23 @@ contains
     ! Euler's scalar, rank_distribution's objective on the points, and
     ! the Lagrangian
     energy = integral(time * w / 2.0_dp, over=omega)
+    if (controlled) then
+       controlled_capacity = c(1) * omega % coordinate('f1')
+       do r = 2, P
+          controlled_capacity = controlled_capacity + c(r) * omega % coordinate(trim(frequency_names(r)))
+       end do
+       energy = integral(capacity(P) / controlled_capacity * time * w / 2.0_dp, over=omega)
+    end if
     L      = energy + law % multiplier('lambda') * law + left % multiplier('nu_0') * left &
          & + right % multiplier('nu_1') * right
+
+    ! the machine's power at most its cap, a condition on the design
+    if (controlled) then
+       power = continuous_residual(omega % design(), &
+            &                      [machine % power_scale * sum_of_cubes(omega, frequency_names) - machine % power_cap], &
+            &                      inequality=.true.)
+       L     = L + power % multiplier('mu_power') * power
+    end if
 
     ! a preference: the level set C_k pinned at the plate's end, its
     ! multiplier kappa = -dE/dC_k, the jump of t^2 / 2 there
@@ -196,7 +255,24 @@ contains
     end do
     rest     = continuous_field(omega, [capacity(P) * demand / N])
     estimate = rest % discretize(omega_h)
-    call L_h % minimize(estimate, solution)
+    if (controlled) then
+       M_h = discrete_minimizer(L_h, newton(dense_direct()), design_iterations=100)
+       call L_h % minimize(estimate, solution, by=M_h)
+    else
+       call L_h % minimize(estimate, solution)
+    end if
+
+    ! the frequencies found, and the levels of the controlled machine in
+    ! the measured machine's capacity, C_P C_r(f) / C_P(f)
+    scale = 1.0_dp
+    if (controlled) then
+       chosen    = solution % fields(frequency_names)
+       frequency = [(chosen % value(1, r), r = 1, P)]
+       scale     = capacity(P) / sum(c * frequency)
+       do r = 1, P
+          capacity(r) = capacity(r - 1) + scale * c(r) * frequency(r)
+       end do
+    end if
 
     ! the field at the last instant, by the position of its nodes
     chosen = solution % fields(['rho'])
@@ -217,25 +293,28 @@ contains
        cuts(r) = program % degrees_of_freedom_below(middle)
     end do
 
-    ! the owner of each point, the field at its middle
+
+    ! the resolution of the solve: the arithmetic's epsilon times the
+    ! scale C_P of rho times the condition of its rows, n^2 w_max /
+    ! w_min; within it of a level set a value lies on the level set, and
+    ! belongs to the image above
+    resolution = epsilon(1.0_dp) * capacity(P) * length**2 * real(maxval(program % dofs), dp) &
+         &     / real(minval(program % dofs), dp)
+
+    ! the owner of each point, the image of the field at its middle
     owned = 0.0_dp
     j = 0
     do b = 1, size(program % counts)
        do k = 1, program % counts(b)
           j      = j + 1
           middle = (rank(j - 1) + rank(j)) / 2.0_dp
-          owner  = 1 + count(capacity(1:P - 1) <= middle)
+          owner  = owning_image(middle, capacity(1:P - 1), resolution)
           owned(owner) = owned(owner) + real(program % dofs(b), dp)
        end do
     end do
 
     ! every unknown of the Lagrangian, by the image of rho on its
-    ! support: at every node, or at the one node of its face. The solve
-    ! resolves rho to the arithmetic's epsilon times its scale C_P times
-    ! the condition of its rows, n^2 w_max / w_min; within that of a
-    ! level set an unknown lies on it, and belongs to the image above
-    resolution = epsilon(1.0_dp) * capacity(P) * length**2 * real(maxval(program % dofs), dp) &
-         &     / real(minval(program % dofs), dp)
+    ! support: at every node, or at the one node of its face
     allocate(unknowns(size(solution % name), P), source=0)
     do u = 1, size(solution % name)
        support = support_position(solution % name(u), length, ends(2))
@@ -252,7 +331,7 @@ contains
     chosen = solution % fields(['nu_1'])
     nu(2)  = chosen % value(chosen % num_points(), 1)
     functional = energy % at(solution)
-    allocate(E(functional % num_points()))
+    allocate(E(functional % num_points() * functional % num_components()))
     call functional % values(E)
 
     write(*,'(a,i0,a,*(f6.2))') ' P = ', P, ', speeds ', c
@@ -262,9 +341,9 @@ contains
     write(*,'(a,es10.3)')    '   |cuts - rank_distribution| ', maxval(abs(cuts - expected))
     write(*,'(a,*(f10.4))')  '   degrees of freedom owned   ', owned
     t = N / capacity(P)
-    write(*,'(a,2es12.4,a,es12.4)') '   nu_0, nu_1 ', nu, ', t^2 / 2   ', t**2 / 2.0_dp
+    write(*,'(a,2es12.4,a,es12.4)') '   nu_0, nu_1 ', nu, ', t^2 / 2   ', scale * t**2 / 2.0_dp
     do u = 1, size(solution % name)
-       write(*,'(a,a6,a,*(i4))') '   unknowns by image   ', trim(solution % name(u)), '  ', unknowns(u, :)
+       write(*,'(a,a8,a,*(i4))') '   unknowns by image ', trim(solution % name(u)), '  ', unknowns(u, :)
     end do
     if (present(pinned)) then
        chosen = solution % fields(['kappa'])
@@ -279,11 +358,36 @@ contains
     oracle_cuts = [0.0_dp, expected, N]
     oracle      = 0.0_dp
     do r = 1, P
-       if (c(r) > 0.0_dp) oracle = oracle + (oracle_cuts(r + 1) - oracle_cuts(r))**2 / (2.0_dp * c(r))
+       if (c(r) > 0.0_dp) oracle = oracle + (oracle_cuts(r + 1) - oracle_cuts(r))**2 / (2.0_dp * c(r) * frequency(r))
     end do
+    if (controlled) then
+       chosen = solution % fields(['mu_power'])
+       write(*,'(a,*(f10.4))')  '   frequency                  ', frequency
+       write(*,'(a,f10.4,a,f10.4)') '   mu_power ', chosen % value(1, 1), ', its closed form N^2 c_1 / (6 k f_1^2 C_P(f)^2) ', &
+            & N**2 * c(1) / (6.0_dp * machine % power_scale * frequency(1)**2 * sum(c * frequency)**2)
+    end if
     write(*,'(a,2es12.4)')   '   E and the oracle''s E       ', E(1), oracle
 
   end subroutine find_stationary_partition
+
+  !===================================================================!
+  ! Returns the sum of the cubes of the frequencies, fields of the
+  ! design of the manifold
+  !===================================================================!
+
+  function sum_of_cubes(omega, names) result(total)
+    type(continuous_manifold), intent(in) :: omega
+    character(len=*)         , intent(in) :: names(:)
+    type(continuous_field)                :: total
+    type(continuous_field)                :: f
+    integer                               :: r
+    f     = omega % coordinate(trim(names(1)))
+    total = f * f * f
+    do r = 2, size(names)
+       f     = omega % coordinate(trim(names(r)))
+       total = total + f * f * f
+    end do
+  end function sum_of_cubes
 
   !===================================================================!
   ! Returns the support of an unknown of the Lagrangian: the position

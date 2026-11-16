@@ -77,9 +77,11 @@ program rank_distribution
   use operation_newton        , only : newton
   use operation_dense_direct  , only : dense_direct
   use operation_minimization  , only : discrete_minimizer
-  use distribution_catalogue  , only : ranked_image, any_objective, any_constraint, load_energy, density_law, &
-       &                               exchange_volume, migration_cost, phase_energy, pinned_cut, &
-       &                               memory_capacity, undivided_body, absent_image
+  use distribution_catalogue  , only : ranked_image, any_design, any_objective, any_constraint, &
+       &                               cut_position, time_bound, image_frequency, &
+       &                               load_energy, makespan, exchange_volume, migration_cost, phase_energy, &
+       &                               density_law, pinned_cut, memory_capacity, undivided_body, absent_image, &
+       &                               image_time, power_cap
 
   implicit none
 
@@ -93,13 +95,15 @@ program rank_distribution
   real(dp), parameter :: bytes(3)  = 8.0_dp * dofs
 
   !-------------------------------------------------------------------!
-  ! A scenario: the speeds of its images, and the objectives and the
-  ! constraints it adds to the uniform distribution's
+  ! A scenario: the speeds of its images, and the design variables,
+  ! the objectives and the constraints it adds to the uniform
+  ! distribution's, a minimization statement
   !-------------------------------------------------------------------!
 
   type :: scenario
      character(len=24)                 :: name = ''
      real(dp)            , allocatable :: speeds(:)        ! c_r
+     type(any_design)    , allocatable :: designs(:)
      type(any_objective) , allocatable :: objectives(:)
      type(any_constraint), allocatable :: constraints(:)
   end type scenario
@@ -164,6 +168,18 @@ program rank_distribution
 
   call distributed(P, scenario('an absent image', unit(P), constraints=[any_constraint(absent_image(image=2))]), &
        & [240.0_dp, 240.0_dp, 480.0_dp])
+
+  ! the makespan, by the epigraph: the time bound T, each image's time
+  ! at most T; mu_time_r = c_r / sum of c, and T = N / sum of c
+  call distributed(P, scenario('makespan', [1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp], &
+       &                       designs=[any_design(time_bound())], objectives=[any_objective(makespan())], &
+       &                       constraints=[any_constraint(image_time())]), [144.0_dp, 432.0_dp, 576.0_dp])
+
+  ! the frequencies under a power cap of 32, k = 1: f_r = 2, and
+  ! mu_power = E / (3 W) = 32400 / 96 = 337.5
+  call distributed(P, scenario('power', unit(P), designs=[any_design(image_frequency())], &
+       &                       constraints=[any_constraint(power_cap(scale=1.0_dp, cap=32.0_dp))]), &
+       & [180.0_dp, 360.0_dp, 540.0_dp])
   end if
 
   ! the machine this runs on: its images, or four sharing this node
@@ -201,6 +217,7 @@ contains
     type(discrete_lagrangian)   , allocatable :: L_h(:)
     type(discrete_field)        , allocatable :: estimates(:), solutions(:)
     type(continuous_field)      , allocatable :: s(:)
+    type(any_design)            , allocatable :: designs(:)
     type(any_objective)         , allocatable :: objectives(:)
     type(any_constraint)        , allocatable :: constraints(:)
     type(continuous_field)      :: integrand, rest
@@ -208,15 +225,22 @@ contains
     type(ranked_image)          :: image
     type(discrete_minimizer)    :: M_h
     type(discrete_field)        :: chosen
+    character(len=16)           , allocatable :: coordinates(:), more(:)
+    real(dp)                    , allocatable :: starts(:), added(:)
     character(len=16)           :: names(P - 1), label
     real(dp)                    :: start(P - 1), found(P - 1), cut(0:P), share(P), mu(P), time(P)
     integer                     :: owner, r, k, j, b, m
     logical                     :: converged, first
 
-    ! the design: the cuts, from the uniform distribution or the pin
-    do k = 1, P - 1
-       write(names(k), '(a,i0)') 's', k
-       start(k) = real(k, dp) * N / real(P, dp)
+    ! the design space: the cut positions, then the scenario's design
+    ! variables, each declaring its coordinates and their start
+    designs = [any_design(cut_position())]
+    if (allocated(setup % designs)) designs = [designs, setup % designs]
+    allocate(coordinates(0), starts(0))
+    do m = 1, size(designs)
+       call designs(m) % entry % declared(P, N, setup % speeds, more, added)
+       coordinates = [coordinates, more]
+       starts      = [starts, added]
     end do
 
     ! the uniform distribution's objective and constraint, then the
@@ -226,8 +250,12 @@ contains
     if (allocated(setup % objectives))  objectives  = [objectives, setup % objectives]
     if (allocated(setup % constraints)) constraints = [constraints, setup % constraints]
     do m = 1, size(constraints)
-       call constraints(m) % entry % started(start)
+       call constraints(m) % entry % started(coordinates, starts)
     end do
+
+    ! the cuts, their names and their start
+    names = coordinates(1:P - 1)
+    start = starts(1:P - 1)
     allocate(omega(P), omega_h(P), L(P), L_h(P), estimates(P), solutions(P), s(P - 1))
 
     do r = 1, P
@@ -235,7 +263,7 @@ contains
        ! image r, its manifold and its cuts
        omega(r)   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), &
             &                           space=region(interval(real(r - 1, dp), real(r, dp))), &
-            &                           design=[(parameter(trim(names(k)), start(k)), k = 1, P - 1)])
+            &                           design=[(parameter(trim(coordinates(k)), starts(k)), k = 1, size(starts))])
        omega_h(r) = omega(r) % discretize(time=points(2), &
             &                             space=nodes(points([real(r - 1, dp), r - 0.5_dp, real(r, dp)]), 1), &
             &                             design=expansion(order=1))
@@ -246,7 +274,13 @@ contains
        ! the image: its density, declared on its manifold first, then
        ! its manifold, speed and cuts
        rest  = omega(r) % unknown('n')
-       image = ranked_image(r=r, P=P, total=N, speed=setup % speeds(r), omega=omega(r), density=rest, s=s)
+       image = ranked_image(r=r, P=P, total=N, speed=setup % speeds(r), omega=omega(r), density=rest, &
+            &               rate=setup % speeds(r) + 0.0_dp * s(1), s=s)
+
+       ! the rate c_r, scaled by the design variables that vary it
+       do m = 1, size(designs)
+          call designs(m) % entry % scaled(image)
+       end do
 
        ! each constraint that restricts the image, paired with its multiplier
        first = .true.
@@ -304,6 +338,10 @@ contains
     ! image 1 prints them
     if (this_image() == 1) then
        write(*,'(a,a,a,i0,a,l1)') ' ', trim(setup % name), ', P = ', P, ', converged ', converged
+       do m = 2, size(designs)
+          write(*,'(a,a,a,a,a)') '   design variable           ', designs(m) % entry % description(), ' (', &
+               &                 designs(m) % entry % classification_text(), ')'
+       end do
        do m = 2, size(objectives)
           write(*,'(a,a)')     '   objective                 ', objectives(m) % entry % description()
        end do
@@ -315,6 +353,9 @@ contains
        write(*,'(a,*(f10.4))')  '   loads                     ', share
        write(*,'(a,*(es10.3))') '   time, -lambda             ', time
        if (any(mu /= 0.0_dp)) write(*,'(a,*(f10.4))') '   mu by image               ', mu
+       do m = 1, size(designs)
+          call designs(m) % entry % report(P, solutions(1))
+       end do
        do m = 1, size(objectives)
           call objectives(m) % entry % report(cut, setup % speeds, solutions(1))
        end do

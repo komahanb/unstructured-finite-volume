@@ -1,7 +1,7 @@
 !=====================================================================!
 ! The catalogue of the distribution Lagrangian: the design variables
 ! that span its design space, and the objectives and the constraints
-! on the manifold of an image, from which a scenario's minimization
+! on the manifold of an image, from which a partition Lagrangian's minimization
 ! statement is written
 !
 !      minimize over the design variables x   J(x) = sum of int f
@@ -14,7 +14,8 @@
 ! on the manifold, c = 0 or c <= 0, and the catalogue states c, the
 ! images it restricts and the name of its multiplier. The uniform
 ! distribution is itself in the catalogue, its objective and its
-! constraint; each scenario of a machine or a program adds others.
+! constraint; each partition Lagrangian of a machine or a program
+! adds others.
 !
 ! A design variable is classified on four orthogonal axes: its value
 ! set (continuous, integer, an assignment, a permutation, a category),
@@ -68,7 +69,7 @@
 !      image_time          the load                      the rate, under the bound T
 !      power_cap           -                             the power k f_r^3 under the cap W
 !
-! Each entry is verified by its scenario in rank_distribution, whose
+! Each entry is verified by its partition Lagrangian in rank_distribution, whose
 ! cuts equal the closed form of the conditions of Karush, Kuhn and
 ! Tucker. Each describes itself, the text a telemetry layer exposes,
 ! and reports the quantity it states.
@@ -267,7 +268,7 @@ module distribution_catalogue
 
   end interface
 
-  ! any objective, and any constraint, of a scenario's list: the
+  ! any objective, and any constraint, of a partition Lagrangian's list: the
   ! entries of a list are of different types
   type :: any_objective
      class(objective), allocatable :: entry

@@ -17,6 +17,14 @@
 !      exchange time                 per value                  the network
 !      move time                     per degree of freedom      the network
 !      power k f^3, cap W            per image, in all          the cores and the supply of power
+!      a competing process           its share of one image     another program on the same core
+!
+! A competing process occupies a share o(t) of one image, modelled as
+! o(t) = o_max (1 - cos(2 pi t / T)) / 2 over its period T, so that the
+! image's capacity at time t is its speed times 1 - o(t): the chosen
+! model, the share of the core the process takes (a scheduler of fair
+! shares would give 1 / (1 + o) instead). The peak o_max < 1, since
+! an image of no capacity is the absent image.
 !
 ! Each image measures its own speed, all of them at once, so that each
 ! measures the capacity that the other images and any other task leave
@@ -47,10 +55,15 @@ module distribution_machine
      real(dp)              :: move_time     = 0.0_dp  ! the time of one degree of freedom moved
      real(dp)              :: power_scale   = 1.0_dp  ! k, the power of an image at unit frequency
      real(dp)              :: power_cap     = 0.0_dp  ! W, the power of all the images at most
+     integer               :: occupied      = 0       ! the image a competing process shares, none where 0
+     real(dp)              :: occupancy_peak   = 0.0_dp  ! o_max, the largest share of it the process takes
+     real(dp)              :: occupancy_period = 1.0_dp  ! T, the period of the share
    contains
      procedure :: image_count
      procedure :: without_capacity
      procedure :: image_capacities
+     procedure :: occupancy
+     procedure :: machine_at_instant
   end type machine_supply
 
 contains
@@ -82,6 +95,32 @@ contains
     integer                           :: r
     c = [(merge(0.0_dp, this % speed(r), this % without_capacity(r)), r = 1, size(this % speed))]
   end function image_capacities
+
+  !===================================================================!
+  ! Returns o(t), the share of its image the competing process takes at
+  ! time t
+  !===================================================================!
+
+  pure real(dp) function occupancy(this, t)
+    class(machine_supply), intent(in) :: this
+    real(dp)             , intent(in) :: t
+    real(dp), parameter               :: pi = acos(-1.0_dp)
+    occupancy = this % occupancy_peak * (1.0_dp - cos(2.0_dp * pi * t / this % occupancy_period)) / 2.0_dp
+  end function occupancy
+
+  !===================================================================!
+  ! Returns the machine as measured at time t: the occupied image's
+  ! speed times 1 - o(t), every other quantity as it is
+  !===================================================================!
+
+  pure function machine_at_instant(this, t) result(now)
+    class(machine_supply), intent(in) :: this
+    real(dp)             , intent(in) :: t
+    type(machine_supply)              :: now
+    now = this
+    if (this % occupied > 0) now % speed(this % occupied) = this % speed(this % occupied) * (1.0_dp - this % occupancy(t))
+    now % occupied = 0
+  end function machine_at_instant
 
   !===================================================================!
   ! Returns a machine of P images of unit speed

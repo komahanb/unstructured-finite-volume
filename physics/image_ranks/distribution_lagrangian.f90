@@ -1,0 +1,323 @@
+!=====================================================================!
+! The partition Lagrangian: a program paired with a machine, and the
+! catalogue of design variables, objectives and constraints it adds to
+! the uniform distribution's. Its bindings find its stationary point,
+! the Lagrangian of each image summed over the cuts, and state the
+! closed forms it is verified against; rank_distribution states each
+! partition Lagrangian of the catalogue once, dynamic_balance one at
+! each instant the machine is measured. partition_field states the
+! same Lagrangian on the points.
+!=====================================================================!
+
+module distribution_lagrangian
+
+  use util_precision          , only : dp
+  use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, nodes, &
+       &                               parameter
+  use operation_field         , only : continuous_field, discrete_field, integral
+  use operation_field         , only : operator(+), operator(-), operator(*), operator(/)
+  use operation_lagrangian    , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
+       &                               operator(+), operator(*), minimize_together
+  use operation_expansion     , only : expansion
+  use operation_family        , only : dirk, chain
+  use operation_finite_element, only : finite_element
+  use operation_newton        , only : newton
+  use operation_dense_direct  , only : dense_direct
+  use operation_minimization  , only : discrete_minimizer
+  use distribution_program    , only : program_demand
+  use distribution_machine    , only : machine_supply
+  use distribution_catalogue  , only : ranked_image, any_design, any_objective, any_constraint, &
+       &                               cut_position, load_energy, density_law
+
+  implicit none
+
+  private
+  public :: partition_lagrangian
+
+  !-------------------------------------------------------------------!
+  ! The partition Lagrangian: a program paired with a machine, and the
+  ! design variables, the objectives and the constraints it adds to the
+  ! uniform distribution's
+  !-------------------------------------------------------------------!
+
+  type :: partition_lagrangian
+     character(len=24)                 :: name = ''
+     type(program_demand)              :: program
+     type(machine_supply)              :: machine
+     type(any_design)    , allocatable :: designs(:)
+     type(any_objective) , allocatable :: objectives(:)
+     type(any_constraint), allocatable :: constraints(:)
+   contains
+     procedure :: minimize
+     procedure :: cuts_after_migration
+     procedure :: cuts_by_capacity_share
+  end type partition_lagrangian
+
+contains
+
+  !===================================================================!
+  ! Minimizes the partition Lagrangian, the library's contract: states
+  ! the Lagrangian of each image for the program on its machine, finds
+  ! the stationary point of their sum over the cuts, returns the cuts,
+  ! the degrees of freedom owned and the convergence where asked, and
+  ! prints, unless quiet, the cuts, their distance from the closed form
+  ! they are minimized against, the loads, the time of each image, the
+  ! multipliers, the values each entry states and the degrees of
+  ! freedom each image owns
+  !===================================================================!
+
+  subroutine minimize(L_rho, cuts, owned, converged, against, quiet)
+
+    class(partition_lagrangian), intent(in)            :: L_rho
+    real(dp)                   , intent(out), optional :: cuts(:)      ! the cuts found
+    real(dp)                   , intent(out), optional :: owned(:)     ! the degrees of freedom each image owns
+    logical                    , intent(out), optional :: converged    ! the stop of the design iteration met
+    real(dp)                   , intent(in) , optional :: against(:)   ! the closed form, the distance printed
+    logical                    , intent(in) , optional :: quiet        ! print nothing
+
+    type(continuous_manifold)   , allocatable :: omega(:)
+    type(discrete_manifold)     , allocatable :: omega_h(:)
+    type(continuous_lagrangian) , allocatable :: L(:)
+    type(discrete_lagrangian)   , allocatable :: L_h(:)
+    type(discrete_field)        , allocatable :: estimates(:), solutions(:)
+    type(continuous_field)      , allocatable :: s(:)
+    type(any_design)            , allocatable :: designs(:)
+    type(any_objective)         , allocatable :: objectives(:)
+    type(any_constraint)        , allocatable :: constraints(:)
+    type(continuous_field)      :: integrand, rest
+    type(continuous_residual)   :: c
+    type(ranked_image)          :: image
+    type(discrete_minimizer)    :: M_h
+    type(discrete_field)        :: chosen
+    character(len=16)           , allocatable :: coordinates(:), more(:)
+    real(dp)                    , allocatable :: starts(:), added(:)
+    character(len=16)           , allocatable :: names(:)
+    real(dp)                    , allocatable :: start(:), found(:), cut(:), share(:), mu(:), time(:)
+    character(len=16)           :: label
+    real(dp)                    :: N
+    integer                     :: P, owner, r, k, j, b, m
+    logical                     :: met, first, printing
+
+    ! the machine's images and the program's degrees of freedom, and
+    ! whether image 1 prints
+    printing = this_image() == 1
+    if (present(quiet)) printing = printing .and. .not. quiet
+    P = L_rho % machine % image_count()
+    N = L_rho % program % degrees_of_freedom()
+    allocate(names(P - 1), start(P - 1), found(P - 1), cut(0:P), share(P), mu(P), time(P))
+
+    ! the design space: the cut positions, then the partition Lagrangian's design
+    ! variables, each declaring its coordinates and their start
+    designs = [any_design(cut_position())]
+    if (allocated(L_rho % designs)) designs = [designs, L_rho % designs]
+    allocate(coordinates(0), starts(0))
+    do m = 1, size(designs)
+       call designs(m) % entry % declare_coordinates(L_rho % program, L_rho % machine, more, added)
+       coordinates = [coordinates, more]
+       starts      = [starts, added]
+    end do
+
+    ! the uniform distribution's objective and constraint, then the
+    ! partition Lagrangian's
+    objectives  = [any_objective(load_energy())]
+    constraints = [any_constraint(density_law())]
+    if (allocated(L_rho % objectives))  objectives  = [objectives, L_rho % objectives]
+    if (allocated(L_rho % constraints)) constraints = [constraints, L_rho % constraints]
+    do m = 1, size(constraints)
+       call constraints(m) % entry % move_design_start(coordinates, starts)
+    end do
+
+    ! the cuts, their names and their start
+    names = coordinates(1:P - 1)
+    start = starts(1:P - 1)
+    allocate(omega(P), omega_h(P), L(P), L_h(P), estimates(P), solutions(P), s(P - 1))
+
+    do r = 1, P
+
+       ! image r, its manifold and its cuts
+       omega(r)   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), &
+            &                           space=region(interval(real(r - 1, dp), real(r, dp))), &
+            &                           design=[(parameter(trim(coordinates(k)), starts(k)), k = 1, size(starts))])
+       omega_h(r) = omega(r) % discretize(time=points(2), &
+            &                             space=nodes(points([real(r - 1, dp), r - 0.5_dp, real(r, dp)]), 1), &
+            &                             design=expansion(order=1))
+       do k = 1, P - 1
+          s(k) = omega(r) % coordinate(trim(names(k)))
+       end do
+
+       ! the image: its density, declared on its manifold first, then
+       ! the program and the machine it pairs, its manifold, its rate and
+       ! its cuts
+       rest  = omega(r) % unknown('n')
+       image = ranked_image(r=r, P=P, program=L_rho % program, machine=L_rho % machine, omega=omega(r), &
+            &               density=rest, rate=L_rho % machine % speed(r) + 0.0_dp * s(1), s=s)
+
+       ! the rate c_r, scaled by the design variables that vary it
+       do m = 1, size(designs)
+          call designs(m) % entry % scale_image_rate(image)
+       end do
+
+       ! each constraint that restricts the image, paired with its multiplier
+       first = .true.
+       do m = 1, size(constraints)
+          if (.not. constraints(m) % entry % restricts_image(image)) cycle
+          c = constraints(m) % entry % constraint_function(image)
+          if (first) then
+             L(r) = c % multiplier(constraints(m) % entry % multiplier_name(image)) * c
+          else
+             L(r) = L(r) + c % multiplier(constraints(m) % entry % multiplier_name(image)) * c
+          end if
+          first = .false.
+       end do
+
+       ! the objective, the integral of the objectives' integrands
+       integrand = objectives(1) % entry % integrand(image)
+       do m = 2, size(objectives)
+          integrand = integrand + objectives(m) % entry % integrand(image)
+       end do
+       L(r) = integral(integrand, over=omega(r)) + L(r)
+
+       ! the discrete counterparts, the estimate the load at the start
+       L_h(r) = L(r) % discretize(omega_h(r), time=chain([dirk(2), dirk(2)], from=[1, 2]), &
+            &                     space=finite_element(degree=1))
+       cut(0) = 0.0_dp
+       cut(P) = N
+       cut(1:P - 1) = start
+       rest = continuous_field(omega(r), [(cut(r) - cut(r - 1)) + 0.0_dp * s(1)])
+       estimates(r) = rest % discretize(omega_h(r))
+
+    end do
+
+    ! the stationary point of the sum over the images
+    M_h = discrete_minimizer(L_h(1), newton(dense_direct()), design_iterations=100)
+    call minimize_together(L_h, estimates, solutions, by=M_h, converged=met)
+
+    ! the cuts, the loads, the memory, the time of each image and the
+    ! multipliers of its laws
+    chosen = solutions(1) % fields(names)
+    found  = [(chosen % value(1, k), k = 1, P - 1)]
+    cut(1:P - 1) = found
+    mu = 0.0_dp
+    do r = 1, P
+       share(r) = cut(r) - cut(r - 1)
+       write(label, '(a,i0)') 'lambda_', r
+       chosen  = solutions(r) % fields([label])
+       time(r) = -chosen % value(chosen % num_points(), 1)
+       do k = 1, size(solutions(r) % name)
+          if (index(solutions(r) % name(k), 'mu_') /= 1) cycle
+          chosen = solutions(r) % fields([solutions(r) % name(k)])
+          mu(r)  = mu(r) + chosen % value(1, 1)
+       end do
+    end do
+
+    ! image 1 prints them
+    if (printing) then
+       write(*,'(a,a,a,i0,a,l1)') ' ', trim(L_rho % name), ', P = ', P, ', converged ', met
+       do m = 2, size(designs)
+          write(*,'(a,a,a,a,a)') '   design variable           ', designs(m) % entry % description(), ' (', &
+               &                 designs(m) % entry % classification_description(), ')'
+       end do
+       do m = 2, size(objectives)
+          write(*,'(a,a)')     '   objective                 ', &
+               & objectives(m) % entry % description(L_rho % program, L_rho % machine)
+       end do
+       do m = 2, size(constraints)
+          write(*,'(a,a)')     '   constraint                ', &
+               & constraints(m) % entry % description(L_rho % program, L_rho % machine)
+       end do
+       write(*,'(a,*(f10.4))')  '   cuts                      ', found
+       if (present(against)) write(*,'(a,es10.3)') '   |cuts - closed form|      ', maxval(abs(found - against))
+       write(*,'(a,*(f10.4))')  '   loads                     ', share
+       write(*,'(a,*(es10.3))') '   time, -lambda             ', time
+       if (any(mu /= 0.0_dp)) write(*,'(a,*(f10.4))') '   mu by image               ', mu
+       do m = 1, size(designs)
+          call designs(m) % entry % print_stated_quantity(P, solutions(1))
+       end do
+       do m = 1, size(objectives)
+          call objectives(m) % entry % print_stated_quantity(cut, L_rho % program, L_rho % machine, solutions(1))
+       end do
+       do m = 1, size(constraints)
+          call constraints(m) % entry % print_stated_quantity(cut, L_rho % program, L_rho % machine, solutions(1))
+       end do
+    end if
+
+    ! the points to the images: a point's degrees of freedom about its
+    ! middle, owned by the image whose interval contains the middle
+    share = 0.0_dp
+    j = 0
+    associate (counts => L_rho % program % counts, dofs => L_rho % program % dofs)
+      do b = 1, size(counts)
+         do k = 1, counts(b)
+            owner = 1 + count(cut(1:P - 1) <= real(j, dp) + 0.5_dp * dofs(b))
+            share(owner) = share(owner) + real(dofs(b), dp)
+            j = j + dofs(b)
+         end do
+      end do
+    end associate
+    if (printing) write(*,'(a,*(f10.4))') '   degrees of freedom owned  ', share
+    if (present(cuts))      cuts      = found
+    if (present(converged)) converged = met
+    if (present(owned))     owned     = share
+
+  end subroutine minimize
+
+  !===================================================================!
+  ! Returns the cuts that migration from the program's previous cuts
+  ! s^0 makes stationary on the machine's capacities c, a the time of
+  ! one degree of freedom moved: each cut's condition t_r - t_(r+1) +
+  ! a (s_r - s_r^0) = 0, with t_r = (s_r - s_(r-1)) / c_r the time of
+  ! image r, s_0 = 0 and s_P = N; the tridiagonal system, by elimination
+  !===================================================================!
+
+  pure function cuts_after_migration(L_rho) result(s)
+
+    class(partition_lagrangian), intent(in) :: L_rho
+    real(dp)                                :: s(L_rho % machine % image_count() - 1)
+    real(dp), dimension(size(s))            :: diagonal, side, lower
+    real(dp)                                :: c(size(s) + 1), a, N
+    integer                                 :: k, m
+
+    ! the machine's capacities and time of a move, the program's
+    ! degrees of freedom
+    c = L_rho % machine % image_capacities()
+    a = L_rho % machine % move_time
+    N = L_rho % program % degrees_of_freedom()
+
+    ! the system: the diagonal, the coupling of each cut to the one
+    ! below through the image between them, and the right side
+    m        = size(s)
+    diagonal = [(1.0_dp / c(k) + 1.0_dp / c(k + 1) + a, k = 1, m)]
+    lower    = [(1.0_dp / c(k), k = 1, m)]
+    side     = a * L_rho % program % before
+    side(m)  = side(m) + N / c(m + 1)
+
+    ! forward elimination, then back substitution
+    do k = 2, m
+       diagonal(k) = diagonal(k) - lower(k)**2 / diagonal(k - 1)
+       side(k)     = side(k) + lower(k) * side(k - 1) / diagonal(k - 1)
+    end do
+    s(m) = side(m) / diagonal(m)
+    do k = m - 1, 1, -1
+       s(k) = (side(k) + lower(k + 1) * s(k + 1)) / diagonal(k)
+    end do
+
+  end function cuts_after_migration
+
+  !===================================================================!
+  ! Returns the cuts at which each image's load is its share of the
+  ! machine's capacity, the stationary point where no other law acts
+  !===================================================================!
+
+  pure function cuts_by_capacity_share(L_rho) result(s)
+
+    class(partition_lagrangian), intent(in) :: L_rho
+    real(dp)                                :: s(L_rho % machine % image_count() - 1)
+    real(dp)                                :: c(size(s) + 1)
+    integer                                 :: k
+
+    c = L_rho % machine % image_capacities()
+    s = [(L_rho % program % degrees_of_freedom() * sum(c(1:k)) / sum(c), k = 1, size(s))]
+
+  end function cuts_by_capacity_share
+
+end module distribution_lagrangian

@@ -40,7 +40,7 @@
 ! the time is t = N / C_P, the faces' multipliers are t^2 / 2 in
 ! magnitude, -dE/dC_P, and E = N^2 / (2 C_P), the oracle's value.
 ! Since t^2 / 2 is convex, rho is affine in W within each image at
-! the stationary point of every scenario, and E there is the oracle's
+! the stationary point of every case, and E there is the oracle's
 ! sum exactly: the two statements give the same cuts and the same
 ! multipliers. (The Dirichlet energy int rho_xi^2 / (2 w), of 3bd3ad7,
 ! is int 1 / (2 t) drho: it has the same uniform stationary point but

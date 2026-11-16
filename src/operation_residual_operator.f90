@@ -2689,8 +2689,10 @@ contains
   end function joined_coupling
 
   !===================================================================!
-  ! Returns the part an image forms of the rows; the part of a join is
-  ! refused, each of its parts cut on its own points
+  ! Returns the part an image forms of the rows: the rows themselves
+  ! where the part is the whole (replicated), of a join too; the part
+  ! of a join cut into parts is refused, each of its parts cut on its
+  ! own points
   !===================================================================!
 
   function joined_part_of(this, part) result(sub)
@@ -2699,6 +2701,15 @@ contains
     type(exchange)          , intent(inout) :: part
     type(residual_operator)                 :: sub
 
+    if (part % identity) then
+       select type (this)
+       type is (residual_operator)
+          sub = this
+       class default
+          error stop 'operation_lagrangian: the rows an image forms whole are a residual operator'
+       end select
+       return
+    end if
     if (allocated(this % parts)) then
        error stop 'operation_lagrangian: the part of a join that an image forms is not stated; each of its &
             &parts is cut on its own points'

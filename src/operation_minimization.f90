@@ -38,9 +38,13 @@
 ! along every direction. Its transpose is formed once, and serves every
 ! order of the adjoint. A direct solve factorises each of them once.
 ! Every later right side is substituted against those factors. Over
-! several images the rows of a block are cut into parts. Then each
-! right side is solved on the rows linearized at the solution, part by
-! part.
+! several images the rows of a block may be cut into parts. Each
+! image then forms the jacobian of its part alone, the rows it owns at
+! the solution, and its transpose, the pattern reversed once the terms
+! of its own columns that the neighbours state are received. The
+! block's exchange gives the part (block_exchange), the whole where one
+! image forms the rows: the expansions and the adjoint are written once
+! over it, for any number of images.
 !
 !      forward, block by block      R_b(q_b) = 0          by M_b
 !                                   J_b x    = rhs(d, m)  every column
@@ -61,7 +65,7 @@ module operation_minimization
   use operation_gmres            , only : gmres
   use operation_gauss_seidel     , only : gauss_seidel
   use operation_stencil          , only : stencil
-  use operation_exchange         , only : exchange
+  use operation_exchange         , only : exchange, replicated
   use operation_residual_operator, only : residual_operator, chain_block
   use operation_field            , only : discrete_field
   use field_stored               , only : stored_field, typed_field_domain
@@ -480,10 +484,11 @@ contains
     class(march_state), allocatable :: march
     type(chain_block)               :: blk
     class(minimizer)  , allocatable :: system
+    type(exchange)                  :: part
     character(len=:)  , allocatable :: label
     integer           , allocatable :: order(:), columns(:,:)
     real(dp)          , allocatable :: rhs(:), x(:)
-    logical                         :: met, parts
+    logical                         :: met
     real(dp)                        :: tolerance
     integer                         :: i, b, j
 
@@ -498,8 +503,7 @@ contains
        label = data % block_label(b)
        if (verbosity >= 1 .and. len(label) > 0) print '(a)', label
        call data % block_system(b, march, .false., blk)
-       parts = rows_in_parts(this, data, blk)
-       call this % block_solved(data, blk, met, size(columns, 2) > 0)
+       call this % block_solved(data, blk, met)
        if (.not. met) then
           if (present(converged)) then
              converged = .false.
@@ -510,16 +514,13 @@ contains
        end if
        call data % written(blk, blk % q, 0, march)
        if (size(columns, 2) == 0) cycle
-       if (.not. parts) call factorised(this, data, blk, .false., system, tolerance)
+       part = block_exchange(this, data, blk)
+       call factorised(this, data, blk, part, .false., system, tolerance)
        do j = 1, size(columns, 2)
           if (verbosity >= 1) print '(a,i0,a,i0)', 'expansion ', columns(1, j), ' along the design, order ', &
                & columns(2, j)
           call data % expansion_right_side(blk, columns(1, j), columns(2, j), march, rhs)
-          if (parts) then
-             call linearized_solution(this, data, blk, .false., rhs, x)
-          else
-             call substituted(system, rhs, tolerance, x)
-          end if
+          call substituted(system, part, rhs, tolerance, x)
           call data % written(blk, x, columns(3, j), march)
        end do
     end do
@@ -542,9 +543,12 @@ contains
   ! solution, which no factorisation forms: a block is factorised at
   ! its first right side not zero, so that the sweep of a functional
   ! that reads no unknown, whose right sides are all zero, factorises
-  ! nothing. Where the rows are cut over the images the right side is
-  ! zero when it is zero on every image; elsewhere one image may sweep
-  ! a block alone, and decides alone.
+  ! nothing. The right side is zero when it is zero on every image that
+  ! forms the block's rows, the block's exchange deciding: one maximum
+  ! over the images where the rows are cut, none where an image forms
+  ! them whole, alone or with others. The transpose of rows that read
+  ! every point is not formed in parts (factorised): each right side is
+  ! then solved on the rows linearized at the solution.
   !
   !      orders(:, 1)    (1, 0, 0)     the multipliers of the solution
   !      orders(:, 2:)   the columns of the expansion, (d, m, column)
@@ -559,12 +563,13 @@ contains
 
     type(chain_block)             :: blk
     class(minimizer), allocatable :: system
+    type(exchange)                :: part
     character(len=:), allocatable :: label
     integer         , allocatable :: order(:), columns(:,:), orders(:,:)
     real(dp)        , allocatable :: rhs(:), x(:)
-    logical                       :: parts, factors
-    real(dp)                      :: tolerance
-    integer                       :: i, b, j, nonzero
+    logical                       :: factors
+    real(dp)                      :: tolerance, nonzero
+    integer                       :: i, b, j
 
     columns = data % expansion_columns()
     allocate(orders(3, 1 + size(columns, 2)))
@@ -577,24 +582,25 @@ contains
        label = data % block_label(b)
        if (verbosity >= 1 .and. len(label) > 0) print '(a)', 'adjoint  ' // label
        call data % block_system(b, state, .true., blk)
-       parts   = rows_in_parts(this, data, blk)
+       part    = block_exchange(this, data, blk)
        factors = .false.
        do j = 1, size(orders, 2)
           if (verbosity >= 1 .and. orders(2, j) > 0) print '(a,i0,a,i0)', 'adjoint expansion ', orders(1, j), &
                & ' along the design, order ', orders(2, j)
           call data % adjoint_right_side(blk, orders(2, j), orders(1, j), state, rhs)
-          ! zero here; where the rows are cut over the images, zero on
-          ! every image, the same decision on each
-          nonzero = merge(1, 0, any(rhs /= 0.0_dp))
-          if (parts) call co_max(nonzero)
-          if (nonzero == 0) then
+          ! zero on every image that forms the rows, the same decision
+          ! on each
+          nonzero = part % maximum(merge(1.0_dp, 0.0_dp, any(rhs /= 0.0_dp)))
+          if (nonzero == 0.0_dp) then
              x = spread(0.0_dp, 1, size(rhs))
-          else if (parts) then
-             call linearized_solution(this, data, blk, .true., rhs, x)
           else
-             if (.not. factors) call factorised(this, data, blk, .true., system, tolerance)
+             if (.not. factors) call factorised(this, data, blk, part, .true., system, tolerance)
              factors = .true.
-             call substituted(system, rhs, tolerance, x)
+             if (allocated(system)) then
+                call substituted(system, part, rhs, tolerance, x)
+             else
+                call linearized_solution(this, data, blk, .true., rhs, x)
+             end if
           end if
           call data % adjoint_received(blk, orders(2, j), orders(1, j), x, state)
        end do
@@ -606,18 +612,15 @@ contains
   !===================================================================!
   ! Solves the rows of a block by the minimizer of the block, from the
   ! estimate of the block. The minimizer is the one stated, or the
-  ! default of the rows. expanded: the inputs of the rows at the
-  ! solution are stored in the block, and the jacobian there is formed
-  ! from them.
+  ! default of the rows.
   !===================================================================!
 
-  subroutine block_solved(this, data, blk, converged, expanded)
+  subroutine block_solved(this, data, blk, converged)
 
     class(discrete_minimizer), intent(in)    :: this
     class(minimand)          , intent(in)    :: data
     type(chain_block)        , intent(inout) :: blk
     logical                  , intent(out)   :: converged
-    logical                  , intent(in)    :: expanded
 
     class(minimizer), allocatable :: M_b
 
@@ -628,7 +631,6 @@ contains
     else
        call system_solution(M_b, blk % rows, data % facts(), blk % design, blk % q, converged)
     end if
-    if (converged .and. expanded) call inputs_ensured(this, data, blk)
 
   end subroutine block_solved
 
@@ -652,6 +654,30 @@ contains
     call minimizer_of(blk % rows, data % facts(), M_b, this)
     rows_in_parts = distributed(parted(M_b))
   end function rows_in_parts
+
+  !===================================================================!
+  ! Returns the exchange of a block: the part of its rows this image
+  ! forms, and the restriction and the assembly that pass a vector of
+  ! the block to the part and back. Where the rows are solved in parts
+  ! (rows_in_parts), the part the partitioner cuts from the coupling of
+  ! the rows' points with their owners adopted; elsewhere the whole,
+  ! which each image that forms the rows forms whole (replicated), its
+  ! restriction and assembly the identity, reading no other image.
+  !===================================================================!
+
+  function block_exchange(this, data, blk) result(part)
+    class(discrete_minimizer), intent(in) :: this
+    class(minimand)          , intent(in) :: data
+    type(chain_block)        , intent(in) :: blk
+    type(exchange)                        :: part
+    type(exchange)                        :: whole
+    if (rows_in_parts(this, data, blk)) then
+       whole = exchange(data % unknown_owners(blk), width=blk % rows % stride())
+       part  = whole % part(blk % rows % coupling(), blk % rows % point_domain())
+    else
+       part = replicated(size(blk % q), blk % rows % stride())
+    end if
+  end function block_exchange
 
   !===================================================================!
   ! Returns the minimizer of rows cut into parts over the images, the
@@ -987,54 +1013,81 @@ contains
 
   !===================================================================!
   ! Returns the factors of a block: the jacobian of its rows at the
-  ! solution, transposed for the adjoint, stated on the inner minimizer
-  ! of the block's newton. The jacobian is numbered, so that a direct
+  ! solution on the part the block's exchange gives this image,
+  ! transposed for the adjoint, stated on the inner minimizer of the
+  ! block's newton. The part is the whole where an image forms the rows
+  ! whole, and otherwise the rows it owns, formed from the part's
+  ! inputs alone. The transpose reads the operator by its columns,
+  ! which the terms the neighbours state in the rows of the halo
+  ! complete (columns_completed): it is then the pattern reversed, on
+  ! any number of images. Over several images the minimizer is the
+  ! form that solves parts (parted), paired with the part's rows, its
+  ! distribution the part. The jacobian is numbered, so that a direct
   ! minimizer keeps its factorisation for every right side substituted
   ! after. tolerance is the one of the block's newton; the solves are
-  ! refined to it.
+  ! refined to it. The rows that read every point (summed rows) read
+  ! beyond the halo once transposed: cut over the images, their
+  ! transpose is not formed, and system is returned unallocated.
+  !
+  !      q (whole)  --restriction-->  local  --rows-->  J, owned rows
+  !      J^T        J completed on the owned columns, reversed
   !===================================================================!
 
-  subroutine factorised(this, data, blk, transposed, system, tolerance)
+  subroutine factorised(this, data, blk, part, transposed, system, tolerance)
 
     class(discrete_minimizer)    , intent(in)    :: this
     class(minimand)              , intent(in)    :: data
-    type(chain_block)            , intent(inout) :: blk
+    type(chain_block)            , intent(in)    :: blk
+    type(exchange)               , intent(inout) :: part
     logical                      , intent(in)    :: transposed
     class(minimizer), allocatable, intent(out)   :: system
     real(dp)                     , intent(out)   :: tolerance
 
-    class(minimizer), allocatable :: M_b
-    type(stencil)                 :: jacobian
-    integer         , allocatable :: rows(:), columns(:)
-    real(dp)        , allocatable :: weights(:)
-    logical                       :: defined
+    class(minimizer)  , allocatable :: M_b, P_b
+    type(residual_operator)         :: sub
+    type(stencil)                   :: jacobian
+    type(stored_field), allocatable :: inputs(:)
+    integer           , allocatable :: rows(:), columns(:)
+    real(dp)          , allocatable :: weights(:), local(:), y(:)
+    logical                         :: defined
 
-    call inputs_ensured(this, data, blk)
-    call blk % rows % explicit_jacobian(blk % rows % unknown_graph(), blk % rows % bind(blk % inputs), 1, &
-         & rows, columns, weights, defined)
+    call minimizer_of(blk % rows, data % facts(), M_b, this)
+    tolerance = M_b % tolerance
+    sub = blk % rows % part_of(part)
+    if (transposed .and. part % images > 1 .and. allocated(part % summed_row)) then
+       if (size(part % summed_row) > 0) return
+    end if
+    local = part % restriction(blk % q)
+    call rows_evaluated(sub, part % restricted(blk % design), local, y, inputs)
+    call sub % explicit_jacobian(sub % unknown_graph(), sub % bind(inputs), 1, rows, columns, weights, defined)
     if (.not. defined) then
        error stop 'operation_minimization: the rows of a block state no explicit jacobian to factorise'
     end if
-    jacobian = stencil(rows, columns, weights, spread(0.0_dp, 1, size(blk % q)), 'explicit jacobian')
+    if (transposed) call part % columns_completed(rows, columns, weights)
+    jacobian = stencil(rows, columns, weights, spread(0.0_dp, 1, size(local)), 'explicit jacobian')
     if (transposed) call jacobian % reverse()
     systems_stated = systems_stated + 1
     call jacobian % versioned(systems_stated)
-    call minimizer_of(blk % rows, data % facts(), M_b, this)
-    tolerance = M_b % tolerance
+    if (part % images > 1) then
+       allocate(P_b, source=parted(M_b))
+       call move_alloc(P_b, M_b)
+    end if
+    call paired_with(M_b, sub, data % facts())
     select type (M_b)
     type is (newton)
        call move_alloc(M_b % inner, system)
     class default
        call move_alloc(M_b, system)
     end select
+    if (part % images > 1) system % distribution = part
     ! The coupling newton gives its inner minimizer: the rows' own, the
     ! jacobian's pattern after an elimination
-    if (allocated(blk % rows % tying)) then
-       call system % state(jacobian, jacobian % pattern, blk % rows % unknown_domain(), size(blk % q), &
+    if (allocated(sub % tying)) then
+       call system % state(jacobian, jacobian % pattern, sub % unknown_domain(), size(local), &
             & coupling=jacobian % pattern)
     else
-       call system % state(jacobian, jacobian % pattern, blk % rows % unknown_domain(), size(blk % q), &
-            & coupling=blk % rows % coupling())
+       call system % state(jacobian, jacobian % pattern, sub % unknown_domain(), size(local), &
+            & coupling=sub % coupling())
     end if
 
   end subroutine factorised
@@ -1046,26 +1099,31 @@ contains
   ! newton drives a linear system: a direct system meets it at the
   ! first solve, an iterative one (GMRES to a relative residual of its
   ! own) in a few. A refinement that does not decrease the imbalance is
-  ! at its rounding, and ends it.
+  ! at its rounding, and ends it. The system is stated on the block's
+  ! part: it solves the part's entries of rhs, the restriction, and x
+  ! is assembled whole from the parts' owned entries, both the identity
+  ! where the part is the whole.
   !
   !      x = 0,  r = rhs - J x
   !      J dx = r,  x <- x + dx,  r = rhs - J x    until |r| <= tol |r_0|
   !                                                or |r| stops falling
   !===================================================================!
 
-  subroutine substituted(system, rhs, tolerance, x)
+  subroutine substituted(system, part, rhs, tolerance, x)
 
     class(minimizer)     , intent(inout) :: system
+    type(exchange)       , intent(in)    :: part
     real(dp)             , intent(in)    :: rhs(:), tolerance
     real(dp), allocatable, intent(out)   :: x(:)
 
     type(solve_result)    :: outcome
-    real(dp), allocatable :: r(:), dx(:)
+    real(dp), allocatable :: b(:), r(:), dx(:), local(:)
     real(dp)              :: achieved, initial, imbalance, previous
     integer               :: it
 
-    allocate(x(size(rhs)), dx(size(rhs)), source=0.0_dp)
-    call system % imbalance(rhs, x, r)
+    b = part % restriction(rhs)
+    allocate(local(size(b)), dx(size(b)), source=0.0_dp)
+    call system % imbalance(b, local, r)
     initial   = system % norm(r)
     imbalance = initial
     do it = 1, system % max_iterations
@@ -1076,19 +1134,21 @@ contains
        if (outcome % failed()) then
           error stop 'operation_minimization: a block''s linear system was not solved: ' // outcome % description()
        end if
-       x = x + dx
+       local = local + dx
        previous = imbalance
-       call system % imbalance(rhs, x, r)
+       call system % imbalance(b, local, r)
        imbalance = system % norm(r)
        if (imbalance >= previous) exit
     end do
+    x = part % assembled(local)
 
   end subroutine substituted
 
   !===================================================================!
   ! Returns the solution x of J x = rhs, transposed for the adjoint, by
   ! the minimizer of the block on its rows linearized at the solution,
-  ! part by part over the images. The linearized rows are a frozen
+  ! part by part over the images: the transpose of rows that read every
+  ! point, which no part forms alone. The linearized rows are a frozen
   ! matrix that reads no design: their stored input is the design their
   ! own declaration accepts, never the design of the rows they freeze,
   ! whose components per point the matrix does not declare.

@@ -26,6 +26,13 @@
 !      restricted(f)   a field on the whole's points, on the part's
 !      restriction(x)  the part's entries of a whole vector
 !      assembled(x)    the whole vector of the parts' owned entries
+!      columns_completed(rows, columns, weights)
+!                      a part's operator completed on the columns it
+!                      owns, the terms of the halo's rows received from
+!                      their owners, so that its transpose is the
+!                      pattern reversed
+!      replicated(n)   the exchange of a vector every image forms
+!                      whole, its restriction and assembly the identity
 !      add_summed_rows(x, y)
 !                      a summed row's owner adds to y the other parts'
 !                      terms of the row at x
@@ -51,9 +58,10 @@
 !                                          summed over the images
 !
 ! What is not a transport: the gather, communication between
-! neighbours, and the restriction of an operator to the rows a part
-! owns (restricted_triples), the rows of an operator and not the values
-! of a field.
+! neighbours, the restriction of an operator to the rows a part owns
+! (restricted_triples) and the completion of a part's operator on the
+! columns it owns (columns_completed), the rows of an operator and not
+! the values of a field.
 !
 ! Segments. The part sends to each neighbour the unknowns of its owned
 ! blocks adjacent to that neighbour's, one segment per neighbour in
@@ -137,7 +145,7 @@ module operation_exchange
 
   private
 
-  public :: exchange, blocked, state_summed_rows
+  public :: exchange, blocked, state_summed_rows, replicated
 
   !-------------------------------------------------------------------!
   ! Type that models an exchange: of the whole when whole_index is not
@@ -161,6 +169,10 @@ module operation_exchange
 
      ! Of a part: the whole's index of each entry, owned first
      integer, allocatable :: whole_index(:)
+
+     ! Whether the part is the whole, formed whole by each image that
+     ! forms it (replicated): its restriction and assembly the identity
+     logical :: identity = .false.
 
      ! Of a part: the coupling of the whole's points, a graph on the
      ! points, the part's points cut from it, and the relation the cut
@@ -209,6 +221,7 @@ module operation_exchange
      procedure :: restriction
      procedure :: assembled
      procedure :: restricted_triples
+     procedure :: columns_completed
      procedure :: add_summed_rows
 
   end type exchange
@@ -270,6 +283,43 @@ contains
     this % owned    = pack([(i, i = 1, size(owner))], this % is_owned)
 
   end function create
+
+  !===================================================================!
+  ! Returns the exchange of a vector that every image forming it forms
+  ! whole: one part, the whole, on each such image, its unknowns all
+  ! owned and in the whole's numbering, without halo or neighbour. Its
+  ! restriction and its assembly are the identity and it reads no other
+  ! image, so that an image may form the whole alone: the serial case
+  ! of every exchange, and the replicated case of each phase. Unknowns
+  ! not in whole blocks of the width are invalid input.
+  !
+  !      whole     1 2 3 4 5 6
+  !      part      owned [1 2 3 4 5 6] | halo [ ]
+  !===================================================================!
+
+  function replicated(n, width) result(local)
+
+    integer, intent(in)           :: n
+    integer, intent(in), optional :: width
+    type(exchange)                :: local
+
+    integer            :: i
+    character(len=250) :: message
+
+    if (present(width)) local % width = width
+    if (mod(n, local % width) /= 0) then
+       write(message,'(a,i0,a,i0)') 'operation_exchange: the unknowns come in whole blocks; unknowns = ', &
+            & n, ', width = ', local % width
+       error stop trim(message)
+    end if
+    local % identity    = .true.
+    local % owner       = spread(1, 1, n)
+    local % is_owned    = spread(.true., 1, n)
+    local % owned       = [(i, i = 1, n)]
+    local % whole_index = [(i, i = 1, n)]
+    allocate(local % neighbours(0), local % sent(0), local % received(0))
+
+  end function replicated
 
   !===================================================================!
   ! Returns the part of this image, cut by the partitioner from the
@@ -702,6 +752,10 @@ contains
     type(set_store)           :: sets
     class(field), allocatable :: part_data
 
+    if (this % identity) then
+       local = whole
+       return
+    end if
     call carriers_described(this, sets)
     cut = partitioner(PARTITION_ADOPTED, this % images, part=this % image, adopted=this % owner(1::this % width))
     call cut % partition_data(this % rel, this % points, whole, this % part_points, sets, part_data)
@@ -726,6 +780,10 @@ contains
 
     type(stored_field) :: whole, local
 
+    if (this % identity) then
+       y = x
+       return
+    end if
     whole = stored_field('unknowns', this % points % vertex_set(), this % points % num_vertices(), &
          & num_components=this % width)
     call whole % set_real_vector(x)
@@ -752,6 +810,10 @@ contains
     type(stored_field)        :: local
     class(field), allocatable :: whole
 
+    if (this % identity) then
+       y = x
+       return
+    end if
     call carriers_described(this, sets)
     local = stored_field('unknowns', this % part_points % vertex_set(), this % part_points % num_vertices(), &
          & num_components=this % width)
@@ -821,6 +883,84 @@ contains
     end if
 
   end subroutine restricted_triples
+
+  !===================================================================!
+  ! Completes the triples of a part's operator on the columns the part
+  ! owns, in the part's numbering. A part states the rows it owns, so
+  ! that the terms of an owned column j lie in two places: in the rows
+  ! this part owns, here, and in the rows of its halo, which their
+  ! owners state. Each part retains the terms of the rows it owns,
+  ! passes the terms of each column of its halo to the column's owner,
+  ! every term by its whole unknowns, by one sum over the images, and
+  ! receives the terms of its own columns in the rows of its halo; a
+  ! term of a row it does not own is not its own, and is dropped. The
+  ! transpose of the operator, its pattern reversed, then has every
+  ! term of each row the part owns.
+  !
+  !      image 1 states    A(i, j), i owned by 1, j owned by 2
+  !      image 2 adds      A(i, j): i a row of its halo, j its own
+  !                        column, so that A^T(j, i) is a term of its
+  !                        row j
+  !
+  ! A term received whose row lies outside the part is invalid input:
+  ! the coupling of the points is symmetric, so that a row of a
+  ! neighbour that reads an owned unknown lies in the halo. Under one
+  ! image, the triples of the rows the part owns.
+  !===================================================================!
+
+  subroutine columns_completed(this, rows, columns, weights)
+
+    class(exchange)      , intent(in)    :: this
+    integer , allocatable, intent(inout) :: rows(:), columns(:)
+    real(dp), allocatable, intent(inout) :: weights(:)
+
+    integer , allocatable :: place_of(:), count_of(:), passed_row(:), passed_column(:)
+    real(dp), allocatable :: passed_weight(:)
+    logical , allocatable :: stated(:), passed(:), received(:)
+    integer               :: i, first, own
+
+    if (this % images > 1 .and. .not. allocated(this % whole_index)) then
+       error stop 'operation_exchange: an operator is completed on a part'
+    end if
+    stated = this % is_owned(rows)
+    passed = stated .and. .not. this % is_owned(columns)
+    allocate(passed_row(0), passed_column(0), passed_weight(0))
+
+    ! The terms of the owned rows in the columns of the halo, in a
+    ! segment of this image, each image's in the order of the images
+    if (this % images > 1) then
+       own = count(passed)
+       allocate(count_of(this % images), source=0)
+       count_of(this % image) = own
+       call co_sum(count_of)
+       if (sum(count_of) > 0) then
+          first = sum(count_of(1:this % image - 1))
+          deallocate(passed_row, passed_column, passed_weight)
+          allocate(passed_row(sum(count_of)), passed_column(sum(count_of)), source=0)
+          allocate(passed_weight(sum(count_of)), source=0.0_dp)
+          passed_row(first + 1:first + own)    = this % whole_index(pack(rows, passed))
+          passed_column(first + 1:first + own) = this % whole_index(pack(columns, passed))
+          passed_weight(first + 1:first + own) = pack(weights, passed)
+          call co_sum(passed_row)
+          call co_sum(passed_column)
+          call co_sum(passed_weight)
+       end if
+    end if
+
+    ! The rows this part owns, and the terms of its own columns in the
+    ! rows of its halo, in its numbering
+    allocate(place_of(size(this % owner)), source=0)
+    place_of(this % whole_index) = [(i, i = 1, size(this % whole_index))]
+    received = this % owner(passed_column) == this % image
+    rows     = [pack(rows, stated), place_of(pack(passed_row, received))]
+    columns  = [pack(columns, stated), place_of(pack(passed_column, received))]
+    weights  = [pack(weights, stated), pack(passed_weight, received)]
+    if (any(rows == 0)) then
+       error stop 'operation_exchange: a term of an owned column lies in a row outside the part: the coupling &
+            &of the points is not symmetric'
+    end if
+
+  end subroutine columns_completed
 
   !===================================================================!
   ! States the summed rows of a part, from the whole's rows and the

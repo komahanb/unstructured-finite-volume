@@ -12,6 +12,14 @@
 ! rank_distribution are the level sets rho = C_r, counted in degrees
 ! of freedom, s_r = W(xi) where rho(xi) = C_r.
 !
+! The partition Lagrangian pairs a program with a machine. The program
+! supplies the measure w, the degrees of freedom per unit of the
+! points' manifold (distribution_program); the machine supplies the
+! metric, the capacity c_r of each image, zero where it is absent
+! (distribution_machine). The map rho matches the program's cumulative
+! demand W(xi) to the machine's cumulative capacity C_r: it is the
+! monotone rearrangement of the one measure onto the other.
+!
 ! The hierarchy: rho is the unknown of the partition Lagrangian and
 ! the design of the computation the physics runs on; its multipliers
 ! nu are read by the computation as the capacity per degree of
@@ -32,7 +40,7 @@
 !
 ! The partition is a function from the domain of the Lagrangian, every
 ! unknown it declares, to the image axis {1, ..., P}: an unknown z is
-! assigned the image r whose interval [C_(r-1), C_r) holds rho on the
+! assigned the image r whose interval [C_(r-1), C_r) contains rho on the
 ! support of z, the set where its law acts. The states and the
 ! multiplier of the law on the whole lie at the nodes; nu_0 and nu_1 at
 ! the faces xi = 0 and xi = 42; kappa on the level set at xi_k, which
@@ -49,45 +57,56 @@ program partition_field
        &                               operator(+), operator(*)
   use operation_family        , only : dirk, chain
   use operation_finite_element, only : finite_element
+  use distribution_program    , only : program_demand, beam_plate_solid
+  use distribution_machine    , only : machine_supply, uniform_machine
 
   implicit none
 
-  ! the bodies: their points and their degrees of freedom per point
-  integer , parameter :: counts(3) = [10, 12, 20], dofs(3) = [6, 15, 24]
-  real(dp), parameter :: ends(2)   = [10.0_dp, 22.0_dp], length = 42.0_dp
+  type(program_demand) :: demand
+  real(dp)             :: N
+  integer              :: P, k
 
-  integer :: P, k
+  ! the program: a beam, a plate and a solid
+  demand = beam_plate_solid()
+  N      = demand % degrees_of_freedom()
 
-  ! the uniform distribution on two, three and four images, against
-  ! rank_distribution's cuts
+  ! the program on uniform machines of two, three and four images,
+  ! against rank_distribution's cuts
   do P = 2, 4
-     call partitioned([(1.0_dp, k = 1, P)], [(real(k, dp) * 720.0_dp / real(P, dp), k = 1, P - 1)])
+     call find_stationary_partition(demand, uniform_machine(P), [(real(k, dp) * N / real(P, dp), k = 1, P - 1)])
   end do
 
-  ! speeds 1, 2, 1, 1, the metric of the machine's space
-  call partitioned([1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp], [144.0_dp, 432.0_dp, 576.0_dp])
+  ! the machine's speeds 1, 2, 1, 1, the metric of its space
+  call find_stationary_partition(demand, machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]), &
+       &                         [144.0_dp, 432.0_dp, 576.0_dp])
 
-  ! an absent image, of speed zero: its interval of the machine's space
-  ! has no length, and it owns nothing
-  call partitioned([1.0_dp, 0.0_dp, 1.0_dp, 1.0_dp], [240.0_dp, 240.0_dp, 480.0_dp])
+  ! an image the machine reports without capacity: its interval of the
+  ! machine's space has no length, and it owns nothing
+  call find_stationary_partition(demand, machine_supply(speed=[(1.0_dp, k = 1, 4)], &
+       &                                                absent=[.false., .true., .false., .false.]), &
+       &                         [240.0_dp, 240.0_dp, 480.0_dp])
 
-  ! the first cut pinned at the plate's end: rho(22) = C_1, a law on the
-  ! face within the points' manifold
-  call partitioned([(1.0_dp, k = 1, 4)], [240.0_dp, 400.0_dp, 560.0_dp], pinned=1)
+  ! the program's preference, the first level set at the plate's end:
+  ! rho(22) = C_1, a law on the face within the points' manifold
+  call find_stationary_partition(demand, uniform_machine(4), [240.0_dp, 400.0_dp, 560.0_dp], pinned=1)
 
 contains
 
   !===================================================================!
-  ! States the partition Lagrangian on the points' manifold for images
-  ! of speeds c, minimizes it, and prints the level sets rho = C_r as
-  ! cuts in degrees of freedom against rank_distribution's, the
-  ! degrees of freedom each image owns, the multipliers and the energy
+  ! States the partition Lagrangian on the points' manifold for the
+  ! program's measure and the machine's metric, finds its stationary
+  ! point, and prints the level sets rho = C_r as cuts in degrees of
+  ! freedom against rank_distribution's, the degrees of freedom each
+  ! image owns, the image of every unknown, the multipliers and the
+  ! energy
   !===================================================================!
 
-  subroutine partitioned(c, expected, pinned)
+  subroutine find_stationary_partition(program, machine, expected, pinned)
 
-    real(dp), intent(in)           :: c(:), expected(:)
-    integer , intent(in), optional :: pinned   ! the level set pinned at the plate's end
+    type(program_demand), intent(in)           :: program
+    type(machine_supply), intent(in)           :: machine
+    real(dp)            , intent(in)           :: expected(:)
+    integer             , intent(in), optional :: pinned   ! the level set pinned at the plate's end
 
     type(continuous_manifold)   :: omega
     type(discrete_manifold)     :: omega_h
@@ -96,28 +115,40 @@ contains
     type(continuous_lagrangian) :: L
     type(discrete_lagrangian)   :: L_h
     type(discrete_field)        :: estimate, solution, chosen, functional
-    real(dp), allocatable       :: v(:), position(:), E(:)
-    real(dp)                    :: capacity(0:size(c)), at(0:42), rank(0:42), cuts(size(c) - 1), owned(size(c))
-    real(dp)                    :: nu(2), N, middle, kappa, below, support, resolution
-    integer                     :: P, j, r, b, owner, u
+    real(dp), allocatable       :: v(:), position(:), E(:), c(:), capacity(:), at(:), rank(:), cuts(:), owned(:)
+    real(dp), allocatable       :: ends(:)
+    real(dp)                    :: nu(2), N, length, middle, kappa, below, support, resolution
+    integer                     :: P, point_count, j, k, r, b, owner, u
     integer , allocatable       :: unknowns(:,:)
 
-    ! the machine's space: the cumulative capacities
+    ! the machine's space: each image's capacity, zero where it is
+    ! absent, and the cumulative capacities
+    c = machine % image_capacities()
     P = size(c)
+    allocate(capacity(0:P), cuts(P - 1), owned(P))
     capacity(0) = 0.0_dp
     do r = 1, P
        capacity(r) = capacity(r - 1) + c(r)
     end do
-    N = real(sum(counts * dofs), dp)
+
+    ! the program's points, its degrees of freedom and its bodies' ends
+    point_count = program % point_count()
+    N           = program % degrees_of_freedom()
+    length      = real(point_count, dp)
+    ends        = program % body_ends_in_points()
+    allocate(at(0:point_count), rank(0:point_count))
 
     ! the points' manifold, one node a point's end
     omega   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region(interval(0.0_dp, length)))
-    omega_h = omega % discretize(time=points(2), space=nodes(points([(real(j, dp), j = 0, 42)]), 1))
+    omega_h = omega % discretize(time=points(2), space=nodes(points([(real(j, dp), j = 0, point_count)]), 1))
     xi      = omega % coordinate('x')
 
-    ! the degrees of freedom per unit along the points
-    w = real(dofs(1), dp) + real(dofs(2) - dofs(1), dp) * heaviside(xi - ends(1)) &
-         &                + real(dofs(3) - dofs(2), dp) * heaviside(xi - ends(2))
+    ! the program's measure: its degrees of freedom per unit along the
+    ! points, changing at the ends of its bodies
+    w = real(program % dofs(1), dp) + 0.0_dp * xi
+    do b = 1, size(ends)
+       w = w + real(program % dofs(b + 1) - program % dofs(b), dp) * heaviside(xi - ends(b))
+    end do
 
     ! the partition field, its law and its faces
     rho   = omega % unknown('rho')
@@ -158,20 +189,20 @@ contains
 
     ! the level sets rho = C_r, as cuts in degrees of freedom
     do r = 1, P - 1
-       j       = count(rank(1:42) < capacity(r))
+       j       = count(rank(1:point_count) < capacity(r))
        middle  = at(j) + (capacity(r) - rank(j)) / (rank(j + 1) - rank(j))
-       cuts(r) = cumulative(middle)
+       cuts(r) = program % degrees_of_freedom_below(middle)
     end do
 
     ! the owner of each point, the field at its middle
     owned = 0.0_dp
     j = 0
-    do b = 1, 3
-       do k = 1, counts(b)
+    do b = 1, size(program % counts)
+       do k = 1, program % counts(b)
           j      = j + 1
           middle = (rank(j - 1) + rank(j)) / 2.0_dp
           owner  = 1 + count(capacity(1:P - 1) <= middle)
-          owned(owner) = owned(owner) + real(dofs(b), dp)
+          owned(owner) = owned(owner) + real(program % dofs(b), dp)
        end do
     end do
 
@@ -180,13 +211,14 @@ contains
     ! resolves rho to the arithmetic's epsilon times its scale C_P times
     ! the condition of its rows, n^2 w_max / w_min; within that of a
     ! level set an unknown lies on it, and belongs to the image above
-    resolution = epsilon(1.0_dp) * capacity(P) * 42.0_dp**2 * real(maxval(dofs), dp) / real(minval(dofs), dp)
+    resolution = epsilon(1.0_dp) * capacity(P) * length**2 * real(maxval(program % dofs), dp) &
+         &     / real(minval(program % dofs), dp)
     allocate(unknowns(size(solution % name), P), source=0)
     do u = 1, size(solution % name)
-       support = support_of(solution % name(u))
-       do k = 0, 42
+       support = support_position(solution % name(u), length, ends(2))
+       do k = 0, point_count
           if (support >= 0.0_dp .and. k /= nint(support)) cycle
-          owner = image_of(rank(k), capacity(1:P - 1), resolution)
+          owner = image_of_value(rank(k), capacity(1:P - 1), resolution)
           unknowns(u, owner) = unknowns(u, owner) + 1
        end do
     end do
@@ -202,7 +234,7 @@ contains
 
     write(*,'(a,i0,a,*(f6.2))') ' P = ', P, ', speeds ', c
     write(*,'(a,es10.3)')    '   |rho - C_P W / N|          ', &
-         & maxval([(abs(rank(j) - capacity(P) * cumulative(at(j)) / N), j = 0, 42)])
+         & maxval([(abs(rank(j) - capacity(P) * program % degrees_of_freedom_below(at(j)) / N), j = 0, point_count)])
     write(*,'(a,*(f10.4))')  '   level sets as cuts         ', cuts
     write(*,'(a,es10.3)')    '   |cuts - rank_distribution| ', maxval(abs(cuts - expected))
     write(*,'(a,*(f10.4))')  '   degrees of freedom owned   ', owned
@@ -213,7 +245,7 @@ contains
     if (present(pinned)) then
        chosen = solution % fields(['kappa'])
        kappa  = chosen % value(chosen % num_points(), 1)
-       below  = cumulative(ends(2))
+       below  = program % degrees_of_freedom_below(ends(2))
        write(*,'(a,es12.4,a,es12.4)') '   kappa ', kappa, ', its closed form -dE/dC_k ', &
             & -(capacity(pinned) / below - (capacity(P) - capacity(pinned)) / (N - below))
        write(*,'(a,2es12.4)')   '   E and its closed form      ', E(1), &
@@ -222,26 +254,28 @@ contains
        write(*,'(a,2es12.4)')   '   E and C_P^2 / (2 N)        ', E(1), capacity(P)**2 / (2.0_dp * N)
     end if
 
-  end subroutine partitioned
+  end subroutine find_stationary_partition
 
   !===================================================================!
   ! Returns the support of an unknown of the Lagrangian: the position
-  ! of its face, or -1 for an unknown at every node
+  ! of its face, the ends of the points' manifold or the plate's end
+  ! where the preference acts, or -1 for an unknown at every node
   !===================================================================!
 
-  real(dp) function support_of(name)
+  real(dp) function support_position(name, length, plate_end) result(position)
     character(len=*), intent(in) :: name
+    real(dp)        , intent(in) :: length, plate_end
     select case (trim(name))
     case ('nu_0')
-       support_of = 0.0_dp
+       position = 0.0_dp
     case ('nu_1')
-       support_of = length
+       position = length
     case ('kappa')
-       support_of = ends(2)
+       position = plate_end
     case default
-       support_of = -1.0_dp
+       position = -1.0_dp
     end select
-  end function support_of
+  end function support_position
 
   !===================================================================!
   ! Returns the image of a value y of rho: r where y lies in
@@ -250,19 +284,9 @@ contains
   ! never
   !===================================================================!
 
-  pure integer function image_of(y, levels, resolution)
+  pure integer function image_of_value(y, levels, resolution) result(image)
     real(dp), intent(in) :: y, levels(:), resolution
-    image_of = 1 + count(levels <= y + resolution)
-  end function image_of
-
-  !===================================================================!
-  ! Returns W(xi), the degrees of freedom on [0, xi]
-  !===================================================================!
-
-  pure real(dp) function cumulative(x)
-    real(dp), intent(in) :: x
-    cumulative = dofs(1) * min(x, ends(1)) + dofs(2) * max(0.0_dp, min(x, ends(2)) - ends(1)) &
-         &     + dofs(3) * max(0.0_dp, x - ends(2))
-  end function cumulative
+    image = 1 + count(levels <= y + resolution)
+  end function image_of_value
 
 end program partition_field

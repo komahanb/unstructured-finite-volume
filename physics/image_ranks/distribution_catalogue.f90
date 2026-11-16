@@ -50,6 +50,24 @@
 !      image_time          (s_r - s_(r-1)) / (c_r f_r) - T <= 0    mu_time_r
 !      power_cap           sum of k f_r^3 - W <= 0                 mu_power
 !
+! Each entry pairs a demand of the program (distribution_program) with
+! a supply of the machine (distribution_machine), and its multiplier is
+! the rate at which the one is exchanged for the other. An entry reads
+! both from the image it is stated on, so that it contains no data of
+! either side:
+!
+!      entry               the program's demand          the machine's supply
+!      load_energy         the load n                    the rate c_r f_r
+!      memory_capacity     memory per degree of freedom  the memory M_r of image r
+!      exchange_volume     the values a cut exposes      the time of one value
+!      migration_cost      the cuts of its previous run  the time of one degree of freedom moved
+!      phase_energy        second-phase work per dof     the rate c_r
+!      undivided_body      the ends of a body            -
+!      pinned_cut          a preferred cut               -
+!      absent_image        -                             an image without capacity
+!      image_time          the load                      the rate, under the bound T
+!      power_cap           -                             the power k f_r^3 under the cap W
+!
 ! Each entry is verified by its scenario in rank_distribution, whose
 ! cuts equal the closed form of the conditions of Karush, Kuhn and
 ! Tucker. Each describes itself, the text a telemetry layer exposes,
@@ -63,6 +81,8 @@ module distribution_catalogue
   use operation_field     , only : continuous_field, discrete_field, sqrt
   use operation_field     , only : operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian, only : continuous_residual
+  use distribution_program, only : program_demand
+  use distribution_machine, only : machine_supply
 
   implicit none
 
@@ -109,23 +129,23 @@ module distribution_catalogue
   end type classification
 
   !-------------------------------------------------------------------!
-  ! Image r of P: its manifold [r - 1, r], its speed c_r, its density
-  ! n, the cuts as fields of its design, and N, the degrees of freedom
-  ! in all
+  ! Image r of P: its manifold [r - 1, r], its density n, its rate,
+  ! the cuts as fields of its design, and the program and the machine
+  ! whose demand and supply its entries pair
   !-------------------------------------------------------------------!
 
   type :: ranked_image
-     integer                             :: r     = 0
-     integer                             :: P     = 0
-     real(dp)                            :: total = 0.0_dp
-     real(dp)                            :: speed = 1.0_dp
+     integer                             :: r = 0
+     integer                             :: P = 0
+     type(program_demand)                :: program
+     type(machine_supply)                :: machine
      type(continuous_manifold)           :: omega
      type(continuous_field)              :: density
      type(continuous_field)              :: rate      ! c_r, times f_r where it is a design variable
      type(continuous_field), allocatable :: s(:)
    contains
      procedure :: load
-     procedure :: named
+     procedure :: name_with_rank
   end type ranked_image
 
   !-------------------------------------------------------------------!
@@ -135,12 +155,12 @@ module distribution_catalogue
 
   type, abstract :: design_variable
    contains
-     procedure(design_declared)   , deferred :: declared
-     procedure(design_classified) , deferred :: classified
-     procedure(design_description), deferred :: description
-     procedure                               :: scaled
-     procedure                               :: report => design_report
-     procedure                               :: classification_text
+     procedure(design_declare_coordinates), deferred    :: declare_coordinates
+     procedure(design_classification_axes), deferred    :: classification_axes
+     procedure(design_description), deferred            :: description
+     procedure                                          :: scale_image_rate
+     procedure                                          :: print_values         => design_print_values
+     procedure                                          :: classification_description
   end type design_variable
 
   !-------------------------------------------------------------------!
@@ -149,9 +169,9 @@ module distribution_catalogue
 
   type, abstract :: objective
    contains
-     procedure(objective_integrand)  , deferred :: integrand
-     procedure(objective_description), deferred :: description
-     procedure                                  :: report => objective_report
+     procedure(objective_integrand), deferred           :: integrand
+     procedure(objective_description), deferred         :: description
+     procedure                                          :: print_values         => objective_print_values
   end type objective
 
   !-------------------------------------------------------------------!
@@ -161,33 +181,33 @@ module distribution_catalogue
 
   type, abstract :: constraint
    contains
-     procedure(constraint_restricts) , deferred :: restricts
-     procedure(constraint_residual)  , deferred :: residual
-     procedure(constraint_multiplier), deferred :: multiplier
-     procedure(constraint_description), deferred :: description
-     procedure                                  :: started
-     procedure                                  :: report => constraint_report
+     procedure(constraint_restricts_image), deferred    :: restricts_image
+     procedure(constraint_function_interface), deferred :: constraint_function
+     procedure(constraint_multiplier_name), deferred    :: multiplier_name
+     procedure(constraint_description), deferred        :: description
+     procedure                                          :: move_design_start
+     procedure                                          :: print_values         => constraint_print_values
   end type constraint
 
   abstract interface
 
-     ! the names of its coordinates and their start, on P images of
-     ! N degrees of freedom and speeds c
-     subroutine design_declared(this, P, total, speeds, names, starts)
-       import :: design_variable, dp
+     ! the names of its coordinates and their start, for the program's
+     ! degrees of freedom on the machine's images
+     subroutine design_declare_coordinates(this, program, machine, names, starts)
+       import :: design_variable, program_demand, machine_supply, dp
        class(design_variable)        , intent(in)  :: this
-       integer                       , intent(in)  :: P
-       real(dp)                      , intent(in)  :: total, speeds(:)
+       type(program_demand)          , intent(in)  :: program
+       type(machine_supply)          , intent(in)  :: machine
        character(len=16), allocatable, intent(out) :: names(:)
        real(dp)         , allocatable, intent(out) :: starts(:)
-     end subroutine design_declared
+     end subroutine design_declare_coordinates
 
      ! its value set, support, variation and stage
-     function design_classified(this) result(axes)
+     function design_classification_axes(this) result(axes)
        import :: design_variable, classification
        class(design_variable), intent(in) :: this
        type(classification)               :: axes
-     end function design_classified
+     end function design_classification_axes
 
      ! the design variable, as text
      function design_description(this) result(text)
@@ -212,27 +232,27 @@ module distribution_catalogue
      end function objective_description
 
      ! whether the constraint restricts the image
-     logical function constraint_restricts(this, image)
+     logical function constraint_restricts_image(this, image)
        import :: constraint, ranked_image
        class(constraint) , intent(in) :: this
        type(ranked_image), intent(in) :: image
-     end function constraint_restricts
+     end function constraint_restricts_image
 
      ! the function c of the constraint on the image
-     function constraint_residual(this, image) result(c)
+     function constraint_function_interface(this, image) result(c)
        import :: constraint, ranked_image, continuous_residual
        class(constraint) , intent(in) :: this
        type(ranked_image), intent(in) :: image
        type(continuous_residual)      :: c
-     end function constraint_residual
+     end function constraint_function_interface
 
      ! the name of its multiplier on the image
-     function constraint_multiplier(this, image) result(text)
+     function constraint_multiplier_name(this, image) result(text)
        import :: constraint, ranked_image
        class(constraint) , intent(in) :: this
        type(ranked_image), intent(in) :: image
        character(len=:), allocatable  :: text
-     end function constraint_multiplier
+     end function constraint_multiplier_name
 
      ! the constraint and its data, as text
      function constraint_description(this) result(text)
@@ -264,30 +284,30 @@ module distribution_catalogue
   ! the cuts between the images, s_1 < ... < s_(P-1), started uniform
   type, extends(design_variable) :: cut_position
    contains
-     procedure :: declared    => cut_declared
-     procedure :: classified  => cut_classified
-     procedure :: description => cut_description
+     procedure :: declare_coordinates        => cut_declare_coordinates
+     procedure :: classification_axes        => cut_classification_axes
+     procedure :: description                => cut_description
   end type cut_position
 
   ! a bound T on every image's time, the epigraph of the makespan,
   ! started at the largest time of the uniform cuts
   type, extends(design_variable) :: time_bound
    contains
-     procedure :: declared    => bound_declared
-     procedure :: classified  => bound_classified
-     procedure :: description => bound_description
-     procedure :: report      => bound_report
+     procedure :: declare_coordinates        => bound_declare_coordinates
+     procedure :: classification_axes        => bound_classification_axes
+     procedure :: description                => bound_description
+     procedure :: print_values               => bound_print_values
   end type time_bound
 
   ! the frequency f_r of each image's cores, its rate c_r f_r
   type, extends(design_variable) :: image_frequency
      real(dp) :: start = 1.0_dp
    contains
-     procedure :: declared    => frequency_declared
-     procedure :: classified  => frequency_classified
-     procedure :: description => frequency_description
-     procedure :: scaled      => frequency_scaled
-     procedure :: report      => frequency_report
+     procedure :: declare_coordinates        => frequency_declare_coordinates
+     procedure :: classification_axes        => frequency_classification_axes
+     procedure :: description                => frequency_description
+     procedure :: scale_image_rate           => frequency_scale_image_rate
+     procedure :: print_values               => frequency_print_values
   end type image_frequency
 
   !-------------------------------------------------------------------!
@@ -298,43 +318,39 @@ module distribution_catalogue
   ! time of every image the same
   type, extends(objective) :: load_energy
    contains
-     procedure :: integrand   => energy_integrand
-     procedure :: description => energy_description
+     procedure :: integrand                  => energy_integrand
+     procedure :: description                => energy_description
   end type load_energy
 
   ! the makespan, the bound T on every image's time: T / P on each image
   type, extends(objective) :: makespan
    contains
-     procedure :: integrand   => makespan_integrand
-     procedure :: description => makespan_description
+     procedure :: integrand                  => makespan_integrand
+     procedure :: description                => makespan_description
   end type makespan
 
-  ! the values exchanged at each cut, alpha s_r
+  ! the time of the values exchanged at each cut: the program's values
+  ! exposed times the machine's time of one value
   type, extends(objective) :: exchange_volume
-     real(dp) :: alpha = 0.0_dp
    contains
-     procedure :: integrand   => exchange_integrand
-     procedure :: description => exchange_description
+     procedure :: integrand                  => exchange_integrand
+     procedure :: description                => exchange_description
   end type exchange_volume
 
   ! the degrees of freedom moved from the cuts before, a (s_r - s_r^0)^2 / 2
   type, extends(objective) :: migration_cost
-     real(dp)              :: moved = 0.0_dp
-     real(dp), allocatable :: before(:)
    contains
-     procedure :: integrand   => migration_integrand
-     procedure :: description => migration_description
+     procedure :: integrand                  => migration_integrand
+     procedure :: description                => migration_description
   end type migration_cost
 
   ! the energy of a second phase of other work V, beta V^2 / (2 c_r)
   type, extends(objective) :: phase_energy
-     real(dp)              :: beta = 0.0_dp
-     real(dp), allocatable :: work(:)   ! its work per degree of freedom, by body
-     real(dp), allocatable :: ends(:)   ! the bodies' ends, in degrees of freedom
+     real(dp) :: beta = 1.0_dp
    contains
-     procedure :: integrand   => phase_integrand
-     procedure :: description => phase_description
-     procedure :: report      => phase_report
+     procedure :: integrand                  => phase_integrand
+     procedure :: description                => phase_description
+     procedure :: print_values               => phase_print_values
   end type phase_energy
 
   !-------------------------------------------------------------------!
@@ -344,10 +360,10 @@ module distribution_catalogue
   ! the density of the image its load: n - (s_r - s_(r-1)) = 0
   type, extends(constraint) :: density_law
    contains
-     procedure :: restricts   => law_restricts
-     procedure :: residual    => law_residual
-     procedure :: multiplier  => law_multiplier
-     procedure :: description => law_description
+     procedure :: restricts_image            => law_restricts_image
+     procedure :: constraint_function        => law_constraint_function
+     procedure :: multiplier_name            => law_multiplier_name
+     procedure :: description                => law_description
   end type density_law
 
   ! a cut pinned at a value: s_k - S = 0
@@ -355,69 +371,63 @@ module distribution_catalogue
      integer  :: cut = 1
      real(dp) :: at  = 0.0_dp
    contains
-     procedure :: restricts   => pin_restricts
-     procedure :: residual    => pin_residual
-     procedure :: multiplier  => pin_multiplier
-     procedure :: description => pin_description
-     procedure :: started     => pin_started
-     procedure :: report      => pin_report
+     procedure :: restricts_image            => pin_restricts_image
+     procedure :: constraint_function        => pin_constraint_function
+     procedure :: multiplier_name            => pin_multiplier_name
+     procedure :: description                => pin_description
+     procedure :: move_design_start          => pin_move_design_start
+     procedure :: print_values               => pin_print_values
   end type pinned_cut
 
   ! the memory of each image at most its capacity: M(s_r) - M(s_(r-1))
   ! - M_r <= 0, M the cumulative memory, piecewise along the bodies
   type, extends(constraint) :: memory_capacity
-     real(dp), allocatable :: capacity(:)   ! M_r
-     real(dp), allocatable :: density(:)    ! memory per degree of freedom, by body
-     real(dp), allocatable :: ends(:)
    contains
-     procedure :: restricts   => memory_restricts
-     procedure :: residual    => memory_residual
-     procedure :: multiplier  => memory_multiplier
-     procedure :: description => memory_description
-     procedure :: report      => memory_report
+     procedure :: restricts_image            => memory_restricts_image
+     procedure :: constraint_function        => memory_constraint_function
+     procedure :: multiplier_name            => memory_multiplier_name
+     procedure :: description                => memory_description
+     procedure :: print_values               => memory_print_values
   end type memory_capacity
 
-  ! a body undivided on image b: its ends B_1 and B_2 within [s_(b-1), s_b]
+  ! a body of the program undivided on image b: its ends B_1 and B_2
+  ! within [s_(b-1), s_b]
   type, extends(constraint) :: undivided_body
-     integer  :: image = 1
-     real(dp) :: first = 0.0_dp
-     real(dp) :: last  = 0.0_dp
+     integer :: body  = 1
+     integer :: image = 1
    contains
-     procedure :: restricts   => body_restricts
-     procedure :: residual    => body_residual
-     procedure :: multiplier  => body_multiplier
-     procedure :: description => body_description
+     procedure :: restricts_image            => body_restricts_image
+     procedure :: constraint_function        => body_constraint_function
+     procedure :: multiplier_name            => body_multiplier_name
+     procedure :: description                => body_description
   end type undivided_body
 
   ! the time of each image at most the bound: (s_r - s_(r-1)) / rate - T <= 0
   type, extends(constraint) :: image_time
    contains
-     procedure :: restricts   => time_restricts
-     procedure :: residual    => time_residual
-     procedure :: multiplier  => time_multiplier
-     procedure :: description => time_description
+     procedure :: restricts_image            => time_restricts_image
+     procedure :: constraint_function        => time_constraint_function
+     procedure :: multiplier_name            => time_multiplier_name
+     procedure :: description                => time_description
   end type image_time
 
   ! the power of the images at most a cap: sum of k f_r^3 - W <= 0,
   ! stated once, the frequencies being the one design's
   type, extends(constraint) :: power_cap
-     real(dp) :: scale = 1.0_dp   ! k, the power of a unit frequency
-     real(dp) :: cap   = 0.0_dp   ! W
    contains
-     procedure :: restricts   => power_restricts
-     procedure :: residual    => power_residual
-     procedure :: multiplier  => power_multiplier
-     procedure :: description => power_description
+     procedure :: restricts_image            => power_restricts_image
+     procedure :: constraint_function        => power_constraint_function
+     procedure :: multiplier_name            => power_multiplier_name
+     procedure :: description                => power_description
   end type power_cap
 
-  ! an image without capacity: its load at most zero
+  ! an image the machine reports without capacity: its load at most zero
   type, extends(constraint) :: absent_image
-     integer :: image = 1
    contains
-     procedure :: restricts   => absent_restricts
-     procedure :: residual    => absent_residual
-     procedure :: multiplier  => absent_multiplier
-     procedure :: description => absent_description
+     procedure :: restricts_image            => absent_restricts_image
+     procedure :: constraint_function        => absent_constraint_function
+     procedure :: multiplier_name            => absent_multiplier_name
+     procedure :: description                => absent_description
   end type absent_image
 
 contains
@@ -435,94 +445,99 @@ contains
     if (this % r == 1) then
        d = this % s(1) - 0.0_dp
     else if (this % r == this % P) then
-       d = this % total - this % s(this % P - 1)
+       d = this % program % degrees_of_freedom() - this % s(this % P - 1)
     else
        d = this % s(this % r) - this % s(this % r - 1)
     end if
 
   end function load
 
-  function named(this, prefix) result(text)
+  function name_with_rank(this, prefix) result(text)
     class(ranked_image), intent(in) :: this
     character(len=*)   , intent(in) :: prefix
     character(len=:), allocatable   :: text
     character(len=12)               :: digits
     write(digits, '(i0)') this % r
     text = prefix // '_' // trim(digits)
-  end function named
+  end function name_with_rank
 
   !===================================================================!
   ! The defaults: the start of the design unchanged, and nothing to
   ! report beyond the cuts
   !===================================================================!
 
-  subroutine objective_report(this, cut, speeds, solution)
+  subroutine objective_print_values(this, cut, program, machine, solution)
     class(objective)    , intent(in) :: this
-    real(dp)            , intent(in) :: cut(0:), speeds(:)
+    real(dp)            , intent(in) :: cut(0:)
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     type(discrete_field), intent(in) :: solution
-  end subroutine objective_report
+  end subroutine objective_print_values
 
-  subroutine constraint_report(this, cut, speeds, solution)
+  subroutine constraint_print_values(this, cut, program, machine, solution)
     class(constraint)   , intent(in) :: this
-    real(dp)            , intent(in) :: cut(0:), speeds(:)
+    real(dp)            , intent(in) :: cut(0:)
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     type(discrete_field), intent(in) :: solution
-  end subroutine constraint_report
+  end subroutine constraint_print_values
 
-  subroutine started(this, names, starts)
+  subroutine move_design_start(this, names, starts)
     class(constraint), intent(in)    :: this
     character(len=*) , intent(in)    :: names(:)
     real(dp)         , intent(inout) :: starts(:)
-  end subroutine started
+  end subroutine move_design_start
 
   !===================================================================!
   ! The defaults of a design variable: the rate unchanged, nothing to
   ! report beyond the cuts, and its classification as text
   !===================================================================!
 
-  subroutine scaled(this, image)
+  subroutine scale_image_rate(this, image)
     class(design_variable), intent(in)    :: this
     type(ranked_image)    , intent(inout) :: image
-  end subroutine scaled
+  end subroutine scale_image_rate
 
-  subroutine design_report(this, P, solution)
+  subroutine design_print_values(this, P, solution)
     class(design_variable), intent(in) :: this
     integer               , intent(in) :: P
     type(discrete_field)  , intent(in) :: solution
-  end subroutine design_report
+  end subroutine design_print_values
 
-  function classification_text(this) result(text)
+  function classification_description(this) result(text)
     class(design_variable), intent(in) :: this
     character(len=:), allocatable      :: text
     type(classification)               :: axes
-    axes = this % classified()
+    axes = this % classification_axes()
     text = trim(VALUE_NAMES(axes % value_set)) // ', ' // trim(SUPPORT_NAMES(axes % support)) // ', ' // &
          & trim(VARIES_NAMES(axes % varies)) // ', ' // trim(STAGE_NAMES(axes % stage))
-  end function classification_text
+  end function classification_description
 
   !===================================================================!
   ! The cut positions: shape variables of the images' shares, on the
   ! cuts, continuous, chosen at the start
   !===================================================================!
 
-  subroutine cut_declared(this, P, total, speeds, names, starts)
+  subroutine cut_declare_coordinates(this, program, machine, names, starts)
     class(cut_position)           , intent(in)  :: this
-    integer                       , intent(in)  :: P
-    real(dp)                      , intent(in)  :: total, speeds(:)
+    type(program_demand)          , intent(in)  :: program
+    type(machine_supply)          , intent(in)  :: machine
     character(len=16), allocatable, intent(out) :: names(:)
     real(dp)         , allocatable, intent(out) :: starts(:)
-    integer                                     :: k
+    integer                                     :: k, P
+    P = machine % image_count()
     allocate(names(P - 1), starts(P - 1))
     do k = 1, P - 1
        write(names(k), '(a,i0)') 's', k
-       starts(k) = real(k, dp) * total / real(P, dp)
+       starts(k) = real(k, dp) * program % degrees_of_freedom() / real(P, dp)
     end do
-  end subroutine cut_declared
+  end subroutine cut_declare_coordinates
 
-  function cut_classified(this) result(axes)
+  function cut_classification_axes(this) result(axes)
     class(cut_position), intent(in) :: this
     type(classification)            :: axes
     axes = classification(VALUE_CONTINUOUS, SUPPORT_CUT, VARIES_SHAPE, STAGE_START)
-  end function cut_classified
+  end function cut_classification_axes
 
   function cut_description(this) result(text)
     class(cut_position), intent(in) :: this
@@ -535,21 +550,21 @@ contains
   ! makespan, of the statement, continuous, chosen at the start
   !===================================================================!
 
-  subroutine bound_declared(this, P, total, speeds, names, starts)
+  subroutine bound_declare_coordinates(this, program, machine, names, starts)
     class(time_bound)             , intent(in)  :: this
-    integer                       , intent(in)  :: P
-    real(dp)                      , intent(in)  :: total, speeds(:)
+    type(program_demand)          , intent(in)  :: program
+    type(machine_supply)          , intent(in)  :: machine
     character(len=16), allocatable, intent(out) :: names(:)
     real(dp)         , allocatable, intent(out) :: starts(:)
     names  = [character(len=16) :: 'T']
-    starts = [total / (real(P, dp) * minval(speeds))]
-  end subroutine bound_declared
+    starts = [program % degrees_of_freedom() / (real(machine % image_count(), dp) * minval(machine % speed))]
+  end subroutine bound_declare_coordinates
 
-  function bound_classified(this) result(axes)
+  function bound_classification_axes(this) result(axes)
     class(time_bound), intent(in) :: this
     type(classification)          :: axes
     axes = classification(VALUE_CONTINUOUS, SUPPORT_STATEMENT, VARIES_NOTHING, STAGE_START)
-  end function bound_classified
+  end function bound_classification_axes
 
   function bound_description(this) result(text)
     class(time_bound), intent(in) :: this
@@ -557,39 +572,40 @@ contains
     text = 'time bound, T'
   end function bound_description
 
-  subroutine bound_report(this, P, solution)
+  subroutine bound_print_values(this, P, solution)
     class(time_bound)   , intent(in) :: this
     integer             , intent(in) :: P
     type(discrete_field), intent(in) :: solution
     type(discrete_field)             :: chosen
     chosen = solution % fields(['T'])
     write(*,'(a,f10.4)') '   time bound T              ', chosen % value(1, 1)
-  end subroutine bound_report
+  end subroutine bound_print_values
 
   !===================================================================!
   ! The image frequencies: sizing variables of the images, continuous,
   ! chosen at the start, each multiplying its image's rate
   !===================================================================!
 
-  subroutine frequency_declared(this, P, total, speeds, names, starts)
+  subroutine frequency_declare_coordinates(this, program, machine, names, starts)
     class(image_frequency)        , intent(in)  :: this
-    integer                       , intent(in)  :: P
-    real(dp)                      , intent(in)  :: total, speeds(:)
+    type(program_demand)          , intent(in)  :: program
+    type(machine_supply)          , intent(in)  :: machine
     character(len=16), allocatable, intent(out) :: names(:)
     real(dp)         , allocatable, intent(out) :: starts(:)
-    integer                                     :: r
+    integer                                     :: r, P
+    P = machine % image_count()
     allocate(names(P), starts(P))
     do r = 1, P
        write(names(r), '(a,i0)') 'f', r
     end do
     starts = this % start
-  end subroutine frequency_declared
+  end subroutine frequency_declare_coordinates
 
-  function frequency_classified(this) result(axes)
+  function frequency_classification_axes(this) result(axes)
     class(image_frequency), intent(in) :: this
     type(classification)               :: axes
     axes = classification(VALUE_CONTINUOUS, SUPPORT_IMAGE, VARIES_SIZING, STAGE_START)
-  end function frequency_classified
+  end function frequency_classification_axes
 
   function frequency_description(this) result(text)
     class(image_frequency), intent(in) :: this
@@ -597,15 +613,15 @@ contains
     text = 'image frequency, f_1 .. f_P'
   end function frequency_description
 
-  subroutine frequency_scaled(this, image)
+  subroutine frequency_scale_image_rate(this, image)
     class(image_frequency), intent(in)    :: this
     type(ranked_image)    , intent(inout) :: image
     character(len=16)                     :: name
     write(name, '(a,i0)') 'f', image % r
     image % rate = image % rate * image % omega % coordinate(trim(name))
-  end subroutine frequency_scaled
+  end subroutine frequency_scale_image_rate
 
-  subroutine frequency_report(this, P, solution)
+  subroutine frequency_print_values(this, P, solution)
     class(image_frequency), intent(in) :: this
     integer               , intent(in) :: P
     type(discrete_field)  , intent(in) :: solution
@@ -617,7 +633,7 @@ contains
     end do
     chosen = solution % fields(names)
     write(*,'(a,*(f10.4))') '   frequency                 ', [(chosen % value(1, r), r = 1, P)]
-  end subroutine frequency_report
+  end subroutine frequency_print_values
 
   !===================================================================!
   ! The makespan: T / P on each image, T over the P images
@@ -640,26 +656,26 @@ contains
   ! The time of each image at most the bound, on every image
   !===================================================================!
 
-  logical function time_restricts(this, image)
+  logical function time_restricts_image(this, image)
     class(image_time) , intent(in) :: this
     type(ranked_image), intent(in) :: image
-    time_restricts = .true.
-  end function time_restricts
+    time_restricts_image = .true.
+  end function time_restricts_image
 
-  function time_residual(this, image) result(c)
+  function time_constraint_function(this, image) result(c)
     class(image_time) , intent(in) :: this
     type(ranked_image), intent(in) :: image
     type(continuous_residual)      :: c
     c = continuous_residual(image % omega % design(), &
          &                  [image % load() / image % rate - image % omega % coordinate('T')], inequality=.true.)
-  end function time_residual
+  end function time_constraint_function
 
-  function time_multiplier(this, image) result(text)
+  function time_multiplier_name(this, image) result(text)
     class(image_time) , intent(in) :: this
     type(ranked_image), intent(in) :: image
     character(len=:), allocatable  :: text
-    text = image % named('mu_time')
-  end function time_multiplier
+    text = image % name_with_rank('mu_time')
+  end function time_multiplier_name
 
   function time_description(this) result(text)
     class(image_time), intent(in) :: this
@@ -671,13 +687,13 @@ contains
   ! The power cap, stated once on the first image
   !===================================================================!
 
-  logical function power_restricts(this, image)
+  logical function power_restricts_image(this, image)
     class(power_cap)  , intent(in) :: this
     type(ranked_image), intent(in) :: image
-    power_restricts = image % r == 1
-  end function power_restricts
+    power_restricts_image = image % r == 1
+  end function power_restricts_image
 
-  function power_residual(this, image) result(c)
+  function power_constraint_function(this, image) result(c)
     class(power_cap)  , intent(in) :: this
     type(ranked_image), intent(in) :: image
     type(continuous_residual)      :: c
@@ -688,27 +704,25 @@ contains
        write(name, '(a,i0)') 'f', r
        f = image % omega % coordinate(trim(name))
        if (r == 1) then
-          power = this % scale * f * f * f
+          power = image % machine % power_scale * f * f * f
        else
-          power = power + this % scale * f * f * f
+          power = power + image % machine % power_scale * f * f * f
        end if
     end do
-    c = continuous_residual(image % omega % design(), [power - this % cap], inequality=.true.)
-  end function power_residual
+    c = continuous_residual(image % omega % design(), [power - image % machine % power_cap], inequality=.true.)
+  end function power_constraint_function
 
-  function power_multiplier(this, image) result(text)
+  function power_multiplier_name(this, image) result(text)
     class(power_cap)  , intent(in) :: this
     type(ranked_image), intent(in) :: image
     character(len=:), allocatable  :: text
     text = 'mu_power'
-  end function power_multiplier
+  end function power_multiplier_name
 
   function power_description(this) result(text)
     class(power_cap), intent(in)  :: this
     character(len=:), allocatable :: text
-    character(len=64)             :: line
-    write(line, '(a,f0.4,a,f0.4)') 'power cap, sum of ', this % scale, ' f_r^3 <= ', this % cap
-    text = trim(line)
+    text = 'power cap, the machine''s sum of k f_r^3 at most its W'
   end function power_description
 
   !===================================================================!
@@ -738,7 +752,7 @@ contains
     type(ranked_image)    , intent(in) :: image
     type(continuous_field)             :: f
     if (image % r < image % P) then
-       f = this % alpha * image % s(image % r)
+       f = image % machine % exchange_time * image % program % exposed * image % s(image % r)
     else
        f = 0.0_dp * image % s(1)
     end if
@@ -747,9 +761,7 @@ contains
   function exchange_description(this) result(text)
     class(exchange_volume), intent(in) :: this
     character(len=:), allocatable      :: text
-    character(len=48)                  :: line
-    write(line, '(a,f0.4)') 'exchange volume, alpha s_r, alpha = ', this % alpha
-    text = trim(line)
+    text = 'exchange volume, the values a cut exposes times the time of one value'
   end function exchange_description
 
   !===================================================================!
@@ -764,7 +776,8 @@ contains
     integer                           :: r
     r = image % r
     if (r < image % P) then
-       f = this % moved * (image % s(r) - this % before(r)) * (image % s(r) - this % before(r)) / 2.0_dp
+       f = image % machine % move_time * (image % s(r) - image % program % before(r)) &
+            & * (image % s(r) - image % program % before(r)) / 2.0_dp
     else
        f = 0.0_dp * image % s(1)
     end if
@@ -773,9 +786,7 @@ contains
   function migration_description(this) result(text)
     class(migration_cost), intent(in) :: this
     character(len=:), allocatable     :: text
-    character(len=96)                 :: line
-    write(line, '(a,f0.4,a,*(f0.1,1x))') 'migration cost, a = ', this % moved, ' from ', this % before
-    text = trim(line)
+    text = 'migration cost, the degrees of freedom moved from the previous cuts times the time of one'
   end function migration_description
 
   !===================================================================!
@@ -788,7 +799,7 @@ contains
     type(ranked_image) , intent(in) :: image
     type(continuous_field)          :: f
     type(continuous_field)          :: V
-    V = difference(image, this % work, this % ends)
+    V = quantity_owned(image, image % program % phase)
     f = this % beta * V * V / (2.0_dp * image % rate)
   end function phase_integrand
 
@@ -800,39 +811,41 @@ contains
     text = trim(line)
   end function phase_description
 
-  subroutine phase_report(this, cut, speeds, solution)
+  subroutine phase_print_values(this, cut, program, machine, solution)
     class(phase_energy) , intent(in) :: this
-    real(dp)            , intent(in) :: cut(0:), speeds(:)
+    real(dp)            , intent(in) :: cut(0:)
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     type(discrete_field), intent(in) :: solution
     integer                          :: r
     write(*,'(a,*(f10.4))') '   second-phase work         ', &
-         & [(cumulative(cut(r), this % work, this % ends) - cumulative(cut(r - 1), this % work, this % ends), &
-         &   r = 1, size(speeds))]
-  end subroutine phase_report
+         & [(cumulative_value(cut(r), program % phase, program % body_ends()) &
+         &   - cumulative_value(cut(r - 1), program % phase, program % body_ends()), r = 1, machine % image_count())]
+  end subroutine phase_print_values
 
   !===================================================================!
   ! The density law, on every image
   !===================================================================!
 
-  logical function law_restricts(this, image)
+  logical function law_restricts_image(this, image)
     class(density_law), intent(in) :: this
     type(ranked_image), intent(in) :: image
-    law_restricts = .true.
-  end function law_restricts
+    law_restricts_image = .true.
+  end function law_restricts_image
 
-  function law_residual(this, image) result(c)
+  function law_constraint_function(this, image) result(c)
     class(density_law), intent(in) :: this
     type(ranked_image), intent(in) :: image
     type(continuous_residual)      :: c
     c = continuous_residual(image % omega, [image % density - image % load()])
-  end function law_residual
+  end function law_constraint_function
 
-  function law_multiplier(this, image) result(text)
+  function law_multiplier_name(this, image) result(text)
     class(density_law), intent(in) :: this
     type(ranked_image), intent(in) :: image
     character(len=:), allocatable  :: text
-    text = image % named('lambda')
-  end function law_multiplier
+    text = image % name_with_rank('lambda')
+  end function law_multiplier_name
 
   function law_description(this) result(text)
     class(density_law), intent(in) :: this
@@ -846,25 +859,25 @@ contains
   ! closed form -dE/ds_k, the difference of the times on either side
   !===================================================================!
 
-  logical function pin_restricts(this, image)
+  logical function pin_restricts_image(this, image)
     class(pinned_cut) , intent(in) :: this
     type(ranked_image), intent(in) :: image
-    pin_restricts = image % r == 1
-  end function pin_restricts
+    pin_restricts_image = image % r == 1
+  end function pin_restricts_image
 
-  function pin_residual(this, image) result(c)
+  function pin_constraint_function(this, image) result(c)
     class(pinned_cut) , intent(in) :: this
     type(ranked_image), intent(in) :: image
     type(continuous_residual)      :: c
     c = continuous_residual(image % omega % design(), [image % s(this % cut) - this % at])
-  end function pin_residual
+  end function pin_constraint_function
 
-  function pin_multiplier(this, image) result(text)
+  function pin_multiplier_name(this, image) result(text)
     class(pinned_cut) , intent(in) :: this
     type(ranked_image), intent(in) :: image
     character(len=:), allocatable  :: text
     text = 'kappa'
-  end function pin_multiplier
+  end function pin_multiplier_name
 
   function pin_description(this) result(text)
     class(pinned_cut), intent(in) :: this
@@ -874,71 +887,73 @@ contains
     text = trim(line)
   end function pin_description
 
-  subroutine pin_started(this, names, starts)
+  subroutine pin_move_design_start(this, names, starts)
     class(pinned_cut), intent(in)    :: this
     character(len=*) , intent(in)    :: names(:)
     real(dp)         , intent(inout) :: starts(:)
     character(len=16)                :: name
     write(name, '(a,i0)') 's', this % cut
     where (names == name) starts = this % at
-  end subroutine pin_started
+  end subroutine pin_move_design_start
 
-  subroutine pin_report(this, cut, speeds, solution)
+  subroutine pin_print_values(this, cut, program, machine, solution)
     class(pinned_cut)   , intent(in) :: this
-    real(dp)            , intent(in) :: cut(0:), speeds(:)
+    real(dp)            , intent(in) :: cut(0:)
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     type(discrete_field), intent(in) :: solution
     type(discrete_field)             :: chosen
     integer                          :: k
     k      = this % cut
     chosen = solution % fields(['kappa'])
     write(*,'(a,f10.4,a,f10.4)') '   kappa ', chosen % value(1, 1), ', its closed form ', &
-         & -((cut(k) - cut(k - 1)) / speeds(k) - (cut(k + 1) - cut(k)) / speeds(k + 1))
-  end subroutine pin_report
+         & -((cut(k) - cut(k - 1)) / machine % speed(k) - (cut(k + 1) - cut(k)) / machine % speed(k + 1))
+  end subroutine pin_print_values
 
   !===================================================================!
   ! The memory capacity, on every image, and each image's memory at
   ! the cuts found
   !===================================================================!
 
-  logical function memory_restricts(this, image)
+  logical function memory_restricts_image(this, image)
     class(memory_capacity), intent(in) :: this
     type(ranked_image)    , intent(in) :: image
-    memory_restricts = .true.
-  end function memory_restricts
+    memory_restricts_image = .true.
+  end function memory_restricts_image
 
-  function memory_residual(this, image) result(c)
+  function memory_constraint_function(this, image) result(c)
     class(memory_capacity), intent(in) :: this
     type(ranked_image)    , intent(in) :: image
     type(continuous_residual)          :: c
     c = continuous_residual(image % omega % design(), &
-         &                  [difference(image, this % density, this % ends) - this % capacity(image % r)], &
+         &                  [quantity_owned(image, image % program % memory) - image % machine % memory(image % r)], &
          &                  inequality=.true.)
-  end function memory_residual
+  end function memory_constraint_function
 
-  function memory_multiplier(this, image) result(text)
+  function memory_multiplier_name(this, image) result(text)
     class(memory_capacity), intent(in) :: this
     type(ranked_image)    , intent(in) :: image
     character(len=:), allocatable      :: text
-    text = image % named('mu_memory')
-  end function memory_multiplier
+    text = image % name_with_rank('mu_memory')
+  end function memory_multiplier_name
 
   function memory_description(this) result(text)
     class(memory_capacity), intent(in) :: this
     character(len=:), allocatable      :: text
-    character(len=64)                  :: line
-    write(line, '(a,es10.3)') 'memory capacity, M(s_r) - M(s_(r-1)) <= ', minval(this % capacity)
-    text = trim(line)
+    text = 'memory capacity, the program''s M(s_r) - M(s_(r-1)) at most the machine''s M_r'
   end function memory_description
 
-  subroutine memory_report(this, cut, speeds, solution)
+  subroutine memory_print_values(this, cut, program, machine, solution)
     class(memory_capacity), intent(in) :: this
-    real(dp)              , intent(in) :: cut(0:), speeds(:)
+    real(dp)              , intent(in) :: cut(0:)
+    type(program_demand)  , intent(in) :: program
+    type(machine_supply)  , intent(in) :: machine
     type(discrete_field)  , intent(in) :: solution
     integer                            :: r
     write(*,'(a,*(es10.3))') '   memory                    ', &
-         & [(cumulative(cut(r), this % density, this % ends) - cumulative(cut(r - 1), this % density, this % ends), &
-         &   r = 1, size(speeds))]
-  end subroutine memory_report
+         & [(cumulative_value(cut(r), program % memory, program % body_ends()) &
+         &   - cumulative_value(cut(r - 1), program % memory, program % body_ends()), r = 1, machine % image_count())]
+  end subroutine memory_print_values
 
   !===================================================================!
   ! An undivided body on image b: the cut below it at most its first
@@ -946,38 +961,39 @@ contains
   ! image b
   !===================================================================!
 
-  logical function body_restricts(this, image)
+  logical function body_restricts_image(this, image)
     class(undivided_body), intent(in) :: this
     type(ranked_image)   , intent(in) :: image
-    body_restricts = image % r == this % image - 1 .or. (image % r == this % image .and. this % image < image % P)
-  end function body_restricts
+    body_restricts_image = image % r == this % image - 1 .or. (image % r == this % image .and. this % image < image % P)
+  end function body_restricts_image
 
-  function body_residual(this, image) result(c)
+  function body_constraint_function(this, image) result(c)
     class(undivided_body), intent(in) :: this
     type(ranked_image)   , intent(in) :: image
     type(continuous_residual)         :: c
+    real(dp)                          :: span(2)
     integer                           :: b
-    b = this % image
+    b    = this % image
+    span = image % program % body_span(this % body)
     if (image % r == b - 1) then
-       c = continuous_residual(image % omega % design(), [image % s(b - 1) - this % first], inequality=.true.)
+       c = continuous_residual(image % omega % design(), [image % s(b - 1) - span(1)], inequality=.true.)
     else
-       c = continuous_residual(image % omega % design(), [this % last - image % s(b)], inequality=.true.)
+       c = continuous_residual(image % omega % design(), [span(2) - image % s(b)], inequality=.true.)
     end if
-  end function body_residual
+  end function body_constraint_function
 
-  function body_multiplier(this, image) result(text)
+  function body_multiplier_name(this, image) result(text)
     class(undivided_body), intent(in) :: this
     type(ranked_image)   , intent(in) :: image
     character(len=:), allocatable     :: text
-    text = image % named('mu_body')
-  end function body_multiplier
+    text = image % name_with_rank('mu_body')
+  end function body_multiplier_name
 
   function body_description(this) result(text)
     class(undivided_body), intent(in) :: this
     character(len=:), allocatable     :: text
     character(len=64)                 :: line
-    write(line, '(a,f0.1,a,f0.1,a,i0)') 'undivided body, [', this % first, ', ', this % last, '] on image ', &
-         & this % image
+    write(line, '(a,i0,a,i0)') 'undivided body, body ', this % body, ' on image ', this % image
     text = trim(line)
   end function body_description
 
@@ -985,57 +1001,59 @@ contains
   ! An absent image: its load at most zero
   !===================================================================!
 
-  logical function absent_restricts(this, image)
+  logical function absent_restricts_image(this, image)
     class(absent_image), intent(in) :: this
     type(ranked_image) , intent(in) :: image
-    absent_restricts = image % r == this % image
-  end function absent_restricts
+    absent_restricts_image = image % machine % without_capacity(image % r)
+  end function absent_restricts_image
 
-  function absent_residual(this, image) result(c)
+  function absent_constraint_function(this, image) result(c)
     class(absent_image), intent(in) :: this
     type(ranked_image) , intent(in) :: image
     type(continuous_residual)       :: c
     c = continuous_residual(image % omega % design(), [image % load()], inequality=.true.)
-  end function absent_residual
+  end function absent_constraint_function
 
-  function absent_multiplier(this, image) result(text)
+  function absent_multiplier_name(this, image) result(text)
     class(absent_image), intent(in) :: this
     type(ranked_image) , intent(in) :: image
     character(len=:), allocatable   :: text
-    text = image % named('mu_absent')
-  end function absent_multiplier
+    text = image % name_with_rank('mu_absent')
+  end function absent_multiplier_name
 
   function absent_description(this) result(text)
     class(absent_image), intent(in) :: this
     character(len=:), allocatable   :: text
-    character(len=32)               :: line
-    write(line, '(a,i0)') 'absent image, ', this % image
-    text = trim(line)
+    text = 'absent image, the machine''s images without capacity'
   end function absent_description
 
   !===================================================================!
-  ! Returns the quantity of a density per degree of freedom that image
-  ! r holds, X(s_r) - X(s_(r-1)), as a field of the cuts
+  ! Returns the quantity of a density of the program per degree of
+  ! freedom that image r owns, X(s_r) - X(s_(r-1)), as a field of the
+  ! cuts, the density changing at the ends of the program's bodies
   !===================================================================!
 
-  function difference(image, density, ends) result(d)
+  function quantity_owned(image, density) result(d)
 
     type(ranked_image), intent(in) :: image
-    real(dp)          , intent(in) :: density(:), ends(:)
+    real(dp)          , intent(in) :: density(:)
     type(continuous_field)         :: d
 
-    integer :: r
+    real(dp), allocatable :: ends(:)
+    integer               :: r
 
-    r = image % r
+    r    = image % r
+    ends = image % program % body_ends()
     if (r == 1) then
-       d = accumulated(image % s(1), density, ends)
+       d = cumulative_field(image % s(1), density, ends)
     else if (r == image % P) then
-       d = cumulative(image % total, density, ends) - accumulated(image % s(r - 1), density, ends)
+       d = cumulative_value(image % program % degrees_of_freedom(), density, ends) &
+         & - cumulative_field(image % s(r - 1), density, ends)
     else
-       d = accumulated(image % s(r), density, ends) - accumulated(image % s(r - 1), density, ends)
+       d = cumulative_field(image % s(r), density, ends) - cumulative_field(image % s(r - 1), density, ends)
     end if
 
-  end function difference
+  end function quantity_owned
 
   !===================================================================!
   ! Returns X(z), the quantity on the first z degrees of freedom, as a
@@ -1044,7 +1062,7 @@ contains
   ! (t + |t|) / 2 of the distance past its end
   !===================================================================!
 
-  function accumulated(z, density, ends) result(X)
+  function cumulative_field(z, density, ends) result(X)
 
     type(continuous_field), intent(in) :: z
     real(dp)              , intent(in) :: density(:), ends(:)
@@ -1057,7 +1075,7 @@ contains
        X = X + (density(k + 1) - density(k)) * ramp(z - ends(k))
     end do
 
-  end function accumulated
+  end function cumulative_field
 
   function ramp(t) result(h)
     type(continuous_field), intent(in) :: t
@@ -1065,13 +1083,13 @@ contains
     h = (t + sqrt(t * t)) / 2.0_dp
   end function ramp
 
-  pure real(dp) function cumulative(z, density, ends)
+  pure real(dp) function cumulative_value(z, density, ends) result(X)
     real(dp), intent(in) :: z, density(:), ends(:)
     integer              :: k
-    cumulative = density(1) * z
+    X = density(1) * z
     do k = 1, size(ends)
-       cumulative = cumulative + (density(k + 1) - density(k)) * max(0.0_dp, z - ends(k))
+       X = X + (density(k + 1) - density(k)) * max(0.0_dp, z - ends(k))
     end do
-  end function cumulative
+  end function cumulative_value
 
 end module distribution_catalogue

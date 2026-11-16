@@ -21,15 +21,17 @@ LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
 PROGRAMS = rank_distribution partition_field
 
-# the catalogue of objectives and constraints of the distribution Lagrangian
-CATALOGUE = distribution_catalogue.o
+# the program's demand, the machine's capacity, and the catalogue of
+# objectives and constraints that pairs them
+CATALOGUE = distribution_program.o distribution_machine.o distribution_catalogue.o
 
 all: $(PROGRAMS)
 
 $(PROGRAMS): %: %.o $(CATALOGUE) $(LIB)/libufvm.a
 	$(F90) $< $(CATALOGUE) -o $@ $(LDFLAGS)
 
-rank_distribution.o: $(CATALOGUE)
+rank_distribution.o partition_field.o: $(CATALOGUE)
+distribution_catalogue.o: distribution_program.o distribution_machine.o
 
 clean:
 	@rm -f *.o *.mod *.so $(PROGRAMS) variant.stamp

@@ -242,9 +242,11 @@ contains
   ! J, dJ/ds by the expansion and -kappa by the adjoint of the join of
   ! two parts and of three are the whole's, by the values of degree 1
   ! and 2, and so are J, the design found and mu under the bound s <=
-  ! 0.9; and the linear solution is exact in two parts of unequal
-  ! spacing, its error within a hundred roundings of its largest value,
-  ! one
+  ! 0.9, which meets stationarity, dJ/ds + mu = 0, on the whole and on
+  ! the parts' solutions assembled; every field of the parts' solutions
+  ! assembled, its values and its jet, is the whole's; and the linear
+  ! solution is exact in two parts of unequal spacing, its error within
+  ! a hundred roundings of its largest value, one
   !===================================================================!
 
   subroutine partitioned(nfail)
@@ -252,7 +254,8 @@ contains
     integer, intent(inout) :: nfail
 
     real(dp), allocatable :: uniform(:), unequal(:)
-    real(dp)              :: whole(3), two(3), three(3), linear(3), deviation(2)
+    type(discrete_field)  :: whole_h, two_h, three_h
+    real(dp)              :: whole(3), two(3), three(3), linear(3), deviation(3), kkt(3)
     integer               :: p, k, b
     character(len=1)      :: degree
 
@@ -260,20 +263,21 @@ contains
     unequal = [0.0_dp, 0.25_dp, (0.5_dp + 0.0625_dp * k, k = 0, 8)]
     do b = 0, 1
        do p = 1, 2
-          whole    = line_partitioned(p, uniform, [real(dp) ::], .false., b == 1)
-          two      = line_partitioned(p, uniform, [0.5_dp], .false., b == 1)
-          three    = line_partitioned(p, uniform, [0.25_dp, 0.625_dp], .false., b == 1)
+          whole    = line_partitioned(p, uniform, [real(dp) ::], .false., b == 1, kkt(1), whole_h)
+          two      = line_partitioned(p, uniform, [0.5_dp], .false., b == 1, kkt(2), two_h)
+          three    = line_partitioned(p, uniform, [0.25_dp, 0.625_dp], .false., b == 1, kkt(3), three_h)
           deviation(1) = maxval(abs(two - whole) / abs(whole))
           deviation(2) = maxval(abs(three - whole) / abs(whole))
+          deviation(3) = max(fields_deviation(two_h, whole_h), fields_deviation(three_h, whole_h))
           write(degree, '(i1)') p
           if (b == 0) then
              call reported('the Lagrangian on a line of degree ' // degree // ' cut into two parts and into three, &
-                  &J, dJ/ds and -kappa against the whole''s', all(deviation <= 1.0e-11_dp), &
+                  &J, dJ/ds, -kappa and every field against the whole''s', all(deviation <= 1.0e-11_dp), &
                   & [whole(1), deviation], nfail)
           else
              call reported('the Lagrangian on a line of degree ' // degree // ' under s <= 0.9 cut into two parts &
-                  &and into three, J, s and mu against the whole''s', all(deviation <= 1.0e-11_dp), &
-                  & [whole(1), deviation], nfail)
+                  &and into three, J, s, mu and every field against the whole''s, and |dJ/ds + mu| / mu', &
+                  & all(deviation <= 1.0e-11_dp) .and. all(kkt <= 1.0e-11_dp), [whole(1), deviation, kkt], nfail)
           end if
        end do
     end do
@@ -288,19 +292,24 @@ contains
   ! Lagrangian of the heat equation on a line at the points given, by
   ! the values of degree p, its flux on x = 1 s times the exact
   ! solution's at the pin s = 1.3: of the whole where no cut is given,
-  ! and otherwise of the join of its parts, the parts' objectives
-  ! summed and their pins' multipliers summed. Linear, of k = 1 and u =
-  ! 0.3 + 0.7 x at the pin s = 1. Bounded, J, the design found and the
-  ! multiplier mu of the bound s <= 0.9 in place of the pin, from s =
-  ! 0.5, the bound stated by the first part.
+  ! and otherwise of the join of its parts, which reads the whole's
+  ! estimate and forms the whole's solution, its fields of the points
+  ! by position, its multipliers on a factor the sums of the parts'
+  ! shares and its nodes the parts'. Linear, of k = 1 and u = 0.3 +
+  ! 0.7 x at the pin s = 1. Bounded, J, the design found and the
+  ! multiplier mu_s of the bound s <= 0.9 in place of the pin, from s =
+  ! 0.5, the bound stated by the first part; with stationarity, the
+  ! largest of |dJ/ds + mu_s| / mu_s; with solved, the solution.
   !===================================================================!
 
-  function line_partitioned(p, spaced, cuts, linear, bounded) result(rates)
+  function line_partitioned(p, spaced, cuts, linear, bounded, stationarity, solved) result(rates)
 
-    integer , intent(in) :: p
-    real(dp), intent(in) :: spaced(:), cuts(:)
-    logical , intent(in) :: linear, bounded
-    real(dp)             :: rates(3)
+    integer             , intent(in)            :: p
+    real(dp)            , intent(in)            :: spaced(:), cuts(:)
+    logical             , intent(in)            :: linear, bounded
+    real(dp)            , intent(out), optional :: stationarity
+    type(discrete_field), intent(out), optional :: solved
+    real(dp)                                    :: rates(3)
 
     type(continuous_manifold)                :: omega
     type(continuous_manifold)  , allocatable :: parts(:)
@@ -310,13 +319,13 @@ contains
     type(continuous_residual)                :: law, initial, left, right, design
     type(continuous_lagrangian)              :: Lagrangian
     type(continuous_lagrangian), allocatable :: pieces(:)
-    type(discrete_field)                     :: estimate, functional, kappa_h
-    type(discrete_field)       , allocatable :: solutions(:)
+    type(discrete_field)                     :: estimate, solution, functional, kappa_h
     type(discrete_lagrangian)                :: L_h
     type(chain)                              :: schemes
     real(dp)                                 :: J(2), c, s0
     integer                                  :: k
 
+    if (present(stationarity)) stationarity = 0.0_dp
     c       = merge(0.0_dp, 0.5_dp, linear)
     s0      = merge(1.0_dp, 1.3_dp, linear)
     if (bounded) s0 = 0.5_dp
@@ -342,7 +351,7 @@ contains
     right   = continuous_residual(omega % boundary(x, 1.0_dp), [q - s * forcing(q_exact)])
     if (bounded) then
        design = continuous_residual(omega % design(), [s - 0.9_dp], inequality=.true.)
-       kappa  = design % multiplier('mu')
+       kappa  = design % multiplier('mu_s')
     else
        design = continuous_residual(omega % design(), [s - s0])
        kappa  = design % multiplier('kappa')
@@ -352,43 +361,76 @@ contains
          &     + left % multiplier('nu_0') * left + right % multiplier('nu_1') * right + kappa * design
     schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
     estimate = exact % discretize(omega_h)
-    rates    = 0.0_dp
     if (size(cuts) == 0) then
-       allocate(solutions(1))
        L_h = Lagrangian % discretize(omega_h, time=schemes, space=finite_element(degree=p))
-       call L_h % minimize(estimate, solutions(1))
-       functional = square % at(solutions(1))
-       call functional % values(J)
-       rates(1:2) = J(1:2)
     else
        parts  = omega % partition(x, at=cuts)
        images = omega_h % partition(parts)
        pieces = Lagrangian % partition(parts)
        L_h    = joined_lagrangian(pieces, images, time=schemes, space=finite_element(degree=p))
-       allocate(solutions(size(parts)))
-       call L_h % minimize(estimate % partition(images), solutions)
-       do k = 1, size(parts)
-          functional = pieces(k) % objective % at(solutions(k))
-          call functional % values(J)
-          rates(1:2) = rates(1:2) + J
-       end do
     end if
+    call L_h % minimize(estimate, solution)
+    if (present(solved)) solved = solution
+    functional = square % at(solution)
+    call functional % values(J)
+    rates(1:2) = J(1:2)
     if (bounded) then
-       ! the design found, the parts', and the bound's multiplier on the
-       ! first part, which states it
-       kappa_h  = solutions(1) % fields(['s'])
-       rates(2) = kappa_h % value(1, 1)
-       kappa_h  = solutions(1) % fields(['mu'])
+       kappa_h  = solution % fields(['mu_s'])
        rates(3) = kappa_h % value(1, 1)
-       return
+       if (present(stationarity)) stationarity = abs(J(2) + rates(3)) / abs(rates(3))
+       kappa_h  = solution % fields(['s'])
+       rates(2) = kappa_h % value(1, 1)
+    else
+       kappa_h  = solution % fields(['kappa'])
+       rates(3) = -kappa_h % value(1, 1)
     end if
-    ! each part's pin balances its own part of the design's stationarity
-    do k = 1, size(solutions)
-       kappa_h  = solutions(k) % fields(['kappa'])
-       rates(3) = rates(3) - kappa_h % value(1, 1)
-    end do
 
   end function line_partitioned
+
+  !===================================================================!
+  ! Returns the largest difference between two solutions on one image,
+  ! field by field by name, of the values over the largest value of the
+  ! second's field and of the jet at each of its slots over the largest
+  ! entry of the second's, each over one where it is zero
+  !===================================================================!
+
+  real(dp) function fields_deviation(a, b) result(largest)
+
+    type(discrete_field), intent(in) :: a, b
+
+    type(discrete_field) :: x, y
+    integer              :: k, j
+
+    largest = 0.0_dp
+    do k = 1, size(b % name)
+       if (any(b % name(1:k - 1) == b % name(k))) cycle
+       x = a % fields([b % name(k)])
+       y = b % fields([b % name(k)])
+       if (size(x % value, 2) /= size(y % value, 2)) then
+          largest = huge(1.0_dp)
+          return
+       end if
+       largest = max(largest, maxval(abs(x % value - y % value)) / magnitude(y % value))
+       do j = 1, size(y % name)
+          largest = max(largest, maxval(abs(x % jet(x % slot(j), :, :) - y % jet(y % slot(j), :, :))) &
+               & / magnitude(y % jet(y % slot(j), :, :)))
+       end do
+    end do
+
+  end function fields_deviation
+
+  !===================================================================!
+  ! Returns the largest magnitude of the entries, one where it is zero
+  !===================================================================!
+
+  pure real(dp) function magnitude(v)
+
+    real(dp), intent(in) :: v(:,:)
+
+    magnitude = maxval(abs(v))
+    if (magnitude == 0.0_dp) magnitude = 1.0_dp
+
+  end function magnitude
 
   !===================================================================!
   ! Prints a proposition of the heat program and its numbers

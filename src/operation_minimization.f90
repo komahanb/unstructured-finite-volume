@@ -634,14 +634,15 @@ contains
   ! Returns the exchange of rows solved by M_b: the part of the rows
   ! this image forms, and the restriction and the assembly that pass a
   ! vector of the rows to the part and back. Where the owners of the
-  ! unknowns are several, the cells of a region or the instants of a
-  ! block divided among the images, and M_b solves a part
-  ! (distributed), the part the partitioner cuts from the coupling of
-  ! the rows' points with their owners adopted; elsewhere the whole,
-  ! which each image that forms the rows forms whole (replicated), its
-  ! restriction and assembly the identity, reading no other image and
-  ! of no width per point, since a join, whose parts store points of
-  ! their own strides, has none. The same on every image.
+  ! unknowns are several, the cells of a region, the instants of a
+  ! block or the parts of a join divided among the images, and M_b
+  ! solves a part (distributed), the part the rows cut by those owners
+  ! (cut): the partitioner's cut of the coupling of the rows' points,
+  ! or of a join's unknowns; elsewhere the whole, which each image that
+  ! forms the rows forms whole (replicated), its restriction and
+  ! assembly the identity, reading no other image and of no width per
+  ! point, since a join, whose parts store points of their own strides,
+  ! has none. The same on every image.
   !===================================================================!
 
   function rows_exchange(M_b, rows, owners) result(part)
@@ -649,11 +650,9 @@ contains
     type(residual_operator), intent(in)           :: rows
     integer                , intent(in), optional :: owners(:)
     type(exchange)                                :: part
-    type(exchange)                                :: whole
     if (present(owners)) then
-       if (minval(owners) /= maxval(owners) .and. distributed(M_b)) then
-          whole = exchange(owners, width=rows % stride())
-          part  = whole % part(rows % coupling(), rows % point_domain())
+       if (minval(owners) /= maxval(owners) .and. distributed(M_b, rows % is_join())) then
+          part = rows % cut(owners)
           return
        end if
     end if
@@ -712,29 +711,33 @@ contains
 
   !===================================================================!
   ! Returns whether a minimizer solves its part of rows cut over the
-  ! images. Newton solves a part where its inner minimizer does, and
-  ! over a direct solve, substructured (parted). GMRES solves a part
-  ! where its preconditioner does, or without one. Gauss-Seidel and a
-  ! substructured solve solve a part. An elimination and a direct solve
-  ! alone factorise whole rows only.
+  ! images, of a join where joined. Newton solves a part where its inner
+  ! minimizer does, and over a direct solve, substructured (parted).
+  ! GMRES solves a part where its preconditioner does, or without one.
+  ! Gauss-Seidel solves a part where its blocks are the exchange's, the
+  ! tuples of the points: not of a join, whose sweeps relax its moments,
+  ! which no cut by its parts keeps whole (paired_with), as no cut keeps
+  ! the line of an open line whole. A substructured solve solves a part.
+  ! An elimination and a direct solve alone factorise whole rows only.
   !===================================================================!
 
-  recursive logical function distributed(M_b) result(parts)
+  recursive logical function distributed(M_b, joined) result(parts)
     class(minimizer), intent(in) :: M_b
+    logical         , intent(in) :: joined
     parts = .false.
     select type (M_b)
     type is (newton)
        if (.not. allocated(M_b % inner)) return
-       parts = distributed(M_b % inner)
+       parts = distributed(M_b % inner, joined)
        select type (inner => M_b % inner)
        type is (dense_direct)
           parts = .true.
        end select
     type is (gmres)
        parts = .true.
-       if (allocated(M_b % preconditioner)) parts = distributed(M_b % preconditioner)
+       if (allocated(M_b % preconditioner)) parts = distributed(M_b % preconditioner, joined)
     type is (gauss_seidel)
-       parts = .true.
+       parts = .not. joined
     type is (substructured)
        parts = .true.
     end select
@@ -838,6 +841,10 @@ contains
   !                                       1e-3)), 1e-13
   !      yes    no     no          newton(gmres(gauss-seidel(4), 60,
   !                                       1e-3)), newton's default
+  !      a join, with space, no tying  newton(dense direct,
+  !                                    equilibrated, block triangular),
+  !                                    1e-13 continued, newton's default
+  !                                    otherwise
   !
   ! Without space: Newton over a direct solve. Where the rows have tying
   ! rows, the elimination removes them first. Newton converges
@@ -857,6 +864,16 @@ contains
   ! begins near the solution, so its first residual is not the scale of
   ! the law. Its tolerance is 1e-13, the rounding of the residual.
   !
+  ! A join with space and without tying rows: Newton over a direct
+  ! solve, the one Newton turns to where an iterative step stalls,
+  ! factorised from the jacobian's entries by its block triangular form,
+  ! the moments in the order they read each other, which over the
+  ! join's parts on several images is the
+  ! substructured solve (parted), each image's parts its interior and
+  ! the points the cuts share its interface, the domain decomposition by
+  ! the Schur complement. The sweeps of a join relax its moments, which
+  ! no cut by its parts keeps whole (distributed).
+  !
   ! With space and tying rows: the elimination, then a direct solve.
   ! These rows mix positions, rotations and reactions, of different
   ! units. The direct solve scales the rows, then the columns, to a
@@ -872,13 +889,22 @@ contains
     type(residual_operator)      , intent(in), optional :: rows
 
     type(block_facts) :: own
+    logical           :: joined
 
-    own = facts
-    if (present(rows)) own % tying = allocated(rows % tying)
+    own    = facts
+    joined = .false.
+    if (present(rows)) then
+       own % tying = allocated(rows % tying)
+       joined      = rows % is_join()
+    end if
     if (own % with_space) then
        call require_images()
        if (own % tying) then
           M_b = newton(elimination(dense_direct(equilibrated=.true.)), tolerance=1.0e-13_dp)
+       else if (joined .and. own % continued) then
+          M_b = newton(dense_direct(equilibrated=.true., block_triangular=.true.), tolerance=1.0e-13_dp)
+       else if (joined) then
+          M_b = newton(dense_direct(equilibrated=.true., block_triangular=.true.))
        else if (own % continued) then
           M_b = newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp), tolerance=1.0e-13_dp)
        else
@@ -904,8 +930,9 @@ contains
   ! facts of the block, and stated on them with their design as the
   ! stored input, its distribution the part. The state and the design,
   ! fields on the points, reach the part along the relation the cut
-  ! wrote, and the state returns along it. inputs present, the rows'
-  ! inputs at the solution, from which their jacobian there is formed.
+  ! wrote, and the state returns along it, the design of a join's part
+  ! its parts' slices (part_design). inputs present, the rows' inputs
+  ! at the solution, from which their jacobian there is formed.
   !
   !      q (whole) --restriction--> local --solve--> local --assembled--> q
   !      design    --restricted---> the part's design
@@ -934,7 +961,7 @@ contains
     sub  = rows % part_of(part)
     call paired_with(solver, sub, facts)
     solver % distribution = part
-    call stated(solver, sub, part % restricted(design))
+    call stated(solver, sub, sub % part_design(part, design))
     local = part % restriction(q)
     call solver % solve(spread(0.0_dp, 1, size(local)), local, achieved)
     q = part % assembled(local)
@@ -1041,7 +1068,7 @@ contains
        if (size(part % summed_row) > 0) return
     end if
     local = part % restriction(blk % q)
-    call rows_evaluated(sub, part % restricted(blk % design), local, y, inputs)
+    call rows_evaluated(sub, sub % part_design(part, blk % design), local, y, inputs)
     call sub % explicit_jacobian(sub % unknown_graph(), sub % bind(inputs), 1, rows, columns, weights, defined)
     if (.not. defined) then
        error stop 'operation_minimization: the rows of a block state no explicit jacobian to factorise'

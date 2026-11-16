@@ -80,7 +80,7 @@ module operation_lagrangian
   use token_identity                    , only : token
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR
   use operation_field                   , only : SPACE_FACE, DESIGN_FACTOR
-  use operation_field                   , only : operator(+), union_shares, union_at
+  use operation_field                   , only : operator(+), union_shares, union_at, points_matched, discrete_support
   use view_expression                   , only : expression_view
   use operation_manifold                , only : continuous_manifold, discrete_manifold
   use operation_pairing                 , only : residual_term, integrated_pairing
@@ -2393,12 +2393,32 @@ contains
     type(discrete_minimizer)  , intent(in) , optional :: by
     logical                   , intent(out), optional :: converged
 
-    type(discretization)      :: iterate(1)
-    type(discrete_field)      :: estimates(1), solutions(1)
+    type(discretization)                 :: iterate(1)
+    type(discrete_field)                 :: estimates(1), solutions(1)
+    type(discrete_manifold), allocatable :: images(:)
+    type(discrete_field)   , allocatable :: part_estimates(:), part_solutions(:)
+    integer                              :: p
 
+    ! a join of the parts of a partition of the manifold the estimate is
+    ! on: the estimate restricted to each part, the join solved, and the
+    ! parts' solutions assembled on the whole (joined_solution)
     if (allocated(this % parts)) then
-       error stop 'operation_lagrangian: a join reads one estimate on the manifold of each of its parts, and forms one &
-            &solution on each'
+       allocate(images(size(this % parts)), part_solutions(size(this % parts)))
+       do p = 1, size(this % parts)
+          select type (part => this % parts(p))
+          class is (discretization)
+             if (.not. (part % manifold % cut_from % declared() .and. &
+                  & part % manifold % cut_from % matches(estimate % on % identity))) then
+                error stop 'operation_lagrangian: a join reads one estimate on the manifold of each of its parts, &
+                     &or one on the whole they are cut from'
+             end if
+             images(p) = part % points
+          end select
+       end do
+       part_estimates = estimate % partition(images)
+       call this % minimize(part_estimates, part_solutions, checkpoint, snapshots, continued, by, converged)
+       solution = joined_solution(this, part_solutions, estimate % on)
+       return
     end if
     call this % validate()
     if (present(converged)) converged = .true.
@@ -7146,6 +7166,271 @@ contains
   ! and of the pin are derivatives in a coordinate, -dJ/dnu and
   ! -dJ_h/dt_k, of no measure.
   !===================================================================!
+
+  !===================================================================!
+  ! Returns the solution of a join of the parts of a partition on the
+  ! whole image on, assembled from its parts' solutions. A field of the
+  ! points, an unknown or the multiplier of a law, at each point of the
+  ! whole is that of the first part with a point at its position, the
+  ! parts agreeing at a cut, where each part's multiplier is its share
+  ! of the joined row's over its share of the point's measure. The
+  ! multiplier of a condition on a factor, the design, the time factor
+  ! or a face of the region, which each point of a part states at its
+  ! instant, is the sum over the parts that state it of their values at
+  ! the instant, each part's the share of the factor's stationarity it
+  ! balances, kappa = sum over p of kappa_p. The quadrature nodes are
+  ! every part's, each part's weights over its own share of the points,
+  ! so that a functional sums over them as over the whole's; and the
+  ! support is at the design the parts reached.
+  !
+  !      u(x)       = u_p(x)              the first part p at x
+  !      kappa(t)   = sum over p of kappa_p(t)
+  !
+  ! Invalid input: a point of the whole at no point of a part; a part
+  ! that does not state a field of the points at a point it has; parts
+  ! whose jets differ in their layout.
+  !===================================================================!
+
+  function joined_solution(this, solutions, on) result(whole)
+
+    class(discretization)  , intent(in) :: this
+    type(discrete_field)   , intent(in) :: solutions(:)
+    class(discrete_support), intent(in) :: on
+    type(discrete_field)                :: whole
+
+    character(len=32), allocatable :: names(:), on_factor(:)
+    integer          , allocatable :: part_at(:), point_at(:), at(:), slot(:)
+    real(dp)         , allocatable :: value(:,:), jet(:,:,:)
+    integer                        :: np, nf, nrow, p, q, j, k, g, c, here, row
+
+    ! the unknowns, the manifold's in its order on every part, and the
+    ! multipliers of the conditions on a factor
+    nf = 0
+    allocate(on_factor(0))
+    do p = 1, size(this % parts)
+       select type (part => this % parts(p))
+       class is (discretization)
+          nf = part % manifold % num_unknowns
+          do j = 1, size(part % condition)
+             associate (term => part % condition(j))
+               if (.not. term % paired) cycle
+               if (term % manifold % is_design_factor() .or. term % manifold % is_time_factor() .or. &
+                    & term % manifold % is_space_face()) then
+                  on_factor = [character(len=32) :: on_factor, term % multiplier % name]
+               end if
+             end associate
+          end do
+       end select
+    end do
+    ! the names: the unknowns', then each part's multipliers, a name of
+    ! several components as many times as the part that states it most
+    names = solutions(1) % name
+    do p = 2, size(solutions)
+       do j = nf + 1, size(solutions(p) % name)
+          if (column_of(names, solutions(p) % name(j), occurrence(solutions(p) % name, j)) == 0) then
+             names = [names, solutions(p) % name(j)]
+          end if
+       end do
+    end do
+    ! the part and its point at each point of the whole
+    np = on % num_points()
+    allocate(part_at(np), point_at(np), source=0)
+    do p = 1, size(solutions)
+       at = points_matched(solutions(p) % on, on)
+       where (part_at == 0 .and. at > 0)
+          point_at = at
+          part_at  = p
+       end where
+    end do
+    if (any(part_at == 0)) then
+       error stop 'operation_lagrangian: each point of the whole of a partition lies at a point of a part'
+    end if
+    ! the rows of the unknowns' jets, every part's the first's
+    nrow = size(solutions(1) % jet, 1) - (size(solutions(1) % name) - nf)
+    do p = 2, size(solutions)
+       if (size(solutions(p) % jet, 1) - (size(solutions(p) % name) - nf) /= nrow .or. &
+            & size(solutions(p) % jet, 3) /= size(solutions(1) % jet, 3)) then
+          error stop 'operation_lagrangian: the parts of a partition form their jets in one layout'
+       end if
+    end do
+    allocate(value(np, size(names)), source=0.0_dp)
+    allocate(jet(nrow + size(names) - nf, np, size(solutions(1) % jet, 3)), source=0.0_dp)
+    allocate(slot(size(names)))
+    slot(1:nf) = solutions(1) % slot(1:nf)
+    do j = 1, np
+       value(j, 1:nf)      = solutions(part_at(j)) % value(point_at(j), 1:nf)
+       jet(1:nrow, j, :)   = solutions(part_at(j)) % jet(1:nrow, point_at(j), :)
+    end do
+    do g = nf + 1, size(names)
+       row     = nrow + g - nf
+       slot(g) = row
+       if (any(on_factor == names(g))) then
+          ! the sum of the parts' shares at the point's instant
+          do q = 1, size(solutions)
+             c = column_of(solutions(q) % name, names(g), occurrence(names, g))
+             if (c == 0) cycle
+             do j = 1, np
+                k    = instant_at(on, j)
+                here = point_at_instant(solutions(q) % on, k)
+                value(j, g)    = value(j, g) + solutions(q) % value(here, c)
+                jet(row, j, :) = jet(row, j, :) + solutions(q) % jet(solutions(q) % slot(c), here, :)
+             end do
+          end do
+       else
+          do j = 1, np
+             c = column_of(solutions(part_at(j)) % name, names(g), occurrence(names, g))
+             if (c == 0) then
+                error stop 'operation_lagrangian: a part of a partition states each field of the points at its points'
+             end if
+             value(j, g)    = solutions(part_at(j)) % value(point_at(j), c)
+             jet(row, j, :) = solutions(part_at(j)) % jet(solutions(part_at(j)) % slot(c), point_at(j), :)
+          end do
+       end if
+    end do
+    whole = discrete_field(on, value, names)
+    whole % on % expansion = solutions(1) % on % expansion
+    whole % jet  = jet
+    whole % slot = slot
+    if (allocated(solutions(1) % rule)) whole % rule = solutions(1) % rule
+    call nodes_joined(solutions, whole)
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Returns the count of the names(1:j) that are names(j)
+    !-----------------------------------------------------------------!
+
+    pure integer function occurrence(list, j)
+      character(len=32), intent(in) :: list(:)
+      integer          , intent(in) :: j
+      occurrence = count(list(1:j) == list(j))
+    end function occurrence
+
+    !-----------------------------------------------------------------!
+    ! Returns the column of the m-th occurrence of a name, zero where
+    ! it has fewer
+    !-----------------------------------------------------------------!
+
+    pure integer function column_of(list, name, m)
+      character(len=32), intent(in) :: list(:)
+      character(len=*) , intent(in) :: name
+      integer          , intent(in) :: m
+      integer                       :: i, found
+      column_of  = 0
+      found = 0
+      do i = 1, size(list)
+         if (list(i) /= name) cycle
+         found = found + 1
+         if (found == m) then
+            column_of = i
+            return
+         end if
+      end do
+    end function column_of
+
+    !-----------------------------------------------------------------!
+    ! Returns the instant of a point of an image, and the first point of
+    ! an image at an instant
+    !-----------------------------------------------------------------!
+
+    integer function instant_at(support, j)
+      class(discrete_support), intent(in) :: support
+      integer                , intent(in) :: j
+      instant_at = 0
+      select type (support)
+      type is (discrete_manifold)
+         instant_at = support % instant_of(j)
+      end select
+    end function instant_at
+
+    integer function point_at_instant(support, k)
+      class(discrete_support), intent(in) :: support
+      integer                , intent(in) :: k
+      point_at_instant = 0
+      select type (support)
+      type is (discrete_manifold)
+         point_at_instant = support % point_of(k, 1)
+      end select
+    end function point_at_instant
+
+  end function joined_solution
+
+  !===================================================================!
+  ! Sets the quadrature nodes of a solution on the whole of a partition
+  ! to every part's, in the order of the parts, so that a functional
+  ! sums over the parts' nodes; the layout of the nodes' jets and
+  ! whether they are divided among the images the first part's. Parts
+  ! that retained their stages over checkpoints store the values of
+  ! their objectives, which sum to the whole's, J = sum over p of J_p.
+  ! Invalid input: nodes whose weights depend on pinned instants; parts
+  ! of which some store nodes, or the value of the objective, and some
+  ! do not, or whose nodes' jets differ in their layout.
+  !===================================================================!
+
+  subroutine nodes_joined(solutions, whole)
+
+    type(discrete_field), intent(in)    :: solutions(:)
+    type(discrete_field), intent(inout) :: whole
+
+    logical, allocatable :: stored(:), valued(:)
+    integer              :: p, n, first
+
+    if (any([(allocated(solutions(p) % node_instant), p = 1, size(solutions))])) then
+       error stop 'operation_lagrangian: a partition is solved at instants no pin moves'
+    end if
+    stored = [(allocated(solutions(p) % node_weight), p = 1, size(solutions))]
+    valued = [(allocated(solutions(p) % objective_value), p = 1, size(solutions))]
+    if ((any(stored) .and. .not. all(stored)) .or. (any(valued) .and. .not. all(valued))) then
+       error stop 'operation_lagrangian: the parts of a partition store their nodes, or the values of their &
+            &objectives, alike'
+    end if
+    if (all(valued)) then
+       whole % objective_value   = sum(reshape([(solutions(p) % objective_value, p = 1, size(solutions))], &
+            & [size(solutions(1) % objective_value), size(solutions)]), dim=2)
+       whole % objective_formula = solutions(1) % objective_formula
+    end if
+    if (.not. all(stored)) return
+    do p = 2, size(solutions)
+       if (any(shape(solutions(p) % node_jet) /= shape(solutions(1) % node_jet) .and. [.true., .false., .true.])) then
+          error stop 'operation_lagrangian: the parts of a partition form their nodes'' jets in one layout'
+       end if
+    end do
+    n = sum([(size(solutions(p) % node_weight), p = 1, size(solutions))])
+    associate (one => solutions(1))
+      allocate(whole % node_jet(size(one % node_jet, 1), n, size(one % node_jet, 3)))
+      allocate(whole % node_position(size(one % node_position, 1), n))
+      allocate(whole % node_weight(n), whole % node_face_weight(n), whole % node_image(n))
+      if (allocated(one % node_weight_derivative)) then
+         allocate(whole % node_weight_derivative(n, size(one % node_weight_derivative, 2)))
+      end if
+      if (allocated(one % node_weight_rate)) then
+         allocate(whole % node_weight_rate(n, size(one % node_weight_rate, 2)))
+         allocate(whole % node_position_rate(size(one % node_position_rate, 1), n, size(one % node_position_rate, 3)))
+      end if
+      if (allocated(one % node_rule)) whole % node_rule = one % node_rule
+      whole % nodes_divided = one % nodes_divided
+    end associate
+    first = 0
+    do p = 1, size(solutions)
+       associate (part => solutions(p), at => first + 1)
+         n = size(part % node_weight)
+         whole % node_jet(:, at:first + n, :)    = part % node_jet
+         whole % node_position(:, at:first + n)  = part % node_position
+         whole % node_weight(at:first + n)       = part % node_weight
+         whole % node_face_weight(at:first + n)  = part % node_face_weight
+         whole % node_image(at:first + n)        = part % node_image
+         if (allocated(whole % node_weight_derivative)) then
+            whole % node_weight_derivative(at:first + n, :) = part % node_weight_derivative
+         end if
+         if (allocated(whole % node_weight_rate)) then
+            whole % node_weight_rate(at:first + n, :)        = part % node_weight_rate
+            whole % node_position_rate(:, at:first + n, :)   = part % node_position_rate
+         end if
+       end associate
+       first = first + n
+    end do
+
+  end subroutine nodes_joined
 
   subroutine multipliers_assembled(this, nrow, adjoint, reaction, gauge, design_multiplier, names, jet, value, slot)
 
@@ -11896,6 +12181,9 @@ contains
   !      (divides_instants)       moments divided by the partitioner's
   !                               linear rule, each part consecutive,
   !                               the history with the first
+  !      a join                   the image of the first of its parts
+  !                               that adds a row into it (part_owners),
+  !                               the parts divided among the images
   !      otherwise                this image: each image solves the
   !                               whole block
   !
@@ -11915,9 +12203,9 @@ contains
     integer, allocatable :: point_owner(:), cell_owner(:), moment_owner(:), own_owner(:)
     integer              :: p, at, stride, history
 
-    ! a join is solved on one image
+    ! a join, by its parts
     if (allocated(this % parts)) then
-       allocate(owner(size(blk % q)), source=this_image())
+       owner = blk % rows % part_owners()
        return
     end if
     allocate(point_owner(blk % graph % num_vertices()), source=this_image())

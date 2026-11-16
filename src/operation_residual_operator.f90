@@ -364,6 +364,12 @@ module operation_residual_operator
      ! Of a join, the count of its unknowns of one moment, the same at
      ! every moment, zero where its moments differ in it
      integer                          , private :: joined_width   = 0
+     ! Of the part of a join an image forms (joined_part_of): the
+     ! exchange that completes each row it owns by the other images'
+     ! terms of it, and the place of each of its parts' design among the
+     ! values of the whole join's
+     type(exchange)      , allocatable, private :: contributed_by
+     integer             , allocatable, private :: whole_design_first(:), whole_design_count(:)
    contains
      ! The operation's partials, the stride, the coupling and the rows
      ! formed from these rows, each the join's where the rows are a
@@ -377,6 +383,13 @@ module operation_residual_operator
      procedure :: moment_width
      procedure :: coupling          => joined_coupling
      procedure :: part_of           => joined_part_of
+     ! Whether the rows are a join; the owners of the unknowns, the cut
+     ! of the rows they give, and the design of a part
+     procedure :: is_join
+     procedure :: part_owners
+     procedure :: cut               => rows_cut
+     procedure :: part_design
+     procedure, private :: part_images
      procedure :: constrain         => joined_constrain
      procedure, private :: design_values => joined_design_values
      ! The rows of a join: its design, each part's inputs, and the sums
@@ -753,20 +766,25 @@ contains
   !      x_p(i)             = x_J(joined(i))
   !      r_J(joined(i))    += w(i) r_p(i)     where added(i)
   !
+  ! Of the part of a join an image forms (joined_part_of), owned is
+  ! whether it owns each unknown: one of its halo may have no row.
+  !
   ! Invalid input: no part, or not one map for each part; a map of
   ! another count of unknowns than its part's, or a joined unknown
   ! outside 1..unknowns; a part that is itself a join; a tying, fixed
   ! or prescribed row of a part added into a joined row beside another
-  ! row; an unknown of the join into which no part adds a row; or a
-  ! width that is negative or does not divide the count of unknowns.
+  ! row; an unknown of the join into which no part adds a row, of the
+  ! owned where owned is given; or a width that is negative or does not
+  ! divide the count of unknowns.
   !===================================================================!
 
-  function joined_rows(parts, maps, unknowns, width) result(this)
+  function joined_rows(parts, maps, unknowns, width, owned) result(this)
 
     type(residual_operator), intent(in)           :: parts(:)
     type(part_map)         , intent(in)           :: maps(:)
     integer                , intent(in)           :: unknowns
     integer                , intent(in), optional :: width
+    logical                , intent(in), optional :: owned(:)
     type(residual_operator)                       :: this
 
     integer, allocatable :: entering(:), alone(:), tested(:)
@@ -838,6 +856,9 @@ contains
          first = first + m % design_count
        end associate
     end do
+    if (present(owned)) then
+       where (.not. owned) entering = max(entering, 1)
+    end if
     if (any(entering == 0)) then
        error stop 'operation_lagrangian: every unknown of a join is the unknown of a row which a part adds &
             &into it'
@@ -2706,9 +2727,24 @@ contains
 
   !===================================================================!
   ! Returns the part an image forms of the rows: the rows themselves
-  ! where the part is the whole (replicated), of a join too; the part
-  ! of a join cut into parts is refused, each of its parts cut on its
-  ! own points
+  ! where the part is the whole (replicated), of a join too. Of a join
+  ! cut by its unknowns (rows_cut), the join of the parts of this image
+  ! (part_images), each whole, over the part's unknowns, the owned and
+  ! the halo, every instance of its projection formed by this image, no
+  ! longer divided among images that solve the same rows (divided): a
+  ! part's rows into the unknowns of its own image are its
+  ! terms of the rows this image owns, and those into the unknowns of
+  ! another image, at a cut or a joint, its terms of that image's rows,
+  ! which the exchange passes to their owners (contributed_by), so that
+  ! each row this image owns is the sum of every part's term of it.
+  !
+  !      join     part 1  1 2 3 4 5 | part 2  5' 6 7 8 9    5' = 5
+  !      image 1  owns 1..5; forms part 1
+  !      image 2  owns 6..9, halo 5; forms part 2, its row at 5'
+  !               passed to image 1, the owner of 5
+  !
+  ! Invalid input: an unknown of a part of this image outside the part
+  ! of the join; an image with no part.
   !===================================================================!
 
   function joined_part_of(this, part) result(sub)
@@ -2716,6 +2752,11 @@ contains
     class(residual_operator), intent(in)    :: this
     type(exchange)          , intent(inout) :: part
     type(residual_operator)                 :: sub
+
+    type(residual_operator), allocatable :: pieces(:)
+    type(part_map)         , allocatable :: maps(:)
+    integer                , allocatable :: place_of(:), image_of(:), firsts(:), counts(:)
+    integer                              :: p, i, n
 
     if (part % identity) then
        select type (this)
@@ -2726,13 +2767,208 @@ contains
        end select
        return
     end if
-    if (allocated(this % parts)) then
-       error stop 'operation_lagrangian: the part of a join that an image forms is not stated; each of its &
-            &parts is cut on its own points'
+    if (.not. allocated(this % parts)) then
+       sub = this % point_residual % part_of(part)
+       return
     end if
-    sub = this % point_residual % part_of(part)
+    allocate(place_of(this % unknowns), source=0)
+    place_of(part % whole_index) = [(i, i = 1, size(part % whole_index))]
+    image_of = this % part_images()
+    allocate(pieces(size(this % parts)), maps(size(this % parts)))
+    allocate(firsts(size(this % parts)), counts(size(this % parts)))
+    n = 0
+    do p = 1, size(this % parts)
+       if (image_of(p) /= part % image) cycle
+       n = n + 1
+       associate (m => this % maps(p))
+         pieces(n) % point_residual = this % parts(p)
+         ! formed by this image alone: every instance its own
+         pieces(n) % divided = .false.
+         maps(n) % joined = place_of(m % joined)
+         maps(n) % added  = m % added
+         maps(n) % weight = m % weight
+         if (allocated(m % own)) maps(n) % own = m % own
+         firsts(n) = m % design_first
+         counts(n) = m % design_count
+       end associate
+       if (any(maps(n) % joined == 0)) then
+          error stop 'operation_lagrangian: the unknowns a part of a join reads on its image lie in the &
+               &join''s part there'
+       end if
+    end do
+    if (n == 0) then
+       error stop 'operation_lagrangian: an image that solves a join in parts forms a part of it'
+    end if
+    sub = joined_rows(pieces(1:n), maps(1:n), size(part % whole_index), owned=part % is_owned)
+    sub % contributed_by     = part
+    sub % whole_design_first = firsts(1:n)
+    sub % whole_design_count = counts(1:n)
 
   end function joined_part_of
+
+  !===================================================================!
+  ! Returns whether the rows are a join of parts
+  !===================================================================!
+
+  pure logical function is_join(this)
+
+    class(residual_operator), intent(in) :: this
+
+    is_join = allocated(this % parts)
+
+  end function is_join
+
+  !===================================================================!
+  ! Returns the image of each part of a join: each part given to the
+  ! image at the middle of its share of the join's unknowns, the parts
+  ! in their order and every image given one at least. Where the
+  ! images are more than the parts, until a part is cut over several,
+  ! every part is this image's. The same on every image.
+  !
+  !      parts of 9 and 9 unknowns, two images      images 1 2
+  !      parts of 5, 7 and 7, two images                   1 1 2
+  !      parts of 1, 1 and 10, three images                1 2 3
+  !      two parts, three images                    each image both
+  !===================================================================!
+
+  function part_images(this) result(image_of)
+
+    class(residual_operator), intent(in) :: this
+    integer, allocatable                 :: image_of(:)
+
+    integer, allocatable :: counts(:)
+    real(dp)             :: middle
+    integer              :: p, n
+
+    n = size(this % parts)
+    allocate(image_of(n), source=this_image())
+    if (num_images() > n) return
+    counts = [(size(this % maps(p) % joined), p = 1, n)]
+    do p = 1, n
+       middle      = (sum(counts(1:p - 1)) + 0.5_dp * counts(p)) / sum(counts)
+       image_of(p) = min(num_images(), int(middle * num_images()) + 1)
+       ! as many parts after it as images after its own, and no image
+       ! passed over
+       image_of(p) = max(image_of(p), num_images() - (n - p))
+       if (p == 1) then
+          image_of(p) = 1
+       else
+          image_of(p) = min(image_of(p), image_of(p - 1) + 1)
+       end if
+    end do
+
+  end function part_images
+
+  !===================================================================!
+  ! Returns the owner of each unknown, the image whose part of the rows
+  ! solves it: of the rows of one set of points, this image; of a join,
+  ! the image of the first part that adds a row into it (part_images),
+  ! the parts of each image forming their terms of the rows of the
+  ! others at a cut or a joint (joined_part_of). The same on every
+  ! image.
+  !===================================================================!
+
+  function part_owners(this) result(owner)
+
+    class(residual_operator), intent(in) :: this
+    integer, allocatable                 :: owner(:)
+
+    integer, allocatable :: image_of(:)
+    integer              :: p, i
+
+    allocate(owner(this % unknowns), source=this_image())
+    if (.not. allocated(this % parts)) return
+    image_of = this % part_images()
+    do p = size(this % parts), 1, -1
+       associate (m => this % maps(p))
+         do i = 1, size(m % joined)
+            if (m % added(i)) owner(m % joined(i)) = image_of(p)
+         end do
+       end associate
+    end do
+
+  end function part_owners
+
+  !===================================================================!
+  ! Returns the part of the rows this image forms, cut by the owners of
+  ! their unknowns, one image an unknown (part_owners): of the rows of
+  ! one set of points, the partitioner's cut of the coupling of their
+  ! points, each point's tuple a block of the stride; of a join, the cut
+  ! of its unknowns, each a block of its own, by their coupling, each
+  ! part's unknowns coupled besides with one its image owns, so that the
+  ! halo contains every unknown a part of the image reads. Every image
+  ! calls this at once.
+  !
+  ! Invalid input: a part of a join that adds a row into no unknown of
+  ! its own image.
+  !===================================================================!
+
+  function rows_cut(this, owners) result(part)
+
+    class(residual_operator), intent(in) :: this
+    integer                 , intent(in) :: owners(:)
+    type(exchange)                       :: part
+
+    type(exchange)              :: whole
+    type(stored_directed_graph) :: coupled
+    integer, allocatable        :: image_of(:), tails(:), heads(:)
+    integer                     :: p, e, at
+
+    if (.not. allocated(this % parts)) then
+       whole = exchange(owners, width=this % stride())
+       part  = whole % part(this % coupling(), this % point_domain())
+       return
+    end if
+    coupled  = this % coupling()
+    tails    = [(coupled % edge_tail(e), e = 1, coupled % num_edges())]
+    heads    = [(coupled % edge_head(e), e = 1, coupled % num_edges())]
+    image_of = this % part_images()
+    do p = 1, size(this % parts)
+       associate (m => this % maps(p))
+         at = findloc(owners(m % joined) == image_of(p) .and. m % added, .true., 1)
+         if (at == 0) then
+            error stop 'operation_lagrangian: a part of a join adds a row into an unknown of its own image'
+         end if
+         tails = [tails, m % joined]
+         heads = [heads, spread(m % joined(at), 1, size(m % joined))]
+       end associate
+    end do
+    whole = exchange(owners)
+    part  = whole % part(stored_directed_graph(this % unknowns, tails=tails, heads=heads), this % unknown_vertices)
+
+  end function rows_cut
+
+  !===================================================================!
+  ! Returns the design of the part of the rows an image forms, from the
+  ! rows' design: of a part of a join, its parts' slices of the whole
+  ! join's design, one after another; otherwise the design restricted
+  ! by the part
+  !===================================================================!
+
+  function part_design(this, part, design) result(local)
+
+    class(residual_operator), intent(in) :: this
+    type(exchange)          , intent(in) :: part
+    type(stored_field)      , intent(in) :: design
+    type(stored_field)                   :: local
+
+    real(dp), allocatable :: values(:), local_values(:)
+    integer               :: p
+
+    if (.not. allocated(this % whole_design_first)) then
+       local = part % restricted(design)
+       return
+    end if
+    call design % real_vector(values)
+    allocate(local_values(0))
+    do p = 1, size(this % whole_design_first)
+       local_values = [local_values, values(this % whole_design_first(p):this % whole_design_first(p) &
+            & + this % whole_design_count(p) - 1)]
+    end do
+    local = stored_field('design', this % points % vertex_set(), size(local_values), num_components=1)
+    call local % set_real_vector(local_values)
+
+  end function part_design
 
   !===================================================================!
   ! Returns the rows restricted to the free unknowns; a join is
@@ -2846,6 +3082,7 @@ contains
          end do
        end associate
     end do
+    if (allocated(this % contributed_by)) call this % contributed_by % rows_summed(r)
     call this % placed_output(r, output)
 
   end subroutine joined_value
@@ -2886,6 +3123,9 @@ contains
          w = [w, pack(m % weight(rp) * wp, entered)]
        end associate
     end do
+    if (allocated(this % contributed_by)) then
+       call this % contributed_by % rows_completed(r, c, w)
+    end if
     call combine_triples(this % unknowns, this % unknowns, r, c, w, rows, columns, weights)
 
   end subroutine joined_triples
@@ -2937,6 +3177,7 @@ contains
          end do
        end associate
     end do
+    if (allocated(this % contributed_by)) call this % contributed_by % rows_summed(r)
     call this % placed_output(r, output)
 
   end subroutine joined_partial

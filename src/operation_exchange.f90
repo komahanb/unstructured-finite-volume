@@ -36,6 +36,11 @@
 !      add_summed_rows(x, y)
 !                      a summed row's owner adds to y the other parts'
 !                      terms of the row at x
+!      rows_summed(r), rows_completed(rows, columns, weights)
+!                      a vector or an operator of a part completed on
+!                      the rows it owns, the other parts' terms of each
+!                      received from the halos that state them: the
+!                      dual of the gather
 !
 ! Points and neighbours. The unknowns are the product of the points
 ! and the components of a point's tuple, a block of the width. The
@@ -227,6 +232,8 @@ module operation_exchange
      procedure :: restricted_triples
      procedure :: columns_completed
      procedure :: add_summed_rows
+     procedure :: rows_summed
+     procedure :: rows_completed
 
   end type exchange
 
@@ -967,6 +974,95 @@ contains
     end if
 
   end subroutine columns_completed
+
+  !===================================================================!
+  ! Completes a part's operator on the rows it owns, where several
+  ! parts state terms of one row, each the terms it forms (a join whose
+  ! parts lie on several images): each part passes its terms of the
+  ! rows of its halo to the rows' owners, every term by its whole
+  ! unknowns, by one sum over the images, and retains the terms of the
+  ! rows it owns with those it receives, in its numbering. The dual of
+  ! the gather: the gather passes an owned value to the halos that read
+  ! it, this passes the halos' terms of a row to its owner.
+  !
+  !      image 2 states    A(i, j), i a row of its halo, owned by 1
+  !      image 1 adds      A(i, j) to its row i
+  !
+  ! A term received whose column lies outside the part is invalid
+  ! input. Of the whole, the triples themselves.
+  !===================================================================!
+
+  subroutine rows_completed(this, rows, columns, weights)
+
+    class(exchange)      , intent(in)    :: this
+    integer , allocatable, intent(inout) :: rows(:), columns(:)
+    real(dp), allocatable, intent(inout) :: weights(:)
+
+    integer , allocatable :: place_of(:), count_of(:), passed_row(:), passed_column(:)
+    real(dp), allocatable :: passed_weight(:)
+    logical , allocatable :: stated(:), received(:)
+    integer               :: i, first, own
+
+    if (this % identity .or. .not. allocated(this % whole_index)) return
+    stated = this % is_owned(rows)
+    own    = count(.not. stated)
+    allocate(count_of(this % images), source=0)
+    count_of(this % image) = own
+    call this % summed(count_of)
+    if (sum(count_of) == 0) return
+    first = sum(count_of(1:this % image - 1))
+    allocate(passed_row(sum(count_of)), passed_column(sum(count_of)), source=0)
+    allocate(passed_weight(sum(count_of)), source=0.0_dp)
+    passed_row(first + 1:first + own)    = this % whole_index(pack(rows, .not. stated))
+    passed_column(first + 1:first + own) = this % whole_index(pack(columns, .not. stated))
+    passed_weight(first + 1:first + own) = pack(weights, .not. stated)
+    call this % summed(passed_row)
+    call this % summed(passed_column)
+    call this % summed(passed_weight)
+    allocate(place_of(size(this % owner)), source=0)
+    place_of(this % whole_index) = [(i, i = 1, size(this % whole_index))]
+    received = this % owner(passed_row) == this % image
+    rows     = [pack(rows, stated), place_of(pack(passed_row, received))]
+    columns  = [pack(columns, stated), place_of(pack(passed_column, received))]
+    weights  = [pack(weights, stated), pack(passed_weight, received)]
+    if (any(columns == 0)) then
+       error stop 'operation_exchange: a term passed to the owner of its row reads a column outside the &
+            &owner''s part'
+    end if
+
+  end subroutine rows_completed
+
+  !===================================================================!
+  ! Completes a vector of a part's rows on the rows it owns, each the
+  ! sum of every part's term of it (rows_completed): the values of the
+  ! rows of the halo added into their owners' by one sum over the
+  ! images of a vector of the whole's length, the halo's zero after.
+  ! Of the whole, the vector itself.
+  !===================================================================!
+
+  subroutine rows_summed(this, r)
+
+    class(exchange), intent(in)    :: this
+    real(dp)       , intent(inout) :: r(:)
+
+    real(dp), allocatable :: whole(:)
+    integer               :: i
+
+    if (this % identity .or. .not. allocated(this % whole_index)) return
+    allocate(whole(size(this % owner)), source=0.0_dp)
+    do i = 1, size(r)
+       if (.not. this % is_owned(i)) whole(this % whole_index(i)) = r(i)
+    end do
+    call this % summed(whole)
+    do i = 1, size(r)
+       if (this % is_owned(i)) then
+          r(i) = r(i) + whole(this % whole_index(i))
+       else
+          r(i) = 0.0_dp
+       end if
+    end do
+
+  end subroutine rows_summed
 
   !===================================================================!
   ! States the summed rows of a part, from the whole's rows and the

@@ -48,7 +48,7 @@ module operation_field
   public :: continuous_support, discrete_support
   public :: continuous_field, discrete_field
   public :: unknown_field, coordinate_field, integral, maximum, representation
-  public :: united, union_at, union_shares
+  public :: united, union_at, union_shares, points_matched
   public :: WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
 
   ! The parts a support can be of another
@@ -2392,31 +2392,50 @@ contains
     class(discrete_support), intent(in)  :: images(:)
     type(discrete_field)   , allocatable :: parts(:)
 
-    real(dp), allocatable :: value(:,:), positions(:,:), here(:)
-    real(dp)              :: tolerance
-    integer               :: p, j, i, at
+    integer, allocatable :: at(:)
+    integer              :: p
 
-    allocate(positions(this % on % num_coordinates(), this % on % num_points()))
-    do i = 1, this % on % num_points()
-       positions(:, i) = this % on % position(i)
-    end do
-    tolerance = 4.0_dp * epsilon(1.0_dp) * max(1.0_dp, maxval(abs(positions)))
     allocate(parts(size(images)))
     do p = 1, size(images)
-       allocate(value(images(p) % num_points(), size(this % value, 2)))
-       do j = 1, images(p) % num_points()
-          here = images(p) % position(j)
-          at   = minloc(sum((positions - spread(here, 2, size(positions, 2)))**2, dim=1), 1)
-          if (norm2(positions(:, at) - here) > tolerance) then
-             error stop 'operation_field: each point of the image of a part lies at a point of the field''s support'
-          end if
-          value(j, :) = this % value(at, :)
-       end do
-       parts(p) = create_discrete(images(p), value, this % name)
-       deallocate(value)
+       at = points_matched(this % on, images(p))
+       if (any(at == 0)) then
+          error stop 'operation_field: each point of the image of a part lies at a point of the field''s support'
+       end if
+       parts(p) = create_discrete(images(p), this % value(at, :), this % name)
     end do
 
   end function field_partition
+
+  !===================================================================!
+  ! Returns, for each point of an image, the point of a support at the
+  ! same position, to the rounding of the generated positions, and zero
+  ! where no point of the support lies there: the relation between the
+  ! points of a whole and of a part of its partition, by which a field
+  ! passes from one to the other
+  !===================================================================!
+
+  function points_matched(support, image) result(at)
+
+    class(discrete_support), intent(in) :: support, image
+    integer, allocatable                :: at(:)
+
+    real(dp), allocatable :: positions(:,:), here(:)
+    real(dp)              :: tolerance
+    integer               :: i, j
+
+    allocate(positions(support % num_coordinates(), support % num_points()))
+    do i = 1, support % num_points()
+       positions(:, i) = support % position(i)
+    end do
+    tolerance = 4.0_dp * epsilon(1.0_dp) * max(1.0_dp, maxval(abs(positions)))
+    allocate(at(image % num_points()), source=0)
+    do j = 1, image % num_points()
+       here = image % position(j)
+       i    = minloc(sum((positions - spread(here, 2, size(positions, 2)))**2, dim=1), 1)
+       if (norm2(positions(:, i) - here) <= tolerance) at(j) = i
+    end do
+
+  end function points_matched
 
   !===================================================================!
   ! Returns the count of points

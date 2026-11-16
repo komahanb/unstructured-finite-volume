@@ -1030,18 +1030,23 @@ contains
   end function manifold_coordinate
 
   !===================================================================!
-  ! Returns a face: where one coordinate takes a value at an end of its
-  ! interval, a manifold of the other coordinates that records its
-  ! parent, the coordinate and the value. Each part (a face, the time
+  ! Returns a face: where one coordinate takes a value, a manifold of
+  ! the other coordinates that records its parent, the coordinate and
+  ! the value. A face of time is at an end of the interval of time; a
+  ! face of space is at any value of its interval, an end or a value
+  ! within, since a face within the region is a submanifold as valid
+  ! as its boundary: a law there, a condition at an interior point,
+  ! reads the field at the points of the discretization that lie
+  ! there. Each part (a face, the time
   ! factor, the space factor) is a manifold with unknowns of its own.
   ! On a region read from a geometry file a face of space is where the
   ! coordinate takes the value, its points those of the discretization
   ! that lie there. Invalid input: a field that is not a coordinate of
-  ! this manifold, a design coordinate, or a value at neither end of an
-  ! interval.
+  ! this manifold, a design coordinate, an instant at neither end of
+  ! the interval of time, or a value of space outside its interval.
   !
   !      along t, at 0 or T     a manifold of space, at that instant
-  !      along x, at an end     a manifold of time, on that face
+  !      along x, at a value    a manifold of time, on that face
   !
   ! Of a face of space, along another coordinate of space of the region,
   ! the intersection of the two faces: the corner of a square where its
@@ -1095,9 +1100,11 @@ contains
        span % a = value
        span % b = value
     end if
-    if (value /= span % a .and. value /= span % b) then
-       write(message,'(a,es12.5,a,es12.5,a,es12.5)') 'operation_manifold: the face must be at an end &
-            &of the interval; value = ', value, ', interval = [', span % a, ', ', span % b
+    ! a face of time at an end of its interval, one of space at any value of its own
+    if ((of_time .and. value /= span % a .and. value /= span % b) .or. value < span % a .or. value > span % b) then
+       write(message,'(a,es12.5,a,es12.5,a,es12.5)') 'operation_manifold: a face of time is at an end of &
+            &its interval, and one of space within its interval; value = ', value, ', interval = [', &
+            & span % a, ', ', span % b
        error stop trim(message)
     end if
     face = part_of(this, merge(TIME_FACE, SPACE_FACE, of_time))

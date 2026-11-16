@@ -24,7 +24,9 @@
 ! Its stationary point is rho = C_P W(xi) / N, so that each image's
 ! degrees of freedom are N c_r / C_P, the load of rank_distribution's
 ! speeds; nu_0 = -nu_1 = C_P / N; E = C_P^2 / (2 N). An absent image
-! is an image of speed zero, whose interval has no length. The rank-axis
+! is an image of speed zero, whose interval has no length. A preference
+! is the law rho(xi_k) = C_k on the face within the points' manifold at
+! xi_k, its multiplier kappa = -dE/dC_k. The rank-axis
 ! density n(sigma) of rank_distribution is the derivative of the
 ! inverse of this map: the one Lagrangian pulled back.
 !=====================================================================!
@@ -61,6 +63,10 @@ program partition_field
   ! has no length, and it owns nothing
   call partitioned([1.0_dp, 0.0_dp, 1.0_dp, 1.0_dp], [240.0_dp, 240.0_dp, 480.0_dp])
 
+  ! the first cut pinned at the plate's end: rho(22) = C_1, a law on the
+  ! face within the points' manifold
+  call partitioned([(1.0_dp, k = 1, 4)], [240.0_dp, 400.0_dp, 560.0_dp], pinned=1)
+
 contains
 
   !===================================================================!
@@ -70,20 +76,21 @@ contains
   ! degrees of freedom each image owns, the multipliers and the energy
   !===================================================================!
 
-  subroutine partitioned(c, expected)
+  subroutine partitioned(c, expected, pinned)
 
-    real(dp), intent(in) :: c(:), expected(:)
+    real(dp), intent(in)           :: c(:), expected(:)
+    integer , intent(in), optional :: pinned   ! the level set pinned at the plate's end
 
     type(continuous_manifold)   :: omega
     type(discrete_manifold)     :: omega_h
     type(continuous_field)      :: xi, w, rho, q, energy, rest
-    type(continuous_residual)   :: law, left, right
+    type(continuous_residual)   :: law, left, right, pin
     type(continuous_lagrangian) :: L
     type(discrete_lagrangian)   :: L_h
     type(discrete_field)        :: estimate, solution, chosen, functional
     real(dp), allocatable       :: v(:), position(:), E(:)
     real(dp)                    :: capacity(0:size(c)), at(0:42), rank(0:42), cuts(size(c) - 1), owned(size(c))
-    real(dp)                    :: nu(2), N, middle
+    real(dp)                    :: nu(2), N, middle, kappa, below
     integer                     :: P, j, r, b, owner
 
     ! the machine's space: the cumulative capacities
@@ -114,6 +121,13 @@ contains
     energy = integral(q * q * w / 2.0_dp, over=omega)
     L      = energy + law % multiplier('lambda') * law + left % multiplier('nu_0') * left &
          & + right % multiplier('nu_1') * right
+
+    ! a preference: the level set C_k pinned at the plate's end, its
+    ! multiplier kappa = -dE/dC_k, the jump of rho_xi / w there
+    if (present(pinned)) then
+       pin = continuous_residual(omega % boundary(xi, ends(2)), [rho - capacity(pinned)])
+       L   = L + pin % multiplier('kappa') * pin
+    end if
 
     ! its discrete counterpart, from a linear estimate
     L_h      = L % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=finite_element(degree=1))
@@ -168,7 +182,17 @@ contains
     write(*,'(a,es10.3)')    '   |cuts - rank_distribution| ', maxval(abs(cuts - expected))
     write(*,'(a,*(f10.4))')  '   degrees of freedom owned   ', owned
     write(*,'(a,2es12.4,a,es12.4)') '   nu_0, nu_1 ', nu, ', C_P / N ', capacity(P) / N
-    write(*,'(a,2es12.4)')   '   E and C_P^2 / (2 N)        ', E(1), capacity(P)**2 / (2.0_dp * N)
+    if (present(pinned)) then
+       chosen = solution % fields(['kappa'])
+       kappa  = chosen % value(chosen % num_points(), 1)
+       below  = cumulative(ends(2))
+       write(*,'(a,es12.4,a,es12.4)') '   kappa ', kappa, ', its closed form -dE/dC_k ', &
+            & -(capacity(pinned) / below - (capacity(P) - capacity(pinned)) / (N - below))
+       write(*,'(a,2es12.4)')   '   E and its closed form      ', E(1), &
+            & capacity(pinned)**2 / (2.0_dp * below) + (capacity(P) - capacity(pinned))**2 / (2.0_dp * (N - below))
+    else
+       write(*,'(a,2es12.4)')   '   E and C_P^2 / (2 N)        ', E(1), capacity(P)**2 / (2.0_dp * N)
+    end if
 
   end subroutine partitioned
 

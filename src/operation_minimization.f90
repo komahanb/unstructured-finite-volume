@@ -639,8 +639,9 @@ contains
   ! (distributed), the part the partitioner cuts from the coupling of
   ! the rows' points with their owners adopted; elsewhere the whole,
   ! which each image that forms the rows forms whole (replicated), its
-  ! restriction and assembly the identity, reading no other image. The
-  ! same on every image.
+  ! restriction and assembly the identity, reading no other image and
+  ! of no width per point, since a join, whose parts store points of
+  ! their own strides, has none. The same on every image.
   !===================================================================!
 
   function rows_exchange(M_b, rows, owners) result(part)
@@ -656,7 +657,7 @@ contains
           return
        end if
     end if
-    part = replicated(rows % num_unknowns(), rows % stride())
+    part = replicated(rows % num_unknowns())
   end function rows_exchange
 
   !===================================================================!

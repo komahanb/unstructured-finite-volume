@@ -218,7 +218,7 @@ contains
        support = support_position(solution % name(u), length, ends(2))
        do k = 0, point_count
           if (support >= 0.0_dp .and. k /= nint(support)) cycle
-          owner = image_of_value(rank(k), capacity(1:P - 1), resolution)
+          owner = owning_image(rank(k), capacity(1:P - 1), resolution)
           unknowns(u, owner) = unknowns(u, owner) + 1
        end do
     end do
@@ -284,9 +284,9 @@ contains
   ! never
   !===================================================================!
 
-  pure integer function image_of_value(y, levels, resolution) result(image)
+  pure integer function owning_image(y, levels, resolution) result(image)
     real(dp), intent(in) :: y, levels(:), resolution
     image = 1 + count(levels <= y + resolution)
-  end function image_of_value
+  end function owning_image
 
 end program partition_field

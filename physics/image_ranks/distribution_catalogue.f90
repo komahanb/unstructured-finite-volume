@@ -159,7 +159,7 @@ module distribution_catalogue
      procedure(design_classification_axes), deferred    :: classification_axes
      procedure(design_description), deferred            :: description
      procedure                                          :: scale_image_rate
-     procedure                                          :: print_values         => design_print_values
+     procedure                                          :: print_stated_quantity         => design_print_values
      procedure                                          :: classification_description
   end type design_variable
 
@@ -171,7 +171,7 @@ module distribution_catalogue
    contains
      procedure(objective_integrand), deferred           :: integrand
      procedure(objective_description), deferred         :: description
-     procedure                                          :: print_values         => objective_print_values
+     procedure                                          :: print_stated_quantity         => objective_print_values
   end type objective
 
   !-------------------------------------------------------------------!
@@ -186,7 +186,7 @@ module distribution_catalogue
      procedure(constraint_multiplier_name), deferred    :: multiplier_name
      procedure(constraint_description), deferred        :: description
      procedure                                          :: move_design_start
-     procedure                                          :: print_values         => constraint_print_values
+     procedure                                          :: print_stated_quantity         => constraint_print_values
   end type constraint
 
   abstract interface
@@ -224,10 +224,12 @@ module distribution_catalogue
        type(continuous_field)         :: f
      end function objective_integrand
 
-     ! the objective and its data, as text
-     function objective_description(this) result(text)
-       import :: objective
+     ! the objective and its data, read from the program and the machine, as text
+     function objective_description(this, program, machine) result(text)
+       import :: objective, program_demand, machine_supply
        class(objective), intent(in)  :: this
+       type(program_demand), intent(in) :: program
+       type(machine_supply), intent(in) :: machine
        character(len=:), allocatable :: text
      end function objective_description
 
@@ -254,10 +256,12 @@ module distribution_catalogue
        character(len=:), allocatable  :: text
      end function constraint_multiplier_name
 
-     ! the constraint and its data, as text
-     function constraint_description(this) result(text)
-       import :: constraint
+     ! the constraint and its data, read from the program and the machine, as text
+     function constraint_description(this, program, machine) result(text)
+       import :: constraint, program_demand, machine_supply
        class(constraint), intent(in) :: this
+       type(program_demand), intent(in) :: program
+       type(machine_supply), intent(in) :: machine
        character(len=:), allocatable :: text
      end function constraint_description
 
@@ -296,7 +300,7 @@ module distribution_catalogue
      procedure :: declare_coordinates        => bound_declare_coordinates
      procedure :: classification_axes        => bound_classification_axes
      procedure :: description                => bound_description
-     procedure :: print_values               => bound_print_values
+     procedure :: print_stated_quantity               => bound_print_values
   end type time_bound
 
   ! the frequency f_r of each image's cores, its rate c_r f_r
@@ -307,7 +311,7 @@ module distribution_catalogue
      procedure :: classification_axes        => frequency_classification_axes
      procedure :: description                => frequency_description
      procedure :: scale_image_rate           => frequency_scale_image_rate
-     procedure :: print_values               => frequency_print_values
+     procedure :: print_stated_quantity               => frequency_print_values
   end type image_frequency
 
   !-------------------------------------------------------------------!
@@ -350,7 +354,7 @@ module distribution_catalogue
    contains
      procedure :: integrand                  => phase_integrand
      procedure :: description                => phase_description
-     procedure :: print_values               => phase_print_values
+     procedure :: print_stated_quantity               => phase_print_values
   end type phase_energy
 
   !-------------------------------------------------------------------!
@@ -376,7 +380,7 @@ module distribution_catalogue
      procedure :: multiplier_name            => pin_multiplier_name
      procedure :: description                => pin_description
      procedure :: move_design_start          => pin_move_design_start
-     procedure :: print_values               => pin_print_values
+     procedure :: print_stated_quantity               => pin_print_values
   end type pinned_cut
 
   ! the memory of each image at most its capacity: M(s_r) - M(s_(r-1))
@@ -387,7 +391,7 @@ module distribution_catalogue
      procedure :: constraint_function        => memory_constraint_function
      procedure :: multiplier_name            => memory_multiplier_name
      procedure :: description                => memory_description
-     procedure :: print_values               => memory_print_values
+     procedure :: print_stated_quantity               => memory_print_values
   end type memory_capacity
 
   ! a body of the program undivided on image b: its ends B_1 and B_2
@@ -646,8 +650,10 @@ contains
     f = image % omega % coordinate('T') / real(image % P, dp)
   end function makespan_integrand
 
-  function makespan_description(this) result(text)
-    class(makespan), intent(in)   :: this
+  function makespan_description(this, program, machine) result(text)
+    class(makespan), intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     character(len=:), allocatable :: text
     text = 'makespan, T'
   end function makespan_description
@@ -677,8 +683,10 @@ contains
     text = image % name_with_rank('mu_time')
   end function time_multiplier_name
 
-  function time_description(this) result(text)
+  function time_description(this, program, machine) result(text)
     class(image_time), intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     character(len=:), allocatable :: text
     text = 'image time, (s_r - s_(r-1)) / (c_r f_r) <= T'
   end function time_description
@@ -719,10 +727,14 @@ contains
     text = 'mu_power'
   end function power_multiplier_name
 
-  function power_description(this) result(text)
-    class(power_cap), intent(in)  :: this
+  function power_description(this, program, machine) result(text)
+    class(power_cap), intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     character(len=:), allocatable :: text
-    text = 'power cap, the machine''s sum of k f_r^3 at most its W'
+    character(len=64)             :: line
+    write(line, '(a,f0.4,a,f0.4)') 'power cap, sum of ', machine % power_scale, ' f_r^3 <= ', machine % power_cap
+    text = trim(line)
   end function power_description
 
   !===================================================================!
@@ -736,8 +748,10 @@ contains
     f = image % density * image % density / (2.0_dp * image % rate)
   end function energy_integrand
 
-  function energy_description(this) result(text)
+  function energy_description(this, program, machine) result(text)
     class(load_energy), intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     character(len=:), allocatable  :: text
     text = 'load energy, n^2 / (2 c_r f_r)'
   end function energy_description
@@ -758,10 +772,14 @@ contains
     end if
   end function exchange_integrand
 
-  function exchange_description(this) result(text)
+  function exchange_description(this, program, machine) result(text)
     class(exchange_volume), intent(in) :: this
+    type(program_demand)  , intent(in) :: program
+    type(machine_supply)  , intent(in) :: machine
     character(len=:), allocatable      :: text
-    text = 'exchange volume, the values a cut exposes times the time of one value'
+    character(len=48)                  :: line
+    write(line, '(a,f0.4)') 'exchange volume, alpha s_r, alpha = ', machine % exchange_time * program % exposed
+    text = trim(line)
   end function exchange_description
 
   !===================================================================!
@@ -783,10 +801,14 @@ contains
     end if
   end function migration_integrand
 
-  function migration_description(this) result(text)
+  function migration_description(this, program, machine) result(text)
     class(migration_cost), intent(in) :: this
+    type(program_demand) , intent(in) :: program
+    type(machine_supply) , intent(in) :: machine
     character(len=:), allocatable     :: text
-    text = 'migration cost, the degrees of freedom moved from the previous cuts times the time of one'
+    character(len=96)                 :: line
+    write(line, '(a,f0.4,a,*(f0.1,1x))') 'migration cost, a = ', machine % move_time, ' from ', program % before
+    text = trim(line)
   end function migration_description
 
   !===================================================================!
@@ -803,8 +825,10 @@ contains
     f = this % beta * V * V / (2.0_dp * image % rate)
   end function phase_integrand
 
-  function phase_description(this) result(text)
+  function phase_description(this, program, machine) result(text)
     class(phase_energy), intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     character(len=:), allocatable   :: text
     character(len=48)               :: line
     write(line, '(a,f0.4)') 'phase energy, beta = ', this % beta
@@ -847,8 +871,10 @@ contains
     text = image % name_with_rank('lambda')
   end function law_multiplier_name
 
-  function law_description(this) result(text)
+  function law_description(this, program, machine) result(text)
     class(density_law), intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     character(len=:), allocatable  :: text
     text = 'density law, n - (s_r - s_(r-1)) = 0'
   end function law_description
@@ -879,8 +905,10 @@ contains
     text = 'kappa'
   end function pin_multiplier_name
 
-  function pin_description(this) result(text)
+  function pin_description(this, program, machine) result(text)
     class(pinned_cut), intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     character(len=:), allocatable :: text
     character(len=48)             :: line
     write(line, '(a,i0,a,f0.4)') 'pinned cut, s_', this % cut, ' = ', this % at
@@ -937,10 +965,14 @@ contains
     text = image % name_with_rank('mu_memory')
   end function memory_multiplier_name
 
-  function memory_description(this) result(text)
+  function memory_description(this, program, machine) result(text)
     class(memory_capacity), intent(in) :: this
+    type(program_demand)  , intent(in) :: program
+    type(machine_supply)  , intent(in) :: machine
     character(len=:), allocatable      :: text
-    text = 'memory capacity, the program''s M(s_r) - M(s_(r-1)) at most the machine''s M_r'
+    character(len=64)                  :: line
+    write(line, '(a,es10.3)') 'memory capacity, M(s_r) - M(s_(r-1)) <= ', minval(machine % memory)
+    text = trim(line)
   end function memory_description
 
   subroutine memory_print_values(this, cut, program, machine, solution)
@@ -989,11 +1021,15 @@ contains
     text = image % name_with_rank('mu_body')
   end function body_multiplier_name
 
-  function body_description(this) result(text)
+  function body_description(this, program, machine) result(text)
     class(undivided_body), intent(in) :: this
+    type(program_demand) , intent(in) :: program
+    type(machine_supply) , intent(in) :: machine
     character(len=:), allocatable     :: text
     character(len=64)                 :: line
-    write(line, '(a,i0,a,i0)') 'undivided body, body ', this % body, ' on image ', this % image
+    real(dp)                          :: span(2)
+    span = program % body_span(this % body)
+    write(line, '(a,f0.1,a,f0.1,a,i0)') 'undivided body, [', span(1), ', ', span(2), '] on image ', this % image
     text = trim(line)
   end function body_description
 
@@ -1021,10 +1057,16 @@ contains
     text = image % name_with_rank('mu_absent')
   end function absent_multiplier_name
 
-  function absent_description(this) result(text)
+  function absent_description(this, program, machine) result(text)
     class(absent_image), intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
     character(len=:), allocatable   :: text
-    text = 'absent image, the machine''s images without capacity'
+    character(len=32)               :: line
+    integer                         :: r
+    write(line, '(a,*(i0,1x))') 'absent image, ', pack([(r, r = 1, machine % image_count())], &
+         &                                            [(machine % without_capacity(r), r = 1, machine % image_count())])
+    text = trim(line)
   end function absent_description
 
   !===================================================================!

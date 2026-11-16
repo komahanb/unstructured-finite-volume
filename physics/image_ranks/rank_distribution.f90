@@ -363,10 +363,12 @@ contains
                &                 designs(m) % entry % classification_description(), ')'
        end do
        do m = 2, size(objectives)
-          write(*,'(a,a)')     '   objective                 ', objectives(m) % entry % description()
+          write(*,'(a,a)')     '   objective                 ', &
+               & objectives(m) % entry % description(setup % program, setup % machine)
        end do
        do m = 2, size(constraints)
-          write(*,'(a,a)')     '   constraint                ', constraints(m) % entry % description()
+          write(*,'(a,a)')     '   constraint                ', &
+               & constraints(m) % entry % description(setup % program, setup % machine)
        end do
        write(*,'(a,*(f10.4))')  '   cuts                      ', found
        write(*,'(a,es10.3)')    '   |cuts - closed form|      ', maxval(abs(found - expected))
@@ -374,13 +376,13 @@ contains
        write(*,'(a,*(es10.3))') '   time, -lambda             ', time
        if (any(mu /= 0.0_dp)) write(*,'(a,*(f10.4))') '   mu by image               ', mu
        do m = 1, size(designs)
-          call designs(m) % entry % print_values(P, solutions(1))
+          call designs(m) % entry % print_stated_quantity(P, solutions(1))
        end do
        do m = 1, size(objectives)
-          call objectives(m) % entry % print_values(cut, setup % program, setup % machine, solutions(1))
+          call objectives(m) % entry % print_stated_quantity(cut, setup % program, setup % machine, solutions(1))
        end do
        do m = 1, size(constraints)
-          call constraints(m) % entry % print_values(cut, setup % program, setup % machine, solutions(1))
+          call constraints(m) % entry % print_stated_quantity(cut, setup % program, setup % machine, solutions(1))
        end do
     end if
 

@@ -5,8 +5,8 @@
 ! the Lagrangian of each image summed over the cuts, and state the
 ! closed forms it is verified against; rank_distribution states each
 ! partition Lagrangian of the catalogue once, dynamic_balance one at
-! each instant the machine is measured. partition_field states the
-! same Lagrangian on the points.
+! each instant the machine is measured; partition_incidence states it
+! on the incidence of the points and the images.
 !
 ! Its partition is a design of the catalogue, the cuts by default, the
 ! incidence of the points and the images where partition is
@@ -32,7 +32,7 @@ module distribution_lagrangian
   use distribution_program    , only : program_demand
   use distribution_machine    , only : machine_supply
   use distribution_catalogue  , only : ranked_image, any_design, any_objective, any_constraint, &
-       &                               cut_position, load_energy, density_law, share_bound
+       &                               cut_position, load_energy, density_law, share_bound, level_set_cuts
 
   implicit none
 
@@ -97,7 +97,8 @@ contains
     character(len=16)           , allocatable :: coordinates(:), more(:)
     real(dp)                    , allocatable :: starts(:), added(:)
     character(len=16)           , allocatable :: names(:)
-    real(dp)                    , allocatable :: start(:), found(:), cut(:), share(:), mu(:), time(:)
+    real(dp)                    , allocatable :: start(:), found(:), cut(:), share(:), mu(:), time(:), view(:)
+    real(dp)                    , allocatable :: partition_values(:)
     character(len=16)           :: label
     real(dp)                    :: N
     integer                     :: P, owner, r, k, j, b, m, partition_count
@@ -203,6 +204,7 @@ contains
     ! the cuts, the loads, the memory, the time of each image and the
     ! multipliers of its laws
     chosen = solutions(1) % fields(names)
+    partition_values = [(chosen % value(1, k), k = 1, partition_count)]
     found  = designs(1) % entry % cuts_of_values([(chosen % value(1, k), k = 1, partition_count)], &
          &                                       L_rho % program, L_rho % machine)
     cut(1:P - 1) = found
@@ -239,6 +241,11 @@ contains
        if (present(against)) write(*,'(a,es10.3)') '   |cuts - closed form|      ', maxval(abs(found - against))
        write(*,'(a,*(f10.4))')  '   loads                     ', share
        write(*,'(a,*(es10.3))') '   time, -lambda             ', time
+       if (allocated(L_rho % partition)) then
+          view = level_set_cuts(L_rho % program, shares_of(partition_values), time)
+          write(*,'(a,*(f10.4))')  '   cuts by the field view     ', view
+          write(*,'(a,es10.3)')    '   |field view - cuts|        ', maxval(abs(view - found))
+       end if
        if (any(mu /= 0.0_dp)) write(*,'(a,*(f10.4))') '   mu by image               ', mu
        do m = 1, size(designs)
           call designs(m) % entry % print_stated_quantity(P, solutions(1))
@@ -270,6 +277,19 @@ contains
     if (present(cuts))      cuts      = found
     if (present(converged)) converged = met
     if (present(owned))     owned     = share
+
+  contains
+
+    ! the shares f_kr of the design's values, image P's the rest
+    function shares_of(values) result(f)
+      real(dp), intent(in)  :: values(:)
+      real(dp), allocatable :: f(:, :)
+      integer               :: K
+      K      = size(values) / (P - 1)
+      allocate(f(K, P))
+      f(:, 1:P - 1) = transpose(reshape(values, [P - 1, K]))
+      f(:, P)       = 1.0_dp - sum(f(:, 1:P - 1), dim=2)
+    end function shares_of
 
   end subroutine minimize
 

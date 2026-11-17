@@ -5,11 +5,31 @@
 !
 ! The rank form (rank_distribution) reads the incidence from the
 ! images: each image owns an interval of the degrees of freedom, its
-! cuts the design. The field form (partition_field) reads it from the
-! points: each point is owned by the image of rho at it. On one axis,
+! cuts the design. The field form reads it from the points: each
+! point's capacity is the part of each image's capacity its degrees of
+! freedom take, rho_xi,k = sum over r of w_k f_kr / t_r, rho its
+! cumulative sum, and each point the image of rho at it. On one axis,
 ! with the images in order, the two are one monotone map and its
 ! inverse; in general, where a point is split between images, only the
-! incidence exists, and the two forms are its transposes.
+! incidence exists, and the two forms are its transposes. The field
+! form as a design of its own, rho_xi constant on each point, smeared
+! a jump of the images' times within a point, and its objective had a
+! kink at each point's end the level sets crossed (9334424); here it
+! is the view, its level sets rho = C_r printed as cuts beside the
+! rank view's. Predicted: the two equal where the plan is ordered, the
+! uniform, preference and exposed cases, and differ where it mixes the
+! bodies, since there the field view is no inverse of the plan.
+! Outcome: where every image takes the same time, rho_xi,k = w_k / t
+! whatever the plan, and the field view is the rank view's to 8.5e-11,
+! the mixed plans of the memory, the second phase and the plate among
+! them; the prediction missed that. They differ where a mixed plan's
+! times differ, by 7.8 with the exchange and 10.1 with migration, and
+! within a point split between images of different times: with the
+! memory and the exposure the cut 395 splits the solid's point [384,
+! 408], 11 degrees of freedom on image 2 at t = 170 and 13 on image 3
+! at 162.5, and rho linear on the point places the level set at 384 +
+! 24 (11 / 170) / (11 / 170 + 13 / 162.5) = 394.732, as printed. The
+! field view resolves the point, not the degree of freedom.
 !
 ! Each image's load is n_r = sum over the points of w_k f_kr, image
 ! P's share of a point the rest, 1 - sum of f_kr over r < P, so that

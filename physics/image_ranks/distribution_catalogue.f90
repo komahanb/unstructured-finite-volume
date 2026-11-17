@@ -107,6 +107,7 @@ module distribution_catalogue
   public :: design_variable, any_design, classification
   public :: cut_position, incidence_share, time_bound, image_frequency
   public :: load_energy, exchange_volume, migration_cost, phase_energy, makespan, edge_exposure
+  public :: level_set_cuts
   public :: density_law, share_bound, pinned_cut, memory_capacity, undivided_body, absent_image, image_time, power_cap
 
   !-------------------------------------------------------------------!
@@ -1518,6 +1519,54 @@ contains
     owned = [(sum(density(body) * w * f(:, r)), r = 1, P)]
 
   end function quantity_by_image
+
+  !===================================================================!
+  ! Returns the cuts the field view reads: the incidence read from the
+  ! points, each point's capacity rho_xi,k = sum over r of w_k f_kr /
+  ! t_r, the part of each image's capacity its degrees of freedom take,
+  ! rho its cumulative sum along the points, and the cut r the degrees
+  ! of freedom below the level set rho = C_r, C_r = sum over q <= r of
+  ! n_q / t_q. Of an ordered plan rho is the field form's, and its
+  ! level sets the cuts, the one map read from either side; of a mixed
+  ! plan they are not the plan's. An image of no load takes no capacity.
+  !===================================================================!
+
+  function level_set_cuts(program, f, time) result(cuts)
+
+    type(program_demand), intent(in) :: program
+    real(dp)            , intent(in) :: f(:, :), time(:)
+    real(dp)                         :: cuts(size(time) - 1)
+
+    real(dp), allocatable :: w(:), capacity(:), rho(:)
+    real(dp)              :: level, below
+    integer               :: k, r, P
+
+    P = size(time)
+    w = point_weights(program)
+    allocate(capacity(size(w)), rho(0:size(w)))
+    capacity = 0.0_dp
+    do r = 1, P
+       if (time(r) > 0.0_dp) capacity = capacity + w * f(:, r) / time(r)
+    end do
+    rho(0) = 0.0_dp
+    do k = 1, size(w)
+       rho(k) = rho(k - 1) + capacity(k)
+    end do
+    level = 0.0_dp
+    do r = 1, P - 1
+       if (time(r) > 0.0_dp) level = level + sum(w * f(:, r)) / time(r)
+       below = 0.0_dp
+       cuts(r) = sum(w)
+       do k = 1, size(w)
+          if (rho(k) >= level .and. capacity(k) > 0.0_dp) then
+             cuts(r) = below + w(k) * (level - rho(k - 1)) / capacity(k)
+             exit
+          end if
+          below = below + w(k)
+       end do
+    end do
+
+  end function level_set_cuts
 
   !===================================================================!
   ! Returns the shares f_kr the solution found, image P's the rest, from

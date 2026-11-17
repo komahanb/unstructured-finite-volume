@@ -38,7 +38,7 @@ module transform_coarsener
   use util_precision      , only : dp
   use view_directed       , only : directed_graph
   use field_calculus      , only : field
-  use relation_star_forest, only : star_forest
+  use relation_correspondence, only : many_to_one
   use transform_structure , only : transform, assemble_values
   use view_directed_stored, only : stored_directed_graph
   use field_stored        , only : stored_field
@@ -305,7 +305,7 @@ contains
        ! The cells assembled onto their blocks: each block the mean of its
        ! cells for an intensive field, their sum for an extensive one
        call fine_data % real_vector(fv)
-       call assemble_values(star_forest(blk(1:nv), nb), fine_data % additivity(), num_components, fv, cv)
+       call assemble_values(many_to_one(of=blk(1:nv), from=nv, to=nb), fine_data % additivity(), num_components, fv, cv)
 
        call out % set_real_vector(cv)
        allocate(coarse_data, source=out)

@@ -58,7 +58,7 @@ module operation_multigrid
   use field_stored        , only : stored_field
   use util_tally          , only : linear_solves, tally
   use transform_structure , only : decompose_values, assemble_values
-  use relation_star_forest, only : star_forest
+  use relation_correspondence, only : many_to_one
   use field_calculus      , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
 
   implicit none
@@ -381,7 +381,8 @@ contains
        ! by the sum; prolongation: the correction computed there,
        ! intensive, decomposed onto the unknowns by copying, the
        ! transpose of the sum
-       call assemble_values(star_forest(this % aggregates, this % nblocks), ADDITIVITY_EXTENSIVE, 1, r, rc)
+       call assemble_values(many_to_one(of=this % aggregates, from=size(this % aggregates), to=this % nblocks), &
+            & ADDITIVITY_EXTENSIVE, 1, r, rc)
        ec = 0.0_dp
        call this % coarse % solve(rc, ec, coarse_residual)
        outcome = this % coarse % result()
@@ -390,7 +391,8 @@ contains
           call this % record_result(achieved, it - 1, SOLVE_INNER_FAILED)
           return
        end if
-       call decompose_values(star_forest(this % aggregates, this % nblocks), ADDITIVITY_INTENSIVE, 1, ec, e)
+       call decompose_values(many_to_one(of=this % aggregates, from=size(this % aggregates), to=this % nblocks), &
+            & ADDITIVITY_INTENSIVE, 1, ec, e)
        x = x + e
 
        ! Smooth again

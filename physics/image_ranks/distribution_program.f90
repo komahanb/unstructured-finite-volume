@@ -43,6 +43,7 @@ module distribution_program
      integer , allocatable :: dofs(:)             ! degrees of freedom of a point of each body
      real(dp), allocatable :: memory(:)           ! memory per degree of freedom, by body
      real(dp)              :: exposed = 1.0_dp    ! values a cut at s exposes per degree of freedom below it
+     integer , allocatable :: edges(:, :)         ! the points' graph, the ends of each edge; the chain where not given
    contains
      procedure :: degrees_of_freedom
      procedure :: body_ends
@@ -50,6 +51,7 @@ module distribution_program
      procedure :: body_ends_in_points
      procedure :: point_count
      procedure :: degrees_of_freedom_below
+     procedure :: point_edges
   end type program_demand
 
 contains
@@ -125,6 +127,22 @@ contains
   !===================================================================!
   ! Returns W(xi), the degrees of freedom on the first xi points
   !===================================================================!
+
+  !===================================================================!
+  ! Returns the edges of the points' graph, two ends each: those given,
+  ! else the chain of the points in their order, (k, k + 1)
+  !===================================================================!
+
+  pure function point_edges(this) result(edges)
+    class(program_demand), intent(in) :: this
+    integer, allocatable              :: edges(:, :)
+    integer                           :: k
+    if (allocated(this % edges)) then
+       edges = this % edges
+    else
+       edges = reshape([(k, k + 1, k = 1, this % point_count() - 1)], [2, this % point_count() - 1])
+    end if
+  end function point_edges
 
   pure real(dp) function degrees_of_freedom_below(this, xi) result(W)
 

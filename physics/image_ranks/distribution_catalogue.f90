@@ -594,8 +594,9 @@ contains
     expansion_order = 1
   end function expansion_order
 
-  subroutine design_print_values(this, P, solution)
+  subroutine design_print_values(this, program, P, solution)
     class(design_variable), intent(in) :: this
+    type(program_demand)  , intent(in) :: program
     integer               , intent(in) :: P
     type(discrete_field)  , intent(in) :: solution
   end subroutine design_print_values
@@ -745,16 +746,19 @@ contains
   ! each point's largest share, a point split where that share is below
   ! one by more than the resolution of the design's stop, the root of
   ! the arithmetic's; the points split, and the exposure sum over the
-  ! program's edges of 1 - sum over r of f_kr f_(k+1)r, one for each
-  ! cut of an ordered plan
-  subroutine share_print_values(this, P, solution)
+  ! program's edges (k, l) of 1 - sum over r of f_kr f_lr, on the chain
+  ! one for each cut of an ordered plan
+  subroutine share_print_values(this, program, P, solution)
     class(incidence_share), intent(in) :: this
+    type(program_demand)  , intent(in) :: program
     integer               , intent(in) :: P
     type(discrete_field)  , intent(in) :: solution
     real(dp), allocatable              :: f(:, :)
     logical , allocatable              :: split(:)
     character(len=:), allocatable      :: owners
+    integer , allocatable              :: edges(:, :)
     integer                            :: K, kk
+    edges  = program % point_edges()
     f      = shares_found(solution, P)
     K      = size(f, 1)
     split  = maxval(f, dim=2) < 1.0_dp - sqrt(epsilon(1.0_dp))
@@ -764,7 +768,7 @@ contains
     end do
     write(*,'(a,a)')       '   image of each point        ', owners
     write(*,'(a,i0,a,i0)') '   points split, *            ', count(split), ' of ', K
-    write(*,'(a,f10.4)')   '   exposure, edges            ', sum([(1.0_dp - sum(f(kk, :) * f(kk + 1, :)), kk = 1, K - 1)])
+    write(*,'(a,f10.4)')   '   exposure, edges            ', sum([(1.0_dp - sum(f(edges(1, kk), :) * f(edges(2, kk), :)), kk = 1, size(edges, 2))])
     write(*,'(a,es10.3)')  '   least share                ', minval(f)
   end subroutine share_print_values
 
@@ -795,8 +799,9 @@ contains
     text = 'time bound, T'
   end function bound_description
 
-  subroutine bound_print_values(this, P, solution)
+  subroutine bound_print_values(this, program, P, solution)
     class(time_bound)   , intent(in) :: this
+    type(program_demand)  , intent(in) :: program
     integer             , intent(in) :: P
     type(discrete_field), intent(in) :: solution
     type(discrete_field)             :: chosen
@@ -844,8 +849,9 @@ contains
     image % rate = image % rate * image % omega % coordinate(trim(name))
   end subroutine frequency_scale_image_rate
 
-  subroutine frequency_print_values(this, P, solution)
+  subroutine frequency_print_values(this, program, P, solution)
     class(image_frequency), intent(in) :: this
+    type(program_demand)  , intent(in) :: program
     integer               , intent(in) :: P
     type(discrete_field)  , intent(in) :: solution
     type(discrete_field)               :: chosen
@@ -1055,25 +1061,28 @@ contains
   end function phase_description
 
   !===================================================================!
-  ! The exposure of the incidence on the program's graph, the chain of
-  ! its points: an edge (k, k + 1) exposes 1 - sum over r of f_kr
-  ! f_(k+1)r, the part of its ends on different images, zero where both
-  ! lie whole on one image and one at each cut of an ordered plan,
-  ! within a point or at its end; image r states its part, 1 / P -
-  ! f_kr f_(k+1)r. Of the incidence alone: the cuts expose nothing else.
+  ! The exposure of the incidence on the program's graph of points, the
+  ! chain where it states none: an edge (k, l) exposes 1 - sum over r
+  ! of f_kr f_lr, the part of its ends on different images, zero where
+  ! both lie whole on one image; on the chain, one at each cut of an
+  ! ordered plan, within a point or at its end; image r states its
+  ! part, 1 / P - f_kr f_lr. Of the incidence alone: the cuts expose
+  ! nothing else.
   !===================================================================!
 
   function exposure_integrand(this, image) result(f)
     class(edge_exposure), intent(in) :: this
     type(ranked_image)  , intent(in) :: image
     type(continuous_field)           :: f
-    integer                          :: k
+    integer, allocatable             :: edges(:, :)
+    integer                          :: e
     if (.not. allocated(image % share)) then
        error stop 'distribution_catalogue: the exposure of the edges reads the incidence, partition=incidence_share'
     end if
-    f = 0.0_dp * image % share(1)
-    do k = 1, size(image % share) - 1
-       f = f + this % weight * (1.0_dp / real(image % P, dp) - image % share(k) * image % share(k + 1))
+    edges = image % program % point_edges()
+    f     = 0.0_dp * image % share(1)
+    do e = 1, size(edges, 2)
+       f = f + this % weight * (1.0_dp / real(image % P, dp) - image % share(edges(1, e)) * image % share(edges(2, e)))
     end do
   end function exposure_integrand
 

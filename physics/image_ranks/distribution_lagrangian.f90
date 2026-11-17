@@ -257,7 +257,7 @@ contains
        end if
        if (any(mu /= 0.0_dp)) write(*,'(a,*(f10.4))') '   mu by image               ', mu
        do m = 1, size(designs)
-          call designs(m) % entry % print_stated_quantity(P, solutions(1))
+          call designs(m) % entry % print_stated_quantity(L_rho % physics % demand, P, solutions(1))
        end do
        do m = 1, size(objectives)
           call objectives(m) % entry % print_stated_quantity(cut, L_rho % physics % demand, L_rho % hardware % supply, solutions(1))

@@ -47,7 +47,8 @@
 ! rank 3 recovers its stiffness falls back to 2, and at t = 80 the
 ! loads are still 196, 189, 175 and 160 against the balance of 180.
 !
-! The balancer is a march: the cuts are unknowns of time, s_r(t), and
+! The balancer is a march: the cuts are unknowns of time, s_r(t), the
+! capacities c_r(t) fields of time the machine states, and
 ! the law of each is the partition Lagrangian's stationarity with the
 ! migration as its rate,
 !
@@ -75,78 +76,100 @@ program dynamic_balance
 
   use util_precision          , only : dp
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, points
-  use operation_field         , only : continuous_field, discrete_field, cos
+  use operation_field         , only : continuous_field, discrete_field
   use operation_field         , only : operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian    , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
        &                               operator(+), operator(*)
   use operation_family        , only : bdf, chain
   use distribution_program    , only : program_demand, beam_plate_solid
+  use distribution_machine    , only : machine_supply
 
   implicit none
 
-  integer , parameter         :: P = 4, last_instant = 80
-  real(dp), parameter         :: pi = acos(-1.0_dp), alpha = 4.0_dp, peak = 0.8_dp, period = 40.0_dp
-  type(continuous_manifold)   :: omega
-  type(discrete_manifold)     :: omega_h
-  type(continuous_field)      :: t, s1, s2, s3, c_3, lambda, lambda_0
-  type(continuous_residual)   :: r, ic
-  type(continuous_lagrangian) :: L
-  type(discrete_lagrangian)   :: L_h
-  type(discrete_field)        :: estimate, solution, s1_h, s2_h, s3_h
-  type(continuous_field)      :: start
-  type(program_demand)        :: demand
-  real(dp)                    :: N, cuts(P - 1), capacity(P), balanced_load(0:last_instant, P), ideal_load(0:last_instant, P)
-  real(dp)                    :: previous(P - 1), law_residual
-  integer                     :: k, least_ideal_instant, least_balanced_instant
+  integer , parameter                 :: last_instant = 80
+  real(dp), parameter                 :: dt = 1.0_dp          ! the interval between the instants the machine is measured
+  type(program_demand)                :: demand
+  type(machine_supply)                :: machine
+  type(continuous_manifold)           :: omega
+  type(discrete_manifold)             :: omega_h
+  type(continuous_field)              :: t, lambda, lambda_0, start, capacity_fields
+  type(continuous_field), allocatable :: s(:), c(:), law(:)
+  type(continuous_residual)           :: r_law, ic
+  type(continuous_lagrangian)         :: L
+  type(discrete_lagrangian)           :: L_h
+  type(discrete_field)                :: estimate, solution, capacity_h
+  type(discrete_field), allocatable   :: s_h(:)
+  real(dp), allocatable               :: cuts(:), previous(:), capacity(:), balanced_load(:, :), ideal_load(:, :)
+  character(len=16)                   :: name
+  real(dp)                            :: N, alpha, law_residual
+  integer                             :: P, k, r, least_ideal_instant, least_balanced_instant
 
-  ! the program's degrees of freedom, and the time of the march
-  demand = beam_plate_solid()
-  N      = demand % degrees_of_freedom()
-  omega = continuous_manifold(time=interval(0.0_dp, real(last_instant, dp)))
+  ! the program, and the machine whose rank 3 a competing process
+  ! shares; alpha the time of a degree of freedom moved over an interval
+  demand  = beam_plate_solid()
+  N       = demand % degrees_of_freedom()
+  machine = machine_supply(speed=[1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp], move_time=4.0_dp, occupied=4, &
+       &                   occupancy_peak=0.8_dp, occupancy_period=40.0_dp)
+  P       = machine % image_count()
+  alpha   = machine % move_time * dt
+  allocate(s(0:P), c(P), law(P - 1), s_h(P - 1), cuts(P - 1), previous(P - 1), capacity(P), &
+       &   balanced_load(0:last_instant, P), ideal_load(0:last_instant, P))
+
+  ! the time of the march, the cuts, unknowns of time, between the ends
+  ! s_0 = 0 and s_P = N, and each image's capacity as the machine states it
+  omega = continuous_manifold(time=interval(0.0_dp, last_instant * dt))
   t     = omega % coordinate('t')
-
-  ! the cuts, unknowns of time, and rank 3's capacity as the
-  ! competing process leaves it, 1 - o(t)
-  s1  = omega % unknown('s1', [t])
-  s2  = omega % unknown('s2', [t])
-  s3  = omega % unknown('s3', [t])
-  c_3 = 1.0_dp - peak * (1.0_dp - cos(2.0_dp * pi * t / period)) / 2.0_dp
+  s(0)  = 0.0_dp * t
+  s(P)  = N + 0.0_dp * t
+  do r = 1, P - 1
+     write(name, '(a,i0)') 's', r
+     s(r) = omega % unknown(trim(name), [t])
+  end do
+  do r = 1, P
+     c(r) = machine % capacity_in_time(r, t)
+  end do
 
   ! the law of each cut, the migration's rate against the jump of the
   ! images' times across it, and the uniform cuts at t = 0
-  r  = continuous_residual(omega, [alpha * s1 % derivative([t]) + s1 - (s2 - s1), &
-       &                           alpha * s2 % derivative([t]) + (s2 - s1) - (s3 - s2), &
-       &                           alpha * s3 % derivative([t]) + (s3 - s2) - (N - s3) / c_3])
-  ic = continuous_residual(omega % boundary(t, 0.0_dp), [s1 - N / 4.0_dp, s2 - N / 2.0_dp, s3 - 3.0_dp * N / 4.0_dp])
+  do r = 1, P - 1
+     law(r) = alpha * s(r) % derivative([t]) + (s(r) - s(r - 1)) / c(r) - (s(r + 1) - s(r)) / c(r + 1)
+  end do
+  r_law = continuous_residual(omega, law)
+  ic    = continuous_residual(omega % boundary(t, 0.0_dp), [(s(r) - real(r, dp) * N / real(P, dp), r = 1, P - 1)])
 
   ! the laws paired with their multipliers, the march by backward Euler
   ! on the instants the machine is measured, from the uniform cuts
-  lambda   = r  % multiplier('lambda', [t])
-  lambda_0 = ic % multiplier('lambda_0')
-  L        = lambda * r + lambda_0 * ic
+  lambda   = r_law % multiplier('lambda', [t])
+  lambda_0 = ic    % multiplier('lambda_0')
+  L        = lambda * r_law + lambda_0 * ic
   omega_h  = omega % discretize(time=points(last_instant + 1))
   L_h      = L % discretize(omega_h, time=chain([(bdf(1), k = 1, last_instant)], from=[(k, k = 1, last_instant)]))
-  start    = continuous_field(omega, [N / 4.0_dp, N / 2.0_dp, 3.0_dp * N / 4.0_dp])
+  start    = continuous_field(omega, [(real(r, dp) * N / real(P, dp), r = 1, P - 1)])
   estimate = start % discretize(omega_h)
   call L_h % minimize(estimate, solution)
-  s1_h = solution % fields(['s1'])
-  s2_h = solution % fields(['s2'])
-  s3_h = solution % fields(['s3'])
+
+  ! the cuts and the capacities at the instants
+  do r = 1, P - 1
+     write(name, '(a,i0)') 's', r
+     s_h(r) = solution % fields([name])
+  end do
+  capacity_fields = continuous_field(omega, c)
+  capacity_h      = capacity_fields % discretize(omega_h)
 
   ! the loads, the ideal loads and the images' times at each instant
   write(*,'(a)') '   t   c_3      load 0    load 1    load 2    load 3' // &
        &         '   ideal 0   ideal 1   ideal 2   ideal 3    time 0    time 1    time 2    time 3'
   law_residual = 0.0_dp
   do k = 0, last_instant
-     cuts     = [s1_h % value(k + 1, 1), s2_h % value(k + 1, 1), s3_h % value(k + 1, 1)]
-     capacity = [1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp - peak * (1.0_dp - cos(2.0_dp * pi * k / period)) / 2.0_dp]
+     cuts     = [(s_h(r) % value(k + 1, 1), r = 1, P - 1)]
+     capacity = [(capacity_h % value(k + 1, r), r = 1, P)]
      balanced_load(k, :) = [cuts(1), cuts(2:) - cuts(:P - 2), N - cuts(P - 1)]
      ideal_load(k, :)    = N * capacity / sum(capacity)
      write(*,'(i4,f6.3,12f10.4)') k, capacity(P), balanced_load(k, :), ideal_load(k, :), balanced_load(k, :) / capacity
 
-     ! the law of backward Euler at the instant, alpha (s_r - s_r^0) +
-     ! t_r - t_(r+1), the times those of the instant's capacities
-     if (k > 0) law_residual = max(law_residual, maxval(abs(alpha * (cuts - previous) &
+     ! the law of backward Euler at the instant, alpha (s_r - s_r^0) /
+     ! dt + t_r - t_(r+1), the times those of the instant's capacities
+     if (k > 0) law_residual = max(law_residual, maxval(abs(alpha * (cuts - previous) / dt &
           &                        + balanced_load(k, 1:P - 1) / capacity(1:P - 1) - balanced_load(k, 2:P) / capacity(2:P))))
      previous = cuts
   end do

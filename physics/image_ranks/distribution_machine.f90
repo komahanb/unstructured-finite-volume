@@ -34,7 +34,8 @@
 
 module distribution_machine
 
-  use util_precision, only : dp
+  use util_precision , only : dp
+  use operation_field, only : continuous_field, cos, operator(+), operator(-), operator(*), operator(/)
 
   implicit none
 
@@ -62,8 +63,7 @@ module distribution_machine
      procedure :: image_count
      procedure :: without_capacity
      procedure :: image_capacities
-     procedure :: occupancy
-     procedure :: machine_at_instant
+     procedure :: capacity_in_time
   end type machine_supply
 
 contains
@@ -97,30 +97,25 @@ contains
   end function image_capacities
 
   !===================================================================!
-  ! Returns o(t), the share of its image the competing process takes at
-  ! time t
+  ! Returns the capacity of image r as a field of the time coordinate
+  ! t: its speed, times 1 - o(t) where the competing process shares
+  ! it, o(t) = o_max (1 - cos(2 pi t / T)) / 2, and zero where it is
+  ! absent
   !===================================================================!
 
-  pure real(dp) function occupancy(this, t)
-    class(machine_supply), intent(in) :: this
-    real(dp)             , intent(in) :: t
-    real(dp), parameter               :: pi = acos(-1.0_dp)
-    occupancy = this % occupancy_peak * (1.0_dp - cos(2.0_dp * pi * t / this % occupancy_period)) / 2.0_dp
-  end function occupancy
-
-  !===================================================================!
-  ! Returns the machine as measured at time t: the occupied image's
-  ! speed times 1 - o(t), every other quantity as it is
-  !===================================================================!
-
-  pure function machine_at_instant(this, t) result(now)
-    class(machine_supply), intent(in) :: this
-    real(dp)             , intent(in) :: t
-    type(machine_supply)              :: now
-    now = this
-    if (this % occupied > 0) now % speed(this % occupied) = this % speed(this % occupied) * (1.0_dp - this % occupancy(t))
-    now % occupied = 0
-  end function machine_at_instant
+  function capacity_in_time(this, r, t) result(c)
+    class(machine_supply) , intent(in) :: this
+    integer               , intent(in) :: r
+    type(continuous_field), intent(in) :: t
+    type(continuous_field)             :: c
+    real(dp), parameter                :: pi = acos(-1.0_dp)
+    real(dp)                           :: capacity(this % image_count())
+    capacity = this % image_capacities()
+    c        = capacity(r) + 0.0_dp * t
+    if (r == this % occupied) then
+       c = capacity(r) * (1.0_dp - this % occupancy_peak * (1.0_dp - cos(2.0_dp * pi * t / this % occupancy_period)) / 2.0_dp)
+    end if
+  end function capacity_in_time
 
   !===================================================================!
   ! Returns a machine of P images of unit speed

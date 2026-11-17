@@ -56,10 +56,11 @@ module transform_assembler
   use util_precision      , only : dp
   use view_directed       , only : directed_graph
   use relation_partition  , only : partition_relation
-  use field_calculus      , only : field
+  use field_calculus      , only : field, ADDITIVITY_INTENSIVE
   use graph_fractal       , only : graph
   use map_set_store       , only : set_store
-  use transform_structure , only : transform
+  use transform_structure , only : transform, assemble_values
+  use relation_correspondence, only : many_to_one
   use view_directed_stored, only : stored_directed_graph
   use field_stored        , only : stored_field
 
@@ -305,7 +306,8 @@ contains
     type(graph)           :: global_carrier
     type(graph)           :: sg
     real(dp), allocatable :: lv(:), fv(:)
-    integer , allocatable :: global_members(:), origin(:)
+    integer , allocatable :: global_members(:), origin(:), owned(:), image_of(:)
+    real(dp), allocatable :: owned_values(:)
     integer               :: nglobal, nlocal, num_components, l, c, f, own_part, n, at
     character(len=250)    :: message
 
@@ -339,25 +341,30 @@ contains
        ! Full coverage: the established dense assembly, owned only
        out = stored_field(part_data % name(), global_carrier, nglobal, num_components=num_components, &
             &      unit_name=part_data % units(), additivity=part_data % additivity())
-       allocate(fv(nglobal * num_components))
-       fv = 0.0_dp
 
+       ! The owned copies, each with its whole member; a halo copy is
+       ! never read, so that no value another part owns is counted
+       allocate(owned(nlocal), image_of(nlocal))
+       n = 0
        do l = 1, nlocal
           if (rel % has_part_relation()) then
              if (rel % owner_part(l, on_vertices) /= own_part) cycle
           end if
-          f = rel % global_index(l, on_vertices)
-          if (f < 1 .or. f > nglobal) then
-             write(message,'(a,i0,a,i0)') 'gather_field: the full-coverage relation must map into &
-                  &the whole carrier 1..nglobal; f = ', f, ', nglobal = ', nglobal
-             error stop trim(message)
-          end if
-          do c = 1, num_components
-             associate (to => (f - 1) * num_components + c, from => (l - 1) * num_components + c)
-               fv(to) = lv(from)
-             end associate
-          end do
+          n = n + 1
+          owned(n)    = l
+          image_of(n) = rel % global_index(l, on_vertices)
        end do
+       allocate(owned_values(n * num_components))
+       do l = 1, n
+          owned_values((l - 1) * num_components + 1 : l * num_components) = &
+               & lv((owned(l) - 1) * num_components + 1 : owned(l) * num_components)
+       end do
+
+       ! Assembled along the many-to-one correspondence of the owned
+       ! copies to the whole: each whole member the one owned copy, a
+       ! member this part does not own zero
+       call assemble_values(many_to_one(of=image_of(1:n), from=n, to=nglobal), ADDITIVITY_INTENSIVE, &
+            & num_components, owned_values, fv)
 
        call out % set_real_vector(fv)
 

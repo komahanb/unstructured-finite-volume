@@ -19,7 +19,7 @@ declare -A expected=(
   [whole-vertex-count]="rel was not written for this whole"
   [whole-edge-count]="rel was not written for this whole"
   [part-count]="rel was not written for this part"
-  [out-of-range-full]="the full-coverage relation must map into the whole carrier"
+  [out-of-range-full]="many_to_one: a source has no image among 1..to"
   [out-of-range-subset]="the subset relation must map into the whole carrier"
   [field-count]="a full field must fill the part carrier"
 )

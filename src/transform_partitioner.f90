@@ -58,10 +58,11 @@ module transform_partitioner
   use util_precision      , only : dp
   use view_directed       , only : directed_graph
   use relation_partition  , only : partition_relation
-  use field_calculus      , only : field
+  use field_calculus      , only : field, ADDITIVITY_INTENSIVE
   use graph_fractal       , only : graph
   use map_set_store       , only : set_store
-  use transform_structure , only : transform
+  use transform_structure , only : transform, decompose_values
+  use relation_correspondence, only : many_to_one
   use view_directed_stored, only : stored_directed_graph
   use field_stored        , only : stored_field
   use operation_traversal , only : traversal, TRAVERSAL_VISIT_ORDER
@@ -580,7 +581,7 @@ contains
     type(graph)           :: part_carrier
     type(graph)           :: sp
     real(dp), allocatable :: fv(:), lv(:)
-    integer , allocatable :: part_members(:)
+    integer , allocatable :: part_members(:), position_of(:)
     integer               :: nlocal, num_components, l, c, g, n, at
 
     if (on_vertices) then
@@ -596,18 +597,17 @@ contains
 
     if (dom % same_as(global_carrier)) then
 
-       ! Full coverage: the part field is defined on the part's carrier
-       allocate(lv(nlocal * num_components))
-       lv = 0.0_dp
+       ! Full coverage: the part field is defined on the part's carrier,
+       ! each part member's value its whole member's, decomposed along
+       ! the many-to-one correspondence of the part's members to the
+       ! whole's. The value is copied whatever the additivity: the
+       ! assembly reads only the owned copies
+       allocate(position_of(nlocal))
        do l = 1, nlocal
-          g  = rel % global_index(l, on_vertices)
-          at = sets % index_in(dom, g)
-          if (at >= 1) then
-             do c = 1, num_components
-                lv((l - 1) * num_components + c) = fv((at - 1) * num_components + c)
-             end do
-          end if
+          position_of(l) = sets % index_in(dom, rel % global_index(l, on_vertices))
        end do
+       call decompose_values(many_to_one(of=position_of, from=nlocal, to=n_dom), ADDITIVITY_INTENSIVE, &
+            & num_components, fv, lv)
        out = stored_field(global_data % name(), part_carrier, nlocal, num_components=num_components, &
             &             unit_name=global_data % units(), additivity=global_data % additivity())
        call out % set_real_vector(lv)

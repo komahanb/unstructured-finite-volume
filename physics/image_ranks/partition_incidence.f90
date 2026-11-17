@@ -64,10 +64,15 @@
 ! the loads 180 on every image; with the memory, 452, 641, 650 and 597
 ! against 650, the multipliers zero; with the second phase, V_r = 210
 ! on every image. Their plans mix the bodies, every point split, the
-! exposure 11 to 21 against 3, as the relaxation allows. Open: with the
-! exposure, the dual method of the design's inequalities does not
-! settle, the failure partition_field's epigraphs met; its statement is
-! the entry edge_exposure and its case is not called.
+! exposure 11 to 21 against 3, as the relaxation allows. The owned
+! degrees of freedom are the loads, and the image of each point its
+! largest share, * where it is split. Open: with the exposure, the
+! uniform machine stays at its start, the exposure 3, as predicted;
+! with the second phase, no body undivided, the dual method of the
+! design's inequalities ends its 10 (m + n + 1) iterations with a
+! condition unmet, so that the cause is the exposure's step and not
+! the redundant bounds of a whole body; its statement is the entry
+! edge_exposure and its cases are not called.
 !
 ! Predictions, stated before the run, against rank_distribution's
 ! closed forms: the cuts N r / P on uniform machines of two, three and

@@ -737,18 +737,29 @@ contains
     share_expansion_order = 0
   end function share_expansion_order
 
-  ! the plan's departure from an assignment: the points split between
-  ! images, and the exposure sum over the program's edges of
-  ! 1 - sum over r of f_kr f_(k+1)r, one for each cut of an ordered plan
+  ! the incidence read from the points, the field view: the image of
+  ! each point's largest share, a point split where that share is below
+  ! one by more than the resolution of the design's stop, the root of
+  ! the arithmetic's; the points split, and the exposure sum over the
+  ! program's edges of 1 - sum over r of f_kr f_(k+1)r, one for each
+  ! cut of an ordered plan
   subroutine share_print_values(this, P, solution)
     class(incidence_share), intent(in) :: this
     integer               , intent(in) :: P
     type(discrete_field)  , intent(in) :: solution
     real(dp), allocatable              :: f(:, :)
+    logical , allocatable              :: split(:)
+    character(len=:), allocatable      :: owners
     integer                            :: K, kk
-    f = shares_found(solution, P)
-    K = size(f, 1)
-    write(*,'(a,i0,a,i0)') '   points split               ', count(maxval(f, dim=2) < 1.0_dp - 1.0e-6_dp), ' of ', K
+    f      = shares_found(solution, P)
+    K      = size(f, 1)
+    split  = maxval(f, dim=2) < 1.0_dp - sqrt(epsilon(1.0_dp))
+    owners = ''
+    do kk = 1, K
+       owners = owners // merge('*', achar(iachar('0') + maxloc(f(kk, :), dim=1)), split(kk))
+    end do
+    write(*,'(a,a)')       '   image of each point        ', owners
+    write(*,'(a,i0,a,i0)') '   points split, *            ', count(split), ' of ', K
     write(*,'(a,f10.4)')   '   exposure, edges            ', sum([(1.0_dp - sum(f(kk, :) * f(kk + 1, :)), kk = 1, K - 1)])
     write(*,'(a,es10.3)')  '   least share                ', minval(f)
   end subroutine share_print_values

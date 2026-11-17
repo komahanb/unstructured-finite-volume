@@ -251,8 +251,9 @@ contains
        end do
     end if
 
-    ! the points to the images: a point's degrees of freedom about its
-    ! middle, owned by the image whose interval contains the middle
+    ! the points to the images: of the incidence, its loads exactly,
+    ! sum of w_k f_kr; of the cuts, a point's degrees of freedom about
+    ! its middle, owned by the image whose interval contains the middle
     share = 0.0_dp
     j = 0
     associate (counts => L_rho % program % counts, dofs => L_rho % program % dofs)
@@ -264,6 +265,7 @@ contains
          end do
       end do
     end associate
+    if (allocated(L_rho % partition)) share = [cut(1), cut(2:P - 1) - cut(1:P - 2), N - cut(P - 1)]
     if (printing) write(*,'(a,*(f10.4))') '   degrees of freedom owned  ', share
     if (present(cuts))      cuts      = found
     if (present(converged)) converged = met

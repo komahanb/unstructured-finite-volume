@@ -377,6 +377,7 @@ module distribution_catalogue
 
   ! the degrees of freedom moved from the cuts before, a (s_r - s_r^0)^2 / 2
   type, extends(objective) :: migration_cost
+     real(dp), allocatable :: before(:)   ! the cuts at the previous instant, the partition's own state
    contains
      procedure :: integrand                  => migration_integrand
      procedure :: description                => migration_description
@@ -384,7 +385,8 @@ module distribution_catalogue
 
   ! the energy of a second phase of other work V, beta V^2 / (2 c_r)
   type, extends(objective) :: phase_energy
-     real(dp) :: beta = 1.0_dp
+     real(dp)              :: beta = 1.0_dp
+     real(dp), allocatable :: work(:)     ! the solver's second-phase work per degree of freedom, by body
    contains
      procedure :: integrand                  => phase_integrand
      procedure :: description                => phase_description
@@ -1011,8 +1013,8 @@ contains
     integer                           :: r
     r = image % r
     if (r < image % P) then
-       f = image % machine % move_time * (image % s(r) - image % program % before(r)) &
-            & * (image % s(r) - image % program % before(r)) / 2.0_dp
+       f = image % machine % move_time * (image % s(r) - this % before(r)) &
+            & * (image % s(r) - this % before(r)) / 2.0_dp
     else
        f = 0.0_dp * image % s(1)
     end if
@@ -1024,7 +1026,7 @@ contains
     type(machine_supply) , intent(in) :: machine
     character(len=:), allocatable     :: text
     character(len=96)                 :: line
-    write(line, '(a,f0.4,a,*(f0.1,1x))') 'migration cost, a = ', machine % move_time, ' from ', program % before
+    write(line, '(a,f0.4,a,*(f0.1,1x))') 'migration cost, a = ', machine % move_time, ' from ', this % before
     text = trim(line)
   end function migration_description
 
@@ -1038,7 +1040,7 @@ contains
     type(ranked_image) , intent(in) :: image
     type(continuous_field)          :: f
     type(continuous_field)          :: V
-    V = quantity_owned(image, image % program % phase)
+    V = quantity_owned(image, this % work)
     f = this % beta * V * V / (2.0_dp * image % rate)
   end function phase_integrand
 
@@ -1093,7 +1095,7 @@ contains
     type(discrete_field), intent(in) :: solution
     integer                          :: r
     write(*,'(a,*(f10.4))') '   second-phase work         ', &
-         & quantity_by_image(cut, program, machine % image_count(), program % phase, solution)
+         & quantity_by_image(cut, program, machine % image_count(), this % work, solution)
   end subroutine phase_print_values
 
   !===================================================================!

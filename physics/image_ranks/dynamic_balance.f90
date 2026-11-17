@@ -59,6 +59,7 @@ program dynamic_balance
   use distribution_program    , only : program_demand, beam_plate_solid
   use distribution_machine    , only : machine_supply
   use distribution_catalogue  , only : any_objective, migration_cost
+  use distribution_inputs     , only : physics_lagrangian, hardware_lagrangian
   use distribution_lagrangian , only : partition_lagrangian
 
   implicit none
@@ -94,14 +95,15 @@ program dynamic_balance
 
      ! the balancer: the partition Lagrangian with migration from the
      ! previous cuts, and its stationary point
-     balancer = partition_lagrangian('rebalance', beam_plate_solid(before=previous_cuts), machine_measured, &
-          &                          objectives=[any_objective(migration_cost())])
-     call balancer % minimize(against=balancer % cuts_after_migration(), cuts=balanced_cuts, owned=owned_dofs, &
-          &                                quiet=.true.)
-     closed_form_distance = max(closed_form_distance, maxval(abs(balanced_cuts - balancer % cuts_after_migration())))
+     balancer = partition_lagrangian('rebalance', physics_lagrangian(demand), hardware_lagrangian(machine_measured), &
+          &                          objectives=[any_objective(migration_cost(before=previous_cuts))])
+     call balancer % minimize(against=balancer % cuts_after_migration(previous_cuts), cuts=balanced_cuts, &
+          &                   owned=owned_dofs, quiet=.true.)
+     closed_form_distance = max(closed_form_distance, &
+          &                     maxval(abs(balanced_cuts - balancer % cuts_after_migration(previous_cuts))))
 
      ! the ideal: the partition Lagrangian without migration
-     ideal = partition_lagrangian('ideal', demand, machine_measured)
+     ideal = partition_lagrangian('ideal', physics_lagrangian(demand), hardware_lagrangian(machine_measured))
      call ideal % minimize(against=ideal % cuts_by_capacity_share(), cuts=ideal_cuts, quiet=.true.)
      closed_form_distance = max(closed_form_distance, maxval(abs(ideal_cuts - ideal % cuts_by_capacity_share())))
 

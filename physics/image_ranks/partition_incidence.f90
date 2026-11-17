@@ -129,104 +129,153 @@ program partition_incidence
        &                               time_bound, image_frequency, makespan, absent_image, image_time, power_cap, &
        &                               exchange_volume, migration_cost, memory_capacity, phase_energy, undivided_body, &
        &                               edge_exposure, pinned_cut
+  use distribution_inputs     , only : physics_lagrangian, solver_lagrangian, hardware_lagrangian
   use distribution_lagrangian , only : partition_lagrangian
 
   implicit none
 
-  type(program_demand)       :: demand
+  type(physics_lagrangian)   :: physics
   type(partition_lagrangian) :: L_rho
-  real(dp)                   :: N, ends(2)
+  real(dp)                   :: N, ends(2), alpha_e
   integer                    :: P, k
 
-  ! the program: a beam, a plate and a solid
-  demand = beam_plate_solid()
-  N      = demand % degrees_of_freedom()
-  ends   = demand % body_ends()
+  ! the physics: a beam, a plate and a solid
+  physics = physics_lagrangian(beam_plate_solid())
+  N       = physics % demand % degrees_of_freedom()
+  ends    = physics % demand % body_ends()
+  alpha_e = N * N / 8.0_dp
 
-  ! the program on uniform machines of two, three and four images
+  ! the physics on uniform machines of two, three and four images
   do P = 2, 4
-     L_rho = partition_lagrangian('uniform', demand, uniform_machine(P), partition=any_design(incidence_share()))
-     call L_rho % minimize(against=[(real(k, dp) * N / real(P, dp), k = 1, P - 1)])
+     L_rho = partition_lagrangian('uniform', physics, hardware_lagrangian(uniform_machine(P)), partition=incidence())
+     if (chosen(L_rho % name)) call L_rho % minimize(against=[(real(k, dp) * N / real(P, dp), k = 1, P - 1)])
   end do
 
   ! the machine's speeds
-  L_rho = partition_lagrangian('speeds', demand, machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]), &
-       &                       partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[144.0_dp, 432.0_dp, 576.0_dp])
+  L_rho = partition_lagrangian('speeds', physics, &
+       &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
+       &                       partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[144.0_dp, 432.0_dp, 576.0_dp])
 
   ! an image the machine reports without capacity
-  L_rho = partition_lagrangian('an absent image', demand, &
-       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], absent=[.false., .true., .false., .false.]), &
-       &                       constraints=[any_constraint(absent_image())], partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[240.0_dp, 240.0_dp, 480.0_dp])
+  L_rho = partition_lagrangian('an absent image', physics, &
+       &                       hardware_lagrangian(machine_supply(speed=[(1.0_dp, k = 1, 4)], &
+       &                                                          absent=[.false., .true., .false., .false.]), &
+       &                                           constraints=[any_constraint(absent_image())]), &
+       &                       partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[240.0_dp, 240.0_dp, 480.0_dp])
 
-  ! the makespan, by the epigraph of the time bound T
-  L_rho = partition_lagrangian('makespan', demand, machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]), &
-       &                       designs=[any_design(time_bound())], objectives=[any_objective(makespan())], &
-       &                       constraints=[any_constraint(image_time())], partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[144.0_dp, 432.0_dp, 576.0_dp])
+  ! the synchronized solver's makespan
+  L_rho = partition_lagrangian('makespan', physics, &
+       &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
+       &                       solver=synchronized(), partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[144.0_dp, 432.0_dp, 576.0_dp])
 
-  ! the frequencies under the machine's power cap of 32, k = 1
-  L_rho = partition_lagrangian('power', demand, &
-       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], power_scale=1.0_dp, power_cap=32.0_dp), &
-       &                       designs=[any_design(image_frequency())], constraints=[any_constraint(power_cap())], &
-       &                       partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+  ! the hardware's frequencies under its power cap of 32, k = 1
+  L_rho = partition_lagrangian('power', physics, &
+       &                       hardware_lagrangian(machine_supply(speed=[(1.0_dp, k = 1, 4)], power_scale=1.0_dp, &
+       &                                                          power_cap=32.0_dp), &
+       &                                           designs=[any_design(image_frequency())], &
+       &                                           constraints=[any_constraint(power_cap())]), &
+       &                       partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
 
-  ! the values a cut exposes against the machine's time of one value
-  L_rho = partition_lagrangian('communication', demand, &
-       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], exchange_time=20.0_dp), &
-       &                       objectives=[any_objective(exchange_volume())], partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[150.0_dp, 320.0_dp, 510.0_dp])
+  ! the values a cut exposes against the hardware's time of one value
+  L_rho = partition_lagrangian('communication', physics, &
+       &                       hardware_lagrangian(machine_supply(speed=[(1.0_dp, k = 1, 4)], exchange_time=20.0_dp)), &
+       &                       objectives=[any_objective(exchange_volume())], partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[150.0_dp, 320.0_dp, 510.0_dp])
 
-  ! the program's previous cuts against the machine's time of a degree
-  ! of freedom moved
-  L_rho = partition_lagrangian('migration', beam_plate_solid(before=[100.0_dp, 300.0_dp, 500.0_dp]), &
-       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], move_time=1.0_dp), &
-       &                       objectives=[any_objective(migration_cost())], partition=any_design(incidence_share()))
-  call L_rho % minimize(against=L_rho % cuts_after_migration())
+  ! the partition's previous cuts against the hardware's time of a
+  ! degree of freedom moved
+  L_rho = partition_lagrangian('migration', physics, &
+       &                       hardware_lagrangian(machine_supply(speed=[(1.0_dp, k = 1, 4)], move_time=1.0_dp)), &
+       &                       objectives=[any_objective(migration_cost(before=[100.0_dp, 300.0_dp, 500.0_dp]))], &
+       &                       partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=L_rho % cuts_after_migration([100.0_dp, 300.0_dp, 500.0_dp]))
 
-  ! the program's memory against the machine's memory of each image,
+  ! the physics' memory against the hardware's memory of each image,
   ! against the relaxed closed form
-  L_rho = partition_lagrangian('memory', demand, &
-       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], memory=[(650.0_dp, k = 1, 4)]), &
-       &                       constraints=[any_constraint(memory_capacity())], partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+  L_rho = partition_lagrangian('memory', physics, &
+       &                       hardware_lagrangian(machine_supply(speed=[(1.0_dp, k = 1, 4)], memory=[(650.0_dp, k = 1, 4)])), &
+       &                       constraints=[any_constraint(memory_capacity())], partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
 
-  ! the program's second-phase work, against the relaxed closed form
-  L_rho = partition_lagrangian('a second phase', demand, uniform_machine(4), &
-       &                       objectives=[any_objective(phase_energy())], partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+  ! the solver's second phase, against the relaxed closed form
+  L_rho = partition_lagrangian('a second phase', physics, hardware_lagrangian(uniform_machine(4)), &
+       &                       solver=two_phases(), partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
 
-  ! the program's plate whole on image 2, against the relaxed closed form
-  L_rho = partition_lagrangian('a body undivided', demand, uniform_machine(4), &
-       &                       constraints=[any_constraint(undivided_body(body=2, image=2))], &
-       &                       partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+  ! the physics' plate whole on image 2, against the relaxed closed form
+  L_rho = partition_lagrangian('a body undivided', &
+       &                       physics_lagrangian(physics % demand, constraints=[any_constraint(undivided_body(body=2, image=2))]), &
+       &                       hardware_lagrangian(uniform_machine(4)), partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
 
-  ! the program's preference: the first cut at the plate's end
-  L_rho = partition_lagrangian('preference', demand, uniform_machine(4), &
-       &                       constraints=[any_constraint(pinned_cut(cut=1, at=ends(2)))], &
-       &                       partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[240.0_dp, 400.0_dp, 560.0_dp])
+  ! the physics' preference: the first cut at the plate's end
+  L_rho = partition_lagrangian('preference', &
+       &                       physics_lagrangian(physics % demand, constraints=[any_constraint(pinned_cut(cut=1, at=ends(2)))]), &
+       &                       hardware_lagrangian(uniform_machine(4)), partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[240.0_dp, 400.0_dp, 560.0_dp])
 
-  ! the same three with the exposure of the program's edges, alpha_e =
+  ! the same three with the exposure of the physics' edges, alpha_e =
   ! N^2 / (2 P), against the rank form's ordered closed forms
-  L_rho = partition_lagrangian('memory, exposed', demand, &
-       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], memory=[(650.0_dp, k = 1, 4)]), &
-       &                       objectives=[any_objective(edge_exposure(weight=N * N / 8.0_dp))], &
-       &                       constraints=[any_constraint(memory_capacity())], partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[225.0_dp, 395.0_dp, 557.5_dp])
+  L_rho = partition_lagrangian('memory, exposed', &
+       &                       physics_lagrangian(physics % demand, objectives=[any_objective(edge_exposure(weight=alpha_e))]), &
+       &                       hardware_lagrangian(machine_supply(speed=[(1.0_dp, k = 1, 4)], memory=[(650.0_dp, k = 1, 4)])), &
+       &                       constraints=[any_constraint(memory_capacity())], partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[225.0_dp, 395.0_dp, 557.5_dp])
 
-  L_rho = partition_lagrangian('a second phase, exposed', demand, uniform_machine(4), &
-       &                       objectives=[any_objective(phase_energy()), &
-       &                       any_objective(edge_exposure(weight=N * N / 8.0_dp))], partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[135.0_dp, 330.0_dp, 525.0_dp])
+  L_rho = partition_lagrangian('a second phase, exposed', &
+       &                       physics_lagrangian(physics % demand, objectives=[any_objective(edge_exposure(weight=alpha_e))]), &
+       &                       hardware_lagrangian(uniform_machine(4)), solver=two_phases(), partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[135.0_dp, 330.0_dp, 525.0_dp])
 
-  L_rho = partition_lagrangian('undivided, exposed', demand, uniform_machine(4), &
-       &                       objectives=[any_objective(edge_exposure(weight=N * N / 8.0_dp))], &
-       &                       constraints=[any_constraint(undivided_body(body=2, image=2))], &
-       &                       partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[60.0_dp, 280.0_dp, 500.0_dp])
+  L_rho = partition_lagrangian('undivided, exposed', &
+       &                       physics_lagrangian(physics % demand, objectives=[any_objective(edge_exposure(weight=alpha_e))], &
+       &                                          constraints=[any_constraint(undivided_body(body=2, image=2))]), &
+       &                       hardware_lagrangian(uniform_machine(4)), partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[60.0_dp, 280.0_dp, 500.0_dp])
+
+contains
+
+  !===================================================================!
+  ! Returns the partition, the incidence; the solver of a second phase
+  ! of work 3, 1, 1 a degree of freedom; and the solver whose images
+  ! wait on the slowest at each step, the makespan by the epigraph of
+  ! the time bound T. Functions, each call a new entry: gfortran-15
+  ! frees a polymorphic entry of a variable passed to a structure
+  ! constructor, and a second pass frees it again
+  !===================================================================!
+
+  function incidence() result(partition)
+    type(any_design) :: partition
+    partition = any_design(incidence_share())
+  end function incidence
+
+  function two_phases() result(M_h)
+    type(solver_lagrangian) :: M_h
+    M_h = solver_lagrangian('two phases', objectives=[any_objective(phase_energy(work=[3.0_dp, 1.0_dp, 1.0_dp]))])
+  end function two_phases
+
+  function synchronized() result(M_h)
+    type(solver_lagrangian) :: M_h
+    M_h = solver_lagrangian('synchronized', designs=[any_design(time_bound())], &
+         &                  objectives=[any_objective(makespan())], constraints=[any_constraint(image_time())])
+  end function synchronized
+
+  !===================================================================!
+  ! Returns whether the case named is run: every case without an
+  ! argument, else the cases whose name contains it
+  !===================================================================!
+
+  logical function chosen(name)
+    character(len=*), intent(in) :: name
+    character(len=64)            :: argument
+    chosen = command_argument_count() == 0
+    if (chosen) return
+    call get_command_argument(1, argument)
+    chosen = index(name, trim(argument)) > 0
+  end function chosen
 
 end program partition_incidence

@@ -5,8 +5,10 @@
 !
 ! The partition Lagrangian pairs a demand with a supply. The demand
 ! comes from the program: the work of each degree of freedom, its
-! memory, the work of a second phase, the values a cut exposes, the
-! distribution it ran on before, and the bodies it prefers undivided.
+! memory, the values a cut exposes, and the bodies it prefers
+! undivided; the work of a second phase is the solver's, and the
+! distribution it ran on before the partition's own state in time
+! (distribution_inputs).
 ! The supply comes from the machine (distribution_machine). The map
 ! of the partition matches the program's cumulative work to the
 ! machine's cumulative capacity, and every multiplier is the rate at
@@ -15,9 +17,7 @@
 !      demand                       density on the domain        from
 !      work                         w, degrees of freedom        the points of the bodies
 !      memory                       m, per degree of freedom     the rows of a point's block
-!      second-phase work            v, per degree of freedom     the second phase
 !      exchange                     values a cut exposes         the interface of the mesh
-!      migration                    the cuts it ran on before    its previous run
 !
 ! The bodies lie in their order along the points, body b of counts(b)
 ! points with dofs(b) degrees of freedom each; a density per degree of
@@ -42,8 +42,6 @@ module distribution_program
      integer , allocatable :: counts(:)           ! points of each body
      integer , allocatable :: dofs(:)             ! degrees of freedom of a point of each body
      real(dp), allocatable :: memory(:)           ! memory per degree of freedom, by body
-     real(dp), allocatable :: phase(:)            ! second-phase work per degree of freedom, by body
-     real(dp), allocatable :: before(:)           ! the cuts of its previous run
      real(dp)              :: exposed = 1.0_dp    ! values a cut at s exposes per degree of freedom below it
    contains
      procedure :: degrees_of_freedom
@@ -59,22 +57,19 @@ contains
   !===================================================================!
   ! Returns the program of the three bodies of this study, a beam, a
   ! plate and a solid of 10, 12 and 20 points with 6, 15 and 24 degrees
-  ! of freedom, with memory and second-phase work per degree of
-  ! freedom 1, 2, 4 and 3, 1, 1 unless the memory is given, and the
-  ! previous cuts where given
+  ! of freedom, with memory per degree of freedom 1, 2, 4 unless it is
+  ! given
   !===================================================================!
 
-  function beam_plate_solid(memory, before) result(this)
+  function beam_plate_solid(memory) result(this)
 
-    real(dp), intent(in), optional :: memory(:), before(:)
+    real(dp), intent(in), optional :: memory(:)
     type(program_demand)           :: this
 
     this % counts = [10, 12, 20]
     this % dofs   = [6, 15, 24]
     this % memory = [1.0_dp, 2.0_dp, 4.0_dp]
-    this % phase  = [3.0_dp, 1.0_dp, 1.0_dp]
     if (present(memory)) this % memory = memory
-    if (present(before)) this % before = before
 
   end function beam_plate_solid
 

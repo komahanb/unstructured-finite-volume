@@ -23,7 +23,7 @@ PROGRAMS = rank_distribution dynamic_balance partition_incidence
 
 # the program's demand, the machine's capacity, and the catalogue of
 # objectives and constraints that pairs them
-CATALOGUE = distribution_program.o distribution_machine.o distribution_catalogue.o distribution_lagrangian.o
+CATALOGUE = distribution_program.o distribution_machine.o distribution_catalogue.o distribution_inputs.o distribution_lagrangian.o
 
 all: $(PROGRAMS)
 
@@ -32,7 +32,8 @@ $(PROGRAMS): %: %.o $(CATALOGUE) $(LIB)/libufvm.a
 
 rank_distribution.o dynamic_balance.o partition_incidence.o: $(CATALOGUE)
 distribution_catalogue.o: distribution_program.o distribution_machine.o
-distribution_lagrangian.o: distribution_catalogue.o
+distribution_inputs.o: distribution_catalogue.o
+distribution_lagrangian.o: distribution_inputs.o
 
 clean:
 	@rm -f *.o *.mod *.so $(PROGRAMS) variant.stamp

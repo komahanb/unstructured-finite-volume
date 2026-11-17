@@ -25,14 +25,16 @@
 module transform_structure
 
   use util_precision, only : dp
-  use view_directed , only : directed_graph
+  use view_directed       , only : directed_graph
+  use relation_star_forest, only : star_forest
+  use field_calculus      , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
 
   implicit none
 
   private
 
   public :: transform
-  public :: through_blocks
+  public :: decompose_values, assemble_values
 
   !-------------------------------------------------------------------!
   ! Type that every transform between graphs extends
@@ -65,110 +67,124 @@ module transform_structure
 contains
 
   !===================================================================!
-  ! The one map between a level and its blocks, read both ways.
+  ! The transfer along a star forest, pi : leaves -> roots, read both
+  ! ways: the one map between a level and its blocks, a part and its
+  ! whole, the entries and their total. Values are num_components wide
+  ! per leaf and per root.
   !
-  ! Read forward, it is the restriction R: each block the sum of its
-  ! members, or their mean where average is requested. Read backward,
-  ! it is R^T: every member takes its block's value, the injected
-  ! prolongation, or where average is requested that value divided by
-  ! the block's count, the transpose of the mean. Values are
-  ! num_components wide per member:
+  ! Decomposition pulls a root's value back to its leaves, x_l =
+  ! a_l u_pi(l); assembly pushes the leaves' values forward to their
+  ! root, u_r = sum over the fibre of b_l x_l. The weights are read
+  ! from the field's additivity and the share s_l of each leaf in its
+  ! fibre, 1 / multiplicity unless given:
   !
-  !   block_of = [1, 1, 2, 2, 2]
+  !      additivity     a_l     b_l     decompose      assemble
+  !      intensive      1       s_l     copy           weighted mean
+  !      extensive      s_l     1       split          sum
   !
-  !   fine     [ a ] [ b ] [ c ] [ d ] [ e ]
+  ! The shares of a fibre sum to one, so assembly after decomposition
+  ! is the identity in both rows; swapping a and b is the transpose,
+  ! the copy against the sum and the split against the mean.
+  !
+  !   pi = [1, 1, 2, 2, 2]
+  !
+  !   leaves   [ a ] [ b ] [ c ] [ d ] [ e ]
   !              \     /     \     |     /
-  !   R           \   /       \    |    /
-  !   coarse      [a + b]     [c + d + e]      (/ 2 and / 3 with average)
+  !   assemble    \   /       \    |    /
+  !   roots       [a + b]     [c + d + e]      (/ 2 and / 3, intensive)
   !
-  !   coarse      [ A ]       [ B ]
+  !   roots       [ A ]       [ B ]
   !              +--+--+     +--+--+-----+
-  !   R^T        |     |     |     |     |
-  !   fine     [ A ] [ A ] [ B ] [ B ] [ B ]
+  !   decompose  |     |     |     |     |
+  !   leaves   [ A ] [ A ] [ B ] [ B ] [ B ]  (/ 2 and / 3, extensive)
   !
   ! coarsen(refine(G)) = G is this map read twice, which is why it is
   ! written once.
   !===================================================================!
 
-  pure subroutine through_blocks(block_of, num_blocks, num_components, fine, coarse, &
-       & transposed, average)
+  pure subroutine decompose_values(forest, additivity, num_components, roots, leaves, share)
 
-    integer              , intent(in)           :: block_of(:)
-    integer              , intent(in)           :: num_blocks, num_components
-    real(dp), allocatable, intent(inout)        :: fine(:)
-    real(dp), allocatable, intent(inout)        :: coarse(:)
-    logical              , intent(in)           :: transposed
-    logical              , intent(in), optional :: average
+    class(star_forest)   , intent(in)           :: forest
+    integer              , intent(in)           :: additivity, num_components
+    real(dp)             , intent(in)           :: roots(:)
+    real(dp), allocatable, intent(out)          :: leaves(:)
+    real(dp)             , intent(in), optional :: share(:)
 
-    integer, allocatable :: tally(:)
-    integer              :: v, b, c, nv
+    integer :: leaf, r, lo, hi
 
-    nv = size(block_of)
-    if (any(block_of < 1) .or. any(block_of > num_blocks)) then
-       error stop 'through_blocks: every entry of block_of must lie in 1..num_blocks, &
-            &but at least one does not'
+    if (size(roots) /= forest % num_roots() * num_components) then
+       error stop 'decompose_values: roots must hold num_roots*num_components values'
     end if
+    allocate(leaves(forest % num_leaves() * num_components))
 
-    if (transposed) then
-       ! R^T: every member takes its block's value
-       if (size(coarse) /= num_blocks * num_components) then
-          error stop 'through_blocks: coarse must hold num_blocks*num_components values, &
-               &but its size does not match'
-       end if
-       if (allocated(fine)) deallocate(fine)
-       allocate(fine(nv * num_components))
-       do v = 1, nv
-          b = block_of(v)
-          do c = 1, num_components
-             fine((v - 1) * num_components + c) = coarse((b - 1) * num_components + c)
-          end do
-       end do
+    do leaf = 1, forest % num_leaves()
 
-       ! the transpose of the mean, where requested: each member its
-       ! block's value divided by the block's count
-       if (present(average)) then
-          if (average) then
-             allocate(tally(num_blocks), source=0)
-             do v = 1, nv
-                tally(block_of(v)) = tally(block_of(v)) + 1
-             end do
-             do v = 1, nv
-                fine((v - 1) * num_components + 1 : v * num_components) = &
-                     & fine((v - 1) * num_components + 1 : v * num_components) / real(tally(block_of(v)), dp)
-             end do
+       ! Each leaf its root's value
+       r  = forest % root(leaf)
+       lo = (leaf - 1) * num_components
+       hi = (r - 1) * num_components
+       leaves(lo + 1 : lo + num_components) = roots(hi + 1 : hi + num_components)
+
+       ! An extensive value split by the leaf's share
+       if (additivity == ADDITIVITY_EXTENSIVE) then
+          if (present(share)) then
+             leaves(lo + 1 : lo + num_components) = leaves(lo + 1 : lo + num_components) * share(leaf)
+          else
+             leaves(lo + 1 : lo + num_components) = leaves(lo + 1 : lo + num_components) &
+                  & / real(forest % multiplicity(r), dp)
           end if
        end if
-    else
-       ! R: each block the sum of its members, counted
-       if (size(fine) /= nv * num_components) then
-          error stop 'through_blocks: fine must hold nv*num_components values, &
-               &but its size does not match'
+
+    end do
+
+  end subroutine decompose_values
+
+  !===================================================================!
+  ! Assembles the leaves' values onto their roots: the weighted mean of
+  ! an intensive field, the sum of an extensive one; a root with no
+  ! leaf assembles to zero. The mirror of decompose_values.
+  !===================================================================!
+
+  pure subroutine assemble_values(forest, additivity, num_components, leaves, roots, share)
+
+    class(star_forest)   , intent(in)           :: forest
+    integer              , intent(in)           :: additivity, num_components
+    real(dp)             , intent(in)           :: leaves(:)
+    real(dp), allocatable, intent(out)          :: roots(:)
+    real(dp)             , intent(in), optional :: share(:)
+
+    integer :: leaf, r, lo, hi
+
+    if (size(leaves) /= forest % num_leaves() * num_components) then
+       error stop 'assemble_values: leaves must hold num_leaves*num_components values'
+    end if
+    allocate(roots(forest % num_roots() * num_components), source=0.0_dp)
+
+    ! Each root the sum of its leaves, weighted by their shares where
+    ! the field is intensive and the shares are given
+    do leaf = 1, forest % num_leaves()
+       r  = forest % root(leaf)
+       lo = (leaf - 1) * num_components
+       hi = (r - 1) * num_components
+       if (additivity == ADDITIVITY_INTENSIVE .and. present(share)) then
+          roots(hi + 1 : hi + num_components) = roots(hi + 1 : hi + num_components) &
+               & + share(leaf) * leaves(lo + 1 : lo + num_components)
+       else
+          roots(hi + 1 : hi + num_components) = roots(hi + 1 : hi + num_components) &
+               & + leaves(lo + 1 : lo + num_components)
        end if
-       if (allocated(coarse)) deallocate(coarse)
-       allocate(coarse(num_blocks * num_components), tally(num_blocks))
-       coarse = 0.0_dp
-       tally  = 0
-       do v = 1, nv
-          b = block_of(v)
-          tally(b) = tally(b) + 1
-          do c = 1, num_components
-             coarse((b - 1) * num_components + c) = &
-                  & coarse((b - 1) * num_components + c) + fine((v - 1) * num_components + c)
-          end do
-       end do
-       ! the mean, where requested, over the blocks that have members
-       if (present(average)) then
-          if (average) then
-             do b = 1, num_blocks
-                if (tally(b) > 0) then
-                   coarse((b - 1) * num_components + 1 : b * num_components) = &
-                        & coarse((b - 1) * num_components + 1 : b * num_components) / real(tally(b), dp)
-                end if
-             end do
+    end do
+
+    ! The equal shares of an intensive field, the mean of each fibre
+    if (additivity == ADDITIVITY_INTENSIVE .and. .not. present(share)) then
+       do r = 1, forest % num_roots()
+          if (forest % multiplicity(r) > 0) then
+             roots((r - 1) * num_components + 1 : r * num_components) = &
+                  & roots((r - 1) * num_components + 1 : r * num_components) / real(forest % multiplicity(r), dp)
           end if
-       end if
+       end do
     end if
 
-  end subroutine through_blocks
+  end subroutine assemble_values
 
 end module transform_structure

@@ -57,7 +57,9 @@ module operation_multigrid
   use graph_fractal       , only : graph
   use field_stored        , only : stored_field
   use util_tally          , only : linear_solves, tally
-  use transform_structure , only : through_blocks
+  use transform_structure , only : decompose_values, assemble_values
+  use relation_star_forest, only : star_forest
+  use field_calculus      , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
 
   implicit none
 
@@ -375,10 +377,11 @@ contains
           return
        end if
 
-       ! Restriction: the residual restricted onto the blocks;
-       ! prolongation: the correction computed there, prolonged by the
-       ! transpose
-       call through_blocks(this % aggregates, this % nblocks, 1, r, rc, transposed=.false.)
+       ! Restriction: the residual, extensive, assembled onto the blocks
+       ! by the sum; prolongation: the correction computed there,
+       ! intensive, decomposed onto the unknowns by copying, the
+       ! transpose of the sum
+       call assemble_values(star_forest(this % aggregates, this % nblocks), ADDITIVITY_EXTENSIVE, 1, r, rc)
        ec = 0.0_dp
        call this % coarse % solve(rc, ec, coarse_residual)
        outcome = this % coarse % result()
@@ -387,7 +390,7 @@ contains
           call this % record_result(achieved, it - 1, SOLVE_INNER_FAILED)
           return
        end if
-       call through_blocks(this % aggregates, this % nblocks, 1, e, ec, transposed=.true.)
+       call decompose_values(star_forest(this % aggregates, this % nblocks), ADDITIVITY_INTENSIVE, 1, ec, e)
        x = x + e
 
        ! Smooth again

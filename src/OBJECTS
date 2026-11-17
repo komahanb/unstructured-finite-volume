@@ -22,6 +22,7 @@ view_epistemic.o \
 relation_finitary.o \
 view_relational.o \
 relation_binary.o \
+relation_star_forest.o \
 relation_algebra.o \
 relation_algorithms.o \
 field_calculus.o \

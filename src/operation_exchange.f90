@@ -54,13 +54,14 @@
 ! themselves, the same vertex carrier, so that a field on the points
 ! (the design, the positions, the state as a tuple per point) is a
 ! field on the graph the partitioner cuts. Every such field reaches the
-! part by partition_data and returns by assemble_data, along the one
-! relation the cut wrote; the vectors of the unknowns are such fields,
-! a point's tuple its components.
+! part by a decomposition and returns by an assembly, along the one
+! many-to-one correspondence of the part's points to the whole's that
+! the cut wrote; the vectors of the unknowns are such fields, a point's
+! tuple its components.
 !
-!      field on P  --partition_data, r-->  field on P_p
-!      field on P  <--assemble_data, r--   field on P_p, owned values,
-!                                          summed over the images
+!      field on P  --decomposition, along-->  field on P_p
+!      field on P  <--assembly, along--       field on P_p, owned values,
+!                                             summed over the images
 !
 ! What is not a transport: the gather, communication between
 ! neighbours, the restriction of an operator to the rows a part owns
@@ -139,12 +140,12 @@ module operation_exchange
   use view_directed_product, only : product_graph, FIRST_FACTOR
   use relation_partition   , only : partition_relation
   use transform_partitioner, only : prescribed_partitioner
-  use transform_assembler  , only : assembler
+  use transform_correspondence, only : decomposition, assembly
+  use relation_correspondence , only : many_to_one
+  use map_set                 , only : finite_set
   use operation_traversal  , only : traversal, ordered_colours, TRAVERSAL_COLOURING, TRAVERSAL_LEVEL
   use field_calculus       , only : field
   use field_stored         , only : stored_field
-  use map_set_store        , only : set_store
-  use map_set_representation, only : counted_set_representation
 
   implicit none
 
@@ -753,9 +754,28 @@ contains
   end function whole_point
 
   !===================================================================!
-  ! Returns a field on the whole's points restricted to the part's, by
-  ! partition_data along the relation the cut wrote: the field's every
-  ! component at every point of the part, the halo's too
+  ! Returns the many-to-one correspondence of the part's points to the
+  ! whole's, the one the cut wrote: each part point's image its whole
+  ! point
+  !===================================================================!
+
+  function part_in_whole(this) result(along)
+
+    class(exchange), intent(in) :: this
+    type(many_to_one)           :: along
+
+    integer :: point
+
+    along = many_to_one(of=[(this % rel % global_index(point, .true.), point = 1, this % part_points % num_vertices())], &
+         & from=finite_set(this % part_points % vertex_set(), this % part_points % num_vertices()), &
+         & to=finite_set(this % points % vertex_set(), this % points % num_vertices()))
+
+  end function part_in_whole
+
+  !===================================================================!
+  ! Returns a field on the whole's points decomposed onto the part's:
+  ! the field's every component at every point of the part, the halo's
+  ! too, each its whole point's value
   !===================================================================!
 
   function restricted(this, whole) result(local)
@@ -764,17 +784,14 @@ contains
     type(stored_field), intent(in) :: whole
     type(stored_field)             :: local
 
-    type(prescribed_partitioner) :: cut
-    type(set_store)           :: sets
+    type(decomposition)       :: decompose
     class(field), allocatable :: part_data
 
     if (this % identity) then
        local = whole
        return
     end if
-    call carriers_described(this, sets)
-    cut = prescribed_partitioner(this % images, part=this % image, rank=this % owner(1::this % width))
-    call cut % partition_data(this % rel, this % points, whole, this % part_points, sets, part_data)
+    call decompose % apply(whole, along=part_in_whole(this), to=part_data)
     select type (part_data)
     type is (stored_field)
        local = part_data
@@ -810,9 +827,10 @@ contains
 
   !===================================================================!
   ! Returns the whole vector of the parts' owned entries: each part's
-  ! vector a field on its points, its owned values on the whole's
-  ! points by assemble_data along the relation the cut wrote, and the
-  ! parts' fields summed over the images
+  ! vector a field on its points, assembled onto the whole's points
+  ! along the correspondence the cut wrote, an owned point of share one
+  ! and a halo point of share zero, and the parts' fields summed over
+  ! the images
   !===================================================================!
 
   function assembled(this, x) result(y)
@@ -821,44 +839,28 @@ contains
     real(dp)             , intent(in) :: x(:)
     real(dp), allocatable             :: y(:)
 
-    type(assembler)           :: restore
-    type(set_store)           :: sets
+    type(assembly)            :: restore
     type(stored_field)        :: local
     class(field), allocatable :: whole
+    integer                   :: point
 
     if (this % identity) then
        y = x
        return
     end if
-    call carriers_described(this, sets)
     local = stored_field('unknowns', this % part_points % vertex_set(), this % part_points % num_vertices(), &
          & num_components=this % width)
     call local % set_real_vector(x)
-    restore = assembler()
-    call restore % assemble_data(this % rel, this % part_points, local, this % points, sets, whole)
+
+    ! The shares: one for a point this part owns, zero for its halo
+    restore % share = [(merge(1.0_dp, 0.0_dp, .not. this % rel % has_part_relation() .or. &
+         & this % rel % owner_part(point, .true.) == this % rel % part_id()), &
+         & point = 1, this % part_points % num_vertices())]
+    call restore % apply(local, along=part_in_whole(this), to=whole)
     call whole % real_vector(y)
     if (this % images > 1) call co_sum(y)
 
   end function assembled
-
-  !===================================================================!
-  ! Describes the carriers of the whole's points and the part's, the
-  ! domains a field on either is placed on, in a set store
-  !===================================================================!
-
-  subroutine carriers_described(this, sets)
-
-    class(exchange), intent(in)    :: this
-    type(set_store), intent(inout) :: sets
-
-    call sets % bind(this % points % vertex_set(), counted_set_representation(this % points % num_vertices()))
-    call sets % bind(this % points % edge_set(), counted_set_representation(this % points % num_edges()))
-    call sets % bind(this % part_points % vertex_set(), &
-         & counted_set_representation(this % part_points % num_vertices()))
-    call sets % bind(this % part_points % edge_set(), &
-         & counted_set_representation(this % part_points % num_edges()))
-
-  end subroutine carriers_described
 
   !===================================================================!
   ! Returns the triples of an operator on the whole restricted to the

@@ -168,6 +168,9 @@ contains
        lo = (source - 1) * num_components
        hi = (t - 1) * num_components
        if (additivity == ADDITIVITY_INTENSIVE .and. present(share)) then
+          ! a source of share zero, a copy its target does not count,
+          ! is skipped and never multiplied, whatever its value
+          if (share(source) == 0.0_dp) cycle
           target_values(hi + 1 : hi + num_components) = target_values(hi + 1 : hi + num_components) &
                & + share(source) * source_values(lo + 1 : lo + num_components)
        else

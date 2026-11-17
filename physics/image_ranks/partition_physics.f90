@@ -25,6 +25,18 @@
 ! The memory missed its prediction: 3.71 entries a degree of freedom,
 ! 26 for a point's 7 unknowns, since a row of the representation laws
 ! reads two to four unknowns, not a point's block and its neighbours'.
+! The stride decomposed by function: without the clamped ends' laws it
+! is 7, so no unknown of a face is copied at the points, against the
+! prediction of 5; with the law of first order in time it is 6, so one
+! of the 7 is w_t and the rest w and its representation along x.
+!
+! The relaxation rounded (rounded_owners), predicted before the run:
+! point 5 to image 2 and point 13 to image 3, point 9 split in half,
+! its centre at C_2, to image 3 by the half-open interval; the loads
+! 28, 28, 35, 28, each within w = 7 of 29.75, and E = 1788.5 against
+! the relaxed 1770.125, 1.04 per cent; as printed. On the speeds,
+! not predicted, the loads 21, 49, 28, 21 and E 1433.25 against
+! 1416.1, 1.2 per cent.
 !=====================================================================!
 
 program partition_physics

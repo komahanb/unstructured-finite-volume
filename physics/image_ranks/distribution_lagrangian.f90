@@ -32,7 +32,8 @@ module distribution_lagrangian
   use operation_minimization  , only : discrete_minimizer
   use distribution_inputs     , only : physics_lagrangian, solver_lagrangian, hardware_lagrangian
   use distribution_catalogue  , only : ranked_image, any_design, any_objective, any_constraint, &
-       &                               cut_position, load_energy, density_law, share_bound, level_set_cuts
+       &                               cut_position, load_energy, density_law, share_bound, level_set_cuts, &
+       &                               rounded_owners, point_weights
 
   implicit none
 
@@ -99,7 +100,8 @@ contains
     real(dp)                    , allocatable :: starts(:), added(:)
     character(len=16)           , allocatable :: names(:)
     real(dp)                    , allocatable :: start(:), found(:), cut(:), share(:), mu(:), time(:), view(:)
-    real(dp)                    , allocatable :: partition_values(:)
+    real(dp)                    , allocatable :: partition_values(:), w(:), whole(:), relaxed_loads(:)
+    integer                     , allocatable :: owners(:)
     character(len=16)           :: label
     real(dp)                    :: N
     integer                     :: P, owner, r, k, j, b, m, partition_count
@@ -254,6 +256,17 @@ contains
           view = level_set_cuts(L_rho % physics % demand, shares_of(partition_values), time)
           write(*,'(a,*(f10.4))')  '   cuts by the field view     ', view
           write(*,'(a,es10.3)')    '   |field view - cuts|        ', maxval(abs(view - found))
+
+          ! the relaxation rounded: each point's image, the loads, and
+          ! the energy against the relaxed plan's, both of the loads over
+          ! the capacities, n_r^2 / (2 c_r) summed over the images
+          owners = rounded_owners(L_rho % physics % demand, shares_of(partition_values), time)
+          w      = point_weights(L_rho % physics % demand)
+          whole  = [(sum(w, mask=owners == r), r = 1, P)]
+          relaxed_loads = cut(1:P) - cut(0:P - 1)
+          write(*,'(a,*(i1))')     '   image of each point, rounded ', owners
+          write(*,'(a,*(f10.4))')  '   loads, rounded             ', whole
+          write(*,'(a,2f12.4)')    '   E rounded, E relaxed       ', energy_of(whole), energy_of(relaxed_loads)
        end if
        if (any(mu /= 0.0_dp)) write(*,'(a,*(f10.4))') '   mu by image               ', mu
        do m = 1, size(designs)
@@ -288,6 +301,15 @@ contains
     if (present(owned))     owned     = share
 
   contains
+
+    ! the energy of loads n over the machine's capacities, an image of
+    ! no capacity and no load adding nothing
+    real(dp) function energy_of(n)
+      real(dp), intent(in) :: n(:)
+      real(dp)             :: c(size(n))
+      c         = L_rho % hardware % supply % image_capacities()
+      energy_of = sum(n * n / (2.0_dp * c), mask=c > 0.0_dp)
+    end function energy_of
 
     ! the shares f_kr of the design's values, image P's the rest
     function shares_of(values) result(f)

@@ -107,7 +107,7 @@ module distribution_catalogue
   public :: design_variable, any_design, classification
   public :: cut_position, incidence_share, time_bound, image_frequency
   public :: load_energy, exchange_volume, migration_cost, phase_energy, makespan, edge_exposure
-  public :: level_set_cuts
+  public :: level_set_cuts, rounded_owners, point_weights
   public :: density_law, share_bound, pinned_cut, memory_capacity, undivided_body, absent_image, image_time, power_cap
 
   !-------------------------------------------------------------------!
@@ -1578,6 +1578,48 @@ contains
     end do
 
   end function level_set_cuts
+
+  !===================================================================!
+  ! Returns the image of each point, the relaxation rounded: a point's
+  ! place on the capacity axis is rho at its centre, (rho_(k-1) +
+  ! rho_k) / 2, and its image the r whose half-open interval [C_(r-1),
+  ! C_r) holds it, so that round o relax = id on a plan whose points
+  ! lie whole on their images; a split point goes to the image of its
+  ! centre. An image of no load has an empty interval and no point.
+  !===================================================================!
+
+  function rounded_owners(program, f, time) result(owner)
+
+    type(program_demand), intent(in) :: program
+    real(dp)            , intent(in) :: f(:, :), time(:)
+    integer, allocatable             :: owner(:)
+
+    real(dp), allocatable :: w(:), capacity(:), rho(:), level(:)
+    integer               :: k, r, P
+
+    ! each point's capacity and rho, its cumulative sum
+    P = size(time)
+    w = point_weights(program)
+    allocate(capacity(size(w)), rho(0:size(w)), level(P - 1), owner(size(w)))
+    capacity = 0.0_dp
+    do r = 1, P
+       if (time(r) > 0.0_dp) capacity = capacity + w * f(:, r) / time(r)
+    end do
+    rho(0) = 0.0_dp
+    do k = 1, size(w)
+       rho(k) = rho(k - 1) + capacity(k)
+    end do
+
+    ! the levels C_r, and the interval of each point's centre
+    level = 0.0_dp
+    do r = 1, P - 1
+       level(r:) = level(r:) + merge(sum(w * f(:, r)) / time(r), 0.0_dp, time(r) > 0.0_dp)
+    end do
+    do k = 1, size(w)
+       owner(k) = 1 + count(level <= (rho(k - 1) + rho(k)) / 2.0_dp)
+    end do
+
+  end function rounded_owners
 
   !===================================================================!
   ! Returns the shares f_kr the solution found, image P's the rest, from

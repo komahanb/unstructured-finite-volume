@@ -75,14 +75,14 @@ contains
   ! Decomposition pulls a target's value back to its preimage, x_s =
   ! a_s u_image(s); assembly pushes the sources' values forward to
   ! their image, u_t = sum over the preimage of b_s x_s. The weights
-  ! are read from the field's additivity and the share h_s of each
+  ! are read from the field's additivity and the proportion h_s of each
   ! source in its target, 1 / multiplicity unless given:
   !
   !      additivity     a_s     b_s     decompose      assemble
   !      intensive      1       h_s     copy           weighted mean
   !      extensive      h_s     1       split          sum
   !
-  ! The shares of a preimage sum to one, so assembly after
+  ! The proportions of a preimage sum to one, so assembly after
   ! decomposition is the identity in both rows; swapping a and b is the
   ! transpose, the copy against the sum and the split against the mean.
   !
@@ -102,13 +102,13 @@ contains
   ! written once.
   !===================================================================!
 
-  pure subroutine decompose_values(along, additivity, num_components, target_values, source_values, share)
+  pure subroutine decompose_values(along, additivity, num_components, target_values, source_values, proportions)
 
     class(many_to_one)   , intent(in)           :: along
     integer              , intent(in)           :: additivity, num_components
     real(dp)             , intent(in)           :: target_values(:)
     real(dp), allocatable, intent(out)          :: source_values(:)
-    real(dp)             , intent(in), optional :: share(:)
+    real(dp)             , intent(in), optional :: proportions(:)
 
     integer :: source, t, lo, hi
 
@@ -125,10 +125,10 @@ contains
        hi = (t - 1) * num_components
        source_values(lo + 1 : lo + num_components) = target_values(hi + 1 : hi + num_components)
 
-       ! An extensive value split by the source's share
+       ! An extensive value split by the source's proportion
        if (additivity == ADDITIVITY_EXTENSIVE) then
-          if (present(share)) then
-             source_values(lo + 1 : lo + num_components) = source_values(lo + 1 : lo + num_components) * share(source)
+          if (present(proportions)) then
+             source_values(lo + 1 : lo + num_components) = source_values(lo + 1 : lo + num_components) * proportions(source)
           else
              source_values(lo + 1 : lo + num_components) = source_values(lo + 1 : lo + num_components) &
                   & / real(along % multiplicity(t), dp)
@@ -146,13 +146,13 @@ contains
   ! decompose_values.
   !===================================================================!
 
-  pure subroutine assemble_values(along, additivity, num_components, source_values, target_values, share)
+  pure subroutine assemble_values(along, additivity, num_components, source_values, target_values, proportions)
 
     class(many_to_one)   , intent(in)           :: along
     integer              , intent(in)           :: additivity, num_components
     real(dp)             , intent(in)           :: source_values(:)
     real(dp), allocatable, intent(out)          :: target_values(:)
-    real(dp)             , intent(in), optional :: share(:)
+    real(dp)             , intent(in), optional :: proportions(:)
 
     integer :: source, t, lo, hi
 
@@ -161,26 +161,26 @@ contains
     end if
     allocate(target_values(along % num_targets() * num_components), source=0.0_dp)
 
-    ! Each target the sum of its preimage, weighted by the shares where
-    ! the field is intensive and the shares are given
+    ! Each target the sum of its preimage, weighted by the proportions
+    ! where the field is intensive and the proportions are given
     do source = 1, along % num_sources()
        t  = along % image(source)
        lo = (source - 1) * num_components
        hi = (t - 1) * num_components
-       if (additivity == ADDITIVITY_INTENSIVE .and. present(share)) then
-          ! a source of share zero, a copy its target does not count,
+       if (additivity == ADDITIVITY_INTENSIVE .and. present(proportions)) then
+          ! a source of proportion zero, a copy its target does not count,
           ! is skipped and never multiplied, whatever its value
-          if (share(source) == 0.0_dp) cycle
+          if (proportions(source) == 0.0_dp) cycle
           target_values(hi + 1 : hi + num_components) = target_values(hi + 1 : hi + num_components) &
-               & + share(source) * source_values(lo + 1 : lo + num_components)
+               & + proportions(source) * source_values(lo + 1 : lo + num_components)
        else
           target_values(hi + 1 : hi + num_components) = target_values(hi + 1 : hi + num_components) &
                & + source_values(lo + 1 : lo + num_components)
        end if
     end do
 
-    ! The equal shares of an intensive field, the mean of each preimage
-    if (additivity == ADDITIVITY_INTENSIVE .and. .not. present(share)) then
+    ! The equal proportions of an intensive field, the mean of each preimage
+    if (additivity == ADDITIVITY_INTENSIVE .and. .not. present(proportions)) then
        do t = 1, along % num_targets()
           if (along % multiplicity(t) > 0) then
              target_values((t - 1) * num_components + 1 : t * num_components) = &

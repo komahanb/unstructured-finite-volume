@@ -35,7 +35,7 @@ program test_graph_field_transport
   use relation_share_whole, only : share_whole_relation
   use relation_correspondence, only : many_to_one
   use map_set, only : finite_set
-  use transform_correspondence, only : correspondence_transfer, decomposition, assembly
+  use transform_correspondence, only : correspondence_transfer, disassembly
   use field_calculus   , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
   implicit none
   type(share_whole_relation) :: rel
@@ -292,10 +292,10 @@ contains
   end subroutine check_empty
 
   !===================================================================!
-  ! The transfer along a correspondence: six pieces onto three wholes,
+  ! The transfer in accordance with a correspondence: six parts of three wholes,
   ! two pieces a whole. On an intensive field the assembly inverts the
-  ! decomposition; on an extensive field the assembly is the transpose
-  ! of the intensive decomposition; and the converse of the converse
+  ! disassembly; on an extensive field the assembly is the transpose
+  ! of the intensive disassembly; and the converse of the converse
   ! is the transfer it started from.
   !===================================================================!
 
@@ -305,7 +305,7 @@ contains
 
     type(stored_directed_graph)   :: pieces, wholes, pair, one
     type(many_to_one)             :: ownership, halves
-    type(decomposition)           :: split_by_share
+    type(stored_field)            :: quarters
     class(correspondence_transfer), allocatable :: decompose, assemble, again
     class(field), allocatable     :: on_pieces, on_wholes
     type(stored_field)            :: state, mass, contribution
@@ -316,17 +316,17 @@ contains
     wholes    = stored_directed_graph(3, tails=[integer ::], heads=[integer ::])
     ownership = many_to_one(of=[1, 1, 2, 2, 3, 3], from=finite_set(pieces % vertex_set(), 6), &
          & to=finite_set(wholes % vertex_set(), 3))
-    allocate(decompose, source=decomposition())
+    allocate(decompose, source=disassembly())
     assemble = decompose % converse()
 
     ! An intensive field is copied, and its mean returns it
     state = stored_field('temperature', wholes % vertex_set(), 3, additivity=ADDITIVITY_INTENSIVE)
     call state % set_real_vector([300.0_dp, 10.0_dp, 7.0_dp])
-    call decompose % apply(state, along=ownership, to=on_pieces)
+    call decompose % apply(state, into=on_pieces, connectivity=ownership)
     call on_pieces % real_vector(v)
     call report(all(v == [300.0_dp, 300.0_dp, 10.0_dp, 10.0_dp, 7.0_dp, 7.0_dp]), &
          & "an intensive field is copied to every piece of its whole", nfail)
-    call assemble % apply(on_pieces, along=ownership, to=on_wholes)
+    call assemble % apply(on_pieces, into=on_wholes, connectivity=ownership)
     call on_wholes % real_vector(v)
     call report(all(v == [300.0_dp, 10.0_dp, 7.0_dp]), &
          & "and its assembly, the mean, returns it: the inverse", nfail)
@@ -334,23 +334,23 @@ contains
     ! An extensive field is split, and its sum returns it
     mass = stored_field('mass', wholes % vertex_set(), 3, additivity=ADDITIVITY_EXTENSIVE)
     call mass % set_real_vector([8.0_dp, 4.0_dp, 6.0_dp])
-    call decompose % apply(mass, along=ownership, to=on_pieces)
+    call decompose % apply(mass, into=on_pieces, connectivity=ownership)
     call on_pieces % real_vector(v)
     call report(all(v == [4.0_dp, 4.0_dp, 2.0_dp, 2.0_dp, 3.0_dp, 3.0_dp]), &
          & "an extensive field is split among the pieces of its whole", nfail)
     call report(sum(v) == 18.0_dp, "splitting conserves the total: 8 + 4 + 6 = 18 on the pieces", nfail)
-    call assemble % apply(on_pieces, along=ownership, to=on_wholes)
+    call assemble % apply(on_pieces, into=on_wholes, connectivity=ownership)
     call on_wholes % real_vector(v)
     call report(all(v == [8.0_dp, 4.0_dp, 6.0_dp]), &
          & "and its assembly, the sum, returns it", nfail)
 
     ! The transpose: <x, C u> = <S x, u>, x extensive on the pieces and
     ! u intensive on the wholes, both 1047
-    call decompose % apply(state, along=ownership, to=on_pieces)
+    call decompose % apply(state, into=on_pieces, connectivity=ownership)
     call on_pieces % real_vector(cu)
     contribution = stored_field('contribution', pieces % vertex_set(), 6, additivity=ADDITIVITY_EXTENSIVE)
     call contribution % set_real_vector([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp, 5.0_dp, 6.0_dp])
-    call assemble % apply(contribution, along=ownership, to=on_wholes)
+    call assemble % apply(contribution, into=on_wholes, connectivity=ownership)
     call on_wholes % real_vector(sx)
     call report(sum(sx) == 21.0_dp, "summing conserves the total: 1 + ... + 6 = 21 on the wholes", nfail)
     call report(abs(dot_product([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp, 5.0_dp, 6.0_dp], cu) &
@@ -360,19 +360,19 @@ contains
     ! The count law: the copies of a state, summed as an extensive
     ! field, count the pieces of each whole, S C = D: 300 on two pieces
     ! sums to 600
-    call decompose % apply(state, along=ownership, to=on_pieces)
+    call decompose % apply(state, into=on_pieces, connectivity=ownership)
     call on_pieces % real_vector(cu)
     contribution = stored_field('copies', pieces % vertex_set(), 6, additivity=ADDITIVITY_EXTENSIVE)
     call contribution % set_real_vector(cu)
-    call assemble % apply(contribution, along=ownership, to=on_wholes)
+    call assemble % apply(contribution, into=on_wholes, connectivity=ownership)
     call on_wholes % real_vector(v)
     call report(all(v == [600.0_dp, 20.0_dp, 14.0_dp]), &
          & "summing the copies counts the pieces: S C = D, 300 on two pieces sums to 600", nfail)
 
-    ! The converse of the converse is a decomposition again
+    ! The converse of the converse is a disassembly again
     again = assemble % converse()
     select type (again)
-    type is (decomposition)
+    type is (disassembly)
        call report(.true., "the converse of the converse is the transfer it started from", nfail)
     class default
        call report(.false., "the converse of the converse is the transfer it started from", nfail)
@@ -383,23 +383,21 @@ contains
     pair   = stored_directed_graph(2, tails=[integer ::], heads=[integer ::])
     one    = stored_directed_graph(1, tails=[integer ::], heads=[integer ::])
     halves = many_to_one(of=[1, 1], from=finite_set(pair % vertex_set(), 2), to=finite_set(one % vertex_set(), 1))
-    split_by_share % share = [0.25_dp, 0.75_dp]
-    deallocate(decompose, assemble)
-    allocate(decompose, source=split_by_share)
-    assemble = decompose % converse()
+    quarters = stored_field('proportions', pair % vertex_set(), 2)
+    call quarters % set_real_vector([0.25_dp, 0.75_dp])
     state = stored_field('temperature', one % vertex_set(), 1, additivity=ADDITIVITY_INTENSIVE)
     call state % set_real_vector([300.0_dp])
-    call decompose % apply(state, along=halves, to=on_pieces)
-    call assemble % apply(on_pieces, along=halves, to=on_wholes)
+    call decompose % apply(state, into=on_pieces, connectivity=halves, proportions=quarters)
+    call assemble % apply(on_pieces, into=on_wholes, connectivity=halves, proportions=quarters)
     call on_wholes % real_vector(v)
     call report(abs(v(1) - 300.0_dp) < 1.0e-12_dp * 300.0_dp, &
          & "a temperature shared a quarter and three quarters assembles to itself", nfail)
     mass = stored_field('mass', one % vertex_set(), 1, additivity=ADDITIVITY_EXTENSIVE)
     call mass % set_real_vector([8.0_dp])
-    call decompose % apply(mass, along=halves, to=on_pieces)
+    call decompose % apply(mass, into=on_pieces, connectivity=halves, proportions=quarters)
     call on_pieces % real_vector(v)
     call report(all(v == [2.0_dp, 6.0_dp]), "a mass of 8 shared so splits into 2 and 6", nfail)
-    call assemble % apply(on_pieces, along=halves, to=on_wholes)
+    call assemble % apply(on_pieces, into=on_wholes, connectivity=halves, proportions=quarters)
     call on_wholes % real_vector(v)
     call report(all(v == [8.0_dp]), "and sums back to 8", nfail)
 
@@ -409,7 +407,7 @@ contains
     ! 5 x 4 = 20 is the cells' contents 2 x 1 + 6 x 3
     state = stored_field('density', pair % vertex_set(), 2, additivity=ADDITIVITY_INTENSIVE)
     call state % set_real_vector([2.0_dp, 6.0_dp])
-    call assemble % apply(state, along=halves, to=on_wholes)
+    call assemble % apply(state, into=on_wholes, connectivity=halves, proportions=quarters)
     call on_wholes % real_vector(v)
     call report(abs(v(1) * 4.0_dp - (2.0_dp * 1.0_dp + 6.0_dp * 3.0_dp)) < 1.0e-12_dp * 20.0_dp, &
          & "volume shares make the mean the conservative average: 5 x 4 = 2 x 1 + 6 x 3", nfail)

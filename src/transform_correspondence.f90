@@ -1,34 +1,38 @@
 !=====================================================================!
-! Module that states the transfer along a correspondence: a field
-! moved from one of its two sets to the other, read as
+! Module that states the transfer along a correspondence, read as the
+! user's two sentences:
 !
-!      call decomposition % apply(whole, along=ownership, to=part)
-!      call assembly      % apply(part,  along=ownership, to=whole)
+!      disassemble the whole into parts, in accordance with the
+!      specified connectivity and proportions
 !
-! The correspondence is always the many-to-one, from the pieces to the
-! whole; the direction belongs to the transfer, never to the
-! correspondence, so that it is stated in one place only.
+!      assemble the parts into the whole, in accordance with the
+!      specified connectivity and proportions
 !
-!      decomposition    the codomain to the domain: each source its
-!                       image's value, copied, or split by its share
-!      assembly         the domain to the codomain: each target its
-!                       preimage's values, by the weighted mean, or by
-!                       the sum
+!      call disassemble % apply(whole, into=parts, connectivity=ownership, proportions=p)
+!      call assemble    % apply(parts, into=whole, connectivity=ownership, proportions=p)
+!
+! The connectivity is a many-to-one correspondence, from the parts to
+! the whole; it is the pattern of the transfer, and the proportions its
+! coefficients. The direction belongs to the transfer, never to the
+! connectivity, so that it is stated in one place only.
+!
+!      disassembly   each part its whole's value, copied, or split by
+!                    its proportion
+!      assembly      each whole its parts' values, by the weighted mean,
+!                    or by the sum
 !
 ! The field states its additivity, and the weights follow from it and
-! the shares (transform_structure). The converse of a decomposition is
-! the assembly with the same shares, and the converse of that is the
-! decomposition again:
+! the proportions (transform_structure). The proportions of all the
+! copies of a whole, on every processing image, sum to one, so that the
+! assembly is the sum over the images of each image's weighted sum, for
+! every connectivity: a part on one image, a halo copy of
+! proportion zero, a value repeated on every image of proportion one
+! over their number. On more than one image the proportions are
+! therefore required.
 !
-!      on an intensive field   assemble(decompose(u)) = u, the inverse
-!      on an extensive field   <x, C u> = <S x, u>, the transpose
-!
-! so that one converse gives the round trip of a state and the adjoint
-! of its contributions.
-!
-! What is not here: the sum over the processing images. Whether the
-! sources of a correspondence lie on separate images is a fact of the
-! partition's correspondence, stated with it.
+! The converse of a disassembly is an assembly, and the converse of
+! that is the disassembly again: on an intensive field the assembly
+! inverts the disassembly; on an extensive field it is its transpose.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -46,7 +50,7 @@ module transform_correspondence
 
   private
 
-  public :: correspondence_transfer, decomposition, assembly
+  public :: correspondence_transfer, disassembly, assembly
 
   !-------------------------------------------------------------------!
   ! Type that models the transfer along a correspondence: one act,
@@ -61,13 +65,15 @@ module transform_correspondence
 
   abstract interface
 
-     ! source -> to, along a many-to-one correspondence
-     subroutine apply_interface(this, source, along, to)
+     ! the source into a field on the other set, in accordance with the
+     ! connectivity and the proportions
+     subroutine apply_interface(this, source, into, connectivity, proportions)
        import :: correspondence_transfer, field, correspondence
-       class(correspondence_transfer), intent(in)  :: this
-       class(field)                  , intent(in)  :: source
-       class(correspondence)         , intent(in)  :: along
-       class(field), allocatable     , intent(out) :: to
+       class(correspondence_transfer), intent(in)           :: this
+       class(field)                  , intent(in)           :: source
+       class(field), allocatable     , intent(out)          :: into
+       class(correspondence)         , intent(in)           :: connectivity
+       class(field)                  , intent(in), optional :: proportions
      end subroutine apply_interface
 
      ! the same transfer, read the other way
@@ -80,24 +86,20 @@ module transform_correspondence
   end interface
 
   !-------------------------------------------------------------------!
-  ! Type that models the decomposition: the whole's values to the
-  ! pieces, each piece's share of its whole one unless given
+  ! Type that models the disassembly: the whole into its parts
   !-------------------------------------------------------------------!
 
-  type, extends(correspondence_transfer) :: decomposition
-     real(dp), allocatable :: share(:)
+  type, extends(correspondence_transfer) :: disassembly
    contains
-     procedure :: apply    => decomposition_apply
-     procedure :: converse => decomposition_converse
-  end type decomposition
+     procedure :: apply    => disassembly_apply
+     procedure :: converse => disassembly_converse
+  end type disassembly
 
   !-------------------------------------------------------------------!
-  ! Type that models the assembly: the pieces' values to the whole,
-  ! with the same shares as the decomposition it is the converse of
+  ! Type that models the assembly: the parts into their whole
   !-------------------------------------------------------------------!
 
   type, extends(correspondence_transfer) :: assembly
-     real(dp), allocatable :: share(:)
    contains
      procedure :: apply    => assembly_apply
      procedure :: converse => assembly_converse
@@ -106,135 +108,147 @@ module transform_correspondence
 contains
 
   !===================================================================!
-  ! Decomposes a field on the codomain onto the domain: each source its
-  ! image's value, copied for an intensive field and split by its share
-  ! for an extensive one
+  ! Disassembles a field on the whole into its parts: each part its
+  ! whole's value, copied for an intensive field and split by its
+  ! proportion for an extensive one
   !===================================================================!
 
-  subroutine decomposition_apply(this, source, along, to)
+  subroutine disassembly_apply(this, source, into, connectivity, proportions)
 
-    class(decomposition)     , intent(in)  :: this
-    class(field)             , intent(in)  :: source
-    class(correspondence)    , intent(in)  :: along
-    class(field), allocatable, intent(out) :: to
+    class(disassembly)       , intent(in)           :: this
+    class(field)             , intent(in)           :: source
+    class(field), allocatable, intent(out)          :: into
+    class(correspondence)    , intent(in)           :: connectivity
+    class(field)             , intent(in), optional :: proportions
 
     type(stored_field)    :: out
-    type(finite_set)      :: set
-    real(dp), allocatable :: target_values(:), source_values(:)
+    type(finite_set)      :: parts
+    real(dp), allocatable :: whole_values(:), part_values(:), weights(:)
 
-    select type (along)
+    associate (u1 => this); end associate
+
+    select type (connectivity)
     class is (many_to_one)
        select type (source)
        class is (stored_field)
 
           ! The whole's values, one entry a target
-          if (source % num_entries() /= along % num_targets()) then
-             error stop 'decomposition: the field is not on the codomain of the correspondence'
+          if (source % num_entries() /= connectivity % num_targets()) then
+             error stop 'disassembly: the field is not on the whole of the connectivity'
           end if
-          call source % real_vector(target_values)
+          call source % real_vector(whole_values)
 
-          ! Each source its image's value, by the field's additivity
-          if (allocated(this % share)) then
-             call decompose_values(along, source % additivity(), source % num_components(), &
-                  & target_values, source_values, this % share)
+          ! Each part its whole's value, by the field's additivity
+          if (present(proportions)) then
+             call proportions % real_vector(weights)
+             call decompose_values(connectivity, source % additivity(), source % num_components(), &
+                  & whole_values, part_values, weights)
           else
-             call decompose_values(along, source % additivity(), source % num_components(), &
-                  & target_values, source_values)
+             call decompose_values(connectivity, source % additivity(), source % num_components(), &
+                  & whole_values, part_values)
           end if
 
-          ! The field on the domain, named and measured as the whole's
-          set = along % domain()
-          out = stored_field(source % name(), set % identity(), set % num_members(), &
+          ! The field on the parts, named and measured as the whole's
+          parts = connectivity % domain()
+          out = stored_field(source % name(), parts % identity(), parts % num_members(), &
                & num_components=source % num_components(), unit_name=source % units(), &
                & additivity=source % additivity())
-          call out % set_real_vector(source_values)
-          allocate(to, source=out)
+          call out % set_real_vector(part_values)
+          allocate(into, source=out)
 
        class default
-          error stop 'decomposition: the field is not a stored_field'
+          error stop 'disassembly: the field is not a stored_field'
        end select
     class default
-       error stop 'decomposition: the correspondence is not many_to_one'
+       error stop 'disassembly: the connectivity is not many_to_one'
     end select
 
-  end subroutine decomposition_apply
+  end subroutine disassembly_apply
 
   !===================================================================!
-  ! Returns the converse of a decomposition: the assembly with the same
-  ! shares
+  ! Returns the converse of a disassembly: an assembly
   !===================================================================!
 
-  function decomposition_converse(this) result(dual)
+  function disassembly_converse(this) result(dual)
 
-    class(decomposition), intent(in)            :: this
+    class(disassembly), intent(in)              :: this
     class(correspondence_transfer), allocatable :: dual
 
-    ! The mirror, built in place, with the same shares
+    associate (u1 => this); end associate
     allocate(assembly :: dual)
-    select type (dual)
-    type is (assembly)
-       if (allocated(this % share)) dual % share = this % share
-    end select
 
-  end function decomposition_converse
+  end function disassembly_converse
 
   !===================================================================!
-  ! Assembles a field on the domain onto the codomain: each target the
-  ! weighted mean of its preimage for an intensive field, their sum for
-  ! an extensive one; a target with an empty preimage zero
+  ! Assembles a field on the parts into their whole: on each image the
+  ! weighted mean of an intensive field, the sum of an extensive one,
+  ! and then the sum over the images; a whole with no part zero
   !===================================================================!
 
-  subroutine assembly_apply(this, source, along, to)
+  subroutine assembly_apply(this, source, into, connectivity, proportions)
 
-    class(assembly)          , intent(in)  :: this
-    class(field)             , intent(in)  :: source
-    class(correspondence)    , intent(in)  :: along
-    class(field), allocatable, intent(out) :: to
+    class(assembly)          , intent(in)           :: this
+    class(field)             , intent(in)           :: source
+    class(field), allocatable, intent(out)          :: into
+    class(correspondence)    , intent(in)           :: connectivity
+    class(field)             , intent(in), optional :: proportions
 
     type(stored_field)    :: out
-    type(finite_set)      :: set
-    real(dp), allocatable :: source_values(:), target_values(:)
+    type(finite_set)      :: whole
+    real(dp), allocatable :: part_values(:), whole_values(:), weights(:)
 
-    select type (along)
+    associate (u1 => this); end associate
+
+    ! On several images the proportions must count every copy
+    if (num_images() > 1 .and. .not. present(proportions)) then
+       error stop 'assembly: on more than one image the proportions of the copies on every image are required'
+    end if
+
+    select type (connectivity)
     class is (many_to_one)
        select type (source)
        class is (stored_field)
 
-          ! The pieces' values, one entry a source
-          if (source % num_entries() /= along % num_sources()) then
-             error stop 'assembly: the field is not on the domain of the correspondence'
+          ! The parts' values, one entry a source
+          if (source % num_entries() /= connectivity % num_sources()) then
+             error stop 'assembly: the field is not on the parts of the connectivity'
           end if
-          call source % real_vector(source_values)
+          call source % real_vector(part_values)
 
-          ! Each target its preimage's values, by the field's additivity
-          if (allocated(this % share)) then
-             call assemble_values(along, source % additivity(), source % num_components(), &
-                  & source_values, target_values, this % share)
+          ! Each whole its parts' values on this image, by the field's
+          ! additivity
+          if (present(proportions)) then
+             call proportions % real_vector(weights)
+             call assemble_values(connectivity, source % additivity(), source % num_components(), &
+                  & part_values, whole_values, weights)
           else
-             call assemble_values(along, source % additivity(), source % num_components(), &
-                  & source_values, target_values)
+             call assemble_values(connectivity, source % additivity(), source % num_components(), &
+                  & part_values, whole_values)
           end if
 
-          ! The field on the codomain, named and measured as the pieces'
-          set = along % codomain()
-          out = stored_field(source % name(), set % identity(), set % num_members(), &
+          ! The sum over the images, the proportions of every copy
+          ! summing to one
+          if (num_images() > 1) call co_sum(whole_values)
+
+          ! The field on the whole, named and measured as the parts'
+          whole = connectivity % codomain()
+          out = stored_field(source % name(), whole % identity(), whole % num_members(), &
                & num_components=source % num_components(), unit_name=source % units(), &
                & additivity=source % additivity())
-          call out % set_real_vector(target_values)
-          allocate(to, source=out)
+          call out % set_real_vector(whole_values)
+          allocate(into, source=out)
 
        class default
           error stop 'assembly: the field is not a stored_field'
        end select
     class default
-       error stop 'assembly: the correspondence is not many_to_one'
+       error stop 'assembly: the connectivity is not many_to_one'
     end select
 
   end subroutine assembly_apply
 
   !===================================================================!
-  ! Returns the converse of an assembly: the decomposition with the
-  ! same shares
+  ! Returns the converse of an assembly: a disassembly
   !===================================================================!
 
   function assembly_converse(this) result(dual)
@@ -242,12 +256,8 @@ contains
     class(assembly), intent(in)                 :: this
     class(correspondence_transfer), allocatable :: dual
 
-    ! The mirror, built in place, with the same shares
-    allocate(decomposition :: dual)
-    select type (dual)
-    type is (decomposition)
-       if (allocated(this % share)) dual % share = this % share
-    end select
+    associate (u1 => this); end associate
+    allocate(disassembly :: dual)
 
   end function assembly_converse
 

@@ -54,14 +54,15 @@
 ! themselves, the same vertex carrier, so that a field on the points
 ! (the design, the positions, the state as a tuple per point) is a
 ! field on the graph the partitioner cuts. Every such field reaches the
-! part by a decomposition and returns by an assembly, along the one
-! many-to-one correspondence of the part's points to the whole's that
+! part by a disassembly and returns by an assembly, in accordance with
+! the one many-to-one correspondence of the part's points to the whole's that
 ! the cut wrote; the vectors of the unknowns are such fields, a point's
 ! tuple its components.
 !
-!      field on P  --decomposition, along-->  field on P_p
-!      field on P  <--assembly, along--       field on P_p, owned values,
-!                                             summed over the images
+!      field on P  --disassembly-->  field on P_p
+!      field on P  <--assembly--     field on P_p, owned values, the
+!                                    proportions one for an owned point
+!                                    and zero for a halo point
 !
 ! What is not a transport: the gather, communication between
 ! neighbours, the restriction of an operator to the rows a part owns
@@ -140,7 +141,7 @@ module operation_exchange
   use view_directed_product, only : product_graph, FIRST_FACTOR
   use relation_share_whole   , only : share_whole_relation
   use transform_partitioner, only : prescribed_partitioner
-  use transform_correspondence, only : decomposition, assembly
+  use transform_correspondence, only : correspondence_transfer, disassembly
   use relation_correspondence , only : many_to_one
   use map_set                 , only : finite_set
   use operation_traversal  , only : traversal, ordered_colours, TRAVERSAL_COLOURING, TRAVERSAL_LEVEL
@@ -773,7 +774,7 @@ contains
   end function part_in_whole
 
   !===================================================================!
-  ! Returns a field on the whole's points decomposed onto the part's:
+  ! Returns a field on the whole's points disassembled into the part's:
   ! the field's every component at every point of the part, the halo's
   ! too, each its whole point's value
   !===================================================================!
@@ -784,14 +785,14 @@ contains
     type(stored_field), intent(in) :: whole
     type(stored_field)             :: local
 
-    type(decomposition)       :: decompose
+    type(disassembly)         :: disassemble
     class(field), allocatable :: part_data
 
     if (this % identity) then
        local = whole
        return
     end if
-    call decompose % apply(whole, along=part_in_whole(this), to=part_data)
+    call disassemble % apply(whole, into=part_data, connectivity=part_in_whole(this))
     select type (part_data)
     type is (stored_field)
        local = part_data
@@ -827,10 +828,10 @@ contains
 
   !===================================================================!
   ! Returns the whole vector of the parts' owned entries: each part's
-  ! vector a field on its points, assembled onto the whole's points
-  ! along the correspondence the cut wrote, an owned point of share one
-  ! and a halo point of share zero, and the parts' fields summed over
-  ! the images
+  ! vector a field on its points, assembled into the whole's points in
+  ! accordance with the correspondence the cut wrote and the
+  ! proportions, one for an owned point and zero for a halo point, the
+  ! assembly summing over the images
   !===================================================================!
 
   function assembled(this, x) result(y)
@@ -839,10 +840,11 @@ contains
     real(dp)             , intent(in) :: x(:)
     real(dp), allocatable             :: y(:)
 
-    type(assembly)            :: restore
-    type(stored_field)        :: local
-    class(field), allocatable :: whole
-    integer                   :: point
+    type(disassembly)                           :: disassemble
+    class(correspondence_transfer), allocatable :: assemble
+    type(stored_field)                          :: local, proportions
+    class(field), allocatable                   :: whole
+    integer                                     :: point
 
     if (this % identity) then
        y = x
@@ -852,13 +854,17 @@ contains
          & num_components=this % width)
     call local % set_real_vector(x)
 
-    ! The shares: one for a point this part owns, zero for its halo
-    restore % share = [(merge(1.0_dp, 0.0_dp, .not. this % rel % has_part_relation() .or. &
+    ! The proportions: one for a point this part owns, zero for its halo
+    proportions = stored_field('proportions', this % part_points % vertex_set(), this % part_points % num_vertices())
+    call proportions % set_real_vector([(merge(1.0_dp, 0.0_dp, .not. this % rel % has_part_relation() .or. &
          & this % rel % owner_part(point, .true.) == this % rel % part_id()), &
-         & point = 1, this % part_points % num_vertices())]
-    call restore % apply(local, along=part_in_whole(this), to=whole)
+         & point = 1, this % part_points % num_vertices())])
+
+    ! The assembly, the converse of the disassembly, summing over the
+    ! images itself
+    assemble = disassemble % converse()
+    call assemble % apply(local, into=whole, connectivity=part_in_whole(this), proportions=proportions)
     call whole % real_vector(y)
-    if (this % images > 1) call co_sum(y)
 
   end function assembled
 

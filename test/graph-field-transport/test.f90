@@ -34,6 +34,7 @@ program test_graph_field_transport
 
   use relation_partition, only : partition_relation
   use relation_correspondence, only : many_to_one
+  use map_set, only : finite_set
   use transform_correspondence, only : correspondence_transfer, decomposition, assembly
   use field_calculus   , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
   implicit none
@@ -313,8 +314,8 @@ contains
     ! Two pieces a whole, by identity
     pieces    = stored_directed_graph(6, tails=[integer ::], heads=[integer ::])
     wholes    = stored_directed_graph(3, tails=[integer ::], heads=[integer ::])
-    ownership = many_to_one(of=[1, 1, 2, 2, 3, 3], from=pieces % vertex_set(), to=wholes % vertex_set(), &
-         & num_targets=3)
+    ownership = many_to_one(of=[1, 1, 2, 2, 3, 3], from=finite_set(pieces % vertex_set(), 6), &
+         & to=finite_set(wholes % vertex_set(), 3))
     allocate(decompose, source=decomposition())
     assemble = decompose % converse()
 
@@ -354,6 +355,18 @@ contains
          & - dot_product(sx, [300.0_dp, 10.0_dp, 7.0_dp])) < 1.0e-12_dp * 1047.0_dp, &
          & "the sum of contributions is the transpose of the copy of a state", nfail)
 
+    ! The count law: the copies of a state, summed as an extensive
+    ! field, count the pieces of each whole, S C = D: 300 on two pieces
+    ! sums to 600
+    call decompose % apply(state, along=ownership, to=on_pieces)
+    call on_pieces % real_vector(cu)
+    contribution = stored_field('copies', pieces % vertex_set(), 6, additivity=ADDITIVITY_EXTENSIVE)
+    call contribution % set_real_vector(cu)
+    call assemble % apply(contribution, along=ownership, to=on_wholes)
+    call on_wholes % real_vector(v)
+    call report(all(v == [600.0_dp, 20.0_dp, 14.0_dp]), &
+         & "summing the copies counts the pieces: S C = D, 300 on two pieces sums to 600", nfail)
+
     ! The converse of the converse is a decomposition again
     again = assemble % converse()
     select type (again)
@@ -367,7 +380,7 @@ contains
     ! 8 splits into 2 and 6, and both return
     pair   = stored_directed_graph(2, tails=[integer ::], heads=[integer ::])
     one    = stored_directed_graph(1, tails=[integer ::], heads=[integer ::])
-    halves = many_to_one(of=[1, 1], from=pair % vertex_set(), to=one % vertex_set(), num_targets=1)
+    halves = many_to_one(of=[1, 1], from=finite_set(pair % vertex_set(), 2), to=finite_set(one % vertex_set(), 1))
     split_by_share % share = [0.25_dp, 0.75_dp]
     deallocate(decompose, assemble)
     allocate(decompose, source=split_by_share)

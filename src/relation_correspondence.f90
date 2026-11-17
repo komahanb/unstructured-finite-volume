@@ -30,11 +30,11 @@
 ! the structure and never set: one for every target in the serial
 ! case, where many_to_one is one_to_one.
 !
-! The two sets are named by their identities, as a field names its
-! domain: domain() is the set of the sources and codomain() the set of
-! the targets, each with its count as a snapshot. A correspondence made
-! from counts alone, between sets that have no identity of their own,
-! names neither.
+! The two sets are named whole, each a finite set, its identity and
+! its number of members: domain() is the set of the sources and
+! codomain() the set of the targets. A correspondence made from counts
+! alone, between sets that have no identity of their own, names
+! neither.
 !
 ! What is here: the pairs, stored once and read from either side. What
 ! is not: values. The shares of the sources, and the data moved along
@@ -45,7 +45,7 @@
 
 module relation_correspondence
 
-  use graph_fractal, only : graph
+  use map_set, only : finite_set
 
   implicit none
 
@@ -104,10 +104,10 @@ module relation_correspondence
      integer, allocatable, private :: preimage_start(:)
      integer, allocatable, private :: source_at(:)
 
-     ! The identities of the two sets, where they have one
-     type(graph), private :: source_set
-     type(graph), private :: target_set
-     logical    , private :: identified = .false.
+     ! The two sets, where they are named
+     type(finite_set), private :: source_set
+     type(finite_set), private :: target_set
+     logical         , private :: identified = .false.
 
    contains
 
@@ -178,19 +178,18 @@ contains
 
   !===================================================================!
   ! Creates the many-to-one correspondence of an image map between two
-  ! named sets: of(s) is the image of source s, from the set of the
-  ! sources, to the set of the targets, which has num_targets members
+  ! finite sets: of(s) is the image of source s, from the set of the
+  ! sources, to the set of the targets
   !===================================================================!
 
-  type(many_to_one) function create_between(of, from, to, num_targets) result(this)
+  type(many_to_one) function create_between(of, from, to) result(this)
 
-    integer    , intent(in) :: of(:)
-    type(graph), intent(in) :: from
-    type(graph), intent(in) :: to
-    integer    , intent(in) :: num_targets
+    integer         , intent(in) :: of(:)
+    class(finite_set), intent(in) :: from
+    class(finite_set), intent(in) :: to
 
-    ! The pairs, as from counts
-    this = create(of, size(of), num_targets)
+    ! The pairs, as from the counts of the two sets
+    this = create(of, from % num_members(), to % num_members())
 
     ! The sets they relate, by identity
     this % source_set = from
@@ -212,14 +211,14 @@ contains
   end function has_sets
 
   !===================================================================!
-  ! Returns the set of the sources, by identity; a correspondence made
+  ! Returns the set of the sources, named whole; a correspondence made
   ! from counts alone has none, and stops the program
   !===================================================================!
 
   function domain(this) result(set)
 
     class(many_to_one), intent(in) :: this
-    type(graph)                    :: set
+    type(finite_set)               :: set
 
     if (.not. this % identified) error stop 'many_to_one: made from counts alone, it names no domain'
     set = this % source_set
@@ -227,14 +226,14 @@ contains
   end function domain
 
   !===================================================================!
-  ! Returns the set of the targets, by identity; a correspondence made
+  ! Returns the set of the targets, named whole; a correspondence made
   ! from counts alone has none, and stops the program
   !===================================================================!
 
   function codomain(this) result(set)
 
     class(many_to_one), intent(in) :: this
-    type(graph)                    :: set
+    type(finite_set)               :: set
 
     if (.not. this % identified) error stop 'many_to_one: made from counts alone, it names no codomain'
     set = this % target_set

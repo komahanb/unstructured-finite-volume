@@ -74,6 +74,31 @@ module map_set
   private
 
   public :: set_map
+  public :: finite_set
+
+  !-------------------------------------------------------------------!
+  ! Type that models a finite set: its identity and its number of
+  ! members, together. It is stated here, beside the set map, the one
+  ! module where an identity and what describes its members meet, so
+  ! that a set can be named whole where a sentence needs it:
+  !
+  !      many_to_one(of=owner, from=cells, to=processors)
+  !
+  ! The count is a snapshot taken when the set is named, as a field
+  ! takes the count of its domain.
+  !-------------------------------------------------------------------!
+
+  type :: finite_set
+     type(graph), private :: set_identity
+     integer    , private :: count = 0
+   contains
+     procedure :: identity
+     procedure :: num_members
+  end type finite_set
+
+  interface finite_set
+     module procedure create_finite_set
+  end interface finite_set
 
   !-------------------------------------------------------------------!
   ! Type that models the extent of one set: how its members are
@@ -129,6 +154,46 @@ module map_set
   end type set_map
 
 contains
+
+  !===================================================================!
+  ! Names a finite set: its identity and its number of members
+  !===================================================================!
+
+  type(finite_set) function create_finite_set(identity, num_members) result(this)
+
+    type(graph), intent(in) :: identity
+    integer    , intent(in) :: num_members
+
+    if (num_members < 0) error stop 'finite_set: the number of members is negative'
+    this % set_identity = identity
+    this % count        = num_members
+
+  end function create_finite_set
+
+  !===================================================================!
+  ! Returns the set's identity
+  !===================================================================!
+
+  function identity(this)
+
+    class(finite_set), intent(in) :: this
+    type(graph)                   :: identity
+
+    identity = this % set_identity
+
+  end function identity
+
+  !===================================================================!
+  ! Returns the set's number of members
+  !===================================================================!
+
+  pure integer function num_members(this)
+
+    class(finite_set), intent(in) :: this
+
+    num_members = this % count
+
+  end function num_members
 
   !===================================================================!
   ! Binds a representation to a set. A set is described once: a second

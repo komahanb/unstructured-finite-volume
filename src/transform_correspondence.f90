@@ -39,6 +39,7 @@ module transform_correspondence
   use field_calculus         , only : field
   use field_stored           , only : stored_field
   use relation_correspondence, only : correspondence, many_to_one
+  use map_set                , only : finite_set
   use transform_structure    , only : decompose_values, assemble_values
 
   implicit none
@@ -118,6 +119,7 @@ contains
     class(field), allocatable, intent(out) :: to
 
     type(stored_field)    :: out
+    type(finite_set)      :: set
     real(dp), allocatable :: target_values(:), source_values(:)
 
     select type (along)
@@ -141,7 +143,8 @@ contains
           end if
 
           ! The field on the domain, named and measured as the whole's
-          out = stored_field(source % name(), along % domain(), along % num_sources(), &
+          set = along % domain()
+          out = stored_field(source % name(), set % identity(), set % num_members(), &
                & num_components=source % num_components(), unit_name=source % units(), &
                & additivity=source % additivity())
           call out % set_real_vector(source_values)
@@ -189,6 +192,7 @@ contains
     class(field), allocatable, intent(out) :: to
 
     type(stored_field)    :: out
+    type(finite_set)      :: set
     real(dp), allocatable :: source_values(:), target_values(:)
 
     select type (along)
@@ -212,7 +216,8 @@ contains
           end if
 
           ! The field on the codomain, named and measured as the pieces'
-          out = stored_field(source % name(), along % codomain(), along % num_targets(), &
+          set = along % codomain()
+          out = stored_field(source % name(), set % identity(), set % num_members(), &
                & num_components=source % num_components(), unit_name=source % units(), &
                & additivity=source % additivity())
           call out % set_real_vector(target_values)

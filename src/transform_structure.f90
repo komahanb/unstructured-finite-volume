@@ -70,7 +70,9 @@ contains
   ! Read forward, it is the restriction R: each block the sum of its
   ! members, or their mean where average is requested. Read backward,
   ! it is R^T: every member takes its block's value, the injected
-  ! prolongation. Values are num_components wide per member:
+  ! prolongation, or where average is requested that value divided by
+  ! the block's count, the transpose of the mean. Values are
+  ! num_components wide per member:
   !
   !   block_of = [1, 1, 2, 2, 2]
   !
@@ -121,6 +123,21 @@ contains
              fine((v - 1) * num_components + c) = coarse((b - 1) * num_components + c)
           end do
        end do
+
+       ! the transpose of the mean, where requested: each member its
+       ! block's value divided by the block's count
+       if (present(average)) then
+          if (average) then
+             allocate(tally(num_blocks), source=0)
+             do v = 1, nv
+                tally(block_of(v)) = tally(block_of(v)) + 1
+             end do
+             do v = 1, nv
+                fine((v - 1) * num_components + 1 : v * num_components) = &
+                     & fine((v - 1) * num_components + 1 : v * num_components) / real(tally(block_of(v)), dp)
+             end do
+          end if
+       end if
     else
        ! R: each block the sum of its members, counted
        if (size(fine) /= nv * num_components) then

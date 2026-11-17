@@ -138,7 +138,7 @@ module operation_exchange
   use view_directed_stored , only : stored_directed_graph
   use view_directed_product, only : product_graph, FIRST_FACTOR
   use relation_partition   , only : partition_relation
-  use transform_partitioner, only : adopted_partitioner
+  use transform_partitioner, only : prescribed_partitioner
   use transform_assembler  , only : assembler
   use operation_traversal  , only : traversal, ordered_colours, TRAVERSAL_COLOURING, TRAVERSAL_LEVEL
   use field_calculus       , only : field
@@ -362,7 +362,7 @@ contains
 
     type(stored_directed_graph)        :: blocks, own_coupling
     type(product_graph)                :: unknowns, part_unknowns
-    type(adopted_partitioner)          :: cut
+    type(prescribed_partitioner)       :: cut
     type(traversal)                    :: colouring, levels
     class(field), allocatable          :: coloured, levelled
     type(partition_relation)           :: rel
@@ -415,7 +415,7 @@ contains
     colours = ordered_colours(level, colours)
 
     ! This image's part alone
-    cut = adopted_partitioner(this % images, part=this % image, adopted=block_owner)
+    cut = prescribed_partitioner(this % images, part=this % image, rank=block_owner)
     call cut % partition_graph(blocks, cut_part, rel)
     owned_blocks = count(block_owner == this % image)
     local_blocks = [(rel % global_vertex_index(i), i = 1, cut_part % num_vertices())]
@@ -764,7 +764,7 @@ contains
     type(stored_field), intent(in) :: whole
     type(stored_field)             :: local
 
-    type(adopted_partitioner) :: cut
+    type(prescribed_partitioner) :: cut
     type(set_store)           :: sets
     class(field), allocatable :: part_data
 
@@ -773,7 +773,7 @@ contains
        return
     end if
     call carriers_described(this, sets)
-    cut = adopted_partitioner(this % images, part=this % image, adopted=this % owner(1::this % width))
+    cut = prescribed_partitioner(this % images, part=this % image, rank=this % owner(1::this % width))
     call cut % partition_data(this % rel, this % points, whole, this % part_points, sets, part_data)
     select type (part_data)
     type is (stored_field)

@@ -224,7 +224,7 @@ program test_graph_contract
   use transform_partitioner, only : partitioner, linear_partitioner, breadth_first_partitioner
   use transform_assembler , only : assembler
   use view_directed   , only : directed_graph
-  use field_calculus  , only : field
+  use field_calculus  , only : field, ADDITIVITY_EXTENSIVE
   use transform_coarsener , only : coarsener, COARSEN_PAIRWISE, COARSEN_ADOPTED
   use transform_refiner   , only : refiner
   use operation_differential, only : differential_operator
@@ -1408,7 +1408,7 @@ contains
     class(directed_graph), allocatable      :: coarse, fine
     class(field), allocatable :: cd, fd
     type(graph)           :: on
-    type(stored_field)             :: d
+    type(stored_field)             :: d, total
     real(dp), allocatable          :: v(:)
     type(set_store)   :: sets
 
@@ -1442,16 +1442,17 @@ contains
        call report(.false., "and each block holds the average of its cells", nfail)
     end select
 
-    ! Adding instead of averaging. A residual is a total, so its
-    ! block holds 30, not 15. Choosing wrong here is quiet - a
-    ! multigrid cycle just converges more slowly than it should.
-    c = coarsener(COARSEN_PAIRWISE, average=.false.)
-    call c % coarsen_data(g, d, coarse, cd)
+    ! Adding instead of averaging. A residual is a total, an extensive
+    ! field, so its block holds 30, not 15; the field states it, and
+    ! no caller chooses.
+    total = stored_field('r', on, sets % num_members_of(on), additivity=ADDITIVITY_EXTENSIVE)
+    call total % set_real_vector([10.0_dp, 20.0_dp, 30.0_dp, 40.0_dp, 50.0_dp, 60.0_dp])
+    call c % coarsen_data(g, total, coarse, cd)
     select type (cd)
     class is (stored_field)
        call cd % real_vector(v)
        call report(abs(v(1) - 30.0_dp) < 1.0d-13, &
-            & "told to add rather than average, a block holds the total", nfail)
+            & "an extensive field is added rather than averaged, a block holds the total", nfail)
     end select
 
     ! And back down. Every child starts from its parent's value.
@@ -1471,6 +1472,26 @@ contains
             & "and both children start from the same parent value", nfail)
     class default
        call report(.false., "and both children start from the same parent value", nfail)
+    end select
+
+    ! An extensive field refined: each child takes half its parent's
+    ! total, and coarsening adds the halves back, 30, 70 and 110
+    call c % coarsen_data(g, total, coarse, cd)
+    call r % refine_data(coarse, cd, fine, fd)
+    select type (fd)
+    class is (stored_field)
+       call fd % real_vector(v)
+       call report(maxval(abs(v - [15.0_dp, 15.0_dp, 35.0_dp, 35.0_dp, 55.0_dp, 55.0_dp])) < 1.0d-13, &
+            & "an extensive parent is divided among its children", nfail)
+    end select
+    ! coarsened by the parent of each child, the map refinement made
+    c = coarsener(COARSEN_ADOPTED, block_of=[1, 1, 2, 2, 3, 3], nblocks=3)
+    call c % coarsen_data(fine, fd, coarse, cd)
+    select type (cd)
+    class is (stored_field)
+       call cd % real_vector(v)
+       call report(maxval(abs(v - [30.0_dp, 70.0_dp, 110.0_dp])) < 1.0d-13, &
+            & "and coarsening adds the children back to the parent's total", nfail)
     end select
 
   end subroutine check_coarsen_and_refine

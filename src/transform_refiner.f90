@@ -26,7 +26,7 @@ module transform_refiner
 
   use util_precision      , only : dp
   use view_directed       , only : directed_graph
-  use field_calculus      , only : field
+  use field_calculus      , only : field, ADDITIVITY_EXTENSIVE
   use transform_structure , only : transform, through_blocks
   use view_directed_stored, only : stored_directed_graph
   use field_stored        , only : stored_field
@@ -44,7 +44,8 @@ module transform_refiner
   ! The pair's identity is one-sided, coarsen(refine(G)) = G, and only
   ! in that direction, because refinement invents detail that
   ! coarsening cannot recover. refine_data states how one coarse value
-  ! maps onto the new cells: copied, or interpolated.
+  ! maps onto the new cells: copied when it is intensive, divided among
+  ! them when it is extensive, or interpolated.
   !
   ! The children of coarse cell v are numbered
   !
@@ -204,12 +205,16 @@ contains
        num_components = coarse_data % num_components()
 
        out = stored_field(coarse_data % name(), fine_graph % vertex_set(), fine_graph % num_vertices(), &
-            &             num_components=num_components, unit_name=coarse_data % units())
+            &             num_components=num_components, unit_name=coarse_data % units(), &
+            &             additivity=coarse_data % additivity())
 
-       ! The block map read backward: every child its parent's value
+       ! The block map read backward: every child its parent's value for
+       ! an intensive field, its share of it for an extensive one, so
+       ! that coarsening adds the shares back to the parent
        call coarse_data % real_vector(cv)
        call through_blocks([((v - 1) / this % split + 1, v = 1, nfine)], &
-            & coarse_graph % num_vertices(), num_components, fv, cv, transposed=.true.)
+            & coarse_graph % num_vertices(), num_components, fv, cv, transposed=.true., &
+            & average=coarse_data % additivity() == ADDITIVITY_EXTENSIVE)
 
        call out % set_real_vector(fv)
        allocate(fine_data, source=out)

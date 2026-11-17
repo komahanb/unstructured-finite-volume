@@ -10,7 +10,7 @@
 !      partitioner                  abstract: assign_owners deferred
 !        linear_partitioner         equal blocks of the numbering
 !        breadth_first_partitioner  parts grown in rings from a seed
-!        adopted_partitioner        a map computed elsewhere
+!        prescribed_partitioner     the rank of each vertex, given
 !
 !         o---o---o---o---o---o
 !                     :                cut where few edges cross, so
@@ -71,7 +71,7 @@ module transform_partitioner
   private
 
   public :: partitioner
-  public :: linear_partitioner, breadth_first_partitioner, adopted_partitioner
+  public :: linear_partitioner, breadth_first_partitioner, prescribed_partitioner
 
   !-------------------------------------------------------------------!
   ! The strategies, on a grid of 4 x 3 cells numbered by rows, into two
@@ -153,16 +153,16 @@ module transform_partitioner
   end type breadth_first_partitioner
 
   !-------------------------------------------------------------------!
-  ! Takes a map computed elsewhere: a mesh file, an outside library, a
-  ! previous run. One owning part per whole-graph vertex.
+  ! Applies the rank of each vertex as prescribed: by a mesh file, an
+  ! outside library, a previous run. One rank per whole-graph vertex.
   !-------------------------------------------------------------------!
 
-  type, extends(partitioner) :: adopted_partitioner
-     integer, allocatable :: adopted(:)
+  type, extends(partitioner) :: prescribed_partitioner
+     integer, allocatable :: rank(:)
    contains
-     procedure :: assign_owners    => adopted_owners
-     procedure :: defined_on_graph => adopted_defined_on_graph
-  end type adopted_partitioner
+     procedure :: assign_owners    => prescribed_owners
+     procedure :: defined_on_graph => prescribed_defined_on_graph
+  end type prescribed_partitioner
 
 
 contains
@@ -182,21 +182,21 @@ contains
   end function defined_on_graph
 
   !===================================================================!
-  ! Returns whether an adopted map can partition a graph: the graph is
+  ! Returns whether a prescribed map can partition a graph: the graph is
   ! partitionable and the map covers every one of its vertices
   !===================================================================!
 
-  pure logical function adopted_defined_on_graph(this, input_graph)
+  pure logical function prescribed_defined_on_graph(this, input_graph)
 
-    class(adopted_partitioner), intent(in) :: this
+    class(prescribed_partitioner), intent(in) :: this
     class(directed_graph)     , intent(in) :: input_graph
 
-    adopted_defined_on_graph = defined_on_graph(this, input_graph) .and. allocated(this % adopted)
-    if (adopted_defined_on_graph) then
-       adopted_defined_on_graph = size(this % adopted) >= input_graph % num_vertices()
+    prescribed_defined_on_graph = defined_on_graph(this, input_graph) .and. allocated(this % rank)
+    if (prescribed_defined_on_graph) then
+       prescribed_defined_on_graph = size(this % rank) >= input_graph % num_vertices()
     end if
 
-  end function adopted_defined_on_graph
+  end function prescribed_defined_on_graph
 
   !===================================================================!
   ! Returns the part, P: an owner assigned to every cell, this part's
@@ -306,18 +306,18 @@ contains
 
   !===================================================================!
   ! Returns the owning part of each cell of the whole graph, as the
-  ! adopted map gives it
+  ! prescribed map gives it
   !===================================================================!
 
-  subroutine adopted_owners(this, global_graph, owner)
+  subroutine prescribed_owners(this, global_graph, owner)
 
-    class(adopted_partitioner), intent(in)  :: this
+    class(prescribed_partitioner), intent(in)  :: this
     class(directed_graph)     , intent(in)  :: global_graph
     integer, allocatable      , intent(out) :: owner(:)
 
-    owner = this % adopted(1:global_graph % num_vertices())
+    owner = this % rank(1:global_graph % num_vertices())
 
-  end subroutine adopted_owners
+  end subroutine prescribed_owners
   !===================================================================!
   ! Assigns equal blocks of the numbering. The first few parts take one
   ! extra cell when the count does not divide evenly: 10 cells into 3
@@ -609,7 +609,7 @@ contains
           end if
        end do
        out = stored_field(global_data % name(), part_carrier, nlocal, num_components=num_components, &
-            &             unit_name=global_data % units())
+            &             unit_name=global_data % units(), additivity=global_data % additivity())
        call out % set_real_vector(lv)
 
     else
@@ -640,7 +640,7 @@ contains
           end do
        end do
        out = stored_field(global_data % name(), sp, n, num_components=num_components, &
-            &             unit_name=global_data % units())
+            &             unit_name=global_data % units(), additivity=global_data % additivity())
        call out % set_real_vector(lv)
 
     end if

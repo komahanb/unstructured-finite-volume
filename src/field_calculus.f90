@@ -68,6 +68,7 @@ module field_calculus
   public :: functional
   public :: FIELD_INTEGER, FIELD_REAL, FIELD_COMPLEX
   public :: FIELD_LOGICAL, FIELD_CHARACTER, FIELD_NONE
+  public :: ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
 
   ! The five value kinds: one absorbed axis
   integer, parameter :: FIELD_INTEGER   = 1
@@ -79,12 +80,22 @@ module field_calculus
   integer, parameter :: FIELD_LOGICAL   = 4
   integer, parameter :: FIELD_CHARACTER = 5
 
+  ! The two additivities: whether a quantity adds when its entry is
+  ! shared among several holders. An intensive quantity is the same on
+  ! every holder, a state or a temperature; an extensive quantity
+  ! divides among them and adds back, a mass, a load or a residual's
+  ! contribution. Every transfer reads it to choose between copying
+  ! and splitting, and between the weighted mean and the sum.
+  integer, parameter :: ADDITIVITY_INTENSIVE = 1
+  integer, parameter :: ADDITIVITY_EXTENSIVE = 2
+
   !-------------------------------------------------------------------!
   ! Type that models the abstract field: identity, domain, shape, and
   ! the plain-vector adapters, read once, compute in arrays, write back
   ! once. num_entries is the construction snapshot, not a query.
   !
   !      label, unit_name    what it is called, and in what unit
+  !      additive            whether it is intensive or extensive
   !      graph               which set its values are defined on
   !      ne, nc              how many entries, how many components each
   !      values              ne * nc values of one kind
@@ -105,6 +116,7 @@ module field_calculus
      ! it through describe, once.
      character(len=:), allocatable, private :: label
      character(len=:), allocatable, private :: unit_name
+     integer                      , private :: additive = ADDITIVITY_INTENSIVE
      type(graph)                  , private :: graph
      integer                      , private :: ne = 0
      integer                      , private :: nc = 1
@@ -114,6 +126,7 @@ module field_calculus
      ! The description
      procedure :: name           => field_name
      procedure :: units          => field_units
+     procedure :: additivity     => field_additivity
      procedure :: domain         => field_domain
      procedure :: defined_on     => field_defined_on
      procedure :: inner_product  => field_inner_product
@@ -217,7 +230,8 @@ contains
   ! undeclared domain, or a negative entry count, stops the program.
   !===================================================================!
 
-  subroutine describe(this, label, domain, num_entries, num_components, unit_name)
+  subroutine describe(this, label, domain, num_entries, num_components, unit_name, &
+       & additivity)
 
     class(field)    , intent(inout)        :: this
     character(len=*), intent(in)           :: label
@@ -225,6 +239,7 @@ contains
     integer         , intent(in)           :: num_entries
     integer         , intent(in), optional :: num_components
     character(len=*), intent(in), optional :: unit_name
+    integer         , intent(in), optional :: additivity
 
     character(len=150) :: message
 
@@ -245,6 +260,13 @@ contains
     if (present(num_components)) this % nc = num_components
     this % unit_name = '-'
     if (present(unit_name)) this % unit_name = unit_name
+
+    ! Intensive unless stated, the additivity of a state
+    this % additive = ADDITIVITY_INTENSIVE
+    if (present(additivity)) this % additive = additivity
+    if (this % additive /= ADDITIVITY_INTENSIVE .and. this % additive /= ADDITIVITY_EXTENSIVE) then
+       error stop 'field: describe requires the additivity ADDITIVITY_INTENSIVE or ADDITIVITY_EXTENSIVE'
+    end if
 
   end subroutine describe
 
@@ -276,6 +298,20 @@ contains
     if (allocated(this % unit_name)) units = this % unit_name
 
   end function field_units
+
+  !===================================================================!
+  ! Returns the field's additivity: ADDITIVITY_INTENSIVE, the same on
+  ! every holder of an entry, or ADDITIVITY_EXTENSIVE, divided among
+  ! them and added back
+  !===================================================================!
+
+  pure integer function field_additivity(this) result(additivity)
+
+    class(field), intent(in) :: this
+
+    additivity = this % additive
+
+  end function field_additivity
 
   !===================================================================!
   ! Returns which set the values are defined on, by value: a copy of a

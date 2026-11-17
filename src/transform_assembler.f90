@@ -338,7 +338,7 @@ contains
 
        ! Full coverage: the established dense assembly, owned only
        out = stored_field(part_data % name(), global_carrier, nglobal, num_components=num_components, &
-            &      unit_name=part_data % units())
+            &      unit_name=part_data % units(), additivity=part_data % additivity())
        allocate(fv(nglobal * num_components))
        fv = 0.0_dp
 
@@ -406,7 +406,7 @@ contains
           end do
        end do
        out = stored_field(part_data % name(), sg, n, num_components=num_components, &
-            &      unit_name=part_data % units())
+            &      unit_name=part_data % units(), additivity=part_data % additivity())
        call out % set_real_vector(fv)
 
     end if

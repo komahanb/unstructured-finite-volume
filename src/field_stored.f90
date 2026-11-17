@@ -129,8 +129,8 @@ module field_stored
 
   end type typed_field_domain
 
-  ! The constructor names the field, states its domain, and states how
-  ! many components each entry has. The values are set afterwards
+  ! The constructor names the field, states its domain, how many
+  ! components each entry has, and optionally its unit and additivity. The values are set afterwards
   ! through a setter, which is also what fixes the kind.
   interface stored_field
      module procedure create
@@ -149,16 +149,17 @@ contains
   ! store the fact a second time.
   !===================================================================!
 
-  type(stored_field) function create(label, domain, num_entries, num_components, unit_name) &
-       & result(this)
+  type(stored_field) function create(label, domain, num_entries, num_components, unit_name, &
+       & additivity) result(this)
 
     character(len=*), intent(in)           :: label
     type(graph)     , intent(in)           :: domain
     integer         , intent(in)           :: num_entries
     integer         , intent(in), optional :: num_components
     character(len=*), intent(in), optional :: unit_name
+    integer         , intent(in), optional :: additivity
 
-    call this % describe(label, domain, num_entries, num_components, unit_name)
+    call this % describe(label, domain, num_entries, num_components, unit_name, additivity)
 
   end function create
 

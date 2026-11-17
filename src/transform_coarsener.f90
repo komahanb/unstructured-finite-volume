@@ -37,7 +37,7 @@ module transform_coarsener
 
   use util_precision      , only : dp
   use view_directed       , only : directed_graph
-  use field_calculus      , only : field
+  use field_calculus      , only : field, ADDITIVITY_INTENSIVE
   use transform_structure , only : transform, through_blocks
   use view_directed_stored, only : stored_directed_graph
   use field_stored        , only : stored_field
@@ -75,11 +75,6 @@ module transform_coarsener
      integer, allocatable :: block_of(:)
      integer              :: nblocks = 0
 
-     ! Whether the fine values are averaged or added. A residual is
-     ! summed, because it is an extensive quantity; a state is
-     ! averaged, because it is an intensive quantity.
-     logical :: average = .true.
-
    contains
 
      procedure :: defined_on_graph
@@ -97,23 +92,19 @@ contains
 
   !===================================================================!
   ! Creates a coarsener that follows one rule. Pairwise requires no
-  ! further input; adopted supplies its own map, cell -> block. The
-  ! average flag selects a block's value: the mean of its cells, or
-  ! their sum.
+  ! further input; adopted supplies its own map, cell -> block.
   !===================================================================!
 
-  pure type(coarsener) function create(rule, block_of, nblocks, average) result(this)
+  pure type(coarsener) function create(rule, block_of, nblocks) result(this)
 
     integer, intent(in)           :: rule
     integer, intent(in), optional :: block_of(:)
     integer, intent(in), optional :: nblocks
-    logical, intent(in), optional :: average
 
     this % rule = rule
 
     if (present(block_of)) allocate(this % block_of, source=block_of)
     if (present(nblocks))  this % nblocks = nblocks
-    if (present(average))  this % average = average
 
   end function create
 
@@ -275,11 +266,13 @@ contains
 
   !===================================================================!
   ! Restricts the values onto the blocks. Several fine cells map to one
-  ! coarse cell, so the rule specifies how they merge: summed when the
-  ! value is extensive, averaged when it is intensive.
+  ! coarse cell, so the field's additivity specifies how they merge:
+  ! summed when the value is extensive, averaged when it is intensive.
   !
-  ! A wrong choice raises no error: a residual that is averaged instead
-  ! of summed is too small by the block size, and a multigrid cycle
+  ! The choice is the field's, stated once where it is created. Made at
+  ! each call, a wrong choice raised no error: a residual averaged
+  ! instead of summed is too small by the block size, and a multigrid
+  ! cycle
   ! then converges more slowly than the correct one.
   !===================================================================!
 
@@ -305,13 +298,14 @@ contains
        num_components = fine_data % num_components()
 
        out = stored_field(fine_data % name(), coarse_graph % vertex_set(), coarse_graph % num_vertices(), &
-            &             num_components=num_components, unit_name=fine_data % units())
+            &             num_components=num_components, unit_name=fine_data % units(), &
+            &             additivity=fine_data % additivity())
 
-       ! The block map read forward: each block the sum, or the mean, of
-       ! its cells
+       ! The block map read forward: each block the mean of its cells
+       ! for an intensive field, their sum for an extensive one
        call fine_data % real_vector(fv)
        call through_blocks(blk(1:nv), nb, num_components, fv, cv, transposed=.false., &
-            & average=this % average)
+            & average=fine_data % additivity() == ADDITIVITY_INTENSIVE)
 
        call out % set_real_vector(cv)
        allocate(coarse_data, source=out)

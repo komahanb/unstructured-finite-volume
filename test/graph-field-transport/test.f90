@@ -338,6 +338,7 @@ contains
     call on_pieces % real_vector(v)
     call report(all(v == [4.0_dp, 4.0_dp, 2.0_dp, 2.0_dp, 3.0_dp, 3.0_dp]), &
          & "an extensive field is split among the pieces of its whole", nfail)
+    call report(sum(v) == 18.0_dp, "splitting conserves the total: 8 + 4 + 6 = 18 on the pieces", nfail)
     call assemble % apply(on_pieces, along=ownership, to=on_wholes)
     call on_wholes % real_vector(v)
     call report(all(v == [8.0_dp, 4.0_dp, 6.0_dp]), &
@@ -351,6 +352,7 @@ contains
     call contribution % set_real_vector([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp, 5.0_dp, 6.0_dp])
     call assemble % apply(contribution, along=ownership, to=on_wholes)
     call on_wholes % real_vector(sx)
+    call report(sum(sx) == 21.0_dp, "summing conserves the total: 1 + ... + 6 = 21 on the wholes", nfail)
     call report(abs(dot_product([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp, 5.0_dp, 6.0_dp], cu) &
          & - dot_product(sx, [300.0_dp, 10.0_dp, 7.0_dp])) < 1.0e-12_dp * 1047.0_dp, &
          & "the sum of contributions is the transpose of the copy of a state", nfail)
@@ -400,6 +402,17 @@ contains
     call assemble % apply(on_pieces, along=halves, to=on_wholes)
     call on_wholes % real_vector(v)
     call report(all(v == [8.0_dp]), "and sums back to 8", nfail)
+
+    ! Finite volume: the shares are volume fractions. Cells of volume 1
+    ! and 3 merge into a block of volume 4; a density of 2 and 6
+    ! averages to 0.25 x 2 + 0.75 x 6 = 5, and the block's content
+    ! 5 x 4 = 20 is the cells' contents 2 x 1 + 6 x 3
+    state = stored_field('density', pair % vertex_set(), 2, additivity=ADDITIVITY_INTENSIVE)
+    call state % set_real_vector([2.0_dp, 6.0_dp])
+    call assemble % apply(state, along=halves, to=on_wholes)
+    call on_wholes % real_vector(v)
+    call report(abs(v(1) * 4.0_dp - (2.0_dp * 1.0_dp + 6.0_dp * 3.0_dp)) < 1.0e-12_dp * 20.0_dp, &
+         & "volume shares make the mean the conservative average: 5 x 4 = 2 x 1 + 6 x 3", nfail)
 
   end subroutine check_transfer_laws
 

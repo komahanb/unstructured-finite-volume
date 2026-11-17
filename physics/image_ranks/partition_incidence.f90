@@ -37,6 +37,12 @@
 !     J = 153000 (the rank form's 155700 at 135, 330, 525);
 !   - the plate whole on image 2, its 180 degrees of freedom image 2's
 !     load, the others 180 each: E = 64800 (the rank form's 74400).
+! The preference, the first cut at the plate's end, is image 1's share
+! of each point its part below 240, f_k1 - S_k = 0, an equality on a
+! design coordinate: its loads the rank form's, 240, 160, 160, 160, and
+! kappa_k / w_k = -(t_1 - t_P) = -80 at each point whose bounds are not
+! active, the rank form's kappa a degree of freedom; where a bound is
+! active too, the pair's multipliers are not unique.
 ! Their cuts are the cumulative loads, 180, 360, 540; the plan is not
 ! unique, and its departure from an assignment is printed, the points
 ! split and the exposure 1 - sum of f_kr f_(k+1)r over the edges, P - 1
@@ -102,19 +108,20 @@ program partition_incidence
   use distribution_catalogue  , only : any_design, any_objective, any_constraint, incidence_share, &
        &                               time_bound, image_frequency, makespan, absent_image, image_time, power_cap, &
        &                               exchange_volume, migration_cost, memory_capacity, phase_energy, undivided_body, &
-       &                               edge_exposure
+       &                               edge_exposure, pinned_cut
   use distribution_lagrangian , only : partition_lagrangian
 
   implicit none
 
   type(program_demand)       :: demand
   type(partition_lagrangian) :: L_rho
-  real(dp)                   :: N
+  real(dp)                   :: N, ends(2)
   integer                    :: P, k
 
   ! the program: a beam, a plate and a solid
   demand = beam_plate_solid()
   N      = demand % degrees_of_freedom()
+  ends   = demand % body_ends()
 
   ! the program on uniform machines of two, three and four images
   do P = 2, 4
@@ -176,6 +183,12 @@ program partition_incidence
        &                       constraints=[any_constraint(undivided_body(body=2, image=2))], &
        &                       partition=any_design(incidence_share()))
   call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+
+  ! the program's preference: the first cut at the plate's end
+  L_rho = partition_lagrangian('preference', demand, uniform_machine(4), &
+       &                       constraints=[any_constraint(pinned_cut(cut=1, at=ends(2)))], &
+       &                       partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[240.0_dp, 400.0_dp, 560.0_dp])
 
   ! the same three with the exposure of the program's edges, alpha_e =
   ! N^2 / (2 P), against the rank form's ordered closed forms

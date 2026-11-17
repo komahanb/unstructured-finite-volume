@@ -133,7 +133,7 @@ contains
     if (allocated(L_rho % objectives))  objectives  = [objectives, L_rho % objectives]
     if (allocated(L_rho % constraints)) constraints = [constraints, L_rho % constraints]
     do m = 1, size(constraints)
-       call constraints(m) % entry % move_design_start(coordinates, starts)
+       call constraints(m) % entry % move_design_start(L_rho % program, coordinates, starts)
     end do
 
     ! the partition's coordinates, and the cuts at their start

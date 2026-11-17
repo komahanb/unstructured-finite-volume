@@ -537,10 +537,11 @@ contains
     type(discrete_field), intent(in) :: solution
   end subroutine constraint_print_values
 
-  subroutine move_design_start(this, names, starts)
-    class(constraint), intent(in)    :: this
-    character(len=*) , intent(in)    :: names(:)
-    real(dp)         , intent(inout) :: starts(:)
+  subroutine move_design_start(this, program, names, starts)
+    class(constraint)   , intent(in)    :: this
+    type(program_demand), intent(in)    :: program
+    character(len=*)    , intent(in)    :: names(:)
+    real(dp)            , intent(inout) :: starts(:)
   end subroutine move_design_start
 
   !===================================================================!
@@ -1178,8 +1179,32 @@ contains
     class(pinned_cut) , intent(in) :: this
     type(ranked_image), intent(in) :: image
     type(continuous_residual)      :: c
-    c = continuous_residual(image % omega % design(), [image % s(this % cut) - this % at])
+    real(dp), allocatable          :: below(:)
+    integer                        :: k
+    if (allocated(image % share)) then
+       if (this % cut /= 1) error stop 'distribution_catalogue: of the incidence, a pin is of the first cut, image 1''s shares'
+       below = share_below(image % program, this % at)
+       c     = continuous_residual(image % omega % design(), [(image % share(k) - below(k), k = 1, size(below))])
+    else
+       c = continuous_residual(image % omega % design(), [image % s(this % cut) - this % at])
+    end if
   end function pin_constraint_function
+
+  ! the part of each point's degrees of freedom below s
+  pure function share_below(program, s) result(below)
+    type(program_demand), intent(in) :: program
+    real(dp)            , intent(in) :: s
+    real(dp), allocatable            :: below(:), w(:)
+    real(dp)                         :: first
+    integer                          :: k
+    w = point_weights(program)
+    allocate(below(size(w)))
+    first = 0.0_dp
+    do k = 1, size(w)
+       below(k) = min(max(s - first, 0.0_dp), w(k)) / w(k)
+       first    = first + w(k)
+    end do
+  end function share_below
 
   function pin_multiplier_name(this, image) result(text)
     class(pinned_cut) , intent(in) :: this
@@ -1198,13 +1223,35 @@ contains
     text = trim(line)
   end function pin_description
 
-  subroutine pin_move_design_start(this, names, starts)
-    class(pinned_cut), intent(in)    :: this
-    character(len=*) , intent(in)    :: names(:)
-    real(dp)         , intent(inout) :: starts(:)
-    character(len=16)                :: name
+  ! the design started at the pin: the cut at S, or of the incidence
+  ! image 1's share of each point its part below S, the point's other
+  ! shares scaled to the rest
+  subroutine pin_move_design_start(this, program, names, starts)
+    class(pinned_cut)   , intent(in)    :: this
+    type(program_demand), intent(in)    :: program
+    character(len=*)    , intent(in)    :: names(:)
+    real(dp)            , intent(inout) :: starts(:)
+    character(len=16)                   :: name
+    real(dp), allocatable               :: below(:)
+    real(dp)                            :: others
+    integer                             :: k, q, first, P
     write(name, '(a,i0)') 's', this % cut
     where (names == name) starts = this % at
+    if (count(index(names, 'share_') == 1) == 0) return
+    below = share_below(program, this % at)
+    P     = count(index(names, 'share_') == 1) / size(below) + 1
+    do k = 1, size(below)
+       first  = findloc(names, 'share_' // digits_of(k) // '_1', dim=1)
+       others = 1.0_dp - starts(first)
+       starts(first) = below(k)
+       do q = 2, P - 1
+          if (others > 0.0_dp) then
+             starts(first + q - 1) = starts(first + q - 1) * (1.0_dp - below(k)) / others
+          else
+             starts(first + q - 1) = (1.0_dp - below(k)) / real(P - 1, dp)
+          end if
+       end do
+    end do
   end subroutine pin_move_design_start
 
   subroutine pin_print_values(this, cut, program, machine, solution)
@@ -1215,10 +1262,20 @@ contains
     type(discrete_field), intent(in) :: solution
     type(discrete_field)             :: chosen
     integer                          :: k
+    real(dp), allocatable            :: w(:)
+    integer                          :: m
     k      = this % cut
     chosen = solution % fields(['kappa'])
-    write(*,'(a,f10.4,a,f10.4)') '   kappa ', chosen % value(1, 1), ', its closed form ', &
-         & -((cut(k) - cut(k - 1)) / machine % speed(k) - (cut(k + 1) - cut(k)) / machine % speed(k + 1))
+    if (size(chosen % value, 2) == 1) then
+       write(*,'(a,f10.4,a,f10.4)') '   kappa ', chosen % value(1, 1), ', its closed form ', &
+            & -((cut(k) - cut(k - 1)) / machine % speed(k) - (cut(k + 1) - cut(k)) / machine % speed(k + 1))
+    else
+       w = point_weights(program)
+       write(*,'(a,*(f9.3))') '   kappa_k / w_k  ', (chosen % value(1, m) / w(m), m = 1, size(w))
+       write(*,'(a,f10.4)')   '   -(t_1 - t_P), each kappa_k / w_k where no bound is active ', &
+            & -((cut(1) - cut(0)) / machine % speed(1) - (cut(size(cut) - 1) - cut(size(cut) - 2)) &
+            &   / machine % speed(size(cut) - 1))
+    end if
   end subroutine pin_print_values
 
   !===================================================================!

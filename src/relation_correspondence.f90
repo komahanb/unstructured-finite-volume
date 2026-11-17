@@ -30,6 +30,12 @@
 ! the structure and never set: one for every target in the serial
 ! case, where many_to_one is one_to_one.
 !
+! The two sets are named by their identities, as a field names its
+! domain: domain() is the set of the sources and codomain() the set of
+! the targets, each with its count as a snapshot. A correspondence made
+! from counts alone, between sets that have no identity of their own,
+! names neither.
+!
 ! What is here: the pairs, stored once and read from either side. What
 ! is not: values. The shares of the sources, and the data moved along
 ! the correspondence, are fields; the transfer reads them.
@@ -38,6 +44,8 @@
 !=====================================================================!
 
 module relation_correspondence
+
+  use graph_fractal, only : graph
 
   implicit none
 
@@ -96,6 +104,11 @@ module relation_correspondence
      integer, allocatable, private :: preimage_start(:)
      integer, allocatable, private :: source_at(:)
 
+     ! The identities of the two sets, where they have one
+     type(graph), private :: source_set
+     type(graph), private :: target_set
+     logical    , private :: identified = .false.
+
    contains
 
      procedure :: num_sources  => many_to_one_num_sources
@@ -103,11 +116,15 @@ module relation_correspondence
      procedure :: image
      procedure :: preimage     => many_to_one_preimage
      procedure :: multiplicity => many_to_one_multiplicity
+     procedure :: domain
+     procedure :: codomain
+     procedure :: has_sets
 
   end type many_to_one
 
   interface many_to_one
      module procedure create
+     module procedure create_between
   end interface many_to_one
 
 contains
@@ -158,6 +175,71 @@ contains
     end do
 
   end function create
+
+  !===================================================================!
+  ! Creates the many-to-one correspondence of an image map between two
+  ! named sets: of(s) is the image of source s, from the set of the
+  ! sources, to the set of the targets, which has num_targets members
+  !===================================================================!
+
+  type(many_to_one) function create_between(of, from, to, num_targets) result(this)
+
+    integer    , intent(in) :: of(:)
+    type(graph), intent(in) :: from
+    type(graph), intent(in) :: to
+    integer    , intent(in) :: num_targets
+
+    ! The pairs, as from counts
+    this = create(of, size(of), num_targets)
+
+    ! The sets they relate, by identity
+    this % source_set = from
+    this % target_set = to
+    this % identified = .true.
+
+  end function create_between
+
+  !===================================================================!
+  ! Returns whether the two sets are named by identities
+  !===================================================================!
+
+  pure logical function has_sets(this)
+
+    class(many_to_one), intent(in) :: this
+
+    has_sets = this % identified
+
+  end function has_sets
+
+  !===================================================================!
+  ! Returns the set of the sources, by identity; a correspondence made
+  ! from counts alone has none, and stops the program
+  !===================================================================!
+
+  function domain(this) result(set)
+
+    class(many_to_one), intent(in) :: this
+    type(graph)                    :: set
+
+    if (.not. this % identified) error stop 'many_to_one: made from counts alone, it names no domain'
+    set = this % source_set
+
+  end function domain
+
+  !===================================================================!
+  ! Returns the set of the targets, by identity; a correspondence made
+  ! from counts alone has none, and stops the program
+  !===================================================================!
+
+  function codomain(this) result(set)
+
+    class(many_to_one), intent(in) :: this
+    type(graph)                    :: set
+
+    if (.not. this % identified) error stop 'many_to_one: made from counts alone, it names no codomain'
+    set = this % target_set
+
+  end function codomain
 
   !===================================================================!
   ! Returns the number of sources

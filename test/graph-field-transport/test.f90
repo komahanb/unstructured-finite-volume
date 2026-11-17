@@ -33,6 +33,9 @@ program test_graph_field_transport
   use transform_assembler  , only : assembler
 
   use relation_partition, only : partition_relation
+  use relation_correspondence, only : many_to_one
+  use transform_correspondence, only : correspondence_transfer, decomposition, assembly
+  use field_calculus   , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
   implicit none
   type(partition_relation) :: rel
 
@@ -54,6 +57,7 @@ program test_graph_field_transport
   call check_proper(.false., [5, 3, 2], nfail)
   call check_empty(.true. , nfail)
   call check_empty(.false., nfail)
+  call check_transfer_laws(nfail)
 
   write(*,'(1x,a)') "============================================="
   if (nfail .eq. 0) then
@@ -285,5 +289,105 @@ contains
          & " subset is transported as itself: no member manufactured", nfail)
 
   end subroutine check_empty
+
+  !===================================================================!
+  ! The transfer along a correspondence: six pieces onto three wholes,
+  ! two pieces a whole. On an intensive field the assembly inverts the
+  ! decomposition; on an extensive field the assembly is the transpose
+  ! of the intensive decomposition; and the converse of the converse
+  ! is the transfer it started from.
+  !===================================================================!
+
+  subroutine check_transfer_laws(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(stored_directed_graph)   :: pieces, wholes, pair, one
+    type(many_to_one)             :: ownership, halves
+    type(decomposition)           :: split_by_share
+    class(correspondence_transfer), allocatable :: decompose, assemble, again
+    class(field), allocatable     :: on_pieces, on_wholes
+    type(stored_field)            :: state, mass, contribution
+    real(dp), allocatable         :: v(:), cu(:), sx(:)
+
+    ! Two pieces a whole, by identity
+    pieces    = stored_directed_graph(6, tails=[integer ::], heads=[integer ::])
+    wholes    = stored_directed_graph(3, tails=[integer ::], heads=[integer ::])
+    ownership = many_to_one(of=[1, 1, 2, 2, 3, 3], from=pieces % vertex_set(), to=wholes % vertex_set(), &
+         & num_targets=3)
+    allocate(decompose, source=decomposition())
+    assemble = decompose % converse()
+
+    ! An intensive field is copied, and its mean returns it
+    state = stored_field('temperature', wholes % vertex_set(), 3, additivity=ADDITIVITY_INTENSIVE)
+    call state % set_real_vector([300.0_dp, 10.0_dp, 7.0_dp])
+    call decompose % apply(state, along=ownership, to=on_pieces)
+    call on_pieces % real_vector(v)
+    call report(all(v == [300.0_dp, 300.0_dp, 10.0_dp, 10.0_dp, 7.0_dp, 7.0_dp]), &
+         & "an intensive field is copied to every piece of its whole", nfail)
+    call assemble % apply(on_pieces, along=ownership, to=on_wholes)
+    call on_wholes % real_vector(v)
+    call report(all(v == [300.0_dp, 10.0_dp, 7.0_dp]), &
+         & "and its assembly, the mean, returns it: the inverse", nfail)
+
+    ! An extensive field is split, and its sum returns it
+    mass = stored_field('mass', wholes % vertex_set(), 3, additivity=ADDITIVITY_EXTENSIVE)
+    call mass % set_real_vector([8.0_dp, 4.0_dp, 6.0_dp])
+    call decompose % apply(mass, along=ownership, to=on_pieces)
+    call on_pieces % real_vector(v)
+    call report(all(v == [4.0_dp, 4.0_dp, 2.0_dp, 2.0_dp, 3.0_dp, 3.0_dp]), &
+         & "an extensive field is split among the pieces of its whole", nfail)
+    call assemble % apply(on_pieces, along=ownership, to=on_wholes)
+    call on_wholes % real_vector(v)
+    call report(all(v == [8.0_dp, 4.0_dp, 6.0_dp]), &
+         & "and its assembly, the sum, returns it", nfail)
+
+    ! The transpose: <x, C u> = <S x, u>, x extensive on the pieces and
+    ! u intensive on the wholes, both 1047
+    call decompose % apply(state, along=ownership, to=on_pieces)
+    call on_pieces % real_vector(cu)
+    contribution = stored_field('contribution', pieces % vertex_set(), 6, additivity=ADDITIVITY_EXTENSIVE)
+    call contribution % set_real_vector([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp, 5.0_dp, 6.0_dp])
+    call assemble % apply(contribution, along=ownership, to=on_wholes)
+    call on_wholes % real_vector(sx)
+    call report(abs(dot_product([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp, 5.0_dp, 6.0_dp], cu) &
+         & - dot_product(sx, [300.0_dp, 10.0_dp, 7.0_dp])) < 1.0e-12_dp * 1047.0_dp, &
+         & "the sum of contributions is the transpose of the copy of a state", nfail)
+
+    ! The converse of the converse is a decomposition again
+    again = assemble % converse()
+    select type (again)
+    type is (decomposition)
+       call report(.true., "the converse of the converse is the transfer it started from", nfail)
+    class default
+       call report(.false., "the converse of the converse is the transfer it started from", nfail)
+    end select
+
+    ! Shares of a quarter and three quarters: 300 stays 300, a mass of
+    ! 8 splits into 2 and 6, and both return
+    pair   = stored_directed_graph(2, tails=[integer ::], heads=[integer ::])
+    one    = stored_directed_graph(1, tails=[integer ::], heads=[integer ::])
+    halves = many_to_one(of=[1, 1], from=pair % vertex_set(), to=one % vertex_set(), num_targets=1)
+    split_by_share % share = [0.25_dp, 0.75_dp]
+    deallocate(decompose, assemble)
+    allocate(decompose, source=split_by_share)
+    assemble = decompose % converse()
+    state = stored_field('temperature', one % vertex_set(), 1, additivity=ADDITIVITY_INTENSIVE)
+    call state % set_real_vector([300.0_dp])
+    call decompose % apply(state, along=halves, to=on_pieces)
+    call assemble % apply(on_pieces, along=halves, to=on_wholes)
+    call on_wholes % real_vector(v)
+    call report(abs(v(1) - 300.0_dp) < 1.0e-12_dp * 300.0_dp, &
+         & "a temperature shared a quarter and three quarters assembles to itself", nfail)
+    mass = stored_field('mass', one % vertex_set(), 1, additivity=ADDITIVITY_EXTENSIVE)
+    call mass % set_real_vector([8.0_dp])
+    call decompose % apply(mass, along=halves, to=on_pieces)
+    call on_pieces % real_vector(v)
+    call report(all(v == [2.0_dp, 6.0_dp]), "a mass of 8 shared so splits into 2 and 6", nfail)
+    call assemble % apply(on_pieces, along=halves, to=on_wholes)
+    call on_wholes % real_vector(v)
+    call report(all(v == [8.0_dp]), "and sums back to 8", nfail)
+
+  end subroutine check_transfer_laws
 
 end program test_graph_field_transport

@@ -47,80 +47,114 @@
 ! rank 3 recovers its stiffness falls back to 2, and at t = 80 the
 ! loads are still 196, 189, 175 and 160 against the balance of 180.
 !
-! The loop over the instants is the balancer's, not the framework's: a
-! balancer decides at the instants it measures. Its statement in the
-! framework's language is a march with the cuts as unknowns of time,
-! the gap this program names.
+! The balancer is a march: the cuts are unknowns of time, s_r(t), and
+! the law of each is the partition Lagrangian's stationarity with the
+! migration as its rate,
+!
+!      alpha ds_r/dt + t_r - t_(r+1) = 0,    t_r = (s_r - s_(r-1)) / c_r(t),
+!
+! s_0 = 0, s_P = N, the cuts at t = 0 the uniform N r / P, each law
+! paired with its multiplier; backward Euler, bdf(1), on the instants
+! 0, 1, ..., 80 is the balancer of the earlier loop over the instants
+! (the stationary point of the partition Lagrangian at each instant
+! with the migration a (s_r - s_r^0)^2 / 2, a = alpha / dt), and
+! minimize marches it; a step reads only the past, as a balancer must.
+! The ideal is the capacity share N c_r / sum of c at each instant.
+! Predicted before the march: its loads the loop's at every instant to
+! the stop of the solve, and the checks the loop printed: rank 3's
+! least load 49.2965 at t = 61, the lag 1, the swing 0.8646, the gains
+! 30.3393, 40.6376 and 58.6268. The march states the cuts, the rank
+! form; the incidence as an unknown of time, and the catalogue's
+! entries stated on the march, are open.
+! Outcome: the loads are the loop's at all 81 instants to the printed
+! 1e-4, the law of backward Euler met to 6.8e-13, and the checks as
+! predicted; the march takes 0.03 s.
 !=====================================================================!
 
 program dynamic_balance
 
   use util_precision          , only : dp
+  use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, points
+  use operation_field         , only : continuous_field, discrete_field, cos
+  use operation_field         , only : operator(+), operator(-), operator(*), operator(/)
+  use operation_lagrangian    , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
+       &                               operator(+), operator(*)
+  use operation_family        , only : bdf, chain
   use distribution_program    , only : program_demand, beam_plate_solid
-  use distribution_machine    , only : machine_supply
-  use distribution_catalogue  , only : any_objective, migration_cost
-  use distribution_inputs     , only : physics_lagrangian, hardware_lagrangian
-  use distribution_lagrangian , only : partition_lagrangian
 
   implicit none
 
-  integer , parameter  :: P = 4, last_instant = 80
-  type(program_demand) :: demand
-  type(machine_supply) :: shared_machine, machine_measured
-  type(partition_lagrangian) :: balancer, ideal
-  real(dp)             :: N, t, previous_cuts(P - 1), balanced_cuts(P - 1), ideal_cuts(P - 1), owned_dofs(P), capacity(P)
-  real(dp)             :: balanced_load(0:last_instant, P), ideal_load(0:last_instant, P), closed_form_distance
-  integer              :: k, r, least_ideal_instant, least_balanced_instant
+  integer , parameter         :: P = 4, last_instant = 80
+  real(dp), parameter         :: pi = acos(-1.0_dp), alpha = 4.0_dp, peak = 0.8_dp, period = 40.0_dp
+  type(continuous_manifold)   :: omega
+  type(discrete_manifold)     :: omega_h
+  type(continuous_field)      :: t, s1, s2, s3, c_3, lambda, lambda_0
+  type(continuous_residual)   :: r, ic
+  type(continuous_lagrangian) :: L
+  type(discrete_lagrangian)   :: L_h
+  type(discrete_field)        :: estimate, solution, s1_h, s2_h, s3_h
+  type(continuous_field)      :: start
+  type(program_demand)        :: demand
+  real(dp)                    :: N, cuts(P - 1), capacity(P), balanced_load(0:last_instant, P), ideal_load(0:last_instant, P)
+  real(dp)                    :: previous(P - 1), law_residual
+  integer                     :: k, least_ideal_instant, least_balanced_instant
 
-  ! the program, and the machine whose rank 3 a competing process
-  ! shares
-  demand         = beam_plate_solid()
-  N              = demand % degrees_of_freedom()
-  shared_machine = machine_supply(speed=[(1.0_dp, r = 1, P)], move_time=4.0_dp, occupied=4, occupancy_peak=0.8_dp, &
-       &                          occupancy_period=40.0_dp)
+  ! the program's degrees of freedom, and the time of the march
+  demand = beam_plate_solid()
+  N      = demand % degrees_of_freedom()
+  omega = continuous_manifold(time=interval(0.0_dp, real(last_instant, dp)))
+  t     = omega % coordinate('t')
 
-  ! the balance before the process starts
-  previous_cuts        = [(real(r, dp) * N / real(P, dp), r = 1, P - 1)]
-  closed_form_distance = 0.0_dp
+  ! the cuts, unknowns of time, and rank 3's capacity as the
+  ! competing process leaves it, 1 - o(t)
+  s1  = omega % unknown('s1', [t])
+  s2  = omega % unknown('s2', [t])
+  s3  = omega % unknown('s3', [t])
+  c_3 = 1.0_dp - peak * (1.0_dp - cos(2.0_dp * pi * t / period)) / 2.0_dp
 
-  write(*,'(a)') '   t   c_3      load 0    load 1    load 2    load 3   owned 0 owned 1 owned 2 owned 3' // &
+  ! the law of each cut, the migration's rate against the jump of the
+  ! images' times across it, and the uniform cuts at t = 0
+  r  = continuous_residual(omega, [alpha * s1 % derivative([t]) + s1 - (s2 - s1), &
+       &                           alpha * s2 % derivative([t]) + (s2 - s1) - (s3 - s2), &
+       &                           alpha * s3 % derivative([t]) + (s3 - s2) - (N - s3) / c_3])
+  ic = continuous_residual(omega % boundary(t, 0.0_dp), [s1 - N / 4.0_dp, s2 - N / 2.0_dp, s3 - 3.0_dp * N / 4.0_dp])
+
+  ! the laws paired with their multipliers, the march by backward Euler
+  ! on the instants the machine is measured, from the uniform cuts
+  lambda   = r  % multiplier('lambda', [t])
+  lambda_0 = ic % multiplier('lambda_0')
+  L        = lambda * r + lambda_0 * ic
+  omega_h  = omega % discretize(time=points(last_instant + 1))
+  L_h      = L % discretize(omega_h, time=chain([(bdf(1), k = 1, last_instant)], from=[(k, k = 1, last_instant)]))
+  start    = continuous_field(omega, [N / 4.0_dp, N / 2.0_dp, 3.0_dp * N / 4.0_dp])
+  estimate = start % discretize(omega_h)
+  call L_h % minimize(estimate, solution)
+  s1_h = solution % fields(['s1'])
+  s2_h = solution % fields(['s2'])
+  s3_h = solution % fields(['s3'])
+
+  ! the loads, the ideal loads and the images' times at each instant
+  write(*,'(a)') '   t   c_3      load 0    load 1    load 2    load 3' // &
        &         '   ideal 0   ideal 1   ideal 2   ideal 3    time 0    time 1    time 2    time 3'
-
+  law_residual = 0.0_dp
   do k = 0, last_instant
+     cuts     = [s1_h % value(k + 1, 1), s2_h % value(k + 1, 1), s3_h % value(k + 1, 1)]
+     capacity = [1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp - peak * (1.0_dp - cos(2.0_dp * pi * k / period)) / 2.0_dp]
+     balanced_load(k, :) = [cuts(1), cuts(2:) - cuts(:P - 2), N - cuts(P - 1)]
+     ideal_load(k, :)    = N * capacity / sum(capacity)
+     write(*,'(i4,f6.3,12f10.4)') k, capacity(P), balanced_load(k, :), ideal_load(k, :), balanced_load(k, :) / capacity
 
-     ! the machine measured at this instant
-     t                = real(k, dp)
-     machine_measured = shared_machine % machine_at_instant(t)
-     capacity         = machine_measured % image_capacities()
-
-     ! the balancer: the partition Lagrangian with migration from the
-     ! previous cuts, and its stationary point
-     balancer = partition_lagrangian('rebalance', physics_lagrangian(demand), hardware_lagrangian(machine_measured), &
-          &                          objectives=[any_objective(migration_cost(before=previous_cuts))])
-     call balancer % minimize(against=balancer % cuts_after_migration(previous_cuts), cuts=balanced_cuts, &
-          &                   owned=owned_dofs, quiet=.true.)
-     closed_form_distance = max(closed_form_distance, &
-          &                     maxval(abs(balanced_cuts - balancer % cuts_after_migration(previous_cuts))))
-
-     ! the ideal: the partition Lagrangian without migration
-     ideal = partition_lagrangian('ideal', physics_lagrangian(demand), hardware_lagrangian(machine_measured))
-     call ideal % minimize(against=ideal % cuts_by_capacity_share(), cuts=ideal_cuts, quiet=.true.)
-     closed_form_distance = max(closed_form_distance, maxval(abs(ideal_cuts - ideal % cuts_by_capacity_share())))
-
-     ! the loads, the degrees of freedom owned, the ideal loads and the
-     ! images' times
-     balanced_load(k, :) = [balanced_cuts(1), balanced_cuts(2:) - balanced_cuts(:P - 2), N - balanced_cuts(P - 1)]
-     ideal_load(k, :)    = [ideal_cuts(1), ideal_cuts(2:) - ideal_cuts(:P - 2), N - ideal_cuts(P - 1)]
-     write(*,'(i4,f6.3,4f10.4,4i8,8f10.4)') k, capacity(P), balanced_load(k, :), nint(owned_dofs), ideal_load(k, :), &
-          &                                 balanced_load(k, :) / capacity
-     previous_cuts = balanced_cuts
-
+     ! the law of backward Euler at the instant, alpha (s_r - s_r^0) +
+     ! t_r - t_(r+1), the times those of the instant's capacities
+     if (k > 0) law_residual = max(law_residual, maxval(abs(alpha * (cuts - previous) &
+          &                        + balanced_load(k, 1:P - 1) / capacity(1:P - 1) - balanced_load(k, 2:P) / capacity(2:P))))
+     previous = cuts
   end do
+  write(*,'(a,es10.3)')     ' |law of backward Euler|, every instant', law_residual
 
   ! the checks against the predictions, in the second period
   least_ideal_instant    = 40 + minloc(ideal_load(40:, P), dim=1) - 1
   least_balanced_instant = 40 + minloc(balanced_load(40:, P), dim=1) - 1
-  write(*,'(a,es10.3)')     ' |cuts - closed form|, every instant  ', closed_form_distance
   write(*,'(a,f10.4,a,i0)') ' rank 3, least ideal load              ', ideal_load(least_ideal_instant, P), &
        &                    ' at t = ', least_ideal_instant
   write(*,'(a,f10.4,a,i0)') ' rank 3, least balanced load           ', balanced_load(least_balanced_instant, P), &

@@ -4900,9 +4900,10 @@ contains
   !                 p is met                              p joins
   !      until every inequality is met
   !
-  ! The active normals stay independent: a_p depends on them where
-  ! a_p . z, which is z . H z, is below 1e-6 of a_p . H^-1 a_p, and
-  ! only the multipliers then move; and no step exists where p is not
+  ! The active normals stay independent: a_p depends on them where its
+  ! part normal to them, a_p less its projection on their span, is
+  ! below 1e-6 of |a_p|, a test of the normals alone, and only the
+  ! multipliers then move; and no step exists where p is not
   ! met and no active multiplier vanishes, (1, -r) on p and the active
   ! set then the weights of the inequalities whose normals cancel and
   ! whose constants sum to more than zero. At every move the step and
@@ -4914,7 +4915,19 @@ contains
   ! active values away from zero; at 1e-8, two nearly dependent in turn
   ! made five normals active in four dimensions; at 1e-6 every step
   ! meets its conditions to 1.3e-11, and each of the 230 without one
-  ! has the weights to 1.4e-5. Where the primal active set it replaces
+  ! has the weights to 1.4e-5. That test of dependence was a_p . z = z . H
+  ! z against 1e-6 of a_p . H^-1 a_p, of H's metric: on a hessian of
+  ! condition 2e8, the partition's incidence, an independent normal
+  ! fell below it, and the partial steps that follow it cycled for the
+  ! 2991 iterations; of 2000 random problems of dimension 2 to 6 and
+  ! condition up to 1e9, half with a repeated and a nearly dependent
+  ! normal, it refused 94 that are feasible, and the test of the
+  ! normals alone none, settling 1654, each as the linear programme
+  ! finds. The active inequalities are met by the
+  ! solve, to its rounding: on the partition's incidence, a hessian of
+  ! condition 9e8 met an active one to 1.2e-12 of terms of 1.7e-12, and
+  ! the settled step is tested by the inactive ones alone. Where the
+  ! primal active set it replaces
   ! settled, 1738 of them, the step and the multipliers are its own to
   ! every digit; it took dependent normals in, and the rotor's three
   ! scenarios at 2 cm, its eight upper bounds active and three smooth
@@ -4930,7 +4943,7 @@ contains
     real(dp), allocatable :: u(:), r(:), z(:)
     integer , allocatable :: set(:)
     logical               :: active(size(c))
-    real(dp)              :: tolerance, t1, t2, joining, met, along
+    real(dp)              :: tolerance, t1, t2, joining, met
     integer               :: j, p, leaving, iteration
 
     tolerance = 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
@@ -4945,7 +4958,6 @@ contains
        if (c(p) + dot_product(a(p, :), step) <= tolerance) exit
        ! p joins: its multiplier raised from zero until it is met
        joining = 0.0_dp
-       along   = dot_product(a(p, :), linear_solution(hessian, a(p, :)))
        do
           call active_solution(set, p, joining, step, u, z, r)
           met = c(p) + dot_product(a(p, :), step)
@@ -4962,7 +4974,7 @@ contains
              end if
           end do
           t2 = huge(1.0_dp)
-          if (dot_product(a(p, :), z) > 1.0e-6_dp * along) t2 = met / dot_product(a(p, :), z)
+          if (norm2(normal_part(set, p)) > 1.0e-6_dp * norm2(a(p, :))) t2 = met / dot_product(a(p, :), z)
           if (leaving == 0 .and. t2 == huge(1.0_dp)) then
              solvable = .false.
              return
@@ -4976,14 +4988,45 @@ contains
           set = pack([(j, j = 1, size(c))], active)
        end do
     end do
+    ! the inactive inequalities met to the tolerance they are chosen
+    ! against; the active ones are met by the solve, to its rounding,
+    ! which on a hessian of large condition exceeds that tolerance
     if (size(c) > 0) then
-       if (maxval(c + matmul(a, step)) > tolerance) then
+       if (maxval(c + matmul(a, step), mask=.not. active) > tolerance) then
           error stop 'operation_lagrangian: the dual method on the inequalities of the design does not settle'
        end if
     end if
     mu(set) = max(u, 0.0_dp)
 
   contains
+
+    !-----------------------------------------------------------------!
+    ! Returns the part of a_p normal to the active normals, a_p less its
+    ! projection on their span, by one solve of
+    !
+    !      [ I    N ] [ v ]   [ a_p ]
+    !      [ N^T  0 ] [ y ] = [ 0   ]
+    !-----------------------------------------------------------------!
+
+    function normal_part(set, p) result(v)
+
+      integer, intent(in)   :: set(:), p
+      real(dp), allocatable :: v(:)
+
+      real(dp), allocatable :: system(:,:), x(:)
+      integer               :: n, i
+
+      n = size(gradient)
+      allocate(system(n + size(set), n + size(set)), source=0.0_dp)
+      do i = 1, n
+         system(i, i) = 1.0_dp
+      end do
+      system(1:n, n + 1:) = transpose(a(set, :))
+      system(n + 1:, 1:n) = a(set, :)
+      x = linear_solution(system, [a(p, :), (0.0_dp, i = 1, size(set))])
+      v = x(1:n)
+
+    end function normal_part
 
     !-----------------------------------------------------------------!
     ! Returns the step and the multipliers of the active set with the

@@ -51,10 +51,17 @@
 ! loads, above the gain of any extra cut in these cases (the plate's
 ! 9600), the stationary plan has P - 1 cuts. The exposure orders the
 ! points, not the images: the rank form's image 2 is the second along
-! the axis, the incidence's a label. Predicted: the plate whole on
-! image 2 gives image 2 the beam and the plate, 240, and the solid in
-! thirds, 160, to the other three, E = 67200 + 3 alpha_e, below the
-! rank form's 74400, whose order puts the beam alone on image 1.
+! the axis, the incidence's a label. The exposure is not convex: each
+! edge of a point split between two images, theta and 1 - theta, costs
+! 2 theta (1 - theta) alpha_e, a barrier between the contiguous plans,
+! and the descent from the ordered start finds the nearest. Predicted,
+! from that start, with the images in their order: the memory at the
+! rank form's 225, 395, 557.5, E = 66169.84 + 3 alpha_e; the second
+! phase at 135, 330, 525, J = 155700 + 3 alpha_e; the plate whole on
+! image 2 at 60, 280, 500, E = 74400 + 3 alpha_e, the rank form's,
+! where the least plan, image 2 the beam and the plate, 240, and the
+! solid in thirds to the other three, E = 67200 + 3 alpha_e, lies
+! beyond the barrier of the beam's ten edges.
 !
 ! Outcome: the twelve cases of the loads and of the shares are as
 ! predicted. The rank form's cuts in the nine of the loads, to 1.6e-10
@@ -66,13 +73,14 @@
 ! on every image. Their plans mix the bodies, every point split, the
 ! exposure 11 to 21 against 3, as the relaxation allows. The owned
 ! degrees of freedom are the loads, and the image of each point its
-! largest share, * where it is split. Open: with the exposure, the
-! uniform machine stays at its start, the exposure 3, as predicted;
-! with the second phase, no body undivided, the dual method of the
-! design's inequalities ends its 10 (m + n + 1) iterations with a
-! condition unmet, so that the cause is the exposure's step and not
-! the redundant bounds of a whole body; its statement is the entry
-! edge_exposure and its cases are not called.
+! largest share, * where it is split. With the exposure, each of the
+! three is as predicted, three cuts and the exposure 3: the memory at
+! 225, 395, 557.5 to 4.9e-10, images 2 to 4 at their 650; the second
+! phase at 135, 330, 525 to 8.2e-9; the plate whole on image 2 at 60,
+! 280, 500 to 2.0e-8, the rank form's, the plan beyond the barrier not
+! found. They settle since the dual method of the design's
+! inequalities tests a normal's dependence by the normals alone; by
+! H's metric, of condition 2e8 here, it cycled.
 !
 ! Predictions, stated before the run, against rank_distribution's
 ! closed forms: the cuts N r / P on uniform machines of two, three and
@@ -93,7 +101,8 @@ program partition_incidence
   use distribution_machine    , only : machine_supply, uniform_machine
   use distribution_catalogue  , only : any_design, any_objective, any_constraint, incidence_share, &
        &                               time_bound, image_frequency, makespan, absent_image, image_time, power_cap, &
-       &                               exchange_volume, migration_cost, memory_capacity, phase_energy, undivided_body
+       &                               exchange_volume, migration_cost, memory_capacity, phase_energy, undivided_body, &
+       &                               edge_exposure
   use distribution_lagrangian , only : partition_lagrangian
 
   implicit none
@@ -167,5 +176,24 @@ program partition_incidence
        &                       constraints=[any_constraint(undivided_body(body=2, image=2))], &
        &                       partition=any_design(incidence_share()))
   call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+
+  ! the same three with the exposure of the program's edges, alpha_e =
+  ! N^2 / (2 P), against the rank form's ordered closed forms
+  L_rho = partition_lagrangian('memory, exposed', demand, &
+       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], memory=[(650.0_dp, k = 1, 4)]), &
+       &                       objectives=[any_objective(edge_exposure(weight=N * N / 8.0_dp))], &
+       &                       constraints=[any_constraint(memory_capacity())], partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[225.0_dp, 395.0_dp, 557.5_dp])
+
+  L_rho = partition_lagrangian('a second phase, exposed', demand, uniform_machine(4), &
+       &                       objectives=[any_objective(phase_energy()), &
+       &                       any_objective(edge_exposure(weight=N * N / 8.0_dp))], partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[135.0_dp, 330.0_dp, 525.0_dp])
+
+  L_rho = partition_lagrangian('undivided, exposed', demand, uniform_machine(4), &
+       &                       objectives=[any_objective(edge_exposure(weight=N * N / 8.0_dp))], &
+       &                       constraints=[any_constraint(undivided_body(body=2, image=2))], &
+       &                       partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[60.0_dp, 280.0_dp, 500.0_dp])
 
 end program partition_incidence

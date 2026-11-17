@@ -93,14 +93,18 @@
 ! Migration is int a (W - s_r^0) w (1 - H(rho - C_r)) + a s_r^0^2 / 2,
 ! exact on each point; it finds 140.34, 317.27 and 512.05 against the
 ! oracle's 139.05, 317.14 and 512.38, its times jumping within points
-! 15, 25 and 33 under one capacity each. The exchange, the second
-! phase and the makespan are stated and not yet verified: where t
-! jumps within a point, neighbouring points have unequal capacities,
-! and a cut's rate -w / rho_xi jumps as its level set crosses their
-! ends, so that the objective is not differentiable there; the design
-! iteration on the exchange stalls at 153.39, 323.99 and 512.50,
-! against 150, 320 and 510, and on the second phase and the makespan
-! the dual method of the design's inequalities does not settle.
+! 15, 25 and 33 under one capacity each. The makespan, by its epigraph,
+! gives the oracle's 144, 432 and 576 to 2.3e-13, T = 144 and mu_time_r
+! = 0.2, 0.4, 0.2, 0.2; the second phase 135, 329.9995 and 524.9998,
+! V_r its closed form to 5e-4, its design iteration ending short of
+! its stop. Their dual method of the design's inequalities settles
+! since its test of a normal's dependence reads the normals alone. The
+! exchange is stated and not yet verified: where t jumps within a
+! point, neighbouring points have unequal capacities, and a cut's rate
+! -w / rho_xi jumps as its level set crosses their ends, so that the
+! objective is not differentiable there; its design iteration stalls
+! at 153.39, 323.99 and 512.50 against 150, 320 and 510, and the
+! second phase's ends short at 135, a point's end, for the same reason.
 !
 ! The frequencies f_r of the images, a design, multiply each image's
 ! capacity, C_P(f) = sum of c_r f_r, under the machine's power cap
@@ -204,6 +208,15 @@ program partition_field
        &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], move_time=1.0_dp), &
        &                       objectives=[any_objective(migration_cost())])
   call find_stationary_partition(L_rho % program, L_rho % machine, L_rho % cuts_after_migration())
+
+  ! the program's second-phase work against the machine's speeds, by
+  ! the epigraph of each image's work
+  call find_stationary_partition(demand, uniform_machine(4), [135.0_dp, 330.0_dp, 525.0_dp], phase_weight=1.0_dp)
+
+  ! the makespan, by the epigraph: the time bound T, each image's time
+  ! at most T, on the speeds 1, 2, 1, 1
+  call find_stationary_partition(demand, machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]), &
+       &                         [144.0_dp, 432.0_dp, 576.0_dp], makespan_bound=.true.)
 
 contains
 

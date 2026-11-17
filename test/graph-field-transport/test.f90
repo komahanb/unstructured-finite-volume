@@ -33,7 +33,7 @@ program test_graph_field_transport
   use transform_assembler  , only : assembler
 
   use relation_share_whole, only : share_whole_relation
-  use relation_correspondence, only : many_to_one
+  use relation_correspondence, only : correspondence, one_to_one, many_to_one, one_to_many, many_to_many
   use map_set, only : finite_set
   use transform_correspondence, only : correspondence_transfer, disassembly
   use field_calculus   , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
@@ -59,6 +59,7 @@ program test_graph_field_transport
   call check_empty(.true. , nfail)
   call check_empty(.false., nfail)
   call check_transfer_laws(nfail)
+  call check_correspondence_kinds(nfail)
 
   write(*,'(1x,a)') "============================================="
   if (nfail .eq. 0) then
@@ -413,5 +414,119 @@ contains
          & "volume shares make the mean the conservative average: 5 x 4 = 2 x 1 + 6 x 3", nfail)
 
   end subroutine check_transfer_laws
+
+  !===================================================================!
+  ! The four kinds, one transfer: a correspondence of any kind is
+  ! passed where one is expected. The proportions are a measure, under
+  ! whose inner product the mean is the adjoint of the copy; a
+  ! one-to-one is a permutation, its converse its inverse; a
+  ! many-to-many with coefficients on its pairs is a sparse matrix, its
+  ! converse the transpose.
+  !===================================================================!
+
+  subroutine check_correspondence_kinds(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(stored_directed_graph)   :: two, one, three
+    type(many_to_one)             :: halves
+    type(one_to_one)              :: turn
+    type(many_to_many)            :: matrix
+    type(disassembly)             :: disassemble
+    class(correspondence_transfer), allocatable :: assemble
+    class(correspondence), allocatable          :: dual, again
+    class(field), allocatable     :: out
+    type(stored_field)            :: u, x, h, c
+    real(dp), allocatable         :: cu(:), mx(:), v(:)
+
+    ! The measure: <C u, x>_h = <u, M x>, 2 x 7 = 0.25 x 2 x 4 + 0.75 x 2 x 8 = 14
+    two    = stored_directed_graph(2, tails=[integer ::], heads=[integer ::])
+    one    = stored_directed_graph(1, tails=[integer ::], heads=[integer ::])
+    halves = many_to_one(of=[1, 1], from=finite_set(two % vertex_set(), 2), to=finite_set(one % vertex_set(), 1))
+    assemble = disassemble % converse()
+    h = stored_field('proportions', two % vertex_set(), 2)
+    call h % set_real_vector([0.25_dp, 0.75_dp])
+    u = stored_field('u', one % vertex_set(), 1)
+    call u % set_real_vector([2.0_dp])
+    x = stored_field('x', two % vertex_set(), 2)
+    call x % set_real_vector([4.0_dp, 8.0_dp])
+    call disassemble % apply(u, into=out, connectivity=halves)
+    call out % real_vector(cu)
+    call assemble % apply(x, into=out, connectivity=halves, proportions=h)
+    call out % real_vector(mx)
+    call report(abs(sum([0.25_dp, 0.75_dp] * cu * [4.0_dp, 8.0_dp]) - 2.0_dp * mx(1)) < 1.0e-12_dp * 14.0_dp, &
+         & "the proportions are a measure: the mean is the adjoint of the copy, both 14", nfail)
+
+    ! The converse of a many-to-one is a one-to-many, and back
+    dual = halves % converse()
+    again = dual % converse()
+    select type (dual)
+    type is (one_to_many)
+       select type (again)
+       type is (many_to_one)
+          call report(.true., "the converse of a many-to-one is a one-to-many, and its converse a many-to-one", nfail)
+       class default
+          call report(.false., "the converse of a many-to-one is a one-to-many, and its converse a many-to-one", nfail)
+       end select
+    class default
+       call report(.false., "the converse of a many-to-one is a one-to-many, and its converse a many-to-one", nfail)
+    end select
+
+    ! A one-to-one, a permutation: [10, 20, 30] copied to [20, 30, 10]
+    three = stored_directed_graph(3, tails=[integer ::], heads=[integer ::])
+    turn  = one_to_one(of=[2, 3, 1], from=finite_set(three % vertex_set(), 3), to=finite_set(three % vertex_set(), 3))
+    u = stored_field('u', three % vertex_set(), 3)
+    call u % set_real_vector([10.0_dp, 20.0_dp, 30.0_dp])
+    call disassemble % apply(u, into=out, connectivity=turn)
+    call out % real_vector(v)
+    call report(all(v == [20.0_dp, 30.0_dp, 10.0_dp]), "a one-to-one is a permutation: 10, 20, 30 copied to 20, 30, 10", nfail)
+    select type (out)
+    type is (stored_field)
+       x = out
+    end select
+    call assemble % apply(x, into=out, connectivity=turn)
+    call out % real_vector(v)
+    call report(all(v == [10.0_dp, 20.0_dp, 30.0_dp]), "and the assembly returns it", nfail)
+    dual = turn % converse()
+    select type (dual)
+    type is (one_to_one)
+       call report(all(dual % pair_targets() == [3, 1, 2]), "the converse of a one-to-one is its inverse", nfail)
+    class default
+       call report(.false., "the converse of a one-to-one is its inverse", nfail)
+    end select
+
+    ! A many-to-many with coefficients on its pairs, the matrix of rows
+    ! [2 0 1], [1 1 0], [0 1 3], the pairs (column, row): A x = [5, 3, 11]
+    matrix = many_to_many(of=reshape([1, 1,  3, 1,  1, 2,  2, 2,  2, 3,  3, 3], [2, 6]), &
+         & from=finite_set(three % vertex_set(), 3), to=finite_set(three % vertex_set(), 3))
+    c = stored_field('coefficients', three % vertex_set(), 6)
+    call c % set_real_vector([2.0_dp, 1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp, 3.0_dp])
+    x = stored_field('x', three % vertex_set(), 3, additivity=ADDITIVITY_INTENSIVE)
+    call x % set_real_vector([1.0_dp, 2.0_dp, 3.0_dp])
+    call assemble % apply(x, into=out, connectivity=matrix, proportions=c)
+    call out % real_vector(mx)
+    call report(all(mx == [5.0_dp, 3.0_dp, 11.0_dp]), "a many-to-many with coefficients is a sparse matrix: A x = 5, 3, 11", nfail)
+
+    ! Its converse is the transpose: A^T [1, 1, 1] = [3, 2, 4]
+    u = stored_field('u', three % vertex_set(), 3, additivity=ADDITIVITY_EXTENSIVE)
+    call u % set_real_vector([1.0_dp, 1.0_dp, 1.0_dp])
+    call disassemble % apply(u, into=out, connectivity=matrix, proportions=c)
+    call out % real_vector(cu)
+    call report(all(cu == [3.0_dp, 2.0_dp, 4.0_dp]), "and its converse the transpose: A^T 1 = 3, 2, 4", nfail)
+    call report(sum(mx) == dot_product([1.0_dp, 2.0_dp, 3.0_dp], cu), &
+         & "<A x, 1> = <x, A^T 1>, both 19", nfail)
+
+    ! The converse of a many-to-many exchanges every pair's ends
+    dual = matrix % converse()
+    select type (dual)
+    type is (many_to_many)
+       call report(all(dual % pair_sources() == matrix % pair_targets()) .and. &
+            & all(dual % pair_targets() == matrix % pair_sources()), &
+            & "the converse of a many-to-many exchanges the ends of every pair", nfail)
+    class default
+       call report(.false., "the converse of a many-to-many exchanges the ends of every pair", nfail)
+    end select
+
+  end subroutine check_correspondence_kinds
 
 end program test_graph_field_transport

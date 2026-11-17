@@ -26,7 +26,7 @@ module transform_structure
 
   use util_precision, only : dp
   use view_directed       , only : directed_graph
-  use relation_correspondence, only : many_to_one
+  use relation_correspondence, only : correspondence
   use field_calculus      , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
 
   implicit none
@@ -67,7 +67,8 @@ module transform_structure
 contains
 
   !===================================================================!
-  ! The transfer along a many-to-one correspondence, read both ways:
+  ! The transfer in accordance with a correspondence of any kind, read
+  ! pair by pair, both ways:
   ! the one map between a level and its blocks, a part and its whole,
   ! the entries and their total. Values are num_components wide per
   ! source and per target.
@@ -104,35 +105,62 @@ contains
 
   pure subroutine decompose_values(along, additivity, num_components, target_values, source_values, proportions)
 
-    class(many_to_one)   , intent(in)           :: along
+    class(correspondence), intent(in)           :: along
     integer              , intent(in)           :: additivity, num_components
     real(dp)             , intent(in)           :: target_values(:)
     real(dp), allocatable, intent(out)          :: source_values(:)
     real(dp)             , intent(in), optional :: proportions(:)
 
-    integer :: source, t, lo, hi
+    integer, allocatable :: pair_source(:), pair_target(:), pairs_of(:)
+    logical, allocatable :: reached(:)
+    real(dp)             :: contribution(num_components)
+    integer              :: p, s, t, lo, hi
 
     if (size(target_values) /= along % num_targets() * num_components) then
        error stop 'decompose_values: the targets must hold num_targets*num_components values'
     end if
-    allocate(source_values(along % num_sources() * num_components))
+    pair_source = along % pair_sources()
+    pair_target = along % pair_targets()
+    if (present(proportions)) then
+       if (size(proportions) /= size(pair_source)) error stop 'decompose_values: one proportion a pair'
+    end if
+    allocate(source_values(along % num_sources() * num_components), source=0.0_dp)
+    allocate(reached(along % num_sources()), source=.false.)
 
-    do source = 1, along % num_sources()
+    ! The number of pairs of each target, where an extensive value is
+    ! split equally
+    if (additivity == ADDITIVITY_EXTENSIVE .and. .not. present(proportions)) then
+       allocate(pairs_of(along % num_targets()), source=0)
+       do p = 1, size(pair_target)
+          pairs_of(pair_target(p)) = pairs_of(pair_target(p)) + 1
+       end do
+    end if
 
-       ! Each source its image's value
-       t  = along % image(source)
-       lo = (source - 1) * num_components
+    do p = 1, size(pair_source)
+
+       ! Each pair moves its target's value to its source: copied for
+       ! an intensive field, split for an extensive one
+       s  = pair_source(p)
+       t  = pair_target(p)
+       lo = (s - 1) * num_components
        hi = (t - 1) * num_components
-       source_values(lo + 1 : lo + num_components) = target_values(hi + 1 : hi + num_components)
-
-       ! An extensive value split by the source's proportion
        if (additivity == ADDITIVITY_EXTENSIVE) then
           if (present(proportions)) then
-             source_values(lo + 1 : lo + num_components) = source_values(lo + 1 : lo + num_components) * proportions(source)
+             contribution = target_values(hi + 1 : hi + num_components) * proportions(p)
           else
-             source_values(lo + 1 : lo + num_components) = source_values(lo + 1 : lo + num_components) &
-                  & / real(along % multiplicity(t), dp)
+             contribution = target_values(hi + 1 : hi + num_components) / real(pairs_of(t), dp)
           end if
+       else
+          contribution = target_values(hi + 1 : hi + num_components)
+       end if
+
+       ! The first pair of a source sets its value and the others add,
+       ! so that a source of one pair takes its value exactly
+       if (reached(s)) then
+          source_values(lo + 1 : lo + num_components) = source_values(lo + 1 : lo + num_components) + contribution
+       else
+          source_values(lo + 1 : lo + num_components) = contribution
+          reached(s) = .true.
        end if
 
     end do
@@ -140,51 +168,63 @@ contains
   end subroutine decompose_values
 
   !===================================================================!
-  ! Assembles the sources' values onto their images: the weighted mean
-  ! of an intensive field, the sum of an extensive one; a target with
-  ! an empty preimage assembles to zero. The mirror of
+  ! Assembles the sources' values onto their targets, pair by pair: the
+  ! weighted mean of an intensive field, the sum of an extensive one; a
+  ! target with no pair assembles to zero. The mirror of
   ! decompose_values.
   !===================================================================!
 
   pure subroutine assemble_values(along, additivity, num_components, source_values, target_values, proportions)
 
-    class(many_to_one)   , intent(in)           :: along
+    class(correspondence), intent(in)           :: along
     integer              , intent(in)           :: additivity, num_components
     real(dp)             , intent(in)           :: source_values(:)
     real(dp), allocatable, intent(out)          :: target_values(:)
     real(dp)             , intent(in), optional :: proportions(:)
 
-    integer :: source, t, lo, hi
+    integer, allocatable :: pair_source(:), pair_target(:), pairs_of(:)
+    integer              :: p, s, t, lo, hi
 
     if (size(source_values) /= along % num_sources() * num_components) then
        error stop 'assemble_values: the sources must hold num_sources*num_components values'
     end if
+    pair_source = along % pair_sources()
+    pair_target = along % pair_targets()
+    if (present(proportions)) then
+       if (size(proportions) /= size(pair_source)) error stop 'assemble_values: one proportion a pair'
+    end if
     allocate(target_values(along % num_targets() * num_components), source=0.0_dp)
 
-    ! Each target the sum of its preimage, weighted by the proportions
+    ! Each target the sum over its pairs, weighted by the proportions
     ! where the field is intensive and the proportions are given
-    do source = 1, along % num_sources()
-       t  = along % image(source)
-       lo = (source - 1) * num_components
+    do p = 1, size(pair_source)
+       s  = pair_source(p)
+       t  = pair_target(p)
+       lo = (s - 1) * num_components
        hi = (t - 1) * num_components
        if (additivity == ADDITIVITY_INTENSIVE .and. present(proportions)) then
-          ! a source of proportion zero, a copy its target does not count,
+          ! a pair of proportion zero, a copy its target does not count,
           ! is skipped and never multiplied, whatever its value
-          if (proportions(source) == 0.0_dp) cycle
+          if (proportions(p) == 0.0_dp) cycle
           target_values(hi + 1 : hi + num_components) = target_values(hi + 1 : hi + num_components) &
-               & + proportions(source) * source_values(lo + 1 : lo + num_components)
+               & + proportions(p) * source_values(lo + 1 : lo + num_components)
        else
           target_values(hi + 1 : hi + num_components) = target_values(hi + 1 : hi + num_components) &
                & + source_values(lo + 1 : lo + num_components)
        end if
     end do
 
-    ! The equal proportions of an intensive field, the mean of each preimage
+    ! The equal proportions of an intensive field, the mean over each
+    ! target's pairs
     if (additivity == ADDITIVITY_INTENSIVE .and. .not. present(proportions)) then
+       allocate(pairs_of(along % num_targets()), source=0)
+       do p = 1, size(pair_target)
+          pairs_of(pair_target(p)) = pairs_of(pair_target(p)) + 1
+       end do
        do t = 1, along % num_targets()
-          if (along % multiplicity(t) > 0) then
+          if (pairs_of(t) > 0) then
              target_values((t - 1) * num_components + 1 : t * num_components) = &
-                  & target_values((t - 1) * num_components + 1 : t * num_components) / real(along % multiplicity(t), dp)
+                  & target_values((t - 1) * num_components + 1 : t * num_components) / real(pairs_of(t), dp)
           end if
        end do
     end if

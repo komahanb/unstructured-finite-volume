@@ -11,9 +11,10 @@
 !      call disassemble % apply(whole, into=parts, connectivity=ownership, proportions=p)
 !      call assemble    % apply(parts, into=whole, connectivity=ownership, proportions=p)
 !
-! The connectivity is a many-to-one correspondence, from the parts to
-! the whole; it is the pattern of the transfer, and the proportions its
-! coefficients. The direction belongs to the transfer, never to the
+! The connectivity is a correspondence of any kind, one-to-one,
+! many-to-one, one-to-many or many-to-many, from the parts to the
+! whole; it is the pattern of the transfer, its pairs, and the
+! proportions, one a pair, its coefficients. The direction belongs to the transfer, never to the
 ! connectivity, so that it is stated in one place only.
 !
 !      disassembly   each part its whole's value, copied, or split by
@@ -42,7 +43,7 @@ module transform_correspondence
   use util_precision         , only : dp
   use field_calculus         , only : field
   use field_stored           , only : stored_field
-  use relation_correspondence, only : correspondence, many_to_one
+  use relation_correspondence, only : correspondence
   use map_set                , only : finite_set
   use transform_structure    , only : decompose_values, assemble_values
 
@@ -127,40 +128,35 @@ contains
 
     associate (u1 => this); end associate
 
-    select type (connectivity)
-    class is (many_to_one)
-       select type (source)
-       class is (stored_field)
+    select type (source)
+    class is (stored_field)
 
-          ! The whole's values, one entry a target
-          if (source % num_entries() /= connectivity % num_targets()) then
-             error stop 'disassembly: the field is not on the whole of the connectivity'
-          end if
-          call source % real_vector(whole_values)
+       ! The whole's values, one entry a target
+       if (source % num_entries() /= connectivity % num_targets()) then
+          error stop 'disassembly: the field is not on the whole of the connectivity'
+       end if
+       call source % real_vector(whole_values)
 
-          ! Each part its whole's value, by the field's additivity
-          if (present(proportions)) then
-             call proportions % real_vector(weights)
-             call decompose_values(connectivity, source % additivity(), source % num_components(), &
-                  & whole_values, part_values, weights)
-          else
-             call decompose_values(connectivity, source % additivity(), source % num_components(), &
-                  & whole_values, part_values)
-          end if
+       ! Each part its whole's value, by the field's additivity
+       if (present(proportions)) then
+          call proportions % real_vector(weights)
+          call decompose_values(connectivity, source % additivity(), source % num_components(), &
+               & whole_values, part_values, weights)
+       else
+          call decompose_values(connectivity, source % additivity(), source % num_components(), &
+               & whole_values, part_values)
+       end if
 
-          ! The field on the parts, named and measured as the whole's
-          parts = connectivity % domain()
-          out = stored_field(source % name(), parts % identity(), parts % num_members(), &
-               & num_components=source % num_components(), unit_name=source % units(), &
-               & additivity=source % additivity())
-          call out % set_real_vector(part_values)
-          allocate(into, source=out)
+       ! The field on the parts, named and measured as the whole's
+       parts = connectivity % domain()
+       out = stored_field(source % name(), parts % identity(), parts % num_members(), &
+            & num_components=source % num_components(), unit_name=source % units(), &
+            & additivity=source % additivity())
+       call out % set_real_vector(part_values)
+       allocate(into, source=out)
 
-       class default
-          error stop 'disassembly: the field is not a stored_field'
-       end select
     class default
-       error stop 'disassembly: the connectivity is not many_to_one'
+       error stop 'disassembly: the field is not a stored_field'
     end select
 
   end subroutine disassembly_apply
@@ -204,45 +200,40 @@ contains
        error stop 'assembly: on more than one image the proportions of the copies on every image are required'
     end if
 
-    select type (connectivity)
-    class is (many_to_one)
-       select type (source)
-       class is (stored_field)
+    select type (source)
+    class is (stored_field)
 
-          ! The parts' values, one entry a source
-          if (source % num_entries() /= connectivity % num_sources()) then
-             error stop 'assembly: the field is not on the parts of the connectivity'
-          end if
-          call source % real_vector(part_values)
+       ! The parts' values, one entry a source
+       if (source % num_entries() /= connectivity % num_sources()) then
+          error stop 'assembly: the field is not on the parts of the connectivity'
+       end if
+       call source % real_vector(part_values)
 
-          ! Each whole its parts' values on this image, by the field's
-          ! additivity
-          if (present(proportions)) then
-             call proportions % real_vector(weights)
-             call assemble_values(connectivity, source % additivity(), source % num_components(), &
-                  & part_values, whole_values, weights)
-          else
-             call assemble_values(connectivity, source % additivity(), source % num_components(), &
-                  & part_values, whole_values)
-          end if
+       ! Each whole its parts' values on this image, by the field's
+       ! additivity
+       if (present(proportions)) then
+          call proportions % real_vector(weights)
+          call assemble_values(connectivity, source % additivity(), source % num_components(), &
+               & part_values, whole_values, weights)
+       else
+          call assemble_values(connectivity, source % additivity(), source % num_components(), &
+               & part_values, whole_values)
+       end if
 
-          ! The sum over the images, the proportions of every copy
-          ! summing to one
-          if (num_images() > 1) call co_sum(whole_values)
+       ! The sum over the images, the proportions of every copy
+       ! summing to one
+       if (num_images() > 1) call co_sum(whole_values)
 
-          ! The field on the whole, named and measured as the parts'
-          whole = connectivity % codomain()
-          out = stored_field(source % name(), whole % identity(), whole % num_members(), &
-               & num_components=source % num_components(), unit_name=source % units(), &
-               & additivity=source % additivity())
-          call out % set_real_vector(whole_values)
-          allocate(into, source=out)
+       ! The field on the whole, named and measured as the parts'
+       whole = connectivity % codomain()
+       out = stored_field(source % name(), whole % identity(), whole % num_members(), &
+            & num_components=source % num_components(), unit_name=source % units(), &
+            & additivity=source % additivity())
+       call out % set_real_vector(whole_values)
+       allocate(into, source=out)
 
-       class default
-          error stop 'assembly: the field is not a stored_field'
-       end select
     class default
-       error stop 'assembly: the connectivity is not many_to_one'
+       error stop 'assembly: the field is not a stored_field'
     end select
 
   end subroutine assembly_apply

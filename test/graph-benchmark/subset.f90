@@ -27,7 +27,7 @@ program subset_scaling
   use view_directed_stored  , only : stored_directed_graph
   use field_calculus        , only : field
   use field_stored          , only : stored_field
-  use transform_partitioner , only : partitioner, PARTITION_LINEAR
+  use transform_partitioner , only : linear_partitioner
   use transform_assembler   , only : assembler
   use relation_partition    , only : partition_relation
   use benchmark_measurement , only : phase, begin_phase, end_phase, record, peak_rss_kilobytes, &
@@ -173,7 +173,7 @@ contains
     type(set_store) :: sets
     type(graph) :: carrier, chosen, transported_domain
     type(stored_field) :: source_field
-    type(partitioner) :: p
+    type(linear_partitioner) :: p
     type(assembler) :: a
     type(partition_relation) :: rel
     class(directed_graph), allocatable :: part
@@ -200,7 +200,7 @@ contains
     assembly % seconds = 0.0_dp
     do k = 1, parts
        call begin_phase(measured)
-       p = partitioner(PARTITION_LINEAR, num_parts=parts, part=k)
+       p = linear_partitioner(num_parts=parts, part=k)
        call p % partition_graph(g, part, rel)
        call end_phase(measured)
        call accumulate(cut, measured)

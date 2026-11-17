@@ -33,8 +33,7 @@ program partition_law
   use graph_fractal      , only : graph
   use map_set_representation, only : counted_set_representation
   use map_set_store, only : set_store
-  use transform_partitioner, only : partitioner, PARTITION_LINEAR, &
-       &                              PARTITION_BREADTH_FIRST
+  use transform_partitioner, only : linear_partitioner
   use transform_assembler, only : assembler
 
   use relation_partition, only : partition_relation
@@ -99,7 +98,7 @@ contains
     integer, intent(in) :: num_parts
 
     type(stored_directed_graph)        :: g
-    type(partitioner)         :: p
+    type(linear_partitioner)         :: p
     type(assembler)           :: a
     class(directed_graph), allocatable :: part, back
     integer                   :: k, e, f
@@ -113,7 +112,7 @@ contains
     edges_valid = .true.
 
     do k = 1, num_parts
-       p = partitioner(PARTITION_LINEAR, num_parts=num_parts, part=k)
+       p = linear_partitioner(num_parts=num_parts, part=k)
        call p % partition_graph(g, part, rel)
        call a % assemble_graph(rel, part, back)
 
@@ -173,7 +172,7 @@ contains
     integer, intent(in) :: num_parts
 
     type(stored_directed_graph)              :: g
-    type(partitioner)               :: p
+    type(linear_partitioner)               :: p
     type(assembler)                 :: a
     class(directed_graph), allocatable       :: part
     class(field), allocatable :: pd, fd
@@ -210,7 +209,7 @@ contains
 
     total = 0.0_dp
     do k = 1, num_parts
-       p = partitioner(PARTITION_LINEAR, num_parts=num_parts, part=k)
+       p = linear_partitioner(num_parts=num_parts, part=k)
        call p % partition_graph(g, part, rel)
 
        ! Each part is a new graph, so its own carriers are new domains
@@ -248,7 +247,7 @@ contains
     integer, intent(in) :: num_parts
 
     type(stored_directed_graph)              :: g
-    type(partitioner)               :: p
+    type(linear_partitioner)               :: p
     type(assembler)                 :: a
     class(directed_graph), allocatable       :: part
     class(field), allocatable :: pd, fd
@@ -287,7 +286,7 @@ contains
     total       = 0.0_dp
     expressible = .true.
     do k = 1, num_parts
-       p = partitioner(PARTITION_LINEAR, num_parts=num_parts, part=k)
+       p = linear_partitioner(num_parts=num_parts, part=k)
        call p % partition_graph(g, part, rel)
 
        ! Each part is a new graph, so its own carriers are new domains
@@ -336,7 +335,7 @@ contains
     integer, intent(in) :: num_parts
 
     type(stored_directed_graph)             :: g
-    type(partitioner)              :: p
+    type(linear_partitioner)              :: p
     class(directed_graph), allocatable      :: part
     integer                        :: times(6), k, l, gm
     logical                        :: has_halo_members
@@ -347,7 +346,7 @@ contains
     has_halo_members = .false.
 
     do k = 1, num_parts
-       p = partitioner(PARTITION_LINEAR, num_parts=num_parts, part=k)
+       p = linear_partitioner(num_parts=num_parts, part=k)
        call p % partition_graph(g, part, rel)
 
        do l = 1, part % num_vertices()
@@ -379,7 +378,7 @@ contains
   subroutine one_part_is_restricted_identity()
 
     type(stored_directed_graph)        :: g
-    type(partitioner)         :: p
+    type(linear_partitioner)         :: p
     type(assembler)           :: a
     class(directed_graph), allocatable :: part, back
     integer                   :: e
@@ -387,7 +386,7 @@ contains
 
     g = chain_of_six()
     a = assembler()
-    p = partitioner(PARTITION_LINEAR, num_parts=1, part=1)
+    p = linear_partitioner(num_parts=1, part=1)
 
     call p % partition_graph(g, part, rel)
     call a % assemble_graph(rel, part, back)
@@ -406,7 +405,7 @@ contains
     ! and it is why the one-part law is not a global section.
     has_proper_edge_subset = .false.
     do e = 1, 2
-       p = partitioner(PARTITION_LINEAR, num_parts=2, part=e)
+       p = linear_partitioner(num_parts=2, part=e)
        call p % partition_graph(g, part, rel)
        call a % assemble_graph(rel, part, back)
        if (back % num_edges() .lt. g % num_edges()) has_proper_edge_subset = .true.
@@ -441,7 +440,7 @@ contains
   subroutine check_partition_relation_consistency()
 
     type(stored_directed_graph)        :: g
-    type(partitioner)         :: p
+    type(linear_partitioner)         :: p
     type(assembler)           :: a
     class(directed_graph), allocatable :: part, back
     class(field), allocatable    :: pd, fd
@@ -458,7 +457,7 @@ contains
          & counted_set_representation(g % num_vertices()))
 
     ! 1. THE CUT WRITES r. Nothing else in this routine writes rel_p.
-    p = partitioner(PARTITION_LINEAR, num_parts=2, part=2)
+    p = linear_partitioner(num_parts=2, part=2)
     call p % partition_graph(g, part, rel_p)
     call sets % bind(part % vertex_set(), &
          & counted_set_representation(part % num_vertices()))
@@ -515,7 +514,7 @@ contains
   subroutine check_relation_identity()
 
     type(stored_directed_graph)        :: g
-    type(partitioner)         :: p1, p2
+    type(linear_partitioner)         :: p1, p2
     type(assembler)           :: a
     class(directed_graph), allocatable :: part1, part2
     type(partition_relation)  :: r1, r2
@@ -523,8 +522,8 @@ contains
     g = chain_of_six()
     a = assembler()
 
-    p1 = partitioner(PARTITION_LINEAR, num_parts=2, part=1)
-    p2 = partitioner(PARTITION_LINEAR, num_parts=2, part=2)
+    p1 = linear_partitioner(num_parts=2, part=1)
+    p2 = linear_partitioner(num_parts=2, part=2)
     call p1 % partition_graph(g, part1, r1)
     call p2 % partition_graph(g, part2, r2)
 

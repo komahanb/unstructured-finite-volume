@@ -46,7 +46,7 @@ program partitioned_pde_level_5
   use field_calculus, only : field
   use view_directed_stored      , only : stored_directed_graph
   use field_stored, only : stored_field
-  use transform_partitioner, only : partitioner, PARTITION_LINEAR
+  use transform_partitioner, only : linear_partitioner
   use transform_assembler  , only : assembler
 
   use relation_partition, only : partition_relation
@@ -91,9 +91,9 @@ contains
     class(directed_graph), allocatable, intent(out) :: part
     integer                  , intent(in)  :: kpart
 
-    type(partitioner) :: p
+    type(linear_partitioner) :: p
 
-    p = partitioner(PARTITION_LINEAR, num_parts=2, part=kpart)
+    p = linear_partitioner(num_parts=2, part=kpart)
     call p % partition_graph(g, part, rel)
 
     ! A part is a NEW graph, so its carriers are new declared domains
@@ -179,7 +179,7 @@ contains
     real(dp)         , intent(in)    :: expect(:)
     integer          , intent(inout) :: nfail
 
-    type(partitioner)               :: p
+    type(linear_partitioner)               :: p
     class(field), allocatable :: pd
     type(graph)  :: dom
     type(graph)               :: pvs
@@ -194,7 +194,7 @@ contains
     ! The data is transported onto THIS part - not onto a second cut
     ! of the same graph, which would be a different carrier with a
     ! different identity.
-    p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+    p = linear_partitioner(num_parts=2, part=k)
 
     ! The relation of THIS part, not whichever was cut last. A
     ! host-scope relation is a single value; a check handed a part
@@ -283,7 +283,7 @@ contains
     type(graph)               :: vs
     type(graph)                :: s
     type(stored_field)                     :: d
-    type(partitioner)               :: p
+    type(linear_partitioner)               :: p
     class(directed_graph), allocatable       :: part
     class(field), allocatable :: pd, fd
     type(graph)  :: dom
@@ -309,7 +309,7 @@ contains
     total = 0.0_dp
     represented  = .false.
     do k = 1, 2
-       p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+       p = linear_partitioner(num_parts=2, part=k)
        call p % partition_graph(g, part, rel)
        call p % partition_data(rel, g, d, part, sets, pd)
 
@@ -370,12 +370,12 @@ contains
     type(set_store)    , intent(inout) :: sets
     real(dp)           , intent(inout) :: total(:)
 
-    type(partitioner)               :: p
+    type(linear_partitioner)               :: p
     class(directed_graph), allocatable       :: part
     class(field), allocatable :: pd, fd
     real(dp), allocatable           :: v(:)
 
-    p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+    p = linear_partitioner(num_parts=2, part=k)
     call p % partition_graph(g, part, rel)
     call sets % bind(part % vertex_set(), &
          & counted_set_representation(part % num_vertices()))

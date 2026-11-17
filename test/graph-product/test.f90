@@ -32,7 +32,7 @@ program test_graph_product
   use view_directed        , only : directed_graph
   use view_directed_stored , only : stored_directed_graph
   use view_directed_product, only : product_graph, FIRST_FACTOR, SECOND_FACTOR
-  use transform_partitioner, only : partitioner, PARTITION_LINEAR, PARTITION_BREADTH_FIRST
+  use transform_partitioner, only : partitioner, breadth_first_partitioner, linear_partitioner
   use transform_assembler  , only : assembler
   use relation_partition   , only : partition_relation
   use graph_fractal        , only : graph
@@ -191,14 +191,14 @@ contains
   subroutine check_partition(g, nfail)
     type(product_graph), intent(in)    :: g
     integer            , intent(inout) :: nfail
-    type(partitioner)                  :: p
+    class(partitioner), allocatable                  :: p
     type(assembler)                    :: asm
     type(partition_relation)           :: rel
     class(directed_graph), allocatable :: part, back
     integer, allocatable               :: owned(:)
     integer                            :: k, v, e
     logical                            :: satisfied
-    p = partitioner(PARTITION_LINEAR, num_parts=1, part=1)
+    p = linear_partitioner(num_parts=1, part=1)
     call p % partition_graph(g, part, rel)
     asm = assembler()
     call asm % assemble_graph(rel, part, back)
@@ -210,7 +210,7 @@ contains
     call report(satisfied, "partition: assemble(partition(A x B)) = A x B at one part", nfail)
     allocate(owned(g % num_vertices()), source=0)
     do k = 1, 2
-       p = partitioner(PARTITION_BREADTH_FIRST, num_parts=2, part=k)
+       p = breadth_first_partitioner(num_parts=2, part=k)
        call p % partition_graph(g, part, rel)
        do v = 1, part % num_vertices()
           if (rel % vertex_owner_part(v) .eq. k) owned(rel % global_vertex_index(v)) = owned(rel % global_vertex_index(v)) + 1

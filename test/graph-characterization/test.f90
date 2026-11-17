@@ -35,7 +35,7 @@ program test_graph_characterization
   use map_set_store     , only : set_store
   use view_directed_stored            , only : stored_directed_graph
   use field_stored      , only : stored_field
-  use transform_partitioner, only : partitioner, PARTITION_LINEAR
+  use transform_partitioner, only : linear_partitioner
   use transform_assembler  , only : assembler
   use operation_differential, only : divergence, &
        &                                        differential_operator
@@ -324,7 +324,7 @@ contains
     integer, intent(inout) :: nfail
 
     type(stored_directed_graph)              :: g
-    type(partitioner)               :: p
+    type(linear_partitioner)               :: p
     type(assembler)                 :: a
     class(directed_graph), allocatable       :: part
     class(field), allocatable :: pd, fd
@@ -352,7 +352,7 @@ contains
     etotal = 0.0_dp
 
     do k = 1, 2
-       p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+       p = linear_partitioner(num_parts=2, part=k)
        call p % partition_graph(g, part, rel)
        call sets % bind(part % vertex_set(), &
             & counted_set_representation(part % num_vertices()))

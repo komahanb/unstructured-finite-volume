@@ -1,9 +1,16 @@
 !=====================================================================!
-! Module that states the concrete graph partitioners.
+! Module that states the graph partitioners: one abstract partitioner,
+! and one extension of it for each strategy of partitioning.
 !
-! P cuts a graph into parts. One concrete type stores the rule, so a
-! caller can store partitioners in a plain array and a new rule adds a
-! case rather than a class.
+! P cuts a graph into parts. The strategy, how the owner of each cell
+! is found, is the one deferred binding; restricting the graph and its
+! data to a part is written once, for every strategy. A user states a
+! strategy of their own by extending the same class.
+!
+!      partitioner                  abstract: assign_owners deferred
+!        linear_partitioner         equal blocks of the numbering
+!        breadth_first_partitioner  parts grown in rings from a seed
+!        adopted_partitioner        a map computed elsewhere
 !
 !         o---o---o---o---o---o
 !                     :                cut where few edges cross, so
@@ -64,40 +71,26 @@ module transform_partitioner
   private
 
   public :: partitioner
-  public :: PARTITION_LINEAR, PARTITION_BREADTH_FIRST, PARTITION_ADOPTED
+  public :: linear_partitioner, breadth_first_partitioner, adopted_partitioner
 
   !-------------------------------------------------------------------!
-  ! The rules a partitioner cuts by. On a grid of 4 x 3 cells numbered
-  ! by rows, into two parts:
+  ! The strategies, on a grid of 4 x 3 cells numbered by rows, into two
+  ! parts:
   !
   !      linear                     breadth first, from cell 1
   !      1  1  1  1                 1  1  1  2
   !      1  1  2  2                 1  1  2  2
   !      2  2  2  2                 1  2  2  2
   !
-  ! Here both cut five edges. The linear rule's blocks follow the
-  ! numbering, and on a numbering unrelated to the connections they
-  ! scatter; the breadth-first parts grow in rings from the seed and
-  ! stay connected.
+  ! Here both cut five edges. The linear blocks follow the numbering,
+  ! and on a numbering unrelated to the connections they scatter; the
+  ! breadth-first parts grow in rings from the seed and stay connected.
   !-------------------------------------------------------------------!
-
-  ! Slice the vertex numbering into equal blocks. Low cost,
-  ! deterministic, and independent of how the cells are connected:
-  ! useful as a reference the other rules are compared against.
-  integer, parameter :: PARTITION_LINEAR = 1
-
-  ! Grow each part outward from a seed cell, one ring at a time, until
-  ! the part has its share. The rule follows the connections, so it
-  ! cuts fewer edges.
-  integer, parameter :: PARTITION_BREADTH_FIRST = 2
-
-  ! Take a map computed elsewhere: a mesh file, an outside library, a
-  ! previous run.
-  integer, parameter :: PARTITION_ADOPTED = 3
 
   !-------------------------------------------------------------------!
   ! Type that models the partitioner, the transform that cuts a whole
-  ! into parts: how to cut, into how many, and which part to return.
+  ! into parts: into how many, and which part to return; how to cut is
+  ! the strategy each extension states.
   !
   ! partition_graph returns the part and the relation
   ! r <= S_part x S_whole recording how the part embeds in the whole;
@@ -110,54 +103,73 @@ module transform_partitioner
   !      field on G  --partition_data, along r_p-->  field on G_p
   !-------------------------------------------------------------------!
 
-  type, extends(transform) :: partitioner
+  type, abstract, extends(transform) :: partitioner
 
-     integer :: rule      = PARTITION_LINEAR
      integer :: num_parts = 1
      integer :: part      = 1
 
-     ! The map an adopted partition was given, one owning part per
-     ! whole-graph vertex
-     integer, allocatable :: adopted(:)
-
    contains
+
+     ! The strategy: the owning part of each cell of the whole graph
+     procedure(owners_interface), deferred :: assign_owners
+
+     ! Written once, for every strategy
 
      procedure :: defined_on_graph
      procedure :: partition_graph
-     procedure :: assign_owners
      procedure :: partition_data
 
   end type partitioner
 
-  interface partitioner
-     module procedure create
-  end interface partitioner
+  abstract interface
+     subroutine owners_interface(this, global_graph, owner)
+       import :: partitioner, directed_graph
+       class(partitioner)   , intent(in)  :: this
+       class(directed_graph), intent(in)  :: global_graph
+       integer, allocatable , intent(out) :: owner(:)
+     end subroutine owners_interface
+  end interface
+
+  !-------------------------------------------------------------------!
+  ! Slices the vertex numbering into equal blocks. Low cost,
+  ! deterministic, and independent of how the cells are connected:
+  ! useful as a reference the other strategies are compared against.
+  !-------------------------------------------------------------------!
+
+  type, extends(partitioner) :: linear_partitioner
+   contains
+     procedure :: assign_owners => linear_owners
+  end type linear_partitioner
+
+  !-------------------------------------------------------------------!
+  ! Grows each part outward from a seed cell, one ring at a time, until
+  ! the part has its share. The strategy follows the connections, so it
+  ! cuts fewer edges.
+  !-------------------------------------------------------------------!
+
+  type, extends(partitioner) :: breadth_first_partitioner
+   contains
+     procedure :: assign_owners => breadth_first_owners
+  end type breadth_first_partitioner
+
+  !-------------------------------------------------------------------!
+  ! Takes a map computed elsewhere: a mesh file, an outside library, a
+  ! previous run. One owning part per whole-graph vertex.
+  !-------------------------------------------------------------------!
+
+  type, extends(partitioner) :: adopted_partitioner
+     integer, allocatable :: adopted(:)
+   contains
+     procedure :: assign_owners    => adopted_owners
+     procedure :: defined_on_graph => adopted_defined_on_graph
+  end type adopted_partitioner
+
 
 contains
 
   !===================================================================!
-  ! Creates a partitioner: the rule, the number of parts, which part to
-  ! return, and the map of an adopted partition
-  !===================================================================!
-
-  pure type(partitioner) function create(rule, num_parts, part, adopted) result(this)
-
-    integer, intent(in)           :: rule
-    integer, intent(in)           :: num_parts
-    integer, intent(in), optional :: part
-    integer, intent(in), optional :: adopted(:)
-
-    this % rule      = rule
-    this % num_parts = num_parts
-
-    if (present(part))    this % part = part
-    if (present(adopted)) allocate(this % adopted, source=adopted)
-
-  end function create
-
-  !===================================================================!
-  ! Returns whether a graph can be partitioned: when it has vertices,
-  ! and when an adopted map, if that is the rule, covers them
+  ! Returns whether a graph can be partitioned: when it has vertices and
+  ! the number of parts is at least one
   !===================================================================!
 
   pure logical function defined_on_graph(this, input_graph)
@@ -167,15 +179,24 @@ contains
 
     defined_on_graph = input_graph % num_vertices() > 0 .and. this % num_parts >= 1
 
-    if (this % rule == PARTITION_ADOPTED) then
-       if (.not. allocated(this % adopted)) then
-          defined_on_graph = .false.
-       else if (size(this % adopted) < input_graph % num_vertices()) then
-          defined_on_graph = .false.
-       end if
+  end function defined_on_graph
+
+  !===================================================================!
+  ! Returns whether an adopted map can partition a graph: the graph is
+  ! partitionable and the map covers every one of its vertices
+  !===================================================================!
+
+  pure logical function adopted_defined_on_graph(this, input_graph)
+
+    class(adopted_partitioner), intent(in) :: this
+    class(directed_graph)     , intent(in) :: input_graph
+
+    adopted_defined_on_graph = defined_on_graph(this, input_graph) .and. allocated(this % adopted)
+    if (adopted_defined_on_graph) then
+       adopted_defined_on_graph = size(this % adopted) >= input_graph % num_vertices()
     end if
 
-  end function defined_on_graph
+  end function adopted_defined_on_graph
 
   !===================================================================!
   ! Returns the part, P: an owner assigned to every cell, this part's
@@ -217,7 +238,7 @@ contains
     nv = global_graph % num_vertices()
     ne = global_graph % num_edges()
 
-    call assign_owners(this, global_graph, owner)
+    call this % assign_owners(global_graph, owner)
     call gather_part(global_graph, owner, this % part, own_part, part_index)
 
     ! Retain an edge when both its ends are in this part and at least
@@ -284,52 +305,41 @@ contains
   end subroutine partition_graph
 
   !===================================================================!
-  ! Returns the owning part of each cell of the whole graph, by the
-  ! partitioner's rule
+  ! Returns the owning part of each cell of the whole graph, as the
+  ! adopted map gives it
   !===================================================================!
 
-  subroutine assign_owners(this, global_graph, owner)
+  subroutine adopted_owners(this, global_graph, owner)
 
-    class(partitioner)   , intent(in)  :: this
-    class(directed_graph), intent(in)  :: global_graph
-    integer, allocatable , intent(out) :: owner(:)
+    class(adopted_partitioner), intent(in)  :: this
+    class(directed_graph)     , intent(in)  :: global_graph
+    integer, allocatable      , intent(out) :: owner(:)
 
-    integer :: nv
+    owner = this % adopted(1:global_graph % num_vertices())
 
-    nv = global_graph % num_vertices()
-    allocate(owner(nv))
-
-    select case (this % rule)
-
-    case (PARTITION_ADOPTED)
-       owner = this % adopted(1:nv)
-
-    case (PARTITION_BREADTH_FIRST)
-       call assign_owners_breadth_first(global_graph, this % num_parts, owner)
-
-    case default
-       call assign_owners_linear(nv, this % num_parts, owner)
-
-    end select
-
-  end subroutine assign_owners
-
+  end subroutine adopted_owners
   !===================================================================!
   ! Assigns equal blocks of the numbering. The first few parts take one
   ! extra cell when the count does not divide evenly: 10 cells into 3
   ! parts are 4, 3 and 3.
   !===================================================================!
 
-  pure subroutine assign_owners_linear(nv, num_parts, owner)
+  subroutine linear_owners(this, global_graph, owner)
 
-    integer, intent(in)    :: nv, num_parts
-    integer, intent(inout) :: owner(:)
+    class(linear_partitioner), intent(in)  :: this
+    class(directed_graph)    , intent(in)  :: global_graph
+    integer, allocatable     , intent(out) :: owner(:)
 
-    integer :: v, base, additional, lo, hi, k
+    integer :: nv, num_parts, v, base, additional, lo, hi, k
 
+    ! The size of each block, the first few one larger
+    nv         = global_graph % num_vertices()
+    num_parts  = this % num_parts
+    allocate(owner(nv))
     base       = nv / num_parts
     additional = mod(nv, num_parts)
 
+    ! The blocks, in the order of the numbering
     hi = 0
     do k = 1, num_parts
        lo = hi + 1
@@ -340,7 +350,7 @@ contains
        end do
     end do
 
-  end subroutine assign_owners_linear
+  end subroutine linear_owners
 
   !===================================================================!
   ! Extends every part from a seed by successive neighbourhoods, so each
@@ -350,21 +360,22 @@ contains
   ! never reached is assigned to the last part.
   !===================================================================!
 
-  subroutine assign_owners_breadth_first(global_graph, num_parts, owner)
+  subroutine breadth_first_owners(this, global_graph, owner)
 
-    class(directed_graph), intent(in)    :: global_graph
-    integer              , intent(in)    :: num_parts
-    integer              , intent(inout) :: owner(:)
+    class(breadth_first_partitioner), intent(in)  :: this
+    class(directed_graph)           , intent(in)  :: global_graph
+    integer, allocatable            , intent(out) :: owner(:)
 
     type(stored_directed_graph) :: unassigned_graph
     type(traversal)             :: visit
     class(field), allocatable   :: traversal_order
     integer     , allocatable   :: global_vertices(:), part_index(:), tails(:), heads(:), order(:)
-    integer                     :: nv, ne, max_part_size, k, v, e, t, h, n, m
+    integer                     :: num_parts, nv, ne, max_part_size, k, v, e, t, h, n, m
 
+    num_parts = this % num_parts
     nv    = global_graph % num_vertices()
     ne    = global_graph % num_edges()
-    owner = 0
+    allocate(owner(nv), source=0)
     max_part_size = (nv + num_parts - 1) / num_parts
 
     allocate(global_vertices(nv), part_index(nv), tails(ne), heads(ne))
@@ -417,7 +428,7 @@ contains
        if (owner(v) == 0) owner(v) = num_parts
     end do
 
-  end subroutine assign_owners_breadth_first
+  end subroutine breadth_first_owners
 
   !===================================================================!
   ! Returns one part's cells: the ones it owns first, then the ones it

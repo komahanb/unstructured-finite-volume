@@ -53,7 +53,7 @@ module partitioned_shifted_laplacian_fixture
   use field_calculus, only : field
   use view_directed_stored      , only : stored_directed_graph
   use field_stored, only : stored_field
-  use transform_partitioner, only : partitioner, PARTITION_LINEAR
+  use transform_partitioner, only : linear_partitioner
   use transform_assembler  , only : assembler
   use shifted_laplacian_fixture, only : shifted_laplacian
 
@@ -68,7 +68,7 @@ module partitioned_shifted_laplacian_fixture
      ! STRUCTURE, cut once and never rebuilt.
      type(stored_directed_graph)        :: whole
      class(directed_graph), allocatable :: g1, g2
-     type(partitioner)         :: p1, p2
+     type(linear_partitioner)         :: p1, p2
      type(assembler)           :: asm
 
      ! ONE RELATION PER PART, because there is one per part. A single
@@ -103,8 +103,8 @@ contains
 
     this % whole = g
     this % local = shifted_laplacian()
-    this % p1 = partitioner(PARTITION_LINEAR, num_parts=2, part=1)
-    this % p2 = partitioner(PARTITION_LINEAR, num_parts=2, part=2)
+    this % p1 = linear_partitioner(num_parts=2, part=1)
+    this % p2 = linear_partitioner(num_parts=2, part=2)
     call this % p1 % partition_graph(g, this % g1, this % r1)
     call this % p2 % partition_graph(g, this % g2, this % r2)
 

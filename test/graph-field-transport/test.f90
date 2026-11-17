@@ -29,7 +29,7 @@ program test_graph_field_transport
   use field_calculus   , only : field
   use view_directed_stored            , only : stored_directed_graph
   use field_stored      , only : stored_field
-  use transform_partitioner, only : partitioner, PARTITION_LINEAR
+  use transform_partitioner, only : linear_partitioner
   use transform_assembler  , only : assembler
 
   use relation_partition, only : partition_relation
@@ -94,7 +94,7 @@ contains
     integer, intent(inout) :: nfail
 
     type(stored_field)                     :: d
-    type(partitioner)               :: p
+    type(linear_partitioner)               :: p
     class(directed_graph), allocatable       :: part
     class(field), allocatable :: pd, fd
     type(set_store)                 :: sets
@@ -115,7 +115,7 @@ contains
 
     total = 0.0_dp
     do k = 1, 2
-       p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+       p = linear_partitioner(num_parts=2, part=k)
        call p % partition_graph(g, part, rel)
        call sets % bind(part % vertex_set(), &
             & counted_set_representation(part % num_vertices()))
@@ -148,7 +148,7 @@ contains
     type(graph)                 :: carrier, s
     type(set_store)                 :: sets
     type(stored_field)                     :: d
-    type(partitioner)               :: p
+    type(linear_partitioner)               :: p
     class(directed_graph), allocatable       :: part
     class(field), allocatable :: pd, fd
     type(graph)                 :: dp_, dg
@@ -182,7 +182,7 @@ contains
     passed   = .true.
     passed_part  = .true.
     do k = 1, 2
-       p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+       p = linear_partitioner(num_parts=2, part=k)
        call p % partition_graph(g, part, rel)
        call sets % bind(part % vertex_set(), &
             & counted_set_representation(part % num_vertices()))
@@ -249,7 +249,7 @@ contains
     type(graph)                 :: carrier, s
     type(set_store)                 :: sets
     type(stored_field)                     :: d
-    type(partitioner)               :: p
+    type(linear_partitioner)               :: p
     class(directed_graph), allocatable       :: part
     class(field), allocatable :: pd, fd
     real(dp), allocatable           :: v(:)
@@ -268,7 +268,7 @@ contains
     d = stored_field('q', s, 0)
     call d % set_real_vector([real(dp) ::])
 
-    p = partitioner(PARTITION_LINEAR, num_parts=2, part=1)
+    p = linear_partitioner(num_parts=2, part=1)
     call p % partition_graph(g, part, rel)
     call sets % bind(part % vertex_set(), &
          & counted_set_representation(part % num_vertices()))

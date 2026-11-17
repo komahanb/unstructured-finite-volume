@@ -45,7 +45,7 @@ program partitioned_pde_level_6
   use field_calculus, only : field
   use view_directed_stored      , only : stored_directed_graph
   use field_stored, only : stored_field
-  use transform_partitioner, only : partitioner, PARTITION_LINEAR
+  use transform_partitioner, only : linear_partitioner
   use transform_assembler  , only : assembler
   use operation_differential, only : differential_operator, &
        &                                        laplacian
@@ -91,9 +91,9 @@ contains
     class(directed_graph), allocatable, intent(out) :: part
     integer                  , intent(in)  :: k
 
-    type(partitioner) :: p
+    type(linear_partitioner) :: p
 
-    p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+    p = linear_partitioner(num_parts=2, part=k)
     call p % partition_graph(g, part, rel)
 
   end subroutine cut
@@ -160,7 +160,7 @@ contains
     real(dp)    , intent(in)    :: expect(:)
     integer     , intent(inout) :: nfail
 
-    type(partitioner)               :: p
+    type(linear_partitioner)               :: p
     type(stored_field)                     :: q
     class(field), allocatable :: pd
     type(graph)  :: dom
@@ -174,7 +174,7 @@ contains
     q = stored_field('q star', g % vertex_set(), g % num_vertices())
     call q % set_real_vector(Q_EXACT)
 
-    p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+    p = linear_partitioner(num_parts=2, part=k)
 
     ! The relation of THIS part, not whichever cut ran last.
     select type (part)
@@ -380,7 +380,7 @@ contains
     integer            , intent(in)    :: k
     type(set_store)    , intent(inout) :: sets
 
-    type(partitioner)               :: p
+    type(linear_partitioner)               :: p
     type(stored_field)                     :: q
     class(field), allocatable :: pd
     real(dp), allocatable           :: v(:)
@@ -389,7 +389,7 @@ contains
     q = stored_field('q star', g % vertex_set(), g % num_vertices())
     call q % set_real_vector(Q_EXACT)
 
-    p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+    p = linear_partitioner(num_parts=2, part=k)
 
     ! The relation of THIS part, not whichever cut ran last.
     select type (part)

@@ -8,14 +8,14 @@ program assembly_refusal
   use graph_fractal, only : graph
   use map_set_representation, only : counted_set_representation
   use map_set_store, only : set_store
-  use transform_partitioner, only : partitioner, PARTITION_LINEAR
+  use transform_partitioner, only : linear_partitioner
   use transform_assembler, only : assembler
   use relation_partition, only : partition_relation
 
   implicit none
 
   type(stored_directed_graph) :: whole, destination
-  type(partitioner) :: cut
+  type(linear_partitioner) :: cut
   type(assembler) :: collect
   type(partition_relation) :: rel
   type(set_store) :: sets
@@ -33,7 +33,7 @@ program assembly_refusal
   call sets % bind(domain, counted_set_representation(6))
   data = stored_field('q', domain, 6)
   call data % set_real_vector([10.0_dp, 20.0_dp, 30.0_dp, 40.0_dp, 50.0_dp, 60.0_dp])
-  cut = partitioner(PARTITION_LINEAR, num_parts=1, part=1)
+  cut = linear_partitioner(num_parts=1, part=1)
   collect = assembler()
   call cut % partition_graph(whole, part, rel)
   call sets % bind(part % vertex_set(), counted_set_representation(part % num_vertices()))

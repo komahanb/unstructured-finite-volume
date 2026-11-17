@@ -95,7 +95,7 @@ module operation_lagrangian
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested_at
   use operation_exchange                , only : exchange, state_summed_rows
   use util_verbosity                    , only : verbosity, set_verbosity
-  use transform_partitioner             , only : partitioner, PARTITION_BREADTH_FIRST, PARTITION_LINEAR
+  use transform_partitioner             , only : breadth_first_partitioner, linear_partitioner
   use operation_minimizer               , only : minimizer
   use operation_minimization            , only : minimand, march_state, block_facts, discrete_minimizer, minimizer_of
   use operation_minimization            , only : system_solution, rows_evaluated
@@ -12066,13 +12066,13 @@ contains
     class(discretization)     , intent(in) :: this
     integer, allocatable                   :: cell_owner(:)
 
-    type(partitioner) :: cut
+    type(breadth_first_partitioner) :: cut
 
     ! without a region nothing is shared: every image owns every cell
     ! of its own, and no sum over the images is taken
     allocate(cell_owner(this % points % num_cells()), source=this_image())
     if (.not. this % divides_points()) return
-    cut = partitioner(PARTITION_BREADTH_FIRST, num_images())
+    cut = breadth_first_partitioner(num_images())
     call cut % assign_owners(this % points % cells, cell_owner)
 
   end function cell_owners
@@ -12247,7 +12247,7 @@ contains
     type(chain_block)         , intent(in) :: blk
     integer, allocatable                   :: owner(:)
 
-    type(partitioner)    :: cut
+    type(linear_partitioner) :: cut
     integer, allocatable :: point_owner(:), cell_owner(:), moment_owner(:), own_owner(:)
     integer              :: p, at, stride, history
 
@@ -12265,7 +12265,7 @@ contains
     else if (this % divides_instants(blk)) then
        history = 0
        if (blk % depth > 0) history = blk % instant_moment(blk % depth)
-       cut = partitioner(PARTITION_LINEAR, num_images())
+       cut = linear_partitioner(num_images())
        call cut % assign_owners(stored_directed_graph(blk % graph % num_factor_vertices(FIRST_FACTOR) - history, &
             & tails=[integer ::], heads=[integer ::]), own_owner)
        moment_owner = [spread(1, 1, history), own_owner]

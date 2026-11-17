@@ -58,7 +58,7 @@ program partitioned_pde_level_4
   use view_directed    , only : directed_graph
   use relation_binary  , only : csr_relation
   use view_directed_stored            , only : stored_directed_graph
-  use transform_partitioner, only : partitioner, PARTITION_LINEAR
+  use transform_partitioner, only : linear_partitioner
   use chain_carriers_fixture , only : chain_carriers
   use chain_relations_fixture, only : tail_relation, head_relation, &
        &                              own_relation
@@ -115,9 +115,9 @@ contains
     class(directed_graph), allocatable, intent(out) :: part
     integer                  , intent(in)  :: kpart
 
-    type(partitioner) :: p
+    type(linear_partitioner) :: p
 
-    p = partitioner(PARTITION_LINEAR, num_parts=2, part=kpart)
+    p = linear_partitioner(num_parts=2, part=kpart)
     call p % partition_graph(g, part, rel)
 
   end subroutine cut

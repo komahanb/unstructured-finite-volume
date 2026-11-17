@@ -221,8 +221,7 @@ program test_graph_contract
   use operation_reduction , only : REDUCE_MAXIMUM, REDUCE_NORM, REDUCE_COUNT
   use operation_reduction , only : REDUCE_ALL, REDUCE_ANY
   use operation_reduction , only : broadcast, BROADCAST_COPY, BROADCAST_SHARE
-  use transform_partitioner, only : partitioner, PARTITION_LINEAR
-  use transform_partitioner, only : PARTITION_BREADTH_FIRST, PARTITION_ADOPTED
+  use transform_partitioner, only : partitioner, linear_partitioner, breadth_first_partitioner
   use transform_assembler , only : assembler
   use view_directed   , only : directed_graph
   use field_calculus  , only : field
@@ -1071,7 +1070,7 @@ contains
     integer, intent(inout) :: nfail
 
     type(stored_directed_graph)             :: g
-    type(partitioner)              :: p
+    type(linear_partitioner)              :: p
     type(assembler)                :: a
     class(directed_graph), allocatable      :: part, back
     class(field), allocatable :: pd, fd
@@ -1084,7 +1083,7 @@ contains
 
     g = chain_of_six()
     call describe(sets, g)
-    p = partitioner(PARTITION_LINEAR, num_parts=1, part=1)
+    p = linear_partitioner(num_parts=1, part=1)
     a = assembler()
 
     call report(p % defined_on_graph(g), "a partitioner accepts a real graph", nfail)
@@ -1151,7 +1150,7 @@ contains
     integer, intent(inout) :: nfail
 
     type(stored_directed_graph)                       :: g
-    type(partitioner)                        :: p
+    type(linear_partitioner)                        :: p
     class(directed_graph), allocatable                :: part
     integer, allocatable                     :: indices(:)
     integer                                  :: k, l, f, times(6)
@@ -1162,7 +1161,7 @@ contains
     times = 0
 
     do k = 1, 2
-       p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+       p = linear_partitioner(num_parts=2, part=k)
        call p % partition_graph(g, part, rel)
        call describe(sets, part)
 
@@ -1190,27 +1189,27 @@ contains
     ! The same must hold however the cut was chosen. A rule that
     ! leaves a cell unclaimed, or claims one twice, breaks the sum in
     ! the next check - and it would only show up in parallel.
-    call report(covers_once(g, PARTITION_BREADTH_FIRST, 2), &
+    call report(covers_once(g, breadth_first_partitioner(), 2), &
          & "growing the pieces outward also covers every cell once", nfail)
-    call report(covers_once(g, PARTITION_BREADTH_FIRST, 3), &
+    call report(covers_once(g, breadth_first_partitioner(), 3), &
          & "and still does when cut three ways", nfail)
-    call report(covers_once(g, PARTITION_LINEAR, 4), &
+    call report(covers_once(g, linear_partitioner(), 4), &
          & "and so does an uneven split, four ways into six cells", nfail)
 
   end subroutine check_partition_covers_once
 
   !===================================================================!
-  ! Cut the graph every way the rule allows and count how often each
-  ! cell comes out owned. The answer must be once, always.
+  ! Cut the graph into every part by the strategy and count how often
+  ! each cell comes out owned. It must be once, always.
   !===================================================================!
 
-  logical function covers_once(g, rule, num_parts) result(satisfied)
+  logical function covers_once(g, strategy, num_parts) result(satisfied)
 
     type(stored_directed_graph), intent(in) :: g
-    integer           , intent(in) :: rule
-    integer           , intent(in) :: num_parts
+    class(partitioner) , intent(in) :: strategy
+    integer            , intent(in) :: num_parts
 
-    type(partitioner)                        :: p
+    class(partitioner), allocatable          :: p
     class(directed_graph), allocatable                :: part
     integer, allocatable                     :: indices(:)
     integer                                  :: times(g % num_vertices())
@@ -1219,7 +1218,10 @@ contains
     times = 0
 
     do k = 1, num_parts
-       p = partitioner(rule, num_parts=num_parts, part=k)
+       if (allocated(p)) deallocate(p)
+       allocate(p, source=strategy)
+       p % num_parts = num_parts
+       p % part      = k
        call p % partition_graph(g, part, rel)
        call owned_indices(rel, part, k, .true., indices)
        do l = 1, size(indices)
@@ -1254,7 +1256,7 @@ contains
     integer, intent(inout) :: nfail
 
     type(stored_directed_graph)             :: g
-    type(partitioner)              :: p
+    type(linear_partitioner)              :: p
     type(assembler)                :: a
     class(directed_graph), allocatable      :: part
     class(field), allocatable :: pd, fd
@@ -1276,7 +1278,7 @@ contains
     total = 0.0_dp
 
     do k = 1, 2
-       p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+       p = linear_partitioner(num_parts=2, part=k)
        call p % partition_graph(g, part, rel)
        call describe(sets, part)
        call p % partition_data(rel, g, d, part, sets, pd)
@@ -1314,7 +1316,7 @@ contains
     integer, intent(inout) :: nfail
 
     type(stored_directed_graph)                       :: g
-    type(partitioner)                        :: p
+    type(linear_partitioner)                        :: p
     type(reduction)                          :: rule
     class(directed_graph), allocatable                :: part
     class(field), allocatable           :: pd
@@ -1348,7 +1350,7 @@ contains
     call rule % initialize(running)
 
     do k = 1, 2
-       p = partitioner(PARTITION_LINEAR, num_parts=2, part=k)
+       p = linear_partitioner(num_parts=2, part=k)
        call p % partition_graph(g, part, rel)
        call describe(sets, part)
        call p % partition_data(rel, g, d, part, sets, pd)
@@ -1489,7 +1491,7 @@ contains
     type(stored_directed_graph)             :: one_cell, g
     type(coarsener)                :: c
     type(assembler)                :: a
-    type(partitioner)              :: p
+    type(linear_partitioner)              :: p
     class(directed_graph), allocatable      :: out, part, back
     integer, allocatable           :: no_edges(:)
     type(set_store)   :: sets
@@ -1526,7 +1528,7 @@ contains
          & "it returns the same graph", nfail)
 
     ! And cutting into one piece is the same story from the other end.
-    p = partitioner(PARTITION_LINEAR, num_parts=1, part=1)
+    p = linear_partitioner(num_parts=1, part=1)
     call p % partition_graph(g, part, rel)
     call describe(sets, part)
     call report(part % num_vertices() .eq. 6, &

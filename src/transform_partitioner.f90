@@ -57,7 +57,7 @@ module transform_partitioner
 
   use util_precision      , only : dp
   use view_directed       , only : directed_graph
-  use relation_partition  , only : partition_relation
+  use relation_share_whole  , only : share_whole_relation
   use field_calculus      , only : field, ADDITIVITY_INTENSIVE
   use graph_fractal       , only : graph
   use map_set_store       , only : set_store
@@ -230,7 +230,7 @@ contains
     !
     ! Required. A cut produces the pair (G_p, r_p); taking the part and
     ! leaving the relation is taking half the output.
-    type(partition_relation), intent(out) :: rel
+    type(share_whole_relation), intent(out) :: rel
 
     integer, allocatable :: owner(:), own_part(:), part_index(:)
     integer, allocatable :: ltail(:), lhead(:), eglobal(:), eowner(:), vowner(:)
@@ -496,7 +496,7 @@ contains
        & sets, part_data)
 
     class(partitioner)       , intent(in)    :: this
-    type(partition_relation) , intent(in)    :: rel
+    type(share_whole_relation) , intent(in)    :: rel
     class(directed_graph)    , intent(in)    :: global_graph
     class(field)             , intent(in)    :: global_data
     class(directed_graph)    , intent(in)    :: part_graph
@@ -572,7 +572,7 @@ contains
     type(graph)              , intent(in)    :: global_carrier
     integer                  , intent(in)    :: n_global_carrier
     class(directed_graph)    , intent(in)    :: part_graph
-    type(partition_relation) , intent(in)    :: rel
+    type(share_whole_relation) , intent(in)    :: rel
     logical                  , intent(in)    :: on_vertices
     type(set_store)          , intent(inout) :: sets
     class(field), allocatable, intent(out)   :: part_data

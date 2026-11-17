@@ -64,9 +64,9 @@ program partitioned_pde_level_4
        &                              own_relation
   use chain_algebra_fixture  , only : derive_tail_owner, derive_head_owner
 
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
   implicit none
-  type(partition_relation) :: rel
+  type(share_whole_relation) :: rel
 
   type(graph)          :: v, e, k
   type(set_map)          :: sets
@@ -129,7 +129,7 @@ contains
     integer     , intent(inout) :: nfail
 
     character(len=1) :: tag
-    type(partition_relation) :: rel
+    type(share_whole_relation) :: rel
 
     write(tag,'(i1)') kpart
 
@@ -165,7 +165,7 @@ contains
     character(len=1) :: tag
     integer          :: i
     logical          :: satisfied
-    type(partition_relation) :: rel
+    type(share_whole_relation) :: rel
 
     write(tag,'(i1)') kpart
 
@@ -230,7 +230,7 @@ contains
   function owner_selected(part, rel, kpart, owned) result(members)
 
     class(directed_graph)   , intent(in) :: part
-    type(partition_relation), intent(in) :: rel
+    type(share_whole_relation), intent(in) :: rel
     integer                 , intent(in) :: kpart
     logical                 , intent(in) :: owned
     integer, allocatable :: members(:)
@@ -308,7 +308,7 @@ contains
     integer     , intent(in) :: ge
 
     integer :: i
-    type(partition_relation) :: rel
+    type(share_whole_relation) :: rel
 
     contains_global_edge = .false.
     select type (part)
@@ -327,7 +327,7 @@ contains
     integer     , intent(in) :: ge
 
     integer :: i
-    type(partition_relation) :: rel
+    type(share_whole_relation) :: rel
 
     owner_of_global_edge = 0
     select type (part)

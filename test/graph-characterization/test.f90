@@ -40,9 +40,9 @@ program test_graph_characterization
   use operation_differential, only : divergence, &
        &                                        differential_operator
 
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
   implicit none
-  type(partition_relation) :: rel
+  type(share_whole_relation) :: rel
 
   integer :: nfail
 

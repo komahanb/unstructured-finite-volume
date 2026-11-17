@@ -138,7 +138,7 @@ module operation_exchange
   use view_directed        , only : directed_graph
   use view_directed_stored , only : stored_directed_graph
   use view_directed_product, only : product_graph, FIRST_FACTOR
-  use relation_partition   , only : partition_relation
+  use relation_share_whole   , only : share_whole_relation
   use transform_partitioner, only : prescribed_partitioner
   use transform_correspondence, only : decomposition, assembly
   use relation_correspondence , only : many_to_one
@@ -184,7 +184,7 @@ module operation_exchange
      ! points, the part's points cut from it, and the relation the cut
      ! wrote between them
      type(stored_directed_graph) :: points, part_points
-     type(partition_relation)    :: rel
+     type(share_whole_relation)    :: rel
 
      ! Of a part: the colour of each of its blocks in the colouring of
      ! the whole blocks, and the number of colours
@@ -366,7 +366,7 @@ contains
     type(prescribed_partitioner)       :: cut
     type(traversal)                    :: colouring, levels
     class(field), allocatable          :: coloured, levelled
-    type(partition_relation)           :: rel
+    type(share_whole_relation)           :: rel
     class(directed_graph), allocatable :: cut_part
     integer, allocatable               :: block_owner(:), local_blocks(:), colours(:), level(:)
     logical, allocatable               :: within(:)

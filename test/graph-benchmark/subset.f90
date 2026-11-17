@@ -29,7 +29,7 @@ program subset_scaling
   use field_stored          , only : stored_field
   use transform_partitioner , only : linear_partitioner
   use transform_assembler   , only : assembler
-  use relation_partition    , only : partition_relation
+  use relation_share_whole    , only : share_whole_relation
   use benchmark_measurement , only : phase, begin_phase, end_phase, record, peak_rss_kilobytes, &
        &                             argument_integer, argument_string, pseudo_random_permutation
 
@@ -175,7 +175,7 @@ contains
     type(stored_field) :: source_field
     type(linear_partitioner) :: p
     type(assembler) :: a
-    type(partition_relation) :: rel
+    type(share_whole_relation) :: rel
     class(directed_graph), allocatable :: part
     class(field), allocatable :: part_data, assembled_data
     real(dp), allocatable :: values(:)

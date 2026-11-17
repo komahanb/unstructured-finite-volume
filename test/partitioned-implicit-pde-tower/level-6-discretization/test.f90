@@ -51,9 +51,9 @@ program partitioned_pde_level_6
        &                                        laplacian
   use shifted_laplacian_fixture, only : shifted_laplacian
 
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
   implicit none
-  type(partition_relation) :: rel
+  type(share_whole_relation) :: rel
 
   type(stored_directed_graph)        :: g
   type(assembler)           :: a
@@ -167,7 +167,7 @@ contains
     real(dp), allocatable           :: v(:)
     type(graph)               :: pvs
     character(len=1)                :: tag
-    type(partition_relation) :: rel
+    type(share_whole_relation) :: rel
 
     write(tag,'(i1)') k
 
@@ -384,7 +384,7 @@ contains
     type(stored_field)                     :: q
     class(field), allocatable :: pd
     real(dp), allocatable           :: v(:)
-    type(partition_relation) :: rel
+    type(share_whole_relation) :: rel
 
     q = stored_field('q star', g % vertex_set(), g % num_vertices())
     call q % set_real_vector(Q_EXACT)
@@ -417,7 +417,7 @@ contains
     real(dp), allocatable           :: v(:)
     integer , allocatable           :: mem(:)
     integer                         :: i
-    type(partition_relation) :: rel
+    type(share_whole_relation) :: rel
 
     select type (part)
     type is (stored_directed_graph)
@@ -450,7 +450,7 @@ contains
     integer     , intent(in) :: gm
 
     integer :: i
-    type(partition_relation) :: rel
+    type(share_whole_relation) :: rel
 
     position_of_global = 0
     select type (part)

@@ -237,9 +237,9 @@ program test_graph_contract
   use operation_traversal , only : TRAVERSAL_COMPONENT, TRAVERSAL_DEPTH
   use nonlinear_sample_support, only : nonlinear_sample
 
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
   implicit none
-  type(partition_relation) :: rel
+  type(share_whole_relation) :: rel
 
   integer :: nfail
 
@@ -806,7 +806,7 @@ contains
 
     type(stored_directed_graph)                       :: g
     integer, allocatable                     :: indices(:)
-    type(partition_relation) :: grel
+    type(share_whole_relation) :: grel
 
     g = diamond()
 
@@ -1516,7 +1516,7 @@ contains
     class(directed_graph), allocatable      :: out, part, back
     integer, allocatable           :: no_edges(:)
     type(set_store)   :: sets
-    type(partition_relation)       :: grel
+    type(share_whole_relation)       :: grel
 
     allocate(no_edges(0))
     one_cell = stored_directed_graph(1, tails=no_edges, heads=no_edges)
@@ -2532,7 +2532,7 @@ contains
   !-------------------------------------------------------------------!
 
   subroutine owned_indices(rel, part, k, owned, indices)
-    type(partition_relation), intent(in)  :: rel
+    type(share_whole_relation), intent(in)  :: rel
     class(directed_graph)   , intent(in)  :: part
     integer                 , intent(in)  :: k
     logical                 , intent(in)  :: owned

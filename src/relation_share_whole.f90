@@ -1,5 +1,6 @@
 !=====================================================================!
-! Module that states the partition relation.
+! Module that states the share-whole relation: the shares of a part
+! against the whole, one relation read in the two directions.
 !
 ! One object, two opposite verbs. A cut and an assembly are not two
 ! records; they are one relation read in the two directions,
@@ -70,7 +71,7 @@
 ! and passed at the semantic boundary, never embedded inside an
 ! action.
 !
-! Why partition_relation and not relation. relation_finitary already
+! Why share_whole_relation and not relation. relation_finitary already
 ! owns `relation` and `stored_relation`, and they are a different
 ! object: they have identity, they declare, they sign, they evaluate
 ! same_as, and they are built through a set map that describes their
@@ -82,7 +83,7 @@
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
-module relation_partition
+module relation_share_whole
 
   use graph_fractal, only : graph
   use view_directed, only : directed_graph
@@ -91,7 +92,7 @@ module relation_partition
 
   private
 
-  public :: partition_relation
+  public :: share_whole_relation
 
   !-------------------------------------------------------------------!
   ! Type that models one relation: which sets it relates, how many
@@ -104,7 +105,7 @@ module relation_partition
   ! the queries below evaluate it without an allocated array anywhere.
   !-------------------------------------------------------------------!
 
-  type :: partition_relation
+  type :: share_whole_relation
 
      ! Which sets are related, by identity: the part's two carriers, and
      ! the two of the whole. Identity, never extension: it records which
@@ -151,12 +152,12 @@ module relation_partition
      procedure :: num_whole_vertices
      procedure :: num_whole_edges
 
-  end type partition_relation
+  end type share_whole_relation
 
-  interface partition_relation
+  interface share_whole_relation
      module procedure create_relation
      module procedure create_identity_relation
-  end interface partition_relation
+  end interface share_whole_relation
 
 contains
 
@@ -166,7 +167,7 @@ contains
   ! both sets it relates and both counts
   !===================================================================!
 
-  type(partition_relation) function create_relation( &
+  type(share_whole_relation) function create_relation( &
        & part_vertices, num_part_vertices, part_edges, num_part_edges, &
        & whole_vertices, num_whole_vertices, whole_edges, num_whole_edges, &
        & number, num_parts, vglobal, vowner, eglobal, eowner) result(this)
@@ -204,7 +205,7 @@ contains
   ! is allocated, because none is needed to represent the identity.
   !===================================================================!
 
-  type(partition_relation) function &
+  type(share_whole_relation) function &
        & create_identity_relation(verts, nverts, edges, nedges) result(this)
 
     type(graph), intent(in) :: verts, edges
@@ -231,7 +232,7 @@ contains
   !===================================================================!
 
   pure integer function num_parts(this)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     num_parts = this % np
   end function num_parts
 
@@ -240,7 +241,7 @@ contains
   !===================================================================!
 
   pure logical function has_part_relation(this)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     has_part_relation = this % cut
   end function has_part_relation
 
@@ -249,7 +250,7 @@ contains
   !===================================================================!
 
   pure integer function part_id(this)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     part_id = this % number
   end function part_id
 
@@ -265,7 +266,7 @@ contains
   !===================================================================!
 
   pure integer function global_vertex_index(this, index)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     integer                  , intent(in) :: index
     global_vertex_index = outward(this % vglobal, index, this % cut)
   end function global_vertex_index
@@ -275,7 +276,7 @@ contains
   !===================================================================!
 
   pure integer function global_edge_index(this, index)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     integer                  , intent(in) :: index
     global_edge_index = outward(this % eglobal, index, this % cut)
   end function global_edge_index
@@ -286,7 +287,7 @@ contains
   !===================================================================!
 
   pure integer function global_index(this, index, on_vertices)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     integer                  , intent(in) :: index
     logical                  , intent(in) :: on_vertices
     if (on_vertices) then
@@ -319,7 +320,7 @@ contains
   !===================================================================!
 
   pure integer function part_vertex_index(this, global_index, part_id)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     integer                  , intent(in) :: global_index, part_id
     part_vertex_index = inward(this % vglobal, global_index, part_id, &
          &                     this % number, this % cut)
@@ -357,7 +358,7 @@ contains
   !===================================================================!
 
   pure integer function vertex_owner_part(this, index)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     integer                  , intent(in) :: index
     vertex_owner_part = owner(this % vowner, index, this % cut, this % number)
   end function vertex_owner_part
@@ -367,7 +368,7 @@ contains
   !===================================================================!
 
   pure integer function edge_owner_part(this, index)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     integer                  , intent(in) :: index
     edge_owner_part = owner(this % eowner, index, this % cut, this % number)
   end function edge_owner_part
@@ -377,7 +378,7 @@ contains
   !===================================================================!
 
   pure integer function owner_part(this, index, on_vertices)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     integer                  , intent(in) :: index
     logical                  , intent(in) :: on_vertices
     if (on_vertices) then
@@ -412,7 +413,7 @@ contains
   !===================================================================!
 
   pure integer function num_whole_vertices(this)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     num_whole_vertices = this % nwv
   end function num_whole_vertices
 
@@ -421,7 +422,7 @@ contains
   !===================================================================!
 
   pure integer function num_whole_edges(this)
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     num_whole_edges = this % nwe
   end function num_whole_edges
 
@@ -442,7 +443,7 @@ contains
 
   logical function describes(this, g)
 
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     class(directed_graph)    , intent(in) :: g
 
     describes = describes_carriers(g, this % part_vertices, this % num_part_vertices, &
@@ -456,7 +457,7 @@ contains
 
   logical function describes_whole(this, g)
 
-    class(partition_relation), intent(in) :: this
+    class(share_whole_relation), intent(in) :: this
     class(directed_graph)    , intent(in) :: g
 
     describes_whole = describes_carriers(g, this % whole_vertices, this % nwv, &
@@ -485,4 +486,4 @@ contains
 
   end function describes_carriers
 
-end module relation_partition
+end module relation_share_whole

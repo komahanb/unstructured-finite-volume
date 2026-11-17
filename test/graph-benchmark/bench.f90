@@ -28,7 +28,7 @@ program bench_graph_traversal
   use graph_fractal          , only : graph
   use map_set_representation, only : counted_set_representation
   use map_set_store    , only : set_store
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
   use relation_binary  , only : integer_fibre, csr_relation
   use view_directed_stored            , only : stored_directed_graph
   use field_stored      , only : stored_field
@@ -48,7 +48,7 @@ program bench_graph_traversal
   type(stored_directed_graph)              :: g
   type(graph)                 :: vcarrier, ecarrier
   type(set_store)                 :: sets
-  type(partition_relation)        :: rp
+  type(share_whole_relation)        :: rp
   type(csr_relation), target      :: rel
   type(integer_fibre) :: fp
   integer, allocatable            :: tab(:,:)

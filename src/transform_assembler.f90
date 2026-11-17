@@ -55,7 +55,7 @@ module transform_assembler
 
   use util_precision      , only : dp
   use view_directed       , only : directed_graph
-  use relation_partition  , only : partition_relation
+  use relation_share_whole  , only : share_whole_relation
   use field_calculus      , only : field, ADDITIVITY_INTENSIVE
   use graph_fractal       , only : graph
   use map_set_store       , only : set_store
@@ -144,7 +144,7 @@ contains
   logical function defined_on_relation(this, rel, part_graph)
 
     class(assembler)        , intent(in) :: this
-    type(partition_relation), intent(in) :: rel
+    type(share_whole_relation), intent(in) :: rel
     class(directed_graph)   , intent(in) :: part_graph
 
     associate (u1 => this); end associate
@@ -164,7 +164,7 @@ contains
   subroutine assemble_graph(this, rel, part_graph, global_graph)
 
     class(assembler)                  , intent(in)  :: this
-    type(partition_relation)          , intent(in)  :: rel
+    type(share_whole_relation)          , intent(in)  :: rel
     class(directed_graph)             , intent(in)  :: part_graph
     class(directed_graph), allocatable, intent(out) :: global_graph
 
@@ -218,7 +218,7 @@ contains
        & sets, global_data)
 
     class(assembler)         , intent(in)    :: this
-    type(partition_relation) , intent(in)    :: rel
+    type(share_whole_relation) , intent(in)    :: rel
     class(directed_graph)    , intent(in)    :: part_graph
     class(field)             , intent(in)    :: part_data
     class(directed_graph)    , intent(in)    :: global_graph
@@ -294,7 +294,7 @@ contains
     type(graph)              , intent(in)    :: dom
     integer                  , intent(in)    :: n_dom
     class(directed_graph)    , intent(in)    :: part_graph
-    type(partition_relation) , intent(in)    :: rel
+    type(share_whole_relation) , intent(in)    :: rel
     type(graph)              , intent(in)    :: part_carrier
     integer                  , intent(in)    :: n_part_carrier
     class(directed_graph)    , intent(in)    :: global_graph

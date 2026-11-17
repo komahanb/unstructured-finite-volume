@@ -78,7 +78,7 @@ allowed_for() {
         # subobjects - and queries the domains it transports. It also DESCRIBES the
         # part carriers it transports onto, so it constructs
         # representations and earns the module that makes them.
-        common/partitioned_shifted_laplacian_fixture.f90) echo "graph_fractal map_set_representation map_set_store operation_action view_directed relation_partition field_calculus view_directed_stored field_stored transform_partitioner transform_assembler shifted_laplacian_fixture" ;;
+        common/partitioned_shifted_laplacian_fixture.f90) echo "graph_fractal map_set_representation map_set_store operation_action view_directed relation_share_whole field_calculus view_directed_stored field_stored transform_partitioner transform_assembler shifted_laplacian_fixture" ;;
         common)            echo "__no_allowlist__" ;;
 
         # ---- L0: sets only. NOTHING relational.
@@ -94,20 +94,20 @@ allowed_for() {
         #          means constructing a representation. So every level
         #          from here on earns map_set_representation by
         #          building one, not by inheriting a permission.
-        level-3-graph)     echo "partitioned_pde_assert chain_carriers_fixture chain_relations_fixture graph_fractal map_set_representation map_set relation_finitary relation_binary view_directed_stored relation_partition" ;;
+        level-3-graph)     echo "partitioned_pde_assert chain_carriers_fixture chain_relations_fixture graph_fractal map_set_representation map_set relation_finitary relation_binary view_directed_stored relation_share_whole" ;;
         # ---- L4: + the partitioner. Graph-to-graph only; no field.
         #          Declares the owned, borrowed and overlap subobjects
         #          of a part's carrier - hence the store.
-        level-4-graph-calculus) echo "partitioned_pde_assert chain_carriers_fixture chain_relations_fixture chain_algebra_fixture graph_fractal map_set_representation map_set map_set_store view_directed relation_partition relation_finitary relation_algebra relation_binary view_directed_stored transform_partitioner" ;;
+        level-4-graph-calculus) echo "partitioned_pde_assert chain_carriers_fixture chain_relations_fixture chain_algebra_fixture graph_fractal map_set_representation map_set map_set_store view_directed relation_share_whole relation_finitary relation_algebra relation_binary view_directed_stored transform_partitioner" ;;
         # ---- L5: + fields and transport. NO differential operator.
         #          The one level that both DECLARES a subset of its
         #          own and ASSERTS where a transported domain came from.
-        level-5-field-calculus) echo "partitioned_pde_assert graph_fractal map_set_representation map_set_store view_directed relation_partition field_calculus view_directed_stored field_stored transform_partitioner transform_assembler" ;;
+        level-5-field-calculus) echo "partitioned_pde_assert graph_fractal map_set_representation map_set_store view_directed relation_share_whole field_calculus view_directed_stored field_stored transform_partitioner transform_assembler" ;;
         # ---- L6: + the differential operator and its fixture.
         #          Still no solver. Transport declares subobjects;
         #          the refusal builds a foreign carrier, and is keyed
         #          below.
-        level-6-discretization) echo "partitioned_pde_assert shifted_laplacian_fixture graph_fractal map_set_representation map_set_store view_directed relation_partition field_calculus view_directed_stored field_stored transform_partitioner transform_assembler operation_differential" ;;
+        level-6-discretization) echo "partitioned_pde_assert shifted_laplacian_fixture graph_fractal map_set_representation map_set_store view_directed relation_share_whole field_calculus view_directed_stored field_stored transform_partitioner transform_assembler operation_differential" ;;
         level-6-discretization/refusal.f90) echo "partitioned_pde_assert shifted_laplacian_fixture graph_fractal map_set_representation map_set field_calculus view_directed_stored field_stored operation_differential" ;;
         # ---- L7: + minimization. Consumes Level 6, not Level 8.
         level-7-minimization) echo "partitioned_pde_assert shifted_laplacian_fixture graph_fractal map_set_representation map_set view_directed field_calculus view_directed_stored field_stored operation_gmres" ;;
@@ -238,14 +238,14 @@ if [ "$1" = "--selftest" ]; then
     # may not. The retired name is refused everywhere so that a source
     # reaching for graph_partition_frame_representation is caught
     # rather than quietly ignored.
-    permits level-4-graph-calculus relation_partition
-    permits level-5-field-calculus relation_partition
+    permits level-4-graph-calculus relation_share_whole
+    permits level-5-field-calculus relation_share_whole
     refuses level-4-graph-calculus graph_partition_frame_representation
     refuses level-5-field-calculus graph_partition_frame_representation
     refuses common/partitioned_shifted_laplacian_fixture.f90 graph_partition_frame_representation
-    refuses level-2-relation-algebra relation_partition
-    refuses level-1-relation relation_partition
-    refuses level-0-carrier relation_partition
+    refuses level-2-relation-algebra relation_share_whole
+    refuses level-1-relation relation_share_whole
+    refuses level-0-carrier relation_share_whole
 
     # An unclassified source fails closed rather than silently open.
     allows common/not_a_real_fixture.f90 graph_fractal

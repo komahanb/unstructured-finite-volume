@@ -10,14 +10,14 @@ program assembly_refusal
   use map_set_store, only : set_store
   use transform_partitioner, only : linear_partitioner
   use transform_assembler, only : assembler
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
 
   implicit none
 
   type(stored_directed_graph) :: whole, destination
   type(linear_partitioner) :: cut
   type(assembler) :: collect
-  type(partition_relation) :: rel
+  type(share_whole_relation) :: rel
   type(set_store) :: sets
   type(stored_field) :: data
   type(graph) :: domain
@@ -46,22 +46,22 @@ program assembly_refusal
   case ('smaller-whole')
      destination = stored_directed_graph(3, tails=[1, 2], heads=[2, 3])
   case ('whole-vertex-count')
-     rel = partition_relation(part % vertex_set(), 6, part % edge_set(), 5, &
+     rel = share_whole_relation(part % vertex_set(), 6, part % edge_set(), 5, &
           & whole % vertex_set(), 3, whole % edge_set(), 5, 1, 1, &
           & [1, 2, 3, 4, 5, 6], [1, 1, 1, 1, 1, 1], &
           & [1, 2, 3, 4, 5], [1, 1, 1, 1, 1])
   case ('whole-edge-count')
-     rel = partition_relation(part % vertex_set(), 6, part % edge_set(), 5, &
+     rel = share_whole_relation(part % vertex_set(), 6, part % edge_set(), 5, &
           & whole % vertex_set(), 6, whole % edge_set(), 4, 1, 1, &
           & [1, 2, 3, 4, 5, 6], [1, 1, 1, 1, 1, 1], &
           & [1, 2, 3, 4, 5], [1, 1, 1, 1, 1])
   case ('part-count')
-     rel = partition_relation(part % vertex_set(), 5, part % edge_set(), 5, &
+     rel = share_whole_relation(part % vertex_set(), 5, part % edge_set(), 5, &
           & whole % vertex_set(), 6, whole % edge_set(), 5, 1, 1, &
           & [1, 2, 3, 4, 5], [1, 1, 1, 1, 1], &
           & [1, 2, 3, 4, 5], [1, 1, 1, 1, 1])
   case ('out-of-range-full', 'out-of-range-subset')
-     rel = partition_relation(part % vertex_set(), 6, part % edge_set(), 5, &
+     rel = share_whole_relation(part % vertex_set(), 6, part % edge_set(), 5, &
           & whole % vertex_set(), 6, whole % edge_set(), 5, 1, 1, &
           & [1, 2, 3, 4, 5, 7], [1, 1, 1, 1, 1, 1], &
           & [1, 2, 3, 4, 5], [1, 1, 1, 1, 1])

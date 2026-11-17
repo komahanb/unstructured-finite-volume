@@ -32,7 +32,7 @@ program partitioned_pde_level_3
   use chain_carriers_fixture , only : chain_carriers
   use chain_relations_fixture, only : tail_relation, head_relation
 
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
 
   implicit none
 
@@ -151,7 +151,7 @@ contains
 
     integer, intent(inout) :: nfail
 
-    type(partition_relation) :: rel
+    type(share_whole_relation) :: rel
 
     ! Read from the rel the graph carries, not asked of the graph.
     ! A whole graph carries the identity rel, and saying so is a

@@ -57,7 +57,7 @@ module partitioned_shifted_laplacian_fixture
   use transform_assembler  , only : assembler
   use shifted_laplacian_fixture, only : shifted_laplacian
 
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
   implicit none
 
   private
@@ -74,7 +74,7 @@ module partitioned_shifted_laplacian_fixture
      ! ONE RELATION PER PART, because there is one per part. A single
      ! relation here would hold whichever cut ran last and carry the
      ! wrong numbering onto the other piece.
-     type(partition_relation) :: r1, r2
+     type(share_whole_relation) :: r1, r2
      type(shifted_laplacian)   :: local
 
      ! ...and deliberately NO numerical state: no q, no overlap,
@@ -280,7 +280,7 @@ contains
 
     ! The part's OWN relation, travelling beside the part. The two
     ! arrive together or the wrong numbering goes home.
-    type(partition_relation), intent(in) :: rel
+    type(share_whole_relation), intent(in) :: rel
 
     class(directed_graph)      , intent(in)    :: part
     class(field), intent(in)    :: local_image

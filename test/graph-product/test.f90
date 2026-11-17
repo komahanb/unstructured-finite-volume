@@ -34,7 +34,7 @@ program test_graph_product
   use view_directed_product, only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use transform_partitioner, only : partitioner, breadth_first_partitioner, linear_partitioner
   use transform_assembler  , only : assembler
-  use relation_partition   , only : partition_relation
+  use relation_share_whole   , only : share_whole_relation
   use graph_fractal        , only : graph
 
   implicit none
@@ -193,7 +193,7 @@ contains
     integer            , intent(inout) :: nfail
     class(partitioner), allocatable                  :: p
     type(assembler)                    :: asm
-    type(partition_relation)           :: rel
+    type(share_whole_relation)           :: rel
     class(directed_graph), allocatable :: part, back
     integer, allocatable               :: owned(:)
     integer                            :: k, v, e

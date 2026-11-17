@@ -64,7 +64,7 @@ module view_directed_stored
   use graph_fractal         , only : graph
   use token_identity        , only : token
   use relation_binary       , only : group_by_key, csr_relation
-  use relation_partition    , only : partition_relation
+  use relation_share_whole    , only : share_whole_relation
   use map_set_representation, only : counted_set_representation, listed_set_representation
   use map_set               , only : set_map
   use map_set_store         , only : set_store
@@ -144,7 +144,7 @@ module view_directed_stored
      ! relation: one part, itself, every member its own name.
      !----------------------------------------------------------------!
 
-     type(partition_relation) :: whole_rel
+     type(share_whole_relation) :: whole_rel
 
      !----------------------------------------------------------------!
      ! The graph's two carriers (AGENTS.md, phase 1): its vertices and
@@ -484,7 +484,7 @@ contains
     !-----------------------------------------------------------------!
 
     if (present(vglobal)) then
-       this % whole_rel = partition_relation( &
+       this % whole_rel = share_whole_relation( &
             & part_vertices      = this % vset, num_part_vertices = this % nv, &
             & part_edges         = this % eset, num_part_edges = this % ne, &
             & whole_vertices     = merge_set(whole_vertices, this % vset),   &
@@ -498,7 +498,7 @@ contains
             & eglobal            = select_global(eglobal, this % ne),             &
             & eowner             = select_owner(eowner, this % ne, this % number))
     else
-       this % whole_rel = partition_relation( &
+       this % whole_rel = share_whole_relation( &
             & this % vset, this % nv, this % eset, this % ne)
     end if
 
@@ -1130,7 +1130,7 @@ contains
   ! the graph it came from goes out of scope.
   !===================================================================!
 
-  type(partition_relation) function whole_relation(this)
+  type(share_whole_relation) function whole_relation(this)
 
     class(stored_directed_graph), intent(in) :: this
 

@@ -32,13 +32,13 @@ program test_graph_field_transport
   use transform_partitioner, only : linear_partitioner
   use transform_assembler  , only : assembler
 
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
   use relation_correspondence, only : many_to_one
   use map_set, only : finite_set
   use transform_correspondence, only : correspondence_transfer, decomposition, assembly
   use field_calculus   , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
   implicit none
-  type(partition_relation) :: rel
+  type(share_whole_relation) :: rel
 
   type(stored_directed_graph) :: g
   type(assembler)    :: a

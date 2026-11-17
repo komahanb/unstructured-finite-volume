@@ -49,9 +49,9 @@ program partitioned_pde_level_5
   use transform_partitioner, only : linear_partitioner
   use transform_assembler  , only : assembler
 
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
   implicit none
-  type(partition_relation) :: rel
+  type(share_whole_relation) :: rel
 
   type(stored_directed_graph)        :: g
   type(assembler)           :: a
@@ -187,7 +187,7 @@ contains
     character(len=1)                :: tag
     integer                         :: i
     logical                         :: satisfied
-    type(partition_relation) :: rel
+    type(share_whole_relation) :: rel
 
     write(tag,'(i1)') k
 

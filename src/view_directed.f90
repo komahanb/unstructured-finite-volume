@@ -200,7 +200,7 @@ module view_directed
      ! The partition relation is not here. Its queries, how many parts,
      ! which part owns what, the maps each way, the owned, halo and
      ! overlap subsets, are queries on r <= S_part x S_whole, not on
-     ! D = (V, E, tail, head). They are partition_relation: a value the
+     ! D = (V, E, tail, head). They are share_whole_relation: a value the
      ! partitioner writes, a graph stores, and a caller queries
      ! directly.
      !----------------------------------------------------------------!

@@ -36,9 +36,9 @@ program partition_law
   use transform_partitioner, only : linear_partitioner
   use transform_assembler, only : assembler
 
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
   implicit none
-  type(partition_relation) :: rel
+  type(share_whole_relation) :: rel
 
   integer :: failures = 0
 
@@ -60,7 +60,7 @@ program partition_law
 
   call one_part_is_restricted_identity()
 
-  call check_partition_relation_consistency()
+  call check_share_whole_relation_consistency()
   call check_relation_identity()
 
   if (failures .eq. 0) then
@@ -437,14 +437,14 @@ contains
   ! map to the global members specified by r_p.
   !===================================================================!
 
-  subroutine check_partition_relation_consistency()
+  subroutine check_share_whole_relation_consistency()
 
     type(stored_directed_graph)        :: g
     type(linear_partitioner)         :: p
     type(assembler)           :: a
     class(directed_graph), allocatable :: part, back
     class(field), allocatable    :: pd, fd
-    type(partition_relation)  :: rel_p
+    type(share_whole_relation)  :: rel_p
     type(set_store)           :: sets
     type(stored_field)               :: d
     type(graph)           :: on
@@ -493,7 +493,7 @@ contains
     end do
     call check('F  every owned value maps to its specified global member', satisfied)
 
-  end subroutine check_partition_relation_consistency
+  end subroutine check_share_whole_relation_consistency
 
   !===================================================================!
   ! G . THE WRONG RELATION IS REFUSED.
@@ -517,7 +517,7 @@ contains
     type(linear_partitioner)         :: p1, p2
     type(assembler)           :: a
     class(directed_graph), allocatable :: part1, part2
-    type(partition_relation)  :: r1, r2
+    type(share_whole_relation)  :: r1, r2
 
     g = chain_of_six()
     a = assembler()

@@ -57,7 +57,7 @@ program topology_ownership
   use map_set_representation, only : listed_set_representation
   use relation_binary, only : csr_relation, transposed_relation, transpose_of, integer_fibre
   use view_directed_stored, only : stored_directed_graph
-  use relation_partition, only : partition_relation
+  use relation_share_whole, only : share_whole_relation
   use util_counted_storage, only : counted_storage, counted_reference
   use view_level, only : level_storage, level_num_members, level_member, level_is_leaf
   use topology_statistics, only : fibre_statistics, sum_context_members, graph_holder, &
@@ -282,7 +282,7 @@ contains
     type(stored_directed_graph) :: replaced, replacement_transpose
     type(graph_holder), allocatable :: holder, second_holder, holders(:)
     type(graph) :: vertex_identity, edge_identity, transposed_identity
-    type(partition_relation) :: relation
+    type(share_whole_relation) :: relation
     integer, allocatable :: outgoing(:), incoming(:)
     integer :: edge_index, vertex, i
 

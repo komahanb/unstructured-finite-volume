@@ -27,7 +27,7 @@ relation_algebra.o \
 relation_algorithms.o \
 field_calculus.o \
 view_directed.o \
-relation_partition.o \
+relation_share_whole.o \
 view_directed_stored.o \
 view_directed_connectivity.o \
 view_directed_product.o \

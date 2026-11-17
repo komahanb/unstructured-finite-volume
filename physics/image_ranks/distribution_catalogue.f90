@@ -29,11 +29,23 @@
 !
 !      design variable     coordinates     value set    support   varies      stage
 !      cut_position        s_1 .. s_(P-1)  continuous   cut       shape       start
+!      incidence_share     f_kr, r < P     continuous   point     topology    start
 !      time_bound          T               continuous   statement auxiliary   start
 !      image_frequency     f_1 .. f_P      continuous   image     sizing      start
 !
 ! The rate of image r is c_r, times f_r where the frequencies are
 ! design variables.
+!
+! The partition is the incidence of the points and the images, the
+! share f_kr of point k's degrees of freedom on image r; the cuts and
+! the images' loads are its views. A partition design states them on
+! each image (state_partition): cut_position the ordered incidence of
+! one axis, its coordinates the cuts, the loads their differences;
+! incidence_share the incidence itself, image P's share of each point
+! the rest, 1 - sum of f_kr, the load n_r = sum of w_k f_kr and the
+! cuts the cumulative loads, the monotone plan of those loads. The
+! quantity an image owns is the cumulative density between its cuts
+! on the axis, and sum of q_k w_k f_kr of the incidence.
 !
 !      objective           f on image r
 !      load_energy         n^2 / (2 c_r f_r)
@@ -41,12 +53,15 @@
 !      exchange_volume     alpha s_r, each cut
 !      migration_cost      a (s_r - s_r^0)^2 / 2, each cut
 !      phase_energy        beta (V(s_r) - V(s_(r-1)))^2 / (2 c_r)
+!      edge_exposure       alpha_e sum over edges of (1 / P - f_kr f_(k+1)r)
 !
 !      constraint          c on image r                           multiplier
 !      density_law         n - (s_r - s_(r-1)) = 0                lambda_r
+!      share_bound         -f_kr <= 0, of the incidence           nu_share_r
 !      pinned_cut          s_k - S = 0                            kappa
 !      memory_capacity     M(s_r) - M(s_(r-1)) - M_r <= 0          mu_memory_r
 !      undivided_body      s_(b-1) - B_1 <= 0, B_2 - s_b <= 0      mu_body_r
+!                          1 - f_kb <= 0 of its points, of the incidence
 !      absent_image        s_a - s_(a-1) <= 0                      mu_absent_a
 !      image_time          (s_r - s_(r-1)) / (c_r f_r) - T <= 0    mu_time_r
 !      power_cap           sum of k f_r^3 - W <= 0                 mu_power
@@ -90,9 +105,9 @@ module distribution_catalogue
   private
   public :: ranked_image, objective, constraint, any_objective, any_constraint
   public :: design_variable, any_design, classification
-  public :: cut_position, time_bound, image_frequency
-  public :: load_energy, exchange_volume, migration_cost, phase_energy, makespan
-  public :: density_law, pinned_cut, memory_capacity, undivided_body, absent_image, image_time, power_cap
+  public :: cut_position, incidence_share, time_bound, image_frequency
+  public :: load_energy, exchange_volume, migration_cost, phase_energy, makespan, edge_exposure
+  public :: density_law, share_bound, pinned_cut, memory_capacity, undivided_body, absent_image, image_time, power_cap
 
   !-------------------------------------------------------------------!
   ! The axes of the classification of a design variable, each a finite
@@ -144,6 +159,7 @@ module distribution_catalogue
      type(continuous_field)              :: density
      type(continuous_field)              :: rate      ! c_r, times f_r where it is a design variable
      type(continuous_field), allocatable :: s(:)
+     type(continuous_field), allocatable :: share(:)  ! f_kr of each point k, where the incidence is the design
    contains
      procedure :: load
      procedure :: name_with_rank
@@ -160,6 +176,9 @@ module distribution_catalogue
      procedure(design_classification_axes), deferred    :: classification_axes
      procedure(design_description), deferred            :: description
      procedure                                          :: scale_image_rate
+     procedure                                          :: state_partition
+     procedure                                          :: cuts_of_values
+     procedure                                          :: expansion_order
      procedure                                          :: print_stated_quantity         => design_print_values
      procedure                                          :: classification_description
   end type design_variable
@@ -294,6 +313,19 @@ module distribution_catalogue
      procedure :: description                => cut_description
   end type cut_position
 
+  ! the incidence of the points and the images, f_kr for r < P,
+  ! started at the monotone plan of the uniform cuts
+  type, extends(design_variable) :: incidence_share
+   contains
+     procedure :: declare_coordinates        => share_declare_coordinates
+     procedure :: classification_axes        => share_classification_axes
+     procedure :: description                => share_description
+     procedure :: state_partition            => share_state_partition
+     procedure :: cuts_of_values             => share_cuts_of_values
+     procedure :: expansion_order            => share_expansion_order
+     procedure :: print_stated_quantity      => share_print_values
+  end type incidence_share
+
   ! a bound T on every image's time, the epigraph of the makespan,
   ! started at the largest time of the uniform cuts
   type, extends(design_variable) :: time_bound
@@ -358,6 +390,15 @@ module distribution_catalogue
      procedure :: print_stated_quantity               => phase_print_values
   end type phase_energy
 
+  ! the values the incidence exposes across the program's edges, the
+  ! time alpha_e of one edge whose ends lie on different images
+  type, extends(objective) :: edge_exposure
+     real(dp) :: weight = 0.0_dp
+   contains
+     procedure :: integrand                  => exposure_integrand
+     procedure :: description                => exposure_description
+  end type edge_exposure
+
   !-------------------------------------------------------------------!
   ! The constraints
   !-------------------------------------------------------------------!
@@ -370,6 +411,15 @@ module distribution_catalogue
      procedure :: multiplier_name            => law_multiplier_name
      procedure :: description                => law_description
   end type density_law
+
+  ! the shares of the incidence never negative, image P's the rest
+  type, extends(constraint) :: share_bound
+   contains
+     procedure :: restricts_image            => bound_restricts_image
+     procedure :: constraint_function        => bound_constraint_function
+     procedure :: multiplier_name            => bound_multiplier_name
+     procedure :: description                => share_bound_description
+  end type share_bound
 
   ! a cut pinned at a value: s_k - S = 0
   type, extends(constraint) :: pinned_cut
@@ -503,6 +553,43 @@ contains
     type(ranked_image)    , intent(inout) :: image
   end subroutine scale_image_rate
 
+  !===================================================================!
+  ! A partition design: the cuts, and the shares where they are its
+  ! coordinates, as fields of the design on the image's manifold; the
+  ! cuts from the values of its coordinates; and the order of the
+  ! design's expansion, two terms by default. A design that is no
+  ! partition has none of them.
+  !===================================================================!
+
+  subroutine state_partition(this, image)
+    class(design_variable), intent(in)    :: this
+    type(ranked_image)    , intent(inout) :: image
+    integer                               :: k
+    select type (this)
+    type is (cut_position)
+       allocate(image % s(image % P - 1))
+       do k = 1, image % P - 1
+          image % s(k) = image % omega % coordinate('s' // digits_of(k))
+       end do
+    class default
+       error stop 'distribution_catalogue: the design is no partition of the points over the images'
+    end select
+  end subroutine state_partition
+
+  function cuts_of_values(this, values, program, machine) result(cuts)
+    class(design_variable), intent(in) :: this
+    real(dp)              , intent(in) :: values(:)
+    type(program_demand)  , intent(in) :: program
+    type(machine_supply)  , intent(in) :: machine
+    real(dp), allocatable              :: cuts(:)
+    cuts = values(1:machine % image_count() - 1)
+  end function cuts_of_values
+
+  integer function expansion_order(this)
+    class(design_variable), intent(in) :: this
+    expansion_order = 1
+  end function expansion_order
+
   subroutine design_print_values(this, P, solution)
     class(design_variable), intent(in) :: this
     integer               , intent(in) :: P
@@ -549,6 +636,122 @@ contains
     character(len=:), allocatable   :: text
     text = 'cut position, s_1 .. s_(P-1)'
   end function cut_description
+
+  !===================================================================!
+  ! The incidence shares: the share f_kr of point k on image r, of the
+  ! point, continuous (the relaxation of an assignment), varying the
+  ! topology of the incidence, chosen at the start; started at the
+  ! monotone plan of the uniform cuts, f_kr the part of point k's
+  ! degrees of freedom [W_(k-1), W_k] in image r's [(r-1) N / P, r N / P]
+  !===================================================================!
+
+  subroutine share_declare_coordinates(this, program, machine, names, starts)
+    class(incidence_share)        , intent(in)  :: this
+    type(program_demand)          , intent(in)  :: program
+    type(machine_supply)          , intent(in)  :: machine
+    character(len=16), allocatable, intent(out) :: names(:)
+    real(dp)         , allocatable, intent(out) :: starts(:)
+    real(dp), allocatable                       :: w(:)
+    real(dp)                                    :: N, below, low, high
+    integer                                     :: k, r, P, m
+    P = machine % image_count()
+    w = point_weights(program)
+    N = sum(w)
+    allocate(names(size(w) * (P - 1)), starts(size(w) * (P - 1)))
+    below = 0.0_dp
+    do k = 1, size(w)
+       do r = 1, P - 1
+          m         = (k - 1) * (P - 1) + r
+          names(m)  = 'share_' // digits_of(k) // '_' // digits_of(r)
+          low       = real(r - 1, dp) * N / real(P, dp)
+          high      = real(r, dp) * N / real(P, dp)
+          starts(m) = max(0.0_dp, min(below + w(k), high) - max(below, low)) / w(k)
+       end do
+       below = below + w(k)
+    end do
+  end subroutine share_declare_coordinates
+
+  function share_classification_axes(this) result(axes)
+    class(incidence_share), intent(in) :: this
+    type(classification)               :: axes
+    axes = classification(VALUE_CONTINUOUS, SUPPORT_POINT, VARIES_TOPOLOGY, STAGE_START)
+  end function share_classification_axes
+
+  function share_description(this) result(text)
+    class(incidence_share), intent(in) :: this
+    character(len=:), allocatable      :: text
+    text = 'incidence share, f_kr of point k on image r'
+  end function share_description
+
+  ! the shares of each point on the image, image P's the rest, and the
+  ! cuts the cumulative loads
+  subroutine share_state_partition(this, image)
+    class(incidence_share), intent(in)    :: this
+    type(ranked_image)    , intent(inout) :: image
+    type(continuous_field), allocatable   :: f(:, :)
+    type(continuous_field)                :: rest
+    real(dp), allocatable                 :: w(:)
+    integer                               :: k, q, P
+    P = image % P
+    w = point_weights(image % program)
+    allocate(f(size(w), P), image % s(P - 1))
+    do k = 1, size(w)
+       rest = 1.0_dp + 0.0_dp * image % omega % coordinate('share_1_1')
+       do q = 1, P - 1
+          f(k, q) = image % omega % coordinate('share_' // digits_of(k) // '_' // digits_of(q))
+          rest    = rest - f(k, q)
+       end do
+       f(k, P) = rest
+    end do
+    image % share = f(:, image % r)
+    rest = 0.0_dp * f(1, 1)
+    do q = 1, P - 1
+       do k = 1, size(w)
+          rest = rest + w(k) * f(k, q)
+       end do
+       image % s(q) = rest
+    end do
+  end subroutine share_state_partition
+
+  ! the cuts, the cumulative loads of the shares' values
+  function share_cuts_of_values(this, values, program, machine) result(cuts)
+    class(incidence_share), intent(in) :: this
+    real(dp)              , intent(in) :: values(:)
+    type(program_demand)  , intent(in) :: program
+    type(machine_supply)  , intent(in) :: machine
+    real(dp), allocatable              :: cuts(:), w(:), f(:, :)
+    integer                            :: q, P
+    P    = machine % image_count()
+    w    = point_weights(program)
+    f    = reshape(values(1:size(w) * (P - 1)), [P - 1, size(w)])
+    cuts = [(sum(w * f(q, :)) , q = 1, P - 1)]
+    do q = 2, P - 1
+       cuts(q) = cuts(q - 1) + cuts(q)
+    end do
+  end function share_cuts_of_values
+
+  ! the shares are many, one a point and an image: the design's
+  ! expansion of one term, its iteration by the BFGS update
+  integer function share_expansion_order(this)
+    class(incidence_share), intent(in) :: this
+    share_expansion_order = 0
+  end function share_expansion_order
+
+  ! the plan's departure from an assignment: the points split between
+  ! images, and the exposure sum over the program's edges of
+  ! 1 - sum over r of f_kr f_(k+1)r, one for each cut of an ordered plan
+  subroutine share_print_values(this, P, solution)
+    class(incidence_share), intent(in) :: this
+    integer               , intent(in) :: P
+    type(discrete_field)  , intent(in) :: solution
+    real(dp), allocatable              :: f(:, :)
+    integer                            :: K, kk
+    f = shares_found(solution, P)
+    K = size(f, 1)
+    write(*,'(a,i0,a,i0)') '   points split               ', count(maxval(f, dim=2) < 1.0_dp - 1.0e-6_dp), ' of ', K
+    write(*,'(a,f10.4)')   '   exposure, edges            ', sum([(1.0_dp - sum(f(kk, :) * f(kk + 1, :)), kk = 1, K - 1)])
+    write(*,'(a,es10.3)')  '   least share                ', minval(f)
+  end subroutine share_print_values
 
   !===================================================================!
   ! The time bound: an auxiliary variable of the epigraph of the
@@ -836,6 +1039,39 @@ contains
     text = trim(line)
   end function phase_description
 
+  !===================================================================!
+  ! The exposure of the incidence on the program's graph, the chain of
+  ! its points: an edge (k, k + 1) exposes 1 - sum over r of f_kr
+  ! f_(k+1)r, the part of its ends on different images, zero where both
+  ! lie whole on one image and one at each cut of an ordered plan,
+  ! within a point or at its end; image r states its part, 1 / P -
+  ! f_kr f_(k+1)r. Of the incidence alone: the cuts expose nothing else.
+  !===================================================================!
+
+  function exposure_integrand(this, image) result(f)
+    class(edge_exposure), intent(in) :: this
+    type(ranked_image)  , intent(in) :: image
+    type(continuous_field)           :: f
+    integer                          :: k
+    if (.not. allocated(image % share)) then
+       error stop 'distribution_catalogue: the exposure of the edges reads the incidence, partition=incidence_share'
+    end if
+    f = 0.0_dp * image % share(1)
+    do k = 1, size(image % share) - 1
+       f = f + this % weight * (1.0_dp / real(image % P, dp) - image % share(k) * image % share(k + 1))
+    end do
+  end function exposure_integrand
+
+  function exposure_description(this, program, machine) result(text)
+    class(edge_exposure), intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
+    character(len=:), allocatable    :: text
+    character(len=64)                :: line
+    write(line, '(a,es10.3)') 'edge exposure, alpha_e = ', this % weight
+    text = trim(line)
+  end function exposure_description
+
   subroutine phase_print_values(this, cut, program, machine, solution)
     class(phase_energy) , intent(in) :: this
     real(dp)            , intent(in) :: cut(0:)
@@ -844,8 +1080,7 @@ contains
     type(discrete_field), intent(in) :: solution
     integer                          :: r
     write(*,'(a,*(f10.4))') '   second-phase work         ', &
-         & [(cumulative_value(cut(r), program % phase, program % body_ends()) &
-         &   - cumulative_value(cut(r - 1), program % phase, program % body_ends()), r = 1, machine % image_count())]
+         & quantity_by_image(cut, program, machine % image_count(), program % phase, solution)
   end subroutine phase_print_values
 
   !===================================================================!
@@ -879,6 +1114,42 @@ contains
     character(len=:), allocatable  :: text
     text = 'density law, n - (s_r - s_(r-1)) = 0'
   end function law_description
+
+  !===================================================================!
+  ! The bound of the incidence: each share of the image never negative,
+  ! image P's share the rest of each point, on every image where the
+  ! incidence is the design
+  !===================================================================!
+
+  logical function bound_restricts_image(this, image)
+    class(share_bound), intent(in) :: this
+    type(ranked_image), intent(in) :: image
+    bound_restricts_image = allocated(image % share)
+  end function bound_restricts_image
+
+  function bound_constraint_function(this, image) result(c)
+    class(share_bound), intent(in) :: this
+    type(ranked_image), intent(in) :: image
+    type(continuous_residual)      :: c
+    integer                        :: k
+    c = continuous_residual(image % omega % design(), [(0.0_dp - image % share(k), k = 1, size(image % share))], &
+         &                  inequality=.true.)
+  end function bound_constraint_function
+
+  function bound_multiplier_name(this, image) result(text)
+    class(share_bound), intent(in) :: this
+    type(ranked_image), intent(in) :: image
+    character(len=:), allocatable  :: text
+    text = image % name_with_rank('nu_share')
+  end function bound_multiplier_name
+
+  function share_bound_description(this, program, machine) result(text)
+    class(share_bound), intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
+    character(len=:), allocatable  :: text
+    text = 'share bound, -f_kr <= 0'
+  end function share_bound_description
 
   !===================================================================!
   ! A pinned cut: the one design is shared, so its pin is stated once,
@@ -984,8 +1255,7 @@ contains
     type(discrete_field)  , intent(in) :: solution
     integer                            :: r
     write(*,'(a,*(es10.3))') '   memory                    ', &
-         & [(cumulative_value(cut(r), program % memory, program % body_ends()) &
-         &   - cumulative_value(cut(r - 1), program % memory, program % body_ends()), r = 1, machine % image_count())]
+         & quantity_by_image(cut, program, machine % image_count(), program % memory, solution)
   end subroutine memory_print_values
 
   !===================================================================!
@@ -997,7 +1267,11 @@ contains
   logical function body_restricts_image(this, image)
     class(undivided_body), intent(in) :: this
     type(ranked_image)   , intent(in) :: image
-    body_restricts_image = image % r == this % image - 1 .or. (image % r == this % image .and. this % image < image % P)
+    if (allocated(image % share)) then
+       body_restricts_image = image % r == this % image
+    else
+       body_restricts_image = image % r == this % image - 1 .or. (image % r == this % image .and. this % image < image % P)
+    end if
   end function body_restricts_image
 
   function body_constraint_function(this, image) result(c)
@@ -1008,7 +1282,9 @@ contains
     integer                           :: b
     b    = this % image
     span = image % program % body_span(this % body)
-    if (image % r == b - 1) then
+    if (allocated(image % share)) then
+       c = whole_on_image(image, this % body)
+    else if (image % r == b - 1) then
        c = continuous_residual(image % omega % design(), [image % s(b - 1) - span(1)], inequality=.true.)
     else
        c = continuous_residual(image % omega % design(), [span(2) - image % s(b)], inequality=.true.)
@@ -1033,6 +1309,27 @@ contains
     write(line, '(a,f0.1,a,f0.1,a,i0)') 'undivided body, [', span(1), ', ', span(2), '] on image ', this % image
     text = trim(line)
   end function body_description
+
+  !===================================================================!
+  ! Returns the body whole on the image, of the incidence: each of its
+  ! points' shares on the image at least one, 1 - f_kr <= 0, the
+  ! shares never negative and a point's summing to one
+  !===================================================================!
+
+  function whole_on_image(image, body) result(c)
+
+    type(ranked_image), intent(in) :: image
+    integer           , intent(in) :: body
+    type(continuous_residual)      :: c
+
+    integer, allocatable :: points(:)
+    integer              :: k
+
+    points = pack([(k, k = 1, size(image % share))], point_bodies(image % program) == body)
+    c      = continuous_residual(image % omega % design(), [(1.0_dp - image % share(points(k)), k = 1, size(points))], &
+         &                       inequality=.true.)
+
+  end function whole_on_image
 
   !===================================================================!
   ! An absent image: its load at most zero
@@ -1087,7 +1384,9 @@ contains
 
     r    = image % r
     ends = image % program % body_ends()
-    if (r == 1) then
+    if (allocated(image % share)) then
+       d = owned_by_shares(image, density)
+    else if (r == 1) then
        d = cumulative_field(image % s(1), density, ends)
     else if (r == image % P) then
        d = cumulative_value(image % program % degrees_of_freedom(), density, ends) &
@@ -1097,6 +1396,121 @@ contains
     end if
 
   end function quantity_owned
+
+  !===================================================================!
+  ! Returns the quantity image r owns by the incidence, sum over the
+  ! points of q_k w_k f_kr, q_k its body's density
+  !===================================================================!
+
+  function owned_by_shares(image, density) result(d)
+
+    type(ranked_image), intent(in) :: image
+    real(dp)          , intent(in) :: density(:)
+    type(continuous_field)         :: d
+
+    real(dp), allocatable :: w(:)
+    integer , allocatable :: body(:)
+    integer               :: k
+
+    w    = point_weights(image % program)
+    body = point_bodies(image % program)
+    d    = 0.0_dp * image % share(1)
+    do k = 1, size(w)
+       d = d + density(body(k)) * w(k) * image % share(k)
+    end do
+
+  end function owned_by_shares
+
+  !===================================================================!
+  ! Returns the quantity each image owns at the stationary point: of
+  ! the incidence where the solution has its shares, sum of q_k w_k
+  ! f_kr, and between the cuts otherwise
+  !===================================================================!
+
+  function quantity_by_image(cut, program, P, density, solution) result(owned)
+
+    real(dp)            , intent(in) :: cut(0:), density(:)
+    type(program_demand), intent(in) :: program
+    integer             , intent(in) :: P
+    type(discrete_field), intent(in) :: solution
+    real(dp)                         :: owned(P)
+
+    real(dp), allocatable :: w(:), f(:, :)
+    integer , allocatable :: body(:)
+    integer               :: r
+
+    f = shares_found(solution, P)
+    if (size(f, 1) == 0) then
+       owned = [(cumulative_value(cut(r), density, program % body_ends()) &
+            &   - cumulative_value(cut(r - 1), density, program % body_ends()), r = 1, P)]
+       return
+    end if
+    w     = point_weights(program)
+    body  = point_bodies(program)
+    owned = [(sum(density(body) * w * f(:, r)), r = 1, P)]
+
+  end function quantity_by_image
+
+  !===================================================================!
+  ! Returns the shares f_kr the solution found, image P's the rest, from
+  ! the names of its design; none where the incidence is not its design
+  !===================================================================!
+
+  function shares_found(solution, P) result(f)
+
+    type(discrete_field), intent(in) :: solution
+    integer             , intent(in) :: P
+    real(dp), allocatable            :: f(:, :)
+
+    type(discrete_field) :: chosen
+    integer              :: K, kk, q
+
+    K = 0
+    if (allocated(solution % on % expansion % name)) &
+         & K = count(index(solution % on % expansion % name, 'share_') == 1) / (P - 1)
+    allocate(f(K, P))
+    do kk = 1, K
+       do q = 1, P - 1
+          chosen   = solution % fields(['share_' // digits_of(kk) // '_' // digits_of(q)])
+          f(kk, q) = chosen % value(1, 1)
+       end do
+       f(kk, P) = 1.0_dp - sum(f(kk, 1:P - 1))
+    end do
+
+  end function shares_found
+
+  !===================================================================!
+  ! Returns the degrees of freedom w_k of each point, and its body
+  !===================================================================!
+
+  pure function point_weights(program) result(w)
+    type(program_demand), intent(in) :: program
+    real(dp), allocatable            :: w(:)
+    integer                          :: b
+    allocate(w(0))
+    do b = 1, size(program % counts)
+       w = [w, spread(real(program % dofs(b), dp), 1, program % counts(b))]
+    end do
+  end function point_weights
+
+  pure function point_bodies(program) result(body)
+    type(program_demand), intent(in) :: program
+    integer, allocatable             :: body(:)
+    integer                          :: b
+    allocate(body(0))
+    do b = 1, size(program % counts)
+       body = [body, spread(b, 1, program % counts(b))]
+    end do
+  end function point_bodies
+
+  ! the digits of a count, its name's suffix
+  pure function digits_of(k) result(text)
+    integer, intent(in)           :: k
+    character(len=:), allocatable :: text
+    character(len=12)             :: line
+    write(line, '(i0)') k
+    text = trim(line)
+  end function digits_of
 
   !===================================================================!
   ! Returns X(z), the quantity on the first z degrees of freedom, as a

@@ -4483,9 +4483,14 @@ contains
           with_accepted      = .true.
        end if
 
-       ! the step: the hessian shifted while it is not positive definite
+       ! the step: the hessian shifted while it is not positive definite;
+       ! at a zero gradient, as at a start where J is stationary and a
+       ! condition is not met, the curvature of J's own scale, J / s^2,
+       ! and the least positive shift where J is zero, so that the
+       ! doubling ends
        reach = norm2(gradient) / (0.1_dp * max(1.0_dp, maxval(abs(accepted))))
-       if (.not. positive_definite(hessian, shift)) shift = max(shift, reach)
+       if (.not. reach > 0.0_dp) reach = abs(objective) / max(1.0_dp, maxval(abs(accepted)))**2
+       if (.not. positive_definite(hessian, shift)) shift = max(shift, reach, tiny(1.0_dp))
        do while (.not. positive_definite(hessian, shift))
           shift = 2.0_dp * shift
        end do

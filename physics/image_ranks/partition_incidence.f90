@@ -1,0 +1,166 @@
+!=====================================================================!
+! The partition as the incidence of the points and the images: the
+! share f_kr of point k's degrees of freedom on image r is the design,
+! and the cuts and the loads are its views.
+!
+! The rank form (rank_distribution) reads the incidence from the
+! images: each image owns an interval of the degrees of freedom, its
+! cuts the design. The field form (partition_field) reads it from the
+! points: each point is owned by the image of rho at it. On one axis,
+! with the images in order, the two are one monotone map and its
+! inverse; in general, where a point is split between images, only the
+! incidence exists, and the two forms are its transposes.
+!
+! Each image's load is n_r = sum over the points of w_k f_kr, image
+! P's share of a point the rest, 1 - sum of f_kr over r < P, so that
+! each point is placed whole; the shares are never negative. The
+! entries of the catalogue that read only the loads (the speeds, an
+! absent image, the makespan, the power cap) have the rank form's
+! stationary loads, since every ordered plan is an incidence; the plan
+! is then not unique, and the cuts printed are the cumulative loads,
+! the monotone plan of those loads. The exchange, alpha s_r below each
+! cut, and migration, a (s_r - s_r^0)^2 / 2, read the cuts, which here
+! are the cumulative loads: the rank form's models, of the loads alone.
+!
+! The entries that read which points an image owns are stated on the
+! shares: the memory and the second-phase work an image owns, sum of
+! q_k w_k f_kr, and a body undivided on image q, 1 - f_kq <= 0 for each
+! of its points. Every ordered plan is an incidence, so that their
+! least objective is at most the rank form's, and less where the
+! order binds: the incidence may mix the bodies on an image, which no
+! interval does. Their closed forms, the relaxed ones:
+!   - memory, 1, 2 and 4 a degree of freedom, 2340 in all, 585 an image
+!     at the uniform loads, below M_r = 650: the loads 180, E = 64800,
+!     every mu_memory_r zero (the rank form's E = 66169.84);
+!   - the second phase, 3, 1 and 1, 840 in all: n_r = 180 and V_r = 210
+!     on every image, fifteen of the beam's degrees of freedom on each,
+!     J = 153000 (the rank form's 155700 at 135, 330, 525);
+!   - the plate whole on image 2, its 180 degrees of freedom image 2's
+!     load, the others 180 each: E = 64800 (the rank form's 74400).
+! Their cuts are the cumulative loads, 180, 360, 540; the plan is not
+! unique, and its departure from an assignment is printed, the points
+! split and the exposure 1 - sum of f_kr f_(k+1)r over the edges, P - 1
+! of an ordered plan.
+!
+! The communication of the program's graph restores the intervals: an
+! edge (k, k + 1) exposes 1 - sum of f_kr f_(k+1)r, the part of its
+! ends on different images, one at each cut of an ordered plan, within
+! a point or at its end, so that every ordered plan exposes P - 1 and
+! the order of the loads is decided by the other entries alone; the
+! mixed plans expose more. With alpha_e = N^2 / (2 P), E at the uniform
+! loads, above the gain of any extra cut in these cases (the plate's
+! 9600), the stationary plan has P - 1 cuts. The exposure orders the
+! points, not the images: the rank form's image 2 is the second along
+! the axis, the incidence's a label. Predicted: the plate whole on
+! image 2 gives image 2 the beam and the plate, 240, and the solid in
+! thirds, 160, to the other three, E = 67200 + 3 alpha_e, below the
+! rank form's 74400, whose order puts the beam alone on image 1.
+!
+! Outcome: the twelve cases of the loads and of the shares are as
+! predicted. The rank form's cuts in the nine of the loads, to 1.6e-10
+! at most, the start stationary on uniform machines, and the
+! multipliers its own: mu_time_r = 0.2, 0.4, 0.2, 0.2, mu_power = 337.5,
+! mu_absent = 240. The three of the shares at the relaxed closed forms:
+! the loads 180 on every image; with the memory, 452, 641, 650 and 597
+! against 650, the multipliers zero; with the second phase, V_r = 210
+! on every image. Their plans mix the bodies, every point split, the
+! exposure 11 to 21 against 3, as the relaxation allows. Open: with the
+! exposure, the dual method of the design's inequalities does not
+! settle, the failure partition_field's epigraphs met; its statement is
+! the entry edge_exposure and its case is not called.
+!
+! Predictions, stated before the run, against rank_distribution's
+! closed forms: the cuts N r / P on uniform machines of two, three and
+! four images; 144, 432, 576 on the speeds 1, 2, 1, 1 and with the
+! makespan, T = 144; 240, 240, 480 with image 2 absent; 180, 360, 540
+! under the power cap, f_r = 2; 150, 320, 510 with the exchange;
+! 139.0476, 317.1429, 512.3810 with migration from 100, 300, 500. The design iteration starts at the
+! monotone plan of the uniform cuts, its stationary point found where
+! E's gradient in every share of a point is the time of its image,
+! the shares placed on the images of the least time; on uniform
+! machines the start is stationary, and no share moves.
+!=====================================================================!
+
+program partition_incidence
+
+  use util_precision          , only : dp
+  use distribution_program    , only : program_demand, beam_plate_solid
+  use distribution_machine    , only : machine_supply, uniform_machine
+  use distribution_catalogue  , only : any_design, any_objective, any_constraint, incidence_share, &
+       &                               time_bound, image_frequency, makespan, absent_image, image_time, power_cap, &
+       &                               exchange_volume, migration_cost, memory_capacity, phase_energy, undivided_body
+  use distribution_lagrangian , only : partition_lagrangian
+
+  implicit none
+
+  type(program_demand)       :: demand
+  type(partition_lagrangian) :: L_rho
+  real(dp)                   :: N
+  integer                    :: P, k
+
+  ! the program: a beam, a plate and a solid
+  demand = beam_plate_solid()
+  N      = demand % degrees_of_freedom()
+
+  ! the program on uniform machines of two, three and four images
+  do P = 2, 4
+     L_rho = partition_lagrangian('uniform', demand, uniform_machine(P), partition=any_design(incidence_share()))
+     call L_rho % minimize(against=[(real(k, dp) * N / real(P, dp), k = 1, P - 1)])
+  end do
+
+  ! the machine's speeds
+  L_rho = partition_lagrangian('speeds', demand, machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]), &
+       &                       partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[144.0_dp, 432.0_dp, 576.0_dp])
+
+  ! an image the machine reports without capacity
+  L_rho = partition_lagrangian('an absent image', demand, &
+       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], absent=[.false., .true., .false., .false.]), &
+       &                       constraints=[any_constraint(absent_image())], partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[240.0_dp, 240.0_dp, 480.0_dp])
+
+  ! the makespan, by the epigraph of the time bound T
+  L_rho = partition_lagrangian('makespan', demand, machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]), &
+       &                       designs=[any_design(time_bound())], objectives=[any_objective(makespan())], &
+       &                       constraints=[any_constraint(image_time())], partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[144.0_dp, 432.0_dp, 576.0_dp])
+
+  ! the frequencies under the machine's power cap of 32, k = 1
+  L_rho = partition_lagrangian('power', demand, &
+       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], power_scale=1.0_dp, power_cap=32.0_dp), &
+       &                       designs=[any_design(image_frequency())], constraints=[any_constraint(power_cap())], &
+       &                       partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+
+  ! the values a cut exposes against the machine's time of one value
+  L_rho = partition_lagrangian('communication', demand, &
+       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], exchange_time=20.0_dp), &
+       &                       objectives=[any_objective(exchange_volume())], partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[150.0_dp, 320.0_dp, 510.0_dp])
+
+  ! the program's previous cuts against the machine's time of a degree
+  ! of freedom moved
+  L_rho = partition_lagrangian('migration', beam_plate_solid(before=[100.0_dp, 300.0_dp, 500.0_dp]), &
+       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], move_time=1.0_dp), &
+       &                       objectives=[any_objective(migration_cost())], partition=any_design(incidence_share()))
+  call L_rho % minimize(against=L_rho % cuts_after_migration())
+
+  ! the program's memory against the machine's memory of each image,
+  ! against the relaxed closed form
+  L_rho = partition_lagrangian('memory', demand, &
+       &                       machine_supply(speed=[(1.0_dp, k = 1, 4)], memory=[(650.0_dp, k = 1, 4)]), &
+       &                       constraints=[any_constraint(memory_capacity())], partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+
+  ! the program's second-phase work, against the relaxed closed form
+  L_rho = partition_lagrangian('a second phase', demand, uniform_machine(4), &
+       &                       objectives=[any_objective(phase_energy())], partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+
+  ! the program's plate whole on image 2, against the relaxed closed form
+  L_rho = partition_lagrangian('a body undivided', demand, uniform_machine(4), &
+       &                       constraints=[any_constraint(undivided_body(body=2, image=2))], &
+       &                       partition=any_design(incidence_share()))
+  call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+
+end program partition_incidence

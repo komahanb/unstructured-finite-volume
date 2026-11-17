@@ -19,7 +19,7 @@ endif
 F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
 LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
-PROGRAMS = rank_distribution partition_field dynamic_balance
+PROGRAMS = rank_distribution partition_field dynamic_balance partition_incidence
 
 # the program's demand, the machine's capacity, and the catalogue of
 # objectives and constraints that pairs them
@@ -30,7 +30,7 @@ all: $(PROGRAMS)
 $(PROGRAMS): %: %.o $(CATALOGUE) $(LIB)/libufvm.a
 	$(F90) $< $(CATALOGUE) -o $@ $(LDFLAGS)
 
-rank_distribution.o partition_field.o dynamic_balance.o: $(CATALOGUE)
+rank_distribution.o partition_field.o dynamic_balance.o partition_incidence.o: $(CATALOGUE)
 distribution_catalogue.o: distribution_program.o distribution_machine.o
 distribution_lagrangian.o: distribution_catalogue.o
 

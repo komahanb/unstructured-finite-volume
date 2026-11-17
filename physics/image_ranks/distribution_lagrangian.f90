@@ -7,6 +7,11 @@
 ! partition Lagrangian of the catalogue once, dynamic_balance one at
 ! each instant the machine is measured. partition_field states the
 ! same Lagrangian on the points.
+!
+! Its partition is a design of the catalogue, the cuts by default, the
+! incidence of the points and the images where partition is
+! incidence_share; the design states the cuts and the shares on each
+! image, and the cuts it returns are their view, the cumulative loads.
 !=====================================================================!
 
 module distribution_lagrangian
@@ -27,7 +32,7 @@ module distribution_lagrangian
   use distribution_program    , only : program_demand
   use distribution_machine    , only : machine_supply
   use distribution_catalogue  , only : ranked_image, any_design, any_objective, any_constraint, &
-       &                               cut_position, load_energy, density_law
+       &                               cut_position, load_energy, density_law, share_bound
 
   implicit none
 
@@ -46,6 +51,7 @@ module distribution_lagrangian
      type(machine_supply)              :: machine
      type(any_design)    , allocatable :: designs(:)
      type(any_objective) , allocatable :: objectives(:)
+     type(any_design)    , allocatable :: partition      ! the cuts, unless it is given
      type(any_constraint), allocatable :: constraints(:)
    contains
      procedure :: minimize
@@ -80,7 +86,6 @@ contains
     type(continuous_lagrangian) , allocatable :: L(:)
     type(discrete_lagrangian)   , allocatable :: L_h(:)
     type(discrete_field)        , allocatable :: estimates(:), solutions(:)
-    type(continuous_field)      , allocatable :: s(:)
     type(any_design)            , allocatable :: designs(:)
     type(any_objective)         , allocatable :: objectives(:)
     type(any_constraint)        , allocatable :: constraints(:)
@@ -95,7 +100,7 @@ contains
     real(dp)                    , allocatable :: start(:), found(:), cut(:), share(:), mu(:), time(:)
     character(len=16)           :: label
     real(dp)                    :: N
-    integer                     :: P, owner, r, k, j, b, m
+    integer                     :: P, owner, r, k, j, b, m, partition_count
     logical                     :: met, first, printing
 
     ! the machine's images and the program's degrees of freedom, and
@@ -106,31 +111,35 @@ contains
     N = L_rho % program % degrees_of_freedom()
     allocate(names(P - 1), start(P - 1), found(P - 1), cut(0:P), share(P), mu(P), time(P))
 
-    ! the design space: the cut positions, then the partition Lagrangian's design
-    ! variables, each declaring its coordinates and their start
+    ! the design space: the partition, the cuts unless it is given, then
+    ! the partition Lagrangian's design variables, each declaring its
+    ! coordinates and their start
     designs = [any_design(cut_position())]
+    if (allocated(L_rho % partition)) designs = [L_rho % partition]
     if (allocated(L_rho % designs)) designs = [designs, L_rho % designs]
     allocate(coordinates(0), starts(0))
     do m = 1, size(designs)
        call designs(m) % entry % declare_coordinates(L_rho % program, L_rho % machine, more, added)
        coordinates = [coordinates, more]
        starts      = [starts, added]
+       if (m == 1) partition_count = size(more)
     end do
 
     ! the uniform distribution's objective and constraint, then the
     ! partition Lagrangian's
     objectives  = [any_objective(load_energy())]
     constraints = [any_constraint(density_law())]
+    if (allocated(L_rho % partition)) constraints = [constraints, any_constraint(share_bound())]
     if (allocated(L_rho % objectives))  objectives  = [objectives, L_rho % objectives]
     if (allocated(L_rho % constraints)) constraints = [constraints, L_rho % constraints]
     do m = 1, size(constraints)
        call constraints(m) % entry % move_design_start(coordinates, starts)
     end do
 
-    ! the cuts, their names and their start
-    names = coordinates(1:P - 1)
-    start = starts(1:P - 1)
-    allocate(omega(P), omega_h(P), L(P), L_h(P), estimates(P), solutions(P), s(P - 1))
+    ! the partition's coordinates, and the cuts at their start
+    names = coordinates(1:partition_count)
+    start = designs(1) % entry % cuts_of_values(starts(1:partition_count), L_rho % program, L_rho % machine)
+    allocate(omega(P), omega_h(P), L(P), L_h(P), estimates(P), solutions(P))
 
     do r = 1, P
 
@@ -140,17 +149,16 @@ contains
             &                           design=[(parameter(trim(coordinates(k)), starts(k)), k = 1, size(starts))])
        omega_h(r) = omega(r) % discretize(time=points(2), &
             &                             space=nodes(points([real(r - 1, dp), r - 0.5_dp, real(r, dp)]), 1), &
-            &                             design=expansion(order=1))
-       do k = 1, P - 1
-          s(k) = omega(r) % coordinate(trim(names(k)))
-       end do
+            &                             design=expansion(order=designs(1) % entry % expansion_order()))
 
        ! the image: its density, declared on its manifold first, then
-       ! the program and the machine it pairs, its manifold, its rate and
-       ! its cuts
+       ! the program and the machine it pairs, its manifold, its cuts and
+       ! shares as the partition states them, and its rate
        rest  = omega(r) % unknown('n')
        image = ranked_image(r=r, P=P, program=L_rho % program, machine=L_rho % machine, omega=omega(r), &
-            &               density=rest, rate=L_rho % machine % speed(r) + 0.0_dp * s(1), s=s)
+            &               density=rest, rate=rest)
+       call designs(1) % entry % state_partition(image)
+       image % rate = L_rho % machine % speed(r) + 0.0_dp * image % s(1)
 
        ! the rate c_r, scaled by the design variables that vary it
        do m = 1, size(designs)
@@ -183,7 +191,7 @@ contains
        cut(0) = 0.0_dp
        cut(P) = N
        cut(1:P - 1) = start
-       rest = continuous_field(omega(r), [(cut(r) - cut(r - 1)) + 0.0_dp * s(1)])
+       rest = continuous_field(omega(r), [(cut(r) - cut(r - 1)) + 0.0_dp * omega(r) % coordinate('x')])
        estimates(r) = rest % discretize(omega_h(r))
 
     end do
@@ -195,7 +203,8 @@ contains
     ! the cuts, the loads, the memory, the time of each image and the
     ! multipliers of its laws
     chosen = solutions(1) % fields(names)
-    found  = [(chosen % value(1, k), k = 1, P - 1)]
+    found  = designs(1) % entry % cuts_of_values([(chosen % value(1, k), k = 1, partition_count)], &
+         &                                       L_rho % program, L_rho % machine)
     cut(1:P - 1) = found
     mu = 0.0_dp
     do r = 1, P
@@ -213,7 +222,8 @@ contains
     ! image 1 prints them
     if (printing) then
        write(*,'(a,a,a,i0,a,l1)') ' ', trim(L_rho % name), ', P = ', P, ', converged ', met
-       do m = 2, size(designs)
+       do m = 1, size(designs)
+          if (m == 1 .and. .not. allocated(L_rho % partition)) cycle
           write(*,'(a,a,a,a,a)') '   design variable           ', designs(m) % entry % description(), ' (', &
                &                 designs(m) % entry % classification_description(), ')'
        end do

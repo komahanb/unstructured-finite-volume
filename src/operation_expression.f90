@@ -114,8 +114,7 @@ module operation_expression
   use field_calculus       , only : field
   use util_derivative_terms, only : derivative_terms, mixed_partial, max_subset_width
   use util_derivative_terms, only : partial, extended_terms, product_terms, quotient_terms
-  use util_derivative_terms, only : integer_power_terms, real_power_terms, sine_terms, cosine_terms
-  use util_derivative_terms, only : exponential_terms, logarithm_terms
+  use util_derivative_terms, only : integer_power_terms, function_terms, derivative_table
 
   implicit none
 
@@ -164,7 +163,9 @@ module operation_expression
   ! The elementary functions. The step H(a), one where a >= 0 and zero
   ! elsewhere, is of a function of the coordinates alone: its
   ! derivative along a coordinate a reads is a measure, not a
-  ! function, and is refused, and along any other zero.
+  ! function, and is refused, and along any other zero. The first five
+  ! are tabulated with the jets (util_derivative_terms), which reads
+  ! the same codes.
   integer, parameter, public :: SINE        = 1
   integer, parameter, public :: COSINE      = 2
   integer, parameter, public :: EXPONENTIAL = 3
@@ -2442,7 +2443,7 @@ contains
     real(dp), allocatable, intent(out)          :: v(:), dv(:)
 
     integer  :: i, at, f, s, n
-    real(dp) :: d
+    real(dp) :: d, table(0:1)
 
     if (size(nu) < this % designs) then
        error stop 'operation_expression: the point does not store one value per design the law reads'
@@ -2501,11 +2502,10 @@ contains
           dv(i) = this % coefficient(i) * v(f) ** (this % coefficient(i) - 1.0_dp) * dv(f)
        case (VERTEX_FUNCTION)
           select case (this % order(i))
-          case (SINE);        v(i) = sin(v(f));  dv(i) =  cos(v(f)) * dv(f)
-          case (COSINE);      v(i) = cos(v(f));  dv(i) = -sin(v(f)) * dv(f)
-          case (EXPONENTIAL); v(i) = exp(v(f));  dv(i) =  v(i) * dv(f)
-          case (LOGARITHM);   v(i) = log(v(f));  dv(i) =  dv(f) / v(f)
-          case (SQUARE_ROOT); v(i) = sqrt(v(f)); dv(i) =  dv(f) / (2.0_dp * v(i))
+          case (SINE, COSINE, EXPONENTIAL, LOGARITHM, SQUARE_ROOT)
+             table = derivative_table(this % order(i), v(f), 1)
+             v(i)  = table(0)
+             dv(i) = table(1) * dv(f)
           case (UNIT_STEP)
              if (dv(f) /= 0.0_dp) error stop 'operation_expression: a step is differentiated along a direction &
                   &its argument reads, where its derivative is a measure'
@@ -2585,7 +2585,7 @@ contains
 
     real(dp), allocatable :: v(:), dv(:), a(:), da(:)
     integer               :: i, f, s, at, n
-    real(dp)              :: d, dd, c, dc
+    real(dp)              :: d, dd, c, dc, table(0:2)
 
     call this % values_over(q, nu, position, v, dv)
     if (this % varied > 0) then
@@ -2667,17 +2667,15 @@ contains
           a(f)  = a(f)  + a(i) * d
           da(f) = da(f) + da(i) * d + a(i) * dd
        case (VERTEX_FUNCTION)
-          select case (this % order(i))
-          case (SINE);        d =  cos(v(f));          dd = -sin(v(f)) * dv(f)
-          case (COSINE);      d = -sin(v(f));          dd = -cos(v(f)) * dv(f)
-          case (EXPONENTIAL); d =  v(i);               dd =  dv(i)
-          case (LOGARITHM);   d =  1.0_dp / v(f);      dd = -dv(f) / (v(f) * v(f))
-          case (SQUARE_ROOT); d =  0.5_dp / v(i);      dd = -0.5_dp * dv(i) / (v(i) * v(i))
-          case default
-             ! the step, of the coordinates alone
-             d  = 0.0_dp
-             dd = 0.0_dp
-          end select
+          ! the first two derivatives of the function, from the table
+          ! the jets compose; the step, of the coordinates alone, has none
+          d  = 0.0_dp
+          dd = 0.0_dp
+          if (this % order(i) /= UNIT_STEP) then
+             table = derivative_table(this % order(i), v(f), 2)
+             d     = table(1)
+             dd    = table(2) * dv(f)
+          end if
           a(f)  = a(f)  + a(i) * d
           da(f) = da(f) + da(i) * d + a(i) * dd
        end select
@@ -2836,14 +2834,11 @@ contains
        case (VERTEX_INTEGER_POWER)
           call integer_power_terms(v(:, f), nint(this % coefficient(i)), v(:, i))
        case (VERTEX_REAL_POWER)
-          call real_power_terms(v(:, f), this % coefficient(i), v(:, i))
+          call function_terms(v(:, f), 0, v(:, i), exponent=this % coefficient(i))
        case (VERTEX_FUNCTION)
           select case (this % order(i))
-          case (SINE);        call sine_terms(v(:, f), v(:, i))
-          case (COSINE);      call cosine_terms(v(:, f), v(:, i))
-          case (EXPONENTIAL); call exponential_terms(v(:, f), v(:, i))
-          case (LOGARITHM);   call logarithm_terms(v(:, f), v(:, i))
-          case (SQUARE_ROOT); call real_power_terms(v(:, f), 0.5_dp, v(:, i))
+          case (SINE, COSINE, EXPONENTIAL, LOGARITHM, SQUARE_ROOT)
+             call function_terms(v(:, f), this % order(i), v(:, i))
           case (UNIT_STEP)
              if (any(v(1:, f) /= 0.0_dp)) error stop 'operation_expression: a step is differentiated along a &
                   &direction its argument reads, where its derivative is a measure'

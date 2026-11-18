@@ -170,8 +170,8 @@ end module nonlinear_sample_support
 !      it never and it vanishes. Both only show up in parallel, near
 !      a cut.
 !  17. The pieces added together rebuild the whole field exactly. This
-!      is the only form the first law can take when the contract hands
-!      the assembler one part at a time.
+!      is the only form the first law can take when each part is
+!      assembled into the whole alone, its halo of proportion zero.
 !  18. The third law: a sum worked out on the whole graph agrees with
 !      the same sum worked out piecewise and joined, provided only the
 !      owned cells of each piece are counted in.
@@ -205,7 +205,7 @@ program test_graph_contract
   use graph_fractal        , only : graph
   use map_set_representation, only : counted_set_representation, &
        & listed_set_representation
-  use map_set        , only : set_map
+  use map_set        , only : set_map, finite_set
   use map_set_store  , only : set_store
   use map_inclusion  , only : inclusion_map, declared_subobject
   use field_calculus  , only : FIELD_INTEGER, FIELD_REAL
@@ -222,11 +222,11 @@ program test_graph_contract
   use operation_reduction , only : REDUCE_ALL, REDUCE_ANY
   use operation_reduction , only : broadcast, BROADCAST_COPY, BROADCAST_SHARE
   use transform_partitioner, only : partitioner, linear_partitioner, breadth_first_partitioner
-  use transform_assembler , only : assembler
   use view_directed   , only : directed_graph
   use field_calculus  , only : field, ADDITIVITY_EXTENSIVE
-  use transform_coarsener , only : coarsener, COARSEN_PAIRWISE, COARSEN_ADOPTED
-  use transform_refiner   , only : refiner
+  use transform_coarsener , only : coarsener, refiner, COARSEN_PAIRWISE, COARSEN_ADOPTED
+  use transform_correspondence, only : assembly, disassembly
+  use relation_correspondence , only : many_to_one
   use operation_differential, only : differential_operator
   use operation_differential, only : gradient, interpolation
   use operation_differential, only : divergence, laplacian
@@ -237,9 +237,7 @@ program test_graph_contract
   use operation_traversal , only : TRAVERSAL_COMPONENT, TRAVERSAL_DEPTH
   use nonlinear_sample_support, only : nonlinear_sample
 
-  use relation_share_whole, only : share_whole_relation
   implicit none
-  type(share_whole_relation) :: rel
 
   integer :: nfail
 
@@ -804,34 +802,44 @@ contains
 
     integer, intent(inout) :: nfail
 
-    type(stored_directed_graph)                       :: g
-    integer, allocatable                     :: indices(:)
-    type(share_whole_relation) :: grel
+    type(stored_directed_graph)              :: g
+    type(finite_set)                         :: share, whole
+    type(graph)                              :: members_set, whole_set
+    type(listed_set_representation)          :: numbering
+    integer, allocatable                     :: indices(:), members(:), owners(:)
 
     g = diamond()
 
-    ! The relation is a VALUE the graph carries, not a question it
-    ! answers. A graph born whole stands in the identity relation, and
-    ! that is what the next five checks read.
-    grel = g % whole_relation()
+    ! The share is a VALUE the graph is built with, not a question it
+    ! computes. A graph born whole is its own whole, and that is what
+    ! the next checks read.
+    share       = g % share(SIDE_VERTEX)
+    whole       = g % whole(SIDE_VERTEX)
+    members_set = share % identity()
+    whole_set   = whole % identity()
 
-    call report(grel % describes(g), &
-         & "a graph's own relation describes it", nfail)
-    call report(.not. grel % has_part_relation(), &
+    call report(members_set % same_as(g % vertex_set()) .and. whole_set % same_as(g % vertex_set()) .and. &
+         & share % num_members() .eq. g % num_vertices() .and. whole % num_members() .eq. g % num_vertices(), &
+         & "a graph's own share describes it", nfail)
+    call report(.not. share % is_shared(), &
          & "an uncut graph reports no partition record", nfail)
-    call report(grel % num_parts() .eq. 1, "an uncut graph is one part", nfail)
+    call report(g % num_parts() .eq. 1, "an uncut graph is one part", nfail)
 
-    call owned_indices(grel, g, 1, .true., indices)
+    call owned_indices(g, .true., indices)
     call report(size(indices) .eq. 4, "and it owns every cell in it", nfail)
 
-    call owned_indices(grel, g, 1, .false., indices)
+    call owned_indices(g, .false., indices)
     call report(size(indices) .eq. 0, "and borrows none", nfail)
 
-    call report(grel % vertex_owner_part(3) .eq. 1, &
+    ! The owners, the whole members, and the whole members read back
+    owners    = share % owners(g % id())
+    members   = share % whole_members()
+    numbering = listed_set_representation(members)
+    call report(owners(3) .eq. 1, &
          & "every cell belongs to the one part", nfail)
-    call report(grel % global_vertex_index(3) .eq. 3, &
+    call report(members(3) .eq. 3, &
          & "its own numbering is the whole-graph numbering", nfail)
-    call report(grel % part_vertex_index(3, 1) .eq. 3, &
+    call report(numbering % local_index(3) .eq. 3, &
          & "and the map reads the same backwards", nfail)
 
   end subroutine check_graph_uncut
@@ -1069,12 +1077,14 @@ contains
 
     integer, intent(inout) :: nfail
 
-    type(stored_directed_graph)             :: g
+    type(stored_directed_graph)             :: g, back
     type(linear_partitioner)              :: p
-    type(assembler)                :: a
-    class(directed_graph), allocatable      :: part, back
+    type(disassembly)              :: disassemble
+    type(assembly)                 :: assemble
+    type(stored_directed_graph), allocatable :: part
     class(field), allocatable :: pd, fd
-    type(graph)           :: on
+    type(graph)           :: on, members_set, whole_set
+    type(finite_set)      :: share, whole
     type(stored_field)             :: d
     real(dp), allocatable          :: v(:)
     integer                        :: e
@@ -1084,21 +1094,25 @@ contains
     g = chain_of_six()
     call describe(sets, g)
     p = linear_partitioner(num_parts=1, part=1)
-    a = assembler()
 
     call report(p % defined_on_graph(g), "a partitioner accepts a real graph", nfail)
 
-    call p % partition_graph(g, part, rel)
+    call p % partition_graph(g, part)
     call describe(sets, part)
     call report(part % num_vertices() .eq. 6, &
          & "cut into one, the piece has every cell", nfail)
     call report(part % num_edges() .eq. 5, "and every face", nfail)
 
-    call report(a % defined_on_relation(rel, part), &
-         & "the relation the cut wrote is the one this part stands in", &
+    ! The share the cut wrote is of this part, and its whole is G
+    share       = part % share(SIDE_VERTEX)
+    whole       = part % whole(SIDE_VERTEX)
+    members_set = share % identity()
+    whole_set   = whole % identity()
+    call report(members_set % same_as(part % vertex_set()) .and. whole_set % same_as(g % vertex_set()), &
+         & "the share the cut wrote is of this part, and its whole is G", &
          & nfail)
 
-    call a % assemble_graph(rel, part, back)
+    back = assembled_graph(part)
     call describe(sets, back)
     call report(back % num_vertices() .eq. g % num_vertices(), &
          & "assemble(partition(G)) has G's cells", nfail)
@@ -1117,8 +1131,9 @@ contains
     d  = stored_field('q', on, sets % num_members_of(on))
     call d % set_real_vector([10.0_dp, 20.0_dp, 30.0_dp, 40.0_dp, 50.0_dp, 60.0_dp])
 
-    call p % partition_data(rel, g, d, part, sets, pd)
-    call a % assemble_data(rel, part, pd, g, sets, fd)
+    call disassemble % copy(d, into=pd, connectivity=part_in_whole(part, SIDE_VERTEX))
+    call assemble % mean(pd, into=fd, connectivity=part_in_whole(part, SIDE_VERTEX), &
+         & proportions=owned_proportions(part, SIDE_VERTEX))
 
     select type (fd)
     class is (stored_field)
@@ -1151,8 +1166,9 @@ contains
 
     type(stored_directed_graph)                       :: g
     type(linear_partitioner)                        :: p
-    class(directed_graph), allocatable                :: part
-    integer, allocatable                     :: indices(:)
+    type(stored_directed_graph), allocatable        :: part
+    type(finite_set)                         :: share
+    integer, allocatable                     :: indices(:), members(:)
     integer                                  :: k, l, f, times(6)
     type(set_store)   :: sets
 
@@ -1162,23 +1178,25 @@ contains
 
     do k = 1, 2
        p = linear_partitioner(num_parts=2, part=k)
-       call p % partition_graph(g, part, rel)
+       call p % partition_graph(g, part)
        call describe(sets, part)
 
-       call report(rel % has_part_relation(), &
-            & "has_part_relation is true on a cut piece", nfail)
-       call report(rel % num_parts() .eq. 2, "and how many pieces there are", nfail)
+       share = part % share(SIDE_VERTEX)
+       call report(share % is_shared(), &
+            & "a cut piece's vertices are a share of the whole's", nfail)
+       call report(part % num_parts() .eq. 2, "and how many pieces there are", nfail)
 
        ! Count how often each whole-graph cell is owned.
-       call owned_indices(rel, part, k, .true., indices)
+       members = share % whole_members()
+       call owned_indices(part, .true., indices)
        do l = 1, size(indices)
-          f = rel % global_vertex_index(indices(l))
+          f = members(indices(l))
           times(f) = times(f) + 1
        end do
 
        ! Each piece should also have borrowed the one cell across the
        ! cut, so a face term there has a value on both sides.
-       call owned_indices(rel, part, k, .false., indices)
+       call owned_indices(part, .false., indices)
        call report(size(indices) .eq. 1, &
             & "each piece borrows exactly one cell across the cut", nfail)
     end do
@@ -1210,8 +1228,9 @@ contains
     integer            , intent(in) :: num_parts
 
     class(partitioner), allocatable          :: p
-    class(directed_graph), allocatable                :: part
-    integer, allocatable                     :: indices(:)
+    type(stored_directed_graph), allocatable :: part
+    type(finite_set)                         :: share
+    integer, allocatable                     :: indices(:), members(:)
     integer                                  :: times(g % num_vertices())
     integer                                  :: k, l, f
 
@@ -1222,10 +1241,12 @@ contains
        allocate(p, source=strategy)
        p % num_parts = num_parts
        p % part      = k
-       call p % partition_graph(g, part, rel)
-       call owned_indices(rel, part, k, .true., indices)
+       call p % partition_graph(g, part)
+       share   = part % share(SIDE_VERTEX)
+       members = share % whole_members()
+       call owned_indices(part, .true., indices)
        do l = 1, size(indices)
-          f = rel % global_vertex_index(indices(l))
+          f = members(indices(l))
           times(f) = times(f) + 1
        end do
     end do
@@ -1237,9 +1258,9 @@ contains
   !===================================================================!
   ! THE FIRST LAW AGAIN, in the only form one part can satisfy.
   !
-  ! The contract hands the assembler a single piece, so no one call
-  ! can rebuild a whole that was cut in two. What each call does is
-  ! fill in its own share and leave the rest at zero. Add the shares
+  ! Each part is assembled into the whole alone, so no one call can
+  ! rebuild a whole that was cut in two. What each call does is fill
+  ! in its own share and leave the rest at zero. Add the shares
   ! and the whole comes back:
   !
   !      part 1  ->  [10 20 30  0  0  0]
@@ -1257,8 +1278,9 @@ contains
 
     type(stored_directed_graph)             :: g
     type(linear_partitioner)              :: p
-    type(assembler)                :: a
-    class(directed_graph), allocatable      :: part
+    type(disassembly)              :: disassemble
+    type(assembly)                 :: assemble
+    type(stored_directed_graph), allocatable :: part
     class(field), allocatable :: pd, fd
     type(graph)           :: on
     type(stored_field)             :: d
@@ -1269,7 +1291,6 @@ contains
 
     g = chain_of_six()
     call describe(sets, g)
-    a = assembler()
 
     on = g % vertex_set()
     d  = stored_field('q', on, sets % num_members_of(on))
@@ -1279,10 +1300,15 @@ contains
 
     do k = 1, 2
        p = linear_partitioner(num_parts=2, part=k)
-       call p % partition_graph(g, part, rel)
+       call p % partition_graph(g, part)
        call describe(sets, part)
-       call p % partition_data(rel, g, d, part, sets, pd)
-       call a % assemble_data(rel, part, pd, g, sets, fd)
+
+       ! Each part's own transfer, onto its own carrier and back
+       if (allocated(pd)) deallocate(pd)
+       if (allocated(fd)) deallocate(fd)
+       call disassemble % copy(d, into=pd, connectivity=part_in_whole(part, SIDE_VERTEX))
+       call assemble % mean(pd, into=fd, connectivity=part_in_whole(part, SIDE_VERTEX), &
+            & proportions=owned_proportions(part, SIDE_VERTEX))
 
        select type (fd)
        class is (stored_field)
@@ -1317,8 +1343,9 @@ contains
 
     type(stored_directed_graph)                       :: g
     type(linear_partitioner)                        :: p
+    type(disassembly)                        :: disassemble
     type(reduction)                          :: rule
-    class(directed_graph), allocatable                :: part
+    type(stored_directed_graph), allocatable :: part
     class(field), allocatable           :: pd
     class(functional), allocatable     :: whole, piece, running, joined
     type(graph)                        :: on
@@ -1351,12 +1378,13 @@ contains
 
     do k = 1, 2
        p = linear_partitioner(num_parts=2, part=k)
-       call p % partition_graph(g, part, rel)
+       call p % partition_graph(g, part)
        call describe(sets, part)
-       call p % partition_data(rel, g, d, part, sets, pd)
+       if (allocated(pd)) deallocate(pd)
+       call disassemble % copy(d, into=pd, connectivity=part_in_whole(part, SIDE_VERTEX))
 
        ! Accumulate this piece's owned cells only.
-       call owned_indices(rel, part, k, .true., indices)
+       call owned_indices(part, .true., indices)
 
        select type (pd)
        class is (stored_field)
@@ -1395,7 +1423,7 @@ contains
   !       \___/     \___/     \___/
   !         O    --    O   --    O         three blocks
   !
-  ! Values averaged onto the blocks, then carried back down.
+  ! Values averaged onto the blocks, then moved back down.
   !===================================================================!
 
   subroutine check_coarsen_and_refine(nfail)
@@ -1405,11 +1433,15 @@ contains
     type(stored_directed_graph)             :: g
     type(coarsener)                :: c
     type(refiner)                  :: r
+    type(assembly)                 :: assemble
+    type(disassembly)              :: disassemble
     class(directed_graph), allocatable      :: coarse, fine
     class(field), allocatable :: cd, fd
     type(graph)           :: on
     type(stored_field)             :: d, total
     real(dp), allocatable          :: v(:)
+    integer , allocatable          :: block_of(:)
+    integer                        :: nb, child
     type(set_store)   :: sets
 
     g = chain_of_six()
@@ -1431,7 +1463,9 @@ contains
     d  = stored_field('q', on, sets % num_members_of(on))
     call d % set_real_vector([10.0_dp, 20.0_dp, 30.0_dp, 40.0_dp, 50.0_dp, 60.0_dp])
 
-    call c % coarsen_data(g, d, coarse, cd)
+    ! The cells assembled onto their blocks, by the field's additivity
+    call c % blocks(g, block_of, nb)
+    call assemble % apply(d, into=cd, connectivity=onto_blocks(g, coarse, block_of))
     select type (cd)
     class is (stored_field)
        call cd % real_vector(v)
@@ -1447,7 +1481,7 @@ contains
     ! no caller chooses.
     total = stored_field('r', on, sets % num_members_of(on), additivity=ADDITIVITY_EXTENSIVE)
     call total % set_real_vector([10.0_dp, 20.0_dp, 30.0_dp, 40.0_dp, 50.0_dp, 60.0_dp])
-    call c % coarsen_data(g, total, coarse, cd)
+    call assemble % apply(total, into=cd, connectivity=onto_blocks(g, coarse, block_of))
     select type (cd)
     class is (stored_field)
        call cd % real_vector(v)
@@ -1462,8 +1496,10 @@ contains
     call report(fine % num_vertices() .eq. 6, &
          & "splitting three blocks in two gives six cells back", nfail)
 
-    call c % coarsen_data(g, d, coarse, cd)
-    call r % refine_data(coarse, cd, fine, fd)
+    ! Each child's parent, by the refiner's numbering of the children
+    call assemble % apply(d, into=cd, connectivity=onto_blocks(g, coarse, block_of))
+    call disassemble % apply(cd, into=fd, &
+         & connectivity=onto_blocks(fine, coarse, [((child - 1) / r % split + 1, child = 1, fine % num_vertices())]))
     select type (fd)
     class is (stored_field)
        call fd % real_vector(v)
@@ -1476,8 +1512,9 @@ contains
 
     ! An extensive field refined: each child takes half its parent's
     ! total, and coarsening adds the halves back, 30, 70 and 110
-    call c % coarsen_data(g, total, coarse, cd)
-    call r % refine_data(coarse, cd, fine, fd)
+    call assemble % apply(total, into=cd, connectivity=onto_blocks(g, coarse, block_of))
+    call disassemble % apply(cd, into=fd, &
+         & connectivity=onto_blocks(fine, coarse, [((child - 1) / r % split + 1, child = 1, fine % num_vertices())]))
     select type (fd)
     class is (stored_field)
        call fd % real_vector(v)
@@ -1486,7 +1523,8 @@ contains
     end select
     ! coarsened by the parent of each child, the map refinement made
     c = coarsener(COARSEN_ADOPTED, block_of=[1, 1, 2, 2, 3, 3], nblocks=3)
-    call c % coarsen_data(fine, fd, coarse, cd)
+    call c % blocks(fine, block_of, nb)
+    call assemble % apply(fd, into=cd, connectivity=onto_blocks(fine, coarse, block_of))
     select type (cd)
     class is (stored_field)
        call cd % real_vector(v)
@@ -1509,14 +1547,15 @@ contains
 
     integer, intent(inout) :: nfail
 
-    type(stored_directed_graph)             :: one_cell, g
+    type(stored_directed_graph)             :: one_cell, g, back
     type(coarsener)                :: c
-    type(assembler)                :: a
     type(linear_partitioner)              :: p
-    class(directed_graph), allocatable      :: out, part, back
+    class(directed_graph), allocatable      :: out
+    type(stored_directed_graph), allocatable :: part
+    type(finite_set)               :: share, whole
+    type(graph)                    :: whole_set
     integer, allocatable           :: no_edges(:)
     type(set_store)   :: sets
-    type(share_whole_relation)       :: grel
 
     allocate(no_edges(0))
     one_cell = stored_directed_graph(1, tails=no_edges, heads=no_edges)
@@ -1533,24 +1572,25 @@ contains
          & "it returns the same single cell", nfail)
 
     ! A graph that was never cut is already assembled - and it says so
-    ! through the IDENTITY RELATION it carries, which is handed to the
-    ! assembler like any other. defined_on_relation is what makes the
-    ! pairing checkable: another graph's relation is refused here.
+    ! through its share: not shared, its whole members its own, and its
+    ! whole the graph itself.
     g = chain_of_six()
     call describe(sets, g)
-    a    = assembler()
-    grel = g % whole_relation()
-    call report(a % defined_on_relation(grel, g), &
-         & "an assembler accepts a graph that was never cut", nfail)
+    share     = g % share(SIDE_VERTEX)
+    whole     = g % whole(SIDE_VERTEX)
+    whole_set = whole % identity()
+    call report(.not. share % is_shared() .and. all(share % whole_members() .eq. [1, 2, 3, 4, 5, 6]) .and. &
+         & whole_set % same_as(g % vertex_set()), &
+         & "a graph that was never cut is its own whole", nfail)
 
-    call a % assemble_graph(grel, g, back)
+    back = assembled_graph(g)
     call describe(sets, back)
     call report(back % num_vertices() .eq. 6 .and. back % num_edges() .eq. 5, &
          & "it returns the same graph", nfail)
 
     ! And cutting into one piece is the same story from the other end.
     p = linear_partitioner(num_parts=1, part=1)
-    call p % partition_graph(g, part, rel)
+    call p % partition_graph(g, part)
     call describe(sets, part)
     call report(part % num_vertices() .eq. 6, &
          & "cutting into one piece returns the whole graph", nfail)
@@ -2528,19 +2568,82 @@ contains
 
   !-------------------------------------------------------------------!
   ! The part-local vertex indices a piece owns (owned true) or borrows
-  ! (owned false), read from the relation's ownership.
+  ! (owned false), read from the owners of its share.
   !-------------------------------------------------------------------!
 
-  subroutine owned_indices(rel, part, k, owned, indices)
-    type(share_whole_relation), intent(in)  :: rel
-    class(directed_graph)   , intent(in)  :: part
-    integer                 , intent(in)  :: k
+  subroutine owned_indices(part, owned, indices)
+    class(stored_directed_graph), intent(in) :: part
     logical                 , intent(in)  :: owned
     integer, allocatable    , intent(out) :: indices(:)
-    integer :: v
-    indices = pack([(v, v = 1, part % num_vertices())], &
-         & [((rel % vertex_owner_part(v) == k) .eqv. owned, v = 1, part % num_vertices())])
+    type(finite_set) :: share
+    integer          :: v
+    share   = part % share(SIDE_VERTEX)
+    indices = pack([(v, v = 1, part % num_vertices())], (share % owners(part % id()) == part % id()) .eqv. owned)
   end subroutine owned_indices
+
+  !-------------------------------------------------------------------!
+  ! The many-to-one of a part's members on a side to the whole's, the
+  ! share the cut wrote
+  !-------------------------------------------------------------------!
+
+  function part_in_whole(part, side) result(along)
+    class(stored_directed_graph), intent(in) :: part
+    integer              , intent(in) :: side
+    type(many_to_one)                 :: along
+    type(finite_set) :: share
+    share = part % share(side)
+    along = many_to_one(of=share % whole_members(), from=share, to=part % whole(side))
+  end function part_in_whole
+
+  !-------------------------------------------------------------------!
+  ! The proportion of each of a part's members on a side: one where the
+  ! part owns it, zero for a halo copy
+  !-------------------------------------------------------------------!
+
+  function owned_proportions(part, side) result(owned)
+    class(stored_directed_graph), intent(in) :: part
+    integer              , intent(in) :: side
+    type(stored_field)                :: owned
+    type(finite_set) :: share
+    share = part % share(side)
+    owned = stored_field('owned', share % identity(), share % num_members())
+    call owned % set_real_vector(merge(1.0_dp, 0.0_dp, share % owners(part % id()) == part % id()))
+  end function owned_proportions
+
+  !-------------------------------------------------------------------!
+  ! The part in the whole's names: every edge's tail and head read
+  ! through the share's whole members, a boundary face with no head
+  !-------------------------------------------------------------------!
+
+  function assembled_graph(part) result(back)
+    class(stored_directed_graph), intent(in) :: part
+    type(stored_directed_graph)       :: back
+    type(finite_set)     :: share, whole
+    integer, allocatable :: members(:), tails(:), heads(:)
+    integer              :: e
+    share   = part % share(SIDE_VERTEX)
+    whole   = part % whole(SIDE_VERTEX)
+    members = share % whole_members()
+    allocate(tails(part % num_edges()), heads(part % num_edges()), source=0)
+    do e = 1, part % num_edges()
+       tails(e) = members(part % edge_tail(e))
+       if (part % edge_has_head(e)) heads(e) = members(part % edge_head(e))
+    end do
+    back = stored_directed_graph(whole % num_members(), tails=tails, heads=heads, number=part % id())
+  end function assembled_graph
+
+  !-------------------------------------------------------------------!
+  ! The many-to-one of the fine cells to their blocks, between the two
+  ! graphs' vertex sets
+  !-------------------------------------------------------------------!
+
+  function onto_blocks(fine, coarse, block_of) result(along)
+    class(directed_graph), intent(in) :: fine, coarse
+    integer              , intent(in) :: block_of(:)
+    type(many_to_one)                 :: along
+    along = many_to_one(of=block_of, from=finite_set(fine % vertex_set(), fine % num_vertices()), &
+         & to=finite_set(coarse % vertex_set(), coarse % num_vertices()))
+  end function onto_blocks
 
   subroutine value_integer(f, x)
     class(functional), intent(in) :: f

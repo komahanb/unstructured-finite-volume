@@ -1240,7 +1240,7 @@ contains
 
     integer , allocatable :: colours(:)
     real(dp), allocatable :: indicator(:), y(:)
-    integer               :: n, w, nb, col, b, k, i
+    integer               :: n, w, nb, col, b, k
     character(len=250)    :: message
 
     if (this % num_components > 1) then
@@ -1276,18 +1276,15 @@ contains
        error stop trim(message)
     end if
 
+    ! Each colour's blocks tested at component k of every block at
+    ! once, and each block's column k read from its rows of the product
     do col = 1, maxval(colours)
        do k = 1, w
           indicator = 0.0_dp
-          do b = 1, nb
-             if (colours(b) == col) indicator((b - 1) * w + k) = 1.0_dp
-          end do
+          indicator((pack([(b, b = 1, nb)], colours == col) - 1) * w + k) = 1.0_dp
           call this % matvec(indicator, y)
           do b = 1, nb
-             if (colours(b) /= col) cycle
-             do i = 1, w
-                d(i, k, b) = y((b - 1) * w + i)
-             end do
+             if (colours(b) == col) d(:, k, b) = y((b - 1) * w + 1:b * w)
           end do
        end do
     end do

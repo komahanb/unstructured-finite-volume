@@ -57,9 +57,7 @@ module operation_multigrid
   use graph_fractal       , only : graph
   use field_stored        , only : stored_field
   use util_tally          , only : linear_solves, tally
-  use transform_structure , only : decompose_values, assemble_values
   use relation_correspondence, only : many_to_one
-  use field_calculus      , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
 
   implicit none
 
@@ -291,12 +289,9 @@ contains
     select type (fine)
     type is (stencil)
        ne = fine % pattern % num_edges()
-       allocate(r(ne), c(ne))
        call fine % weights % real_vector(w)
-       do e = 1, ne
-          r(e) = block_of(fine % pattern % edge_head(e))
-          c(e) = block_of(fine % pattern % edge_tail(e))
-       end do
+       r = block_of([(fine % pattern % edge_head(e), e = 1, ne)])
+       c = block_of([(fine % pattern % edge_tail(e), e = 1, ne)])
        call combine_triples(nb, nb, r, c, w, rows, columns, weights)
     class default
        error stop 'multigrid: fine''s dynamic type is not type(stencil); through_map requires &
@@ -350,19 +345,23 @@ contains
     real(dp)        , intent(inout) :: x(:)
     real(dp)        , intent(out)   :: achieved
 
-    real(dp), allocatable :: r(:), rc(:), ec(:), e(:)
+    real(dp), allocatable :: r(:), rc(:), ec(:)
     real(dp)              :: smoothed, coarse_residual
     integer               :: it
     type(solve_result)    :: outcome
+    type(many_to_one)     :: aggregation
 
     call this % record_event(linear_solves)
 
-    allocate(ec(this % nblocks))
+    allocate(ec(this % nblocks), rc(this % nblocks))
 
     call this % initialize_residual_history()
     call this % imbalance(rhs, x, r)
     achieved = this % norm(r)
     if (this % terminated(achieved, 0)) return
+
+    ! The unknowns' correspondence to their blocks, read by every cycle
+    aggregation = many_to_one(of=this % aggregates, from=size(this % aggregates), to=this % nblocks)
 
     do it = 1, this % max_iterations
 
@@ -380,9 +379,8 @@ contains
        ! Restriction: the residual, extensive, assembled onto the blocks
        ! by the sum; prolongation: the correction computed there,
        ! intensive, decomposed onto the unknowns by copying, the
-       ! transpose of the sum
-       call assemble_values(many_to_one(of=this % aggregates, from=size(this % aggregates), to=this % nblocks), &
-            & ADDITIVITY_EXTENSIVE, 1, r, rc)
+       ! transpose of the sum, and added to them
+       call aggregation % sum(r, into=rc)
        ec = 0.0_dp
        call this % coarse % solve(rc, ec, coarse_residual)
        outcome = this % coarse % result()
@@ -391,9 +389,7 @@ contains
           call this % record_result(achieved, it - 1, SOLVE_INNER_FAILED)
           return
        end if
-       call decompose_values(many_to_one(of=this % aggregates, from=size(this % aggregates), to=this % nblocks), &
-            & ADDITIVITY_INTENSIVE, 1, ec, e)
-       x = x + e
+       call aggregation % copy(ec, into=x, adding=.true.)
 
        ! Smooth again
        call this % smoother % solve(rhs, x, smoothed)

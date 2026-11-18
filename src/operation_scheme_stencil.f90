@@ -54,7 +54,7 @@ module operation_scheme_stencil
 
   use util_precision   , only : dp
   use operation_stencil, only : stencil
-  use relation_binary  , only : group_by_key
+  use relation_correspondence, only : many_to_one
 
   implicit none
 
@@ -107,35 +107,32 @@ contains
   !===================================================================!
   ! Refuses two edges that enter the same row from the same column.
   !
-  ! The edges are counted into their rows first, so each row's columns
-  ! are compared only among themselves. A row has as many columns as
-  ! the scheme reaches, which is few, and the whole check costs one
-  ! pass over the edges and one over the unknowns:
+  ! The edges of each row are its preimage under the map from the edges
+  ! to their rows, so each row's columns are compared only among
+  ! themselves. A row has as many columns as the scheme reaches, which
+  ! is few:
   !
   !   edges grouped by row      row 1: e3 e7         row 2: e1 e4 e9
   !   compared within a row     e3 / e7              e1 / e4, e1 / e9, e4 / e9
   !===================================================================!
 
-  subroutine require_distinct(determined, source, num_unknowns)
+  subroutine require_distinct(by_row, source)
 
-    integer, intent(in) :: determined(:), source(:), num_unknowns
+    class(many_to_one), intent(in) :: by_row
+    integer           , intent(in) :: source(:)
 
-    integer, allocatable :: start(:), order(:)
-    integer              :: r, i, j, e
+    integer, allocatable :: columns(:)
+    integer              :: r, i
     character(len=200)   :: message
 
-    call group_by_key(num_unknowns, determined, [(e, e = 1, size(determined))], start, order)
-
-    do r = 1, num_unknowns
-       do i = start(r), start(r + 1) - 1
-          do j = start(r), i - 1
-             if (source(order(i)) == source(order(j))) then
-                write(message,'(a,i0,a,i0)') 'operation_scheme_stencil: require_distinct &
-                     &requires a row to read each column once; row ', r, ' reads column ', &
-                     & source(order(i))
-                error stop trim(message)
-             end if
-          end do
+    do r = 1, by_row % num_targets()
+       columns = source(by_row % preimage(r))
+       do i = 2, size(columns)
+          if (any(columns(1:i - 1) == columns(i))) then
+             write(message,'(a,i0,a,i0)') 'operation_scheme_stencil: require_distinct &
+                  &requires a row to read each column once; row ', r, ' reads column ', columns(i)
+             error stop trim(message)
+          end if
        end do
     end do
 
@@ -157,13 +154,18 @@ contains
     character(len=*), intent(in), optional :: label
     type(stencil)                          :: rows
 
+    type(many_to_one)     :: by_row
     integer , allocatable :: diagonal(:)
     real(dp), allocatable :: zero(:)
+    integer               :: r
 
     call require_within(determined, source, weight, num_unknowns)
-    call require_distinct(determined, source, num_unknowns)
+    by_row = many_to_one(of=determined, from=size(determined), to=num_unknowns)
+    call require_distinct(by_row, source)
 
-    diagonal = rows_entered(determined, num_unknowns)
+    ! The distinct rows the edges enter, in increasing order: each one
+    ! is a constraint and takes the plus one on its own column
+    diagonal = pack([(r, r = 1, num_unknowns)], [(by_row % multiplicity(r) > 0, r = 1, num_unknowns)])
     allocate(zero(num_unknowns), source=0.0_dp)
 
     ! The sources' minus weights, then the plus ones on the diagonal
@@ -171,36 +173,5 @@ contains
          & [-weight, spread(1.0_dp, 1, size(diagonal))], zero, label)
 
   end function derived_constraints
-
-  !===================================================================!
-  ! Returns the distinct rows the edges enter, in increasing order.
-  ! Each one is a constraint and takes the plus one on its own column.
-  !===================================================================!
-
-  function rows_entered(determined, num_unknowns) result(diagonal)
-
-    integer, intent(in)  :: determined(:), num_unknowns
-    integer, allocatable :: diagonal(:)
-
-    logical, allocatable :: entered(:)
-    integer              :: e, r, n
-
-    allocate(entered(num_unknowns), source=.false.)
-
-    do e = 1, size(determined)
-       entered(determined(e)) = .true.
-    end do
-
-    allocate(diagonal(count(entered)))
-    n = 0
-
-    do r = 1, num_unknowns
-       if (entered(r)) then
-          n = n + 1
-          diagonal(n) = r
-       end if
-    end do
-
-  end function rows_entered
 
 end module operation_scheme_stencil

@@ -45,6 +45,7 @@ module operation_temporal_minimization
   use field_calculus             , only : FIELD_REAL
   use field_stored               , only : stored_field
   use util_tally                 , only : tally
+  use relation_correspondence    , only : correspondence, many_to_one, product, collapse, identity
 
   implicit none
 
@@ -580,9 +581,10 @@ contains
     type(stored_field), allocatable :: inputs(:)
     class(minimizer)  , allocatable :: local
     real(dp)          , allocatable :: y(:), zeros(:), member_solution(:), previous_residual(:)
-    integer           , allocatable :: member(:), previous(:), all_unknowns(:)
+    integer           , allocatable :: member(:), previous(:)
     logical           , allocatable :: fixed(:)
-    integer                         :: pass, mm, m, count
+    type(many_to_one)               :: unknowns_by_member
+    integer                         :: pass, mm, m
     type(solve_result)              :: outcome
     character(len=250)              :: message
 
@@ -615,8 +617,7 @@ contains
     class is (residual_operator)
        fixed = residual % fixed_indicator()
        x(residual % fixed_unknowns()) = residual % fixed_values()
-       allocate(all_unknowns(this % num_unknowns))
-       all_unknowns = [(count, count = 1, this % num_unknowns)]
+       unknowns_by_member = many_to_one(of=this % member_of, from=this % num_unknowns, to=maxval(this % member_of))
 
        call this % initialize_residual_history()
        call this % evaluate(x, y)
@@ -627,11 +628,11 @@ contains
           previous_residual = y
           do mm = 1, size(this % member_order)
              m = this % member_order(mm)
-             member = pack(all_unknowns, this % member_of == m)
+             member = unknowns_by_member % preimage(m)
              if (size(member) < 1) cycle
              if (all(fixed(member))) cycle
              if (this % seed_from_previous .and. pass == 1 .and. mm > 1) then
-                previous = pack(all_unknowns, this % member_of == this % member_order(mm - 1))
+                previous = unknowns_by_member % preimage(this % member_order(mm - 1))
                 if (allocated(this % seed_transfer)) then
                    call seed_from_member(x, member, previous, this % seed_transfer(:, :, m))
                 else
@@ -759,8 +760,9 @@ contains
     integer , intent(in)           :: member(:), previous(:)
     real(dp), intent(in), optional :: transfer(:,:)
 
-    integer            :: pieces, i, width
-    character(len=250) :: message
+    integer                            :: pieces, i, width
+    character(len=250)                 :: message
+    class(correspondence), allocatable :: along
 
     if (size(previous) < 1) return
 
@@ -785,11 +787,10 @@ contains
     if (size(member) == size(previous)) then
        x(member) = x(previous)
     else if (mod(size(member), size(previous)) == 0) then
-       width  = size(previous)
-       pieces = size(member) / width
-       do i = 1, pieces
-          x(member((i - 1) * width + 1:i * width)) = x(previous)
-       end do
+       ! every piece of the member a copy of the predecessor, along the
+       ! pieces collapsed onto one, times the identity on a piece
+       allocate(along, source=product(collapse(size(member) / size(previous)), identity(size(previous))))
+       x(member) = along % copied(x(previous))
     else if (mod(size(previous), size(member)) == 0) then
        width = size(member)
        x(member) = x(previous(size(previous) - width + 1:))

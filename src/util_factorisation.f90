@@ -70,7 +70,8 @@
 
 module util_factorisation
 
-  use util_precision, only : dp
+  use util_precision         , only : dp
+  use relation_correspondence, only : many_to_one, many_to_many, distinct
 
   implicit none
 
@@ -108,9 +109,10 @@ module util_factorisation
      integer                  , allocatable, private :: permutation(:), block_first(:)
      type(dense_factorisation), allocatable, private :: diagonal(:)
 
-     ! From its entries: the entries below the diagonal blocks, by the
-     ! rows of the permuted matrix, their columns permuted alike
-     integer , allocatable, private :: lower_start(:), lower_column(:)
+     ! From its entries: the entries below the diagonal blocks, pairs
+     ! from their columns to their rows of the permuted matrix, ordered
+     ! by row, and their values
+     type(many_to_many)   , private :: lower
      real(dp), allocatable, private :: lower_value(:)
 
    contains
@@ -182,7 +184,7 @@ contains
        end if
     end if
     if (allocated(this % permutation)) deallocate(this % permutation, this % block_first, this % diagonal)
-    if (allocated(this % lower_start)) deallocate(this % lower_start, this % lower_column, this % lower_value)
+    if (allocated(this % lower_value)) deallocate(this % lower_value)
     if (present(block_triangular)) then
        if (block_triangular) then
           call strong_components(this % lu, this % permutation, this % block_first)
@@ -278,10 +280,13 @@ contains
     real(dp)                  , intent(in)    :: weights(:), threshold
     logical                   , intent(in)    :: equilibrated
 
-    integer , allocatable :: start(:), column(:), place(:), edge_start(:), edge(:), position(:)
-    real(dp), allocatable :: value(:), scales(:), block(:,:)
+    type(many_to_one)     :: by_column, by_row, onto
+    type(many_to_many)    :: unique
+    integer , allocatable :: start(:), column(:), edge_start(:), edge(:), position(:), sorted(:)
+    integer , allocatable :: lower_row(:), lower_column(:)
+    real(dp), allocatable :: value(:), scales(:), block(:,:), lower_value(:)
+    logical , allocatable :: nonzero(:)
     integer               :: e, i, j, k, b, m, filled
-    real(dp)              :: summed
 
     if (any(rows < 1) .or. any(rows > n) .or. any(columns < 1) .or. any(columns > n)) then
        error stop 'util_factorisation: an entry of the matrix lies outside its order'
@@ -292,46 +297,24 @@ contains
     if (allocated(this % pivot_rows)) deallocate(this % pivot_rows)
     if (allocated(this % row_scale)) deallocate(this % row_scale, this % column_scale)
     if (allocated(this % permutation)) deallocate(this % permutation, this % block_first, this % diagonal)
-    if (allocated(this % lower_start)) deallocate(this % lower_start, this % lower_column, this % lower_value)
+    if (allocated(this % lower_value)) deallocate(this % lower_value)
 
-    ! The entries by rows, each row in the order given, then by columns
-    ! within it, an entry stated more than once summed from zero in that
-    ! order and an entry of zero dropped
-    allocate(start(n + 1), source=0)
-    do e = 1, size(rows)
-       start(rows(e) + 1) = start(rows(e) + 1) + 1
-    end do
-    start(1) = 1
-    do i = 1, n
-       start(i + 1) = start(i) + start(i + 1)
-    end do
-    place = start(1:n)
-    allocate(column(size(rows)), value(size(rows)))
-    do e = 1, size(rows)
-       column(place(rows(e))) = columns(e)
-       value(place(rows(e)))  = weights(e)
-       place(rows(e)) = place(rows(e)) + 1
-    end do
-    filled = 0
-    do i = 1, n
-       call ordered(column(start(i):start(i + 1) - 1), value(start(i):start(i + 1) - 1))
-       e = start(i)
-       start(i) = filled + 1
-       do while (e < start(i + 1))
-          j      = column(e)
-          summed = 0.0_dp
-          do while (e < start(i + 1))
-             if (column(e) /= j) exit
-             summed = summed + value(e)
-             e = e + 1
-          end do
-          if (summed == 0.0_dp) cycle
-          filled = filled + 1
-          column(filled) = j
-          value(filled)  = summed
-       end do
-    end do
-    start(n + 1) = filled + 1
+    ! The entries by rows, then by columns within a row: ordered by
+    ! column, stably, their distinct pairs are ordered by row and first
+    ! appearance; an entry stated more than once summed from zero in the
+    ! order given, an assembly onto its distinct pair, and an entry of
+    ! zero dropped
+    by_column = many_to_one(of=columns, from=size(columns), to=n)
+    sorted    = by_column % source_at([(e, e = 1, size(columns))])
+    call distinct(many_to_many(of=reshape([columns(sorted), rows(sorted)], [2, size(sorted)], order=[2, 1]), &
+         & from=n, to=n), unique, onto)
+    value  = onto % summed(weights(sorted))
+    nonzero = value /= 0.0_dp
+    column = pack(unique % pair_sources(), nonzero)
+    value  = pack(value, nonzero)
+    filled = size(value)
+    by_row = many_to_one(of=pack(unique % pair_targets(), nonzero), from=filled, to=n)
+    start  = by_row % preimage_first([(i, i = 1, n + 1)])
 
     ! The rows and then the columns scaled to a largest entry of one; or
     ! the largest entry of each column, the scale of its pivots
@@ -380,7 +363,7 @@ contains
 
     ! Each diagonal block formed and factorised; the entries below it
     ! stored by its rows
-    allocate(this % lower_start(n + 1), this % lower_column(filled), this % lower_value(filled))
+    allocate(lower_row(filled), lower_column(filled), lower_value(filled))
     allocate(this % diagonal(size(this % block_first) - 1))
     k = 0
     do b = 1, size(this % diagonal)
@@ -388,7 +371,6 @@ contains
          m = last - first + 1
          allocate(block(m, m), source=0.0_dp)
          do i = first, last
-            this % lower_start(i) = k + 1
             do e = start(this % permutation(i)), start(this % permutation(i) + 1) - 1
                ! A scaled entry of zero is no edge, and may lie above the
                ! blocks
@@ -398,8 +380,9 @@ contains
                   block(i - first + 1, j - first + 1) = value(e)
                else
                   k = k + 1
-                  this % lower_column(k) = j
-                  this % lower_value(k)  = value(e)
+                  lower_row(k)    = i
+                  lower_column(k) = j
+                  lower_value(k)  = value(e)
                end if
             end do
          end do
@@ -415,34 +398,8 @@ contains
          end if
        end associate
     end do
-    this % lower_start(n + 1) = k + 1
-
-  contains
-
-    !-----------------------------------------------------------------!
-    ! Sorts the entries of a row by their columns, by insertion, so
-    ! that the entries of one column keep the order given
-    !-----------------------------------------------------------------!
-
-    pure subroutine ordered(c, v)
-      integer , intent(inout) :: c(:)
-      real(dp), intent(inout) :: v(:)
-      integer                 :: p, q, inserted_column
-      real(dp)                :: inserted_value
-      do p = 2, size(c)
-         inserted_column = c(p)
-         inserted_value  = v(p)
-         q = p - 1
-         do while (q >= 1)
-            if (c(q) <= inserted_column) exit
-            c(q + 1) = c(q)
-            v(q + 1) = v(q)
-            q = q - 1
-         end do
-         c(q + 1) = inserted_column
-         v(q + 1) = inserted_value
-      end do
-    end subroutine ordered
+    this % lower       = many_to_many(of=reshape([lower_column(1:k), lower_row(1:k)], [2, k], order=[2, 1]), from=n, to=n)
+    this % lower_value = lower_value(1:k)
 
   end subroutine factorise_entries
 
@@ -488,7 +445,7 @@ contains
     real(dp)                  , intent(out) :: x(:)
     logical                   , intent(in)  :: transposed
 
-    real(dp), allocatable :: y(:), part(:)
+    real(dp), allocatable :: y(:), part(:), less(:)
     real(dp)              :: stored
     integer               :: n, i, j, k, nb
     character(len=150)    :: message
@@ -517,16 +474,13 @@ contains
        nb = size(this % diagonal)
        y  = x(this % permutation)
        allocate(part(n))
+       if (allocated(this % lower_value)) less = -this % lower_value
        do k = merge(nb, 1, transposed), merge(1, nb, transposed), merge(-1, 1, transposed)
           associate (first => this % block_first(k), last => this % block_first(k + 1) - 1)
-            if (allocated(this % lower_start)) then
-               if (.not. transposed) then
-                  do i = first, last
-                     do j = this % lower_start(i), this % lower_start(i + 1) - 1
-                        y(i) = y(i) - this % lower_value(j) * y(this % lower_column(j))
-                     end do
-                  end do
-               end if
+            if (allocated(this % lower_value)) then
+               ! From its entries, each row of the block less the entries
+               ! below the blocks times the unknowns solved before it
+               if (.not. transposed) call this % lower % sweep(weights=less, values=y, order=[(i, i = first, last)])
             else if (transposed) then
                if (last < n) y(first:last) = y(first:last) - matmul(y(last + 1:n), this % lu(last + 1:n, first:last))
             else
@@ -536,10 +490,10 @@ contains
             y(first:last) = part(first:last)
             ! Against the transpose, from its entries, the block solved
             ! less from the right sides of the blocks before it
-            if (allocated(this % lower_start) .and. transposed) then
+            if (allocated(this % lower_value) .and. transposed) then
                do i = first, last
-                  do j = this % lower_start(i), this % lower_start(i + 1) - 1
-                     y(this % lower_column(j)) = y(this % lower_column(j)) - this % lower_value(j) * y(i)
+                  do j = this % lower % preimage_first(i), this % lower % preimage_first(i + 1) - 1
+                     y(this % lower % source_at(j)) = y(this % lower % source_at(j)) + less(this % lower % pair_at(j)) * y(i)
                   end do
                end do
             end if

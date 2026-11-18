@@ -29,13 +29,12 @@
 
 program test_graph_product
 
-  use view_directed        , only : directed_graph
+  use view_directed        , only : SIDE_VERTEX
   use view_directed_stored , only : stored_directed_graph
   use view_directed_product, only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use transform_partitioner, only : partitioner, breadth_first_partitioner, linear_partitioner
-  use transform_assembler  , only : assembler
-  use relation_share_whole   , only : share_whole_relation
   use graph_fractal        , only : graph
+  use map_set              , only : finite_set
 
   implicit none
 
@@ -186,22 +185,25 @@ contains
   end subroutine check_transpose
 
   ! The partitioner cuts the product as it cuts a mesh: at one part
-  ! the assembler restores it exactly; at two parts every vertex is
-  ! owned by exactly one part
+  ! the part in the whole's names restores it exactly; at two parts
+  ! every vertex is owned by exactly one part
   subroutine check_partition(g, nfail)
     type(product_graph), intent(in)    :: g
     integer            , intent(inout) :: nfail
     class(partitioner), allocatable                  :: p
-    type(assembler)                    :: asm
-    type(share_whole_relation)           :: rel
-    class(directed_graph), allocatable :: part, back
-    integer, allocatable               :: owned(:)
+    type(stored_directed_graph)        :: back
+    type(finite_set)                   :: share
+    type(stored_directed_graph), allocatable :: part
+    integer, allocatable               :: owned(:), names(:), owners(:)
     integer                            :: k, v, e
     logical                            :: satisfied
     p = linear_partitioner(num_parts=1, part=1)
-    call p % partition_graph(g, part, rel)
-    asm = assembler()
-    call asm % assemble_graph(rel, part, back)
+    call p % partition_graph(g, part)
+    ! the part's edges renamed to the whole's vertices
+    share = part % share(SIDE_VERTEX)
+    names = share % whole_members()
+    back  = stored_directed_graph(g % num_vertices(), tails=[(names(part % edge_tail(e)), e = 1, part % num_edges())], &
+         & heads=[(merge(names(max(part % edge_head(e), 1)), 0, part % edge_has_head(e)), e = 1, part % num_edges())])
     satisfied = back % num_vertices() .eq. g % num_vertices() .and. back % num_edges() .eq. g % num_edges()
     do e = 1, min(back % num_edges(), g % num_edges())
        satisfied = satisfied .and. back % edge_tail(e) .eq. g % edge_tail(e) &
@@ -211,9 +213,12 @@ contains
     allocate(owned(g % num_vertices()), source=0)
     do k = 1, 2
        p = breadth_first_partitioner(num_parts=2, part=k)
-       call p % partition_graph(g, part, rel)
+       call p % partition_graph(g, part)
+       share  = part % share(SIDE_VERTEX)
+       names  = share % whole_members()
+       owners = share % owners(k)
        do v = 1, part % num_vertices()
-          if (rel % vertex_owner_part(v) .eq. k) owned(rel % global_vertex_index(v)) = owned(rel % global_vertex_index(v)) + 1
+          if (owners(v) .eq. k) owned(names(v)) = owned(names(v)) + 1
        end do
     end do
     call report(all(owned .eq. 1), "partition: at two parts every vertex of A x B is owned by exactly one part", nfail)

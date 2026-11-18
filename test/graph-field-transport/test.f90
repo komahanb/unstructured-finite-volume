@@ -25,23 +25,18 @@ program test_graph_field_transport
   use map_set_representation, only : counted_set_representation, &
        & listed_set_representation
   use map_set_store     , only : set_store
-  use view_directed    , only : directed_graph
+  use view_directed    , only : SIDE_VERTEX, SIDE_EDGE
   use field_calculus   , only : field
   use view_directed_stored            , only : stored_directed_graph
   use field_stored      , only : stored_field
   use transform_partitioner, only : linear_partitioner
-  use transform_assembler  , only : assembler
-
-  use relation_share_whole, only : share_whole_relation
   use relation_correspondence, only : correspondence, one_to_one, many_to_one, one_to_many, many_to_many
   use map_set, only : finite_set
   use transform_correspondence, only : correspondence_transfer, disassembly, assembly
   use field_calculus   , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
   implicit none
-  type(share_whole_relation) :: rel
 
   type(stored_directed_graph) :: g
-  type(assembler)    :: a
   integer            :: nfail
 
   nfail = 0
@@ -50,7 +45,6 @@ program test_graph_field_transport
   write(*,'(1x,a)') "============================================="
 
   g = stored_directed_graph(6, tails=[1,2,3,4,5], heads=[2,3,4,5,6])
-  a = assembler()
 
   call check_full(.true. , 6, nfail)
   call check_full(.false., 5, nfail)
@@ -88,6 +82,151 @@ contains
     if (v) then; s = 'vertex'; else; s = 'edge  '; end if
   end function family
 
+  ! The side of a family: the vertices or the edges
+  integer function side_of(verts)
+    logical, intent(in) :: verts
+    side_of = merge(SIDE_VERTEX, SIDE_EDGE, verts)
+  end function side_of
+
+  !===================================================================!
+  ! Restricts a field on the whole, or on a subset of it, to a part:
+  ! of a full field, each part member its whole member's value, copied
+  ! along the part's share of the whole; of a subset, the part members
+  ! whose whole member it has, declared a new subset of the part's
+  ! carrier, each value copied from its place in the subset
+  !===================================================================!
+
+  subroutine restricted(part, side, d, sets, pd)
+
+    class(stored_directed_graph), intent(in) :: part
+    integer                  , intent(in)    :: side
+    class(field)             , intent(in)    :: d
+    type(set_store)          , intent(inout) :: sets
+    class(field), allocatable, intent(out)   :: pd
+
+    type(disassembly)    :: disassemble
+    type(finite_set)     :: share, whole
+    type(graph)          :: dom, sp
+    integer, allocatable :: members(:), part_members(:), position_of(:)
+    integer              :: l, n
+
+    ! A full field moves along the share of the whole
+    share = part % share(side)
+    whole = part % whole(side)
+    dom   = d % domain()
+    if (dom % same_as(whole % identity())) then
+       call disassemble % copy(d, into=pd, connectivity=part_in_whole(part, side))
+       return
+    end if
+
+    ! Of a subset, the part members it names, each with its place in it
+    members = share % whole_members()
+    allocate(part_members(size(members)), position_of(size(members)))
+    n = 0
+    do l = 1, size(members)
+       if (.not. sets % has(dom, members(l))) cycle
+       n = n + 1
+       part_members(n) = l
+       position_of(n)  = sets % index_in(dom, members(l))
+    end do
+
+    ! A new subset of the part's carrier, its values copied from the subset
+    call sets % declare_subobject(sp, part_members(1:n), sets % label_of(dom), share % identity())
+    call disassemble % copy(d, into=pd, connectivity=many_to_one(of=position_of(1:n), &
+         & from=finite_set(sp, n), to=finite_set(dom, d % num_entries())))
+
+  end subroutine restricted
+
+  !===================================================================!
+  ! Assembles a part's field into the whole: of a full field, the mean
+  ! along the share with proportion one where the part owns a member
+  ! and zero at a halo copy; of a subset, its owned members, declared a
+  ! new subset of the whole's carrier by their whole members, each
+  ! value copied from its place in the part's subset
+  !===================================================================!
+
+  subroutine assembled(part, side, pd, sets, fd)
+
+    class(stored_directed_graph), intent(in) :: part
+    integer                  , intent(in)    :: side
+    class(field)             , intent(in)    :: pd
+    type(set_store)          , intent(inout) :: sets
+    class(field), allocatable, intent(out)   :: fd
+
+    type(assembly)       :: assemble
+    type(disassembly)    :: disassemble
+    type(finite_set)     :: share, whole
+    type(graph)          :: dom, sg
+    integer, allocatable :: members(:), owner_of(:), in_whole(:), origin(:)
+    integer              :: l, at, n
+
+    ! A full field: the mean of the owned copies along the share
+    share = part % share(side)
+    whole = part % whole(side)
+    dom   = pd % domain()
+    if (dom % same_as(share % identity())) then
+       call assemble % mean(pd, into=fd, connectivity=part_in_whole(part, side), &
+            & proportions=owned_proportions(part, side))
+       return
+    end if
+
+    ! Of a subset, the members this part owns, each with its place in it
+    members = share % whole_members()
+    owner_of = share % owners(part % id())
+    allocate(in_whole(pd % num_entries()), origin(pd % num_entries()))
+    n = 0
+    do l = 1, pd % num_entries()
+       at = sets % member_of(dom, l)
+       if (owner_of(at) /= part % id()) cycle
+       n = n + 1
+       in_whole(n) = members(at)
+       origin(n)        = l
+    end do
+
+    ! A new subset of the whole's carrier, its values copied from the part's
+    call sets % declare_subobject(sg, in_whole(1:n), sets % label_of(dom), whole % identity())
+    call disassemble % copy(pd, into=fd, connectivity=many_to_one(of=origin(1:n), &
+         & from=finite_set(sg, n), to=finite_set(dom, pd % num_entries())))
+
+  end subroutine assembled
+
+  !===================================================================!
+  ! Returns the many-to-one of a part's members on a side to the
+  ! whole's: each member's image its whole member
+  !===================================================================!
+
+  function part_in_whole(part, side) result(along)
+
+    class(stored_directed_graph), intent(in) :: part
+    integer              , intent(in) :: side
+    type(many_to_one)                 :: along
+
+    type(finite_set) :: share
+
+    share = part % share(side)
+    along = many_to_one(of=share % whole_members(), from=share, to=part % whole(side))
+
+  end function part_in_whole
+
+  !===================================================================!
+  ! Returns the proportions of a part's members on a side: one where
+  ! the part owns the member and zero at a halo copy
+  !===================================================================!
+
+  function owned_proportions(part, side) result(owned)
+
+    class(stored_directed_graph), intent(in) :: part
+    integer              , intent(in) :: side
+    type(stored_field)                :: owned
+
+    type(finite_set) :: share
+
+    share = part % share(side)
+    owned = stored_field('proportions', share % identity(), share % num_members())
+    call owned % set_real_vector(merge(1.0_dp, 0.0_dp, share % owners(part % id()) == part % id()))
+
+  end function owned_proportions
+
   !===================================================================!
   ! Full fields: the established law - the two assembled owned
   ! contributions sum back to the whole.
@@ -101,7 +240,7 @@ contains
 
     type(stored_field)                     :: d
     type(linear_partitioner)               :: p
-    class(directed_graph), allocatable       :: part
+    type(stored_directed_graph), allocatable :: part
     class(field), allocatable :: pd, fd
     type(set_store)                 :: sets
     real(dp), allocatable           :: v(:)
@@ -122,13 +261,13 @@ contains
     total = 0.0_dp
     do k = 1, 2
        p = linear_partitioner(num_parts=2, part=k)
-       call p % partition_graph(g, part, rel)
+       call p % partition_graph(g, part)
        call sets % bind(part % vertex_set(), &
             & counted_set_representation(part % num_vertices()))
        call sets % bind(part % edge_set(), &
             & counted_set_representation(part % num_edges()))
-       call p % partition_data(rel, g, d, part, sets, pd)
-       call a % assemble_data(rel, part, pd, g, sets, fd)
+       call restricted(part, side_of(verts), d, sets, pd)
+       call assembled(part, side_of(verts), pd, sets, fd)
        call fd % real_vector(v)
        total = total + v(1:n)
     end do
@@ -155,7 +294,7 @@ contains
     type(set_store)                 :: sets
     type(stored_field)                     :: d
     type(linear_partitioner)               :: p
-    class(directed_graph), allocatable       :: part
+    type(stored_directed_graph), allocatable :: part
     class(field), allocatable :: pd, fd
     type(graph)                 :: dp_, dg
     real(dp), allocatable           :: sv(:), v(:)
@@ -189,13 +328,13 @@ contains
     passed_part  = .true.
     do k = 1, 2
        p = linear_partitioner(num_parts=2, part=k)
-       call p % partition_graph(g, part, rel)
+       call p % partition_graph(g, part)
        call sets % bind(part % vertex_set(), &
             & counted_set_representation(part % num_vertices()))
        call sets % bind(part % edge_set(), &
             & counted_set_representation(part % num_edges()))
 
-       call p % partition_data(rel, g, d, part, sets, pd)
+       call restricted(part, side_of(verts), d, sets, pd)
 
        !-------------------------------------------------------------!
        ! There is one domain type, so the question is whether the
@@ -210,7 +349,7 @@ contains
           passed_part = passed_part .and. sets % subobject_of(dp_, part % edge_set())
        end if
 
-       call a % assemble_data(rel, part, pd, g, sets, fd)
+       call assembled(part, side_of(verts), pd, sets, fd)
 
        dg = fd % domain()
        passed = passed .and. sets % subobject_of(dg, carrier)
@@ -256,7 +395,7 @@ contains
     type(set_store)                 :: sets
     type(stored_field)                     :: d
     type(linear_partitioner)               :: p
-    class(directed_graph), allocatable       :: part
+    type(stored_directed_graph), allocatable :: part
     class(field), allocatable :: pd, fd
     real(dp), allocatable           :: v(:)
     logical                         :: passed
@@ -275,13 +414,13 @@ contains
     call d % set_real_vector([real(dp) ::])
 
     p = linear_partitioner(num_parts=2, part=1)
-    call p % partition_graph(g, part, rel)
+    call p % partition_graph(g, part)
     call sets % bind(part % vertex_set(), &
          & counted_set_representation(part % num_vertices()))
     call sets % bind(part % edge_set(), &
          & counted_set_representation(part % num_edges()))
-    call p % partition_data(rel, g, d, part, sets, pd)
-    call a % assemble_data(rel, part, pd, g, sets, fd)
+    call restricted(part, side_of(verts), d, sets, pd)
+    call assembled(part, side_of(verts), pd, sets, fd)
     call fd % real_vector(v)
 
     passed = pd % num_entries() .eq. 0 .and. fd % num_entries() .eq. 0 &

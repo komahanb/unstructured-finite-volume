@@ -14,17 +14,15 @@ make -C "$suite_dir" >/dev/null
 cd "$suite_dir" && ./run
 
 declare -A expected=(
-  [wrong-whole]="rel was not written for this whole"
-  [smaller-whole]="rel was not written for this whole"
-  [whole-vertex-count]="rel was not written for this whole"
-  [whole-edge-count]="rel was not written for this whole"
-  [part-count]="rel was not written for this part"
+  [smaller-whole]="many_to_one: a source has no image among 1..to"
+  [whole-vertex-count]="every global vertex index must belong to the whole carrier"
+  [whole-edge-count]="every global edge index must belong to the whole carrier"
+  [part-count]="many_to_one: the image map is not of every source"
   [out-of-range-full]="many_to_one: a source has no image among 1..to"
-  [out-of-range-subset]="the subset relation must map into the whole carrier"
-  [field-count]="a full field must fill the part carrier"
+  [field-count]="assembly: the field is not on the parts of the connectivity"
 )
-for mode in wrong-whole smaller-whole whole-vertex-count whole-edge-count \
-            part-count out-of-range-full out-of-range-subset field-count; do
+for mode in smaller-whole whole-vertex-count whole-edge-count \
+            part-count out-of-range-full field-count; do
   if output=$(./refusal "$mode" 2>&1); then
     echo "FAIL: $mode was accepted"
     exit 1

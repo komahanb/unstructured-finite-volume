@@ -61,7 +61,7 @@ module operation_finite_volume
   use field_forms                       , only : polynomial_form
   use view_mesh                         , only : mesh, values_of
   use operation_action                  , only : binding
-  use operation_stencil                 , only : stencil, triple_list, combine_triples
+  use operation_stencil                 , only : stencil, triple_list, combine_triples, incidence_rows
   use operation_fitting                 , only : fit
   use operation_derivative_approximation, only : derivative_approximation
 
@@ -112,13 +112,15 @@ contains
 
   !===================================================================!
   ! Returns the rows of the first or second derivative along an axis.
-  ! For each face the tail cell gains n_a A u_f / V_tail and the head
-  ! cell loses n_a A u_f / V_head, the normal being outward from the
-  ! tail; u_f is the interpolated value for a first derivative and the
-  ! fitted derivative along the axis for a second:
+  ! Each face's row is n_a A u_f, u_f the interpolated value for a first
+  ! derivative and the fitted derivative along the axis for a second;
+  ! the incidence then moves it to the face's cells, plus over the
+  ! volume on the tail's row and minus on the head's, the normal being
+  ! outward from the tail (incidence_rows), D F:
   !
-  !   row t:   + n_a A u_f / V_t        t ----n---> h
-  !   row h:   - n_a A u_f / V_h
+  !   face row e:   n_a A u_f
+  !   row t:      + n_a A u_f / V_t          t ----n---> h
+  !   row h:      - n_a A u_f / V_h
   !===================================================================!
 
   function derivative_rows(this, cells, axis, derivative) result(rows)
@@ -129,14 +131,14 @@ contains
     type(stencil)                    :: rows
 
     real(dp), allocatable :: areas(:), normals(:), fcentres(:), centres(:), volumes(:), shares(:)
-    real(dp), allocatable :: w(:), pts(:), offsets(:,:)
-    integer , allocatable :: members(:), orders(:), r(:), c(:), rows_of(:), columns_of(:)
+    real(dp), allocatable :: w(:), pts(:), offsets(:,:), constants(:)
+    integer , allocatable :: members(:), ends(:), orders(:), r(:), c(:), rows_of(:), columns_of(:)
     real(dp), allocatable :: weights(:), weights_of(:)
-    type(triple_list)     :: triples
+    type(triple_list)     :: faces
     type(polynomial_form) :: shape
     type(fit)             :: fitting
     real(dp)              :: flux
-    integer               :: nv, ne, d, e, t, h, j, npts
+    integer               :: nv, ne, d, e, j
     character(len=250)    :: message
 
     nv = cells % num_vertices()
@@ -169,50 +171,40 @@ contains
     end if
 
     do e = 1, ne
-       t = cells % edge_tail(e)
-       h = 0
-       if (cells % edge_has_head(e)) h = cells % edge_head(e)
+
+       ! The cells the face separates, its tail and its head if it has one
+       ends = [cells % edge_tail(e)]
+       if (cells % edge_has_head(e)) ends = [ends, cells % edge_head(e)]
        flux = normals(d * (e - 1) + axis) * areas(e)
 
        if (derivative == 1) then
-          ! The interpolated face value
-          if (h > 0) then
-             call triples % assign(t, t,  flux * shares(e) / volumes(t))
-             call triples % assign(t, h,  flux * (1.0_dp - shares(e)) / volumes(t))
-             call triples % assign(h, t, -flux * shares(e) / volumes(h))
-             call triples % assign(h, h, -flux * (1.0_dp - shares(e)) / volumes(h))
-          else
-             call triples % assign(t, t,  flux / volumes(t))
-          end if
+          ! The interpolated face value, the tail's own on a boundary face
+          members = ends
+          w       = [shares(e), 1.0_dp - shares(e)]
+          if (size(ends) == 1) w = [1.0_dp]
        else
           ! The derivative along the axis at the face centre, fitted
           ! over the neighbourhood of the two cells in the tail's frame
-          if (h > 0) then
-             call cells % neighbourhood([t, h], 0, shape % num_members(), members, offsets)
-          else
-             call cells % neighbourhood([t], 0, shape % num_members(), members, offsets)
-          end if
-          npts = size(members)
-          allocate(pts(d * npts))
-          do j = 1, npts
-             pts(d * (j - 1) + 1:d * j) = centres(d * (members(j) - 1) + 1:d * members(j)) + offsets(:, j)
-          end do
+          call cells % neighbourhood(ends, 0, shape % num_members(), members, offsets)
+          pts     = [(centres(d * (members(j) - 1) + 1:d * members(j)) + offsets(:, j), j = 1, size(members))]
           fitting = fit(shape, at=fcentres(d * (e - 1) + 1:d * e), direction=[1.0_dp, 0.0_dp, 0.0_dp], &
                & orders=orders)
           w = fitting % weights(pts)
-          do j = 1, npts
-             call triples % assign(t, members(j),  flux * w(j) / volumes(t))
-             if (h > 0) call triples % assign(h, members(j), -flux * w(j) / volumes(h))
-          end do
-          deallocate(pts)
        end if
+
+       ! The face's row
+       do j = 1, size(members)
+          call faces % assign(e, members(j), flux * w(j))
+       end do
+
     end do
 
-    ! A cell read by several faces of one row appears once, its
-    ! weights summed
-    call triples % entries(r, c, weights)
-    call combine_triples(nv, nv, r, c, weights, rows_of, columns_of, weights_of)
-    rows = stencil(rows_of, columns_of, weights_of, spread(0.0_dp, 1, nv), label='finite volume')
+    ! The face rows on their cells; a cell read by several faces of one
+    ! row appears once, its weights summed
+    call faces % entries(r, c, weights)
+    call incidence_rows(cells, r, c, weights, rows_of, columns_of, weights_of, constants, measures=volumes)
+    call combine_triples(nv, nv, rows_of, columns_of, weights_of, r, c, weights)
+    rows = stencil(r, c, weights, constants, label='finite volume')
 
   end function derivative_rows
 

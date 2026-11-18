@@ -30,7 +30,7 @@ module operation_field
 
   use util_precision       , only : dp
   use token_identity       , only : token, next_token
-  use util_derivative_terms, only : derivative_terms, coefficient, symmetric_terms
+  use util_derivative_terms, only : derivative_terms, coefficient, symmetric_terms, leibniz_parts
   use operation_expansion  , only : expansion
   use operation_expression , only : expression, unknown, constant, coordinate, component, component_along, design
   use operation_expression , only : component_of, partial_in_component
@@ -41,6 +41,7 @@ module operation_field
   use operation_expression , only : operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_expression , only : sin, cos, exp, log, sqrt, heaviside
   use view_expression      , only : expression_view
+  use relation_correspondence, only : one_to_one
 
   implicit none
 
@@ -353,6 +354,11 @@ module operation_field
      ! nodes then summed over the images; otherwise every image owns
      ! every node, and a functional sums them all on its own image
      logical                              :: nodes_divided = .false.
+     ! the identity onto one member every image names alike, along which
+     ! a functional sums the images' sums over their owned nodes: of the
+     ! discretization that forms the nodes, made once with it, and given
+     ! to the field wherever nodes_divided is given
+     type(one_to_one)                     :: over_images
      ! a solution whose stages were retained over checkpoints alone
      ! integrates the objective of its residual and no other
      ! functional: the value and its derivatives along the design,
@@ -424,6 +430,7 @@ module operation_field
   end interface heaviside
 
 contains
+
 
   !===================================================================!
   ! Returns whether the support is the one of the identity given
@@ -974,6 +981,7 @@ contains
     type(expression_view)               :: view
     type(expression)                    :: integrand
     type(expression), allocatable       :: steps(:)
+    real(dp), allocatable               :: sums(:)
 
     if (.not. this % is_integral()) then
        error stop 'operation_field: a functional is the integral of a field over its manifold'
@@ -1189,13 +1197,16 @@ contains
           end do
        end do
     end do
-    ! the sums over the owned nodes, summed over the images once
-    if (over_nodes) then
-       if (solution % nodes_divided) then
-          call co_sum(total)
-          call co_sum(gradient)
-          call co_sum(partial)
-       end if
+    ! the sums over the owned nodes, summed over the images once: each
+    ! array one value of its own width on a member every image names
+    if (over_nodes .and. solution % nodes_divided) then
+       call solution % over_images % sum([total], into=total, proportions=[1.0_dp])
+       sums = [gradient]
+       call solution % over_images % sum([gradient], into=sums, proportions=[1.0_dp])
+       gradient = reshape(sums, shape(gradient))
+       sums = [partial]
+       call solution % over_images % sum([partial], into=sums, proportions=[1.0_dp])
+       partial = reshape(sums, shape(partial))
     end if
 
   contains
@@ -1317,9 +1328,11 @@ contains
       end do
 
       ! the sums over the owned nodes, summed over the images once
-      if (over_nodes) then
-         if (solution % nodes_divided) call co_sum(total)
-         if (solution % nodes_divided) call co_sum(partial)
+      if (over_nodes .and. solution % nodes_divided) then
+         call solution % over_images % sum([total], into=total, proportions=[1.0_dp])
+         sums = [partial]
+         call solution % over_images % sum([partial], into=sums, proportions=[1.0_dp])
+         partial = reshape(sums, shape(partial))
       end if
 
     end subroutine cut_sum
@@ -1454,8 +1467,8 @@ contains
     !-----------------------------------------------------------------!
     ! Returns the derivatives of orders 1 to the order of the product
     ! of two quantities whose derivatives of orders 0 to the order are
-    ! w and f: the Leibniz sum, the binomial coefficient by its
-    ! recurrence
+    ! w and f: the Leibniz sum, the parts of the product of the two
+    ! seeded symmetrically on o directions, summed
     !
     !      (w f)^(o) = C(o, 0) w(0) f(o) + C(o, 1) w(1) f(o - 1) + ...
     !                + C(o, o) w(o) f(0)
@@ -1466,17 +1479,10 @@ contains
       real(dp), intent(in) :: w(0:), f(0:)
       real(dp)             :: derivatives(order)
 
-      real(dp) :: binomial
-      integer  :: o, j
+      integer :: o
 
-      do o = 1, order
-         derivatives(o) = 0.0_dp
-         binomial = 1.0_dp
-         do j = 0, o
-            derivatives(o) = derivatives(o) + binomial * w(j) * f(o - j)
-            binomial = binomial * real(o - j, dp) / real(j + 1, dp)
-         end do
-      end do
+      derivatives = [(sum(leibniz_parts(symmetric_terms(w(0), w(1:o), o), symmetric_terms(f(0), f(1:o), o))), &
+           & o = 1, order)]
 
     end function leibniz
 
@@ -1543,7 +1549,7 @@ contains
     type(expression)       :: summed, g
     real(dp), allocatable  :: q(:), w(:), values(:), gd(:), position(:)
     integer , allocatable  :: slot(:)
-    real(dp)               :: value, measure, volume
+    real(dp)               :: value, measure, volume, reduced(1)
     integer                :: i, p, k, nnodes
     logical                :: over_nodes
 
@@ -1600,11 +1606,11 @@ contains
           m = max(m, value)
        end do
     end do
-    if (over_nodes) then
-       if (solution % nodes_divided) then
-          call co_max(m)
-          call co_sum(volume)
-       end if
+    if (over_nodes .and. solution % nodes_divided) then
+       call solution % over_images % maximum([m], into=reduced)
+       m = reduced(1)
+       call solution % over_images % sum([volume], into=reduced, proportions=[1.0_dp])
+       volume = reduced(1)
     end if
 
     ! the integral of the shifted exponentials, and the logarithm
@@ -1671,6 +1677,7 @@ contains
        to % node_face_weight = from % node_face_weight
        to % node_image       = from % node_image
        to % nodes_divided    = from % nodes_divided
+       to % over_images      = from % over_images
     end if
     if (allocated(from % objective_value)) then
        to % objective_value   = from % objective_value
@@ -2730,20 +2737,16 @@ contains
     class(discrete_field), intent(in)  :: this
     real(dp)             , intent(out) :: v(:)
 
-    integer            :: p, k, nc
     character(len=250) :: message
 
-    nc = size(this % value, 2)
-    if (size(v) /= size(this % value, 1) * nc) then
+    if (size(v) /= size(this % value)) then
        write(message,'(a,i0,a,i0)') 'operation_field: the values array has one entry per point and &
-            &component; size = ', size(v), ', required = ', size(this % value, 1) * nc
+            &component; size = ', size(v), ', required = ', size(this % value)
        error stop trim(message)
     end if
-    do p = 1, size(this % value, 1)
-       do k = 1, nc
-          v((p - 1) * nc + k) = this % value(p, k)
-       end do
-    end do
+
+    ! Each point's components together, point after point
+    v = reshape(transpose(this % value), [size(v)])
 
   end subroutine values
 

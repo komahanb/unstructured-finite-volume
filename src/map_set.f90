@@ -67,7 +67,7 @@ module map_set
 
   use graph_fractal         , only : graph
   use map_token_rows        , only : identity_rows
-  use map_set_representation, only : set_representation
+  use map_set_representation, only : set_representation, listed_set_representation
 
   implicit none
 
@@ -94,23 +94,36 @@ module map_set
   !
   !      finite_set(cells, 5, whole=[11, 12, 13, 20, 21], owners=[2, 2, 2, 3, 3])
   !
-  ! A set named without them is whole on every image that names it.
+  ! A share finds the position of a whole member among its own members
+  ! by the listed set of its whole members, built once when it is named.
+  !
+  ! A set named everywhere is a whole that every image names alike, of
+  ! few members, a norm or a total: a sum onto it is a sum over the
+  ! images. A set named with neither is local to this image.
+  !
+  !      finite_set(totals, 1, everywhere=.true.)
   !-------------------------------------------------------------------!
 
   type :: finite_set
      type(graph), private :: set_identity
      integer    , private :: count = 0
      integer, allocatable, private :: whole(:), owner(:)
+     type(listed_set_representation), private :: listed
+     logical    , private :: everywhere = .false.
    contains
      procedure :: identity
      procedure :: num_members
      procedure :: is_shared
+     procedure :: is_everywhere
+     procedure :: same_set
+     procedure :: position_of
      procedure :: whole_members
      procedure :: owners
   end type finite_set
 
   interface finite_set
      module procedure create_finite_set
+     module procedure create_new_finite_set
   end interface finite_set
 
   !-------------------------------------------------------------------!
@@ -171,32 +184,103 @@ contains
   !===================================================================!
   ! Names a finite set: its identity and its number of members, and,
   ! of a share of a whole, each member's member of the whole and its
-  ! owning image
+  ! owning image, or, of a whole every image names, everywhere
   !===================================================================!
 
-  type(finite_set) function create_finite_set(identity, num_members, whole, owners) result(this)
+  type(finite_set) function create_finite_set(identity, num_members, whole, owners, everywhere) result(this)
 
     type(graph), intent(in)           :: identity
     integer    , intent(in)           :: num_members
     integer    , intent(in), optional :: whole(:), owners(:)
+    logical    , intent(in), optional :: everywhere
 
     if (num_members < 0) error stop 'finite_set: the number of members is negative'
     this % set_identity = identity
     this % count        = num_members
+    if (present(everywhere)) this % everywhere = everywhere
     if (present(whole) .neqv. present(owners)) then
        error stop 'finite_set: a share names both the whole members and their owners'
     end if
     if (.not. present(whole)) return
+    if (this % everywhere) then
+       error stop 'finite_set: a set is a share or a whole on every image, not both'
+    end if
     if (size(whole) /= num_members .or. size(owners) /= num_members) then
        error stop 'finite_set: a share names one whole member and one owner a member'
     end if
     if (any(whole < 1) .or. any(owners < 1)) then
        error stop 'finite_set: a share names whole members and owners from one'
     end if
-    this % whole = whole
-    this % owner = owners
+    this % whole  = whole
+    this % owner  = owners
+    this % listed = listed_set_representation(whole)
 
   end function create_finite_set
+
+  !===================================================================!
+  ! Names a new finite set of the number of members given, its identity
+  ! generated: a set made from others, as a product of two sets is, or
+  ! a share of the members that arrive at an image
+  !===================================================================!
+
+  type(finite_set) function create_new_finite_set(num_members, whole, owners, everywhere) result(this)
+
+    integer, intent(in)           :: num_members
+    integer, intent(in), optional :: whole(:), owners(:)
+    logical, intent(in), optional :: everywhere
+
+    type(graph) :: identity
+
+    call identity % declare()
+    this = create_finite_set(identity, num_members, whole, owners, everywhere)
+
+  end function create_new_finite_set
+
+  !===================================================================!
+  ! Returns whether the set is a whole that every image names alike
+  !===================================================================!
+
+  pure logical function is_everywhere(this)
+
+    class(finite_set), intent(in) :: this
+
+    is_everywhere = this % everywhere
+
+  end function is_everywhere
+
+  !===================================================================!
+  ! Returns whether two finite sets have the same identity
+  !===================================================================!
+
+  pure logical function same_set(this, other)
+
+    class(finite_set), intent(in) :: this
+    class(finite_set), intent(in) :: other
+
+    same_set = this % set_identity % same_as(other % set_identity)
+
+  end function same_set
+
+  !===================================================================!
+  ! Returns the position of a whole member among the set's members, 0
+  ! if it is not one: of a share, by a binary search of its listed
+  ! whole members; of a set whole on this image, the member itself
+  !===================================================================!
+
+  pure integer function position_of(this, whole_member)
+
+    class(finite_set), intent(in) :: this
+    integer          , intent(in) :: whole_member
+
+    if (allocated(this % whole)) then
+       position_of = this % listed % local_index(whole_member)
+    else if (whole_member >= 1 .and. whole_member <= this % count) then
+       position_of = whole_member
+    else
+       position_of = 0
+    end if
+
+  end function position_of
 
   !===================================================================!
   ! Returns whether the set is a share of a whole spread across images

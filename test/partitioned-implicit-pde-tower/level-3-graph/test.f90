@@ -26,13 +26,12 @@ program partitioned_pde_level_3
   use partitioned_pde_assert , only : report, assert_all
   use graph_fractal        , only : graph
   use map_set_representation, only : counted_set_representation
-  use map_set        , only : set_map
+  use map_set        , only : set_map, finite_set
   use relation_binary  , only : csr_relation
   use view_directed_stored            , only : stored_directed_graph
   use chain_carriers_fixture , only : chain_carriers
   use chain_relations_fixture, only : tail_relation, head_relation
-
-  use relation_share_whole, only : share_whole_relation
+  use view_directed          , only : SIDE_VERTEX
 
   implicit none
 
@@ -151,14 +150,14 @@ contains
 
     integer, intent(inout) :: nfail
 
-    type(share_whole_relation) :: rel
+    type(finite_set) :: share
 
-    ! Read from the rel the graph carries, not asked of the graph.
-    ! A whole graph carries the identity rel, and saying so is a
-    ! statement about provenance - never about D = (V, E, tail, head).
-    rel = g % whole_relation()
+    ! Read from the share the graph's vertices are, a statement about
+    ! provenance - never about D = (V, E, tail, head). A whole graph's
+    ! vertices are a share of no larger whole.
+    share = g % share(SIDE_VERTEX)
 
-    call report(.not. rel % has_part_relation(), &
+    call report(.not. share % is_shared(), &
          & "G is a whole graph, not a part of one", nfail)
 
   end subroutine check_it_is_not_a_part

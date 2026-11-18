@@ -23,15 +23,16 @@
 !
 !            (c) ----e---->|        head(e) = 0: no cell beyond
 !
-! Four compressed lists are built at construction and never rebuilt:
-! the edges incident to a vertex, the vertices adjacent to it, and the
-! same two split by edge direction. Every traversal query is then a
-! slice of an array, which is what lets those queries stay pure and of
-! low enough cost to be called inside a loop over a million cells. For
-! the graph above:
+! The oriented incidence is built at construction and never rebuilt,
+! and three compressed lists are read from it once: the vertices
+! adjacent to a vertex, and its edges split by edge direction. Every
+! traversal query is then a slice, of the incidence's fibre or of an
+! array, which is what lets those queries stay pure and of low enough
+! cost to be called inside a loop over a million cells. For the graph
+! above:
 !
 !            vertex          1        2        3        4
-!            einc       | 1  2 |  1  3 |  2  4 |  3  4 |    incident edges
+!            incidence  | 1  2 |  1  3 |  2  4 |  3  4 |    incident edges
 !            vadj       | 2  3 |  1  4 |  1  4 |  2  3 |    adjacent vertices
 !            eout       | 1  2 |  3    |  4    |       |    edges leaving
 !            ein        |      |  1    |  2    |  3  4 |    edges entering
@@ -59,15 +60,15 @@
 
 module view_directed_stored
 
-  use view_directed         , only : directed_graph, forward, reverse
+  use view_directed         , only : directed_graph, forward, reverse, SIDE_VERTEX, SIDE_EDGE, incidence, incidence_roles
   use relation_algorithms   , only : topological_order
   use graph_fractal         , only : graph
   use token_identity        , only : token
-  use relation_binary       , only : group_by_key, csr_relation
-  use relation_share_whole    , only : share_whole_relation
+  use relation_binary       , only : csr_relation
   use map_set_representation, only : counted_set_representation, listed_set_representation
-  use map_set               , only : set_map
+  use map_set               , only : set_map, finite_set
   use map_set_store         , only : set_store
+  use relation_correspondence, only : many_to_one, many_to_many, compose, distinct, restricted
 
   implicit none
 
@@ -116,14 +117,23 @@ module view_directed_stored
      integer              :: num_without_head = 0
 
      !----------------------------------------------------------------!
-     ! The compressed lists, built once. Vertex v's incident edges are
-     ! einc(xinc(v) : xinc(v+1)-1), and so on for the other three.
+     ! The compressed lists, built once from the incidence. Vertex v's
+     ! adjacent vertices are vadj(xadj(v) : xadj(v+1)-1), and so on for
+     ! the other two; its incident edges are the incidence's fibre.
      !----------------------------------------------------------------!
 
-     integer, allocatable :: xinc(:), einc(:)
      integer, allocatable :: xadj(:), vadj(:)
      integer, allocatable :: xout(:), eout(:)
      integer, allocatable :: xin(:) , ein(:)
+
+     !----------------------------------------------------------------!
+     ! The oriented incidence, built once: read onto the vertices and
+     ! onto the edges, and the role of each incidence as stored, +1 at
+     ! a tail and -1 at a head (negated when the view is reversed)
+     !----------------------------------------------------------------!
+
+     type(many_to_one)    :: onto_vertices, onto_edges
+     integer, allocatable :: roles(:)
 
      !----------------------------------------------------------------!
      ! Names stored on vertices and edges. Blank means untagged.
@@ -133,18 +143,17 @@ module view_directed_stored
      character(len=:), allocatable :: etag(:)
 
      !----------------------------------------------------------------!
-     ! How this graph relates to a whole one, and it is one component
-     ! now rather than six: the relation r <= S_part x S_whole. The
-     ! record is a representation (part-local numbering, ownership,
-     ! provenance) and none of it is a predicate on
-     ! D = (V, E, tail, head), which is why it stopped being a binding
-     ! on the contract and became a value the graph stores.
-     !
-     ! A graph read directly from a mesh file stores the identity
-     ! relation: one part, itself, every member its own name.
+     ! How this graph is a part of a whole: its vertices and its edges
+     ! as shares of the whole's, each member with its whole member and
+     ! its owning part; the whole's two sides, by identity and count;
+     ! and the number of parts. A graph read directly from a mesh file
+     ! is its own whole, of one part, and its shares name no whole
+     ! members.
      !----------------------------------------------------------------!
 
-     type(share_whole_relation) :: whole_rel
+     type(finite_set) :: vertex_share, edge_share
+     type(finite_set) :: whole_vertices, whole_edges
+     integer          :: np = 1
 
      !----------------------------------------------------------------!
      ! The graph's two carriers (AGENTS.md, phase 1): its vertices and
@@ -204,6 +213,8 @@ module view_directed_stored
      !----------------------------------------------------------------!
 
      procedure :: incident_edges
+     procedure :: incidence       => stored_incidence
+     procedure :: incidence_roles => stored_incidence_roles
      procedure :: adjacent_vertices
      procedure :: outgoing_edges
      procedure :: incoming_edges
@@ -213,17 +224,12 @@ module view_directed_stored
      procedure :: read_outgoing
 
      !----------------------------------------------------------------!
-     ! How a part relates to the whole: one accessor, returning the
-     ! relation by value. The eight queries that used to stand here
-     ! are r's, and a caller that needs them takes r and queries it,
-     ! which is also what lets the four verbs be passed one explicitly.
-     !
-     ! whole_relation, not relation: this graph contains relations
-     ! (its incidence and its adjacency are two of them) and this is
-     ! not one of those. It is the relation to the whole.
+     ! How a part is a share of the whole, on either side
      !----------------------------------------------------------------!
 
-     procedure :: whole_relation
+     procedure :: share
+     procedure :: whole
+     procedure :: num_parts
 
   end type stored_directed_graph
 
@@ -275,12 +281,12 @@ contains
     integer         , intent(in), optional :: number
 
     !-----------------------------------------------------------------!
-    ! The tuples of r, for a graph that is a piece of a larger one:
-    ! what each of its own members is called in the whole, and which
-    ! part owns it. These are passed here or not at all: a graph whose
-    ! relation could be set afterwards would return two results for the
-    ! same query in one lifetime, which the grammar forbids. Present
-    ! vglobal is what makes a graph a piece; absent, it is a whole.
+    ! The shares, for a graph that is a piece of a larger one: what
+    ! each of its own members is called in the whole, and which part
+    ! owns it. These are passed here or not at all: a graph whose shares
+    ! could be set afterwards would return two results for the same
+    ! query in one lifetime, which the grammar forbids. Present vglobal
+    ! is what makes a graph a piece; absent, it is a whole.
     !-----------------------------------------------------------------!
 
     integer         , intent(in), optional :: vglobal(:)
@@ -290,10 +296,8 @@ contains
     integer         , intent(in), optional :: num_parts
 
     !-----------------------------------------------------------------!
-    ! The far side of r, by identity and count. A relation that did
-    ! not record which sets it relates would let a caller that stores
-    ! two of them pass the wrong one to the wrong graph without any
-    ! error.
+    ! The whole's two sides, by identity and count, so that a transfer
+    ! between the part and the whole names the sets it relates
     !-----------------------------------------------------------------!
 
     type(graph)     , intent(in), optional :: whole_vertices, whole_edges
@@ -478,29 +482,25 @@ contains
     end do
 
     !-----------------------------------------------------------------!
-    ! The relation is stored here at construction, or the identity
-    ! relation is. A graph whose relation could be set afterwards would
-    ! return two results for one query in one lifetime; present vglobal
-    ! is what makes a graph a piece, and absent, it is a whole.
+    ! The shares are stored here at construction. A graph whose shares
+    ! could be set afterwards would return two results for one query in
+    ! one lifetime; present vglobal is what makes a graph a piece, and
+    ! absent, it is its own whole.
     !-----------------------------------------------------------------!
 
     if (present(vglobal)) then
-       this % whole_rel = share_whole_relation( &
-            & part_vertices      = this % vset, num_part_vertices = this % nv, &
-            & part_edges         = this % eset, num_part_edges = this % ne, &
-            & whole_vertices     = merge_set(whole_vertices, this % vset),   &
-            & num_whole_vertices = merge_count(num_whole_vertices, this % nv), &
-            & whole_edges        = merge_set(whole_edges, this % eset),   &
-            & num_whole_edges    = merge_count(num_whole_edges, this % ne), &
-            & number             = this % number,                               &
-            & num_parts          = merge_count(num_parts, 1),                      &
-            & vglobal            = vglobal,                                     &
-            & vowner             = select_owner(vowner, size(vglobal), this % number), &
-            & eglobal            = select_global(eglobal, this % ne),             &
-            & eowner             = select_owner(eowner, this % ne, this % number))
+       this % np             = np
+       this % vertex_share   = finite_set(this % vset, this % nv, whole=vglobal, &
+            & owners=select_owner(vowner, this % nv, this % number))
+       this % edge_share     = finite_set(this % eset, this % ne, whole=select_global(eglobal, this % ne), &
+            & owners=select_owner(eowner, this % ne, this % number))
+       this % whole_vertices = finite_set(merge_set(whole_vertices, this % vset), nwv, everywhere=.true.)
+       this % whole_edges    = finite_set(merge_set(whole_edges, this % eset), nwe, everywhere=.true.)
     else
-       this % whole_rel = share_whole_relation( &
-            & this % vset, this % nv, this % eset, this % ne)
+       this % vertex_share   = finite_set(this % vset, this % nv)
+       this % edge_share     = finite_set(this % eset, this % ne)
+       this % whole_vertices = this % vertex_share
+       this % whole_edges    = this % edge_share
     end if
 
     if (present(vtags)) allocate(this % vtag, source=vtags)
@@ -509,14 +509,16 @@ contains
     ! Everything the mesh recorded is stored here and never changes
     ! again
 
-    call build_incidence(this % nv, this % tail, this % head, &
-         &               this % xinc, this % einc)
+    ! The oriented incidence, read once onto either side
+    this % onto_vertices = incidence(this, SIDE_VERTEX)
+    this % onto_edges    = incidence(this, SIDE_EDGE)
+    this % roles         = incidence_roles(this)
 
-    call build_adjacency(this % nv, this % tail, this % head, &
-         &               this % xinc, this % einc, this % xadj, this % vadj)
-
-    call build_directed(this % nv, this % tail, this % xout, this % eout)
-    call build_directed(this % nv, this % head, this % xin , this % ein )
+    ! The adjacency and the edges leaving and entering each vertex, read
+    ! from the incidence: its tails and its heads
+    call build_adjacency(this % nv, this % onto_vertices, this % onto_edges, this % xadj, this % vadj)
+    call build_directed(this % onto_vertices, this % onto_edges, this % roles == 1, this % xout, this % eout)
+    call build_directed(this % onto_vertices, this % onto_edges, this % roles == -1, this % xin, this % ein)
 
   end function create
 
@@ -538,116 +540,56 @@ contains
   end function injective
 
   !===================================================================!
-  ! Builds the incidence: every edge touches its tail, and its head
-  ! when it has one. One grouping of the (endpoint, edge) pairs, two
-  ! passes and no growing arrays.
-  !===================================================================!
-
-  pure subroutine build_incidence(nv, tail, head, xptr, elist)
-
-    integer             , intent(in)  :: nv
-    integer             , intent(in)  :: tail(:), head(:)
-    integer, allocatable, intent(out) :: xptr(:), elist(:)
-
-    integer, allocatable :: keys(:), values(:)
-    integer              :: ne, e
-
-    ! One (endpoint, edge) pair per end, interleaved tail-then-head so
-    ! each vertex's fibre retains the single-pass edge order; a missing
-    ! head is key zero and belongs to no vertex
-    ne = size(tail)
-    allocate(keys(2 * ne), values(2 * ne))
-    do e = 1, ne
-       keys(2 * e - 1) = tail(e)
-       keys(2 * e)     = head(e)
-       values(2 * e - 1) = e
-       values(2 * e)     = e
-    end do
-
-    call group_by_key(nv, keys, values, xptr, elist)
-
-  end subroutine build_incidence
-
-  !===================================================================!
   ! Builds the adjacency: a vertex's neighbours are the far ends of the
-  ! edges touching it, each counted once however many edges join the
-  ! pair. The incident list is already grouped by vertex, so one pass
-  ! writes the distinct far ends; a marker records the vertex each far
-  ! end was last written for.
+  ! edges touching it, each once however many edges join the pair, in
+  ! the order of its incidences. They are the paths vertex -> edge ->
+  ! vertex through the incidence, its own end left out, each distinct
+  ! pair once.
   !===================================================================!
 
-  pure subroutine build_adjacency(nv, tail, head, xinc, einc, xptr, vlist)
+  subroutine build_adjacency(nv, onto_vertices, onto_edges, xptr, vlist)
 
     integer             , intent(in)  :: nv
-    integer             , intent(in)  :: tail(:), head(:)
-    integer             , intent(in)  :: xinc(:), einc(:)
+    type(many_to_one)   , intent(in)  :: onto_vertices, onto_edges
     integer, allocatable, intent(out) :: xptr(:), vlist(:)
 
-    integer, allocatable :: last_marked(:)
-    integer              :: v, k, e, other, total
+    type(many_to_many)   :: ends, paths, unique
+    type(many_to_one)    :: onto
+    integer, allocatable :: first(:), second(:)
+    integer              :: v, k
 
-    allocate(xptr(nv + 1), vlist(size(einc)), last_marked(nv))
-    last_marked = 0
+    ! The paths from a far end through an edge to a vertex
+    ends = many_to_many(of=reshape([onto_vertices % pair_targets(), onto_edges % pair_targets()], &
+         & [2, onto_vertices % count()], order=[2, 1]), from=nv, to=onto_edges % num_targets())
+    call compose(ends, ends % converse(), paths, first, second)
 
-    total   = 0
-    xptr(1) = 1
-    do v = 1, nv
-       do k = xinc(v), xinc(v + 1) - 1
-          e = einc(k)
-          other = opposite_endpoint(tail(e), head(e), v)
-          if (other >= 1 .and. other /= v) then
-             if (last_marked(other) /= v) then
-                last_marked(other) = v
-                total = total + 1
-                vlist(total) = other
-             end if
-          end if
-       end do
-       xptr(v + 1) = total + 1
-    end do
-    vlist = vlist(1:total)
+    ! Each vertex's far ends once, its own end left out
+    call distinct(restricted(paths, paths % pair_sources() /= paths % pair_targets()), unique, onto)
+    xptr  = unique % preimage_first([(v, v = 1, nv + 1)])
+    vlist = unique % source_at([(k, k = 1, unique % count())])
 
   end subroutine build_adjacency
 
   !===================================================================!
-  ! Returns the other end of an edge, given both ends and one of them.
-  ! Returns zero when the edge has no head, which is how a boundary face
-  ! records that there is no cell beyond it.
+  ! Builds the edges of each vertex at the incidences chosen: its tails
+  ! for the outgoing lists, its heads for the incoming ones, each list
+  ! in the order of the edges
   !===================================================================!
 
-  pure integer function opposite_endpoint(tail, head, endpoint)
+  subroutine build_directed(onto_vertices, onto_edges, chosen, xptr, elist)
 
-    integer, intent(in) :: tail, head, endpoint
-
-    if (tail == endpoint) then
-       opposite_endpoint = head
-    else
-       opposite_endpoint = tail
-    end if
-
-  end function opposite_endpoint
-
-  !===================================================================!
-  ! Groups the edges by one of their endpoints: tails to get the
-  ! outgoing lists, heads to get the incoming ones. An endpoint of zero
-  ! belongs to no vertex and is skipped.
-  !===================================================================!
-
-  pure subroutine build_directed(nv, endpoint, xptr, elist)
-
-    integer             , intent(in)  :: nv
-    integer             , intent(in)  :: endpoint(:)
+    type(many_to_one)   , intent(in)  :: onto_vertices, onto_edges
+    logical             , intent(in)  :: chosen(:)
     integer, allocatable, intent(out) :: xptr(:), elist(:)
 
-    integer, allocatable :: identity(:)
-    integer              :: e
+    type(many_to_many)   :: part
+    integer, allocatable :: edges(:)
+    integer              :: v, k
 
-    ! Group the edges by the chosen endpoint; an endpoint of zero
-    ! belongs to no vertex and is skipped by the kernel
-    allocate(identity(size(endpoint)))
-    identity = [(e, e = 1, size(endpoint))]
-
-    call group_by_key(nv, endpoint, identity, xptr, elist)
+    part  = restricted(onto_vertices, chosen)
+    edges = onto_edges % pair_targets()
+    xptr  = part % preimage_first([(v, v = 1, part % num_targets() + 1)])
+    elist = edges(part % source_at([(k, k = 1, part % count())]))
 
   end subroutine build_directed
 
@@ -916,7 +858,7 @@ contains
 
   !===================================================================!
   ! Returns a set given, or the fallback. Optional arguments are
-  ! defaulted where the relation requires a value: a piece given its
+  ! defaulted where the share requires a value: a piece given its
   ! global vertex names but not its whole's identity defaults the whole
   ! to itself.
   !===================================================================!
@@ -979,6 +921,49 @@ contains
   end function select_owner
 
   !===================================================================!
+  ! Returns the oriented incidence read onto a side, the one built
+  ! when the graph was made
+  !===================================================================!
+
+  function stored_incidence(this, side) result(along)
+
+    class(stored_directed_graph), intent(in) :: this
+    integer                     , intent(in) :: side
+    type(many_to_one)                        :: along
+
+    if (.not. allocated(this % roles)) then
+       along = incidence(this, side)
+    else if (side == SIDE_VERTEX) then
+       along = this % onto_vertices
+    else if (side == SIDE_EDGE) then
+       along = this % onto_edges
+    else
+       error stop 'stored_directed_graph: the incidence is read onto the vertices or the edges'
+    end if
+
+  end function stored_incidence
+
+  !===================================================================!
+  ! Returns the role of each incidence: +1 at a tail and -1 at a head,
+  ! read in the orientation of the view
+  !===================================================================!
+
+  function stored_incidence_roles(this) result(role)
+
+    class(stored_directed_graph), intent(in) :: this
+    integer, allocatable                     :: role(:)
+
+    if (.not. allocated(this % roles)) then
+       role = incidence_roles(this)
+    else if (this % reversed) then
+       role = -this % roles
+    else
+       role = this % roles
+    end if
+
+  end function stored_incidence_roles
+
+  !===================================================================!
   ! Returns the edges incident to a vertex. Each traversal is a slice
   ! of a list built once at construction, which is what keeps them pure
   ! and of low enough cost to call per vertex.
@@ -990,7 +975,14 @@ contains
     integer                     , intent(in)  :: vertex_index
     integer, allocatable        , intent(out) :: indices(:)
 
-    indices = this % einc(this % xinc(vertex_index) : this % xinc(vertex_index + 1) - 1)
+    integer :: k, first
+
+    ! The edge of each incidence of the vertex, read from the incidence
+    first = this % onto_vertices % preimage_first(vertex_index)
+    allocate(indices(this % onto_vertices % preimage_first(vertex_index + 1) - first))
+    do k = 1, size(indices)
+       indices(k) = this % onto_edges % image(this % onto_vertices % source_at(first + k - 1))
+    end do
 
   end subroutine incident_edges
 
@@ -1133,25 +1125,55 @@ contains
   end subroutine incoming_vertices
 
   !===================================================================!
-  ! Returns the relation to the whole, by value.
-  !
-  ! Eight queries used to stand here as bindings on the contract: how
-  ! many parts, which part owns what, and the maps both ways. Not one of
-  ! them is a predicate on D = (V, E, tail, head). They are r's,
-  ! r <= S_part x S_whole, and this graph returns only which relation it
-  ! is in.
-  !
-  ! By value, and deliberately: the four verbs are passed r, so what
-  ! they receive must be something that cannot change under them when
-  ! the graph it came from goes out of scope.
+  ! Returns the part's members on a side as a share of the whole's:
+  ! each member's whole member and its owning part. Of a graph that is
+  ! not cut, the members themselves, named whole.
   !===================================================================!
 
-  type(share_whole_relation) function whole_relation(this)
+  type(finite_set) function share(this, side)
+
+    class(stored_directed_graph), intent(in) :: this
+    integer                     , intent(in) :: side
+
+    if (side == SIDE_VERTEX) then
+       share = this % vertex_share
+    else if (side == SIDE_EDGE) then
+       share = this % edge_share
+    else
+       error stop 'stored_directed_graph: a share is of the vertices or of the edges'
+    end if
+
+  end function share
+
+  !===================================================================!
+  ! Returns the whole's members on a side, by identity and count
+  !===================================================================!
+
+  type(finite_set) function whole(this, side)
+
+    class(stored_directed_graph), intent(in) :: this
+    integer                     , intent(in) :: side
+
+    if (side == SIDE_VERTEX) then
+       whole = this % whole_vertices
+    else if (side == SIDE_EDGE) then
+       whole = this % whole_edges
+    else
+       error stop 'stored_directed_graph: a whole is of the vertices or of the edges'
+    end if
+
+  end function whole
+
+  !===================================================================!
+  ! Returns the number of parts the whole was cut into
+  !===================================================================!
+
+  pure integer function num_parts(this)
 
     class(stored_directed_graph), intent(in) :: this
 
-    whole_relation = this % whole_rel
+    num_parts = this % np
 
-  end function whole_relation
+  end function num_parts
 
 end module view_directed_stored

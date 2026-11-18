@@ -87,7 +87,8 @@ contains
     real(dp), allocatable :: scales(:)
     real(dp), allocatable :: vb(:), wb(:), values(:), weights(:), flux(:)
     logical , allocatable :: known(:)
-    integer               :: k, f, e, ne
+    integer , allocatable :: faces(:)
+    integer               :: k, f, ne
     character(len=250)    :: message
 
     ne = m % num_edges()
@@ -108,11 +109,9 @@ contains
     do k = 1, size(conditions)
        call conditions(k) % faces(m, sets, members)
        call conditions(k) % boundary_relation(m, sets, members, weights, values)
-       do f = 1, sets % num_members_of(members)
-          e = sets % member_of(members, f)
-          wb(e) = weights(f)
-          vb(e) = values(f)
-       end do
+       faces = [(sets % member_of(members, f), f = 1, sets % num_members_of(members))]
+       wb(faces) = weights
+       vb(faces) = values
 
        ! A boundary that fixes a gradient, a = 0, fixes the flux itself,
        ! c / b, and there is nothing at such a face to fit: the flux
@@ -127,11 +126,8 @@ contains
                   &a boundary condition must fix a value, a gradient, or both'
              error stop trim(message)
           end if
-          do f = 1, sets % num_members_of(members)
-             e        = sets % member_of(members, f)
-             known(e) = .true.
-             flux(e)  = conditions(k) % c / conditions(k) % b
-          end do
+          known(faces) = .true.
+          flux(faces)  = conditions(k) % c / conditions(k) % b
        end if
     end do
 

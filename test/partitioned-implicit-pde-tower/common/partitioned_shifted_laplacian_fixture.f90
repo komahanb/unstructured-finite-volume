@@ -23,9 +23,9 @@
 !      NUMERICAL OVERLAP      q -> {q1,q2}    EVERY apply
 !      OWNED ASSEMBLY         {y1,y2} -> y    EVERY apply
 !
-! So the type owns STRUCTURE - the global graph, both parts, the
-! partitioners that cut them and the assembler that gathers them -
-! and owns NO mutable numerical state whatever: no cached q, no
+! So the type owns STRUCTURE - the global graph, both parts and the
+! partitioners that cut them, each part a share of the whole that the
+! template's transfers read - and owns NO mutable numerical state whatever: no cached q, no
 ! cached overlap, no previous result. Nothing in it can go stale,
 ! because there is nothing in it to go stale.
 !
@@ -46,18 +46,17 @@ module partitioned_shifted_laplacian_fixture
 
   use iso_fortran_env  , only : dp => REAL64
   use graph_fractal      , only : graph
-  use map_set_representation, only : counted_set_representation
-  use map_set_store, only : set_store
   use operation_action, only : operation, binding, bound_value
-  use view_directed, only : directed_graph
+  use view_directed, only : directed_graph, SIDE_VERTEX
   use field_calculus, only : field
   use view_directed_stored      , only : stored_directed_graph
   use field_stored, only : stored_field
   use transform_partitioner, only : linear_partitioner
-  use transform_assembler  , only : assembler
+  use transform_correspondence, only : assembly, disassembly
+  use relation_correspondence , only : many_to_one
+  use map_set                 , only : finite_set
   use shifted_laplacian_fixture, only : shifted_laplacian
 
-  use relation_share_whole, only : share_whole_relation
   implicit none
 
   private
@@ -67,14 +66,11 @@ module partitioned_shifted_laplacian_fixture
 
      ! STRUCTURE, cut once and never rebuilt.
      type(stored_directed_graph)        :: whole
-     class(directed_graph), allocatable :: g1, g2
+     type(stored_directed_graph), allocatable :: g1, g2
      type(linear_partitioner)         :: p1, p2
-     type(assembler)           :: asm
 
-     ! ONE RELATION PER PART, because there is one per part. A single
-     ! relation here would hold whichever cut ran last and carry the
-     ! wrong numbering onto the other piece.
-     type(share_whole_relation) :: r1, r2
+     ! ONE SHARE PER PART, because each part's vertices are its own
+     ! share of the whole: g1 and g2 name their whole members themselves.
      type(shifted_laplacian)   :: local
 
      ! ...and deliberately NO numerical state: no q, no overlap,
@@ -105,8 +101,8 @@ contains
     this % local = shifted_laplacian()
     this % p1 = linear_partitioner(num_parts=2, part=1)
     this % p2 = linear_partitioner(num_parts=2, part=2)
-    call this % p1 % partition_graph(g, this % g1, this % r1)
-    call this % p2 % partition_graph(g, this % g2, this % r2)
+    call this % p1 % partition_graph(g, this % g1)
+    call this % p2 % partition_graph(g, this % g2)
 
     ! the operation reads one input, its state
     call this % declare_arguments(1)
@@ -159,14 +155,6 @@ contains
     type(graph)                 :: dom
     real(dp), allocatable           :: total(:)
 
-    !----------------------------------------------------------------!
-    ! The interpretation environment of this call. Everything declared
-    ! below is consumed below, so it is created and released here and no map
-    ! enters the operation's own type.
-    !----------------------------------------------------------------!
-
-    type(set_store)                 :: sets
-
     call demand_the_recorded_context(this, input_graph)
 
     if (.not. present(inputs)) then
@@ -181,23 +169,10 @@ contains
        error stop 'partitioned action: the state must live on the global vertex carrier'
     end if
 
-    !----------------------------------------------------------------!
-    ! The transports DECLARE SUBOBJECTS. Everything declared here is consumed here,
-    ! so the interpretation is local to the call and no map enters
-    ! this operation's type - which holds an identity and a count and
-    ! nothing else, like every other action in the tower.
-    !----------------------------------------------------------------!
-
-    call sets % bind(this % whole % vertex_set(), &
-         & counted_set_representation(this % whole % num_vertices()))
-    call bind_part(sets, this % g1)
-    call bind_part(sets, this % g2)
-
-    ! -- NUMERICAL OVERLAP REFRESH, from the state handed in NOW
-    call this % p1 % partition_data(this % r1, this % whole, &
-         & state, this % g1, sets, q1)
-    call this % p2 % partition_data(this % r2, this % whole, &
-         & state, this % g2, sets, q2)
+    ! -- NUMERICAL OVERLAP REFRESH, from the state handed in NOW: the
+    ! whole's values copied onto each part along its share
+    call restrict(this % g1, state, q1)
+    call restrict(this % g2, state, q2)
 
     ! -- LOCAL TOPOLOGY ACTIONS, each on its own part
     call act_locally(this % local, this % g1, q1, a1)
@@ -206,10 +181,8 @@ contains
     ! -- OWNED ASSEMBLY, and the sum of the two contributions
     allocate(total(this % whole % num_vertices()))
     total = 0.0_dp
-    call add_owned(assembler(), this % r1, this % g1, a1, this % whole, &
-         & sets, total)
-    call add_owned(assembler(), this % r2, this % g2, a2, this % whole, &
-         & sets, total)
+    call add_owned(this % g1, a1, total)
+    call add_owned(this % g2, a2, total)
 
     out = stored_field('partitioned action', this % whole % vertex_set(), &
          & this % whole % num_vertices())
@@ -250,7 +223,7 @@ contains
   subroutine act_locally(local, part, q_part, local_image)
 
     type(shifted_laplacian), intent(in)  :: local
-    class(directed_graph)           , intent(in)  :: part
+    class(stored_directed_graph), intent(in) :: part
     class(field)     , intent(in)  :: q_part
     class(field), allocatable, intent(out) :: local_image
 
@@ -268,66 +241,68 @@ contains
   end subroutine act_locally
 
   !===================================================================!
-  ! Assemble ONE part's local answer home and add its contribution.
-  ! The assembler keeps owned members only; whether it hands back a
-  ! full global field or a subobject of the global carrier, every
-  ! value is placed by MEMBER.
+  ! The many-to-one of a part's vertices to the whole's: each part
+  ! vertex's image its whole vertex, read from the part's own share
   !===================================================================!
 
-  subroutine add_owned(asm, rel, part, local_image, whole, sets, total)
+  function part_in_whole(part) result(along)
 
-    type(assembler)   , intent(in)    :: asm
+    class(stored_directed_graph), intent(in) :: part
+    type(many_to_one)                 :: along
 
-    ! The part's OWN relation, travelling beside the part. The two
-    ! arrive together or the wrong numbering goes home.
-    type(share_whole_relation), intent(in) :: rel
+    type(finite_set) :: share
 
-    class(directed_graph)      , intent(in)    :: part
-    class(field), intent(in)    :: local_image
-    type(stored_directed_graph), intent(in)    :: whole
-    type(set_store)   , intent(inout) :: sets
-    real(dp)          , intent(inout) :: total(:)
+    share = part % share(SIDE_VERTEX)
+    along = many_to_one(of=share % whole_members(), from=share, to=part % whole(SIDE_VERTEX))
 
+  end function part_in_whole
+
+  !===================================================================!
+  ! Restrict the whole state to ONE part, its halo too: a copy along
+  ! the part's share
+  !===================================================================!
+
+  subroutine restrict(part, state, q_part)
+
+    class(stored_directed_graph), intent(in) :: part
+    class(field)             , intent(in)    :: state
+    class(field), allocatable, intent(inout) :: q_part
+
+    type(disassembly) :: disassemble
+
+    call disassemble % copy(state, into=q_part, connectivity=part_in_whole(part))
+
+  end subroutine restrict
+
+  !===================================================================!
+  ! Assemble ONE part's local result into the whole and add its contribution.
+  ! The mean along the share counts an owned vertex with proportion one
+  ! and a halo copy with zero, so a vertex another part owns is zero
+  ! here and the parts' contributions add.
+  !===================================================================!
+
+  subroutine add_owned(part, local_image, total)
+
+    class(stored_directed_graph), intent(in) :: part
+    class(field)         , intent(in)    :: local_image
+    real(dp)             , intent(inout) :: total(:)
+
+    type(assembly)            :: assemble
+    type(stored_field)        :: owned
+    type(finite_set)          :: share
     class(field), allocatable :: assembled_image
-    type(graph)                 :: dom
-    real(dp), allocatable           :: v(:)
-    integer , allocatable           :: mem(:)
-    integer                         :: i
+    real(dp), allocatable     :: v(:)
 
-    call asm % assemble_data(rel, part, local_image, whole, sets, assembled_image)
-    dom = assembled_image % domain()
+    ! One where this part owns the vertex, zero at a halo copy
+    share = part % share(SIDE_VERTEX)
+    owned = stored_field('owned', share % identity(), share % num_members())
+    call owned % set_real_vector(merge(1.0_dp, 0.0_dp, share % owners(part % id()) == part % id()))
+
+    ! The owned values in the whole's order, added to the total
+    call assemble % mean(local_image, into=assembled_image, connectivity=part_in_whole(part), proportions=owned)
     call assembled_image % real_vector(v)
-
-    !----------------------------------------------------------------!
-    ! The select type asked whether the assembled domain was a subset
-    ! TYPE, and wrote the same arithmetic twice. It is one branch now,
-    ! and not by approximation: for a counted domain members are
-    ! 1..n and local_index is the identity, so the subset arm REDUCES
-    ! to the full arm exactly.
-    !----------------------------------------------------------------!
-
-    call sets % members_of(dom, mem)
-    do i = 1, size(mem)
-       total(mem(i)) = total(mem(i)) + v(sets % index_in(dom, mem(i)))
-    end do
+    total = total + v
 
   end subroutine add_owned
-
-  !===================================================================!
-  ! A part is a new graph, so its carriers are new domains and must be
-  ! described before a field can be placed on them.
-  !===================================================================!
-
-  subroutine bind_part(sets, g)
-
-    type(set_store), intent(inout) :: sets
-    class(directed_graph) , intent(in)    :: g
-
-    call sets % bind(g % vertex_set(), &
-         & counted_set_representation(g % num_vertices()))
-    call sets % bind(g % edge_set(), &
-         & counted_set_representation(g % num_edges()))
-
-  end subroutine bind_part
 
 end module partitioned_shifted_laplacian_fixture

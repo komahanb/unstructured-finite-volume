@@ -86,6 +86,7 @@ module view_directed
 
   use graph_fractal, only : graph
   use map_set_store, only : set_store
+  use relation_correspondence, only : many_to_one
 
   implicit none
 
@@ -99,6 +100,7 @@ module view_directed
   integer, parameter :: forward = 1
   integer, parameter :: reverse = 2
   public :: SIDE_VERTEX
+  public :: incidence, incidence_roles
   public :: SIDE_EDGE
 
   ! The two sides of a directed graph an operation's output may be
@@ -139,10 +141,9 @@ module view_directed
   ! representation the caller stores, not on the graph, which records
   ! only which set it named.
   !
-  ! A part graph is still a graph. The part graph stores the relation
-  ! to the whole, how many parts, which part owns what, and the index
-  ! maps both ways, because an assembler must read that relation rather
-  ! than construct one.
+  ! A part graph is still a graph. Its members on either side are a
+  ! share of the whole's, each with its whole member and its owner, so
+  ! that a transfer between the part and the whole reads them.
   !
   ! The hierarchy, stated once. Three types, three roles, three names:
   !
@@ -179,6 +180,12 @@ module view_directed
      procedure(directed_edge_end_interface)     , deferred :: edge_head
      procedure(directed_edge_has_head_interface), deferred :: edge_has_head
 
+     ! The oriented incidence: each edge's tail, then its head where it
+     ! has one, read onto either side, and the role of each, +1 at a
+     ! tail and -1 at a head. Tails and heads are views of it.
+     procedure :: incidence
+     procedure :: incidence_roles
+
      ! The one named subset, declared on demand: a new set each call,
      ! so each call binds its extension, its label and its declared
      ! embedding into the caller's set store; called twice, it returns
@@ -197,12 +204,10 @@ module view_directed
      procedure(directed_from_vertex_interface), deferred :: incoming_vertices
 
      !----------------------------------------------------------------!
-     ! The partition relation is not here. Its queries, how many parts,
-     ! which part owns what, the maps each way, the owned, halo and
-     ! overlap subsets, are queries on r <= S_part x S_whole, not on
-     ! D = (V, E, tail, head). They are share_whole_relation: a value the
-     ! partitioner writes, a graph stores, and a caller queries
-     ! directly.
+     ! The part relation is not here. A part's members on a side as a
+     ! share of the whole's, the whole's members and the number of
+     ! parts are readers of the stored graph (stored_directed_graph),
+     ! not of D = (V, E, tail, head).
      !----------------------------------------------------------------!
 
   end type directed_graph
@@ -300,5 +305,67 @@ module view_directed
      end subroutine directed_from_vertex_interface
 
   end interface
+
+contains
+
+  !===================================================================!
+  ! Returns the oriented incidence read onto a side: the many-to-one
+  ! from the incidences, each edge's tail and then its head where it
+  ! has one, to the vertices (SIDE_VERTEX) or to the edges (SIDE_EDGE).
+  ! A headless edge has its tail's incidence alone, with no member put
+  ! in place of the head.
+  !===================================================================!
+
+  function incidence(this, side) result(along)
+
+    class(directed_graph), intent(in) :: this
+    integer              , intent(in) :: side
+    type(many_to_one)                 :: along
+
+    integer, allocatable :: vertices(:), edges(:)
+    integer              :: e, p
+
+    ! As many incidences as tails and heads, each edge's tail first
+    p = this % num_edges() + count([(this % edge_has_head(e), e = 1, this % num_edges())])
+    allocate(vertices(p), edges(p))
+    p = 0
+    do e = 1, this % num_edges()
+       p = p + 1
+       edges(p)    = e
+       vertices(p) = this % edge_tail(e)
+       if (.not. this % edge_has_head(e)) cycle
+       p = p + 1
+       edges(p)    = e
+       vertices(p) = this % edge_head(e)
+    end do
+    if (side == SIDE_VERTEX) then
+       along = many_to_one(of=vertices, from=size(vertices), to=this % num_vertices())
+    else if (side == SIDE_EDGE) then
+       along = many_to_one(of=edges, from=size(edges), to=this % num_edges())
+    else
+       error stop 'directed_graph: the incidence is read onto the vertices or the edges'
+    end if
+
+  end function incidence
+
+  !===================================================================!
+  ! Returns the role of each incidence, in the order of the incidence:
+  ! +1 at a tail and -1 at a head; the tail is the first incidence of
+  ! each edge's fibre
+  !===================================================================!
+
+  function incidence_roles(this) result(role)
+
+    class(directed_graph), intent(in) :: this
+    integer, allocatable              :: role(:)
+
+    type(many_to_one) :: onto_edges
+    integer           :: e
+
+    onto_edges = this % incidence(SIDE_EDGE)
+    allocate(role(onto_edges % num_sources()), source=-1)
+    role(onto_edges % source_at(onto_edges % preimage_first([(e, e = 1, this % num_edges())]))) = 1
+
+  end function incidence_roles
 
 end module view_directed

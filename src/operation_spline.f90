@@ -81,8 +81,9 @@ module operation_spline
   use view_directed_stored       , only : stored_directed_graph
   use view_directed_product      , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use operation_reference_element, only : quadrature_rule, mapped_point, CELL_SEGMENT, composed_jets, taylor_indices
-  use operation_reference_element, only : taylor_product, factorial_of
-  use operation_field            , only : continuous_field, heaviside, operator(+), operator(-), operator(*), &
+  use operation_reference_element, only : taylor_product, taylor_pairs, factorial_of
+  use relation_correspondence    , only : correspondence, many_to_one, many_to_many
+  use operation_field         , only : continuous_field, heaviside, operator(+), operator(-), operator(*), &
        &                                  operator(**)
 
   implicit none
@@ -450,7 +451,7 @@ contains
     type(continuous_field) :: piece, window
     real(dp), allocatable  :: jets(:,:)
     real(dp)               :: middle
-    integer                :: k, s, q, m, d, factorial
+    integer                :: k, s, q, m, d
 
     ! the order of the derivative, at most the degree
     d = 0
@@ -467,10 +468,8 @@ contains
        middle = (this % knot(s) + this % knot(s + 1)) / 2.0_dp
        jets   = this % basis_jets(s, middle, q)
        piece  = jets(d + 1, i - s + q + 1) + 0.0_dp * z
-       factorial = 1
        do m = 1, q - d
-          factorial = factorial * m
-          piece = piece + (jets(m + d + 1, i - s + q + 1) / factorial) * (z - middle)**m
+          piece = piece + (jets(m + d + 1, i - s + q + 1) / factorial_of([m])) * (z - middle)**m
        end do
        if (k == 1) then
           window = 1.0_dp - heaviside(z - this % knot(s + 1))
@@ -765,6 +764,8 @@ contains
     real(dp), allocatable, intent(out), optional :: tangent(:,:,:), curvature(:,:,:)
 
     real(dp), allocatable :: t(:,:), h(:,:)
+    integer , allocatable :: set(:,:)
+    type(many_to_many)    :: pairs
     real(dp)              :: u(3), span(3)
     integer               :: s(3), knot(3), d, n, nh, q, a
 
@@ -787,11 +788,14 @@ contains
     allocate(jet(size(beta, 2), size(global), rule % num_points()), t(n, d), h(n, nh))
     if (present(tangent)) allocate(tangent(n, d, rule % num_points()))
     if (present(curvature)) allocate(curvature(n, nh, rule % num_points()))
+    ! the Taylor jets of the derivatives above the second, once a cell
+    set   = taylor_indices(d, maxval(sum(beta, dim=1)))
+    pairs = taylor_pairs(set)
     do q = 1, rule % num_points()
        do a = 1, d
           u(a) = this % axis(a) % knot(knot(a)) + span(a) * rule % point(a, q)
        end do
-       call point_jets(this, knot, u, global, beta, rule % weight(q) * product(span(1:d)), weight(q), &
+       call point_jets(this, knot, u, global, beta, set, pairs, rule % weight(q) * product(span(1:d)), weight(q), &
             & position(:, q), jet(:, :, q), t, h)
        if (present(tangent)) tangent(:, :, q) = t
        if (present(curvature)) curvature(:, :, q) = h
@@ -817,6 +821,7 @@ contains
     real(dp), allocatable, intent(out), optional :: tangent(:,:)
 
     real(dp), allocatable :: t(:,:), h(:,:), position(:)
+    integer , allocatable :: set(:,:)
     real(dp)              :: v(3), weight
     integer               :: knot(3), d, n, a
 
@@ -833,7 +838,8 @@ contains
     end do
     global = functions_of(this, knot)
     allocate(jet(size(beta, 2), size(global)), position(n), t(n, d), h(n, d * (d + 1) / 2))
-    call point_jets(this, knot, v, global, beta, 1.0_dp, weight, position, jet, t, h)
+    set = taylor_indices(d, maxval(sum(beta, dim=1)))
+    call point_jets(this, knot, v, global, beta, set, taylor_pairs(set), 1.0_dp, weight, position, jet, t, h)
     if (present(tangent)) tangent = t
 
   end subroutine jets_at
@@ -853,16 +859,17 @@ contains
   !                  + 2 N W_a W_b / W^3)
   !===================================================================!
 
-  subroutine point_jets(this, knot, u, global, beta, rule_weight, weight, position, jet, t, h)
+  subroutine point_jets(this, knot, u, global, beta, set, pairs, rule_weight, weight, position, jet, t, h)
 
     type(spline_patch), intent(in)  :: this
-    integer           , intent(in)  :: knot(3), global(:), beta(:,:)
+    integer              , intent(in)  :: knot(3), global(:), beta(:,:), set(:,:)
+    class(correspondence), intent(in)  :: pairs
     real(dp)          , intent(in)  :: u(3), rule_weight
     real(dp)          , intent(out) :: weight, position(:), jet(:,:), t(:,:), h(:,:)
 
     real(dp), allocatable :: ders(:,:,:), n0(:), n1(:,:), n2(:,:), r0(:), r1(:,:), r2(:,:), w(:)
     real(dp), allocatable :: low_jet(:,:), high_jet(:,:), taylor(:,:), reciprocal(:), shift(:), term(:)
-    integer , allocatable :: low(:), high(:), set(:,:)
+    integer , allocatable :: low(:), high(:)
     real(dp)              :: big_w, big_w1(3), big_w2(6)
     integer               :: d, nl, nh, a, b, k, pmax, top, c
 
@@ -914,7 +921,6 @@ contains
             &its basis along it to the second; above, they are covariant derivatives, which the map does not form'
     end if
     top = maxval(sum(beta, dim=1))
-    set = taylor_indices(d, top)
     deallocate(ders)
     allocate(ders(0:top, 0:pmax, 3), source=0.0_dp)
     do a = 1, d
@@ -922,7 +928,7 @@ contains
     end do
     allocate(taylor(size(set, 2), nl), reciprocal(size(set, 2)), shift(size(set, 2)), term(size(set, 2)))
     do k = 1, size(set, 2)
-       taylor(k, :) = tensor_derivative(set(:, k)) / factorial_of(set(:, k))
+       taylor(k, :) = tensor_derivative(this, ders, set(:, k)) / factorial_of(set(:, k))
     end do
     ! 1 / W = (1 / W0) sum over m of (-delta)^m, delta = W / W0 - 1
     shift    = matmul(taylor, w) / dot_product(taylor(1, :), w)
@@ -931,44 +937,54 @@ contains
     term(1)    = 1.0_dp
     reciprocal = term
     do k = 1, top
-       term       = -taylor_product(term, shift, set)
+       term       = -taylor_product(term, shift, pairs)
        reciprocal = reciprocal + term
     end do
     reciprocal = reciprocal / dot_product(taylor(1, :), w)
     do c = 1, nl
-       taylor(:, c) = w(c) * taylor_product(taylor(:, c), reciprocal, set)
+       taylor(:, c) = w(c) * taylor_product(taylor(:, c), reciprocal, pairs)
     end do
     allocate(high_jet(size(high), nl))
-    call composed_jets(this % point(:, global), taylor, taylor, set, beta(:, high), high_jet)
+    call composed_jets(this % point(:, global), taylor, taylor, set, pairs, beta(:, high), high_jet)
     jet(high, :) = high_jet
 
-  contains
-
-    ! the tensor product of the parameters' derivatives of the orders
-    ! gamma, of every local function, the first parameter outer
-    function tensor_derivative(gamma) result(values)
-      integer, intent(in)   :: gamma(:)
-      real(dp), allocatable :: values(:)
-      integer               :: extent(3), l1, l2, l3, i
-      extent = 1
-      do i = 1, d
-         extent(i) = this % axis(i) % degree + 1
-      end do
-      allocate(values(nl))
-      i = 0
-      do l1 = 0, extent(1) - 1
-         do l2 = 0, extent(2) - 1
-            do l3 = 0, extent(3) - 1
-               i = i + 1
-               values(i) = ders(gamma(1), l1, 1)
-               if (d >= 2) values(i) = values(i) * ders(gamma(2), l2, 2)
-               if (d >= 3) values(i) = values(i) * ders(gamma(3), l3, 3)
-            end do
-         end do
-      end do
-    end function tensor_derivative
-
   end subroutine point_jets
+
+  !===================================================================!
+  ! Returns the tensor product of the parameters' derivatives of the
+  ! orders gamma, of every function not zero on the span, the first
+  ! parameter outer; ders(k, j, a) the k-th derivative of the j-th
+  ! function along the parameter a
+  !===================================================================!
+
+  pure function tensor_derivative(this, ders, gamma) result(values)
+
+    class(spline_patch), intent(in) :: this
+    real(dp)           , intent(in) :: ders(0:, 0:, :)
+    integer            , intent(in) :: gamma(:)
+    real(dp), allocatable           :: values(:)
+
+    integer :: extent(3), l1, l2, l3, i, d
+
+    d      = this % dimension
+    extent = 1
+    do i = 1, d
+       extent(i) = this % axis(i) % degree + 1
+    end do
+    allocate(values(product(extent)))
+    i = 0
+    do l1 = 0, extent(1) - 1
+       do l2 = 0, extent(2) - 1
+          do l3 = 0, extent(3) - 1
+             i = i + 1
+             values(i) = ders(gamma(1), l1, 1)
+             if (d >= 2) values(i) = values(i) * ders(gamma(2), l2, 2)
+             if (d >= 3) values(i) = values(i) * ders(gamma(3), l3, 3)
+          end do
+       end do
+    end do
+
+  end function tensor_derivative
 
   !===================================================================!
   ! Forms the tensor products of the parameters' functions at a point:
@@ -984,49 +1000,28 @@ contains
     real(dp)          , intent(in)  :: ders(0:, 0:, :)
     real(dp)          , intent(out) :: n0(:), n1(:,:), n2(:,:)
 
-    integer :: d, c, l(3), extent(3), a, b, k, order(3), l1, l2, l3
+    integer :: d, a, b, k, order(3)
 
-    d      = this % dimension
-    extent = 1
+    ! the values, then the slopes along each parameter
+    d  = this % dimension
+    n0 = tensor_derivative(this, ders, [0, 0, 0])
     do a = 1, d
-       extent(a) = this % axis(a) % degree + 1
+       order    = 0
+       order(a) = 1
+       n1(a, :) = tensor_derivative(this, ders, order)
     end do
-    c = 0
-    do l1 = 0, extent(1) - 1
-       do l2 = 0, extent(2) - 1
-          do l3 = 0, extent(3) - 1
-             c = c + 1
-             l = [l1, l2, l3]
-             n0(c) = factor_product([0, 0, 0])
-             do a = 1, d
-                order    = 0
-                order(a) = 1
-                n1(a, c) = factor_product(order)
-             end do
-             k = 0
-             do a = 1, d
-                do b = a, d
-                   k = k + 1
-                   order    = 0
-                   order(a) = order(a) + 1
-                   order(b) = order(b) + 1
-                   n2(k, c) = factor_product(order)
-                end do
-             end do
-          end do
+
+    ! the second derivatives of each pair a <= b in turn
+    k = 0
+    do a = 1, d
+       do b = a, d
+          k = k + 1
+          order    = 0
+          order(a) = order(a) + 1
+          order(b) = order(b) + 1
+          n2(k, :) = tensor_derivative(this, ders, order)
        end do
     end do
-
-  contains
-
-    pure real(dp) function factor_product(order) result(v)
-      integer, intent(in) :: order(3)
-      integer             :: a
-      v = 1.0_dp
-      do a = 1, d
-         v = v * ders(order(a), l(a), a)
-      end do
-    end function factor_product
 
   end subroutine tensor_jets
 
@@ -1040,37 +1035,24 @@ contains
     real(dp)           , intent(in) :: u(:)
     real(dp), allocatable           :: x(:)
 
-    real(dp), allocatable :: ders(:,:,:)
-    real(dp)              :: basis, homogeneous_weight
-    integer               :: knot(3), first(3), extent(3), l(3), a, v, pmax, l1, l2, l3
+    real(dp), allocatable :: ders(:,:,:), basis(:), w(:)
+    integer , allocatable :: global(:)
+    integer               :: knot(3), a, pmax
 
+    ! the functions not zero at u, and their values
     pmax = maxval([(this % axis(a) % degree, a = 1, this % dimension)])
     allocate(ders(0:0, 0:pmax, 3), source=0.0_dp)
-    first  = 1
-    extent = 1
+    knot = 0
     do a = 1, this % dimension
-       knot(a)   = this % axis(a) % span_of(u(a))
+       knot(a) = this % axis(a) % span_of(u(a))
        ders(:, 0:this % axis(a) % degree, a) = this % axis(a) % basis_jets(knot(a), u(a), 0)
-       first(a)  = knot(a) - this % axis(a) % degree + 1
-       extent(a) = this % axis(a) % degree + 1
     end do
-    allocate(x(size(this % point, 1)), source=0.0_dp)
-    homogeneous_weight = 0.0_dp
-    do l1 = 0, extent(1) - 1
-       do l2 = 0, extent(2) - 1
-          do l3 = 0, extent(3) - 1
-             l = [l1, l2, l3]
-             basis = 1.0_dp
-             do a = 1, this % dimension
-                basis = basis * ders(0, l(a), a)
-             end do
-             v = this % point_index(first + l)
-             x = x + this % weight(v) * basis * this % point(:, v)
-             homogeneous_weight = homogeneous_weight + this % weight(v) * basis
-          end do
-       end do
-    end do
-    x = x / homogeneous_weight
+    global = functions_of(this, knot)
+    basis  = tensor_derivative(this, ders, [0, 0, 0])
+
+    ! the control points combined by the rational basis
+    w = this % weight(global)
+    x = matmul(this % point(:, global), w * basis) / dot_product(w, basis)
 
   end function position_at
 
@@ -1381,6 +1363,7 @@ contains
     integer , allocatable :: beta(:,:), local_a(:), local_b(:), faces(:,:), column_of(:), point_of(:)
     integer , allocatable :: pivot_row(:), dof_of(:), points(:), entry_row(:), entry_point(:)
     logical , allocatable :: near(:), touched(:)
+    type(many_to_one)     :: at_points
     real(dp)              :: largest, allowed_largest
     integer               :: n0, n, d, f, k, c, r, m, nc, q, g, i, largest_column, away_column, nb, ne, away_row
 
@@ -1417,17 +1400,12 @@ contains
           ub = sample(1:d, 2 * q)
           call patches(faces(1, f)) % jets_at(ua, beta, jet_a, local_a)
           call patches(faces(4, f)) % jets_at(ub, beta, jet_b, local_b)
-          points = [global(local_a, faces(1, f)), global(local_b, faces(4, f))]
+          points    = [global(local_a, faces(1, f)), global(local_b, faces(4, f))]
+          at_points = many_to_one(of=points, from=size(points), to=n0)
           do k = 1, nb
+             ! the jump of the two sides' functions, summed onto their points
              row(points) = 0.0_dp
-             do i = 1, size(local_a)
-                g = global(local_a(i), faces(1, f))
-                row(g) = row(g) + jet_a(k, i)
-             end do
-             do i = 1, size(local_b)
-                g = global(local_b(i), faces(4, f))
-                row(g) = row(g) - jet_b(k, i)
-             end do
+             call at_points % sum([jet_a(k, :), -jet_b(k, :)], into=row, adding=.true.)
              ! a jump that cancels to the rounding of the functions'
              ! own derivatives, as the derivatives along the face do
              ! for any continuous join, states nothing

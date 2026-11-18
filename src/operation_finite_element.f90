@@ -219,7 +219,7 @@ contains
     type(element_table)     :: table
     real(dp), allocatable   :: centre(:), weight(:), position(:,:), jet(:,:,:)
     integer , allocatable   :: lower(:), upper(:)
-    integer                 :: ncells, nq, e, q, i, k, o
+    integer                 :: ncells, nq, e, i, k, o
     character(len=250)      :: message
 
     if ((cells % dimension > 1 .or. cells % has_corners()) .and. order > 0) then
@@ -274,15 +274,8 @@ contains
        call table % mapped(reshape([centre(lower(e)), centre(upper(e))], [1, 2]), weight, position, jet)
        set % weight(:, e)      = weight
        set % position(:, :, e) = position
-       do q = 1, nq
-          do i = 1, 2
-             do k = 0, order
-                do o = 0, derivatives
-                   set % basis(o, k, i, q, e) = jet(o + 1, (i - 1) * (order + 1) + k + 1, q)
-                end do
-             end do
-          end do
-       end do
+       ! the coefficient k of the node i, at (i - 1) (order + 1) + k + 1
+       set % basis(:, :, :, :, e) = reshape(jet(:, 1:2 * (order + 1), :), [derivatives + 1, order + 1, 2, nq])
     end do
 
     call tested(set, centre)
@@ -329,7 +322,7 @@ contains
     type(element_table)    , allocatable :: tables(:)
     real(dp), allocatable :: centre(:), weight(:), position(:,:), jet(:,:,:), corner(:,:)
     integer , allocatable :: beta(:,:), vertex_node(:,:), of(:)
-    integer               :: d, nn, ne, nq, k, e, b, r, nc, nv
+    integer               :: d, nn, ne, nq, k, e, r, nc, nv
 
     if (order /= 0) then
        error stop 'operation_finite_element: the element of the lattice values is the values at its nodes, &
@@ -381,9 +374,7 @@ contains
        call tables(k) % mapped(corner(:, vertex_node(1:nv, k)), weight, position, jet)
        set % weight(:, e)      = weight
        set % position(:, :, e) = position
-       do b = 1, size(beta, 2)
-          set % basis(b - 1, 0, 1:nc, :, e) = jet(b, :, :)
-       end do
+       set % basis(:, 0, 1:nc, :, e) = jet
     end do
     call values_of(cells % cell_centres, centre)
     call tested(set, centre)
@@ -413,7 +404,7 @@ contains
     type(element_table)     :: table
     real(dp), allocatable   :: centre(:), weight(:), position(:,:), jet(:,:,:), corner(:,:), sites(:,:,:)
     integer , allocatable   :: place(:,:), local(:)
-    integer                 :: d, kind, ne, nv, nq, e, q, i, k, b, c
+    integer                 :: d, kind, ne, nv, nq, nk, nb, e
 
     if (triangles(cells)) then
        set = triangle_elements(this, cells, order, derivatives)
@@ -429,8 +420,10 @@ contains
     call set % indexed()
     table = element % tabulated(quadrature_rule(kind, this % degree + 1), set % beta)
     nq    = table % rule % num_points()
+    nk    = set % num_coefficients()
+    nb    = set % num_derivatives()
     allocate(set % node(nv, ne), set % weight(nq, ne), set % position(d, nq, ne))
-    allocate(set % basis(0:set % num_derivatives() - 1, 0:set % num_coefficients() - 1, nv, nq, ne))
+    allocate(set % basis(0:nb - 1, 0:nk - 1, nv, nq, ne))
     allocate(sites(d, nv, ne))
     do e = 1, ne
        local  = box_corners(cells, e, element)
@@ -440,16 +433,8 @@ contains
        call table % mapped(sites(:, :, e), weight, position, jet)
        set % weight(:, e)      = weight
        set % position(:, :, e) = position
-       do q = 1, nq
-          do i = 1, nv
-             do k = 0, set % num_coefficients() - 1
-                c = place(k, i)
-                do b = 1, set % num_derivatives()
-                   set % basis(b - 1, k, i, q, e) = jet(b, c, q)
-                end do
-             end do
-          end do
-       end do
+       ! the coefficient k of the vertex i, the element's place(k, i)
+       set % basis(:, :, :, :, e) = reshape(jet(:, reshape(place(0:nk - 1, :), [nk * nv]), :), [nb, nk, nv, nq])
     end do
     call values_of(cells % cell_centres, centre)
     call tested(set, centre, sites)
@@ -657,11 +642,7 @@ contains
              site_weight(ns)      = 1.0_dp
              site_position(:, ns) = position(:, 1)
              site_normal(1, ns)   = merge(-1.0_dp, 1.0_dp, i == 1)
-             do q = 1, 2
-                do o = 0, derivatives
-                   site_basis(o, :, 2 * (ns - 1) + q) = jet(o + 1, (q - 1) * (order + 1) + 1:q * (order + 1), 1)
-                end do
-             end do
+             site_basis(:, :, 2 * ns - 1:2 * ns) = reshape(jet(:, :, 1), [derivatives + 1, order + 1, 2])
           end do
        end do
        set % dimension   = 1
@@ -674,11 +655,7 @@ contains
        set % weight(1, :)  = site_weight(1:ns)
        set % position(:, 1, :) = site_position(:, 1:ns)
        set % normal        = site_normal(:, 1:ns)
-       do k = 1, ns
-          do q = 1, 2
-             set % basis(:, :, q, 1, k) = site_basis(:, :, 2 * (k - 1) + q)
-          end do
-       end do
+       set % basis(:, :, :, 1, :) = reshape(site_basis(:, :, 1:2 * ns), [derivatives + 1, order + 1, 2, ns])
        return
     end if
 
@@ -935,7 +912,7 @@ contains
     real(dp), allocatable   :: site_weight(:), site_position(:,:), site_normal(:,:), site_jet(:,:,:), middle(:)
     integer , allocatable   :: place(:,:), site_node(:,:), fv(:), node(:)
     real(dp)                :: measure, normal(3)
-    integer                 :: d, kind, ne, nv, e, f, q, i, k, ns, nk, nb
+    integer                 :: d, kind, ne, nv, e, f, q, ns, nk, nb
 
     if (triangles(cells)) then
        set = triangle_face_quadrature(this, cells, on, (this % degree - 1) / 4, derivatives)
@@ -983,11 +960,7 @@ contains
     set % position(:, 1, :) = site_position
     set % normal            = site_normal
     do e = 1, ns
-       do i = 1, nv
-          do k = 0, nk - 1
-             set % basis(:, k, i, 1, e) = site_jet(:, place(k, i), e)
-          end do
-       end do
+       set % basis(:, :, :, 1, e) = reshape(site_jet(:, reshape(place(0:nk - 1, :), [nk * nv]), e), [nb, nk, nv])
     end do
 
   end function jet_face_quadrature
@@ -1043,8 +1016,8 @@ contains
     type(element_quadrature)          :: set
 
     type(quadrature_rule) :: rule
-    real(dp), allocatable :: centre(:), corner(:,:), points(:,:), jet(:,:,:,:), sites(:,:,:)
-    integer               :: ne, nq, e, q, i, k, b
+    real(dp), allocatable :: centre(:), corner(:,:), points(:,:), sites(:,:,:)
+    integer               :: ne, nq, e, q
 
     call require_triangle_jets(this, order)
     ne = size(cells % num_cell_corners)
@@ -1064,16 +1037,7 @@ contains
        end do
        set % weight(:, e)      = rule % weight * 2.0_dp * area_of(corner)
        set % position(:, :, e) = points
-       jet = triangle_jet_basis(corner, order, set % alpha, set % beta, points)
-       do q = 1, nq
-          do i = 1, 3
-             do k = 1, set % num_coefficients()
-                do b = 1, set % num_derivatives()
-                   set % basis(b - 1, k - 1, i, q, e) = jet(b, k, i, q)
-                end do
-             end do
-          end do
-       end do
+       set % basis(:, :, :, :, e) = triangle_jet_basis(corner, order, set % alpha, set % beta, points)
     end do
     call values_of(cells % cell_centres, centre)
     call tested(set, centre, sites)

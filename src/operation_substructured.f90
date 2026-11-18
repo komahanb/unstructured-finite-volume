@@ -70,6 +70,7 @@ module operation_substructured
   use operation_minimizer , only : minimizer, state, solve_result, SOLVE_INNER_FAILED, SOLVE_EXHAUSTED, &
        &                           SOLVE_CONTINUE
   use operation_stencil   , only : stencil
+  use relation_correspondence, only : many_to_one
   use operation_exchange  , only : exchange
   use map_set_representation, only : listed_set_representation
   use field_stored        , only : stored_field
@@ -103,9 +104,10 @@ module operation_substructured
      integer, allocatable, private :: place(:)
      integer             , private :: num_bound = 0, first_bound = 0
 
-     ! A_IB by row in the interior and column on the interface; A_BI
-     ! by row on the interface and column in the interior
-     integer , allocatable, private :: ib_row(:), ib_column(:), bi_row(:), bi_column(:)
+     ! A_IB by its pairs onto their rows in the interior and their
+     ! columns on the interface; A_BI by its pairs onto their rows on the
+     ! interface and their columns in the interior; and their weights
+     type(many_to_one)    , private :: ib_rows, ib_columns, bi_rows, bi_columns
      real(dp), allocatable, private :: ib_weight(:), bi_weight(:)
 
    contains
@@ -191,10 +193,11 @@ contains
     type(stored_directed_graph) :: unknowns
     integer , allocatable       :: rows(:), columns(:), index_of(:), count_of(:), whole(:)
     integer , allocatable       :: local_whole(:), ii_row(:), ii_column(:), solved(:), block(:)
-    integer , allocatable       :: term_place(:), term_column(:)
+    integer , allocatable       :: term_place(:), term_column(:), bi_row(:), bi_column(:)
     type(listed_set_representation) :: interface_members
     real(dp), allocatable       :: weights(:), s(:,:), column(:), y(:), ii_weight(:), term_weight(:)
-    logical , allocatable       :: owned(:), bound(:), read(:), nonzero(:,:), inward(:)
+    real(dp), allocatable       :: unit(:)
+    logical , allocatable       :: owned(:), bound(:), nonzero(:,:), inward(:)
     real(dp)                    :: achieved
     integer                     :: n, e, i, k, ni, nb
     character(len=250)          :: message
@@ -272,12 +275,12 @@ contains
     ii_row           = index_of(pack(rows, block == 1))
     ii_column        = index_of(pack(columns, block == 1))
     ii_weight        = pack(weights, block == 1)
-    this % ib_row    = index_of(pack(rows, block == 2))
-    this % ib_column = this % place(pack(columns, block == 2))
-    this % ib_weight = pack(weights, block == 2)
-    this % bi_row    = this % place(pack(rows, block == 3))
-    this % bi_column = index_of(pack(columns, block == 3))
-    this % bi_weight = pack(weights, block == 3)
+    this % ib_rows    = many_to_one(of=index_of(pack(rows, block == 2)), from=count(block == 2), to=ni)
+    this % ib_columns = many_to_one(of=this % place(pack(columns, block == 2)), from=count(block == 2), to=nb)
+    this % ib_weight  = pack(weights, block == 2)
+    bi_row            = this % place(pack(rows, block == 3))
+    bi_column         = index_of(pack(columns, block == 3))
+    this % bi_weight  = pack(weights, block == 3)
     ! The terms this image adds to the summed rows other images own, in
     ! its owned columns: those of an interior column in A_BI, the
     ! others in S
@@ -286,8 +289,8 @@ contains
        term_column = part % term_column
        term_weight = part % term_weight
        inward      = index_of(term_column) > 0
-       this % bi_row    = [this % bi_row, pack(term_place, inward)]
-       this % bi_column = [this % bi_column, index_of(pack(term_column, inward))]
+       bi_row           = [bi_row, pack(term_place, inward)]
+       bi_column        = [bi_column, index_of(pack(term_column, inward))]
        this % bi_weight = [this % bi_weight, pack(term_weight, inward)]
        do e = 1, size(term_place)
           if (inward(e)) cycle
@@ -295,6 +298,8 @@ contains
                & + term_weight(e)
        end do
     end if
+    this % bi_rows    = many_to_one(of=bi_row, from=size(bi_row), to=nb)
+    this % bi_columns = many_to_one(of=bi_column, from=size(bi_column), to=ni)
 
     ! The interior, factorised by the inner solve at its first right
     ! side: the columns of A_IB, each solved, form this image's terms
@@ -306,20 +311,18 @@ contains
        unknowns = stored_directed_graph(ni, tails=[integer ::], heads=[integer ::])
        call this % inner % state(interior, interior % pattern, unknowns % vertex_set(), ni, &
             & num_components = 1, coupling = interior % pattern)
-       allocate(read(nb), source=.false.)
-       read(this % ib_column) = .true.
-       solved = pack([(k, k = 1, nb)], read)
-       allocate(column(ni), y(ni))
+       ! the columns A_IB reads, each its product with a unit vector,
+       ! solved, and its product with A_BI subtracted from its column of S
+       solved = pack([(k, k = 1, nb)], [(this % ib_columns % multiplicity(k) > 0, k = 1, nb)])
+       allocate(unit(nb), y(ni), column(ni))
        do k = 1, size(solved)
-          column = 0.0_dp
-          do e = 1, size(this % ib_row)
-             if (this % ib_column(e) == solved(k)) column(this % ib_row(e)) = column(this % ib_row(e)) + this % ib_weight(e)
-          end do
+          unit = 0.0_dp
+          unit(solved(k)) = 1.0_dp
+          call this % ib_rows % product(along=this % ib_columns, weights=this % ib_weight, x=unit, into=column)
           y = 0.0_dp
           call this % inner % solve(column, y, achieved)
-          do e = 1, size(this % bi_row)
-             s(this % bi_row(e), solved(k)) = s(this % bi_row(e), solved(k)) - this % bi_weight(e) * y(this % bi_column(e))
-          end do
+          call this % bi_rows % product(along=this % bi_columns, weights=-this % bi_weight, x=y, into=s(:, solved(k)), &
+               & adding=.true.)
        end do
     end if
 
@@ -413,7 +416,7 @@ contains
 
       real(dp), allocatable :: interior(:), g(:), bound(:), reduced(:)
       real(dp)              :: inner_achieved
-      integer               :: e, i
+      integer               :: i
 
       failed = .false.
       allocate(interior(size(this % interior_at)), source=0.0_dp)
@@ -425,9 +428,7 @@ contains
          failed = .not. succeeded(this % inner, inner_achieved)
       end if
       g(this % first_bound + 1:this % first_bound + size(this % bound_at)) = b(this % bound_at)
-      do e = 1, size(this % bi_row)
-         g(this % bi_row(e)) = g(this % bi_row(e)) - this % bi_weight(e) * interior(this % bi_column(e))
-      end do
+      call this % bi_rows % product(along=this % bi_columns, weights=-this % bi_weight, x=interior, into=g, adding=.true.)
       call this % distribution % summed(g)
       failed = this % distribution % maximum(merge(1.0_dp, 0.0_dp, failed)) > 0.0_dp
       if (failed) return
@@ -443,9 +444,8 @@ contains
       ! the interior from the interface
       if (size(this % interior_at) > 0) then
          reduced = b(this % interior_at)
-         do e = 1, size(this % ib_row)
-            reduced(this % ib_row(e)) = reduced(this % ib_row(e)) - this % ib_weight(e) * bound(this % ib_column(e))
-         end do
+         call this % ib_rows % product(along=this % ib_columns, weights=-this % ib_weight, x=bound, into=reduced, &
+              & adding=.true.)
          interior = 0.0_dp
          call this % inner % solve(reduced, interior, inner_achieved)
          failed = .not. succeeded(this % inner, inner_achieved)

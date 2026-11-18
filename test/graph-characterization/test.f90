@@ -26,8 +26,7 @@
 program test_graph_characterization
 
   use iso_fortran_env        , only : dp => REAL64
-  use view_directed    , only : SIDE_VERTEX
-  use view_directed    , only : directed_graph
+  use view_directed    , only : SIDE_VERTEX, SIDE_EDGE
   use field_calculus   , only : field
   use graph_fractal           , only : graph
   use map_set_representation, only : counted_set_representation, &
@@ -36,13 +35,13 @@ program test_graph_characterization
   use view_directed_stored            , only : stored_directed_graph
   use field_stored      , only : stored_field
   use transform_partitioner, only : linear_partitioner
-  use transform_assembler  , only : assembler
+  use transform_correspondence, only : assembly, disassembly
+  use relation_correspondence , only : many_to_one
+  use map_set                 , only : finite_set
   use operation_differential, only : divergence, &
        &                                        differential_operator
 
-  use relation_share_whole, only : share_whole_relation
   implicit none
-  type(share_whole_relation) :: rel
 
   integer :: nfail
 
@@ -325,9 +324,8 @@ contains
 
     type(stored_directed_graph)              :: g
     type(linear_partitioner)               :: p
-    type(assembler)                 :: a
-    class(directed_graph), allocatable       :: part
-    class(field), allocatable :: pd, fd
+    type(stored_directed_graph), allocatable :: part
+    class(field), allocatable :: fd
     type(graph)                   :: von, eon
     type(stored_field)                     :: q, w
     real(dp), allocatable           :: v(:)
@@ -336,7 +334,6 @@ contains
     type(set_store)     :: sets
 
     g = stored_directed_graph(6, tails=[1, 2, 3, 4, 5], heads=[2, 3, 4, 5, 6])
-    a = assembler()
 
     von = g % vertex_set()
     call sets % bind(von, counted_set_representation(g % num_vertices()))
@@ -353,22 +350,16 @@ contains
 
     do k = 1, 2
        p = linear_partitioner(num_parts=2, part=k)
-       call p % partition_graph(g, part, rel)
-       call sets % bind(part % vertex_set(), &
-            & counted_set_representation(part % num_vertices()))
-       call sets % bind(part % edge_set(), &
-            & counted_set_representation(part % num_edges()))
+       call p % partition_graph(g, part)
 
-       call p % partition_data(rel, g, q, part, sets, pd)
-       call a % assemble_data(rel, part, pd, g, sets, fd)
+       call round_trip(part, SIDE_VERTEX, q, fd)
        select type (fd)
        class is (stored_field)
           call fd % real_vector(v)
           vtotal = vtotal + v(1:6)
        end select
 
-       call p % partition_data(rel, g, w, part, sets, pd)
-       call a % assemble_data(rel, part, pd, g, sets, fd)
+       call round_trip(part, SIDE_EDGE, w, fd)
        select type (fd)
        class is (stored_field)
           call fd % real_vector(v)
@@ -384,6 +375,41 @@ contains
          & "and so does an edge field, through the same two calls", nfail)
 
   end subroutine check_partition_round_trip
+
+  !===================================================================!
+  ! Restricts a field on the whole to a part and assembles it back, on
+  ! either side: a copy along the part's share of the whole, and the
+  ! mean back with proportion one where the part owns a member and
+  ! zero at a halo copy
+  !===================================================================!
+
+  subroutine round_trip(part, side, d, fd)
+
+    class(stored_directed_graph), intent(in) :: part
+    integer                  , intent(in)  :: side
+    class(field)             , intent(in)  :: d
+    class(field), allocatable, intent(out) :: fd
+
+    type(disassembly)         :: disassemble
+    type(assembly)            :: assemble
+    type(finite_set)          :: share
+    type(many_to_one)         :: along
+    type(stored_field)        :: owned
+    class(field), allocatable :: pd
+
+    ! The part's members on the side, each its whole member's image
+    share = part % share(side)
+    along = many_to_one(of=share % whole_members(), from=share, to=part % whole(side))
+
+    ! One where the part owns the member, zero at a halo copy
+    owned = stored_field('proportions', share % identity(), share % num_members())
+    call owned % set_real_vector(merge(1.0_dp, 0.0_dp, share % owners(part % id()) == part % id()))
+
+    ! The copy onto the part, and the mean back onto the whole
+    call disassemble % copy(d, into=pd, connectivity=along)
+    call assemble % mean(pd, into=fd, connectivity=along, proportions=owned)
+
+  end subroutine round_trip
 
   !===================================================================!
   ! The adjoint pairing on the topology this suite exists for: a

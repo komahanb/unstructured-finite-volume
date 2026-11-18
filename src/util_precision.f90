@@ -22,7 +22,7 @@
 
 module util_precision
 
-  use iso_fortran_env, only : real32, real64, real128
+  use iso_fortran_env, only : real32, real64, real128, atomic_int_kind
 
   implicit none
 
@@ -31,12 +31,17 @@ module util_precision
   public :: dp, precision_named
   public :: single_spacing, double_spacing, quadruple_spacing, least_kind_for
   public :: spacing_at_one, half_digits
+  public :: atomic_kind
 
 #ifdef PRECISION_QUAD
   integer, parameter :: dp = real128
 #else
   integer, parameter :: dp = real64
 #endif
+
+  ! The kind of an integer that the images change atomically, a count
+  ! that each image reserves its place in
+  integer, parameter :: atomic_kind = atomic_int_kind
 
   real(real128), parameter :: single_spacing    = real(epsilon(1.0_real32), real128)
   real(real128), parameter :: double_spacing    = real(epsilon(1.0_real64), real128)

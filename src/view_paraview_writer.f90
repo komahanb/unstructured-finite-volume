@@ -250,15 +250,12 @@ contains
           labels(f) = string(trim(field % name(f)))
        end do
        do k = 1, points % num_instants()
-          do c = 1, ncells
-             do f = 1, field % num_components()
-                if (of_points) then
-                   value(c, f) = field % value(points % point_of(k, node_of(c)), f)
-                else
-                   value(c, f) = field % value(points % point_of(k, c), f)
-                end if
-             end do
-          end do
+          ! each drawn point or cell the values of its point at the instant
+          if (of_points) then
+             value = field % value([(points % point_of(k, node_of(c)), c = 1, ncells)], :)
+          else
+             value = field % value([(points % point_of(k, c), c = 1, ncells)], :)
+          end if
           write(filename,'(a,a,i4.4,a)') trim(name), '_', k, '.vtu'
           if (of_points) then
              call writer % write(trim(filename), solution_labels=labels, phip=value)

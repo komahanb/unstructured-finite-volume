@@ -2,86 +2,67 @@ program assembly_refusal
 
   use util_precision, only : dp
   use view_directed_stored, only : stored_directed_graph
-  use view_directed, only : directed_graph
+  use view_directed, only : SIDE_VERTEX
   use field_calculus, only : field
   use field_stored, only : stored_field
-  use graph_fractal, only : graph
-  use map_set_representation, only : counted_set_representation
-  use map_set_store, only : set_store
   use transform_partitioner, only : linear_partitioner
-  use transform_assembler, only : assembler
-  use relation_share_whole, only : share_whole_relation
+  use transform_correspondence, only : assembly
+  use relation_correspondence, only : many_to_one
+  use map_set, only : finite_set
 
   implicit none
 
-  type(stored_directed_graph) :: whole, destination
+  type(stored_directed_graph) :: whole, piece
   type(linear_partitioner) :: cut
-  type(assembler) :: collect
-  type(share_whole_relation) :: rel
-  type(set_store) :: sets
-  type(stored_field) :: data
-  type(graph) :: domain
-  class(directed_graph), allocatable :: part
-  class(field), allocatable :: part_data, global_data
+  type(assembly) :: collect
+  type(finite_set) :: share, destination
+  type(stored_field) :: part_data, owned
+  type(stored_directed_graph), allocatable :: part
+  class(field), allocatable :: global_data
+  integer, allocatable :: images(:)
   character(len=32) :: mode
 
   call get_command_argument(1, mode)
 
+  ! The whole, cut into one part, and the part's copy of a field
   whole = stored_directed_graph(6, tails=[1, 2, 3, 4, 5], heads=[2, 3, 4, 5, 6])
-  destination = whole
-  domain = whole % vertex_set()
-  call sets % bind(domain, counted_set_representation(6))
-  data = stored_field('q', domain, 6)
-  call data % set_real_vector([10.0_dp, 20.0_dp, 30.0_dp, 40.0_dp, 50.0_dp, 60.0_dp])
   cut = linear_partitioner(num_parts=1, part=1)
-  collect = assembler()
-  call cut % partition_graph(whole, part, rel)
-  call sets % bind(part % vertex_set(), counted_set_representation(part % num_vertices()))
-  call sets % bind(part % edge_set(), counted_set_representation(part % num_edges()))
-  call cut % partition_data(rel, whole, data, part, sets, part_data)
+  call cut % partition_graph(whole, part)
+  share       = part % share(SIDE_VERTEX)
+  destination = part % whole(SIDE_VERTEX)
+  images      = share % whole_members()
+  part_data   = stored_field('q', share % identity(), 6)
+  call part_data % set_real_vector([10.0_dp, 20.0_dp, 30.0_dp, 40.0_dp, 50.0_dp, 60.0_dp])
 
+  ! Each invalid assembly, or the invalid share it would read
   select case (trim(mode))
-  case ('wrong-whole')
-     destination = stored_directed_graph(6, tails=[1, 1, 1, 1, 1], heads=[2, 3, 4, 5, 6])
   case ('smaller-whole')
-     destination = stored_directed_graph(3, tails=[1, 2], heads=[2, 3])
+     piece = stored_directed_graph(3, tails=[1, 2], heads=[2, 3])
+     destination = finite_set(piece % vertex_set(), 3)
   case ('whole-vertex-count')
-     rel = share_whole_relation(part % vertex_set(), 6, part % edge_set(), 5, &
-          & whole % vertex_set(), 3, whole % edge_set(), 5, 1, 1, &
-          & [1, 2, 3, 4, 5, 6], [1, 1, 1, 1, 1, 1], &
-          & [1, 2, 3, 4, 5], [1, 1, 1, 1, 1])
+     piece = stored_directed_graph(6, tails=[1, 2, 3, 4, 5], heads=[2, 3, 4, 5, 6], &
+          & vglobal=[1, 2, 3, 4, 5, 6], whole_vertices=whole % vertex_set(), num_whole_vertices=3, &
+          & whole_edges=whole % edge_set(), num_whole_edges=5)
   case ('whole-edge-count')
-     rel = share_whole_relation(part % vertex_set(), 6, part % edge_set(), 5, &
-          & whole % vertex_set(), 6, whole % edge_set(), 4, 1, 1, &
-          & [1, 2, 3, 4, 5, 6], [1, 1, 1, 1, 1, 1], &
-          & [1, 2, 3, 4, 5], [1, 1, 1, 1, 1])
+     piece = stored_directed_graph(6, tails=[1, 2, 3, 4, 5], heads=[2, 3, 4, 5, 6], &
+          & vglobal=[1, 2, 3, 4, 5, 6], eglobal=[1, 2, 3, 4, 5], whole_vertices=whole % vertex_set(), &
+          & num_whole_vertices=6, whole_edges=whole % edge_set(), num_whole_edges=4)
   case ('part-count')
-     rel = share_whole_relation(part % vertex_set(), 5, part % edge_set(), 5, &
-          & whole % vertex_set(), 6, whole % edge_set(), 5, 1, 1, &
-          & [1, 2, 3, 4, 5], [1, 1, 1, 1, 1], &
-          & [1, 2, 3, 4, 5], [1, 1, 1, 1, 1])
-  case ('out-of-range-full', 'out-of-range-subset')
-     rel = share_whole_relation(part % vertex_set(), 6, part % edge_set(), 5, &
-          & whole % vertex_set(), 6, whole % edge_set(), 5, 1, 1, &
-          & [1, 2, 3, 4, 5, 7], [1, 1, 1, 1, 1, 1], &
-          & [1, 2, 3, 4, 5], [1, 1, 1, 1, 1])
-     if (trim(mode) == 'out-of-range-subset') then
-        call sets % declare_subobject(domain, [6], 'last member', part % vertex_set())
-        data = stored_field('q subset', domain, 1)
-        call data % set_real_vector([60.0_dp])
-        deallocate(part_data)
-        allocate(part_data, source=data)
-     end if
+     images = [1, 2, 3, 4, 5]
+  case ('out-of-range-full')
+     images = [1, 2, 3, 4, 5, 7]
   case ('field-count')
-     data = stored_field('q short', part % vertex_set(), 5)
-     call data % set_real_vector([10.0_dp, 20.0_dp, 30.0_dp, 40.0_dp, 50.0_dp])
-     deallocate(part_data)
-     allocate(part_data, source=data)
+     part_data = stored_field('q short', share % identity(), 5)
+     call part_data % set_real_vector([10.0_dp, 20.0_dp, 30.0_dp, 40.0_dp, 50.0_dp])
   case default
      error stop 'assembly_refusal: unknown case'
   end select
 
-  call collect % assemble_data(rel, part, part_data, destination, sets, global_data)
+  ! The owned values assembled into the whole
+  owned = stored_field('owned', share % identity(), 6)
+  call owned % set_real_vector(spread(1.0_dp, 1, 6))
+  call collect % mean(part_data, into=global_data, connectivity=many_to_one(of=images, from=share, &
+       & to=destination), proportions=owned)
   error stop 'assembly_refusal: invalid assembly was accepted'
 
 end program assembly_refusal

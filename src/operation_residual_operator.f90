@@ -79,6 +79,7 @@ module operation_residual_operator
   use view_directed_stored              , only : stored_directed_graph
   use view_directed_product             , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use field_calculus                    , only : field, FIELD_REAL
+  use relation_correspondence           , only : many_to_one, one_to_one, identity
   use field_stored                      , only : stored_field, typed_field_domain
   use operation_stencil                 , only : stencil, combine_triples
   use operation_expression              , only : expression, euler_lagrange, multiplier
@@ -239,6 +240,9 @@ module operation_residual_operator
      type(projection)           , allocatable           :: projected
      type(product_graph)                                :: sites
      real(dp)                   , allocatable           :: site_positions(:,:)
+     ! Each site onto the point of its instance's first node, along
+     ! which a site reads that point's design and position
+     type(many_to_one)                        , private :: site_point
      ! The instances of the projection divided over the images, where
      ! every image solves the same rows: each image forms the values
      ! and the matrices of the instances it owns (instance_owned), the
@@ -258,6 +262,11 @@ module operation_residual_operator
      integer                    , allocatable           :: reaction_rows(:)
      ! The count of the rules, one per multiplier
      integer                                            :: laws = 0
+     ! The identity onto one member every image names alike, made once
+     ! with the residual: a sum along it is one sum over the images, of
+     ! the instances divided (divided) and of the rows of the points an
+     ! image owns
+     type(one_to_one)                                   :: over_images
 
    contains
 
@@ -333,7 +342,6 @@ module operation_residual_operator
      procedure, private :: write_prescribed
      procedure, private :: zero_prescribed_rows
      procedure          :: formed_at_sites
-     procedure, private :: design_at_sites
      procedure, private :: tested_into
      procedure, private :: projected_count
      procedure, private :: projected_columns
@@ -372,6 +380,9 @@ module operation_residual_operator
      ! values of the whole join's
      type(exchange)      , allocatable, private :: contributed_by
      integer             , allocatable, private :: whole_design_first(:), whole_design_count(:)
+     ! Of a join, the rows its parts add, one part's after another, onto
+     ! the joined rows
+     type(many_to_one)                , private :: added_rows
    contains
      ! The operation's partials, the stride, the coupling and the rows
      ! formed from these rows, each the join's where the rows are a
@@ -583,7 +594,7 @@ contains
     type(residual_operator)                :: this
 
     type(continuous_domain) :: domain
-    integer                 :: j, components, governed, e, n, q, nq, s, dimension
+    integer                 :: j, components, governed, e, n, q, nq, dimension
     character(len=250)      :: message
 
     if (size(fixed_rows) /= size(fixed)) then
@@ -644,6 +655,9 @@ contains
        error stop trim(message)
     end if
 
+    ! the identity onto a member every image names alike, made by every
+    ! image at this one point
+    this % over_images = identity(1, everywhere=.true.)
     this % primary_law = primary_law
     if (present(connected_law)) this % connected_law = connected_law
     ! a Lagrangian's rules are its stationarities, one per multiplier,
@@ -740,12 +754,15 @@ contains
        dimension = projected % elements % dimension
        this % sites = product_graph(stored_directed_graph(size(projected % element_cell), tails=[integer ::], &
             & heads=[integer ::]), stored_directed_graph(nq, tails=[integer ::], heads=[integer ::]))
-       allocate(this % site_positions(size(positions, 1), this % sites % num_vertices()))
+       ! each site its first node's position, the quadrature point's in
+       ! the space coordinates
+       this % site_point = many_to_one(of=[((abs(projected % element_point(1, n)), q = 1, nq), &
+            & n = 1, size(projected % element_cell))], from=this % sites % num_vertices(), to=size(at))
+       this % site_positions = reshape(this % site_point % copied(reshape(positions, [size(positions)])), &
+            & [size(positions, 1), this % sites % num_vertices()])
        do n = 1, size(projected % element_cell)
           do q = 1, nq
-             s = this % sites % vertex_of(n, q)
-             this % site_positions(:, s) = positions(:, abs(projected % element_point(1, n)))
-             this % site_positions(size(positions, 1) - dimension + 1:, s) = &
+             this % site_positions(size(positions, 1) - dimension + 1:, this % sites % vertex_of(n, q)) = &
                   & projected % elements % position(:, q, projected % element_cell(n))
           end do
        end do
@@ -802,7 +819,10 @@ contains
     ! prescribed rows of the other parts alone, the condition's whole
     ! tested row their sum; the join has tying rows where a part has
     ! them, since a minimizer chooses the elimination by their presence
-    allocate(entering(unknowns), alone(unknowns), tested(unknowns), source=0)
+    ! the identity onto a member every image names alike, made by every
+    ! image at this one point
+    this % over_images = identity(1, everywhere=.true.)
+    allocate(alone(unknowns), tested(unknowns), source=0)
     if (any([(allocated(parts(p) % tying), p = 1, size(parts))])) allocate(this % tying(unknowns), source=.false.)
     allocate(this % fixed_rows(0), this % fixed(0), this % fixed_rate(0), this % reaction_rows(0))
     this % maps = maps
@@ -826,7 +846,6 @@ contains
          single(part % fixed_rows) = .true.
          do i = 1, part % unknowns
             if (.not. m % added(i)) cycle
-            entering(m % joined(i)) = entering(m % joined(i)) + 1
             if (single(i)) alone(m % joined(i)) = alone(m % joined(i)) + 1
             if (allocated(part % prescribed_row)) then
                if (part % prescribed_row(i) .and. .not. single(i)) tested(m % joined(i)) = tested(m % joined(i)) + 1
@@ -858,6 +877,12 @@ contains
          first = first + m % design_count
        end associate
     end do
+
+    ! The rows the parts add, one part's after another, onto the joined
+    ! rows, and the count entering each joined row
+    this % added_rows = many_to_one(of=[(pack(this % maps(p) % joined, this % maps(p) % added), p = 1, size(maps))], &
+         & from=sum([(count(this % maps(p) % added), p = 1, size(maps))]), to=unknowns)
+    entering = [(this % added_rows % multiplicity(i), i = 1, unknowns)]
     if (present(owned)) then
        where (.not. owned) entering = max(entering, 1)
     end if
@@ -1225,14 +1250,13 @@ contains
     else
        allocate(positions(0, npts))
     end if
-    allocate(place_of(this % unknowns), source=0)
-    place_of(part % whole_index) = [(i, i = 1, size(part % whole_index))]
-    owned_fixed = this % fixed_rows > 0
-    do i = 1, size(this % fixed_rows)
-       owned_fixed(i) = place_of(this % fixed_rows(i)) > 0
-       if (owned_fixed(i)) owned_fixed(i) = part % is_owned(place_of(this % fixed_rows(i)))
+    ! the fixed rows the part owns, in its numbering
+    place_of    = part % places(this % fixed_rows)
+    owned_fixed = place_of > 0
+    do i = 1, size(place_of)
+       if (owned_fixed(i)) owned_fixed(i) = part % is_owned(place_of(i))
     end do
-    fixed_rows = place_of(pack(this % fixed_rows, owned_fixed))
+    fixed_rows = pack(place_of, owned_fixed)
     fixed      = pack(this % fixed, owned_fixed)
     rate       = pack(this % fixed_rate, owned_fixed)
     ! the tying rows of the part's unknowns
@@ -1789,7 +1813,7 @@ contains
        points  = domain % state_fields()
        designs = domain % design_fields()
        state   = points % state(this % formed_at_sites(x))
-       design  = designs % design(this % design_at_sites(design_values))
+       design  = designs % design(this % site_point % copied(design_values))
     else
        domain  = continuous % discrete(this % points)
        points  = domain % state_fields()
@@ -1833,15 +1857,19 @@ contains
   !===================================================================!
   ! Adds the load of the natural conditions under a projection to its
   ! rows, at the points the operator states; it is independent of the
-  ! state, so that every partial of it is zero
+  ! state, so that every partial of it in the state is zero. Given
+  ! values, each load's value in place of its own: its rate along a
+  ! design direction.
   !===================================================================!
 
-  pure subroutine loaded(this, r)
+  pure subroutine loaded(this, r, values)
 
-    class(point_residual)   , intent(in)    :: this
-    real(dp)                , intent(inout) :: r(:)
+    class(point_residual)   , intent(in)           :: this
+    real(dp)                , intent(inout)        :: r(:)
+    real(dp)                , intent(in), optional :: values(:)
 
-    integer :: l, p
+    integer  :: l, p
+    real(dp) :: value
 
     if (.not. allocated(this % projected)) return
     if (.not. allocated(this % projected % load_point)) return
@@ -1849,7 +1877,9 @@ contains
       do l = 1, size(pr % load_point)
          p = pr % load_point(l)
          if (p < 1) cycle
-         r(this % at(p) + pr % load_row(l) + 1) = r(this % at(p) + pr % load_row(l) + 1) + pr % load_value(l)
+         value = pr % load_value(l)
+         if (present(values)) value = values(l)
+         r(this % at(p) + pr % load_row(l) + 1) = r(this % at(p) + pr % load_row(l) + 1) + value
       end do
     end associate
 
@@ -1984,12 +2014,12 @@ contains
     real(dp)                , intent(in)  :: x(:)
     real(dp), allocatable   , intent(out) :: governing(:,:)
 
-    real(dp), allocatable :: design_values(:), xs(:), ns(:)
+    real(dp), allocatable :: design_values(:), xs(:), ns(:), sums(:)
     integer               :: j, s, width, nd, nsites, coordinates, k
 
     call bound_real_vector(inputs, this % argument(2), design_values)
     xs     = this % formed_at_sites(x)
-    ns     = this % design_at_sites(design_values)
+    ns     = this % site_point % copied(design_values)
     width  = size(this % projected % formed, 2)
     nd     = this % designs
     nsites = this % sites % num_vertices()
@@ -2018,7 +2048,11 @@ contains
           end if
        end do
     end do
-    if (this % divided) call co_sum(governing)
+    if (this % divided) then
+       sums = [governing]
+       call this % over_images % sum([governing], into=sums, proportions=[1.0_dp])
+       governing = reshape(sums, shape(governing))
+    end if
 
   end subroutine governed_on_reals
 
@@ -2542,13 +2576,8 @@ contains
        ! a natural load's partial along a design direction v is its rate
        ! times v at its point
        if (this % any_load_rate()) then
-          associate (pr => this % projected)
-            do i = 1, size(pr % load_point)
-               if (pr % load_point(i) < 1) cycle
-               r(this % at(pr % load_point(i)) + pr % load_row(i) + 1) = r(this % at(pr % load_point(i)) &
-                    & + pr % load_row(i) + 1) + dot_product(pr % load_rate(:, i), &
-                    & v((pr % load_point(i) - 1) * this % designs + 1:pr % load_point(i) * this % designs))
-            end do
+          associate (pr => this % projected, p => max(this % projected % load_point, 1), nd => this % designs)
+            call this % loaded(r, [(dot_product(pr % load_rate(:, i), v((p(i) - 1) * nd + 1:p(i) * nd)), i = 1, size(p))])
           end associate
        end if
        ! a fixed row states x(row) - h(row); its partial along a design
@@ -2820,8 +2849,8 @@ contains
 
     type(residual_operator), allocatable :: pieces(:)
     type(part_map)         , allocatable :: maps(:)
-    integer                , allocatable :: place_of(:), image_of(:), firsts(:), counts(:)
-    integer                              :: p, i, n
+    integer                , allocatable :: image_of(:), firsts(:), counts(:)
+    integer                              :: p, n
 
     if (part % identity) then
        select type (this)
@@ -2836,8 +2865,6 @@ contains
        sub = this % point_residual % part_of(part)
        return
     end if
-    allocate(place_of(this % unknowns), source=0)
-    place_of(part % whole_index) = [(i, i = 1, size(part % whole_index))]
     image_of = this % part_images()
     allocate(pieces(size(this % parts)), maps(size(this % parts)))
     allocate(firsts(size(this % parts)), counts(size(this % parts)))
@@ -2849,7 +2876,7 @@ contains
          pieces(n) % point_residual = this % parts(p)
          ! formed by this image alone: every instance its own
          pieces(n) % divided = .false.
-         maps(n) % joined = place_of(m % joined)
+         maps(n) % joined = part % places(m % joined)
          maps(n) % added  = m % added
          maps(n) % weight = m % weight
          if (allocated(m % own)) maps(n) % own = m % own
@@ -3019,18 +3046,18 @@ contains
     type(stored_field)                   :: local
 
     real(dp), allocatable :: values(:), local_values(:)
-    integer               :: p
+    integer               :: p, j
+    type(many_to_one)     :: along
 
     if (.not. allocated(this % whole_design_first)) then
        local = part % restricted(design)
        return
     end if
     call design % real_vector(values)
-    allocate(local_values(0))
-    do p = 1, size(this % whole_design_first)
-       local_values = [local_values, values(this % whole_design_first(p):this % whole_design_first(p) &
-            & + this % whole_design_count(p) - 1)]
-    end do
+    ! Each part's slice of the whole join's design copied, one part after another
+    along        = many_to_one(of=[((this % whole_design_first(p) + j, j = 0, this % whole_design_count(p) - 1), &
+         & p = 1, size(this % whole_design_first))], from=sum(this % whole_design_count), to=size(values))
+    local_values = along % copied(values)
     local = stored_field('design', this % points % vertex_set(), size(local_values), num_components=1)
     call local % set_real_vector(local_values)
 
@@ -3130,24 +3157,23 @@ contains
     type(binding), allocatable :: given(:)
     type(stored_field)         :: state
     class(field) , allocatable :: part_output
-    real(dp)     , allocatable :: x(:), nu(:), r(:), rp(:)
-    integer                    :: p, i
+    real(dp)     , allocatable :: x(:), nu(:), r(:), rp(:), rows(:)
+    integer                    :: p
 
     call this % state_of(inputs, x, state)
     call this % design_of(inputs, nu)
-    allocate(r(this % unknowns), source=0.0_dp)
+    allocate(rows(0))
     do p = 1, size(this % parts)
        call this % part_inputs(p, x, nu, given)
        associate (part => this % parts(p))
          call part % apply(part % unknown_vertices, given, part_output)
        end associate
        call part_output % real_vector(rp)
-       associate (m => this % maps(p))
-         do i = 1, size(rp)
-            if (m % added(i)) r(m % joined(i)) = r(m % joined(i)) + m % weight(i) * rp(i)
-         end do
-       end associate
+       rows = [rows, pack(this % maps(p) % weight * rp, this % maps(p) % added)]
     end do
+
+    ! Each joined row the sum of the rows its parts add, each by its weight
+    r = this % added_rows % summed(rows)
     if (allocated(this % contributed_by)) call this % contributed_by % rows_summed(r)
     call this % placed_output(r, output)
 
@@ -3215,12 +3241,12 @@ contains
     type(stored_field)           :: state
     type(typed_field_domain)     :: domain
     class(field)   , allocatable :: part_output
-    real(dp)       , allocatable :: x(:), nu(:), v(:), r(:), rp(:)
-    integer                      :: p, i, k
+    real(dp)       , allocatable :: x(:), nu(:), v(:), r(:), rp(:), rows(:)
+    integer                      :: p, k
 
     call this % state_of(inputs, x, state)
     call this % design_of(inputs, nu)
-    allocate(r(this % unknowns), source=0.0_dp)
+    allocate(rows(0))
     allocate(along(size(variations)))
     do p = 1, size(this % parts)
        call this % part_inputs(p, x, nu, given)
@@ -3238,11 +3264,12 @@ contains
          end do
          call part % partial_action(part % unknown_vertices, given, along, part_output)
          call part_output % real_vector(rp)
-         do i = 1, size(rp)
-            if (m % added(i)) r(m % joined(i)) = r(m % joined(i)) + m % weight(i) * rp(i)
-         end do
+         rows = [rows, pack(m % weight * rp, m % added)]
        end associate
     end do
+
+    ! Each joined row the sum of the rows its parts add, each by its weight
+    r = this % added_rows % summed(rows)
     if (allocated(this % contributed_by)) call this % contributed_by % rows_summed(r)
     call this % placed_output(r, output)
 
@@ -3310,7 +3337,7 @@ contains
        at_points = variation(this % physics % argument(1), direction)
     else if (given % argument_is(this % argument(2)) .and. allocated(this % projected)) then
        points    = typed_field_domain(this % sites, this % designs)
-       direction = points % direction(this % design_at_sites(v))
+       direction = points % direction(this % site_point % copied(v))
        at_points = variation(this % physics % argument(2), direction)
     else if (given % argument_is(this % argument(2))) then
        at_points = given % with_argument(this % physics % argument(2))
@@ -3572,32 +3599,6 @@ contains
   end function formed_at_sites
 
   !===================================================================!
-  ! Returns the design at every site of the projection: that of its
-  ! instance's first node
-  !===================================================================!
-
-  pure function design_at_sites(this, v) result(w)
-
-    class(point_residual)   , intent(in) :: this
-    real(dp)                , intent(in) :: v(:)
-    real(dp), allocatable                :: w(:)
-
-    integer :: nq, n, q, s, p, nd
-
-    nd = this % designs
-    nq = this % projected % elements % num_quadrature_points()
-    allocate(w(nd * this % sites % num_vertices()))
-    do n = 1, size(this % projected % element_cell)
-       p = abs(this % projected % element_point(1, n))
-       do q = 1, nq
-          s = this % sites % vertex_of(n, q)
-          w((s - 1) * nd + 1:s * nd) = v((p - 1) * nd + 1:p * nd)
-       end do
-    end do
-
-  end function design_at_sites
-
-  !===================================================================!
   ! Adds each rule's value at every site, times the weight and the
   ! test function of every coefficient of every node the instance
   ! states, to that coefficient's row
@@ -3792,7 +3793,7 @@ contains
     real(dp)                , intent(inout) :: w(:)
     integer                 , intent(inout) :: num_triples
 
-    real(dp), allocatable :: xs(:), ns(:), g(:), local(:), matrices(:,:)
+    real(dp), allocatable :: xs(:), ns(:), g(:), local(:), matrices(:,:), sums(:)
     integer , allocatable :: reads(:), offsets(:), place(:), slot(:,:), columns_of(:), first(:), column(:), base(:)
     integer               :: width, nd, nq, nodes, nk, nf, no, f, n, i, p, k, row, o, i2
     integer               :: at_row
@@ -3800,7 +3801,7 @@ contains
     width   = size(this % projected % formed, 2)
     nd      = this % designs
     xs      = this % formed_at_sites(x)
-    ns      = this % design_at_sites(nu)
+    ns      = this % site_point % copied(nu)
     call this % projected_columns(offsets, slot, columns_of, first, column)
     no      = size(offsets)
     allocate(place(0:maxval([offsets, 0])), source=0)
@@ -3826,7 +3827,9 @@ contains
          do n = 1, size(pr % element_cell)
             if (this % instance_owned(n)) call instance_matrix(n, matrices(:, n))
          end do
-         call co_sum(matrices)
+         sums = [matrices]
+         call this % over_images % sum([matrices], into=sums, proportions=[1.0_dp])
+         matrices = reshape(sums, shape(matrices))
       end if
       allocate(local(base(nf + 1)))
       do n = 1, size(pr % element_cell)

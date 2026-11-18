@@ -111,13 +111,9 @@
 !
 ! Under one image nothing is exchanged.
 !
-! The runtime. The traffic's box is the template's; the terms passed
-! to owners (passed_terms) use a box of this module, allocated by
-! every image at once with the same bounds. The coarray runtime in use
-! mis-sizes a remote read whose source or destination is
-! vector-subscripted, and rejects one of zero length: every remote
-! read here is a contiguous section of positive length into a
-! contiguous vector.
+! The runtime. Every movement between images is the template's: the
+! shares' traffic, and the terms passed to their owners (passed_terms)
+! named to them (received) and copied along a share of their own.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -126,13 +122,12 @@ module operation_exchange
 
   use util_precision       , only : dp
   use iso_fortran_env      , only : int64
-  use view_directed        , only : directed_graph
+  use view_directed        , only : directed_graph, SIDE_VERTEX
   use view_directed_stored , only : stored_directed_graph
   use view_directed_product, only : product_graph, FIRST_FACTOR
-  use relation_share_whole   , only : share_whole_relation
   use transform_partitioner, only : prescribed_partitioner
-  use transform_correspondence, only : correspondence_transfer, disassembly, assembly
-  use relation_correspondence , only : many_to_one, one_to_one
+  use transform_correspondence, only : disassembly, assembly
+  use relation_correspondence , only : correspondence, many_to_one, one_to_one, received, identity
   use map_set                 , only : finite_set
   use map_set_representation  , only : listed_set_representation
   use operation_traversal  , only : traversal, TRAVERSAL_LEVEL
@@ -171,6 +166,11 @@ module operation_exchange
      type(one_to_one)            :: itself
      integer, allocatable :: owned(:)
 
+     ! A member named on every image, and this image's one member onto
+     ! it, along which a vector every image forms is summed, or its
+     ! largest entry found, over the images
+     type(one_to_one) :: over_images
+
      ! Of a part: the whole's index of each entry, owned first
      integer, allocatable :: whole_index(:)
 
@@ -195,14 +195,13 @@ module operation_exchange
      ! forms it (replicated): its restriction and assembly the identity
      logical :: identity = .false.
 
-     ! Of a part: the coupling of the whole's points, a graph on the
-     ! points, the part's points cut from it, and the relation the cut
-     ! wrote between them
+     ! Of a part: the part's points cut from the coupling of the
+     ! whole's, a graph on the points whose vertices are a share of the
+     ! whole's points
      type(stored_directed_graph) :: part_points
 
      ! The whole's points, named as a set: their identity and count
      type(finite_set) :: whole_points
-     type(share_whole_relation)    :: rel
 
      ! Of a part: the colour of each of its blocks in the colouring of
      ! the whole blocks, and the number of colours
@@ -245,6 +244,7 @@ module operation_exchange
      procedure :: num_part_points
      procedure :: copied_entries
      procedure :: whole_point
+     procedure :: places
      procedure :: restricted
      procedure :: restriction
      procedure :: assembled
@@ -259,11 +259,6 @@ module operation_exchange
   interface exchange
      module procedure create
   end interface exchange
-
-  ! The terms an image passes to its neighbours' owners (passed_terms):
-  ! its neighbours, where each one's terms begin, and the terms, three
-  ! entries each, written by every image and read by its neighbours
-  real(dp), allocatable :: passed_box(:)[:]
 
 contains
 
@@ -301,8 +296,9 @@ contains
     this % unknowns = stored_directed_graph(size(owner), tails=[integer ::], heads=[integer ::])
     this % itself   = one_to_one(of=[(i, i = 1, size(owner))], &
          & from=finite_set(this % unknowns % vertex_set(), size(owner)), &
-         & to=finite_set(this % unknowns % vertex_set(), size(owner)))
+         & to=finite_set(this % unknowns % vertex_set(), size(owner), everywhere=.true.))
     this % owned    = pack([(i, i = 1, size(owner))], this % is_owned)
+    this % over_images = identity(1, everywhere=.true.)
 
   end function create
 
@@ -341,6 +337,7 @@ contains
     local % part_members = listed_set_representation(local % whole_index)
     local % entry_owner  = spread(1, 1, n)
     allocate(local % neighbours(0))
+    local % over_images  = identity(1, everywhere=.true.)
 
   end function replicated
 
@@ -380,8 +377,7 @@ contains
     type(stored_directed_graph)        :: blocks
     type(product_graph)                :: unknowns
     type(prescribed_partitioner)       :: cut
-    type(share_whole_relation)         :: rel
-    class(directed_graph), allocatable :: cut_part
+    type(stored_directed_graph), allocatable :: cut_part
     integer, allocatable               :: block_owner(:)
     logical, allocatable               :: is_global(:)
     integer                            :: nb, w, i, b, j
@@ -417,26 +413,22 @@ contains
     allocate(is_global(nb), source=.false.)
     if (present(global_points)) is_global(global_points) = .true.
     if (present(halo_coupling)) then
-       call cut % partition_graph(unknowns % projection(halo_coupling, FIRST_FACTOR), cut_part, rel, &
+       call cut % partition_graph(unknowns % projection(halo_coupling, FIRST_FACTOR), cut_part, &
             & everywhere=pack([(i, i = 1, nb)], is_global))
     else
-       call cut % partition_graph(blocks, cut_part, rel)
+       call cut % partition_graph(blocks, cut_part)
     end if
 
     ! The part made from its own points alone
-    select type (cut_part)
-    type is (stored_directed_graph)
-       local = part_of_points(cut_part, rel, finite_set(blocks % vertex_set(), nb), w, &
-            & pack([(i, i = 1, nb)], is_global))
-    end select
+    local = part_of_points(cut_part, finite_set(blocks % vertex_set(), nb), w, pack([(i, i = 1, nb)], is_global))
 
   end function part
 
   !===================================================================!
   ! Returns the part of this image made from its own
   ! points alone: the graph of its points, owned first and the halo
-  ! after, each point's whole point and owner (the relation the cut
-  ! wrote), the whole's points as a set, the width of a point's tuple,
+  ! after, its vertices a share of the whole's points, each point's
+  ! whole point and owner, the whole's points as a set, the width of a point's tuple,
   ! and the global points (global_place). Nothing the length of the
   ! whole is read or stored, and the images that communicate are the
   ! neighbours, but for the reductions of a few entries the colouring,
@@ -446,15 +438,14 @@ contains
   ! two adjacent points of one colour, the global points of colour 1,
   ! read first. The colours are ordered by the levels of each part's
   ! own coupling, the pairs (level, colour) that occur on any image
-  ! numbered alike on every image. The segments order their points by
-  ! colour and by whole point on both sides, and each image checks of
-  ! each neighbour that it receives what the neighbour sends.
+  ! numbered alike on every image. The shares order their points by
+  ! colour, and the template checks of each neighbour that an image
+  ! receives what the neighbour sends.
   !===================================================================!
 
-  function part_of_points(graph, rel, whole_points, width, global_points) result(local)
+  function part_of_points(graph, whole_points, width, global_points) result(local)
 
     type(stored_directed_graph), intent(in) :: graph
-    type(share_whole_relation) , intent(in) :: rel
     type(finite_set)           , intent(in) :: whole_points
     integer                    , intent(in) :: width
     integer                    , intent(in) :: global_points(:)
@@ -466,20 +457,22 @@ contains
     integer, allocatable               :: point(:), owner(:), colour(:), level(:), heads(:), tails(:)
     logical, allocatable               :: is_global(:), within(:)
     type(listed_set_representation)    :: globals
-    integer                            :: n, owned_points, i, j, e, t, h, w
+    type(finite_set)                   :: share
+    integer                            :: n, owned_points, i, j, e, t, h, w, most(1)
 
     w = width
     n = graph % num_vertices()
     local % image        = this_image()
     local % images       = num_images()
     local % width        = w
-    local % whole_points = whole_points
-    local % rel          = rel
+    local % whole_points = finite_set(whole_points % identity(), whole_points % num_members(), everywhere=.true.)
     local % part_points  = graph
+    local % over_images  = identity(1, everywhere=.true.)
 
     ! Each point's whole point and owner, and the global points among them
-    point   = [(rel % global_vertex_index(i), i = 1, n)]
-    owner   = [(rel % vertex_owner_part(i), i = 1, n)]
+    share   = graph % share(SIDE_VERTEX)
+    point   = share % whole_members()
+    owner   = share % owners(graph % id())
     globals = listed_set_representation(global_points)
     is_global = [(globals % has(point(i)), i = 1, n)]
     owned_points = count(owner == local % image)
@@ -489,12 +482,7 @@ contains
 
     ! The part's unknowns, a point's tuple after another, each the
     ! whole's unknown of the same pair
-    allocate(local % whole_index(n * w))
-    do i = 1, n
-       do j = 1, w
-          local % whole_index((i - 1) * w + j) = (point(i) - 1) * w + j
-       end do
-    end do
+    local % whole_index  = [(((point(i) - 1) * w + j, j = 1, w), i = 1, n)]
     local % is_owned     = [((owner(i) == local % image, j = 1, w), i = 1, n)]
     local % entry_owner  = [((owner(i), j = 1, w), i = 1, n)]
     local % part_members = listed_set_representation(local % whole_index)
@@ -524,8 +512,8 @@ contains
     call levelled % integer_vector(level)
     colour = numbered_alike(local, owner, level, colour)
     local % block_colour = colour
-    local % num_colours  = maxval([colour, 1])
-    call co_max(local % num_colours)
+    call local % over_images % maximum([maxval([colour, 1])], into=most)
+    local % num_colours  = most(1)
 
     ! A colour read later: an edge between two parts whose head is of a
     ! later colour than its tail, and the global points', read by every
@@ -540,29 +528,12 @@ contains
        if (colour(h) > colour(t)) local % later(colour(t)) = .true.
     end do
     if (any(is_global)) local % later(1) = .true.
-    call later_of_every_image(local % later)
+    call local % over_images % any([local % later], into=local % later)
 
     ! The shares by the final colours
     call colour_shares(local, point, owner, is_global, colour)
 
   end function part_of_points
-
-  !===================================================================!
-  ! Returns whether each colour is read later on any image: a vector of
-  ! one entry a colour reduced over every image
-  !===================================================================!
-
-  subroutine later_of_every_image(later)
-
-    logical, intent(inout) :: later(:)
-
-    integer, allocatable :: flag(:)
-
-    flag = merge(1, 0, later)
-    call co_max(flag)
-    later = flag == 1
-
-  end subroutine later_of_every_image
 
   !===================================================================!
   ! Returns a colouring of the part's points made by the images
@@ -585,7 +556,7 @@ contains
 
     integer , allocatable :: adjacent(:), taken(:)
     real(dp), allocatable :: x(:)
-    integer               :: n, i, k, c, remaining, w
+    integer               :: n, i, k, c, remaining(1), w
     logical               :: ready
 
     n = size(point)
@@ -619,9 +590,8 @@ contains
        call local % gather(x)
        colour = [(nint(x((i - 1) * w + 1)), i = 1, n)]
        where (is_global) colour = 1
-       remaining = count(owner == local % image .and. colour == 0)
-       call co_max(remaining)
-       if (remaining == 0) exit
+       call local % over_images % maximum([count(owner == local % image .and. colour == 0)], into=remaining)
+       if (remaining(1) == 0) exit
     end do
 
   contains
@@ -652,21 +622,23 @@ contains
     integer       , intent(in)    :: owner(:), level(:), colour(:)
     integer, allocatable          :: ordered(:)
 
-    integer , allocatable :: occurs(:,:)
+    integer , allocatable :: occurs(:,:), flat(:)
     real(dp), allocatable :: x(:)
-    integer               :: n, i, k, l, c, nl, nc, w
+    integer               :: n, i, k, l, c, nl, nc, w, most(1)
 
     n  = size(owner)
     w  = local % width
-    nl = maxval([level, 1])
-    nc = maxval([colour, 1])
-    call co_max(nl)
-    call co_max(nc)
+    call local % over_images % maximum([maxval([level, 1])], into=most)
+    nl = most(1)
+    call local % over_images % maximum([maxval([colour, 1])], into=most)
+    nc = most(1)
     allocate(occurs(nl, nc), source=0)
     do i = 1, n
        if (owner(i) == local % image) occurs(max(level(i), 1), colour(i)) = 1
     end do
-    call co_max(occurs)
+    flat = reshape(occurs, [nl * nc])
+    call local % over_images % maximum([flat], into=flat)
+    occurs = reshape(flat, [nl, nc])
     k = 0
     do l = 1, nl
        do c = 1, nc
@@ -690,9 +662,9 @@ contains
 
   !===================================================================!
   ! States a part's shares by colour: its neighbours, the owners of its
-  ! halo; its points ordered by colour and whole point; and of each
-  ! range of colours, the share of their points, each with its whole
-  ! point and owner, onto itself. A global point is owned by every
+  ! halo; its points ordered by colour, the fibres of the colouring;
+  ! and of each range of colours, the share of their points, each with
+  ! its whole point and owner, onto itself. A global point is owned by every
   ! part in the shares: its value passes by a reduction over every
   ! image (global_refreshed), never as traffic to a neighbour.
   !===================================================================!
@@ -705,20 +677,17 @@ contains
 
     type(stored_directed_graph) :: name
     type(finite_set)            :: share
+    type(many_to_one)           :: of_colour
     integer, allocatable        :: members(:), share_owner(:)
-    integer                     :: nc, c, c1, c2, m, i
+    integer                     :: nc, c, c1, c2, m, i, most(1)
 
-    nc = maxval([colour, 1])
-    call co_max(nc)
+    call local % over_images % maximum([maxval([colour, 1])], into=most)
+    nc = most(1)
     local % num_colours = nc
     local % neighbours  = unique_ascending(pack(owner, owner /= local % image .and. .not. is_global))
-    local % by_colour   = order_by_colour_and_point(colour, point)
-    if (allocated(local % colour_first)) deallocate(local % colour_first)
-    allocate(local % colour_first(nc + 1))
-    local % colour_first(1) = 1
-    do c = 1, nc
-       local % colour_first(c + 1) = local % colour_first(c) + count(colour == c)
-    end do
+    of_colour = many_to_one(of=colour, from=size(colour), to=nc)
+    local % colour_first = of_colour % preimage_first([(c, c = 1, nc + 1)])
+    local % by_colour    = of_colour % source_at([(i, i = 1, size(colour))])
     share_owner = merge(local % image, owner, is_global)
     if (allocated(local % range_itself)) deallocate(local % range_itself)
     allocate(local % range_itself(nc * (nc + 1) / 2))
@@ -795,31 +764,6 @@ contains
 
   end function unique_ascending
 
-  !===================================================================!
-  ! Returns the points in the order of colour, then of whole point
-  !===================================================================!
-
-  pure function order_by_colour_and_point(colour, point) result(order)
-
-    integer, intent(in)  :: colour(:), point(:)
-    integer, allocatable :: order(:)
-
-    type(listed_set_representation) :: of_colour
-    integer, allocatable            :: members(:)
-    integer                         :: c, i
-
-    ! Colour by colour, the points of each by the listed set's order
-    allocate(order(0))
-    if (size(point) == 0) return
-    do c = minval(colour), maxval(colour)
-       members = pack([(i, i = 1, size(point))], colour == c)
-       if (size(members) == 0) cycle
-       of_colour = listed_set_representation(point(members))
-       order     = [order, members(of_colour % ascending_order())]
-    end do
-
-  end function order_by_colour_and_point
-
 
   !===================================================================!
   ! Gathers a vector. Of the whole, by one sum over the images of the
@@ -844,23 +788,12 @@ contains
     real(dp), intent(inout), optional :: summed_into(:)
     real(dp), intent(in)   , optional :: factor
 
-    real(dp), allocatable     :: segment(:)
-    type(assembly)            :: accumulate
-    type(stored_field)        :: vector, owned
-    class(field), allocatable :: whole
-    integer               :: c1, c2
+    integer :: c1, c2
 
+    ! Of the whole, the owned entries assembled over the images
     if (this % images == 1) return
     if (.not. allocated(this % whole_index)) then
-       ! The owned entries, counted once across the images: their mean
-       ! with the proportions one where owned and zero elsewhere
-       vector = stored_field('unknowns', this % unknowns % vertex_set(), size(x))
-       call vector % set_real_vector(x)
-       owned  = stored_field('proportions', this % unknowns % vertex_set(), size(x))
-       call owned % set_real_vector(merge(1.0_dp, 0.0_dp, this % is_owned))
-       call accumulate % mean(vector, into=whole, connectivity=this % itself, proportions=owned)
-       call whole % real_vector(segment)
-       x = segment
+       x = this % assembled(x)
        return
     end if
     c1 = 1
@@ -899,33 +832,10 @@ contains
     colour = this % block_colour((this % global_place - 1) / this % width + 1)
     if (.not. any(colour >= c1 .and. colour <= c2)) return
     values = merge(x(this % global_place), 0.0_dp, this % global_owner == this % image)
-    call co_sum(values)
+    call this % over_images % sum([values], into=values, proportions=[1.0_dp])
     x(this % global_place) = values
 
   end subroutine global_refreshed
-
-  !===================================================================!
-  ! Reads the entries first..last of the box on the image into the
-  ! leading entries of segment. The box is an allocatable dummy
-  ! argument: gfortran 15 stops with an internal error compiling a
-  ! remote read of a module coarray named directly in a module
-  ! procedure, and the remote image faults reading through an
-  ! assumed-shape dummy.
-  !
-  !      box on image i:   [ . . . x x x x . . ]
-  !                              first   last
-  !      segment:          [ x x x x . . . ]
-  !===================================================================!
-
-  subroutine read_remote(box, first, last, image, segment)
-
-    real(dp), allocatable, intent(in) :: box(:)[:]
-    integer , intent(in)    :: first, last, image
-    real(dp), intent(inout) :: segment(:)
-
-    segment(1:last - first + 1) = box(first:last)[image]
-
-  end subroutine read_remote
 
   !===================================================================!
   ! Returns the count of the part's points, the owned first
@@ -973,8 +883,9 @@ contains
   end function copied_entries
 
   !===================================================================!
-  ! Returns the whole's point that the part's point i is, the relation
-  ! the cut wrote read forward
+  ! Returns the whole's point that the part's point i is, read from
+  ! the whole's unknown of its tuple's first component; of the whole,
+  ! the point itself
   !===================================================================!
 
   integer function whole_point(this, i)
@@ -982,13 +893,14 @@ contains
     class(exchange), intent(in) :: this
     integer        , intent(in) :: i
 
-    whole_point = this % rel % global_vertex_index(i)
+    whole_point = i
+    if (allocated(this % whole_index)) whole_point = (this % whole_index((i - 1) * this % width + 1) - 1) / this % width + 1
 
   end function whole_point
 
   !===================================================================!
   ! Returns the many-to-one correspondence of the part's points to the
-  ! whole's, the one the cut wrote: each part point's image its whole
+  ! whole's, the share the cut wrote: each part point's image its whole
   ! point
   !===================================================================!
 
@@ -997,11 +909,10 @@ contains
     class(exchange), intent(in) :: this
     type(many_to_one)           :: along
 
-    integer :: point
+    type(finite_set) :: share
 
-    along = many_to_one(of=[(this % rel % global_index(point, .true.), point = 1, this % part_points % num_vertices())], &
-         & from=finite_set(this % part_points % vertex_set(), this % part_points % num_vertices()), &
-         & to=this % whole_points)
+    share = this % part_points % share(SIDE_VERTEX)
+    along = many_to_one(of=share % whole_members(), from=share, to=this % whole_points)
 
   end function part_in_whole
 
@@ -1059,11 +970,11 @@ contains
   end function restriction
 
   !===================================================================!
-  ! Returns the whole vector of the parts' owned entries: each part's
-  ! vector a field on its points, assembled into the whole's points in
-  ! accordance with the correspondence the cut wrote and the
-  ! proportions, one for an owned point and zero for a halo point, the
-  ! assembly summing over the images
+  ! Returns the whole vector of the owned entries: each part's vector a
+  ! field on its points, assembled into the whole's points in
+  ! accordance with the correspondence the cut wrote, or of the whole
+  ! along its unknowns onto themselves, the proportions one for an
+  ! owned entry and zero elsewhere, the assembly summing over the images
   !===================================================================!
 
   function assembled(this, x) result(y)
@@ -1072,30 +983,38 @@ contains
     real(dp)             , intent(in) :: x(:)
     real(dp), allocatable             :: y(:)
 
-    type(disassembly)                           :: disassemble
-    class(correspondence_transfer), allocatable :: assemble
-    type(stored_field)                          :: local, proportions
-    class(field), allocatable                   :: whole
-    integer                                     :: point
+    type(assembly)                     :: assemble
+    class(correspondence), allocatable :: along
+    type(finite_set)                   :: parts
+    type(stored_field)                 :: local, proportions
+    class(field), allocatable          :: whole
+    real(dp), allocatable              :: owned(:)
 
     if (this % identity) then
        y = x
        return
     end if
-    local = stored_field('unknowns', this % part_points % vertex_set(), this % part_points % num_vertices(), &
-         & num_components=this % width)
+
+    ! Of a part, its points in the whole's, one for a point it owns and
+    ! zero for its halo; of the whole, its unknowns onto themselves
+    if (allocated(this % whole_index)) then
+       allocate(along, source=part_in_whole(this))
+       parts = along % domain()
+       owned = merge(1.0_dp, 0.0_dp, parts % owners(this % image) == this % image)
+    else
+       allocate(along, source=this % itself)
+       owned = merge(1.0_dp, 0.0_dp, this % is_owned)
+    end if
+
+    ! The vector a field on the parts, assembled into the whole, the
+    ! assembly summing over the images itself
+    parts = along % domain()
+    local = stored_field('unknowns', parts % identity(), parts % num_members(), &
+         & num_components=merge(this % width, 1, allocated(this % whole_index)))
     call local % set_real_vector(x)
-
-    ! The proportions: one for a point this part owns, zero for its halo
-    proportions = stored_field('proportions', this % part_points % vertex_set(), this % part_points % num_vertices())
-    call proportions % set_real_vector([(merge(1.0_dp, 0.0_dp, .not. this % rel % has_part_relation() .or. &
-         & this % rel % owner_part(point, .true.) == this % rel % part_id()), &
-         & point = 1, this % part_points % num_vertices())])
-
-    ! The assembly, the converse of the disassembly, summing over the
-    ! images itself
-    assemble = disassemble % converse()
-    call assemble % apply(local, into=whole, connectivity=part_in_whole(this), proportions=proportions)
+    proportions = stored_field('proportions', parts % identity(), parts % num_members())
+    call proportions % set_real_vector(owned)
+    call assemble % apply(local, into=whole, connectivity=along, proportions=proportions)
     call whole % real_vector(y)
 
   end function assembled
@@ -1146,9 +1065,9 @@ contains
   ! this part owns, here, and in the rows of its halo, which their
   ! owners state. Each part retains the terms of the rows it owns,
   ! passes the terms of each column of its halo to the column's owner,
-  ! every term by its whole unknowns, by one sum over the images, and
-  ! receives the terms of its own columns in the rows of its halo; a
-  ! term of a row it does not own is not its own, and is dropped. The
+  ! every term by its whole unknowns (passed_terms), and receives the
+  ! terms of its own columns in the rows of its halo; a term of a row
+  ! it does not own is not its own, and is dropped. The
   ! transpose of the operator, its pattern reversed, then has every
   ! term of each row the part owns.
   !
@@ -1203,7 +1122,7 @@ contains
   ! parts state terms of one row, each the terms it forms (a join whose
   ! parts lie on several images): each part passes its terms of the
   ! rows of its halo to the rows' owners, every term by its whole
-  ! unknowns, by one sum over the images, and retains the terms of the
+  ! unknowns (passed_terms), and retains the terms of the
   ! rows it owns with those it receives, in its numbering. The dual of
   ! the gather: the gather passes an owned value to the halos that read
   ! it, this passes the halos' terms of a row to its owner.
@@ -1278,7 +1197,7 @@ contains
     if (allocated(this % global_place)) then
        if (size(this % global_place) > 0) then
           segment = merge(0.0_dp, r(this % global_place), this % global_owner == this % image)
-          call co_sum(segment)
+          call this % over_images % sum([segment], into=segment, proportions=[1.0_dp])
           where (this % global_owner == this % image) r(this % global_place) = r(this % global_place) + segment
        end if
     end if
@@ -1347,7 +1266,7 @@ contains
     ! quantity, every image a holder of its terms, so that its partial
     ! sums are reduced over every image, a vector of one entry a summed
     ! row and not of the whole's length
-    call co_sum(partial)
+    call this % over_images % sum([partial], into=partial, proportions=[1.0_dp])
     if (present(factor)) partial = factor * partial
     do e = 1, size(this % summed_row)
        if (this % summed_row(e) > 0) y(this % summed_row(e)) = y(this % summed_row(e)) + partial(e)
@@ -1356,17 +1275,18 @@ contains
   end subroutine add_summed_rows
 
   !===================================================================!
-  ! Passes terms to their owners through the neighbours alone: each
-  ! term (row, column, weight) to the image given, a neighbour; returns
-  ! the terms this image's neighbours pass to it, in the order of the
-  ! neighbours and of each one's terms. Each image writes its
-  ! neighbours, where each one's terms begin and the terms to its box;
-  ! each reads, of each neighbour, the terms that neighbour wrote for
-  ! it. Every image calls it at once: the box is sized by the largest
-  ! length over the images, the one scalar reduced over all of them.
+  ! Passes terms to their owners: each term (row, column, weight) to the
+  ! image given, a neighbour or the owner of a global point; returns the
+  ! terms other images pass to this one, in the order of their senders
+  ! and of each one's terms. Each term is a member of its own, numbered
+  ! uniquely over the images; the members each image receives are named
+  ! to it (received), and the terms copied from their senders along the
+  ! share of the terms sent and those arriving. Every image calls it at
+  ! once; each call forms a share of its own, whose traffic the template
+  ! forms at its first transfer.
   !
-  !      box of image k    nn | neighbours(1:nn) | first(1:nn + 1) |
-  !                        terms for neighbour 1 | ... (3 entries each)
+  !      sender p    sent [t1 t2 t3] to [q q r]
+  !      image q     arriving [t1 t2], owned by p, copied from p
   !===================================================================!
 
   subroutine passed_terms(this, owners, rows, columns, weights, received_rows, received_columns, received_weights)
@@ -1377,129 +1297,50 @@ contains
     integer , allocatable, intent(out) :: received_rows(:), received_columns(:)
     real(dp), allocatable, intent(out) :: received_weights(:)
 
-    real(dp), allocatable :: header(:), values(:)
-    integer , allocatable :: count_of(:), first(:), at(:)
-    logical , allocatable :: neighbouring(:)
-    integer               :: nn, k, kk, e, j, needed, remote_nn, a, b, t
+    type(stored_directed_graph)     :: sent_name, share_name
+    type(finite_set)                :: sent, arriving, share
+    type(listed_set_representation) :: arrived
+    type(disassembly)               :: copying
+    type(stored_field)              :: records
+    class(field), allocatable       :: moved
+    integer , allocatable           :: ids(:)
+    real(dp), allocatable           :: v(:)
+    integer                         :: n, m, k, most(1)
 
-    nn = size(this % neighbours)
+    n = size(owners)
     allocate(received_rows(0), received_columns(0), received_weights(0))
     if (this % images == 1) return
 
-    ! A term for an image that is not a neighbour, of a global point,
-    ! passed by a reduction over every image (global_terms)
-    neighbouring = [(any(this % neighbours == owners(e)), e = 1, size(owners))]
-    call global_terms(this, pack(owners, .not. neighbouring), pack(rows, .not. neighbouring), &
-         & pack(columns, .not. neighbouring), pack(weights, .not. neighbouring), &
-         & received_rows, received_columns, received_weights)
+    ! Each term a member of its own, numbered uniquely over the images,
+    ! sent to the owner given; none passed where no image has a term
+    call this % over_images % maximum([n], into=most)
+    if (most(1) == 0) return
+    ids = [((this % image - 1) * most(1) + k, k = 1, n)]
+    sent_name = stored_directed_graph(n, tails=[integer ::], heads=[integer ::])
+    sent      = finite_set(sent_name % vertex_set(), n, whole=ids, owners=owners)
+    arriving = received(sent, owners)
+    m        = arriving % num_members()
 
-    ! The terms for each neighbour, counted, then where each begins
-    allocate(count_of(nn), source=0)
-    do e = 1, size(owners)
-       if (.not. neighbouring(e)) cycle
-       kk = findloc(this % neighbours, owners(e), dim=1)
-       count_of(kk) = count_of(kk) + 1
-    end do
-    allocate(first(nn + 1))
-    first(1) = 2 + nn + (nn + 1)
-    do kk = 1, nn
-       first(kk + 1) = first(kk) + 3 * count_of(kk)
-    end do
+    ! The share of the terms sent, owned here, and of those arriving,
+    ! owned by their senders, each term's row, column and weight
+    share_name = stored_directed_graph(n + m, tails=[integer ::], heads=[integer ::])
+    share      = finite_set(share_name % vertex_set(), n + m, whole=[ids, arriving % whole_members()], &
+         & owners=[spread(this % image, 1, n), arriving % owners(this % image)])
+    records = stored_field('terms', share % identity(), n + m, num_components=3)
+    call records % set_real_vector([[(real(rows(k), dp), real(columns(k), dp), weights(k), k = 1, n)], &
+         & spread(0.0_dp, 1, 3 * m)])
 
-    ! The box sized by the longest over the images
-    needed = first(nn + 1) - 1
-    call co_max(needed)
-    if (allocated(passed_box)) then
-       if (size(passed_box) < needed) deallocate(passed_box)
-    end if
-    if (.not. allocated(passed_box)) allocate(passed_box(needed)[*])
-
-    ! This image's neighbours, where each one's terms begin, the terms
-    passed_box(1) = real(nn, dp)
-    if (nn > 0) then
-       passed_box(2:1 + nn)               = real(this % neighbours, dp)
-       passed_box(2 + nn:2 + nn + nn)     = real(first, dp)
-    end if
-    at = first(1:nn)
-    do e = 1, size(owners)
-       if (.not. neighbouring(e)) cycle
-       kk = findloc(this % neighbours, owners(e), dim=1)
-       passed_box(at(kk):at(kk) + 2) = [real(rows(e), dp), real(columns(e), dp), weights(e)]
-       at(kk) = at(kk) + 3
-    end do
-    if (nn > 0) sync images(this % neighbours)
-
-    ! Of each neighbour, the terms it wrote for this image
-    allocate(header(size(passed_box)), values(size(passed_box)))
-    do kk = 1, nn
-       k = this % neighbours(kk)
-       call read_remote(passed_box, 1, 1, k, header)
-       remote_nn = nint(header(1))
-       call read_remote(passed_box, 2, 2 + 2 * remote_nn, k, header)
-       j = findloc(nint(header(1:remote_nn)), this % image, dim=1)
-       if (j == 0) error stop 'operation_exchange: a neighbour does not name this image among its neighbours'
-       a = nint(header(remote_nn + j))
-       b = nint(header(remote_nn + j + 1)) - 1
-       if (b < a) cycle
-       call read_remote(passed_box, a, b, k, values)
-       do t = 1, (b - a + 1) / 3
-          received_rows    = [received_rows, nint(values(3 * t - 2))]
-          received_columns = [received_columns, nint(values(3 * t - 1))]
-          received_weights = [received_weights, values(3 * t)]
-       end do
-    end do
-
-    ! Every neighbour read before the box is written again
-    if (nn > 0) sync images(this % neighbours)
+    ! The terms arriving copied from their senders, ordered by their
+    ! numbers: by sender, then by each one's order
+    arrived = listed_set_representation(arriving % whole_members())
+    call copying % copy(records, into=moved, connectivity=many_to_one(of=n + arrived % ascending_order(), &
+         & from=finite_set(m), to=share))
+    call moved % real_vector(v)
+    received_rows    = nint(v(1::3))
+    received_columns = nint(v(2::3))
+    received_weights = v(3::3)
 
   end subroutine passed_terms
-
-  !===================================================================!
-  ! Passes terms to owners that are not neighbours, the terms of the
-  ! global points' rows and columns, by a reduction over every image:
-  ! their number first, a scalar, and only where some image has any,
-  ! each image's terms in a segment of its own, in the order of the
-  ! images; each image retains those for it. Every image calls it at
-  ! once. Appends to the terms received.
-  !===================================================================!
-
-  subroutine global_terms(this, owners, rows, columns, weights, received_rows, received_columns, received_weights)
-
-    class(exchange)      , intent(in)    :: this
-    integer              , intent(in)    :: owners(:), rows(:), columns(:)
-    real(dp)             , intent(in)    :: weights(:)
-    integer , allocatable, intent(inout) :: received_rows(:), received_columns(:)
-    real(dp), allocatable, intent(inout) :: received_weights(:)
-
-    integer , allocatable :: count_of(:), to(:), passed_row(:), passed_column(:)
-    real(dp), allocatable :: passed_weight(:)
-    logical , allocatable :: addressed(:)
-    integer               :: total, own, first
-
-    total = size(owners)
-    call co_sum(total)
-    if (total == 0) return
-    own = size(owners)
-    allocate(count_of(this % images), source=0)
-    count_of(this % image) = own
-    call co_sum(count_of)
-    first = sum(count_of(1:this % image - 1))
-    allocate(to(total), passed_row(total), passed_column(total), source=0)
-    allocate(passed_weight(total), source=0.0_dp)
-    to(first + 1:first + own)            = owners
-    passed_row(first + 1:first + own)    = rows
-    passed_column(first + 1:first + own) = columns
-    passed_weight(first + 1:first + own) = weights
-    call co_sum(to)
-    call co_sum(passed_row)
-    call co_sum(passed_column)
-    call co_sum(passed_weight)
-    addressed = to == this % image
-    received_rows    = [received_rows, pack(passed_row, addressed)]
-    received_columns = [received_columns, pack(passed_column, addressed)]
-    received_weights = [received_weights, pack(passed_weight, addressed)]
-
-  end subroutine global_terms
 
   !===================================================================!
   ! Returns the place in the part of each whole unknown given, zero for
@@ -1599,8 +1440,11 @@ contains
   real(dp) function total(this, s)
     class(exchange), intent(in) :: this
     real(dp)       , intent(in) :: s
+    real(dp) :: sums(1)
     total = s
-    if (this % images > 1) call co_sum(total)
+    if (this % images == 1) return
+    call this % over_images % sum([s], into=sums, proportions=[1.0_dp])
+    total = sums(1)
   end function total
 
   !===================================================================!
@@ -1610,8 +1454,11 @@ contains
   real(dp) function maximum(this, s)
     class(exchange), intent(in) :: this
     real(dp)       , intent(in) :: s
+    real(dp) :: most(1)
     maximum = s
-    if (this % images > 1) call co_max(maximum)
+    if (this % images == 1) return
+    call this % over_images % maximum([s], into=most)
+    maximum = most(1)
   end function maximum
 
   !===================================================================!
@@ -1622,12 +1469,15 @@ contains
   subroutine summed_reals(this, a)
     class(exchange), intent(in)    :: this
     real(dp)       , intent(inout) :: a(..)
+    real(dp), allocatable :: sums(:)
     if (this % images == 1) return
     select rank (a)
     rank (1)
-       call co_sum(a)
+       call this % over_images % sum([a], into=a, proportions=[1.0_dp])
     rank (2)
-       call co_sum(a)
+       allocate(sums(size(a)))
+       call this % over_images % sum([a], into=sums, proportions=[1.0_dp])
+       a = reshape(sums, shape(a))
     rank default
        error stop 'operation_exchange: a sum over the images reads a vector or a matrix'
     end select
@@ -1636,7 +1486,8 @@ contains
   subroutine summed_integers(this, a)
     class(exchange), intent(in)    :: this
     integer        , intent(inout) :: a(:)
-    if (this % images > 1) call co_sum(a)
+    if (this % images == 1) return
+    call this % over_images % sum([a], into=a, proportions=[1.0_dp])
   end subroutine summed_integers
 
   !===================================================================!

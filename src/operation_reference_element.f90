@@ -161,7 +161,8 @@ module operation_reference_element
   use util_precision    , only : dp
   use util_factorisation, only : dense_factorisation
   use field_forms       , only : polynomial_form
-  use operation_grid    , only : gauss_node_weight
+  use operation_grid         , only : gauss_node_weight
+  use relation_correspondence, only : correspondence, many_to_one, many_to_many
 
   implicit none
 
@@ -169,7 +170,8 @@ module operation_reference_element
 
   public :: quadrature_rule, reference_element, element_table
   public :: CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID
-  public :: numbered_cells, mapped_point, conormal, composed_jets, taylor_indices, taylor_product, factorial_of
+  public :: numbered_cells, mapped_point, conormal, composed_jets, taylor_indices, taylor_product, taylor_pairs
+  public :: factorial_of
   public :: triangle_jet_basis
 
   ! The kinds of a cell, numbered as a mesh file numbers them
@@ -275,6 +277,10 @@ module operation_reference_element
      real(dp), allocatable   :: geometry_second(:,:,:)
      ! whether a geometry was given, by which every cell is mapped
      logical                 :: given_geometry = .false.
+     ! the multi-indices of the Taylor jets of the derivatives above the
+     ! second, and the pairs whose products they sum (taylor_pairs)
+     integer , allocatable   :: taylor_set(:,:)
+     type(many_to_many)      :: taylor_pairs
 
    contains
 
@@ -864,8 +870,9 @@ contains
     integer                , intent(out)           :: count
     integer , allocatable  , intent(out), optional :: support_size(:)
 
-    integer, allocatable :: key(:,:), order(:), scratch(:), sizes(:), cell_of(:), coefficient_of(:)
-    integer              :: nv, nf, ne, n, e, c, v, m, w, i, divisor
+    type(many_to_one)    :: by_entry
+    integer, allocatable :: key(:,:), order(:), sizes(:), cell_of(:), coefficient_of(:)
+    integer              :: nv, nf, ne, n, e, c, v, m, w, i, r, divisor, low
 
     ne = size(cell_vertices, 2)
     nv = size(cell_vertices, 1)
@@ -912,16 +919,17 @@ contains
        end associate
     end do
 
-    ! The keys sorted, by merging runs of rising length
+    ! The keys sorted, an entry at a time from the last, by the fibres
+    ! of each entry's values: a fibre's sources are in their own order,
+    ! so keys equal in an entry stay in the order the later entries set
     order = [(i, i = 1, n)]
-    allocate(scratch(n))
-    w = 1
-    do while (w < n)
-       do i = 1, n, 2 * w
-          call merged(i, min(i + w - 1, n), min(i + 2 * w - 1, n))
+    if (n > 0) then
+       do r = size(key, 1), 1, -1
+          low      = minval(key(r, :))
+          by_entry = many_to_one(of=key(r, order) - low + 1, from=n, to=maxval(key(r, :)) - low + 1)
+          order    = order(by_entry % source_at([(i, i = 1, n)]))
        end do
-       w = 2 * w
-    end do
+    end if
 
     allocate(global(nf, ne), source=0)
     if (present(support_size)) allocate(support_size(n))
@@ -936,30 +944,6 @@ contains
        if (present(support_size)) support_size(count) = sizes(order(i))
     end do
     if (present(support_size)) support_size = support_size(1:count)
-
-  contains
-
-    subroutine merged(lo, mid, hi)
-      integer, intent(in) :: lo, mid, hi
-      integer             :: a, b, k
-      a = lo
-      b = mid + 1
-      k = lo
-      do while (a <= mid .and. b <= hi)
-         if (precedes(key(:, order(b)), key(:, order(a)))) then
-            scratch(k) = order(b)
-            b = b + 1
-         else
-            scratch(k) = order(a)
-            a = a + 1
-         end if
-         k = k + 1
-      end do
-      scratch(k:k + mid - a) = order(a:mid)
-      k = k + mid - a + 1
-      scratch(k:k + hi - b) = order(b:hi)
-      order(lo:hi) = scratch(lo:hi)
-    end subroutine merged
 
   end subroutine numbered_cells
 
@@ -980,21 +964,6 @@ contains
     end do
     g = x
   end function greatest_divisor
-
-  !===================================================================!
-  ! Returns whether one key precedes another, compared entry by entry
-  !===================================================================!
-
-  pure logical function precedes(a, b)
-    integer, intent(in) :: a(:), b(:)
-    integer             :: k
-    precedes = .false.
-    do k = 1, size(a)
-       if (a(k) == b(k)) cycle
-       precedes = a(k) < b(k)
-       return
-    end do
-  end function precedes
 
   !===================================================================!
   ! Returns the number of vertices of the reference cell
@@ -1140,16 +1109,6 @@ contains
       end do
     end function monomial
 
-    ! the binomial coefficient
-    pure real(dp) function binomial(n, q)
-      integer, intent(in) :: n, q
-      integer             :: t
-      binomial = 1.0_dp
-      do t = 1, q
-         binomial = binomial * real(n - q + t, dp) / real(t, dp)
-      end do
-    end function binomial
-
   end function pyramid_members
 
   !===================================================================!
@@ -1261,6 +1220,14 @@ contains
     else
        table % geometry = reference_element(this % kind, 0)
        call jets_of(table % geometry, rule, table % geometry_value, table % geometry_slope, table % geometry_second)
+    end if
+
+    ! the Taylor jets of the derivatives above the second, once a table
+    if (size(beta, 1) == d .and. size(beta, 2) > 0) then
+       if (maxval(sum(beta, dim=1)) > 2) then
+          table % taylor_set   = taylor_indices(d, maxval(sum(beta, dim=1)))
+          table % taylor_pairs = taylor_pairs(table % taylor_set)
+       end if
     end if
 
   end function tabulated
@@ -1378,7 +1345,7 @@ contains
                  &map does not form'
          end if
          if (size(high) > 0) then
-            set = taylor_indices(d, maxval(sum(this % beta, dim=1)))
+            set = this % taylor_set
             allocate(basis_taylor(size(set, 2), nf), geometry_taylor(size(set, 2), ng), high_jet(size(high), nf))
          end if
          allocate(tangent_at(n, d), curvature_at(n, nh), low_jet(size(low), nf))
@@ -1393,7 +1360,8 @@ contains
                   basis_taylor(k, :)    = el % jet(rule % point(:, q), set(:, k)) / factorial_of(set(:, k))
                   geometry_taylor(k, :) = this % geometry % jet(rule % point(:, q), set(:, k)) / factorial_of(set(:, k))
                end do
-               call composed_jets(coordinates, basis_taylor, geometry_taylor, set, this % beta(:, high), high_jet)
+               call composed_jets(coordinates, basis_taylor, geometry_taylor, set, this % taylor_pairs, &
+                    & this % beta(:, high), high_jet)
                jet(high, :, q) = high_jet
             end if
             if (present(tangent)) tangent(:, :, q) = tangent_at
@@ -1662,31 +1630,76 @@ contains
   end function taylor_indices
 
   !===================================================================!
-  ! Returns the product of two Taylor jets of the multi-indices given,
-  ! truncated past the highest total order
+  ! Returns the pairs of a set of multi-indices whose sum is in the set:
+  ! the pair (i, j) at the source (i - 1) nk + j, i outer, to the place
+  ! of set(:, i) + set(:, j); built once a set, so that a product of
+  ! two Taylor jets truncated past the highest total order is an
+  ! assembly along it: d 1, top 1, (0)(0) -> (0), (0)(1), (1)(0) -> (1)
   !===================================================================!
 
-  pure function taylor_product(a, b, set) result(c)
+  pure function taylor_pairs(set) result(pairs)
 
-    real(dp), intent(in) :: a(:), b(:)
-    integer , intent(in) :: set(:,:)
-    real(dp)             :: c(size(a))
+    integer, intent(in) :: set(:,:)
+    type(many_to_many)  :: pairs
 
-    integer :: i, j, k, top
+    integer, allocatable :: of(:,:)
+    integer              :: i, j, k, nk, n
 
-    top = maxval(sum(set, dim=1))
-    c = 0.0_dp
-    do i = 1, size(a)
-       if (a(i) == 0.0_dp) cycle
-       do j = 1, size(b)
-          if (b(j) == 0.0_dp) cycle
-          if (sum(set(:, i)) + sum(set(:, j)) > top) cycle
-          do k = 1, size(set, 2)
-             if (all(set(:, k) == set(:, i) + set(:, j))) then
-                c(k) = c(k) + a(i) * b(j)
-                exit
-             end if
-          end do
+    nk = size(set, 2)
+    allocate(of(2, nk * nk))
+    n = 0
+    do i = 1, nk
+       do j = 1, nk
+          k = place_of(set(:, i) + set(:, j), set)
+          if (k == 0) cycle
+          n = n + 1
+          of(:, n) = [(i - 1) * nk + j, k]
+       end do
+    end do
+    pairs = many_to_many(of(:, 1:n), from=nk * nk, to=nk)
+
+  end function taylor_pairs
+
+  !===================================================================!
+  ! Returns the place of a multi-index among a set's, zero for none
+  !===================================================================!
+
+  pure integer function place_of(gamma, set) result(place)
+
+    integer, intent(in) :: gamma(:), set(:,:)
+
+    integer :: j
+
+    place = 0
+    do j = 1, size(set, 2)
+       if (all(set(:, j) == gamma)) then
+          place = j
+          return
+       end if
+    end do
+
+  end function place_of
+
+  !===================================================================!
+  ! Returns the product of two Taylor jets, truncated past the highest
+  ! total order: the products of their coefficients summed along the
+  ! pairs of the set (taylor_pairs), read from its index in place, so
+  ! that nothing is allocated; each sum in the order i, then j
+  !===================================================================!
+
+  pure function taylor_product(a, b, pairs) result(c)
+
+    real(dp)             , intent(in) :: a(:), b(:)
+    class(correspondence), intent(in) :: pairs
+    real(dp)                          :: c(size(a))
+
+    integer :: k, p, s
+
+    do k = 1, size(c)
+       c(k) = 0.0_dp
+       do p = pairs % preimage_first(k), pairs % preimage_first(k + 1) - 1
+          s    = pairs % source_at(p) - 1
+          c(k) = c(k) + a(s / size(b) + 1) * b(mod(s, size(b)) + 1)
        end do
     end do
 
@@ -1709,14 +1722,15 @@ contains
   ! Invalid input: a degenerate map.
   !===================================================================!
 
-  subroutine composed_jets(coordinates, basis, geometry, set, beta, jet)
+  subroutine composed_jets(coordinates, basis, geometry, set, pairs, beta, jet)
 
-    real(dp), intent(in)  :: coordinates(:,:), basis(:,:), geometry(:,:)
-    integer , intent(in)  :: set(:,:), beta(:,:)
-    real(dp), intent(out) :: jet(:,:)
+    real(dp)             , intent(in)  :: coordinates(:,:), basis(:,:), geometry(:,:)
+    integer              , intent(in)  :: set(:,:), beta(:,:)
+    class(correspondence), intent(in)  :: pairs
+    real(dp)             , intent(out) :: jet(:,:)
 
     real(dp), allocatable :: x(:,:), dxi(:,:), power(:,:), image(:,:), composed(:)
-    real(dp)              :: jacobian(3, 3), inverse(3, 3), determinant, factorial
+    real(dp)              :: jacobian(3, 3), inverse(3, 3), determinant
     integer               :: d, nk, top, k, a, r, i, c, b, m, from, kb
 
     d   = size(set, 1)
@@ -1726,7 +1740,7 @@ contains
     x = matmul(coordinates(1:d, :), transpose(geometry))
     jacobian = 0.0_dp
     do r = 1, d
-       jacobian(1:d, r) = x(:, place(unit_vector(r, d)))
+       jacobian(1:d, r) = x(:, place_of(unit_vector(r, d), set))
     end do
     call inverted(jacobian, d, inverse, determinant)
     if (abs(determinant) <= epsilon(1.0_dp) * maxval(abs(jacobian(1:d, 1:d)))**d) then
@@ -1737,7 +1751,7 @@ contains
     dxi = 0.0_dp
     do k = 1, d
        do a = 1, d
-          dxi(place(unit_vector(a, d)), k) = inverse(k, a)
+          dxi(place_of(unit_vector(a, d), set), k) = inverse(k, a)
        end do
     end do
     do m = 2, top
@@ -1745,7 +1759,7 @@ contains
        ! dx less the geometry's terms of the second order and above
        image = 0.0_dp
        do a = 1, d
-          image(place(unit_vector(a, d)), a) = 1.0_dp
+          image(place_of(unit_vector(a, d), set), a) = 1.0_dp
        end do
        do i = 1, nk
           if (sum(set(:, i)) < 2) cycle
@@ -1761,32 +1775,13 @@ contains
     do c = 1, size(basis, 2)
        composed = matmul(power, basis(:, c))
        do b = 1, size(beta, 2)
-          kb = place(beta(1:d, b))
-          factorial = 1.0_dp
-          do a = 1, d
-             do i = 2, beta(a, b)
-                factorial = factorial * real(i, dp)
-             end do
-          end do
+          kb = place_of(beta(1:d, b), set)
           jet(b, c) = 0.0_dp
-          if (kb > 0) jet(b, c) = factorial * composed(kb)
+          if (kb > 0) jet(b, c) = factorial_of(beta(1:d, b)) * composed(kb)
        end do
     end do
 
   contains
-
-    ! the place of a multi-index among set's, zero for none
-    pure integer function place(gamma)
-      integer, intent(in) :: gamma(:)
-      integer             :: j
-      place = 0
-      do j = 1, nk
-         if (all(set(:, j) == gamma)) then
-            place = j
-            return
-         end if
-      end do
-    end function place
 
     ! power(:, k) the jet of dxi^set(:, k), from the powers of lower
     ! total order times one parameter's jet
@@ -1796,8 +1791,8 @@ contains
       power(1, 1) = 1.0_dp
       do j = 2, nk
          q    = findloc(set(:, j) > 0, .true., dim=1)
-         from = place(set(:, j) - unit_vector(q, d))
-         power(:, j) = taylor_product(power(:, from), dxi(:, q), set)
+         from = place_of(set(:, j) - unit_vector(q, d), set)
+         power(:, j) = taylor_product(power(:, from), dxi(:, q), pairs)
       end do
     end subroutine powers
 
@@ -1817,6 +1812,19 @@ contains
        end do
     end do
   end function factorial_of
+
+  !===================================================================!
+  ! Returns the binomial coefficient of n over q, by its product
+  !===================================================================!
+
+  pure real(dp) function binomial(n, q)
+    integer, intent(in) :: n, q
+    integer             :: t
+    binomial = 1.0_dp
+    do t = 1, q
+       binomial = binomial * real(n - q + t, dp) / real(t, dp)
+    end do
+  end function binomial
 
   !===================================================================!
   ! Maps the jets of a basis at one point by a geometry, the chain rule
@@ -2198,16 +2206,6 @@ contains
          legendre = next
       end do
     end function legendre
-
-    ! the binomial coefficient of j over o
-    pure real(dp) function binomial(j, o)
-      integer, intent(in) :: j, o
-      integer             :: f
-      binomial = 1.0_dp
-      do f = 1, o
-         binomial = binomial * real(j - o + f, dp) / real(f, dp)
-      end do
-    end function binomial
 
   end function triangle_jet_basis
 

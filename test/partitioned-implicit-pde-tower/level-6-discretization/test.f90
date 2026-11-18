@@ -41,24 +41,23 @@ program partitioned_pde_level_6
   use graph_fractal        , only : graph
   use map_set_representation, only : counted_set_representation
   use map_set_store  , only : set_store
-  use view_directed, only : directed_graph
+  use view_directed, only : SIDE_VERTEX
   use field_calculus, only : field
   use view_directed_stored      , only : stored_directed_graph
   use field_stored, only : stored_field
   use transform_partitioner, only : linear_partitioner
-  use transform_assembler  , only : assembler
+  use transform_correspondence, only : assembly, disassembly
+  use relation_correspondence , only : many_to_one
+  use map_set                 , only : finite_set
   use operation_differential, only : differential_operator, &
        &                                        laplacian
   use shifted_laplacian_fixture, only : shifted_laplacian
 
-  use relation_share_whole, only : share_whole_relation
   implicit none
-  type(share_whole_relation) :: rel
 
   type(stored_directed_graph)        :: g
-  type(assembler)           :: a
   type(shifted_laplacian)   :: shifted
-  class(directed_graph), allocatable :: g1, g2
+  type(stored_directed_graph), allocatable :: g1, g2
   integer                   :: nfail
   type(set_store)     :: sets
 
@@ -73,7 +72,6 @@ program partitioned_pde_level_6
        & counted_set_representation(g % num_vertices()))
   call sets % bind(g % edge_set(), &
        & counted_set_representation(g % num_edges()))
-  a = assembler()
   call cut(g1, 1)
   call cut(g2, 2)
 
@@ -88,13 +86,13 @@ program partitioned_pde_level_6
 contains
   subroutine cut(part, k)
 
-    class(directed_graph), allocatable, intent(out) :: part
+    type(stored_directed_graph), allocatable, intent(out) :: part
     integer                  , intent(in)  :: k
 
     type(linear_partitioner) :: p
 
     p = linear_partitioner(num_parts=2, part=k)
-    call p % partition_graph(g, part, rel)
+    call p % partition_graph(g, part)
 
   end subroutine cut
   !===================================================================!
@@ -155,45 +153,34 @@ contains
   end subroutine check_transported_state
   subroutine one_transported_state(part, k, expect, nfail)
 
-    class(directed_graph), intent(in)    :: part
+    class(stored_directed_graph), intent(in) :: part
     integer     , intent(in)    :: k
     real(dp)    , intent(in)    :: expect(:)
     integer     , intent(inout) :: nfail
 
-    type(linear_partitioner)               :: p
+    type(disassembly)                      :: disassemble
     type(stored_field)                     :: q
     class(field), allocatable :: pd
     type(graph)  :: dom
     real(dp), allocatable           :: v(:)
     type(graph)               :: pvs
     character(len=1)                :: tag
-    type(share_whole_relation) :: rel
 
     write(tag,'(i1)') k
 
     q = stored_field('q star', g % vertex_set(), g % num_vertices())
     call q % set_real_vector(Q_EXACT)
 
-    p = linear_partitioner(num_parts=2, part=k)
-
-    ! The relation of THIS part, not whichever cut ran last.
-    select type (part)
-    type is (stored_directed_graph)
-       rel = part % whole_relation()
-    end select
-
-    call p % partition_data(rel, g, q, part, sets, pd)
+    ! Copied along the share of THIS part, not whichever cut ran last
+    call disassemble % copy(q, into=pd, connectivity=part_in_whole(part))
 
     dom = pd % domain()
     call pd % real_vector(v)
 
-    select type (part)
-    type is (stored_directed_graph)
-       pvs = part % vertex_set()
-       call report(dom % same_as(pvs), &
-            & "q" // tag // " lives on G" // tag // "'s whole vertex " // &
-            & "carrier - the overlap a stencil will read", nfail)
-    end select
+    pvs = part % vertex_set()
+    call report(dom % same_as(pvs), &
+         & "q" // tag // " is defined on G" // tag // "'s whole vertex " // &
+         & "carrier - the overlap a stencil will read", nfail)
 
     call report(size(v) .eq. size(expect) .and. &
          &      maxval(abs(v - expect)) < 1.0d-13, &
@@ -221,7 +208,7 @@ contains
   subroutine one_local_action(part, k, globals, expect_l, expect_a, &
        & halo_global_index, halo_action_value, global_action_value, nfail)
 
-    class(directed_graph), intent(in)    :: part
+    class(stored_directed_graph), intent(in) :: part
     integer     , intent(in)    :: k, globals(:), halo_global_index
     real(dp)    , intent(in)    :: expect_l(:), expect_a(:)
     real(dp)    , intent(in)    :: halo_action_value, global_action_value
@@ -237,7 +224,7 @@ contains
 
     write(tag,'(i1)') k
 
-    qp = local_state(part, k, sets)
+    qp = local_state(part)
 
     ! Every value is located through the part's OWN global map -
     ! never by array position - so a map inconsistency would show
@@ -321,7 +308,7 @@ contains
   subroutine check_perturbed_halo_action(part, k, halo_global_index, owned_global_index, &
        & before, after, nfail)
 
-    class(directed_graph), intent(in)    :: part
+    class(stored_directed_graph), intent(in) :: part
     integer     , intent(in)    :: k, halo_global_index, owned_global_index
     real(dp)    , intent(in)    :: before, after
     integer     , intent(inout) :: nfail
@@ -339,7 +326,7 @@ contains
     owned_position = position_of_global(part, owned_global_index)
 
     ! Unperturbed: the owned answer stands where it should.
-    qp = local_state(part, k, sets)
+    qp = local_state(part)
     call shifted % apply(part, shifted % bind([qp]), aq)
     call aq % real_vector(v)
     call report(abs(v(owned_position) - before) < 1.0d-12, &
@@ -360,7 +347,7 @@ contains
          & nfail)
 
     ! Restore, and the correct answer returns.
-    qp = local_state(part, k, sets)
+    qp = local_state(part)
     call shifted % apply(part, shifted % bind([qp]), aq)
     call aq % real_vector(v)
     call report(abs(v(owned_position) - before) < 1.0d-12, &
@@ -373,31 +360,21 @@ contains
   !===================================================================!
 
   ! q* transported onto this part - the overlap-complete local state.
-  type(stored_field) function local_state(part, k, sets) &
+  type(stored_field) function local_state(part) &
        & result(qp)
 
-    class(directed_graph)       , intent(in)    :: part
-    integer            , intent(in)    :: k
-    type(set_store)    , intent(inout) :: sets
+    class(stored_directed_graph), intent(in) :: part
 
-    type(linear_partitioner)               :: p
+    type(disassembly)                      :: disassemble
     type(stored_field)                     :: q
     class(field), allocatable :: pd
     real(dp), allocatable           :: v(:)
-    type(share_whole_relation) :: rel
 
     q = stored_field('q star', g % vertex_set(), g % num_vertices())
     call q % set_real_vector(Q_EXACT)
 
-    p = linear_partitioner(num_parts=2, part=k)
-
-    ! The relation of THIS part, not whichever cut ran last.
-    select type (part)
-    type is (stored_directed_graph)
-       rel = part % whole_relation()
-    end select
-
-    call p % partition_data(rel, g, q, part, sets, pd)
+    ! Copied along the share of THIS part, not whichever cut ran last
+    call disassemble % copy(q, into=pd, connectivity=part_in_whole(part))
 
     call pd % real_vector(v)
     qp = stored_field('local q', part % vertex_set(), part % num_vertices())
@@ -407,61 +384,65 @@ contains
   ! Apply A on a part and add its OWNED contribution into total.
   subroutine add_local_action(part, k, total)
 
-    class(directed_graph), intent(in)    :: part
+    class(stored_directed_graph), intent(in) :: part
     integer     , intent(in)    :: k
     real(dp)    , intent(inout) :: total(:)
 
-    type(stored_field)                     :: qp, aq_local
+    type(assembly)                         :: assemble
+    type(stored_field)                     :: qp, aq_local, owned
+    type(finite_set)                       :: share
     class(field), allocatable :: aq, fd
-    type(graph)  :: dom
     real(dp), allocatable           :: v(:)
-    integer , allocatable           :: mem(:)
-    integer                         :: i
-    type(share_whole_relation) :: rel
 
-    select type (part)
-    type is (stored_directed_graph)
-       rel = part % whole_relation()
-    end select
-
-    qp = local_state(part, k, sets)
+    qp = local_state(part)
     call shifted % apply(part, shifted % bind([qp]), aq)
     call aq % real_vector(v)
 
     aq_local = stored_field('A local', part % vertex_set(), part % num_vertices())
     call aq_local % set_real_vector(v)
 
-    ! The assembler is handed the relation of the part it gathers
-    ! from. It binds nothing.
-    call a % assemble_data(rel, part, aq_local, g, sets, fd)
-    dom = fd % domain()
+    ! The mean along the share of the part it gathers from, one at an
+    ! owned vertex and zero at a borrowed copy
+    share = part % share(SIDE_VERTEX)
+    owned = stored_field('owned', share % identity(), share % num_members())
+    call owned % set_real_vector(merge(1.0_dp, 0.0_dp, share % owners(part % id()) == part % id()))
+    call assemble % mean(aq_local, into=fd, connectivity=part_in_whole(part), proportions=owned)
     call fd % real_vector(v)
-
-       call sets % members_of(dom, mem)
-       do i = 1, size(mem)
-          total(mem(i)) = total(mem(i)) + v(sets % index_in(dom, mem(i)))
-       end do
+    total = total + v
 
   end subroutine add_local_action
   ! The local position holding this global member, or 0.
   integer function position_of_global(part, gm)
 
-    class(directed_graph), intent(in) :: part
+    class(stored_directed_graph), intent(in) :: part
     integer     , intent(in) :: gm
 
-    integer :: i
-    type(share_whole_relation) :: rel
+    integer, allocatable :: whole_vertex(:)
+    type(finite_set)     :: share
+    integer              :: i
 
+    share        = part % share(SIDE_VERTEX)
+    whole_vertex = share % whole_members()
     position_of_global = 0
-    select type (part)
-    type is (stored_directed_graph)
-       rel = part % whole_relation()
-       do i = 1, part % num_vertices()
-          if (rel % global_vertex_index(i) .eq. gm) position_of_global = i
-       end do
-    end select
+    do i = 1, size(whole_vertex)
+       if (whole_vertex(i) .eq. gm) position_of_global = i
+    end do
 
   end function position_of_global
+
+  ! The many-to-one of a part's vertices to the whole's, read from the
+  ! part's own share
+  function part_in_whole(part) result(along)
+
+    class(stored_directed_graph), intent(in) :: part
+    type(many_to_one)                 :: along
+
+    type(finite_set) :: share
+
+    share = part % share(SIDE_VERTEX)
+    along = many_to_one(of=share % whole_members(), from=share, to=part % whole(SIDE_VERTEX))
+
+  end function part_in_whole
   ! Values compared through the domain's own map, never by position.
   logical function by_member(sets, v, dom, expect)
 

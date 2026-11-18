@@ -312,15 +312,12 @@ contains
     complex(dp), allocatable :: cv(:)
     logical    , allocatable :: lv(:)
 
-    real(dp)    :: acc, wi
+    real(dp)    :: acc
     complex(dp) :: cacc
-    logical     :: lacc, weighted
-    integer     :: i, c, k, num_components, nentry
+    logical     :: lacc
+    integer     :: k, n, nentry
 
-    num_components = values % num_components()
-    nentry         = values % num_entries()
-
-    call weights_of(measure, nentry, m, weighted)
+    nentry = values % num_entries()
 
     select case (this % rule)
 
@@ -346,59 +343,38 @@ contains
 
        ! Complex values follow the complex branch; all others the real
        ! branch. Only summing is defined for complex values, since the
-       ! complex numbers are not ordered.
+       ! complex numbers are not ordered. Each sum reads the entries'
+       ! stored values, each weighted by its entry's measure.
+       call weights_of(measure, nentry, values % num_components(), m)
        if (values % value_kind() == FIELD_COMPLEX) then
 
           call values % complex_vector(cv)
           call state % complex_value(cacc)
-          do i = 1, nentry
-             wi = 1.0_dp
-             if (weighted) wi = m(i)
-             do c = 1, num_components
-                k = (i - 1) * num_components + c
-                if (k <= size(cv)) cacc = cacc + cv(k) * wi
-             end do
-          end do
-          call state % set_complex_value(cacc)
+          n = min(size(cv), size(m))
+          call state % set_complex_value(cacc + sum(cv(1:n) * m(1:n)))
 
        else
 
           call values % real_vector(v)
+          n = min(size(v), size(m))
 
           select case (this % rule)
 
           case (REDUCE_SUM)
              call state % real_value(acc)
-             do i = 1, nentry
-                wi = 1.0_dp
-                if (weighted) wi = m(i)
-                do c = 1, num_components
-                   k = (i - 1) * num_components + c
-                   if (k <= size(v)) acc = acc + v(k) * wi
-                end do
-             end do
-             call state % set_real_value(acc)
+             call state % set_real_value(acc + sum(v(1:n) * m(1:n)))
 
           case (REDUCE_AVERAGE, REDUCE_NORM)
              ! Both store a running total and a running weight, and
              ! both divide or take the root only at finalize
              select type (state)
              type is (stored_functional)
-                do i = 1, nentry
-                   wi = 1.0_dp
-                   if (weighted) wi = m(i)
-                   do c = 1, num_components
-                      k = (i - 1) * num_components + c
-                      if (k <= size(v)) then
-                         if (this % rule == REDUCE_AVERAGE) then
-                            state % tally = state % tally + v(k) * wi
-                         else
-                            state % tally = state % tally + abs(v(k))**this % power * wi
-                         end if
-                         state % weight = state % weight + wi
-                      end if
-                   end do
-                end do
+                if (this % rule == REDUCE_AVERAGE) then
+                   state % tally = state % tally + sum(v(1:n) * m(1:n))
+                else
+                   state % tally = state % tally + sum(abs(v(1:n))**this % power * m(1:n))
+                end if
+                state % weight = state % weight + sum(m(1:n))
              end select
 
           case (REDUCE_MINIMUM)
@@ -424,32 +400,26 @@ contains
   end subroutine accumulate
 
   !===================================================================!
-  ! Returns one weight per entry: the measure if there is one,
-  ! otherwise one
+  ! Returns one weight per stored value: its entry's measure, copied
+  ! onto each of the entry's components, where a measure of every
+  ! entry is given, otherwise one
   !===================================================================!
 
-  pure subroutine weights_of(measure, nentry, m, weighted)
+  pure subroutine weights_of(measure, nentry, num_components, m)
 
     class(field)         , intent(in), optional :: measure
-    integer              , intent(in)           :: nentry
+    integer              , intent(in)           :: nentry, num_components
     real(dp), allocatable, intent(out)          :: m(:)
-    logical              , intent(out)          :: weighted
 
     real(dp), allocatable :: measure_values(:)
 
-    ! An absent measure weights every entry by one; that is a property
-    ! of the reduction, so no vector of ones is allocated and read
-    weighted = .false.
-    if (present(measure)) then
-       call measure % real_vector(measure_values)
-       if (size(measure_values) >= nentry) then
-          allocate(m(max(nentry, 1)))
-          m = 1.0_dp
-          m(1:nentry) = measure_values(1:nentry)
-          weighted    = .true.
-       end if
-    end if
-    if (.not. weighted) allocate(m(0))
+    ! An absent measure, or one short of the entries, weights every
+    ! value by one
+    allocate(m(nentry * num_components), source=1.0_dp)
+    if (.not. present(measure)) return
+    call measure % real_vector(measure_values)
+    if (size(measure_values) < nentry) return
+    m = reshape(spread(measure_values(1:nentry), 1, num_components), [nentry * num_components])
 
   end subroutine weights_of
 

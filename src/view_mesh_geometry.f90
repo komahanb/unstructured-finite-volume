@@ -17,11 +17,11 @@
 !                     intersections of cell pairs; with the file's
 !                     boundary faces they form the face member set
 !                     and the relation F2V subset of faces x vertices
-!      V2C            transpose(C2V), by relation_binary's
-!                     transpose_padded
+!      V2C            C2V read onto the vertices, a many-to-one
+!                     from the incidences, built once
 !      F2C            {(f, c) : F2V(f) subset of C2V(c)}, at most
 !                     two cells per face; one cell = boundary face
-!      C2F            transpose(F2C)
+!      C2F            F2C read onto the cells, the same incidences
 !      measurements   fields from coordinates and the relations:
 !                     cell centres and volumes, face centres, areas,
 !                     normals, centre-to-centre vectors, deltas,
@@ -51,9 +51,9 @@
 
 module view_mesh_geometry
 
-  use util_precision , only : dp
-  use view_mesh      , only : mesh
-  use relation_binary, only : transpose_padded
+  use util_precision         , only : dp
+  use view_mesh              , only : mesh
+  use relation_correspondence, only : many_to_one
 
   implicit none
 
@@ -273,29 +273,37 @@ contains
 
   pure subroutine derive_face_cells(num_faces, face_vertices, &
        & num_face_vertices, cell_vertices, num_cell_vertices, &
-       & vertex_cells, num_vertex_cells, face_cells, num_face_cells)
+       & num_points, face_cells, num_face_cells)
 
     integer             , intent(in)  :: num_faces
     integer             , intent(in)  :: face_vertices(:,:)
     integer             , intent(in)  :: num_face_vertices(:)
     integer             , intent(in)  :: cell_vertices(:,:)
     integer             , intent(in)  :: num_cell_vertices(:)
-    integer             , intent(in)  :: vertex_cells(:,:)
-    integer             , intent(in)  :: num_vertex_cells(:)
+    integer             , intent(in)  :: num_points
     integer, allocatable, intent(out) :: face_cells(:,:)
     integer, allocatable, intent(out) :: num_face_cells(:)
 
-    integer :: icell, iface, k, iv
-    logical :: contains_all
+    type(many_to_one)    :: at_vertices
+    integer, allocatable :: incident(:)
+    integer              :: icell, iface, k, iv, c, v
+    logical              :: contains_all
 
     allocate(num_face_cells(num_faces))
     allocate(face_cells(2, num_faces))
     num_face_cells = 0
     face_cells     = 0
 
+    ! The cell of each incidence, and the incidences of each vertex, in
+    ! the order of the cells
+    incident    = [((c, k = 1, num_cell_vertices(c)), c = 1, size(num_cell_vertices))]
+    at_vertices = many_to_one(of=[(cell_vertices(1:num_cell_vertices(c), c), c = 1, size(num_cell_vertices))], &
+         & from=size(incident), to=num_points)
+
     do iface = 1, num_faces
-       do k = 1, num_vertex_cells(face_vertices(1, iface))
-          icell = vertex_cells(k, face_vertices(1, iface))
+       v = face_vertices(1, iface)
+       do k = at_vertices % preimage_first(v), at_vertices % preimage_first(v + 1) - 1
+          icell = incident(at_vertices % source_at(k))
           contains_all = .true.
           do iv = 1, num_face_vertices(iface)
              if (.not. any(cell_vertices(1:num_cell_vertices(icell), icell) &
@@ -454,53 +462,58 @@ contains
   ! cell average evaluated there is second order; the vertex mean is
   ! not, except by symmetry. The sign is evaluated against any interior
   ! point; the vertex mean is one such point. The head of a shifted
-  ! face reads it at its centre less the shift. A negative volume is an
-  ! inside-out cell and stops the program.
+  ! face reads it at its centre less the shift. The terms at each face's
+  ! tail and head are summed onto the cells along the face-cell
+  ! incidence. A negative volume, an inside-out cell, stops the program.
   !===================================================================!
 
   pure subroutine derive_cell_moments(spatial_dim, face_centres, face_vectors, &
-       & interior, cell_faces, num_cell_faces, cell_volumes, cell_centres, face_cells, shift)
+       & interior, face_cells, num_face_cells, cell_volumes, cell_centres, shift)
 
-    integer              , intent(in)           :: spatial_dim
-    real(dp)             , intent(in)           :: face_centres(:,:)
-    real(dp)             , intent(in)           :: face_vectors(:,:)
-    real(dp)             , intent(in)           :: interior(:,:)
-    integer              , intent(in)           :: cell_faces(:,:)
-    integer              , intent(in)           :: num_cell_faces(:)
-    real(dp), allocatable, intent(out)          :: cell_volumes(:)
-    real(dp), allocatable, intent(out)          :: cell_centres(:,:)
-    integer              , intent(in), optional :: face_cells(:,:)
-    real(dp)             , intent(in), optional :: shift(:,:)
+    integer              , intent(in)  :: spatial_dim
+    real(dp)             , intent(in)  :: face_centres(:,:)
+    real(dp)             , intent(in)  :: face_vectors(:,:)
+    real(dp)             , intent(in)  :: interior(:,:)
+    integer              , intent(in)  :: face_cells(:,:)
+    integer              , intent(in)  :: num_face_cells(:)
+    real(dp), allocatable, intent(out) :: cell_volumes(:)
+    real(dp), allocatable, intent(out) :: cell_centres(:,:)
+    real(dp)             , intent(in)  :: shift(:,:)
 
-    integer               :: lcell, lface, gface
-    real(dp)              :: flux
-    real(dp), allocatable :: centre(:)
+    real(dp), allocatable :: terms(:), summed(:,:)
+    real(dp)              :: flux, centre(size(face_centres, 1))
+    integer               :: rows, ncell, f, j, c, p
+    type(many_to_one)     :: onto
 
-    allocate(cell_volumes(size(num_cell_faces)))
-    allocate(cell_centres(size(face_centres, 1), size(num_cell_faces)))
-    cell_volumes = 0.0_dp
-    cell_centres = 0.0_dp
+    rows  = size(face_centres, 1)
+    ncell = size(interior, 2)
 
-    do lcell = 1, size(num_cell_faces)
-       do lface = 1, num_cell_faces(lcell)
-          gface  = cell_faces(lface, lcell)
-          centre = face_centres(:, gface)
-          ! The head of a shifted face reads it in its own frame
-          if (present(shift) .and. present(face_cells)) then
-             if (face_cells(2, gface) == lcell) centre = centre - shift(:, gface)
-          end if
-          flux  = outward_sign(face_vectors(:, gface), centre, interior(:, lcell)) &
-               & * dot_product(face_vectors(:, gface), centre)
-          cell_volumes(lcell)    = cell_volumes(lcell) + flux / real(spatial_dim, dp)
-          cell_centres(:, lcell) = cell_centres(:, lcell) + flux * centre
+    ! At each incidence, the face's flux out of the cell over d and its
+    ! first moment, the head of a shifted face reading it in its frame
+    allocate(terms((rows + 1) * sum(num_face_cells)))
+    p = 0
+    do f = 1, size(num_face_cells)
+       do j = 1, num_face_cells(f)
+          c      = face_cells(j, f)
+          centre = face_centres(:, f)
+          if (face_cells(2, f) == c) centre = centre - shift(:, f)
+          flux   = outward_sign(face_vectors(:, f), centre, interior(:, c)) * dot_product(face_vectors(:, f), centre)
+          terms(p + 1 : p + rows + 1) = [flux / real(spatial_dim, dp), flux * centre]
+          p = p + rows + 1
        end do
-       if (cell_volumes(lcell) .lt. 0.0_dp) then
-          error stop 'view_mesh_geometry: a cell''s divergence-theorem volume came out negative &
-               &(an inside-out cell)'
-       end if
-       cell_centres(:, lcell) = cell_centres(:, lcell) &
-            & / (real(spatial_dim + 1, dp) * cell_volumes(lcell))
     end do
+
+    ! Summed onto the cells along the face-cell incidence: the volumes
+    ! and the first moments
+    onto = many_to_one(of=[((face_cells(j, f), j = 1, num_face_cells(f)), f = 1, size(num_face_cells))], &
+         & from=sum(num_face_cells), to=ncell)
+    summed = reshape(onto % summed(terms), [rows + 1, ncell])
+    cell_volumes = summed(1, :)
+    if (any(cell_volumes .lt. 0.0_dp)) then
+       error stop 'view_mesh_geometry: a cell''s divergence-theorem volume came out negative &
+            &(an inside-out cell)'
+    end if
+    cell_centres = summed(2:, :) / spread(real(spatial_dim + 1, dp) * cell_volumes, 1, rows)
 
   end subroutine derive_cell_moments
 
@@ -738,7 +751,7 @@ contains
     real(dp)        , intent(in), optional :: face_shift(:,:)
     integer         , intent(in), optional :: cell_types(:)
 
-    integer , allocatable :: cell_faces(:,:), num_cell_faces(:), tails(:), heads(:)
+    integer , allocatable :: tails(:), heads(:)
     real(dp), allocatable :: shift(:,:)
     real(dp), allocatable :: interior(:,:), cell_centres(:,:), face_centres(:,:)
     real(dp), allocatable :: face_vectors(:,:), face_areas(:), cell_volumes(:), lvec(:,:)
@@ -755,8 +768,6 @@ contains
             &dimension of the space; size(coordinates,1) = ', size(coordinates, 1), ', spatial_dim = ', d
        error stop trim(message)
     end if
-
-    call transpose_padded(face_cells, num_face_cells, num_cells, cell_faces, num_cell_faces)
 
     call derive_face_vectors(d, coordinates, face_vertices, num_face_vertices, &
          & face_centres, face_vectors, face_areas)
@@ -782,8 +793,8 @@ contains
        end if
        shift(1:d, :) = face_shift
     end if
-    call derive_cell_moments(d, face_centres, face_vectors, interior, cell_faces, &
-         & num_cell_faces, cell_volumes, cell_centres, face_cells, shift)
+    call derive_cell_moments(d, face_centres, face_vectors, interior, face_cells, &
+         & num_face_cells, cell_volumes, cell_centres, shift)
     call derive_centroidal_vectors(face_cells, num_face_cells, cell_centres, face_centres, lvec, shift)
     call derive_face_deltas(lvec, face_vectors, face_deltas)
     call derive_face_weights(face_cells, num_face_cells, cell_centres, face_centres, &

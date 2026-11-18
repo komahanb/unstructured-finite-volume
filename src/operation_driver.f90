@@ -142,6 +142,7 @@ module operation_driver
   use operation_action    , only : operation, binding, moved_binding
   use view_directed       , only : directed_graph, forward, reverse
   use view_directed_stored, only : stored_directed_graph
+  use relation_correspondence, only : many_to_one
   use view_read_write     , only : bipartite_digraph, FIRST_PART, SECOND_PART
   use field_calculus      , only : field
   use field_stored        , only : stored_field
@@ -408,8 +409,9 @@ contains
   subroutine scheduled(this)
     class(driver), intent(inout) :: this
     type(stored_directed_graph)  :: among_rules
-    integer, allocatable         :: readers(:), next(:), step_of_rule(:)
-    integer                      :: k, d, i, n
+    type(many_to_one)            :: by_last_reader
+    integer, allocatable         :: readers(:), step_of_rule(:), released(:)
+    integer                      :: k, d, n
 
     among_rules = this % over % projection(FIRST_PART)
     this % visiting = among_rules % loop(this % orientation)
@@ -420,32 +422,19 @@ contains
     end do
     allocate(this % last_reader(this % over % order_of_part(SECOND_PART)), source=0)
     allocate(this % written_at(size(this % last_reader)), source=0)
-    allocate(this % first_release(n + 1), source=0)
     do d = 1, size(this % last_reader)
        call this % neighbourhood(SECOND_PART, d, .false., readers)
-       do i = 1, size(readers)
-          this % last_reader(d) = max(this % last_reader(d), step_of_rule(readers(i)))
-       end do
+       this % last_reader(d) = maxval([0, step_of_rule(readers)])
        ! The step writing the datum: zero for a source nothing writes
        call this % neighbourhood(SECOND_PART, d, .true., readers)
-       do i = 1, size(readers)
-          this % written_at(d) = max(this % written_at(d), step_of_rule(readers(i)))
-       end do
-       k = this % last_reader(d)
-       if (k > 0) this % first_release(k + 1) = this % first_release(k + 1) + 1
+       this % written_at(d) = maxval([0, step_of_rule(readers)])
     end do
-    this % first_release(1) = 1
-    do k = 1, n
-       this % first_release(k + 1) = this % first_release(k + 1) + this % first_release(k)
-    end do
-    allocate(this % release_data(this % first_release(n + 1) - 1))
-    next = this % first_release(1:n)
-    do d = 1, size(this % last_reader)
-       k = this % last_reader(d)
-       if (k == 0) cycle
-       this % release_data(next(k)) = d
-       next(k) = next(k) + 1
-    end do
+    ! The data read at all, each onto the step of its last reader, whose
+    ! preimages are the data released there in ascending order
+    released       = pack([(d, d = 1, size(this % last_reader))], this % last_reader > 0)
+    by_last_reader = many_to_one(of=this % last_reader(released), from=size(released), to=n)
+    this % first_release = by_last_reader % preimage_first([(k, k = 1, n + 1)])
+    this % release_data  = released(by_last_reader % source_at([(k, k = 1, size(released))]))
   end subroutine scheduled
 
   !===================================================================!

@@ -115,6 +115,7 @@ module relation_binary
   use relation_finitary     , only : relation
   use map_set               , only : set_map
   use map_set_representation, only : set_representation
+  use relation_correspondence, only : many_to_one
 
   implicit none
 
@@ -123,7 +124,6 @@ module relation_binary
   public :: binary_relation, csr_relation, transposed_relation, transpose_of
   public :: group_by_key
   public :: ragged
-  public :: transpose_padded
   public :: integer_fibre
 
   !-------------------------------------------------------------------!
@@ -826,12 +826,12 @@ contains
   !===================================================================!
   ! Groups a finite family of (key, value) pairs by key: the fibres of
   ! a stored binary relation over one slot, as the compressed rows
-  ! ptr(k) .. ptr(k+1)-1 into grouped(:). One counting pass, one prefix
-  ! sum, one scatter, stable, so input order is retained within each
-  ! key. A key outside 1..nkeys is skipped: a pair with no key belongs
-  ! to no fibre. This is the one grouping kernel in the codebase; CSR
-  ! builds, incidence lists, padded transposes, and triple combination
-  ! are its callers.
+  ! ptr(k) .. ptr(k+1)-1 into grouped(:). The pairs are the many-to-one
+  ! correspondence of the keys, whose preimages are stable, so input
+  ! order is retained within each key. A key outside 1..nkeys is
+  ! skipped: a pair with no key belongs to no fibre. CSR builds,
+  ! incidence lists, padded transposes, and triple combination are its
+  ! callers.
   !
   !      keys      2  1  2  3            ptr       1   2      4   5
   !      values    a  b  c  d    -->     grouped   b | a  c | d
@@ -846,71 +846,22 @@ contains
     integer, allocatable, intent(out) :: ptr(:)
     integer, allocatable, intent(out) :: grouped(:)
 
-    integer, allocatable :: cursor(:)
-    integer              :: j, k, n
+    type(many_to_one)    :: by_key
+    logical, allocatable :: inside(:)
+    integer, allocatable :: inside_values(:)
+    integer              :: k
 
-    allocate(ptr(nkeys + 1))
-    ptr = 0
-    do j = 1, size(keys)
-       if (keys(j) >= 1 .and. keys(j) <= nkeys) then
-          ptr(keys(j) + 1) = ptr(keys(j) + 1) + 1
-       end if
-    end do
+    ! The pairs whose key lies in 1..nkeys, as the image of each
+    inside        = keys >= 1 .and. keys <= nkeys
+    inside_values = pack(values, inside)
+    by_key        = many_to_one(of=pack(keys, inside), from=size(inside_values), to=nkeys)
 
-    ptr(1) = 1
-    do k = 1, nkeys
-       ptr(k + 1) = ptr(k + 1) + ptr(k)
-    end do
-
-    n = ptr(nkeys + 1) - 1
-    allocate(grouped(max(n, 0)))
-    allocate(cursor(nkeys))
-    cursor = ptr(1:nkeys)
-    do j = 1, size(keys)
-       if (keys(j) >= 1 .and. keys(j) <= nkeys) then
-          grouped(cursor(keys(j))) = values(j)
-          cursor(keys(j)) = cursor(keys(j)) + 1
-       end if
-    end do
+    ! The correspondence's own index, read in place: its starts, and
+    ! the sources in the order of their keys
+    ptr     = by_key % preimage_first([(k, k = 1, nkeys + 1)])
+    grouped = inside_values(by_key % source_at([(k, k = 1, size(inside_values))]))
 
   end subroutine group_by_key
-
-  !===================================================================!
-  ! Transposes a binary relation stored as padded lists: forward(k,
-  ! key) lists the values of each key with per-key counts; the result
-  ! lists, for each value 1..n_values, the keys that list it, in the
-  ! same padded shape. One grouping, then the pad.
-  !
-  !      forward   key 1: 2 3     key 2: 3        (cells to faces)
-  !      reverse   value 2: 1     value 3: 1 2    (faces to cells)
-  !===================================================================!
-
-  pure subroutine transpose_padded(forward, num_forward, n_values, &
-       & reverse, num_reverse)
-
-    integer             , intent(in)  :: forward(:,:)
-    integer             , intent(in)  :: num_forward(:)
-    integer             , intent(in)  :: n_values
-    integer, allocatable, intent(out) :: reverse(:,:)
-    integer, allocatable, intent(out) :: num_reverse(:)
-
-    integer, allocatable :: keys(:), values(:), ptr(:), grouped(:)
-    integer              :: key, k, n
-
-    allocate(keys(sum(num_forward)), values(sum(num_forward)))
-    n = 0
-    do key = 1, size(num_forward)
-       do k = 1, num_forward(key)
-          n = n + 1
-          keys(n)   = forward(k, key)
-          values(n) = key
-       end do
-    end do
-
-    call group_by_key(n_values, keys, values, ptr, grouped)
-    call ragged_padded(ragged(ptr, grouped), reverse, num_reverse)
-
-  end subroutine transpose_padded
 
   !===================================================================!
   ! Creates the ragged list from its padded shape: the lists copied

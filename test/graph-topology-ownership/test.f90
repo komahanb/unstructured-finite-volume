@@ -53,11 +53,11 @@ end module topology_statistics
 program topology_ownership
 
   use graph_fractal, only : graph
-  use map_set, only : set_map
+  use map_set, only : set_map, finite_set
   use map_set_representation, only : listed_set_representation
   use relation_binary, only : csr_relation, transposed_relation, transpose_of, integer_fibre
   use view_directed_stored, only : stored_directed_graph
-  use relation_share_whole, only : share_whole_relation
+  use view_directed, only : SIDE_VERTEX
   use util_counted_storage, only : counted_storage, counted_reference
   use view_level, only : level_storage, level_num_members, level_member, level_is_leaf
   use topology_statistics, only : fibre_statistics, sum_context_members, graph_holder, &
@@ -282,7 +282,7 @@ contains
     type(stored_directed_graph) :: replaced, replacement_transpose
     type(graph_holder), allocatable :: holder, second_holder, holders(:)
     type(graph) :: vertex_identity, edge_identity, transposed_identity
-    type(share_whole_relation) :: relation
+    type(finite_set) :: share
     integer, allocatable :: outgoing(:), incoming(:)
     integer :: edge_index, vertex, i
 
@@ -303,9 +303,8 @@ contains
     call assert_all(transposed_identity % same_as(vertex_identity), 'the transpose keeps the vertex identity')
     transposed_identity = transposed_graph % edge_set()
     call assert_all(transposed_identity % same_as(edge_identity), 'the transpose keeps the edge identity')
-    relation = transposed_graph % whole_relation()
-    call assert_all(relation % has_part_relation() .and. &
-         & all([(relation % global_vertex_index(vertex) == global_vertices(vertex), vertex = 1, 5)]), &
+    share = transposed_graph % share(SIDE_VERTEX)
+    call assert_all(share % is_shared() .and. all(share % whole_members() == global_vertices), &
          & 'the transpose keeps the partition maps')
     active_graph = transposed_graph
     num_reads = 0

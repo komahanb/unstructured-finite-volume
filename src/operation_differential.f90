@@ -61,8 +61,12 @@
 ! same constant, so a minimizer can state the explicit matrix directly.
 ! The edge landing is a rectangular relation (edges x vertices) and is
 ! rejected there, because a stencil's input and output share one vertex
-! set. apply traverses the composed triples the same way the stencil
-! traverses its edges.
+! set. apply is the transfer along the composed pairs, the product of
+! the rows along the columns.
+!
+! One incidence C, read from either side, makes D = M^{-1} C and
+! G = -H^{-1} C^T (the graph's incidence); the balance and the face rows
+! of a mesh (incidence_rows, of the stencil) read the same C.
 !
 ! Given an edge field on the vertex landing, the composition enters at
 ! the incidence step: order 1 is then the divergence of that field.
@@ -90,8 +94,8 @@ module operation_differential
   use graph_fractal    , only : graph
   use view_directed    , only : SIDE_VERTEX, SIDE_EDGE
   use field_stored     , only : stored_field
-  use operation_stencil, only : stencil, combine_triples, triple_list
-  use relation_binary  , only : group_by_key
+  use operation_stencil, only : stencil
+  use relation_correspondence, only : correspondence, many_to_one, many_to_many, compose, distinct
 
   implicit none
 
@@ -330,23 +334,26 @@ contains
   end subroutine operator_domain
 
   !===================================================================!
-  ! Returns a parameter at an entity: the array takes precedence when
-  ! allocated
+  ! Returns a parameter at each of n entities: the array takes
+  ! precedence when allocated, its last value past its end
   !===================================================================!
 
-  pure real(dp) function coefficient_at(uniform, varying, e)
+  pure function parameters_at(uniform, varying, n) result(values)
 
     real(dp)             , intent(in) :: uniform
     real(dp), allocatable, intent(in) :: varying(:)
-    integer              , intent(in) :: e
+    integer              , intent(in) :: n
+    real(dp), allocatable             :: values(:)
+
+    integer :: e
 
     if (allocated(varying)) then
-       coefficient_at = varying(min(e, size(varying)))
+       values = varying([(min(e, size(varying)), e = 1, n)])
     else
-       coefficient_at = uniform
+       values = spread(uniform, 1, n)
     end if
 
-  end function coefficient_at
+  end function parameters_at
 
   !===================================================================!
   ! Returns the average step S, edges x vertices, the first of the
@@ -362,7 +369,7 @@ contains
   !      0            both, half each         c / 2
   !===================================================================!
 
-  pure function average_map(g, one_sided_by, with_c, op_c, op_cs, &
+  function average_map(g, one_sided_by, with_c, op_c, op_cs, &
        & op_b, op_bs) result(a)
 
     class(directed_graph), intent(in) :: g
@@ -374,48 +381,37 @@ contains
     real(dp), allocatable, intent(in) :: op_bs(:)
     type(affine_map)                  :: a
 
-    type(triple_list) :: triples
-    real(dp)          :: c, selected_weight, b
-    integer           :: e
+    type(many_to_one)     :: edge_of, vertex_of
+    real(dp), allocatable :: role(:), c(:), selected(:), share(:)
+    integer , allocatable :: edges(:)
+    logical , allocatable :: chosen(:)
+    integer               :: e, ne
 
-    a % nrows = g % num_edges()
+    ! The incidence, and the extents
+    edge_of   = g % incidence(SIDE_EDGE)
+    vertex_of = g % incidence(SIDE_VERTEX)
+    role      = real(g % incidence_roles(), dp)
+    ne        = g % num_edges()
+    a % nrows = ne
     a % ncols = g % num_vertices()
 
-    allocate(a % constants(a % nrows))
-    a % constants = 0.0_dp
-    do e = 1, a % nrows
+    ! The coefficient of each edge and the end it selects
+    c        = spread(1.0_dp, 1, ne)
+    selected = spread(one_sided_by, 1, ne)
+    if (with_c) c        = parameters_at(op_c, op_cs, ne)
+    if (with_c) selected = sign(1.0_dp, c) * merge(1.0_dp, 0.0_dp, one_sided_by /= 0.0_dp)
+    share = merge(0.5_dp, 1.0_dp, selected == 0.0_dp)
 
-       c = 1.0_dp
-       if (with_c) c = coefficient_at(op_c, op_cs, e)
+    ! The pairs at the selected end, or at both ends, half each
+    edges       = edge_of % pair_targets()
+    chosen      = selected(edges) == 0.0_dp .or. selected(edges) * role > 0.0_dp
+    a % rows    = pack(edges, chosen)
+    a % cols    = pack(vertex_of % pair_targets(), chosen)
+    a % weights = pack(c(edges) * share(edges), chosen)
 
-       selected_weight = one_sided_by
-       if (with_c) selected_weight = sign(1.0_dp, c) * merge(1.0_dp, 0.0_dp, one_sided_by /= 0.0_dp)
-
-       b = coefficient_at(op_b, op_bs, e)
-
-       if (selected_weight > 0.0_dp) then
-          ! The tail end
-          call triples % assign(e, g % edge_tail(e), c)
-       else if (selected_weight < 0.0_dp) then
-          ! The head end, or the boundary value
-          if (g % edge_has_head(e)) then
-             call triples % assign(e, g % edge_head(e), c)
-          else
-             a % constants(e) = c * b
-          end if
-       else
-          ! Both ends, evenly
-          call triples % assign(e, g % edge_tail(e), c * 0.5_dp)
-          if (g % edge_has_head(e)) then
-             call triples % assign(e, g % edge_head(e), c * 0.5_dp)
-          else
-             a % constants(e) = c * 0.5_dp * b
-          end if
-       end if
-
-    end do
-
-    call triples % entries(a % rows, a % cols, a % weights)
+    ! A headless edge that reads its head reads the boundary value
+    a % constants = merge(c * share * parameters_at(op_b, op_bs, ne), 0.0_dp, &
+         & [(edge_of % multiplicity(e) == 1, e = 1, ne)] .and. selected <= 0.0_dp)
 
   end function average_map
 
@@ -428,7 +424,7 @@ contains
   ! edge with no head.
   !===================================================================!
 
-  pure function difference_map(g, with_c, op_c, op_cs, op_h, op_hs, &
+  function difference_map(g, with_c, op_c, op_cs, op_h, op_hs, &
        & op_b, op_bs) result(a)
 
     class(directed_graph), intent(in) :: g
@@ -441,32 +437,31 @@ contains
     real(dp), allocatable, intent(in) :: op_bs(:)
     type(affine_map)                  :: a
 
-    type(triple_list) :: triples
-    real(dp)          :: c, w
-    integer           :: e
+    type(many_to_one)     :: edge_of, vertex_of
+    real(dp), allocatable :: role(:), w(:)
+    integer               :: e, ne
 
-    a % nrows = g % num_edges()
+    ! The incidence, and the extents
+    edge_of   = g % incidence(SIDE_EDGE)
+    vertex_of = g % incidence(SIDE_VERTEX)
+    role      = real(g % incidence_roles(), dp)
+    ne        = g % num_edges()
+    a % nrows = ne
     a % ncols = g % num_vertices()
 
-    allocate(a % constants(a % nrows))
-    a % constants = 0.0_dp
-    do e = 1, a % nrows
+    ! The weight of each edge, c / h
+    w = 1.0_dp / parameters_at(op_h, op_hs, ne)
+    if (with_c) w = parameters_at(op_c, op_cs, ne) / parameters_at(op_h, op_hs, ne)
 
-       c = 1.0_dp
-       if (with_c) c = coefficient_at(op_c, op_cs, e)
-       w = c / coefficient_at(op_h, op_hs, e)
+    ! The transpose of the incidence, by minus the weight: -w on the
+    ! tail and +w on the head
+    a % rows    = edge_of % pair_targets()
+    a % cols    = vertex_of % pair_targets()
+    a % weights = -role * w(a % rows)
 
-       call triples % assign(e, g % edge_tail(e), -w)
-
-       if (g % edge_has_head(e)) then
-          call triples % assign(e, g % edge_head(e), w)
-       else
-          a % constants(e) = w * coefficient_at(op_b, op_bs, e)
-       end if
-
-    end do
-
-    call triples % entries(a % rows, a % cols, a % weights)
+    ! A headless edge reads the boundary value in place of its head
+    a % constants = merge(w * parameters_at(op_b, op_bs, ne), 0.0_dp, &
+         & [(edge_of % multiplicity(e) == 1, e = 1, ne)])
 
   end function difference_map
 
@@ -481,34 +476,29 @@ contains
   !      edge e, tail t, head h     D(t, e) = +1/m_t     D(h, e) = -1/m_h
   !===================================================================!
 
-  pure function incidence_map(g, op_m, op_ms) result(a)
+  function incidence_map(g, op_m, op_ms) result(a)
 
     class(directed_graph), intent(in) :: g
     real(dp)             , intent(in) :: op_m
     real(dp), allocatable, intent(in) :: op_ms(:)
     type(affine_map)                  :: a
 
-    type(triple_list) :: triples
-    integer           :: e, t, h
+    type(many_to_one)     :: edge_of, vertex_of
+    real(dp), allocatable :: role(:), m(:)
 
-    a % nrows = g % num_vertices()
-    a % ncols = g % num_edges()
+    ! The incidence, and the measure of each vertex
+    edge_of   = g % incidence(SIDE_EDGE)
+    vertex_of = g % incidence(SIDE_VERTEX)
+    role      = real(g % incidence_roles(), dp)
+    m = parameters_at(op_m, op_ms, g % num_vertices())
 
-    allocate(a % constants(a % nrows))
-    a % constants = 0.0_dp
-    do e = 1, a % ncols
-
-       t = g % edge_tail(e)
-       call triples % assign(t, e, 1.0_dp / coefficient_at(op_m, op_ms, t))
-
-       if (g % edge_has_head(e)) then
-          h = g % edge_head(e)
-          call triples % assign(h, e, -1.0_dp / coefficient_at(op_m, op_ms, h))
-       end if
-
-    end do
-
-    call triples % entries(a % rows, a % cols, a % weights)
+    ! Each pair's role over the measure of its vertex
+    a % nrows   = g % num_vertices()
+    a % ncols   = g % num_edges()
+    a % rows    = vertex_of % pair_targets()
+    a % cols    = edge_of % pair_targets()
+    a % weights = role / m(a % rows)
+    allocate(a % constants(a % nrows), source=0.0_dp)
 
   end function incidence_map
 
@@ -527,17 +517,12 @@ contains
 
     integer :: i
 
-    a % nrows = n
-    a % ncols = n
-
-    allocate(a % rows(n), a % cols(n), a % weights(n), a % constants(n))
-    a % constants = 0.0_dp
-
-    do i = 1, n
-       a % rows(i)    = i
-       a % cols(i)    = i
-       a % weights(i) = coefficient_at(op_c, op_cs, i)
-    end do
+    a % nrows   = n
+    a % ncols   = n
+    a % rows    = [(i, i = 1, n)]
+    a % cols    = a % rows
+    a % weights = parameters_at(op_c, op_cs, n)
+    allocate(a % constants(n), source=0.0_dp)
 
   end function diagonal_map
 
@@ -546,22 +531,26 @@ contains
   !
   !    (A2, k2) o (A1, k1) = (A2 A1, A2 k1 + k2),
   !
-  ! by sparse triple product: the inner extent of A2 must equal A1's
-  ! row count, checked because a mismatch means the chain was assembled
-  ! incorrectly. Duplicate (row, column) entries are combined, so the
-  ! result is a matrix, one entry per pair.
+  ! by the composition of their pairs: the inner extent of A2 must equal
+  ! A1's row count, checked because a mismatch means the chain was
+  ! assembled incorrectly. The paths of one (row, column) are summed
+  ! onto their distinct pair, so the result is a matrix, one entry per
+  ! pair, in the order of the rows and of the columns in each row.
   !
   !      A2 entry (r, s, w2)  x  A1 entries (s, c, w1)  ->  (r, c, w2 w1)
   !===================================================================!
 
-  pure function compose(a2, a1) result(a)
+  function composition(a2, a1) result(a)
 
     type(affine_map), intent(in) :: a2, a1
     type(affine_map)             :: a
 
-    integer , allocatable :: ptr(:), order(:), identity(:), r(:), c(:)
-    real(dp), allocatable :: w(:)
-    integer               :: k2, j, n, row1
+    class(correspondence), allocatable :: by_row
+    type(many_to_many)                 :: paths, unique
+    type(many_to_one)                  :: onto
+    integer , allocatable              :: first(:), second(:)
+    real(dp), allocatable              :: w(:)
+    integer                            :: r, k
 
     if (a2 % ncols /= a1 % nrows) then
        error stop 'differential_operator: compose requires a2 % ncols == a1 % nrows, but they differ'
@@ -570,44 +559,27 @@ contains
     a % nrows = a2 % nrows
     a % ncols = a1 % ncols
 
-    ! Group A1's entries by row with the shared counting sort: order
-    ! lists A1's entry indices row by row, in insertion order, and
-    ! ptr(row)..ptr(row+1)-1 is each row's range
-    allocate(identity(size(a1 % rows)))
-    identity = [(j, j = 1, size(a1 % rows))]
-    call group_by_key(a1 % nrows, a1 % rows, identity, ptr, order)
+    ! The paths from a row of A2 through a row of A1 to a column, in
+    ! the order of A2's entries and of A1's entries in each row
+    call compose(many_to_many(of=reshape([a2 % rows, a2 % cols], [2, size(a2 % rows)], order=[2, 1]), &
+         & from=a2 % nrows, to=a2 % ncols), many_to_many(of=reshape([a1 % rows, a1 % cols], [2, size(a1 % rows)], &
+         & order=[2, 1]), from=a1 % nrows, to=a1 % ncols), paths, first, second)
 
-    ! Emit one product entry per (A2 entry, matching A1 entry)
-    n = 0
-    do k2 = 1, size(a2 % rows)
-       row1 = a2 % cols(k2)
-       n = n + ptr(row1 + 1) - ptr(row1)
-    end do
+    ! The distinct pairs, ordered by column, each the sum of its paths'
+    ! products in the order of the paths
+    call distinct(paths, unique, onto)
+    w = onto % summed(a2 % weights(first) * a1 % weights(second))
 
-    allocate(r(n), c(n), w(n))
-    n = 0
-    do k2 = 1, size(a2 % rows)
-       row1 = a2 % cols(k2)
-       do j = ptr(row1), ptr(row1 + 1) - 1
-          n = n + 1
-          r(n) = a2 % rows(k2)
-          c(n) = a1 % cols(order(j))
-          w(n) = a2 % weights(k2) * a1 % weights(order(j))
-       end do
-    end do
-
-    call combine_triples(a % nrows, a % ncols, r, c, w, &
-         & a % rows, a % cols, a % weights)
+    ! Read by row, the columns of each row ascending
+    allocate(by_row, source=unique % converse())
+    a % rows    = [((r, k = by_row % preimage_first(r), by_row % preimage_first(r + 1) - 1), r = 1, a % nrows)]
+    a % cols    = by_row % source_at([(k, k = 1, by_row % count())])
+    a % weights = w(by_row % pair_at([(k, k = 1, by_row % count())]))
 
     ! The constant is mapped through the outer map
-    allocate(a % constants(a % nrows))
-    a % constants = a2 % constants
-    do k2 = 1, size(a2 % rows)
-       a % constants(a2 % rows(k2)) = a % constants(a2 % rows(k2)) &
-            & + a2 % weights(k2) * a1 % constants(a2 % cols(k2))
-    end do
+    a % constants = affine_product(a2, a1 % constants, 1)
 
-  end function compose
+  end function composition
 
   !===================================================================!
   ! Returns the transpose: rows and columns swapped, the constant
@@ -646,7 +618,7 @@ contains
   !                                                          S_c
   !===================================================================!
 
-  pure recursive function vertex_chain(order, g, c, cs, h, hs, m, ms, b, bs) &
+  recursive function vertex_chain(order, g, c, cs, h, hs, m, ms, b, bs) &
        & result(a)
 
     integer              , intent(in) :: order
@@ -658,7 +630,7 @@ contains
     if (order <= 0) then
        a = diagonal_map(g % num_vertices(), c, cs)
     else
-       a = compose(incidence_map(g, m, ms), &
+       a = composition(incidence_map(g, m, ms), &
             & edge_chain(order - 1, g, 1.0_dp, c, cs, h, hs, m, ms, b, bs))
     end if
 
@@ -670,7 +642,7 @@ contains
   ! n - 1 above
   !===================================================================!
 
-  pure recursive function edge_chain(order, g, one_sided_by, c, cs, h, hs, &
+  recursive function edge_chain(order, g, one_sided_by, c, cs, h, hs, &
        & m, ms, b, bs) result(a)
 
     integer              , intent(in) :: order
@@ -684,7 +656,7 @@ contains
     else if (order == 1) then
        a = difference_map(g, .true., c, cs, h, hs, b, bs)
     else
-       a = compose(difference_map(g, .false., c, cs, h, hs, b, bs), &
+       a = composition(difference_map(g, .false., c, cs, h, hs, b, bs), &
             & vertex_chain(order - 1, g, c, cs, h, hs, m, ms, b, bs))
     end if
 
@@ -702,7 +674,7 @@ contains
   !                            divergence of the given field
   !===================================================================!
 
-  pure function compiled_map(this, g, enters_on_edges) result(a)
+  function compiled_map(this, g, enters_on_edges) result(a)
 
     class(differential_operator), intent(in) :: this
     class(directed_graph)       , intent(in) :: g
@@ -724,11 +696,11 @@ contains
 
     else if (enters_on_edges) then
 
-       a = compose(incidence_map(g, this % measure, this % measures), &
+       a = composition(incidence_map(g, this % measure, this % measures), &
             & diagonal_map(g % num_edges(), this % coefficient, &
             & this % coefficients))
        if (this % order > 1) then
-          a = compose(vertex_chain(this % order - 1, g, &
+          a = composition(vertex_chain(this % order - 1, g, &
                & 1.0_dp, elapsed, &
                & this % spacing, this % spacings, &
                & this % measure, this % measures, &
@@ -778,73 +750,31 @@ contains
   end function stencil_of
 
   !===================================================================!
-  ! Applies the affine sweep, the same traversal the stencil's apply
-  ! performs: y = k, then every triple adds its weight times the
-  ! column's value to its row
+  ! Returns y = A q + k, num_components values an entry interleaved
+  ! entry-fastest, the constant added to every component: a component
+  ! that requires its own parameters requires its own operator instance
   !===================================================================!
 
-  pure subroutine sweep(a, q, y)
+  pure function affine_product(a, q, num_components) result(y)
 
-    type(affine_map), intent(in)  :: a
-    real(dp)        , intent(in)  :: q(:)
-    real(dp)        , intent(out) :: y(:)
+    type(affine_map), intent(in) :: a
+    real(dp)        , intent(in) :: q(:)
+    integer         , intent(in) :: num_components
+    real(dp), allocatable        :: y(:)
 
-    integer :: j
+    type(many_to_one) :: by_column, by_row
 
-    y = a % constants
-    do j = 1, size(a % rows)
-       y(a % rows(j)) = y(a % rows(j)) + a % weights(j) * q(a % cols(j))
-    end do
+    ! The constant on every component, the product over A's pairs added
+    y         = reshape(spread(a % constants, 1, num_components), [a % nrows * num_components])
+    by_column = many_to_one(of=a % cols, from=size(a % cols), to=a % ncols)
+    by_row    = many_to_one(of=a % rows, from=size(a % rows), to=a % nrows)
+    call by_row % product(along=by_column, weights=a % weights, x=q, into=y, adding=.true.)
 
-  end subroutine sweep
-
-  !===================================================================!
-  ! Gathers one component of a field. A field may store several values
-  ! per entry, interleaved entry-fastest:
-  !
-  !      flat((entry - 1) * num_components + component)
-  !
-  ! The map is compiled once; each component is gathered, swept, and
-  ! scattered back. The parameters are shared by all components; a
-  ! component that requires its own parameters requires its own
-  ! operator instance.
-  !===================================================================!
-
-  pure subroutine gather_component(field_values, num_components, c, component_values)
-
-    real(dp), intent(in)  :: field_values(:)
-    integer , intent(in)  :: num_components, c
-    real(dp), intent(out) :: component_values(:)
-
-    integer :: i
-
-    do i = 1, size(component_values)
-       component_values(i) = field_values((i - 1) * num_components + c)
-    end do
-
-  end subroutine gather_component
+  end function affine_product
 
   !===================================================================!
-  ! Scatters one component back into a field
-  !===================================================================!
-
-  pure subroutine scatter_component(component_values, num_components, c, field_values)
-
-    real(dp), intent(in)    :: component_values(:)
-    integer , intent(in)    :: num_components, c
-    real(dp), intent(inout) :: field_values(:)
-
-    integer :: i
-
-    do i = 1, size(component_values)
-       field_values((i - 1) * num_components + c) = component_values(i)
-    end do
-
-  end subroutine scatter_component
-
-  !===================================================================!
-  ! Applies the operator: read the input, compile the map once, sweep
-  ! it per component. A vertex field enters the chain at its innermost
+  ! Applies the operator: read the input, compile the map once, apply
+  ! it to every component. A vertex field enters the chain at its innermost
   ! step; an edge field on the vertex landing enters at the incidence
   ! step; no field, or a field on the wrong domain, returns zeros rather
   ! than reading memory that was not passed.
@@ -857,10 +787,9 @@ contains
     type(binding)               , intent(in), optional :: inputs(:)
     class(field), allocatable   , intent(inout)        :: output
 
-    type(affine_map)      :: a
     type(stored_field)    :: out
-    real(dp), allocatable :: q(:), y(:), qc(:), yc(:)
-    integer               :: nv, ne, nout, nc, c
+    real(dp), allocatable :: q(:), y(:)
+    integer               :: nv, ne, nout, nc
     logical               :: enters_on_edges
 
     nv = input_graph % num_vertices()
@@ -885,22 +814,9 @@ contains
             & num_components=max(nc, 1))
     end if
 
-    allocate(y(nout * max(nc, 1)))
-    y = 0.0_dp
-
-    if (nc >= 1) then
-
-       a = compiled_map(this, input_graph, enters_on_edges)
-
-       allocate(qc(a % ncols), yc(a % nrows))
-
-       do c = 1, nc
-          call gather_component(q, nc, c, qc)
-          call sweep(a, qc, yc)
-          call scatter_component(yc, nc, c, y)
-       end do
-
-    end if
+    ! The map compiled once, and applied to every component at once
+    y = spread(0.0_dp, 1, nout * max(nc, 1))
+    if (nc >= 1) y = affine_product(compiled_map(this, input_graph, enters_on_edges), q, nc)
 
     call out % set_real_vector(y)
 
@@ -911,7 +827,7 @@ contains
   !===================================================================!
   ! Reads the input values once and returns the number of components in
   ! each entry. The field must cover the named side's whole set, by
-  ! identity, because the sweep indexes it densely; anything else
+  ! identity, because the transfer indexes it densely; anything else
   ! leaves a zero-length array and zero components.
   !===================================================================!
 

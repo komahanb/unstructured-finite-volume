@@ -35,9 +35,9 @@ module view_mesh_builder
   use operation_reference_element, only : reference_element, numbered_cells, quadrature_rule, &
        & CELL_SEGMENT, CELL_QUADRANGLE, CELL_HEXAHEDRON
   use operation_spline   , only : spline_patch, joined_points, smooth_points
-  use relation_binary  , only : transpose_padded
   use view_mesh_geometry, only : derive_faces, derive_face_cells, &
        & mesh_from_incidence
+  use relation_correspondence, only : many_to_one, many_to_many, distinct
 
   implicit none
 
@@ -104,7 +104,6 @@ contains
     integer               :: spatial_dim, num_faces
     integer , allocatable :: face_vertices(:,:), num_face_vertices(:)
     integer , allocatable :: face_tags(:), face_types(:)
-    integer , allocatable :: vertex_cells(:,:), num_vertex_cells(:)
     integer , allocatable :: face_cells(:,:), num_face_cells(:)
 
     character(len=64), allocatable :: etags(:)
@@ -136,12 +135,8 @@ contains
          & bface_types, num_faces, face_vertices, num_face_vertices, &
          & face_tags, face_types)
 
-    call transpose_padded(cell_vertices, num_cell_vertices, &
-         & num_vertices, vertex_cells, num_vertex_cells)
-
     call derive_face_cells(num_faces, face_vertices, num_face_vertices, &
-         & cell_vertices, num_cell_vertices, vertex_cells, &
-         & num_vertex_cells, face_cells, num_face_cells)
+         & cell_vertices, num_cell_vertices, num_vertices, face_cells, num_face_cells)
 
     ! The periodic faces merged, the image faces removed
     select type (gl)
@@ -285,7 +280,7 @@ contains
     real(dp), allocatable :: vertices(:,:)
     integer , allocatable :: cell_vertices(:,:), num_cell_vertices(:), cell_types(:), cell_tags(:)
     integer , allocatable :: face_vertices(:,:), num_face_vertices(:), face_tags(:), face_types(:)
-    integer , allocatable :: vertex_cells(:,:), num_vertex_cells(:), face_cells(:,:), num_face_cells(:)
+    integer , allocatable :: face_cells(:,:), num_face_cells(:)
     integer , allocatable :: bface_vertices(:,:), bnum_face_vertices(:), bface_tags(:), bface_types(:), others(:)
     character(len=64), allocatable :: etags(:)
     integer               :: d, n(3), index(3), corner(3, 4), nv, nc, nb, i, j, k, c, v, a, side, f, num_faces
@@ -374,9 +369,8 @@ contains
     call derive_faces(d, nv, nc, cell_vertices, num_cell_vertices, cell_types, cell_tags, &
          & nb, bface_vertices, bnum_face_vertices, bface_tags, bface_types, num_faces, face_vertices, &
          & num_face_vertices, face_tags, face_types)
-    call transpose_padded(cell_vertices, num_cell_vertices, nv, vertex_cells, num_vertex_cells)
     call derive_face_cells(num_faces, face_vertices, num_face_vertices, cell_vertices, num_cell_vertices, &
-         & vertex_cells, num_vertex_cells, face_cells, num_face_cells)
+         & nv, face_cells, num_face_cells)
     allocate(etags(num_faces))
     etags = ''
     do f = 1, num_faces
@@ -460,24 +454,6 @@ contains
 
   end function mesh_from_points
 
-  !===================================================================!
-  ! Returns the corners of a mesh as its points: the mesh whose cells
-  ! are the corners some cell of m reads, numbered in the order of the
-  ! corners, each at its corner's position and with a share of the
-  ! volumes of the cells around it, a cell's volume over its corner
-  ! count. Its faces join every two corners of a cell, once. The cells
-  ! of m are its elements, their corners renumbered:
-  !
-  !     4 ----- 3
-  !     |       |       a cell of m, corners 1 2 3 4: each corner a
-  !     |   e   |       point of the result, with a quarter of e's
-  !     |       |       volume; the faces 1-2 1-3 1-4 2-3 2-4 3-4
-  !     1 ----- 2
-  !
-  ! On a periodic mesh the corners a periodic face identifies are one
-  ! point (periodic_classes), at the place of the least of them, and a
-  ! cell across the period reads it with its corner's shift. Invalid
-  ! input: a mesh that keeps no corners.
   !===================================================================!
   ! Returns the mesh of a subset of a mesh's cells, in the order given:
   ! the cells, every face both of whose cells are among them and every
@@ -565,13 +541,31 @@ contains
   end function mesh_of_cells
 
   !===================================================================!
+  ! Returns the corners of a mesh as its points: the mesh whose cells
+  ! are the corners some cell of m reads, numbered in the order of the
+  ! corners, each at its corner's position and with a share of the
+  ! volumes of the cells around it, a cell's volume over its corner
+  ! count. Its faces join every two corners of a cell, once. The cells
+  ! of m are its elements, their corners renumbered:
+  !
+  !     4 ----- 3
+  !     |       |       a cell of m, corners 1 2 3 4: each corner a
+  !     |   e   |       point of the result, with a quarter of e's
+  !     |       |       volume; the faces 1-2 1-3 1-4 2-3 2-4 3-4
+  !     1 ----- 2
+  !
+  ! On a periodic mesh the corners a periodic face identifies are one
+  ! point (periodic_classes), at the place of the least of them, and a
+  ! cell across the period reads it with its corner's shift. Invalid
+  ! input: a mesh that keeps no corners.
+  !===================================================================!
 
   impure type(mesh) function mesh_of_corners(m) result(c)
 
     type(mesh), intent(in) :: m
 
     integer , allocatable :: number(:), class(:), cells(:,:), places(:,:)
-    real(dp), allocatable :: volume(:), centre(:), cell_volume(:), offset(:,:), shifts(:,:,:)
+    real(dp), allocatable :: centre(:), cell_volume(:), offset(:,:), shifts(:,:,:)
     integer               :: d, n, ncell, e, i, k
 
     if (.not. m % has_corners()) then
@@ -595,9 +589,9 @@ contains
        number(k) = n
     end do
 
-    ! The positions, each cell's volume shared among its corners, and
-    ! the cells over the points, each corner's shift from its point
-    allocate(centre(d * n), volume(n), source=0.0_dp)
+    ! The positions, and the cells over the points, each corner's shift
+    ! from its point; the mesh of the points shares each cell's volume
+    allocate(centre(d * n), source=0.0_dp)
     do k = 1, size(number)
        if (number(k) > 0) centre(d * (number(k) - 1) + 1:d * number(k)) = m % corners(1:d, k)
     end do
@@ -608,7 +602,6 @@ contains
        do i = 1, m % num_cell_corners(e)
           k = number(class(m % cell_corners(i, e)))
           cells(i, e)     = k
-          volume(k)       = volume(k) + cell_volume(e) / real(m % num_cell_corners(e), dp)
           shifts(:, i, e) = offset(:, m % cell_corners(i, e))
        end do
     end do
@@ -618,9 +611,9 @@ contains
        places(1:m % num_cell_corners(e), e) = [(i, i = 1, m % num_cell_corners(e))]
     end do
     if (any(offset /= 0.0_dp)) then
-       c = mesh_of_points(d, centre, volume, cells, m % num_cell_corners, m % cell_kinds, shifts, places)
+       c = mesh_of_points(d, centre, cell_volume, cells, m % num_cell_corners, m % cell_kinds, shifts, places)
     else
-       c = mesh_of_points(d, centre, volume, cells, m % num_cell_corners, m % cell_kinds, places=places)
+       c = mesh_of_points(d, centre, cell_volume, cells, m % num_cell_corners, m % cell_kinds, places=places)
     end if
 
   end function mesh_of_corners
@@ -727,7 +720,7 @@ contains
     type(reference_element), allocatable :: elements(:), vertex_values(:)
     integer , allocatable :: global(:,:), of(:), kinds(:), vertices(:,:), cell_kind(:), geometry(:,:), class(:)
     integer , allocatable :: places(:,:)
-    real(dp), allocatable :: centre(:), volume(:), cell_volume(:), image(:), blend(:), corner(:,:), x(:)
+    real(dp), allocatable :: centre(:), cell_volume(:), image(:), blend(:), corner(:,:), x(:)
     real(dp), allocatable :: offset(:,:), shifts(:,:,:)
     logical , allocatable :: placed(:)
     integer               :: d, ncell, e, k, count, nf, nv, f, node, i, j
@@ -789,9 +782,11 @@ contains
     call numbered_cells(elements, of, vertices, global, count)
 
     ! each node at its image under its cell's map, the first cell's on
-    ! a periodic mesh, each cell's volume shared among its nodes
-    allocate(centre(d * count), volume(count), source=0.0_dp)
+    ! a periodic mesh; the mesh of the points shares each cell's volume;
+    ! a cell across the period reads its node with the node's shift
+    allocate(centre(d * count), source=0.0_dp)
     allocate(placed(count), source=.false.)
+    allocate(shifts(3, size(global, 1), ncell), source=0.0_dp)
     do e = 1, ncell
        associate (el => elements(of(e)))
          nv = el % num_vertices()
@@ -802,7 +797,7 @@ contains
             image = matmul(corner(:, geometry(1:nv, e)), blend)
             if (.not. (periodic .and. placed(node))) centre(d * (node - 1) + 1:d * node) = image
             placed(node) = .true.
-            volume(node) = volume(node) + cell_volume(e) / real(nf, dp)
+            shifts(1:d, f, e) = image - centre(d * (node - 1) + 1:d * node)
          end do
        end associate
     end do
@@ -816,24 +811,11 @@ contains
        end associate
     end do
     if (.not. periodic) then
-       c = mesh_of_points(d, centre, volume, global, [(elements(of(e)) % num_coefficients(), e = 1, ncell)], &
+       c = mesh_of_points(d, centre, cell_volume, global, [(elements(of(e)) % num_coefficients(), e = 1, ncell)], &
             & cell_kind, places=places)
        return
     end if
-    ! a cell across the period reads its node with the node's shift
-    allocate(shifts(3, size(global, 1), ncell), source=0.0_dp)
-    do e = 1, ncell
-       associate (el => elements(of(e)))
-         nv = el % num_vertices()
-         do f = 1, el % num_coefficients()
-            node  = global(f, e)
-            blend = vertex_values(of(e)) % jet(el % node(:, f), spread(0, 1, el % dimension))
-            image = matmul(corner(:, geometry(1:nv, e)), blend)
-            shifts(1:d, f, e) = image - centre(d * (node - 1) + 1:d * node)
-         end do
-       end associate
-    end do
-    c = mesh_of_points(d, centre, volume, global, [(elements(of(e)) % num_coefficients(), e = 1, ncell)], &
+    c = mesh_of_points(d, centre, cell_volume, global, [(elements(of(e)) % num_coefficients(), e = 1, ncell)], &
          & cell_kind, shifts, places)
 
   end function mesh_of_nodes
@@ -871,12 +853,12 @@ contains
     integer           , intent(in), optional :: smoothness
 
     type(quadrature_rule) :: rule
-    real(dp), allocatable :: centre(:), volume(:), x(:), weight(:), position(:,:), jet(:,:,:), u(:), g(:), share(:)
-    real(dp), allocatable :: placed_at(:)
+    real(dp), allocatable :: centre(:), measure(:), x(:), weight(:), position(:,:), jet(:,:,:), u(:), g(:), share(:)
     integer , allocatable :: cells(:,:), global(:), beta(:,:), joined(:,:), sizes(:), kinds(:)
     integer , allocatable :: first(:), dof(:), retained(:), over(:)
     logical , allocatable :: placed(:)
-    integer               :: n, d, a, v, e, b, ne, nl, i1, i2, i3, index(3), extent(3), kind, top, s, j
+    integer               :: n, d, a, v, e, b, ne, nl, i1, i2, i3, index(3), extent(3), kind, top, s
+    type(many_to_one)     :: along
 
     d     = size(patches(1) % point, 1)
     joined = joined_points(patches)
@@ -884,7 +866,7 @@ contains
     if (present(smoothness)) s = smoothness
     call smooth_points(patches, joined, s, first, dof, share, retained)
     n     = maxval(joined)
-    allocate(centre(d * n), volume(n), source=0.0_dp)
+    allocate(centre(d * n), source=0.0_dp)
     allocate(placed(n), source=.false.)
     ! each control point at the image of its Greville abscissae in the
     ! first patch it is a point of
@@ -927,16 +909,13 @@ contains
        end do
     end do
     allocate(cells(nl, ne), source=0)
-    allocate(sizes(ne), kinds(ne))
+    allocate(sizes(ne), kinds(ne), measure(ne))
     allocate(beta(d, 1), source=0)
+    ! joined smoothly, the points the join retains, each copied
+    ! from its place along the correspondence of the retained points
     if (s > 0) then
-       allocate(placed_at(d * size(retained)))
-       do j = 1, size(retained)
-          placed_at(d * (j - 1) + 1:d * j) = centre(d * (retained(j) - 1) + 1:d * retained(j))
-       end do
-       call move_alloc(placed_at, centre)
-       deallocate(volume)
-       allocate(volume(size(retained)), source=0.0_dp)
+       along  = many_to_one(of=retained, from=size(retained), to=n)
+       centre = along % copied(centre)
     end if
     ne = 0
     do b = 1, size(patches)
@@ -949,10 +928,10 @@ contains
           cells(1:size(over), ne) = over
           sizes(ne) = size(over)
           kinds(ne) = kind
-          volume(over) = volume(over) + sum(weight) / real(size(over), dp)
+          measure(ne) = sum(weight)
        end do
     end do
-    c = mesh_of_points(d, centre, volume, cells, sizes, kinds)
+    c = mesh_of_points(d, centre, measure, cells, sizes, kinds)
 
   contains
 
@@ -975,8 +954,9 @@ contains
 
   !===================================================================!
   ! Returns a mesh of the points given, their positions centre, d per
-  ! point, and their volumes, whose cells over them, cell e over the
-  ! points cells(1:size(e), e) of the kind kinds(e), are its elements:
+  ! point, whose cells over them, cell e over the points
+  ! cells(1:size(e), e) of the kind kinds(e), are its elements, each
+  ! cell's measure shared equally among its points, the points' volumes:
   ! its faces join every two points of a cell, once, each measured from
   ! the points it joins. Where shifts are given, shifts(:, i, e) the
   ! translation of the i-th point of cell e from its point, a periodic
@@ -992,72 +972,69 @@ contains
   !      a ---- b + T     span b + T - a
   !===================================================================!
 
-  impure type(mesh) function mesh_of_points(d, centre, volume, cells, sizes, kinds, shifts, places) result(c)
+  impure type(mesh) function mesh_of_points(d, centre, measure, cells, sizes, kinds, shifts, places) result(c)
 
     integer , intent(in)           :: d, cells(:,:), sizes(:), kinds(:)
-    real(dp), intent(in)           :: centre(:), volume(:)
+    real(dp), intent(in)           :: centre(:), measure(:)
     real(dp), intent(in), optional :: shifts(:,:,:)
     integer , intent(in), optional :: places(:,:)
 
-    integer , allocatable :: count_of(:), start(:), other(:), tails(:), heads(:)
-    real(dp), allocatable :: areas(:), deltas(:), normals(:), face_centres(:), weights(:), across(:,:), face_shifts(:)
+    type(many_to_many)    :: unique
+    type(many_to_one)     :: onto, point_of, cell_of
+    integer , allocatable :: incident(:), lesser(:), greater(:), first(:), tails(:), heads(:)
+    real(dp), allocatable :: volume(:), areas(:), deltas(:), normals(:), face_centres(:), weights(:)
+    real(dp), allocatable :: across(:,:), face_shifts(:)
     real(dp)              :: span(3), tolerance
-    integer               :: n, ncell, e, i, j, a, b, k, f, g, nf, low, high
+    integer               :: n, ncell, e, i, j, a, b, f, nf, np
 
-    n     = size(volume)
+    n     = size(centre) / d
     ncell = size(cells, 2)
-    allocate(count_of(n), source=0)
-    do e = 1, ncell
-       do i = 1, sizes(e)
-          do j = 1, sizes(e)
-             a = cells(i, e)
-             b = cells(j, e)
-             if (a < b) count_of(a) = count_of(a) + 1
-          end do
-       end do
-    end do
-    allocate(start(n + 1))
-    start(1) = 1
-    do k = 1, n
-       start(k + 1) = start(k) + count_of(k)
-    end do
-    allocate(other(start(n + 1) - 1), across(3, start(n + 1) - 1))
-    across   = 0.0_dp
-    count_of = 0
+
+    ! Each cell's measure split among its points, and summed at each
+    ! point, along the incidence of the cells and their points
+    incident = [((e, i = 1, sizes(e)), e = 1, ncell)]
+    point_of = many_to_one(of=[((cells(i, e), i = 1, sizes(e)), e = 1, ncell)], from=size(incident), to=n)
+    cell_of  = many_to_one(of=incident, from=size(incident), to=ncell)
+    volume   = point_of % summed(cell_of % split_values(measure))
+
+    ! Every two points of a cell, the lesser first, and the shift of the
+    ! greater from the lesser
+    np = sum(sizes * (sizes - 1) / 2)
+    allocate(lesser(np), greater(np))
+    allocate(across(3, np), source=0.0_dp)
+    np = 0
     do e = 1, ncell
        do i = 1, sizes(e)
           do j = 1, sizes(e)
              a = cells(i, e)
              b = cells(j, e)
              if (a >= b) cycle
-             other(start(a) + count_of(a)) = b
-             if (present(shifts)) across(:, start(a) + count_of(a)) = shifts(:, j, e) - shifts(:, i, e)
-             count_of(a) = count_of(a) + 1
+             np = np + 1
+             lesser(np)  = a
+             greater(np) = b
+             if (present(shifts)) across(:, np) = shifts(:, j, e) - shifts(:, i, e)
           end do
        end do
     end do
+
+    ! Each pair once, ordered by its lesser point, then in the order of
+    ! the cells, and the first of its repetitions
+    call distinct(many_to_many(of=reshape([greater, lesser], [2, np], order=[2, 1]), from=n, to=n), unique, onto)
+    nf    = onto % num_targets()
+    first = onto % source_at(onto % preimage_first([(f, f = 1, nf)]))
+
+    ! A pair repeated is the same face under the same shift
     tolerance = 0.0_dp
     if (present(shifts)) tolerance = 1.0e-8_dp * maxval(abs(shifts))
-    allocate(tails(size(other)), heads(size(other)), face_shifts(d * size(other)))
-    nf = 0
-    do a = 1, n
-       low  = start(a)
-       high = start(a + 1) - 1
-       do f = low, high
-          g = findloc(other(low:f - 1), other(f), dim=1)
-          if (g > 0) then
-             if (any(abs(across(:, low + g - 1) - across(:, f)) > tolerance)) then
-                error stop 'view_mesh_builder: two points are joined across a period in two ways; a periodic &
-                     &mesh has three cells across each period at least'
-             end if
-             cycle
-          end if
-          nf = nf + 1
-          tails(nf) = a
-          heads(nf) = other(f)
-          face_shifts(d * (nf - 1) + 1:d * nf) = across(1:d, f)
-       end do
-    end do
+    if (any(abs(across - across(:, first(onto % pair_targets()))) > tolerance)) then
+       error stop 'view_mesh_builder: two points are joined across a period in two ways; a periodic &
+            &mesh has three cells across each period at least'
+    end if
+    tails       = lesser(first)
+    heads       = greater(first)
+    face_shifts = reshape(across(1:d, first), [d * nf])
+
+    ! Each face measured from the points it joins
     allocate(areas(nf), deltas(nf), normals(d * nf), face_centres(d * nf), weights(nf))
     do f = 1, nf
        span(1:d) = centre(d * (heads(f) - 1) + 1:d * heads(f)) + face_shifts(d * (f - 1) + 1:d * f) &
@@ -1077,9 +1054,7 @@ contains
             & deltas=deltas, normals=normals, face_centres=face_centres, weights=weights, dimension=d)
     end if
     allocate(c % corners(3, n), source=0.0_dp)
-    do k = 1, n
-       c % corners(1:d, k) = centre(d * (k - 1) + 1:d * k)
-    end do
+    c % corners(1:d, :) = reshape(centre, [d, n])
     c % cell_corners     = cells
     c % num_cell_corners = sizes
     c % cell_kinds       = kinds

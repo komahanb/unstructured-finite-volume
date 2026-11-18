@@ -349,9 +349,7 @@ contains
           set % node(m + 1:, e)   = nodes(1)
           set % weight(:, e)      = weight
           set % position(:, :, e) = position
-          do k = 1, size(beta, 2)
-             set % basis(k - 1, 0, 1:m, :, e) = jets(k, :, :)
-          end do
+          set % basis(:, 0, 1:m, :, e) = jets
           if (.not. allocated(this % point_rate)) cycle
           call this % patches(b) % mapped(c, rule, first_order, weight, position, motion, global)
           do l = 1, size(this % point_rate, 3)
@@ -702,9 +700,7 @@ contains
                set % position(:, 1, ns) = patch % position_at(u)
                set % normal(:, ns)      = normal(1:n)
                set % parameter(:, ns)   = u
-               do k = 1, size(beta, 2)
-                  set % basis(k - 1, 0, 1:m, 1, ns) = jets(k, :, 1)
-               end do
+               set % basis(:, 0, 1:m, 1, ns) = jets(:, :, 1)
             end do
          end do
       end do
@@ -823,9 +819,7 @@ contains
          set % weight(1, q)      = lengths(q)
          if (size(free) > 0) set % weight(1, q) = lengths(q) * norm2(tangent(:, free(1)))
          set % position(:, 1, q) = patch % position_at(sites(:, q))
-         do k = 1, size(beta, 2)
-            set % basis(k - 1, 0, 1:size(nodes), 1, q) = jets(k, :, 1)
-         end do
+         set % basis(:, 0, 1:size(nodes), 1, q) = jets(:, :, 1)
       end do
     end associate
 

@@ -314,22 +314,19 @@ contains
     real(dp), allocatable, intent(out), optional :: area(:)
 
     real(dp), allocatable :: all_areas(:), all_deltas(:)
-    integer               :: f, e, n
+    integer , allocatable :: face_of_member(:)
+    integer               :: f
 
-    n = sets % num_members_of(members)
+    ! The face of each member, in member order
+    face_of_member = [(sets % member_of(members, f), f = 1, sets % num_members_of(members))]
 
+    ! Their deltas, and their areas when requested, gathered
     call values_of(m % face_delta(), all_deltas)
-    allocate(delta(n))
+    delta = all_deltas(face_of_member)
     if (present(area)) then
        call values_of(m % face_area(), all_areas)
-       allocate(area(n))
+       area = all_areas(face_of_member)
     end if
-
-    do f = 1, n
-       e = sets % member_of(members, f)
-       delta(f) = all_deltas(e)
-       if (present(area)) area(f) = all_areas(e)
-    end do
 
   end subroutine measures_at
 

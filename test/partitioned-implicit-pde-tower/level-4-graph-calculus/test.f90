@@ -53,9 +53,9 @@ program partitioned_pde_level_4
   use partitioned_pde_assert , only : report, assert_all
   use graph_fractal        , only : graph
   use map_set_representation, only : counted_set_representation
-  use map_set        , only : set_map
+  use map_set        , only : set_map, finite_set
   use map_set_store  , only : set_store
-  use view_directed    , only : directed_graph
+  use view_directed    , only : SIDE_VERTEX, SIDE_EDGE
   use relation_binary  , only : csr_relation
   use view_directed_stored            , only : stored_directed_graph
   use transform_partitioner, only : linear_partitioner
@@ -64,16 +64,14 @@ program partitioned_pde_level_4
        &                              own_relation
   use chain_algebra_fixture  , only : derive_tail_owner, derive_head_owner
 
-  use relation_share_whole, only : share_whole_relation
   implicit none
-  type(share_whole_relation) :: rel
 
   type(graph)          :: v, e, k
   type(set_map)          :: sets
   type(csr_relation), target :: tail, head, own
   type(csr_relation)         :: tail_owner, head_owner
   type(stored_directed_graph)         :: g
-  class(directed_graph), allocatable  :: g1, g2
+  type(stored_directed_graph), allocatable :: g1, g2
   integer                    :: nfail
 
   nfail = 0
@@ -112,43 +110,40 @@ contains
 
   subroutine cut(part, kpart)
 
-    class(directed_graph), allocatable, intent(out) :: part
+    type(stored_directed_graph), allocatable, intent(out) :: part
     integer                  , intent(in)  :: kpart
 
     type(linear_partitioner) :: p
 
     p = linear_partitioner(num_parts=2, part=kpart)
-    call p % partition_graph(g, part, rel)
+    call p % partition_graph(g, part)
 
   end subroutine cut
 
   subroutine check_part_identity(part, kpart, nfail)
 
-    class(directed_graph), intent(in)    :: part
+    class(stored_directed_graph), intent(in) :: part
     integer     , intent(in)    :: kpart
     integer     , intent(inout) :: nfail
 
     character(len=1) :: tag
-    type(share_whole_relation) :: rel
+    type(finite_set) :: share
 
     write(tag,'(i1)') kpart
 
-    select type (part)
-    type is (stored_directed_graph)
-       rel = part % whole_relation()
-       call report(rel % has_part_relation() .and. &
-            &      rel % num_parts() .eq. 2 .and. &
-            &      part % id() .eq. kpart, &
-            & "G" // tag // " knows it is part " // tag // " of two", &
-            & nfail)
-    end select
+    share = part % share(SIDE_VERTEX)
+    call report(share % is_shared() .and. &
+         &      part % num_parts() .eq. 2 .and. &
+         &      part % id() .eq. kpart, &
+         & "G" // tag // " is part " // tag // " of two", &
+         & nfail)
 
   end subroutine check_part_identity
 
   !===================================================================!
   ! The maps, and the distinction the whole tower rests on: a part
   ! HOLDS members it does not OWN. The owned, borrowed and overlap
-  ! subsets are declared here from the relation's owner map, as
+  ! subsets are declared here from the share's owners, as
   ! subobjects of the part's own vertex carrier: the directed view
   ! no longer declares them (bff4a06).
   !===================================================================!
@@ -156,7 +151,7 @@ contains
   subroutine check_maps_and_ownership(part, kpart, globals, &
        & halo_global_index, nfail)
 
-    class(directed_graph), intent(in)    :: part
+    class(stored_directed_graph), intent(in) :: part
     integer     , intent(in)    :: kpart, globals(:), halo_global_index
     integer     , intent(inout) :: nfail
 
@@ -165,72 +160,71 @@ contains
     character(len=1) :: tag
     integer          :: i
     logical          :: satisfied
-    type(share_whole_relation) :: rel
+    type(finite_set) :: share
+    integer, allocatable :: whole_vertex(:), owner(:)
 
     write(tag,'(i1)') kpart
 
-    select type (part)
-    type is (stored_directed_graph)
-       rel = part % whole_relation()
+    ! Each local vertex's whole vertex and owner, read once
+    share        = part % share(SIDE_VERTEX)
+    whole_vertex = share % whole_members()
+    owner        = share % owners(part % id())
 
-       satisfied = part % num_vertices() .eq. size(globals)
-       do i = 1, min(part % num_vertices(), size(globals))
-          satisfied = satisfied .and. (rel % global_vertex_index(i) .eq. globals(i))
-       end do
-       call report(satisfied, &
-            & "G" // tag // "'s local-to-global map is exactly as " // &
-            & "declared - local order is not global order", nfail)
+    satisfied = part % num_vertices() .eq. size(globals)
+    do i = 1, min(part % num_vertices(), size(globals))
+       satisfied = satisfied .and. (whole_vertex(i) .eq. globals(i))
+    end do
+    call report(satisfied, &
+         & "G" // tag // "'s local-to-global map is exactly as " // &
+         & "declared - local order is not global order", nfail)
 
-       satisfied = .true.
-       do i = 1, part % num_vertices()
-          if (rel % global_vertex_index(i) .eq. halo_global_index) then
-             satisfied = satisfied .and. (rel % vertex_owner_part(i) .ne. kpart)
-          else
-             satisfied = satisfied .and. (rel % vertex_owner_part(i) .eq. kpart)
-          end if
-       end do
-       call report(satisfied, &
-            & "G" // tag // " owns every local vertex but the one it " // &
-            & "borrows: PRESENCE IS NOT OWNERSHIP", nfail)
+    satisfied = .true.
+    do i = 1, part % num_vertices()
+       if (whole_vertex(i) .eq. halo_global_index) then
+          satisfied = satisfied .and. (owner(i) .ne. kpart)
+       else
+          satisfied = satisfied .and. (owner(i) .eq. kpart)
+       end if
+    end do
+    call report(satisfied, &
+         & "G" // tag // " owns every local vertex but the one it " // &
+         & "borrows: PRESENCE IS NOT OWNERSHIP", nfail)
 
-       call subsets % bind(part % vertex_set(), &
-            & counted_set_representation(part % num_vertices()))
-       call subsets % declare_subobject(owned, &
-            & owner_selected(part, rel, kpart, .true.), &
-            & 'owned_vertices', part % vertex_set())
-       call subsets % declare_subobject(halo, &
-            & owner_selected(part, rel, kpart, .false.), &
-            & 'borrowed_vertices', part % vertex_set())
-       call subsets % declare_subobject(overlap, &
-            & [owner_selected(part, rel, kpart, .true.), &
-            &  owner_selected(part, rel, kpart, .false.)], &
-            & 'overlap_vertices', part % vertex_set())
-       call report(subsets % num_members_of(owned) .eq. 3 .and. subsets % num_members_of(halo) .eq. 1 &
-            & .and. subsets % num_members_of(overlap) .eq. part % num_vertices(), &
-            & "G" // tag // ": three owned, one borrowed, and the " // &
-            & "overlap is the whole local carrier", nfail)
+    call subsets % bind(part % vertex_set(), &
+         & counted_set_representation(part % num_vertices()))
+    call subsets % declare_subobject(owned, &
+         & owner_selected(owner, kpart, .true.), &
+         & 'owned_vertices', part % vertex_set())
+    call subsets % declare_subobject(halo, &
+         & owner_selected(owner, kpart, .false.), &
+         & 'borrowed_vertices', part % vertex_set())
+    call subsets % declare_subobject(overlap, &
+         & [owner_selected(owner, kpart, .true.), &
+         &  owner_selected(owner, kpart, .false.)], &
+         & 'overlap_vertices', part % vertex_set())
+    call report(subsets % num_members_of(owned) .eq. 3 .and. subsets % num_members_of(halo) .eq. 1 &
+         & .and. subsets % num_members_of(overlap) .eq. part % num_vertices(), &
+         & "G" // tag // ": three owned, one borrowed, and the " // &
+         & "overlap is the whole local carrier", nfail)
 
-       satisfied = .false.
-       do i = 1, part % num_vertices()
-          if (subsets % has(halo, i)) then
-             satisfied = rel % global_vertex_index(i) .eq. halo_global_index
-          end if
-       end do
-       call report(satisfied, &
-            & "G" // tag // " borrows global vertex " // &
-            & achar(48 + halo_global_index) // ", and only that one", &
-            & nfail)
-
-    end select
+    satisfied = .false.
+    do i = 1, part % num_vertices()
+       if (subsets % has(halo, i)) then
+          satisfied = whole_vertex(i) .eq. halo_global_index
+       end if
+    end do
+    call report(satisfied, &
+         & "G" // tag // " borrows global vertex " // &
+         & achar(48 + halo_global_index) // ", and only that one", &
+         & nfail)
 
   end subroutine check_maps_and_ownership
 
   ! The local vertices whose owner is this part (owned) or is not
   ! (borrowed), in local order.
-  function owner_selected(part, rel, kpart, owned) result(members)
+  function owner_selected(owner, kpart, owned) result(members)
 
-    class(directed_graph)   , intent(in) :: part
-    type(share_whole_relation), intent(in) :: rel
+    integer                 , intent(in) :: owner(:)
     integer                 , intent(in) :: kpart
     logical                 , intent(in) :: owned
     integer, allocatable :: members(:)
@@ -238,8 +232,8 @@ contains
     integer :: i
 
     allocate(members(0))
-    do i = 1, part % num_vertices()
-       if ((rel % vertex_owner_part(i) .eq. kpart) .eqv. owned) then
+    do i = 1, size(owner)
+       if ((owner(i) .eq. kpart) .eqv. owned) then
           members = [members, i]
        end if
     end do
@@ -304,41 +298,32 @@ contains
 
   logical function contains_global_edge(part, ge)
 
-    class(directed_graph), intent(in) :: part
+    class(stored_directed_graph), intent(in) :: part
     integer     , intent(in) :: ge
 
-    integer :: i
-    type(share_whole_relation) :: rel
+    type(finite_set) :: share
 
-    contains_global_edge = .false.
-    select type (part)
-    type is (stored_directed_graph)
-       rel = part % whole_relation()
-       do i = 1, part % num_edges()
-          if (rel % global_edge_index(i) .eq. ge) contains_global_edge = .true.
-       end do
-    end select
+    share = part % share(SIDE_EDGE)
+    contains_global_edge = any(share % whole_members() .eq. ge)
 
   end function contains_global_edge
 
   integer function owner_of_global_edge(part, ge)
 
-    class(directed_graph), intent(in) :: part
+    class(stored_directed_graph), intent(in) :: part
     integer     , intent(in) :: ge
 
-    integer :: i
-    type(share_whole_relation) :: rel
+    integer, allocatable :: whole_edge(:), owner(:)
+    type(finite_set)     :: share
+    integer              :: i
 
+    share      = part % share(SIDE_EDGE)
+    whole_edge = share % whole_members()
+    owner      = share % owners(part % id())
     owner_of_global_edge = 0
-    select type (part)
-    type is (stored_directed_graph)
-       rel = part % whole_relation()
-       do i = 1, part % num_edges()
-          if (rel % global_edge_index(i) .eq. ge) then
-             owner_of_global_edge = rel % edge_owner_part(i)
-          end if
-       end do
-    end select
+    do i = 1, size(whole_edge)
+       if (whole_edge(i) .eq. ge) owner_of_global_edge = owner(i)
+    end do
 
   end function owner_of_global_edge
 

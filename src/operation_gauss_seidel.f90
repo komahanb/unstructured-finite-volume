@@ -380,11 +380,10 @@ contains
                call this % stored_block(b) % substituted(rs((b - 1) * w + 1:b * w), block_solution, &
                     & transposed=.false.)
             end if
-            do i = 1, w
-               if (.not. this % relaxed((b - 1) * w + i)) block_solution(i) = 0.0_dp
-               xs((b - 1) * w + i) = xs((b - 1) * w + i) + this % omega * block_solution(i)
-               if (explicit) dx((b - 1) * w + i) = this % omega * block_solution(i)
-            end do
+            ! the block's increment, zero where an unknown is not relaxed
+            where (.not. this % relaxed((b - 1) * w + 1:b * w)) block_solution = 0.0_dp
+            xs((b - 1) * w + 1:b * w) = xs((b - 1) * w + 1:b * w) + this % omega * block_solution
+            if (explicit) dx((b - 1) * w + 1:b * w) = this % omega * block_solution
          end do
          if (explicit) then
             ! This image's increments of this colour subtracted at once,

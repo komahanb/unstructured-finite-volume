@@ -42,20 +42,19 @@ program partitioned_pde_level_5
   use map_set_representation, only : counted_set_representation, &
        & listed_set_representation
   use map_set_store  , only : set_store
-  use view_directed, only : directed_graph
+  use view_directed, only : SIDE_VERTEX, SIDE_EDGE
   use field_calculus, only : field
   use view_directed_stored      , only : stored_directed_graph
   use field_stored, only : stored_field
   use transform_partitioner, only : linear_partitioner
-  use transform_assembler  , only : assembler
+  use transform_correspondence, only : assembly, disassembly
+  use relation_correspondence , only : many_to_one
+  use map_set                 , only : finite_set
 
-  use relation_share_whole, only : share_whole_relation
   implicit none
-  type(share_whole_relation) :: rel
 
   type(stored_directed_graph)        :: g
-  type(assembler)           :: a
-  class(directed_graph), allocatable :: g1, g2
+  type(stored_directed_graph), allocatable :: g1, g2
   integer                   :: nfail
   type(set_store)     :: sets
 
@@ -70,7 +69,6 @@ program partitioned_pde_level_5
        & counted_set_representation(g % num_vertices()))
   call sets % bind(g % edge_set(), &
        & counted_set_representation(g % num_edges()))
-  a = assembler()
   call cut(g1, 1)
   call cut(g2, 2)
 
@@ -88,13 +86,13 @@ contains
 
   subroutine cut(part, kpart)
 
-    class(directed_graph), allocatable, intent(out) :: part
+    type(stored_directed_graph), allocatable, intent(out) :: part
     integer                  , intent(in)  :: kpart
 
     type(linear_partitioner) :: p
 
     p = linear_partitioner(num_parts=2, part=kpart)
-    call p % partition_graph(g, part, rel)
+    call p % partition_graph(g, part)
 
     ! A part is a NEW graph, so its carriers are new declared domains
     ! and must be described before anything is seated on them.
@@ -126,8 +124,8 @@ contains
 
     allocate(total(NE))
     total = 0.0_dp
-    call add_round_trip(z, 1, sets, total)
-    call add_round_trip(z, 2, sets, total)
+    call add_round_trip(z, 1, total)
+    call add_round_trip(z, 2, total)
 
     call report(maxval(abs(total - test_field)) < 1.0d-13, &
          & "every global edge is assembled exactly once: the probe " // &
@@ -142,8 +140,8 @@ contains
     total = 0.0_dp
     z = stored_field('vertex probe', g % vertex_set(), g % num_vertices())
     call z % set_real_vector(Q_EXACT)
-    call add_round_trip(z, 1, sets, total)
-    call add_round_trip(z, 2, sets, total)
+    call add_round_trip(z, 1, total)
+    call add_round_trip(z, 2, total)
     call report(maxval(abs(total - Q_EXACT)) < 1.0d-13, &
          & "and every global vertex likewise, borrowed copies " // &
          & "notwithstanding", nfail)
@@ -174,58 +172,44 @@ contains
   subroutine check_one_transport(q, part, k, globals, expect, nfail)
 
     type(stored_field)      , intent(in)    :: q
-    class(directed_graph)     , intent(in)    :: part
+    class(stored_directed_graph), intent(in) :: part
     integer          , intent(in)    :: k, globals(:)
     real(dp)         , intent(in)    :: expect(:)
     integer          , intent(inout) :: nfail
 
-    type(linear_partitioner)               :: p
+    type(disassembly)               :: disassemble
     class(field), allocatable :: pd
     type(graph)  :: dom
     type(graph)               :: pvs
+    type(finite_set)                :: share
     real(dp), allocatable           :: v(:)
+    integer , allocatable           :: whole_vertex(:)
     character(len=1)                :: tag
     integer                         :: i
     logical                         :: satisfied
-    type(share_whole_relation) :: rel
 
     write(tag,'(i1)') k
 
-    ! The data is transported onto THIS part - not onto a second cut
-    ! of the same graph, which would be a different carrier with a
-    ! different identity.
-    p = linear_partitioner(num_parts=2, part=k)
-
-    ! The relation of THIS part, not whichever was cut last. A
-    ! host-scope relation is a single value; a check handed a part
-    ! must read the relation that part stands in - ONE RELATION PER
-    ! PART, which is why r is a value rather than a global.
-    select type (part)
-    type is (stored_directed_graph)
-       rel = part % whole_relation()
-    end select
-
-    call p % partition_data(rel, g, q, part, sets, pd)
+    ! The data is transported onto THIS part, along the share of the
+    ! whole that THIS part's vertices are - ONE SHARE PER PART, read
+    ! from the part, never from whichever was cut last.
+    call disassemble % copy(q, into=pd, connectivity=part_in_whole(part, SIDE_VERTEX))
 
     dom = pd % domain()
-    select type (part)
-    type is (stored_directed_graph)
-       pvs = part % vertex_set()
-       call report(dom % same_as(pvs) .and. sets % num_members_of(dom) .eq. 4, &
-            & "q" // tag // " lives on G" // tag // "'s whole vertex " // &
-            & "carrier: a full field becomes a full OVERLAP field", &
-            & nfail)
-    end select
+    pvs = part % vertex_set()
+    call report(dom % same_as(pvs) .and. sets % num_members_of(dom) .eq. 4, &
+         & "q" // tag // " is defined on G" // tag // "'s whole vertex " // &
+         & "carrier: a full field becomes a full OVERLAP field", &
+         & nfail)
 
     call pd % real_vector(v)
+    share        = part % share(SIDE_VERTEX)
+    whole_vertex = share % whole_members()
     satisfied = .true.
-    select type (part)
-    type is (stored_directed_graph)
-       do i = 1, size(globals)
-          satisfied = satisfied .and. (rel % global_vertex_index(i) .eq. globals(i))
-          satisfied = satisfied .and. (abs(v(i) - expect(i)) < 1.0d-13)
-       end do
-    end select
+    do i = 1, size(globals)
+       satisfied = satisfied .and. (whole_vertex(i) .eq. globals(i))
+       satisfied = satisfied .and. (abs(v(i) - expect(i)) < 1.0d-13)
+    end do
     call report(satisfied, &
          & "and carries the right value at every GLOBAL member it " // &
          & "holds", nfail)
@@ -249,8 +233,8 @@ contains
 
     from1 = 0.0_dp
     from2 = 0.0_dp
-    call add_round_trip(q, 1, sets, from1)
-    call add_round_trip(q, 2, sets, from2)
+    call add_round_trip(q, 1, from1)
+    call add_round_trip(q, 2, from2)
 
     call report(abs(from1(1) - 1.0_dp) < 1.0d-13 .and. &
          &      abs(from1(3) - 4.0_dp) < 1.0d-13 .and. &
@@ -284,11 +268,12 @@ contains
     type(graph)                :: s
     type(stored_field)                     :: d
     type(linear_partitioner)               :: p
-    class(directed_graph), allocatable       :: part
+    type(stored_directed_graph), allocatable :: part
     class(field), allocatable :: pd, fd
     type(graph)  :: dom
+    type(finite_set)                :: share
     real(dp), allocatable           :: v(:)
-    integer , allocatable           :: mem(:)
+    integer , allocatable           :: mem(:), whole_vertex(:)
     real(dp)                        :: total(NV)
     integer                         :: k, i, gm
     logical                         :: satisfied, represented(NV)
@@ -310,22 +295,22 @@ contains
     represented  = .false.
     do k = 1, 2
        p = linear_partitioner(num_parts=2, part=k)
-       call p % partition_graph(g, part, rel)
-       call p % partition_data(rel, g, d, part, sets, pd)
+       call p % partition_graph(g, part)
+       if (allocated(pd)) deallocate(pd)
+       call restricted_subset(part, d, pd)
 
        ! Each part receives only the members it can see.
        dom = pd % domain()
-       select type (pp => part)
-       type is (stored_directed_graph)
-          satisfied = .true.
-          do i = 1, pp % num_vertices()
-             if (sets % has(dom, i)) then
-                gm = rel % global_vertex_index(i)
-                satisfied = satisfied .and. (gm .eq. 6 .or. gm .eq. 3 .or. gm .eq. 4)
-                represented(gm) = .true.
-             end if
-          end do
-       end select
+       share        = part % share(SIDE_VERTEX)
+       whole_vertex = share % whole_members()
+       satisfied = .true.
+       do i = 1, part % num_vertices()
+          if (sets % has(dom, i)) then
+             gm = whole_vertex(i)
+             satisfied = satisfied .and. (gm .eq. 6 .or. gm .eq. 3 .or. gm .eq. 4)
+             represented(gm) = .true.
+          end if
+       end do
        call report(satisfied, &
             & "the transported piece holds only members of S that " // &
             & "this part can see", nfail)
@@ -333,16 +318,17 @@ contains
        ! The assembled piece is a proper SUBOBJECT of the global
        ! carrier, so its storage is its own - read every value
        ! through the assembled domain's own local_index.
-       call a % assemble_data(rel, part, pd, g, sets, fd)
+       if (allocated(fd)) deallocate(fd)
+       call assembled_subset(part, pd, fd)
        dom = fd % domain()
        call fd % real_vector(v)
-          call report(sets % subobject_of(dom, vs), &
-               & "the assembled piece embeds in the global vertex " // &
-               & "carrier", nfail)
-          call sets % members_of(dom, mem)
-          do i = 1, size(mem)
-             total(mem(i)) = total(mem(i)) + v(sets % index_in(dom, mem(i)))
-          end do
+       call report(sets % subobject_of(dom, vs), &
+            & "the assembled piece embeds in the global vertex " // &
+            & "carrier", nfail)
+       call sets % members_of(dom, mem)
+       do i = 1, size(mem)
+          total(mem(i)) = total(mem(i)) + v(sets % index_in(dom, mem(i)))
+       end do
     end do
 
     call report(represented(3) .and. represented(4) .and. represented(6), &
@@ -362,31 +348,140 @@ contains
   ! Helpers - each composed locally from the production API.
   !===================================================================!
 
-  ! Partition d to part k, assemble it home, add it into total.
-  subroutine add_round_trip(d, k, sets, total)
+  ! Partition d to part k, assemble it into the whole, add it to total. The
+  ! side is the one whose carrier the field is defined on.
+  subroutine add_round_trip(d, k, total)
 
     type(stored_field)        , intent(in)    :: d
     integer            , intent(in)    :: k
-    type(set_store)    , intent(inout) :: sets
     real(dp)           , intent(inout) :: total(:)
 
     type(linear_partitioner)               :: p
-    class(directed_graph), allocatable       :: part
+    type(disassembly)                      :: disassemble
+    type(assembly)                         :: assemble
+    type(stored_directed_graph), allocatable :: part
     class(field), allocatable :: pd, fd
+    type(graph)                     :: dom
     real(dp), allocatable           :: v(:)
+    integer                         :: side
 
+    dom  = d % domain()
+    side = merge(SIDE_VERTEX, SIDE_EDGE, dom % same_as(g % vertex_set()))
     p = linear_partitioner(num_parts=2, part=k)
-    call p % partition_graph(g, part, rel)
-    call sets % bind(part % vertex_set(), &
-         & counted_set_representation(part % num_vertices()))
-    call sets % bind(part % edge_set(), &
-         & counted_set_representation(part % num_edges()))
-    call p % partition_data(rel, g, d, part, sets, pd)
-    call a % assemble_data(rel, part, pd, g, sets, fd)
+    call p % partition_graph(g, part)
+    call disassemble % copy(d, into=pd, connectivity=part_in_whole(part, side))
+    call assemble % mean(pd, into=fd, connectivity=part_in_whole(part, side), &
+         & proportions=owned_proportions(part, side))
     call fd % real_vector(v)
     total = total + v(1:size(total))
 
   end subroutine add_round_trip
+
+  ! The many-to-one of a part's members on a side to the whole's,
+  ! read from the part's own share
+  function part_in_whole(part, side) result(along)
+
+    class(stored_directed_graph), intent(in) :: part
+    integer              , intent(in) :: side
+    type(many_to_one)                 :: along
+
+    type(finite_set) :: share
+
+    share = part % share(side)
+    along = many_to_one(of=share % whole_members(), from=share, to=part % whole(side))
+
+  end function part_in_whole
+
+  ! A field on the part's members, one where the part owns the member
+  ! and zero at a borrowed copy: the proportions of the assembly
+  function owned_proportions(part, side) result(owned)
+
+    class(stored_directed_graph), intent(in) :: part
+    integer              , intent(in) :: side
+    type(stored_field)                :: owned
+
+    type(finite_set) :: share
+
+    share = part % share(side)
+    owned = stored_field('owned', share % identity(), share % num_members())
+    call owned % set_real_vector(merge(1.0_dp, 0.0_dp, share % owners(part % id()) == part % id()))
+
+  end function owned_proportions
+
+  ! Restricts a field on a subset of the whole's vertices to the part:
+  ! the part's vertices whose whole vertex the subset has, declared a
+  ! subobject of the part's carrier, each value copied from its place
+  ! in the subset
+  subroutine restricted_subset(part, d, pd)
+
+    class(stored_directed_graph), intent(in) :: part
+    class(field)             , intent(in)    :: d
+    class(field), allocatable, intent(inout) :: pd
+
+    type(disassembly)    :: disassemble
+    type(finite_set)     :: share
+    type(graph)          :: dom, sp
+    integer, allocatable :: whole_vertex(:), part_members(:), position_of(:)
+    integer              :: l, n
+
+    ! The part's vertices the subset names, each with its place in it
+    dom          = d % domain()
+    share        = part % share(SIDE_VERTEX)
+    whole_vertex = share % whole_members()
+    allocate(part_members(size(whole_vertex)), position_of(size(whole_vertex)))
+    n = 0
+    do l = 1, size(whole_vertex)
+       if (.not. sets % has(dom, whole_vertex(l))) cycle
+       n = n + 1
+       part_members(n) = l
+       position_of(n)  = sets % index_in(dom, whole_vertex(l))
+    end do
+
+    ! A new subset of the part's carrier, under the subset's label, and
+    ! the values copied along the correspondence onto it
+    call sets % declare_subobject(sp, part_members(1:n), sets % label_of(dom), part % vertex_set())
+    call disassemble % copy(d, into=pd, connectivity=many_to_one(of=position_of(1:n), &
+         & from=finite_set(sp, n), to=finite_set(dom, d % num_entries())))
+
+  end subroutine restricted_subset
+
+  ! Assembles a field on a subset of the part's vertices into the whole: its
+  ! owned members alone, declared a subobject of the whole's carrier by
+  ! their whole vertices, each value copied from its place in the part
+  subroutine assembled_subset(part, pd, fd)
+
+    class(stored_directed_graph), intent(in) :: part
+    class(field)             , intent(in)    :: pd
+    class(field), allocatable, intent(inout) :: fd
+
+    type(disassembly)    :: disassemble
+    type(finite_set)     :: share
+    type(graph)          :: dom, sg
+    integer, allocatable :: whole_vertex(:), owner(:), global_members(:), origin(:)
+    integer              :: l, at, n
+
+    ! The owned members of the subset, each with its whole vertex
+    dom          = pd % domain()
+    share        = part % share(SIDE_VERTEX)
+    whole_vertex = share % whole_members()
+    owner        = share % owners(part % id())
+    allocate(global_members(pd % num_entries()), origin(pd % num_entries()))
+    n = 0
+    do l = 1, pd % num_entries()
+       at = sets % member_of(dom, l)
+       if (owner(at) /= part % id()) cycle
+       n = n + 1
+       global_members(n) = whole_vertex(at)
+       origin(n)         = l
+    end do
+
+    ! A new subset of the whole's carrier, and the owned values copied
+    ! onto it
+    call sets % declare_subobject(sg, global_members(1:n), sets % label_of(dom), g % vertex_set())
+    call disassemble % copy(pd, into=fd, connectivity=many_to_one(of=origin(1:n), &
+         & from=finite_set(sg, n), to=finite_set(dom, pd % num_entries())))
+
+  end subroutine assembled_subset
   real(dp) function value_at(sets, d, dom, member)
 
     type(set_store)  , intent(in) :: sets

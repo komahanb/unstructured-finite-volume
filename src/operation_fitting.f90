@@ -344,13 +344,8 @@ contains
        ! Membership is the member set: a table entry outside the form's
        ! member set contributes no condition and no right-hand side
        call this % shape % members(member_list)
-       allocate(active(nc))
-       active = .false.
-       do i = 1, size(member_list)
-          if (member_list(i) >= 1 .and. member_list(i) <= nc) then
-             active(member_list(i)) = .true.
-          end if
-       end do
+       allocate(active(nc), source=.false.)
+       active(pack(member_list, member_list >= 1 .and. member_list <= nc)) = .true.
        do i = 1, nc
           if (.not. active(i)) then
              b(i, :) = 0.0_dp
@@ -364,21 +359,13 @@ contains
        ! conjugate gradient iteration on the dual as it is stops before
        ! it converges; on D^-1/2 (B W B^T) D^-1/2 it converges, and
        ! lambda is D^-1/2 times its solution
-       allocate(bw(nc, npts))
-       do j = 1, npts
-          bw(:, j) = b(:, j) * point_weight(j)
-       end do
-       g = matmul(bw, transpose(b))
+       bw = b * spread(point_weight, 1, nc)
+       g  = matmul(bw, transpose(b))
        do i = 1, nc
           if (.not. active(i)) g(i, i) = 1.0_dp
        end do
-       allocate(diagonal(nc))
-       do i = 1, nc
-          diagonal(i) = 1.0_dp / sqrt(max(g(i, i), tiny(1.0_dp)))
-       end do
-       do i = 1, nc
-          g(i, :) = g(i, :) * diagonal(i) * diagonal
-       end do
+       diagonal = 1.0_dp / sqrt(max([(g(i, i), i = 1, nc)], tiny(1.0_dp)))
+       g = g * spread(diagonal, 2, nc) * spread(diagonal, 1, nc)
        r = r * diagonal
 
        dual = stencil(g, label='fitting dual')
@@ -393,13 +380,7 @@ contains
        lam = lam * diagonal
 
        ! The weights, w = W B^T lambda
-       do j = 1, npts
-          w(j) = 0.0_dp
-          do i = 1, nc
-             w(j) = w(j) + b(i, j) * lam(i)
-          end do
-          w(j) = w(j) * point_weight(j)
-       end do
+       w = matmul(lam, b) * point_weight
 
     end if
 
@@ -433,25 +414,18 @@ contains
     d    = shape % dimension()
     nc   = shape % num_members()
     npts = size(positions) / d
-    allocate(centroid(d))
 
     ! The members are evaluated about the point set's centroid, so that
     ! the members the points cannot resolve do not depend on the point
     ! set's position
-    centroid = 0.0_dp
-    do j = 1, npts
-       centroid = centroid + positions(d * (j - 1) + 1 : d * j)
-    end do
-    centroid = centroid / real(max(npts, 1), dp)
+    centroid = sum(reshape(positions(1:d * npts), [d, npts]), dim=2) / real(max(npts, 1), dp)
 
     allocate(phi(nc), column_norm(nc))
     column_norm = 0.0_dp
 
     do j = 1, npts
        call shape % values(positions(d * (j - 1) + 1 : d * j), centroid, phi)
-       do m = 1, nc
-          column_norm(m) = column_norm(m) + phi(m) * phi(m)
-       end do
+       column_norm = column_norm + phi * phi
     end do
 
     ! Membership is the member set: the pruned form is restricted to

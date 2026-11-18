@@ -65,6 +65,7 @@ module operation_elimination
   use util_tally          , only : tally
   use operation_stencil   , only : stencil
   use field_stored        , only : stored_field
+  use relation_correspondence, only : many_to_one
 
   implicit none
 
@@ -156,6 +157,10 @@ module operation_elimination
      ! by row in K and column in E, J_EK by row in E and column in K
      integer , allocatable, private :: ke_row(:), ke_column(:), ek_row(:), ek_column(:)
      real(dp), allocatable, private :: ke_weight(:), ek_weight(:)
+
+     ! The same blocks as pairs onto their columns and onto their rows,
+     ! along which each is applied as copy, product and sum
+     type(many_to_one), private :: ke_columns, ke_rows, ek_columns, ek_rows
 
      ! N by row: the eliminated unknowns each eliminated row reads,
      ! first_n(e) to first_n(e + 1) - 1, and the substitution order;
@@ -272,12 +277,13 @@ contains
 
     integer , allocatable       :: rows(:), columns(:), position(:), kk_row(:), kk_column(:)
     integer , allocatable       :: first_ek(:), by_row(:), n_row(:), first_m(:), count_m(:), m_column(:)
-    integer , allocatable       :: s_row(:), s_column(:), first_s(:)
+    integer , allocatable       :: s_row(:), s_column(:), first_s(:), diagonal_entries(:), block(:)
     real(dp), allocatable       :: weights(:), kk_weight(:), m_weight(:), s_weight(:)
     type(stencil)               :: complement
     type(stored_directed_graph) :: retained
+    type(many_to_one)           :: onto
     integer(int64)              :: stored_substitution
-    integer                     :: n, nk, ne, e, r, c, i, nkk, nke, nek, nn, m, total, capacity
+    integer                     :: n, nk, ne, e, i, nkk, nke, nek, nn, m, total, capacity
     logical                     :: within
     character(len=250)          :: message
 
@@ -358,13 +364,11 @@ contains
     this % retained_at   = pack([(i, i = 1, n)], .not. this % eliminated)
     this % eliminated_at = pack([(i, i = 1, n)],       this % eliminated)
 
-    ! The diagonal of every eliminated row, its own scale
-    allocate(this % diagonal(ne), source=0.0_dp)
-    do e = 1, m
-       if (rows(e) == columns(e) .and. this % eliminated(rows(e))) then
-          this % diagonal(position(rows(e))) = this % diagonal(position(rows(e))) + weights(e)
-       end if
-    end do
+    ! The diagonal of every eliminated row, its own scale: the diagonal
+    ! entries of the eliminated rows summed onto their rows
+    diagonal_entries = pack([(e, e = 1, size(rows))], rows == columns .and. this % eliminated(rows))
+    onto            = many_to_one(of=position(rows(diagonal_entries)), from=size(diagonal_entries), to=ne)
+    this % diagonal = onto % summed(weights(diagonal_entries))
     if (any(this % diagonal == 0.0_dp)) then
        write(message,'(a,i0,a)') 'elimination: eliminated unknown ', &
             & this % eliminated_at(findloc(this % diagonal, 0.0_dp, dim=1)), ' has no diagonal - &
@@ -373,78 +377,49 @@ contains
        error stop trim(message)
     end if
 
-    ! The triples of every block counted before the blocks are stored
-    nkk = 0
-    nke = 0
-    nek = 0
-    nn  = 0
-    do e = 1, m
-       r = rows(e)
-       c = columns(e)
-       if (this % eliminated(r)) then
-          if (this % eliminated(c)) then
-             if (r /= c .and. weights(e) /= 0.0_dp) nn = nn + 1
-          else
-             nek = nek + 1
-          end if
-       else
-          if (this % eliminated(c)) then
-             nke = nke + 1
-          else
-             nkk = nkk + 1
-          end if
-       end if
-    end do
+    ! The block of every triple, counted before the blocks are stored:
+    ! 1 J_KK, 2 J_KE, 3 J_EK, 4 N, and 0 a triple among the eliminated
+    ! rows on the diagonal or of weight zero, which N does not store
+    block = merge(merge(4, 3, this % eliminated(columns)), merge(2, 1, this % eliminated(columns)), &
+         & this % eliminated(rows))
+    where (block == 4 .and. (rows == columns .or. weights == 0.0_dp)) block = 0
+    nkk = count(block == 1)
+    nke = count(block == 2)
+    nek = count(block == 3)
+    nn  = count(block == 4)
     this % storage % input        = int(m, int64) + int(nkk, int64)
     this % storage % substitution = int(nke, int64) + int(nek, int64) + int(nn, int64) + int(ne, int64)
     if (.not. admitted(this)) return
 
-    allocate(kk_row(nkk), kk_column(nkk), kk_weight(nkk))
-    allocate(this % ke_row(nke), this % ke_column(nke), this % ke_weight(nke))
-    allocate(this % ek_row(nek), this % ek_column(nek), this % ek_weight(nek))
-    allocate(n_row(nn), this % n_column(nn), this % n_weight(nn))
-    nkk = 0
-    nke = 0
-    nek = 0
-    nn  = 0
-    do e = 1, m
-       r = rows(e)
-       c = columns(e)
-       if (this % eliminated(r)) then
-          if (this % eliminated(c)) then
-             if (r /= c .and. weights(e) /= 0.0_dp) then
-                nn = nn + 1
-                n_row(nn)           = position(r)
-                this % n_column(nn) = position(c)
-                this % n_weight(nn) = weights(e) / this % diagonal(position(r))
-             end if
-          else
-             nek = nek + 1
-             this % ek_row(nek)    = position(r)
-             this % ek_column(nek) = position(c)
-             this % ek_weight(nek) = weights(e) / this % diagonal(position(r))
-          end if
-       else
-          if (this % eliminated(c)) then
-             nke = nke + 1
-             this % ke_row(nke)    = position(r)
-             this % ke_column(nke) = position(c)
-             this % ke_weight(nke) = weights(e)
-          else
-             nkk = nkk + 1
-             kk_row(nkk)    = position(r)
-             kk_column(nkk) = position(c)
-             kk_weight(nkk) = weights(e)
-          end if
-       end if
-    end do
-    deallocate(rows, columns, weights)
+    ! Each block's triples in the numbering of each set, an eliminated
+    ! row divided by its diagonal
+    kk_row               = position(pack(rows, block == 1))
+    kk_column            = position(pack(columns, block == 1))
+    kk_weight            = pack(weights, block == 1)
+    this % ke_row        = position(pack(rows, block == 2))
+    this % ke_column     = position(pack(columns, block == 2))
+    this % ke_weight     = pack(weights, block == 2)
+    this % ek_row        = position(pack(rows, block == 3))
+    this % ek_column     = position(pack(columns, block == 3))
+    this % ek_weight     = pack(weights, block == 3) / this % diagonal(this % ek_row)
+    n_row                = position(pack(rows, block == 4))
+    this % n_column      = position(pack(columns, block == 4))
+    this % n_weight      = pack(weights, block == 4) / this % diagonal(n_row)
+    deallocate(rows, columns, weights, block)
 
     ! N and J_EK by row
-    call by_rows(ne, n_row, by_row, this % first_n)
+    onto            = many_to_one(of=n_row, from=nn, to=ne)
+    this % first_n  = onto % preimage_first([(e, e = 1, ne + 1)])
+    by_row          = onto % source_at([(e, e = 1, nn)])
     this % n_column = this % n_column(by_row)
     this % n_weight = this % n_weight(by_row)
-    call by_rows(ne, this % ek_row, by_row, first_ek)
+    onto     = many_to_one(of=this % ek_row, from=nek, to=ne)
+    first_ek = onto % preimage_first([(e, e = 1, ne + 1)])
+    by_row   = onto % source_at([(e, e = 1, nek)])
+    this % ke_columns = many_to_one(of=this % ke_column, from=nke, to=ne)
+    this % ke_rows    = many_to_one(of=this % ke_row, from=nke, to=nk)
+    this % ek_columns = many_to_one(of=this % ek_column, from=nek, to=nk)
+    this % ek_rows    = many_to_one(of=this % ek_row, from=nek, to=ne)
 
     ! The substitution order: a row after every eliminated row it reads
     call ordered(ne, this % first_n, this % n_column, this % order)
@@ -598,10 +573,17 @@ contains
 
     integer , allocatable :: kk_by_row(:), first_kk(:), ke_by_row(:), first_ke(:), column_row(:), active_columns(:)
     real(dp), allocatable :: row_weight(:)
+    type(many_to_one)     :: onto
     integer               :: r, j, k, e, c, num_active_columns
 
-    call by_rows(nk, kk_row, kk_by_row, first_kk)
-    call by_rows(nk, this % ke_row, ke_by_row, first_ke)
+    ! J_KK and J_KE by row: each correspondence's starts and its sources
+    ! in the order of their rows
+    onto      = many_to_one(of=kk_row, from=size(kk_row), to=nk)
+    first_kk  = onto % preimage_first([(j, j = 1, nk + 1)])
+    kk_by_row = onto % source_at([(j, j = 1, size(kk_row))])
+    onto      = many_to_one(of=this % ke_row, from=size(this % ke_row), to=nk)
+    first_ke  = onto % preimage_first([(j, j = 1, nk + 1)])
+    ke_by_row = onto % source_at([(j, j = 1, size(this % ke_row))])
     allocate(column_row(nk), source=0)
     allocate(active_columns(nk), row_weight(nk), s_row(0), s_column(0), s_weight(0), first_s(nk + 1))
     within = .true.
@@ -667,19 +649,17 @@ contains
     integer , allocatable, intent(inout) :: s_row(:), s_column(:)
     real(dp), allocatable, intent(inout) :: s_weight(:)
 
-    integer, allocatable :: by_column(:), first_column(:), by_row_column(:), next(:)
-    integer              :: total, j, e, r
+    integer, allocatable :: by_column(:), by_row_column(:)
+    type(many_to_one)    :: onto
+    integer              :: total, j
 
-    total = first_s(nk + 1) - 1
-    call by_rows(nk, s_column(1:total), by_column, first_column)
-    allocate(by_row_column(total))
-    next = first_s(1:nk)
-    do j = 1, total
-       e = by_column(j)
-       r = s_row(e)
-       by_row_column(next(r)) = e
-       next(r) = next(r) + 1
-    end do
+    ! The entries by column, then that sequence by row: the rows begin
+    ! at first_s, as the second grouping's starts would
+    total         = first_s(nk + 1) - 1
+    onto          = many_to_one(of=s_column(1:total), from=total, to=nk)
+    by_column     = onto % source_at([(j, j = 1, total)])
+    onto          = many_to_one(of=s_row(by_column), from=total, to=nk)
+    by_row_column = by_column(onto % source_at([(j, j = 1, total)]))
     deallocate(by_column)
     s_row    = s_row(by_row_column)
     s_column = s_column(by_row_column)
@@ -876,36 +856,6 @@ contains
   end subroutine clear_partition
 
   !===================================================================!
-  ! Returns the permutation gathering triples by row, and the first
-  ! triple of every row, first(nrows + 1) one past the last
-  !===================================================================!
-
-  pure subroutine by_rows(nrows, row, by_row, first)
-
-    integer             , intent(in)  :: nrows, row(:)
-    integer, allocatable, intent(out) :: by_row(:), first(:)
-
-    integer, allocatable :: next(:)
-    integer              :: e, i
-
-    allocate(first(nrows + 1), by_row(size(row)))
-    first = 0
-    do e = 1, size(row)
-       first(row(e) + 1) = first(row(e) + 1) + 1
-    end do
-    first(1) = 1
-    do i = 1, nrows
-       first(i + 1) = first(i) + first(i + 1)
-    end do
-    next = first(1:nrows)
-    do e = 1, size(row)
-       by_row(next(row(e))) = e
-       next(row(e)) = next(row(e)) + 1
-    end do
-
-  end subroutine by_rows
-
-  !===================================================================!
   ! Returns an order of the eliminated rows with every row after the
   ! rows it reads: rows reading none first, each row released once all
   ! it reads are ordered. A cycle leaves rows unordered, and is refused.
@@ -920,6 +870,7 @@ contains
     integer, allocatable, intent(out) :: order(:)
 
     integer, allocatable :: pending(:), readers_first(:), readers(:), reads(:)
+    type(many_to_one)    :: onto
     integer              :: e, j, placed, at, c
 
     allocate(order(ne), pending(ne), reads(size(n_column)))
@@ -930,7 +881,9 @@ contains
     do e = 1, ne
        reads(first_n(e):first_n(e + 1) - 1) = e
     end do
-    call by_rows(ne, n_column, readers, readers_first)
+    onto          = many_to_one(of=n_column, from=size(n_column), to=ne)
+    readers_first = onto % preimage_first([(j, j = 1, ne + 1)])
+    readers       = onto % source_at([(j, j = 1, size(n_column))])
     placed = 0
     do e = 1, ne
        if (pending(e) == 0) then
@@ -1075,10 +1028,8 @@ contains
       x_eliminated = b(this % eliminated_at) / this % diagonal
       call substituted(this, x_eliminated)
       rhs_retained = b(this % retained_at)
-      do e = 1, size(this % ke_row)
-         rhs_retained(this % ke_row(e)) = rhs_retained(this % ke_row(e)) &
-              & - this % ke_weight(e) * x_eliminated(this % ke_column(e))
-      end do
+      call this % ke_rows % product(along=this % ke_columns, weights=-this % ke_weight, x=x_eliminated, into=rhs_retained, &
+           & adding=.true.)
       x_retained = y(this % retained_at)
       call this % inner % solve(rhs_retained, x_retained, inner_achieved)
       outcome = this % inner % result()
@@ -1086,10 +1037,8 @@ contains
            & inner_achieved > huge(1.0_dp) / 2.0_dp
       if (failed) return
       x_eliminated = b(this % eliminated_at) / this % diagonal
-      do e = 1, size(this % ek_row)
-         x_eliminated(this % ek_row(e)) = x_eliminated(this % ek_row(e)) &
-              & - this % ek_weight(e) * x_retained(this % ek_column(e))
-      end do
+      call this % ek_rows % product(along=this % ek_columns, weights=-this % ek_weight, x=x_retained, into=x_eliminated, &
+           & adding=.true.)
       call substituted(this, x_eliminated)
       y(this % retained_at)   = x_retained
       y(this % eliminated_at) = x_eliminated

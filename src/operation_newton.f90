@@ -191,6 +191,7 @@ module operation_newton
   use operation_minimizer    , only : SOLVE_EXHAUSTED, SOLVE_STAGNATED
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use operation_stencil      , only : stencil
+  use relation_correspondence, only : many_to_one
   use util_tally             , only : newton_solves, primal_loops, tally
   use util_verbosity         , only : verbosity
   use operation_dense_direct , only : dense_direct
@@ -675,12 +676,13 @@ contains
     real(dp)     , intent(in) :: weights(:), x(:), rhs(:)
 
     real(dp), allocatable :: terms(:)
-    integer               :: k
+    type(many_to_one)     :: by_column, by_row
 
-    terms = abs(rhs)
-    do k = 1, size(rows)
-       terms(rows(k)) = terms(rows(k)) + abs(weights(k) * x(columns(k)))
-    end do
+    ! |rhs|, and |J| |x| added by the transfer along J's pairs
+    terms     = abs(rhs)
+    by_column = many_to_one(of=columns, from=size(columns), to=size(x))
+    by_row    = many_to_one(of=rows, from=size(rows), to=size(rhs))
+    call by_row % product(along=by_column, weights=abs(weights), x=abs(x), into=terms, adding=.true.)
     level = epsilon(1.0_dp) * this % norm(terms)
 
   end function rounding_of_terms

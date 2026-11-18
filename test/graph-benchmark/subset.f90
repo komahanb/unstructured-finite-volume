@@ -23,13 +23,14 @@ program subset_scaling
   use graph_fractal         , only : graph
   use map_set_representation, only : counted_set_representation, listed_set_representation
   use map_set_store         , only : set_store
-  use view_directed         , only : directed_graph
+  use view_directed         , only : SIDE_VERTEX
   use view_directed_stored  , only : stored_directed_graph
   use field_calculus        , only : field
   use field_stored          , only : stored_field
   use transform_partitioner , only : linear_partitioner
-  use transform_assembler   , only : assembler
-  use relation_share_whole    , only : share_whole_relation
+  use transform_correspondence, only : disassembly
+  use relation_correspondence , only : many_to_one
+  use map_set                 , only : finite_set
   use benchmark_measurement , only : phase, begin_phase, end_phase, record, peak_rss_kilobytes, &
        &                             argument_integer, argument_string, pseudo_random_permutation
 
@@ -174,13 +175,11 @@ contains
     type(graph) :: carrier, chosen, transported_domain
     type(stored_field) :: source_field
     type(linear_partitioner) :: p
-    type(assembler) :: a
-    type(share_whole_relation) :: rel
-    class(directed_graph), allocatable :: part
+    type(stored_directed_graph), allocatable :: part
     class(field), allocatable :: part_data, assembled_data
     real(dp), allocatable :: values(:)
     integer, allocatable :: mapped(:)
-    type(phase) :: cut, restriction, assembly
+    type(phase) :: cut, restriction, assembling
     integer :: v
 
     g = stored_directed_graph(num_carrier, tails=[(v, v = 1, num_carrier - 1)], heads=[(v + 1, v = 1, num_carrier - 1)])
@@ -197,25 +196,25 @@ contains
     satisfied = .true.
     cut % seconds = 0.0_dp
     restriction % seconds = 0.0_dp
-    assembly % seconds = 0.0_dp
+    assembling % seconds = 0.0_dp
     do k = 1, parts
        call begin_phase(measured)
        p = linear_partitioner(num_parts=parts, part=k)
-       call p % partition_graph(g, part, rel)
+       call p % partition_graph(g, part)
        call end_phase(measured)
        call accumulate(cut, measured)
 
        call begin_phase(measured)
        call sets % bind(part % vertex_set(), counted_set_representation(part % num_vertices()))
        call sets % bind(part % edge_set(), counted_set_representation(part % num_edges()))
-       call p % partition_data(rel, g, source_field, part, sets, part_data)
+       call restricted(part, source_field, sets, part_data)
        call end_phase(measured)
        call accumulate(restriction, measured)
 
        call begin_phase(measured)
-       call a % assemble_data(rel, part, part_data, g, sets, assembled_data)
+       call assembled_subset(part, part_data, sets, assembled_data)
        call end_phase(measured)
-       call accumulate(assembly, measured)
+       call accumulate(assembling, measured)
 
        transported_domain = assembled_data % domain()
        call sets % members_of(transported_domain, mapped)
@@ -235,9 +234,78 @@ contains
     satisfied = satisfied .and. all(assembled .eqv. member)
     call record(tokens, 'partition_graph', cut)
     call record(tokens, 'partition_data', restriction)
-    call record(tokens, 'assemble_data', assembly)
+    call record(tokens, 'assemble_data', assembling)
     call verified(satisfied, 'assembled_members_and_values_equal_source')
   end subroutine transported
+
+  ! The subset field restricted to a part: the part's vertices whose
+  ! whole vertex the subset has, declared a subset of the part's
+  ! carrier, each value copied from its place in the subset
+  subroutine restricted(part, d, sets, pd)
+    class(stored_directed_graph), intent(in) :: part
+    class(field)             , intent(in)    :: d
+    type(set_store)          , intent(inout) :: sets
+    class(field), allocatable, intent(out)   :: pd
+    type(disassembly) :: disassemble
+    type(finite_set) :: share
+    type(graph) :: dom, sp
+    integer, allocatable :: in_whole(:), part_members(:), position_of(:)
+    integer :: l, n
+
+    ! The part's vertices the subset names, each with its place in it
+    share = part % share(SIDE_VERTEX)
+    dom = d % domain()
+    in_whole = share % whole_members()
+    allocate(part_members(size(in_whole)), position_of(size(in_whole)))
+    n = 0
+    do l = 1, size(in_whole)
+       if (.not. sets % has(dom, in_whole(l))) cycle
+       n = n + 1
+       part_members(n) = l
+       position_of(n) = sets % index_in(dom, in_whole(l))
+    end do
+
+    ! A new subset of the part's carrier, its values copied from the subset
+    call sets % declare_subobject(sp, part_members(1:n), sets % label_of(dom), share % identity())
+    call disassemble % copy(d, into=pd, connectivity=many_to_one(of=position_of(1:n), &
+         & from=finite_set(sp, n), to=finite_set(dom, d % num_entries())))
+  end subroutine restricted
+
+  ! A part's subset field assembled into the whole: the members the
+  ! part owns, declared a subset of the whole's carrier by their whole
+  ! vertices, each value copied from its place in the part's subset
+  subroutine assembled_subset(part, pd, sets, fd)
+    class(stored_directed_graph), intent(in) :: part
+    class(field)             , intent(in)    :: pd
+    type(set_store)          , intent(inout) :: sets
+    class(field), allocatable, intent(out)   :: fd
+    type(disassembly) :: disassemble
+    type(finite_set) :: share, whole
+    type(graph) :: dom, sg
+    integer, allocatable :: in_whole(:), owner_of(:), owned_members(:), origin(:)
+    integer :: l, at, n
+
+    ! The owned members of the part's subset, each with its place in it
+    share = part % share(SIDE_VERTEX)
+    whole = part % whole(SIDE_VERTEX)
+    dom = pd % domain()
+    in_whole = share % whole_members()
+    owner_of = share % owners(part % id())
+    allocate(owned_members(pd % num_entries()), origin(pd % num_entries()))
+    n = 0
+    do l = 1, pd % num_entries()
+       at = sets % member_of(dom, l)
+       if (owner_of(at) /= part % id()) cycle
+       n = n + 1
+       owned_members(n) = in_whole(at)
+       origin(n) = l
+    end do
+
+    ! A new subset of the whole's carrier, its values copied from the part's
+    call sets % declare_subobject(sg, owned_members(1:n), sets % label_of(dom), whole % identity())
+    call disassemble % copy(pd, into=fd, connectivity=many_to_one(of=origin(1:n), &
+         & from=finite_set(sg, n), to=finite_set(dom, pd % num_entries())))
+  end subroutine assembled_subset
 
   subroutine accumulate(total_phase, one)
     type(phase), intent(inout) :: total_phase

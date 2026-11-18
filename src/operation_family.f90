@@ -884,10 +884,10 @@ contains
 
   !===================================================================!
   ! Returns the slope at zero of the j-th Lagrange basis function
-  ! through the nodes u,
+  ! through the nodes u: the coefficient of x in its monomial
+  ! coefficients, zero through one node
   !
-  !      l_j'(0)  =  sum over m /= j of  1/(u_j - u_m)  prod over
-  !                  i /= j, m of  (0 - u_i)/(u_j - u_i)
+  !      l_j'(0)  =  c_j1,    c_j = basis_polynomial(u, j)
   !===================================================================!
 
   pure function slope_at_zero(u, j) result(s)
@@ -896,20 +896,11 @@ contains
     integer               , intent(in) :: j
     type(derivative_terms)             :: s
 
-    type(derivative_terms) :: term
-    integer                :: m, i, n
+    type(derivative_terms) :: c(0:ubound(u, 1))
 
-    n = ubound(u, 1)
+    c = basis_polynomial(u, j)
     s = derivative_terms(0.0_dp, u(j))
-    do m = 0, n
-       if (m == j) cycle
-       term = derivative_terms(1.0_dp, u(j)) / (u(j) - u(m))
-       do i = 0, n
-          if (i == j .or. i == m) cycle
-          term = term * (-u(i)) / (u(j) - u(i))
-       end do
-       s = s + term
-    end do
+    if (ubound(u, 1) >= 1) s = c(1)
 
   end function slope_at_zero
 

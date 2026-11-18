@@ -3,9 +3,9 @@
 ! and one extension of it for each strategy of partitioning.
 !
 ! P cuts a graph into parts. The strategy, how the owner of each cell
-! is found, is the one deferred binding; restricting the graph and its
-! data to a part is written once, for every strategy. A user states a
-! strategy of their own by extending the same class.
+! is found, is the one deferred binding; restricting the graph to a
+! part is written once, for every strategy. A user states a strategy
+! of their own by extending the same class.
 !
 !      partitioner                  abstract: assign_owners deferred
 !        linear_partitioner         equal blocks of the numbering
@@ -18,15 +18,19 @@
 !                part 1     part 2     parts
 !
 ! The output is one part, in its own numbering, and the part is still
-! a graph. The part also records its relation to the whole: which
-! cells it owns, which it reads as halo copies, and the global index of
-! each of its own numbers.
+! a graph. Its members on either side are a share of the whole's: the
+! whole member of each of its own numbers, and the part that owns it.
 !
 !         global graph    1   2   3   4   5   6   7   8
 !                                     |   |   |
 !         part 2                      1   2   3
 !
-!                       global_vertex_index(2) = 5
+!                       share(SIDE_VERTEX) % whole_members() = [4 5 6]
+!
+! A field moves between the part and the whole along the many-to-one
+! of the share's members to the whole's, by the transfers of the
+! template: a copy from the whole, and a mean into it with proportion
+! one at an owned member and zero at a halo copy.
 !
 ! Owned, halo, overlap. A part owns the cells it must produce values
 ! for. The part reads as halo copies the neighbouring cells that other
@@ -46,25 +50,20 @@
 ! conserved quantity being counted twice when the parts are added back
 ! together.
 !
-! What is not here: no physics, no geometry, no solver behaviour. A
-! partitioner computes which cells belong to which part and restricts
-! the data across the same cut. It evaluates nothing.
+! What is not here: no physics, no geometry, no solver behaviour, and
+! no movement of values. A partitioner computes which cells belong to
+! which part. It evaluates nothing.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 module transform_partitioner
 
-  use util_precision      , only : dp
-  use view_directed       , only : directed_graph
-  use relation_share_whole  , only : share_whole_relation
-  use field_calculus      , only : field, ADDITIVITY_INTENSIVE
-  use graph_fractal       , only : graph
-  use map_set_store       , only : set_store
-  use transform_structure , only : transform, decompose_values
+  use view_directed       , only : directed_graph, SIDE_VERTEX, SIDE_EDGE
+  use field_calculus      , only : field
+  use transform_structure , only : transform
   use relation_correspondence, only : many_to_one
   use view_directed_stored, only : stored_directed_graph
-  use field_stored        , only : stored_field
   use operation_traversal , only : traversal, TRAVERSAL_VISIT_ORDER
 
   implicit none
@@ -93,15 +92,10 @@ module transform_partitioner
   ! into parts: into how many, and which part to return; how to cut is
   ! the strategy each extension states.
   !
-  ! partition_graph returns the part and the relation
-  ! r <= S_part x S_whole recording how the part embeds in the whole;
-  ! the relation is required output, because a part without it cannot
-  ! be reassembled. partition_data restricts a field onto a part along
-  ! that same relation, writing the declared domain into the caller's
-  ! set store.
+  ! partition_graph returns the part, its members on either side a
+  ! share of the whole's, so that a part reassembles from itself alone.
   !
-  !      whole G  --partition_graph-->  (G_p, r_p)
-  !      field on G  --partition_data, along r_p-->  field on G_p
+  !      whole G  --partition_graph-->  G_p, its shares of G
   !-------------------------------------------------------------------!
 
   type, abstract, extends(transform) :: partitioner
@@ -118,7 +112,6 @@ module transform_partitioner
 
      procedure :: defined_on_graph
      procedure :: partition_graph
-     procedure :: partition_data
 
   end type partitioner
 
@@ -202,7 +195,7 @@ contains
   !===================================================================!
   ! Returns the part, P: an owner assigned to every cell, this part's
   ! cells gathered, and the part built as a graph in its own numbering,
-  ! with its relation to the whole.
+  ! its members shares of the whole's.
   !
   ! An edge is retained when both its ends are in this part and at
   ! least one of them is owned here, and is owned by the part that owns
@@ -217,28 +210,21 @@ contains
   !      halo      none      no          another part
   !===================================================================!
 
-  subroutine partition_graph(this, global_graph, part_graph, rel, everywhere)
+  subroutine partition_graph(this, global_graph, part_graph, everywhere)
 
     class(partitioner)                , intent(in)  :: this
     class(directed_graph)             , intent(in)  :: global_graph
-    class(directed_graph), allocatable, intent(out) :: part_graph
-
-    ! r <= S_part x S_whole, written here and nowhere else. The relation
-    ! is returned beside the part, because the three procedures that
-    ! read it receive it as an argument: none of them may read it from
-    ! the part, and none may construct its own.
-    !
-    ! Required. A cut produces the pair (G_p, r_p); taking the part and
-    ! leaving the relation is taking half the output.
-    type(share_whole_relation), intent(out) :: rel
+    type(stored_directed_graph), allocatable, intent(out) :: part_graph
 
     ! Vertices every part contains, after its halo, read by every vertex
     ! through edges the graph given leaves out; none when absent
     integer, intent(in), optional :: everywhere(:)
 
-    integer, allocatable :: owner(:), own_part(:), part_index(:)
+    type(many_to_one)    :: vertex_of, edge_of
+    integer, allocatable :: owner(:), own_part(:), part_index(:), tails(:), heads(:)
     integer, allocatable :: ltail(:), lhead(:), eglobal(:), eowner(:), vowner(:)
-    integer              :: nv, ne, e, t, h, k, num_part_edges
+    logical, allocatable :: in_part(:), owned(:)
+    integer              :: nv, ne, e
 
     nv = global_graph % num_vertices()
     ne = global_graph % num_edges()
@@ -250,66 +236,46 @@ contains
        call gather_part(global_graph, owner, this % part, own_part, part_index, [integer ::])
     end if
 
-    ! Retain an edge when both its ends are in this part and at least
-    ! one of them is owned here. An edge with neither end owned belongs
-    ! entirely to another part; retaining it here would add its flux to
-    ! the balance twice.
-    allocate(ltail(ne), lhead(ne), eglobal(ne), eowner(ne))
-    num_part_edges = 0
-    do e = 1, ne
-       t = global_graph % edge_tail(e)
-       h = global_graph % edge_head(e)
+    ! Retain an edge when every end it has is in this part and at least
+    ! one of them is owned here, read along the incidence. An edge with
+    ! neither end owned belongs entirely to another part; retaining it
+    ! here would add its flux to the balance twice.
+    vertex_of = global_graph % incidence(SIDE_VERTEX)
+    edge_of   = global_graph % incidence(SIDE_EDGE)
+    allocate(in_part(ne), owned(ne))
+    call edge_of % all(part_index(vertex_of % pair_targets()) > 0, into=in_part)
+    call edge_of % any(owner(vertex_of % pair_targets()) == this % part, into=owned)
+    eglobal = pack([(e, e = 1, ne)], in_part .and. owned)
 
-       if (part_index(t) == 0) cycle
-       if (h >= 1) then
-          if (part_index(h) == 0) cycle
-       end if
-       if (owner(t) /= this % part) then
-          if (h < 1) cycle
-          if (owner(h) /= this % part) cycle
-       end if
+    ! Each edge retained, in the part's numbering, a missing head none
+    tails = [(global_graph % edge_tail(e), e = 1, ne)]
+    heads = [(global_graph % edge_head(e), e = 1, ne)]
+    ltail = part_index(tails(eglobal))
+    lhead = merge(part_index(max(heads(eglobal), 1)), 0, heads(eglobal) >= 1)
 
-       num_part_edges = num_part_edges + 1
-       ltail(num_part_edges) = part_index(t)
-       if (h >= 1) then
-          lhead(num_part_edges) = part_index(h)
-       else
-          lhead(num_part_edges) = 0
-       end if
-       eglobal(num_part_edges) = e
+    ! An edge is owned by the part that owns its tail, whether this
+    ! part owns that tail or reads it as a halo copy. One global edge
+    ! therefore has exactly one owner across all parts, which is what
+    ! makes assembly reconstruct a global edge field exactly once.
+    eowner = owner(tails(eglobal))
 
-       ! An edge is owned by the part that owns its tail, whether this
-       ! part owns that tail or reads it as a halo copy. One global edge
-       ! therefore has exactly one owner across all parts, which is what
-       ! makes assembly reconstruct a global edge field exactly once.
-       eowner(num_part_edges) = owner(t)
-    end do
+    vowner = owner(own_part)
 
-    allocate(vowner(size(own_part)))
-    do k = 1, size(own_part)
-       vowner(k) = owner(own_part(k))
-    end do
-
-    ! The part is constructed with r. The tuples are passed to the
-    ! constructor, because a graph given its relation after construction
-    ! could return two different relations in one lifetime.
+    ! The part is constructed with its shares. They are passed to the
+    ! constructor, because a graph given its shares after construction
+    ! could return two different shares in one lifetime.
     allocate(part_graph, source = &
-         & stored_directed_graph(size(own_part), tails=ltail(1:num_part_edges), heads=lhead(1:num_part_edges), &
+         & stored_directed_graph(size(own_part), tails=ltail, heads=lhead, &
          &                       number             = this % part,                 &
          &                       num_parts          = this % num_parts,            &
          &                       vglobal            = own_part,                    &
          &                       vowner             = vowner,                      &
-         &                       eglobal            = eglobal(1:num_part_edges),   &
-         &                       eowner             = eowner(1:num_part_edges),    &
+         &                       eglobal            = eglobal,                     &
+         &                       eowner             = eowner,                      &
          &                       whole_vertices     = global_graph % vertex_set(), &
          &                       whole_edges        = global_graph % edge_set(),   &
          &                       num_whole_vertices = nv,                          &
          &                       num_whole_edges    = ne))
-
-    select type (part_graph)
-    class is (stored_directed_graph)
-       rel = part_graph % whole_relation()
-    end select
 
   end subroutine partition_graph
 
@@ -378,8 +344,9 @@ contains
     type(stored_directed_graph) :: unassigned_graph
     type(traversal)             :: visit
     class(field), allocatable   :: traversal_order
-    integer     , allocatable   :: global_vertices(:), part_index(:), tails(:), heads(:), order(:)
-    integer                     :: num_parts, nv, ne, max_part_size, k, v, e, t, h, n, m
+    integer     , allocatable   :: global_vertices(:), part_index(:), tails(:), heads(:), order(:), retained(:)
+    logical     , allocatable   :: has_head(:)
+    integer                     :: num_parts, nv, ne, max_part_size, k, v, e, n
 
     num_parts = this % num_parts
     nv    = global_graph % num_vertices()
@@ -387,7 +354,12 @@ contains
     allocate(owner(nv), source=0)
     max_part_size = (nv + num_parts - 1) / num_parts
 
-    allocate(global_vertices(nv), part_index(nv), tails(ne), heads(ne))
+    allocate(global_vertices(nv), part_index(nv))
+
+    ! The ends of every edge, and whether it has a head
+    tails    = [(global_graph % edge_tail(e), e = 1, ne)]
+    heads    = [(global_graph % edge_head(e), e = 1, ne)]
+    has_head = [(global_graph % edge_has_head(e), e = 1, ne)]
 
     do k = 1, num_parts
 
@@ -405,19 +377,8 @@ contains
        end do
        if (n == 0) exit
 
-       m = 0
-       do e = 1, ne
-          t = global_graph % edge_tail(e)
-          if (.not. global_graph % edge_has_head(e)) cycle
-          h = global_graph % edge_head(e)
-          if (part_index(t) > 0 .and. part_index(h) > 0) then
-             m = m + 1
-             tails(m) = part_index(t)
-             heads(m) = part_index(h)
-          end if
-       end do
-
-       unassigned_graph = stored_directed_graph(n, tails=tails(1:m), heads=heads(1:m))
+       retained = pack([(e, e = 1, ne)], has_head .and. part_index(tails) > 0 .and. part_index(max(heads, 1)) > 0)
+       unassigned_graph = stored_directed_graph(n, tails=part_index(tails(retained)), heads=part_index(heads(retained)))
 
        ! The first unassigned cell seeds the part; the visit order
        ! determines its members, up to max_part_size
@@ -505,168 +466,5 @@ contains
     own_part = own_part(1:n)
 
   end subroutine gather_part
-
-  !===================================================================!
-  ! Restricts the data across the same cut, by the map the part graph
-  ! already stores. Nothing here recomputes the cut, so the values
-  ! cannot become inconsistent with the structure.
-  !===================================================================!
-
-  subroutine partition_data(this, rel, global_graph, global_data, part_graph, &
-       & sets, part_data)
-
-    class(partitioner)       , intent(in)    :: this
-    type(share_whole_relation) , intent(in)    :: rel
-    class(directed_graph)    , intent(in)    :: global_graph
-    class(field)             , intent(in)    :: global_data
-    class(directed_graph)    , intent(in)    :: part_graph
-    type(set_store)          , intent(inout) :: sets
-    class(field), allocatable, intent(out)   :: part_data
-
-    type(graph)        :: dom
-    integer            :: n_dom
-    character(len=250) :: message
-
-    associate (u1 => this); end associate
-
-    ! One relation per part, checked on the restriction too. This is
-    ! the direction where a wrong r is silent: values restricted onto a
-    ! part by another part's numbering, no abort, wrong values near a
-    ! cut, which is the failure the design exists to prevent.
-    if (.not. rel % describes(part_graph)) then
-       error stop 'partition: rel does not describe part_graph; rel % describes(part_graph) is false'
-    end if
-
-    select type (global_data)
-
-    class is (stored_field)
-       dom   = global_data % domain()
-       n_dom = global_data % num_entries()
-       ! Classify by embedding, a declared predicate evaluated through
-       ! the set store. Coverage selects the restriction inside.
-       if (sets % subobject_of(dom, global_graph % vertex_set())) then
-          call restrict_field(global_data, dom, n_dom, &
-               & global_graph % vertex_set(), global_graph % num_vertices(), &
-               & part_graph, rel, .true., sets, part_data)
-       else if (sets % subobject_of(dom, global_graph % edge_set())) then
-          call restrict_field(global_data, dom, n_dom, &
-               & global_graph % edge_set(), global_graph % num_edges(), &
-               & part_graph, rel, .false., sets, part_data)
-       else
-          write(message,'(a,i0,a)') 'partition: global_data has ', n_dom, &
-               & ' entries, which match neither the vertex set nor the edge set of global_graph'
-          error stop trim(message)
-       end if
-
-    class default
-       error stop 'partition: global_data''s dynamic type is not handled by this transform; &
-            &only class(stored_field) is'
-    end select
-
-  end subroutine partition_data
-
-  !===================================================================!
-  ! Restricts a field, one restriction for both families and both
-  ! coverages:
-  !
-  !      full          domain same_as the global carrier: defined on the
-  !                    part's own carrier, every part member valued
-  !                    through the global map
-  !      proper subset restricted as a subset: the part-local members
-  !                    whose global indices the subset contains, each
-  !                    value read through the global domain's
-  !                    local_index, never by raw member arithmetic, and
-  !                    stored on a new subobject of the part's carrier
-  !
-  ! A new ambient means a new declared subset: identity is not
-  ! preserved across restriction; extension and values are.
-  !===================================================================!
-
-  subroutine restrict_field(global_data, dom, n_dom, global_carrier, &
-       &                    n_global_carrier, part_graph, rel, on_vertices, &
-       &                    sets, part_data)
-
-    type(stored_field)       , intent(in)    :: global_data
-    type(graph)              , intent(in)    :: dom
-    integer                  , intent(in)    :: n_dom
-    type(graph)              , intent(in)    :: global_carrier
-    integer                  , intent(in)    :: n_global_carrier
-    class(directed_graph)    , intent(in)    :: part_graph
-    type(share_whole_relation) , intent(in)    :: rel
-    logical                  , intent(in)    :: on_vertices
-    type(set_store)          , intent(inout) :: sets
-    class(field), allocatable, intent(out)   :: part_data
-
-    type(stored_field)    :: out
-    type(graph)           :: part_carrier
-    type(graph)           :: sp
-    real(dp), allocatable :: fv(:), lv(:)
-    integer , allocatable :: part_members(:), position_of(:)
-    integer               :: nlocal, num_components, l, c, g, n, at
-
-    if (on_vertices) then
-       nlocal       = part_graph % num_vertices()
-       part_carrier = part_graph % vertex_set()
-    else
-       nlocal       = part_graph % num_edges()
-       part_carrier = part_graph % edge_set()
-    end if
-    num_components = global_data % num_components()
-
-    call global_data % real_vector(fv)
-
-    if (dom % same_as(global_carrier)) then
-
-       ! Full coverage: the part field is defined on the part's carrier,
-       ! each part member's value its whole member's, decomposed along
-       ! the many-to-one correspondence of the part's members to the
-       ! whole's. The value is copied whatever the additivity: the
-       ! assembly reads only the owned copies
-       allocate(position_of(nlocal))
-       do l = 1, nlocal
-          position_of(l) = sets % index_in(dom, rel % global_index(l, on_vertices))
-       end do
-       call decompose_values(many_to_one(of=position_of, from=nlocal, to=n_dom), ADDITIVITY_INTENSIVE, &
-            & num_components, fv, lv)
-       out = stored_field(global_data % name(), part_carrier, nlocal, num_components=num_components, &
-            &             unit_name=global_data % units(), additivity=global_data % additivity())
-       call out % set_real_vector(lv)
-
-    else
-
-       ! Proper subset: gather the part members the subset names
-       allocate(part_members(nlocal))
-       n = 0
-       do l = 1, nlocal
-          g = rel % global_index(l, on_vertices)
-          if (sets % has(dom, g)) then
-             n = n + 1
-             part_members(n) = l
-          end if
-       end do
-
-       ! A new ambient means a new declared subset, so this operation
-       ! satisfies the subobject invariant: identity, extension, label
-       ! and embedding, together. The label is the global domain's
-       ! label; restriction renames nothing.
-       call sets % declare_subobject(sp, part_members(1:n), sets % label_of(dom), part_carrier)
-
-       allocate(lv(n * num_components))
-       do l = 1, n
-          g  = rel % global_index(part_members(l), on_vertices)
-          at = sets % index_in(dom, g)
-          do c = 1, num_components
-             lv((l - 1) * num_components + c) = fv((at - 1) * num_components + c)
-          end do
-       end do
-       out = stored_field(global_data % name(), sp, n, num_components=num_components, &
-            &             unit_name=global_data % units(), additivity=global_data % additivity())
-       call out % set_real_vector(lv)
-
-    end if
-
-    allocate(part_data, source=out)
-
-  end subroutine restrict_field
 
 end module transform_partitioner

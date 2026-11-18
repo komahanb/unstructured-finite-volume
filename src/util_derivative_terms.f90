@@ -114,8 +114,16 @@ module util_derivative_terms
   public :: derivative_terms, value, mixed_partial, coefficient, max_subset_width, symmetric_terms
   public :: extend_directions, partial
   public :: integer_power, composed, leibniz_parts, inner_product
-  public :: extended_terms, product_terms, quotient_terms, integer_power_terms, real_power_terms
-  public :: sine_terms, cosine_terms, exponential_terms, logarithm_terms
+  public :: extended_terms, product_terms, quotient_terms, integer_power_terms, function_terms
+  public :: derivative_table
+
+  ! The elementary functions whose derivatives are tabulated, by the
+  ! codes of operation_expression
+  integer, parameter :: SINE        = 1
+  integer, parameter :: COSINE      = 2
+  integer, parameter :: EXPONENTIAL = 3
+  integer, parameter :: LOGARITHM   = 4
+  integer, parameter :: SQUARE_ROOT = 5
   public :: operator(+), operator(-), operator(*), operator(/), operator(**)
   public :: sin, cos, exp, log, sqrt
 
@@ -824,205 +832,135 @@ contains
   end subroutine composed_terms
 
   !===================================================================!
-  ! Returns exp(a). Each function below supplies its derivative table,
-  ! f^(k) at the value for k = 0 .. n; exp's is its own value
+  ! Returns the derivatives f^(k), k = 0 .. n, of an elementary
+  ! function at a value: the one table of the five functions that the
+  ! jets compose and that a real evaluation reads to the second
+  ! order. sin and cos cycle through four; exp is its own; log and a
+  ! power recur by one division of the value each, so no factorial is
+  ! formed; sqrt is the power one half from its own value. A power is
+  ! named by its exponent. Nothing is refused here: the jets refuse
+  ! the values where a derivative is not defined.
+  !
+  !      sin    sin, cos, -sin, -cos, ...
+  !      log    log x, 1 / x, -f^(k-1) (k - 1) / x
+  !      x^p    x^p, f^(k-1) (p - k + 1) / x
   !===================================================================!
 
-  pure function terms_exp(a) result(g)
+  pure function derivative_table(f, x, n, exponent) result(table)
 
-    type(derivative_terms), intent(in) :: a
-    type(derivative_terms)             :: g
+    integer , intent(in)           :: f, n
+    real(dp), intent(in)           :: x
+    real(dp), intent(in), optional :: exponent
+    real(dp)                       :: table(0:n)
 
-    g = create_like(0.0_dp, a)
-    call exponential_terms(a % terms, g % terms)
-
-  end function terms_exp
-
-  !===================================================================!
-  ! Returns exp on the coefficients
-  !===================================================================!
-
-  pure subroutine exponential_terms(a, g)
-
-    real(dp), intent(in)  :: a(0:)
-    real(dp), intent(out) :: g(0:)
-
-    real(dp) :: f(0:trailz(size(a)))
-
-    f = exp(a(0))
-    call composed_terms(a, f, g)
-
-  end subroutine exponential_terms
-
-  !===================================================================!
-  ! Returns sin(a)
-  !===================================================================!
-
-  pure function terms_sin(a) result(g)
-
-    type(derivative_terms), intent(in) :: a
-    type(derivative_terms)             :: g
-
-    g = create_like(0.0_dp, a)
-    call sine_terms(a % terms, g % terms)
-
-  end function terms_sin
-
-  !===================================================================!
-  ! Returns sin on the coefficients, its derivatives the cycle
-  ! sin, cos, -sin, -cos
-  !===================================================================!
-
-  pure subroutine sine_terms(a, g)
-
-    real(dp), intent(in)  :: a(0:)
-    real(dp), intent(out) :: g(0:)
-
-    real(dp) :: f(0:trailz(size(a))), cycle(0:3)
+    real(dp) :: p, rotation(0:3)
     integer  :: k
 
-    cycle = [sin(a(0)), cos(a(0)), -sin(a(0)), -cos(a(0))]
-    do k = 0, trailz(size(a))
-       f(k) = cycle(mod(k, 4))
-    end do
-    call composed_terms(a, f, g)
+    ! a power: its value, then one division of the value an order
+    if (present(exponent) .or. f == SQUARE_ROOT) then
+       if (present(exponent)) then
+          p        = exponent
+          table(0) = x**p
+       else
+          p        = 0.5_dp
+          table(0) = sqrt(x)
+       end if
+       do k = 1, n
+          table(k) = table(k - 1) * (p - real(k - 1, dp)) / x
+       end do
+       return
+    end if
 
-  end subroutine sine_terms
+    ! the four functions; cos is the cycle of sin begun one later
+    select case (f)
+    case (SINE, COSINE)
+       rotation = [sin(x), cos(x), -sin(x), -cos(x)]
+       table    = [(rotation(mod(k + f - SINE, 4)), k = 0, n)]
+    case (EXPONENTIAL)
+       table = exp(x)
+    case (LOGARITHM)
+       table(0) = log(x)
+       if (n >= 1) table(1) = 1.0_dp / x
+       do k = 2, n
+          table(k) = -table(k - 1) * real(k - 1, dp) / x
+       end do
+    case default
+       error stop 'util_derivative_terms: the function is not one whose derivatives are tabulated'
+    end select
 
-  !===================================================================!
-  ! Returns cos(a)
-  !===================================================================!
-
-  pure function terms_cos(a) result(g)
-
-    type(derivative_terms), intent(in) :: a
-    type(derivative_terms)             :: g
-
-    g = create_like(0.0_dp, a)
-    call cosine_terms(a % terms, g % terms)
-
-  end function terms_cos
-
-  !===================================================================!
-  ! Returns cos on the coefficients, its derivatives the cycle
-  ! cos, -sin, -cos, sin
-  !===================================================================!
-
-  pure subroutine cosine_terms(a, g)
-
-    real(dp), intent(in)  :: a(0:)
-    real(dp), intent(out) :: g(0:)
-
-    real(dp) :: f(0:trailz(size(a))), cycle(0:3)
-    integer  :: k
-
-    cycle = [cos(a(0)), -sin(a(0)), -cos(a(0)), sin(a(0))]
-    do k = 0, trailz(size(a))
-       f(k) = cycle(mod(k, 4))
-    end do
-    call composed_terms(a, f, g)
-
-  end subroutine cosine_terms
+  end function derivative_table
 
   !===================================================================!
-  ! Returns log(a): f^(k) = (-1)^(k-1) (k-1)! / x^k, formed as
-  ! f^(k) = -f^(k-1) (k-1) / x from f^(1) = 1 / x. A value that is not
-  ! positive stops the program.
+  ! Returns an elementary function on the coefficients: its derivative
+  ! table at the value composed with them. log, sqrt and a real power
+  ! at a value that is not positive stop the program.
   !===================================================================!
 
-  pure function terms_log(a) result(g)
+  pure subroutine function_terms(a, f, g, exponent)
 
-    type(derivative_terms), intent(in) :: a
-    type(derivative_terms)             :: g
+    real(dp), intent(in)           :: a(0:)
+    integer , intent(in)           :: f
+    real(dp), intent(out)          :: g(0:)
+    real(dp), intent(in), optional :: exponent
 
-    g = create_like(0.0_dp, a)
-    call logarithm_terms(a % terms, g % terms)
-
-  end function terms_log
-
-  !===================================================================!
-  ! Returns log on the coefficients
-  !===================================================================!
-
-  pure subroutine logarithm_terms(a, g)
-
-    real(dp), intent(in)  :: a(0:)
-    real(dp), intent(out) :: g(0:)
-
-    real(dp) :: f(0:trailz(size(a))), x
-    integer  :: k, n
-
-    n = trailz(size(a))
-    x = a(0)
-    if (x <= 0.0_dp) then
+    if (a(0) <= 0.0_dp .and. f == LOGARITHM .and. .not. present(exponent)) then
        error stop 'util_derivative_terms: a % terms(1) is not positive - log is only &
             &differentiated at a positive value'
     end if
-
-    f(0) = log(x)
-    if (n >= 1) f(1) = 1.0_dp / x
-    do k = 2, n
-       f(k) = -f(k - 1) * real(k - 1, dp) / x
-    end do
-    call composed_terms(a, f, g)
-
-  end subroutine logarithm_terms
-
-  !===================================================================!
-  ! Returns a real power: f^(k) = p (p-1) .. (p-k+1) x^(p-k), formed as
-  ! f^(k) = f^(k-1) (p-k+1) / x from f^(0) = x^p. A value that is not
-  ! positive stops the program; an integer exponent is a repeated
-  ! product and admits any value.
-  !===================================================================!
-
-  pure function terms_to_real(a, p) result(g)
-
-    type(derivative_terms), intent(in) :: a
-    real(dp)              , intent(in) :: p
-    type(derivative_terms)             :: g
-
-    g = create_like(0.0_dp, a)
-    call real_power_terms(a % terms, p, g % terms)
-
-  end function terms_to_real
-
-  !===================================================================!
-  ! Returns the real power on the coefficients
-  !===================================================================!
-
-  pure subroutine real_power_terms(a, p, g)
-
-    real(dp), intent(in)  :: a(0:), p
-    real(dp), intent(out) :: g(0:)
-
-    real(dp) :: f(0:trailz(size(a))), x
-    integer  :: k
-
-    x = a(0)
-    if (x <= 0.0_dp) then
+    if (a(0) <= 0.0_dp .and. (f == SQUARE_ROOT .or. present(exponent))) then
        error stop 'util_derivative_terms: a % terms(1) is not positive - a real power is only &
             &differentiated at a positive value'
     end if
+    call composed_terms(a, derivative_table(f, a(0), trailz(size(a)), exponent), g)
 
-    f(0) = x**p
-    do k = 1, trailz(size(a))
-       f(k) = f(k - 1) * (p - real(k - 1, dp)) / x
-    end do
-    call composed_terms(a, f, g)
-
-  end subroutine real_power_terms
+  end subroutine function_terms
 
   !===================================================================!
-  ! Returns sqrt(a), the power one half
+  ! Returns an elementary function of a: exp, sin, cos, log, sqrt and
+  ! a real power, each the rule on its coefficients
   !===================================================================!
 
-  pure function terms_sqrt(a) result(g)
-
+  pure function terms_exp(a) result(g)
     type(derivative_terms), intent(in) :: a
     type(derivative_terms)             :: g
+    g = create_like(0.0_dp, a)
+    call function_terms(a % terms, EXPONENTIAL, g % terms)
+  end function terms_exp
 
-    g = terms_to_real(a, 0.5_dp)
+  pure function terms_sin(a) result(g)
+    type(derivative_terms), intent(in) :: a
+    type(derivative_terms)             :: g
+    g = create_like(0.0_dp, a)
+    call function_terms(a % terms, SINE, g % terms)
+  end function terms_sin
 
+  pure function terms_cos(a) result(g)
+    type(derivative_terms), intent(in) :: a
+    type(derivative_terms)             :: g
+    g = create_like(0.0_dp, a)
+    call function_terms(a % terms, COSINE, g % terms)
+  end function terms_cos
+
+  pure function terms_log(a) result(g)
+    type(derivative_terms), intent(in) :: a
+    type(derivative_terms)             :: g
+    g = create_like(0.0_dp, a)
+    call function_terms(a % terms, LOGARITHM, g % terms)
+  end function terms_log
+
+  pure function terms_to_real(a, p) result(g)
+    type(derivative_terms), intent(in) :: a
+    real(dp)              , intent(in) :: p
+    type(derivative_terms)             :: g
+    g = create_like(0.0_dp, a)
+    call function_terms(a % terms, 0, g % terms, exponent=p)
+  end function terms_to_real
+
+  pure function terms_sqrt(a) result(g)
+    type(derivative_terms), intent(in) :: a
+    type(derivative_terms)             :: g
+    g = create_like(0.0_dp, a)
+    call function_terms(a % terms, SQUARE_ROOT, g % terms)
   end function terms_sqrt
 
 end module util_derivative_terms

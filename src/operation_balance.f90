@@ -45,11 +45,12 @@ module operation_balance
   use util_precision        , only : dp
   use operation_action      , only : operation, contract, binding
   use operation_action      , only : emit
-  use view_directed         , only : directed_graph
+  use view_directed         , only : directed_graph, SIDE_VERTEX, SIDE_EDGE
   use field_calculus        , only : field, FIELD_REAL
   use graph_fractal         , only : graph
   use field_stored          , only : stored_field
   use operation_differential, only : differential_operator
+  use relation_correspondence, only : many_to_one
 
   implicit none
 
@@ -110,7 +111,7 @@ contains
   !    1. start every cell at its own source term
   !    2. for each face term, evaluate every face
   !    3. reduce each edge onto the two vertices it touches, once,
-  !       through incidence
+  !       through the graph's oriented incidence, by the transfer
   !
   !   face term k:   z(1)  z(2)  z(3)  ...  z(ne)        every face at once
   !                    |     |     |
@@ -127,18 +128,23 @@ contains
     class(field), allocatable :: edge_values
 
     type(stored_field)    :: out
-    real(dp), allocatable :: y(:), z(:)
-    integer               :: nv, ne, e, t, h, k
+    type(many_to_one)     :: edge_of, vertex_of
+    real(dp), allocatable :: y(:), z(:), role(:)
+    integer               :: ne, k
 
-    nv = input_graph % num_vertices()
     ne = input_graph % num_edges()
 
     out = stored_field('balance', input_graph % vertex_set(), input_graph % num_vertices())
 
-    allocate(y(nv))
-    y = this % source
+    y = spread(this % source, 1, input_graph % num_vertices())
 
     if (allocated(this % edge_terms)) then
+
+       ! The incidence of the graph, read once for every face term
+       edge_of   = input_graph % incidence(SIDE_EDGE)
+       vertex_of = input_graph % incidence(SIDE_VERTEX)
+       role      = real(input_graph % incidence_roles(), dp)
+
        do k = 1, size(this % edge_terms)
 
           ! One edge term, computed for every edge at once. This is
@@ -147,20 +153,15 @@ contains
                & this % edge_terms(k) % bind(inputs), edge_values)
           call edge_values % real_vector(z)
 
+          ! The first value of each edge, an edge past the values
+          ! contributing nothing
+          z = [z(1:min(ne, size(z))), spread(0.0_dp, 1, ne - min(ne, size(z)))]
+
           ! Then reduced onto the vertices through incidence, each
-          ! edge updating its two ends exactly one time
-          do e = 1, ne
-             if (e > size(z)) exit
-
-             t = input_graph % edge_tail(e)
-             if (t >= 1 .and. t <= nv) y(t) = y(t) - z(e)
-
-             if (input_graph % edge_has_head(e)) then
-                h = input_graph % edge_head(e)
-                if (h >= 1 .and. h <= nv) y(h) = y(h) + z(e)
-             end if
-
-          end do
+          ! edge entering its two ends exactly one time, by the
+          ! balance's own sign, minus the role: the tail, of role +1,
+          ! loses the value and the head, of role -1, gains it
+          call vertex_of % product(along=edge_of, weights=-role, x=z, into=y, adding=.true.)
 
        end do
     end if

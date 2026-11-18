@@ -44,15 +44,15 @@
 module operation_stencil
 
   use util_precision      , only : dp
-  use view_directed       , only : directed_graph
+  use view_directed       , only : directed_graph, SIDE_VERTEX, SIDE_EDGE
   use field_calculus      , only : field, FIELD_REAL
   use operation_action    , only : operation, variation, contract
   use operation_action    , only : binding, bound_real_vector
   use operation_action    , only : emit, dense_of_triples
-  use relation_binary     , only : group_by_key
   use field_stored        , only : stored_field, typed_field_domain
   use view_directed_stored, only : stored_directed_graph
   use graph_fractal       , only : graph
+  use relation_correspondence, only : correspondence, many_to_one, many_to_many, distinct, compose
 
   implicit none
 
@@ -63,6 +63,7 @@ module operation_stencil
   public :: triple_list
   public :: compile_matrix_from_action
   public :: compile_entries_from_action
+  public :: incidence_rows
 
   !-------------------------------------------------------------------!
   ! Type that models the stencil: the pattern, a weight per edge, and a
@@ -177,7 +178,7 @@ contains
 
     integer , allocatable :: rows(:), columns(:)
     real(dp), allocatable :: weights(:), constant(:)
-    integer               :: n, i, j, e
+    integer               :: n, i, j
     character(len=250)    :: message
 
     n = size(a, 1)
@@ -187,18 +188,11 @@ contains
        error stop trim(message)
     end if
 
-    allocate(rows(n * n), columns(n * n), weights(n * n), constant(n))
-    constant = 0.0_dp
-
-    e = 0
-    do j = 1, n
-       do i = 1, n
-          e          = e + 1
-          rows(e)    = i
-          columns(e) = j
-          weights(e) = a(i, j)
-       end do
-    end do
+    ! Every entry, column by column
+    rows     = [((i, i = 1, n), j = 1, n)]
+    columns  = [((j, i = 1, n), j = 1, n)]
+    weights  = reshape(a, [n * n])
+    constant = spread(0.0_dp, 1, n)
 
     this = create(rows, columns, weights, constant, label)
 
@@ -400,9 +394,7 @@ contains
     end if
 
     allocate(sub_of(n), source=0)
-    do e = 1, m
-       sub_of(retained(e)) = e
-    end do
+    sub_of(retained) = [(e, e = 1, m)]
 
     call this % entries(heads, tails, w)
     call this % constants % real_vector(stored)
@@ -633,9 +625,10 @@ contains
   !===================================================================!
   ! Returns the diagonal blocks of a stated width,
   ! d(i, k, b) = A(row, column) for row = (b-1) width + i and
-  ! column = (b-1) width + k, read from the edges whose two ends lie in
-  ! one block. A vertex count that is not a whole number of blocks is
-  ! invalid input.
+  ! column = (b-1) width + k: the weights of the edges whose two ends
+  ! lie in one block summed onto their entries of the blocks, entry
+  ! mod(row - 1, width) + 1 + (column - 1) width. A vertex count that
+  ! is not a whole number of blocks is invalid input.
   !
   !      width 2         | d1  d1 | .   .  |
   !                      | d1  d1 | .   .  |
@@ -649,9 +642,12 @@ contains
     integer              , intent(in)  :: width
     real(dp), allocatable, intent(out) :: d(:,:,:)
 
-    real(dp), pointer  :: w(:)
-    integer            :: n, nb, e, row, column, b
-    character(len=250) :: message
+    real(dp), pointer    :: w(:)
+    integer, allocatable :: rows(:), columns(:)
+    logical, allocatable :: within(:)
+    integer              :: n, nb, e
+    character(len=250)   :: message
+    type(many_to_one)    :: onto
 
     n  = this % pattern % num_vertices()
     nb = n / width
@@ -665,14 +661,12 @@ contains
     w => this % weights % real_values()
     if (.not. associated(w)) return
 
-    do e = 1, this % pattern % num_edges()
-       row    = this % pattern % edge_head(e)
-       column = this % pattern % edge_tail(e)
-       b      = (row - 1) / width + 1
-       if ((column - 1) / width + 1 /= b) cycle
-       d(row - (b - 1) * width, column - (b - 1) * width, b) = &
-            & d(row - (b - 1) * width, column - (b - 1) * width, b) + w(e)
-    end do
+    rows    = [(this % pattern % edge_head(e), e = 1, this % pattern % num_edges())]
+    columns = [(this % pattern % edge_tail(e), e = 1, this % pattern % num_edges())]
+    within  = (rows - 1) / width == (columns - 1) / width
+    onto = many_to_one(of=pack(mod(rows - 1, width) + 1 + (columns - 1) * width, within), from=count(within), &
+         & to=width * width * nb)
+    d = reshape(onto % summed(pack(w, within)), [width, width, nb])
 
   end subroutine diagonal_blocks
 
@@ -785,18 +779,21 @@ contains
 
   !===================================================================!
   ! Combines duplicate (row, column) entries of a weighted triple list:
-  ! a matrix has one entry per pair, so equal pairs sum. Two stable
-  ! groupings (by column, then by row) place equal pairs adjacent; one
-  ! pass merges them. Used wherever triples are produced with repeats,
-  ! a sparse product's emitted terms, a Galerkin coarsening's
-  ! aggregated edges, before they become a stencil.
+  ! a matrix has one entry per pair, so equal pairs sum. The triples
+  ! ordered by column, stably, are pairs from their columns to their
+  ! rows; their distinct pairs are ordered by row, then by first
+  ! appearance, which is by column, and the weights of equal pairs are
+  ! summed onto their distinct pair in the order given. Used wherever
+  ! triples are produced with repeats, a sparse product's emitted
+  ! terms, a Galerkin coarsening's aggregated edges, before they
+  ! become a stencil.
   !
   !      given      (2,1,a)   (1,2,b)   (2,1,c)
-  !      grouped    (1,2,b)   (2,1,a)   (2,1,c)      by row, then column
-  !      merged     (1,2,b)   (2,1,a+c)
+  !      by column  (2,1,a)   (2,1,c)   (1,2,b)
+  !      distinct   (1,2,b)   (2,1,a+c)              by row, then column
   !===================================================================!
 
-  pure subroutine combine_triples(nrows, ncols, r, c, w, rows, cols, weights)
+  subroutine combine_triples(nrows, ncols, r, c, w, rows, cols, weights)
 
     integer              , intent(in)  :: nrows, ncols
     integer              , intent(in)  :: r(:), c(:)
@@ -805,46 +802,18 @@ contains
     integer , allocatable, intent(out) :: cols(:)
     real(dp), allocatable, intent(out) :: weights(:)
 
-    integer, allocatable :: identity(:), ptr(:), by_c(:), by_rc(:)
-    integer              :: j, n, m
+    type(many_to_one)    :: by_column, onto
+    type(many_to_many)   :: unique
+    integer, allocatable :: sorted(:)
+    integer              :: j
 
-    n = size(r)
-
-    allocate(identity(n))
-    identity = [(j, j = 1, n)]
-    call group_by_key(ncols, c, identity, ptr, by_c)
-
-    block
-      integer, allocatable :: rkey(:), order(:)
-      allocate(rkey(n))
-      do j = 1, n
-         rkey(j) = r(by_c(j))
-      end do
-      call group_by_key(nrows, rkey, identity, ptr, order)
-      allocate(by_rc(n))
-      do j = 1, n
-         by_rc(j) = by_c(order(j))
-      end do
-    end block
-
-    allocate(rows(n), cols(n), weights(n))
-    m = 0
-    do j = 1, n
-       if (m > 0) then
-          if (rows(m) == r(by_rc(j)) .and. cols(m) == c(by_rc(j))) then
-             weights(m) = weights(m) + w(by_rc(j))
-             cycle
-          end if
-       end if
-       m = m + 1
-       rows(m)    = r(by_rc(j))
-       cols(m)    = c(by_rc(j))
-       weights(m) = w(by_rc(j))
-    end do
-
-    rows    = rows(1:m)
-    cols    = cols(1:m)
-    weights = weights(1:m)
+    by_column = many_to_one(of=c, from=size(c), to=ncols)
+    sorted    = by_column % source_at([(j, j = 1, size(c))])
+    call distinct(many_to_many(of=reshape([c(sorted), r(sorted)], [2, size(sorted)], order=[2, 1]), &
+         & from=ncols, to=nrows), unique, onto)
+    rows    = unique % pair_targets()
+    cols    = unique % pair_sources()
+    weights = onto % summed(w(sorted))
 
   end subroutine combine_triples
 
@@ -907,5 +876,61 @@ contains
     end if
 
   end subroutine entries
+
+  !===================================================================!
+  ! Returns the cell rows of face rows, D F and D k: each face entry and
+  ! constant moved to every incidence of its face, by its role over the
+  ! cell's measure, one unless given. An interior face enters its two
+  ! cells once each, with opposite signs, and a headless face its one
+  ! cell once. The entries follow the face rows, the tail's row first;
+  ! equal (row, column) entries are not combined.
+  !
+  !      face row e:   w(e, c) u_c + k_e          t ----e---> h
+  !      row t:      + (w(e, c) u_c + k_e) / m_t
+  !      row h:      - (w(e, c) u_c + k_e) / m_h
+  !===================================================================!
+
+  subroutine incidence_rows(g, face_rows, face_columns, face_weights, rows, columns, weights, &
+       & constants, face_constants, measures)
+
+    class(directed_graph), intent(in)           :: g
+    integer              , intent(in)           :: face_rows(:), face_columns(:)
+    real(dp)             , intent(in)           :: face_weights(:)
+    integer , allocatable, intent(out)          :: rows(:), columns(:)
+    real(dp), allocatable, intent(out)          :: weights(:), constants(:)
+    real(dp)             , intent(in), optional :: face_constants(:), measures(:)
+
+    type(many_to_one)     :: edge_of, vertex_of, by_column, by_row
+    type(many_to_many)    :: paths
+    real(dp), allocatable :: m(:), role(:)
+    integer , allocatable :: cells(:), faces(:), face_entries(:), incidences(:)
+
+    ! The incidence, its roles, and the measure of each cell
+    edge_of   = g % incidence(SIDE_EDGE)
+    vertex_of = g % incidence(SIDE_VERTEX)
+    role      = real(g % incidence_roles(), dp)
+    cells     = vertex_of % pair_targets()
+    faces     = edge_of % pair_targets()
+    m = spread(1.0_dp, 1, g % num_vertices())
+    if (present(measures)) m = measures
+
+    ! Each face entry on every incidence of its face, the tail's first:
+    ! the paths from the entries through their faces to the cells
+    call compose(many_to_one(of=face_rows, from=size(face_rows), to=g % num_edges()), &
+         & many_to_many(of=reshape([faces, cells], [2, size(cells)], order=[2, 1]), from=g % num_edges(), &
+         & to=g % num_vertices()), paths, face_entries, incidences)
+    rows    = cells(incidences)
+    columns = face_columns(face_entries)
+    weights = role(incidences) * face_weights(face_entries) / m(rows)
+
+    ! Each face constant by the incidence step, D k
+    constants = spread(0.0_dp, 1, g % num_vertices())
+    if (present(face_constants)) then
+       by_column = many_to_one(of=faces, from=size(faces), to=g % num_edges())
+       by_row    = many_to_one(of=cells, from=size(cells), to=g % num_vertices())
+       call by_row % product(along=by_column, weights=role / m(cells), x=face_constants, into=constants)
+    end if
+
+  end subroutine incidence_rows
 
 end module operation_stencil

@@ -58,7 +58,7 @@ module operation_fitted_balance
   use util_precision    , only : dp
   use field_forms       , only : form
   use view_mesh         , only : mesh, values_of
-  use operation_stencil , only : stencil, triple_list
+  use operation_stencil , only : stencil, triple_list, incidence_rows
   use operation_fitting , only : fit
   use util_factorisation, only : dense_factorisation
   use util_precision    , only : spacing_at_one
@@ -107,12 +107,12 @@ contains
 
     type(fit)             :: fitting
     real(dp), allocatable :: areas(:), normals(:), fcentres(:), centres(:), offsets(:,:)
-    integer , allocatable :: rows(:), columns(:), cell_neighbourhood(:)
-    real(dp), allocatable :: weights(:), pts(:), w(:), constant(:)
+    integer , allocatable :: rows(:), columns(:), cell_neighbourhood(:), ends(:), r(:), c(:)
+    real(dp), allocatable :: weights(:), pts(:), w(:), constant(:), face_constants(:), face_weights(:)
     real(dp), allocatable :: xf(:)
     real(dp)              :: vb, wb
     type(triple_list)     :: triples
-    integer               :: nv, ne, e, t, h, j, npts, width, d
+    integer               :: ne, e, t, j, npts, width, d
     character(len=150)    :: message
 
     ! A fit needs at least as many points as its form has members, so
@@ -127,57 +127,44 @@ contains
        error stop trim(message)
     end if
 
-    nv = m % num_vertices()
     ne = m % num_edges()
     d = m % dimension
-
-    allocate(xf(d))
 
     call values_of(m % face_area()  , areas)
     call values_of(m % face_normal(), normals)
     call values_of(m % face_centre(), fcentres)
     call values_of(m % cell_centre(), centres)
 
-    ! The triples' capacity grows by doubling: an assembly that appends
-    ! one entry at a time to an array copies the array each time, and
-    ! is quadratic in the mesh
-    allocate(constant(nv))
-    constant = 0.0_dp
+    ! The faces' constants, zero but where a headless edge sets one; the
+    ! triples' capacity grows by doubling, since an assembly that
+    ! appends one entry at a time to an array is quadratic in the mesh
+    face_constants = spread(0.0_dp, 1, ne)
 
     do e = 1, ne
 
-       t = m % edge_tail(e)
-       h = 0
-       if (m % edge_has_head(e)) h = m % edge_head(e)
-
        ! Structure: the constellation, the headless edge's own point
        ! last
+       t    = m % edge_tail(e)
+       ends = [t]
+       if (m % edge_has_head(e)) ends = [t, m % edge_head(e)]
 
        ! A headless edge whose flux is known needs no fit: the flux
        ! enters the tail's balance directly
-       if (h == 0 .and. present(flux_known)) then
+       if (size(ends) == 1 .and. present(flux_known)) then
           if (flux_known(e)) then
-             if (present(boundary_flux)) constant(t) = constant(t) + scales(e) * boundary_flux(e)
+             if (present(boundary_flux)) face_constants(e) = scales(e) * boundary_flux(e)
              cycle
           end if
        end if
 
-       if (h > 0) then
-          call m % neighbourhood([t, h], width, shape % num_members(), cell_neighbourhood, offsets)
-       else
-          call m % neighbourhood([t], width, shape % num_members(), cell_neighbourhood, offsets)
-       end if
-       npts = size(cell_neighbourhood)
-       if (h == 0) npts = npts + 1
+       call m % neighbourhood(ends, width, shape % num_members(), cell_neighbourhood, offsets)
 
        ! Data: the positions on it, each in the tail's frame
-       allocate(pts(d * npts))
-       do j = 1, size(cell_neighbourhood)
-          pts(d * j - d + 1 : d * j) = centres(d * cell_neighbourhood(j) - d + 1 : d * cell_neighbourhood(j)) &
-               & + offsets(:, j)
-       end do
-       xf = fcentres(d * e - d + 1 : d * e)
-       if (h == 0) pts(d * npts - d + 1 : d * npts) = xf
+       xf  = fcentres(d * e - d + 1 : d * e)
+       pts = [(centres(d * cell_neighbourhood(j) - d + 1 : d * cell_neighbourhood(j)) + offsets(:, j), &
+            & j = 1, size(cell_neighbourhood))]
+       if (size(ends) == 1) pts = [pts, xf]
+       npts = size(pts) / d
 
        ! Algebra: one apply, directed along the normal at the face
        fitting = fit(shape, at=xf, &
@@ -185,29 +172,30 @@ contains
             & scale=scales(e))
        w = fitting % weights(pts)
 
-       ! Exchange: plus on the tail's row, minus on the head's
+       ! The face's row over its constellation
        do j = 1, size(cell_neighbourhood)
-          call triples % assign(t, cell_neighbourhood(j), w(j))
-          if (h > 0) call triples % assign(h, cell_neighbourhood(j), -w(j))
+          call triples % assign(e, cell_neighbourhood(j), w(j))
        end do
 
        ! The headless edge's own point: (1 - weight) on the tail, the
-       ! value into the constant
-       if (h == 0) then
+       ! value into the face's constant
+       if (size(ends) == 1) then
           vb = 0.0_dp
           wb = 1.0_dp
           if (present(boundary_values))  vb = boundary_values(e)
           if (present(boundary_weights)) wb = boundary_weights(e)
-          constant(t) = constant(t) + w(npts) * vb
+          face_constants(e) = w(npts) * vb
           if (abs(1.0_dp - wb) > 0.0_dp) then
-             call triples % assign(t, t, w(npts) * (1.0_dp - wb))
+             call triples % assign(e, t, w(npts) * (1.0_dp - wb))
           end if
        end if
-       deallocate(pts)
 
     end do
 
-    call triples % entries(rows, columns, weights)
+    ! Exchange: each face's row and constant with plus sign on the tail
+    ! and minus sign on the head, once, through the incidence
+    call triples % entries(r, c, face_weights)
+    call incidence_rows(m, r, c, face_weights, rows, columns, weights, constant, face_constants=face_constants)
     op = stencil(rows, columns, weights, constant, &
          & label='fitted balance')
 
@@ -279,12 +267,8 @@ contains
        do
           call m % neighbourhood([c], width, needed, cell_neighbourhood, offsets)
           npts = size(cell_neighbourhood)
-          if (allocated(pts)) deallocate(pts)
-          allocate(pts(d * npts))
-          do j = 1, npts
-             pts(d * j - d + 1 : d * j) = centres(d * cell_neighbourhood(j) - d + 1 : d * cell_neighbourhood(j)) &
-                  & + offsets(:, j)
-          end do
+          pts  = [(centres(d * cell_neighbourhood(j) - d + 1 : d * cell_neighbourhood(j)) + offsets(:, j), &
+               & j = 1, npts)]
           if (independent_on(shape, centres(d * c - d + 1 : d * c), pts, active)) exit
           if (present(rings) .or. npts < needed) then
              write(message,'(a,i0,a,i0,a,i0)') 'fitted_derivative: the form members are &
@@ -309,7 +293,6 @@ contains
        do j = 1, npts
           call triples % assign(c, cell_neighbourhood(j), w(j))
        end do
-       deallocate(pts)
     end do
     call triples % entries(rows, columns, weights)
     op = stencil(rows, columns, weights, spread(0.0_dp, 1, nv), label='fitted derivative')

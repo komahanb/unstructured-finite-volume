@@ -56,9 +56,10 @@
 
 module operation_derivative_approximation
 
-  use util_precision   , only : dp
-  use view_mesh        , only : mesh
-  use operation_stencil, only : stencil, triple_list
+  use util_precision         , only : dp
+  use view_mesh              , only : mesh
+  use operation_stencil      , only : stencil, triple_list
+  use relation_correspondence, only : many_to_one
 
   implicit none
 
@@ -270,31 +271,38 @@ contains
     type(stencil)             :: c
 
     type(triple_list)     :: triples
+    type(many_to_one)     :: a_rows, b_rows
     real(dp), allocatable :: wa(:), wb(:), row(:), weights(:)
-    integer , allocatable :: a_start(:), a_edge(:), b_start(:), b_edge(:), touched(:), rows(:), columns(:)
+    integer , allocatable :: touched(:), rows(:), columns(:)
     logical , allocatable :: reached(:)
-    integer               :: n, i, j, k, ea, eb, t, nt
+    integer               :: n, i, j, k, ea, eb, t, nt, e
 
     n = a % pattern % num_vertices()
     call a % weights % real_vector(wa)
     call b % weights % real_vector(wb)
-    call by_row(a, a_start, a_edge)
-    call by_row(b, b_start, b_edge)
+
+    ! The edges of each stencil by their row, the head, in their order
+    a_rows = many_to_one(of=[(a % pattern % edge_head(e), e = 1, a % pattern % num_edges())], &
+         & from=a % pattern % num_edges(), to=n)
+    b_rows = many_to_one(of=[(b % pattern % edge_head(e), e = 1, b % pattern % num_edges())], &
+         & from=b % pattern % num_edges(), to=n)
+
+    ! Each row of a, the rows of b its columns name, summed by column
     allocate(row(n), source=0.0_dp)
     allocate(reached(n), source=.false.)
     allocate(touched(n))
     do i = 1, n
        nt = 0
-       do ea = a_start(i), a_start(i + 1) - 1
-          j = a % pattern % edge_tail(a_edge(ea))
-          do eb = b_start(j), b_start(j + 1) - 1
-             k = b % pattern % edge_tail(b_edge(eb))
+       do ea = a_rows % preimage_first(i), a_rows % preimage_first(i + 1) - 1
+          j = a % pattern % edge_tail(a_rows % source_at(ea))
+          do eb = b_rows % preimage_first(j), b_rows % preimage_first(j + 1) - 1
+             k = b % pattern % edge_tail(b_rows % source_at(eb))
              if (.not. reached(k)) then
                 reached(k)  = .true.
                 nt          = nt + 1
                 touched(nt) = k
              end if
-             row(k) = row(k) + wa(a_edge(ea)) * wb(b_edge(eb))
+             row(k) = row(k) + wa(a_rows % source_at(ea)) * wb(b_rows % source_at(eb))
           end do
        end do
        do t = 1, nt
@@ -306,33 +314,6 @@ contains
     end do
     call triples % entries(rows, columns, weights)
     c = stencil(rows, columns, weights, spread(0.0_dp, 1, n), 'product of rows')
-
-  contains
-
-    ! the edges of a stencil by their row, the head: those of row i at
-    ! edge(start(i) .. start(i + 1) - 1), in their order
-    subroutine by_row(s, start, edge)
-      type(stencil)       , intent(in)  :: s
-      integer, allocatable, intent(out) :: start(:), edge(:)
-      integer, allocatable              :: filled(:)
-      integer                           :: e, h
-      allocate(start(n + 1), source=0)
-      do e = 1, s % pattern % num_edges()
-         h = s % pattern % edge_head(e)
-         start(h + 1) = start(h + 1) + 1
-      end do
-      start(1) = 1
-      do h = 1, n
-         start(h + 1) = start(h + 1) + start(h)
-      end do
-      allocate(edge(s % pattern % num_edges()))
-      filled = start(1:n)
-      do e = 1, s % pattern % num_edges()
-         h = s % pattern % edge_head(e)
-         edge(filled(h)) = e
-         filled(h) = filled(h) + 1
-      end do
-    end subroutine by_row
 
   end function product_of
 
@@ -789,28 +770,38 @@ contains
     real(dp)                , intent(in)           :: centre(:)
     real(dp)                , intent(in), optional :: sites(:,:,:)
 
-    real(dp), allocatable :: moment(:,:), magnitude(:,:)
+    type(many_to_one)     :: to_points
+    real(dp), allocatable :: moment(:,:), magnitude(:,:), term(:,:,:,:), size_term(:,:,:,:), rate(:,:,:)
     logical , allocatable :: replaced(:,:)
-    real(dp)              :: factorial, power, rate, c(3)
-    integer               :: e, q, i, k, p, axis, d, m, l
+    real(dp)              :: factorial, power, c(3)
+    integer               :: e, q, i, k, p, axis, d, m, l, nk, nq, nn, ne, np
 
-    d = set % dimension
-    allocate(moment(0:set % num_coefficients() - 1, size(centre) / d), source=0.0_dp)
-    allocate(magnitude, mold=moment)
-    magnitude = 0.0_dp
-    do e = 1, set % num_cells()
-       do i = 1, set % num_nodes()
+    d  = set % dimension
+    nk = set % num_coefficients()
+    nq = set % num_quadrature_points()
+    nn = set % num_nodes()
+    ne = set % num_cells()
+    np = size(centre) / d
+
+    ! Each quadrature point of each node of each cell to the point of its
+    ! node, the cells outer, then the nodes, the quadrature points inner
+    to_points = many_to_one(of=reshape(spread(set % node, 1, nq), [nq * nn * ne]), from=nq * nn * ne, to=np)
+
+    ! Each one's integrand of every coefficient's moment, and its magnitude
+    allocate(term(0:nk - 1, nq, nn, ne), size_term(0:nk - 1, nq, nn, ne))
+    do e = 1, ne
+       do i = 1, nn
           p = set % node(i, e)
           c(1:d) = centre(d * (p - 1) + 1:d * p)
           if (present(sites)) c(1:d) = sites(1:d, i, e)
-          do k = 0, set % num_coefficients() - 1
+          do k = 0, nk - 1
              factorial = 1.0_dp
              do axis = 1, d
                 do m = 2, set % alpha(axis, k + 1)
                    factorial = factorial * real(m, dp)
                 end do
              end do
-             do q = 1, set % num_quadrature_points()
+             do q = 1, nq
                 ! the monomial of the coefficient's multi-index about
                 ! the node, along the first axis for the value
                 power = (set % position(1, q, e) - c(1))**set % alpha(1, k + 1)
@@ -822,39 +813,44 @@ contains
                       power = power * (set % position(axis, q, e) - c(axis))**set % alpha(axis, k + 1)
                    end if
                 end do
-                moment(k, p)    = moment(k, p) + set % weight(q, e) * set % basis(0, k, i, q, e) * power / factorial
-                magnitude(k, p) = magnitude(k, p) + abs(set % weight(q, e) * set % basis(0, k, i, q, e) * power) &
-                     &          / factorial
+                term(k, q, i, e)      = set % weight(q, e) * set % basis(0, k, i, q, e) * power / factorial
+                size_term(k, q, i, e) = abs(set % weight(q, e) * set % basis(0, k, i, q, e) * power) / factorial
              end do
           end do
        end do
     end do
+
+    ! The moments and the magnitudes, each the sum onto its point
+    allocate(moment(0:nk - 1, np), magnitude(0:nk - 1, np))
+    moment(:, :)    = reshape(to_points % summed(reshape(term, [size(term)])), [nk, np])
+    magnitude(:, :) = reshape(to_points % summed(reshape(size_term, [size(size_term)])), [nk, np])
+
     ! a moment that cancels to below a thousandth of the function's
     ! magnitude: the magnitude in its place
     replaced = abs(moment) < 1.0e-3_dp * magnitude
     where (replaced) moment = magnitude
-    allocate(set % moment(0:set % num_coefficients() - 1, size(moment, 2)))
+    allocate(set % moment(0:nk - 1, size(moment, 2)))
     set % moment = moment
     ! where the points move with the design, the rate of each moment:
     ! the value's basis function does not move, its weight does, and a
     ! magnitude in a moment's place moves as the sum of the magnitudes
     if (set % moves()) then
-       if (set % num_coefficients() > 1) then
+       if (nk > 1) then
           error stop 'operation_derivative_approximation: where the points move with the design, the moments are &
                &stated for the value alone; a coefficient past it reads the positions of the quadrature points'
        end if
-       allocate(set % moment_rate(0:0, size(moment, 2), size(set % position_rate, 4)), source=0.0_dp)
+       allocate(set % moment_rate(0:0, np, size(set % position_rate, 4)), rate(nq, nn, ne))
        do l = 1, size(set % position_rate, 4)
-          do e = 1, set % num_cells()
-             do i = 1, set % num_nodes()
+          do e = 1, ne
+             do i = 1, nn
                 p = set % node(i, e)
-                do q = 1, set % num_quadrature_points()
-                   rate = set % weight_rate(q, e, l) * set % basis(0, 0, i, q, e)
-                   if (replaced(0, p)) rate = sign(1.0_dp, set % basis(0, 0, i, q, e)) * rate
-                   set % moment_rate(0, p, l) = set % moment_rate(0, p, l) + rate
+                do q = 1, nq
+                   rate(q, i, e) = set % weight_rate(q, e, l) * set % basis(0, 0, i, q, e)
+                   if (replaced(0, p)) rate(q, i, e) = sign(1.0_dp, set % basis(0, 0, i, q, e)) * rate(q, i, e)
                 end do
              end do
           end do
+          call to_points % sum(reshape(rate, [size(rate)]), into=set % moment_rate(0, :, l))
        end do
     end if
     allocate(set % test, mold=set % basis)

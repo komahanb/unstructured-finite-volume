@@ -10,7 +10,7 @@
 !      adjacent query          adjacent_vertices over every vertex
 !      incoming/outgoing       both edge queries over every vertex
 !      differential apply      divergence and laplacian, whole graph
-!      field assembly          partition_data + assemble_data, 4 ways
+!      field assembly          a copy and a mean along each share, 4 ways
 !      partition construction  partition_graph, 4 ways
 !
 ! The output is one act, one time, one rate per line, so the same
@@ -23,17 +23,18 @@
 program bench_graph_traversal
 
   use iso_fortran_env        , only : dp => REAL64, int64
-  use view_directed    , only : directed_graph
+  use view_directed    , only : SIDE_VERTEX
   use field_calculus   , only : field
   use graph_fractal          , only : graph
   use map_set_representation, only : counted_set_representation
   use map_set_store    , only : set_store
-  use relation_share_whole, only : share_whole_relation
   use relation_binary  , only : integer_fibre, csr_relation
   use view_directed_stored            , only : stored_directed_graph
   use field_stored      , only : stored_field
   use transform_partitioner, only : linear_partitioner
-  use transform_assembler  , only : assembler
+  use transform_correspondence, only : assembly, disassembly
+  use relation_correspondence , only : many_to_one
+  use map_set                 , only : finite_set
   use operation_differential, only : divergence, laplacian, &
        &                                        differential_operator, &
        &                                        stencil_of
@@ -48,15 +49,18 @@ program bench_graph_traversal
   type(stored_directed_graph)              :: g
   type(graph)                 :: vcarrier, ecarrier
   type(set_store)                 :: sets
-  type(share_whole_relation)        :: rp
   type(csr_relation), target      :: rel
   type(integer_fibre) :: fp
   integer, allocatable            :: tab(:,:)
   type(differential_operator)     :: op
   type(stencil)          :: compiled
   type(linear_partitioner)               :: p
-  type(assembler)                 :: a
-  class(directed_graph), allocatable       :: part
+  type(disassembly)               :: disassemble
+  type(assembly)                  :: assemble
+  type(finite_set)                :: share
+  type(many_to_one)               :: along
+  type(stored_field)              :: owned
+  type(stored_directed_graph), allocatable :: part
   class(field), allocatable :: pd, fd, yf
   type(graph)                 :: von, eon
   type(stored_field)                     :: q, z
@@ -247,34 +251,33 @@ program bench_graph_traversal
   call line("stencil matvec (x3)", t0, t1, rate, int(3, int64) * ne)
 
   ! -- partition construction and the field round trip, four ways.
-  ! The assembler receives r_p, the relation the cut wrote. It stores
-  ! nothing itself, so one assembler serves all four parts.
-  a = assembler()
+  ! Each part's vertices are a share of the whole's, so the transfers
+  ! read the part alone.
   call system_clock(t0)
   do k = 1, 4
      p = linear_partitioner(num_parts=4, part=k)
-     call p % partition_graph(g, part, rp)
+     call p % partition_graph(g, part)
   end do
   call system_clock(t1)
   call line("partition_graph, 4 parts", t0, t1, rate, int(nv, int64))
 
-  ! -- transport reads WHERE a global member is indexed, and only a
-  !    representation states it: the whole graph's domain is described
-  !    once, each part's own two domains as they are declared. The
-  !    bind is inside the timed loop because the part graph is, and
-  !    the round trip cannot begin without it.
-  call sets % bind(von, counted_set_representation(nv))
-
+  ! -- transport reads WHERE a whole member is: the share of each part,
+  !    a copy onto the part along it and the mean back with proportion
+  !    one at an owned vertex and zero at a halo copy. The cut is
+  !    inside the timed loop, because the round trip cannot begin
+  !    without it.
   call system_clock(t0)
   do k = 1, 4
      p = linear_partitioner(num_parts=4, part=k)
-     call p % partition_graph(g, part, rp)
-     call sets % bind(part % vertex_set(), &
-          & counted_set_representation(part % num_vertices()))
-     call sets % bind(part % edge_set(), &
-          & counted_set_representation(part % num_edges()))
-     call p % partition_data(rp, g, q, part, sets, pd)
-     call a % assemble_data(rp, part, pd, g, sets, fd)
+     call p % partition_graph(g, part)
+     share = part % share(SIDE_VERTEX)
+     owned = stored_field('proportions', share % identity(), share % num_members())
+     call owned % set_real_vector(merge(1.0_dp, 0.0_dp, share % owners(part % id()) == part % id()))
+     if (allocated(pd)) deallocate(pd)
+     if (allocated(fd)) deallocate(fd)
+     along = many_to_one(of=share % whole_members(), from=share, to=part % whole(SIDE_VERTEX))
+     call disassemble % copy(q, into=pd, connectivity=along)
+     call assemble % mean(pd, into=fd, connectivity=along, proportions=owned)
   end do
   call system_clock(t1)
   call line("transport + assemble field, 4 parts", t0, t1, rate, int(nv, int64))

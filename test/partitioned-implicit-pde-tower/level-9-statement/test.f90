@@ -24,7 +24,7 @@
 ! And the honest boundary, stated plainly because it would be easy
 ! to overclaim: this is a PARTITIONED MATRIX-FREE SOLVE, not a
 ! distributed solver. One process; one global trial vector;
-! partition_data reads global state; the parts run sequentially in
+! the restriction reads global state; the parts run sequentially in
 ! one address space; assembly happens in-process; inner products
 ! and norms reduce over global arrays; the Krylov state is global.
 ! What a genuinely distributed road would need is derived - not

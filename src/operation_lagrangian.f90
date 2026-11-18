@@ -102,6 +102,7 @@ module operation_lagrangian
   use operation_residual_operator       , only : residual_operator, projection, stationarities, chain_block, lower_bounds
   use operation_residual_operator       , only : origin, HISTORY_MOMENTS, OWN_MOMENTS, EVERY_MOMENT
   use operation_residual_operator       , only : joined_rows, part_map
+  use relation_correspondence           , only : many_to_one, one_to_one, identity
 
   implicit none
 
@@ -324,6 +325,8 @@ module operation_lagrangian
      type(chain_state), allocatable :: part(:)
      type(chain_block), allocatable :: block(:)
      type(part_map)   , allocatable :: maps(:)
+     ! the correspondence of each part's unknowns to the join's
+     type(many_to_one), allocatable :: unknowns_joined(:)
   end type joined_state
 
   !-------------------------------------------------------------------!
@@ -499,6 +502,11 @@ module operation_lagrangian
      ! block b on one set of unknowns (joined_rows). Unallocated, the
      ! discretization is on the one manifold of its points.
      class(minimand)                , allocatable :: parts(:)
+     ! The identity onto one member every image names alike, made once
+     ! with the discretization: a sum or a mean along it is one sum over
+     ! the images, of the multipliers, the columns above zero and the
+     ! functionals over the nodes the images own
+     type(one_to_one)                             :: over_images
 
    contains
 
@@ -1303,6 +1311,9 @@ contains
     type(chain)           , allocatable :: time
     integer               , allocatable :: of_term(:)
 
+    ! the identity onto a member every image names alike, made by every
+    ! image at this one point
+    image % over_images = identity(1, everywhere=.true.)
     ! the terms of the physics united into one, at whole_term, each
     ! equation paired with the multiplier of its own term
     call united_terms(stated, term, whole_term, paired_with, of_term)
@@ -2146,6 +2157,9 @@ contains
 
     integer :: p, k, b, d, f, q, g, first, last, depth, first_1, last_1, depth_1
 
+    ! the identity onto a member every image names alike, made by every
+    ! image at this one point
+    this % over_images = identity(1, everywhere=.true.)
     select type (parts => this % parts)
     type is (discrete_lagrangian)
        do p = 2, size(parts)
@@ -2235,6 +2249,7 @@ contains
           this % points = points
           if (present(space)) allocate(this % differences, source=space)
           if (present(placement)) this % placement = placement
+          this % over_images = identity(1, everywhere=.true.)
           return
        end if
     end if
@@ -3403,7 +3418,7 @@ contains
 
       real(dp), allocatable :: refused_at(:), s(:), mass(:), h(:)
       integer , allocatable :: refused_family(:)
-      real(dp)              :: middle, target
+      real(dp)              :: middle
       integer               :: i, j, k, m, r, steps, g
 
       call move_alloc(placed, refused_at)
@@ -3444,18 +3459,8 @@ contains
          mass(i) = mass(i) + (s(i) - s(i - 1)) / sqrt((t(k) - t(k - 1)) * (refused_at(r) - refused_at(r - 1)))
       end do
       ! the count and the quantiles
-      steps = max(3, ceiling(mass(size(s))))
-      allocate(placed(steps + 1))
-      placed(1)         = s(1)
-      placed(steps + 1) = s(size(s))
-      k = 2
-      do j = 2, steps
-         target = mass(size(s)) * real(j - 1, dp) / real(steps, dp)
-         do while (mass(k) < target)
-            k = k + 1
-         end do
-         placed(j) = s(k - 1) + (s(k) - s(k - 1)) * (target - mass(k - 1)) / (mass(k) - mass(k - 1))
-      end do
+      steps  = max(3, ceiling(mass(size(s))))
+      placed = quantiles(s, mass, steps + 1)
       ! each step's family
       h = placed(2:) - placed(:steps)
       allocate(families(steps + 1), source=a)
@@ -3567,7 +3572,6 @@ contains
 
       real(dp), allocatable :: rate(:), mass(:), h(:)
       integer , allocatable :: choice(:)
-      real(dp)              :: target
       integer               :: k, j, steps, cell
 
       call density_at(lambda, rate, choice)
@@ -3577,18 +3581,8 @@ contains
       do k = 2, n
          mass(k) = mass(k - 1) + rate(k) * (t(k) - t(k - 1))
       end do
-      steps = max(3, ceiling(mass(n)))
-      allocate(placed(steps + 1))
-      placed(1)         = t(1)
-      placed(steps + 1) = t(n)
-      k = 2
-      do j = 2, steps
-         target = mass(n) * real(j - 1, dp) / real(steps, dp)
-         do while (mass(k) < target)
-            k = k + 1
-         end do
-         placed(j) = t(k - 1) + (t(k) - t(k - 1)) * (target - mass(k - 1)) / (mass(k) - mass(k - 1))
-      end do
+      steps  = max(3, ceiling(mass(n)))
+      placed = quantiles(t, mass, steps + 1)
 
       ! each step's family: the choice where its midpoint lies, among
       ! those the history and the ratio rows admit
@@ -4030,8 +4024,8 @@ contains
 
     real(dp), allocatable :: t(:), mass(:), h(:)
     integer , allocatable :: accuracy(:)
-    real(dp)              :: bound, target
-    integer               :: ninst, ncells, nb, b, first, last, depth, k, j, c
+    real(dp)              :: bound
+    integer               :: ninst, ncells, nb, b, first, last, depth, k, c
 
     select type (on => solution % on)
     type is (discrete_manifold)
@@ -4064,17 +4058,7 @@ contains
 
     ! the quantiles: instant j of the count at the fraction (j - 1) /
     ! (count - 1) of the mass
-    allocate(position(count))
-    position(1)     = t(1)
-    position(count) = t(ninst)
-    k = 2
-    do j = 2, count - 1
-       target = mass(ninst) * real(j - 1, dp) / real(count - 1, dp)
-       do while (mass(k) < target)
-          k = k + 1
-       end do
-       position(j) = t(k - 1) + (t(k) - t(k - 1)) * (target - mass(k - 1)) / (mass(k) - mass(k - 1))
-    end do
+    position = quantiles(t, mass, count)
 
     ! the bound on the ratio of a step to the step before it
     if (bound < huge(1.0_dp)) then
@@ -4093,6 +4077,38 @@ contains
     end if
 
   end function placement_instants
+
+  !===================================================================!
+  ! Returns the quantiles of a mass cumulative over the abscissae t:
+  ! count of them, the first and the last the ends of t, and quantile j
+  ! where the mass is the fraction (j - 1) / (count - 1) of its total,
+  ! linear in t within the step that reaches it
+  !
+  !      t'_j    where mass = mass(t_N) (j - 1) / (count - 1)
+  !===================================================================!
+
+  pure function quantiles(t, mass, count) result(placed)
+
+    real(dp), intent(in) :: t(:), mass(:)
+    integer , intent(in) :: count
+    real(dp)             :: placed(count)
+
+    real(dp) :: target
+    integer  :: n, j, k
+
+    n             = size(t)
+    placed(1)     = t(1)
+    placed(count) = t(n)
+    k = 2
+    do j = 2, count - 1
+       target = mass(n) * real(j - 1, dp) / real(count - 1, dp)
+       do while (mass(k) < target)
+          k = k + 1
+       end do
+       placed(j) = t(k - 1) + (t(k) - t(k - 1)) * (target - mass(k - 1)) / (mass(k) - mass(k - 1))
+    end do
+
+  end function quantiles
 
   !===================================================================!
   ! Minimizes several Lagrangians on one design, on manifolds of the
@@ -5688,6 +5704,8 @@ contains
     type(discrete_field)           , intent(out)          :: solutions(:)
     class(march_state), allocatable, intent(out)          :: state
 
+    real(dp), allocatable :: sums(:)
+
     call this % begun(estimates, state)
     select type (state)
     type is (chain_state)
@@ -5703,10 +5721,18 @@ contains
        call this % wavefront_adjoint(state % rows_along, state % tuple, state % stages, state % gradient, &
             & state % stage_node, state % adjoint, state % incoming, state % reaction, state % gauge, &
             & state % design_multiplier, by=by)
-       call co_sum(state % adjoint)
-       call co_sum(state % reaction)
-       call co_sum(state % gauge)
-       call co_sum(state % design_multiplier)
+       sums = [state % adjoint]
+       call this % over_images % sum([state % adjoint], into=sums, proportions=[1.0_dp])
+       state % adjoint = reshape(sums, shape(state % adjoint))
+       sums = [state % reaction]
+       call this % over_images % sum([state % reaction], into=sums, proportions=[1.0_dp])
+       state % reaction = reshape(sums, shape(state % reaction))
+       sums = [state % gauge]
+       call this % over_images % sum([state % gauge], into=sums, proportions=[1.0_dp])
+       state % gauge = reshape(sums, shape(state % gauge))
+       sums = [state % design_multiplier]
+       call this % over_images % sum([state % design_multiplier], into=sums, proportions=[1.0_dp])
+       state % design_multiplier = reshape(sums, shape(state % design_multiplier))
     end select
     call this % adjoint_solution(state, solutions)
 
@@ -6223,7 +6249,6 @@ contains
     class(march_state)        , intent(inout) :: state
     type(discrete_field)      , intent(out)   :: solutions(:)
 
-    real(dp), allocatable :: above(:,:,:,:), stages_above(:,:,:,:,:)
     integer               :: nf, ncells, ninst, stride, k, c, f
 
     if (allocated(this % parts)) then
@@ -6242,12 +6267,8 @@ contains
        ! with the instants divided every image has formed every column
        if (this % points % expansion % order > 0 .and. num_images() > 1 .and. this % alone_in_time() &
             & .and. .not. this % divides_instants()) then
-          above = state % tuple(:, :, :, 1:)
-          call co_sum(above)
-          state % tuple(:, :, :, 1:) = above
-          stages_above = state % stages(:, :, :, :, 1:)
-          call co_sum(stages_above)
-          state % stages(:, :, :, :, 1:) = stages_above
+          call columns_above_summed(state % tuple, size(state % tuple), size(state % tuple, 4), over=this % over_images)
+          call columns_above_summed(state % stages, size(state % stages), size(state % stages, 5), over=this % over_images)
        end if
        call this % solution_columns(stride, state % value, state % names, state % jet, state % slot, state % nm)
        do k = 1, ninst
@@ -6522,12 +6543,17 @@ contains
        blk % rows   = joined_rows(state % block % rows, state % maps, unknowns, width)
        designs      = blk % rows % design_fields()
        blk % design = designs % design(nu)
+       ! the map of each part's unknowns into the join's, read as pairs
+       if (.not. allocated(state % unknowns_joined)) allocate(state % unknowns_joined(size(this % parts)))
+       do p = 1, size(this % parts)
+          state % unknowns_joined(p) = many_to_one(of=state % maps(p) % joined, from=size(state % maps(p) % joined), &
+               & to=unknowns)
+       end do
        ! the estimate of each unknown, that of the part whose own it is
        allocate(blk % q(unknowns), source=0.0_dp)
        do p = 1, size(this % parts)
-          associate (m => state % maps(p))
-            blk % q(pack(m % joined, m % own)) = pack(state % block(p) % q, m % own)
-          end associate
+          call state % unknowns_joined(p) % mean(state % block(p) % q, into=blk % q, &
+               & proportions=merge(1.0_dp, 0.0_dp, state % maps(p) % own), adding=.true.)
        end do
     class default
        error stop 'operation_lagrangian: the state of the march of a join is the join''s'
@@ -6830,7 +6856,7 @@ contains
     select type (state)
     type is (joined_state)
        do p = 1, size(this % parts)
-          x_p = x(state % maps(p) % joined)
+          x_p = state % unknowns_joined(p) % copied(x)
           ! the part's rows at the solution, which its right sides read
           if (column == 0) state % block(p) % q = x_p
           call this % parts(p) % written(state % block(p), x_p, column, state % part(p))
@@ -6850,18 +6876,15 @@ contains
     real(dp), allocatable     , intent(out)   :: rhs(:)
 
     real(dp), allocatable :: side(:)
-    integer               :: p, i, j
+    integer               :: p
 
     select type (state)
     type is (joined_state)
        allocate(rhs(size(blk % q)), source=0.0_dp)
        do p = 1, size(this % parts)
           call this % parts(p) % expansion_right_side(state % block(p), d, m, state % part(p), side)
-          do i = 1, size(side)
-             if (.not. state % maps(p) % added(i)) cycle
-             j = state % maps(p) % joined(i)
-             rhs(j) = rhs(j) + state % maps(p) % weight(i) * side(i)
-          end do
+          call state % unknowns_joined(p) % mean(side, into=rhs, &
+               & proportions=merge(state % maps(p) % weight, 0.0_dp, state % maps(p) % added), adding=.true.)
        end do
     class default
        error stop 'operation_lagrangian: the state of the march of a join is the join''s'
@@ -6934,9 +6957,10 @@ contains
     type(joined_state)   , intent(inout) :: state
 
     type(continuous_field), allocatable :: pieces(:)
-    integer               , allocatable :: owner(:), place(:), counted(:), union_of(:)
+    integer               , allocatable :: owner(:), place(:), counted(:), union_of(:), members(:)
     real(dp)              , allocatable :: value(:,:), union(:), share(:,:)
     type(discrete_field)                :: piece
+    type(many_to_one)                   :: by_union
     integer                             :: n, i, k, u, ncol
 
     ! the pieces, each with its part and its place there: zero for the
@@ -6957,26 +6981,23 @@ contains
           end if
        end do
     end do
+    by_union = many_to_one(of=union_of, from=n, to=n)
     do u = 1, n
        if (union_of(u) /= u) cycle
-       ! the union's pieces on the solutions of their parts
-       k = 0
-       do i = 1, n
-          if (union_of(i) /= u) cycle
-          k = k + 1
-          piece = pieces(i) % at(solutions(owner(i)))
+       ! the union's pieces, its fibre, on the solutions of their parts
+       members = by_union % preimage(u)
+       do k = 1, size(members)
+          piece = pieces(members(k)) % at(solutions(owner(members(k))))
           if (k == 1) then
              ncol = size(piece % value, 2)
              if (allocated(value)) deallocate(value)
-             allocate(value(count(union_of == u), ncol))
+             allocate(value(size(members), ncol))
           end if
           value(k, :) = piece % value(1, :)
        end do
        call union_shares(pieces(u) % weight, value, union, share)
-       k = 0
-       do i = 1, n
-          if (union_of(i) /= u) cycle
-          k = k + 1
+       do k = 1, size(members)
+          i = members(k)
           associate (own => state % part(owner(i)))
             if (place(i) == 0) then
                own % objective_share = share(k, :)
@@ -7046,17 +7067,14 @@ contains
     real(dp), allocatable     , intent(out)   :: rhs(:)
 
     real(dp), allocatable :: side(:)
-    integer               :: p, i, j
+    integer               :: p
 
     select type (state)
     type is (joined_state)
        allocate(rhs(size(blk % q)), source=0.0_dp)
        do p = 1, size(this % parts)
           call this % parts(p) % adjoint_right_side(state % block(p), o, d, state % part(p), side)
-          do i = 1, size(side)
-             j = state % maps(p) % joined(i)
-             rhs(j) = rhs(j) + side(i)
-          end do
+          call state % unknowns_joined(p) % sum(side, into=rhs, adding=.true.)
        end do
     class default
        error stop 'operation_lagrangian: the state of the march of a join is the join''s'
@@ -7077,8 +7095,8 @@ contains
     select type (state)
     type is (joined_state)
        do p = 1, size(this % parts)
-          x_p = state % maps(p) % weight * x(state % maps(p) % joined)
-          where (.not. state % maps(p) % added) x_p = 0.0_dp
+          x_p = state % unknowns_joined(p) % split_values(x, &
+               & proportions=merge(state % maps(p) % weight, 0.0_dp, state % maps(p) % added))
           call this % parts(p) % adjoint_received(state % block(p), o, d, x_p, state % part(p))
        end do
     class default
@@ -7457,6 +7475,7 @@ contains
       end if
       if (allocated(one % node_rule)) whole % node_rule = one % node_rule
       whole % nodes_divided = one % nodes_divided
+      whole % over_images   = one % over_images
     end associate
     first = 0
     do p = 1, size(solutions)
@@ -7675,6 +7694,7 @@ contains
     solution % node_face_weight = with_nodes % node_face_weight
     solution % node_image       = with_nodes % node_image
     solution % nodes_divided    = with_nodes % nodes_divided
+    solution % over_images      = with_nodes % over_images
 
   end subroutine solution_completed
 
@@ -7717,11 +7737,11 @@ contains
     real(dp)                  , intent(in), optional  :: density(:)
     real(dp), allocatable     , intent(out), optional :: step_term(:)
 
-    type(derivative_terms), allocatable :: dt(:), weight(:), moved(:), moved_weight(:)
+    type(derivative_terms), allocatable :: moved(:), moved_weight(:)
     type(derivative_terms)              :: product
-    integer , allocatable               :: instant(:), cell_owner(:)
-    real(dp), allocatable               :: position(:), motion(:,:), column_values(:)
-    integer                             :: stride, ncells, ninst, npts, nb, b, first, last, depth, n, s, smax, k, i, c, j
+    integer , allocatable               :: instant(:), cell_owner(:), step_end(:), weighed(:), stage_of(:)
+    real(dp), allocatable               :: position(:), motion(:,:), column_values(:), measure(:), rate(:,:)
+    integer                             :: stride, ncells, ninst, npts, nb, b, first, last, depth, n, smax, k, c, j, l
     integer                             :: nnodes, nn, nf, b1, b2, klo, khi, offset, d, o, order, node, a, m
     logical                             :: staged, moving, pinned
     real(dp)                            :: h
@@ -7813,6 +7833,7 @@ contains
     allocate(solution % node_face_weight(nnodes), source=0.0_dp)
     allocate(solution % node_image(nnodes), source=this_image())
     solution % nodes_divided = this % divides_points()
+    solution % over_images   = this % over_images
     cell_owner = this % cell_owners()
     if (present(step_term)) allocate(step_term(npts), source=0.0_dp)
 
@@ -7837,118 +7858,86 @@ contains
        call this % block_extent(b, first, last, depth)
        n      = last - first + 1
        staged = marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, nf) + 1)
+       if (moving) then
+          call block_quadrature(this, b, step_end, weighed, stage_of, measure, rate, motion)
+       else
+          call block_quadrature(this, b, step_end, weighed, stage_of, measure, rate)
+       end if
        associate (scheme => this % schemes % scheme(b))
-         if (staged) then
-            s = scheme % num_stages()
-            do k = max(1, depth), n - 1
-               h = this % points % step(first + k)
-               do i = 1, s
-                  do c = 1, ncells
-                     nn = nn + 1
-                     stage_node(first + k, i, c) = nn + offset
-                     solution % node_image(nn)   = cell_owner(c)
-                     solution % node_weight(nn)  = h * scheme % stage_weight(i) * cell_volume(c)
-                     ! the weight is linear in its step: one derivative
-                     if (moving) then
-                        do d = 1, this % points % expansion % num_expansions()
-                           solution % node_weight_derivative(nn, this % points % expansion % column(d, 1)) = &
-                                & motion(first + k, d) * scheme % stage_weight(i) * cell_volume(c)
-                        end do
-                     end if
-                     ! in the instants the step joins, plus and minus the
-                     ! tableau's weight, along any expansion constant
-                     if (pinned) then
-                        column_values    = 0.0_dp
-                        column_values(0) = scheme % stage_weight(i) * cell_volume(c)
-                        call pin(nn, first + k, column_values)
-                        call pin(nn, first + k - 1, -column_values)
-                     end if
-                     position = this % points % position(this % points % point_of(first + k - 1, c))
-                     position(1) = position(1) + scheme % stage_abscissa(i) * h
-                     solution % node_position(:, nn) = position
-                     solution % node_jet(:, nn, :) = stages(:, c, i, first + k, :)
-                     if (present(step_term)) step_term(this % points % point_of(first + k, c)) = &
-                          & step_term(this % points % point_of(first + k, c)) + solution % node_weight(nn) * density(nn)
-                  end do
+         do l = 1, size(measure)
+            if (staged) then
+               ! a node at each cell for each stage of the step
+               h = this % points % step(step_end(l))
+               do c = 1, ncells
+                  nn = nn + 1
+                  stage_node(step_end(l), stage_of(l), c) = nn + offset
+                  solution % node_image(nn)   = cell_owner(c)
+                  solution % node_weight(nn)  = measure(l) * cell_volume(c)
+                  ! the weight is linear in its step: one derivative
+                  if (moving) solution % node_weight_derivative(nn, :) = rate(:, l) * cell_volume(c)
+                  ! in the instants the step joins, plus and minus the
+                  ! tableau's weight, along any expansion constant
+                  if (pinned) then
+                     column_values    = 0.0_dp
+                     column_values(0) = scheme % stage_weight(stage_of(l)) * cell_volume(c)
+                     call pin(nn, step_end(l), column_values)
+                     call pin(nn, step_end(l) - 1, -column_values)
+                  end if
+                  position = this % points % position(this % points % point_of(step_end(l) - 1, c))
+                  position(1) = position(1) + scheme % stage_abscissa(stage_of(l)) * h
+                  solution % node_position(:, nn) = position
+                  solution % node_jet(:, nn, :) = stages(:, c, stage_of(l), step_end(l), :)
+                  if (present(step_term)) step_term(this % points % point_of(step_end(l), c)) = &
+                       & step_term(this % points % point_of(step_end(l), c)) + solution % node_weight(nn) * density(nn)
                end do
-            end do
-         else
-            allocate(dt(n))
-            do j = 1, n
-               dt(j) = derivative_terms(this % points % step(first + j - 1), 0)
-            end do
+            else
+               ! the point of each cell at the instant the rule weighs
+               do c = 1, ncells
+                  node = this % points % point_of(weighed(l), c) - offset
+                  solution % node_weight(node) = solution % node_weight(node) + measure(l) * cell_volume(c)
+                  if (moving) solution % node_weight_derivative(node, :) = solution % node_weight_derivative(node, :) &
+                       & + rate(:, l) * cell_volume(c)
+                  if (present(step_term)) step_term(this % points % point_of(step_end(l), c)) = &
+                       & step_term(this % points % point_of(step_end(l), c)) + measure(l) * cell_volume(c) * density(node)
+               end do
+            end if
+         end do
+         ! in each instant the block's steps join, the step times the
+         ! rule's weight along each expansion: the steps seeded with
+         ! their derivatives along it, and on one direction more with
+         ! their derivative in the instant
+         if (pinned .and. .not. staged) then
+            allocate(moved(n))
             do k = depth + 1, n
-               call scheme % step_quadrature(dt, k, weight, instant=instant)
-               h = this % points % step(first + k - 1)
-               do j = 1, size(weight)
-                  do c = 1, ncells
-                     solution % node_weight(this % points % point_of(first + instant(j) - 1, c) - offset) = &
-                          & solution % node_weight(this % points % point_of(first + instant(j) - 1, c) - offset) &
-                          & + h * value(weight(j)) * cell_volume(c)
-                     if (present(step_term)) step_term(this % points % point_of(first + k - 1, c)) = &
-                          & step_term(this % points % point_of(first + k - 1, c)) + h * value(weight(j)) &
-                          & * cell_volume(c) * density(this % points % point_of(first + instant(j) - 1, c) - offset)
-                  end do
-               end do
-               ! in each instant the block's steps join, the step times the
-               ! rule's weight along each expansion: the steps seeded with
-               ! their derivatives along it, and on one direction more with
-               ! their derivative in the instant
-               if (pinned) then
-                  allocate(moved(n))
-                  do a = max(1, first - 1), last
-                     do d = 1, size(motion, 2)
-                        do m = 1, n
-                           moved(m) = symmetric_terms(this % points % step(first + m - 1), &
-                                & [(merge(motion(first + m - 1, d), 0.0_dp, o == 1), o = 1, order)], order + 1)
-                           if (first + m - 1 < 2) cycle
-                           call moved(m) % set_coefficient(2**order, merge(1.0_dp, 0.0_dp, first + m - 1 == a) &
-                                & - merge(1.0_dp, 0.0_dp, first + m - 1 == a + 1))
-                        end do
-                        call scheme % step_quadrature(moved, k, moved_weight, instant=instant)
-                        do j = 1, size(moved_weight)
-                           product = moved(k) * moved_weight(j)
-                           column_values = 0.0_dp
-                           column_values(0) = coefficient(product, 2**order)
-                           do o = 1, order
-                              column_values(this % points % expansion % column(d, o)) = &
-                                   & coefficient(product, 2**o - 1 + 2**order)
-                           end do
-                           ! column zero once, with the first expansion
-                           if (d > 1) column_values(0) = 0.0_dp
-                           do c = 1, ncells
-                              call pin(this % points % point_of(first + instant(j) - 1, c) - offset, a, &
-                                   & column_values * cell_volume(c))
-                           end do
-                        end do
+               do a = max(1, first - 1), last
+                  do d = 1, size(motion, 2)
+                     do m = 1, n
+                        moved(m) = symmetric_terms(this % points % step(first + m - 1), &
+                             & [(merge(motion(first + m - 1, d), 0.0_dp, o == 1), o = 1, order)], order + 1)
+                        if (first + m - 1 < 2) cycle
+                        call moved(m) % set_coefficient(2**order, merge(1.0_dp, 0.0_dp, first + m - 1 == a) &
+                             & - merge(1.0_dp, 0.0_dp, first + m - 1 == a + 1))
                      end do
-                  end do
-                  deallocate(moved)
-               end if
-               ! the step times the rule's weight, along each expansion:
-               ! the steps seeded with their derivatives along it
-               if (.not. moving) cycle
-               allocate(moved(n))
-               do d = 1, this % points % expansion % num_expansions()
-                  do j = 1, n
-                     moved(j) = symmetric_terms(this % points % step(first + j - 1), &
-                          & [motion(first + j - 1, d), spread(0.0_dp, 1, order - 1)], order)
-                  end do
-                  call scheme % step_quadrature(moved, k, moved_weight, instant=instant)
-                  do j = 1, size(moved_weight)
-                     do c = 1, ncells
-                        node = this % points % point_of(first + instant(j) - 1, c) - offset
+                     call scheme % step_quadrature(moved, k, moved_weight, instant=instant)
+                     do j = 1, size(moved_weight)
+                        product = moved(k) * moved_weight(j)
+                        column_values = 0.0_dp
+                        column_values(0) = coefficient(product, 2**order)
                         do o = 1, order
-                           solution % node_weight_derivative(node, this % points % expansion % column(d, o)) = &
-                                & solution % node_weight_derivative(node, this % points % expansion % column(d, o)) &
-                                & + coefficient(moved(k) * moved_weight(j), 2**o - 1) * cell_volume(c)
+                           column_values(this % points % expansion % column(d, o)) = &
+                                & coefficient(product, 2**o - 1 + 2**order)
+                        end do
+                        ! column zero once, with the first expansion
+                        if (d > 1) column_values(0) = 0.0_dp
+                        do c = 1, ncells
+                           call pin(this % points % point_of(first + instant(j) - 1, c) - offset, a, &
+                                & column_values * cell_volume(c))
                         end do
                      end do
                   end do
                end do
-               deallocate(moved)
             end do
-            deallocate(dt)
+            deallocate(moved)
          end if
        end associate
     end do
@@ -8025,58 +8014,114 @@ contains
     class(discretization), intent(in) :: this
     real(dp), allocatable             :: m(:,:)
 
-    type(derivative_terms), allocatable :: dt(:), weight(:), moved(:), moved_weight(:)
-    real(dp), allocatable               :: motion(:,:)
-    integer , allocatable               :: instant(:)
-    integer                             :: nf, ninst, order, b, first, last, depth, n, k, i, j, d, o
-    logical                             :: moving
-    real(dp)                            :: h
+    real(dp), allocatable :: motion(:,:), measure(:), rate(:,:)
+    integer , allocatable :: step_end(:), weighed(:), stage_of(:)
+    integer               :: ninst, b, d, l
 
-    nf     = this % manifold % num_unknowns
-    ninst  = this % points % num_instants()
-    order  = this % points % expansion % order
-    moving = allocated(this % points % expansion % instants) .and. order > 0
+    ninst = this % points % num_instants()
     allocate(m(ninst, 0:this % points % expansion % num_columns() - 1), source=0.0_dp)
     if (.not. this % with_chain) then
        m(:, 0) = 1.0_dp
        return
     end if
-    if (moving) then
+
+    ! the motion of the steps, where an expansion moves the instants
+    if (allocated(this % points % expansion % instants) .and. this % points % expansion % order > 0) then
        allocate(motion(ninst, this % points % expansion % num_expansions()))
        do d = 1, size(motion, 2)
           motion(:, d) = step_seeds(this % points, d)
        end do
     end if
+
+    ! each weight of each block's rule summed into the instant it weighs
     do b = 1, this % schemes % num_blocks()
-       call this % block_extent(b, first, last, depth)
-       n = last - first + 1
-       associate (scheme => this % schemes % scheme(b), expanded => this % points % expansion)
-         if (marches_by_stages(scheme, top_degree(this % rule, nf) + 1)) then
-            ! the stages of the step into first + k, linear in the step
-            do k = max(1, depth), n - 1
-               h = this % points % step(first + k)
-               do i = 1, scheme % num_stages()
-                  m(first + k, 0) = m(first + k, 0) + h * scheme % stage_weight(i)
-                  if (.not. moving) cycle
-                  do d = 1, size(motion, 2)
-                     m(first + k, expanded % column(d, 1)) = m(first + k, expanded % column(d, 1)) &
-                          & + motion(first + k, d) * scheme % stage_weight(i)
-                  end do
+       call block_quadrature(this, b, step_end, weighed, stage_of, measure, rate, motion)
+       do l = 1, size(measure)
+          m(weighed(l), 0) = m(weighed(l), 0) + measure(l)
+          if (allocated(motion)) m(weighed(l), 1:) = m(weighed(l), 1:) + rate(:, l)
+       end do
+    end do
+
+  end function instant_measure
+
+  !===================================================================!
+  ! Returns the quadrature in time of block b, an entry for each weight
+  ! its family's rule gives: the instant whose step the weight is in,
+  ! the instant it weighs and the stage there, zero for the instant
+  ! itself, the weight, the step times the rule's, and its derivatives
+  ! along the expansion in every column after the first, zero unless
+  ! the motion of the steps along each expansion is given. A family
+  ! that marches by stages weighs the stages of its step into the
+  ! instant, which the instant's rows stand for, linear in the step; a
+  ! multistep family weighs the instants its rule reads, the steps
+  ! seeded with their derivatives along each expansion.
+  !
+  !      measure = h_k b_i          stage i of the step into k
+  !      measure = h_k w_j(k)       instant j the step into k reads
+  !===================================================================!
+
+  subroutine block_quadrature(this, b, step_end, weighed, stage_of, measure, rate, motion)
+
+    class(discretization), intent(in)           :: this
+    integer              , intent(in)           :: b
+    integer , allocatable, intent(out)          :: step_end(:), weighed(:), stage_of(:)
+    real(dp), allocatable, intent(out)          :: measure(:), rate(:,:)
+    real(dp)             , intent(in), optional :: motion(:,:)
+
+    type(derivative_terms), allocatable :: dt(:), weight(:), moved(:), moved_weight(:)
+    integer , allocatable               :: instant(:)
+    integer                             :: first, last, depth, n, s, k, i, j, d, o, ncol, order
+    real(dp)                            :: h
+
+    call this % block_extent(b, first, last, depth)
+    n     = last - first + 1
+    ncol  = this % points % expansion % num_columns()
+    order = this % points % expansion % order
+    associate (scheme => this % schemes % scheme(b), expanded => this % points % expansion)
+      if (marches_by_stages(scheme, top_degree(this % rule, this % manifold % num_unknowns) + 1)) then
+
+         ! the stages of the step into first + k, linear in the step
+         s        = scheme % num_stages()
+         step_end = [((first + k, i = 1, s), k = max(1, depth), n - 1)]
+         stage_of = [((i, i = 1, s), k = max(1, depth), n - 1)]
+         weighed  = step_end
+         measure  = [((this % points % step(first + k) * scheme % stage_weight(i), i = 1, s), k = max(1, depth), n - 1)]
+         allocate(rate(ncol - 1, size(measure)), source=0.0_dp)
+         if (present(motion)) then
+            do j = 1, size(measure)
+               do d = 1, size(motion, 2)
+                  rate(expanded % column(d, 1), j) = motion(step_end(j), d) * scheme % stage_weight(stage_of(j))
                end do
             end do
-         else
-            ! the instants the rule of each step reads
-            allocate(dt(n))
-            do j = 1, n
-               dt(j) = derivative_terms(this % points % step(first + j - 1), 0)
-            end do
-            do k = depth + 1, n
-               call scheme % step_quadrature(dt, k, weight, instant=instant)
-               h = this % points % step(first + k - 1)
-               do j = 1, size(weight)
-                  m(first + instant(j) - 1, 0) = m(first + instant(j) - 1, 0) + h * value(weight(j))
-               end do
-               if (.not. moving) cycle
+         end if
+
+      else
+
+         ! the count of the weights of the steps' rules, the rule of the
+         ! step into first + k - 1 one for each instant it reads
+         allocate(dt(n))
+         do j = 1, n
+            dt(j) = derivative_terms(this % points % step(first + j - 1), 0)
+         end do
+         s = 0
+         do k = depth + 1, n
+            call scheme % step_quadrature(dt, k, weight, instant=instant)
+            s = s + size(weight)
+         end do
+         allocate(step_end(s), weighed(s), stage_of(s), measure(s))
+         allocate(rate(ncol - 1, s), source=0.0_dp)
+
+         ! each weight at its place, and along each expansion its
+         ! derivatives, the steps seeded with theirs
+         s = 0
+         do k = depth + 1, n
+            call scheme % step_quadrature(dt, k, weight, instant=instant)
+            h = this % points % step(first + k - 1)
+            step_end(s + 1:s + size(weight)) = first + k - 1
+            weighed(s + 1:s + size(weight))  = first + instant - 1
+            stage_of(s + 1:s + size(weight)) = 0
+            measure(s + 1:s + size(weight))  = [(h * value(weight(j)), j = 1, size(weight))]
+            if (present(motion)) then
                allocate(moved(n))
                do d = 1, size(motion, 2)
                   do j = 1, n
@@ -8086,20 +8131,19 @@ contains
                   call scheme % step_quadrature(moved, k, moved_weight, instant=instant)
                   do j = 1, size(moved_weight)
                      do o = 1, order
-                        m(first + instant(j) - 1, expanded % column(d, o)) = &
-                             & m(first + instant(j) - 1, expanded % column(d, o)) &
-                             & + coefficient(moved(k) * moved_weight(j), 2**o - 1)
+                        rate(expanded % column(d, o), s + j) = coefficient(moved(k) * moved_weight(j), 2**o - 1)
                      end do
                   end do
                end do
                deallocate(moved)
-            end do
-            deallocate(dt)
-         end if
-       end associate
-    end do
+            end if
+            s = s + size(weight)
+         end do
 
-  end function instant_measure
+      end if
+    end associate
+
+  end subroutine block_quadrature
 
   !===================================================================!
   ! Returns the measure of the rows of a law at instant k and cell c,
@@ -8366,6 +8410,7 @@ contains
     integer               :: ia, k, c, f, b1, b2, wlo, whi, lo, width, half, reversals
     integer(8)            :: optimum, tick, tock, rate
     logical               :: solves, reverses
+    real(dp), allocatable :: sums(:)
 
     stride = this % rule % num_components()
     nf     = this % manifold % num_unknowns
@@ -8503,12 +8548,22 @@ contains
        end select
     end do
     if (this % overlapped) then
-       ! the multipliers, formed by image 1, given to image 2
+       ! the multipliers, formed by image 1, given to image 2: the mean
+       ! onto a member every image names, of proportion one on image 1
+       ! and zero on every other
        sync all
-       call co_broadcast(adjoint, source_image=1)
-       call co_broadcast(reaction, source_image=1)
-       call co_broadcast(gauge, source_image=1)
-       call co_broadcast(design_multiplier, source_image=1)
+       sums = [adjoint]
+       call this % over_images % mean([adjoint], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
+       adjoint = reshape(sums, shape(adjoint))
+       sums = [reaction]
+       call this % over_images % mean([reaction], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
+       reaction = reshape(sums, shape(reaction))
+       sums = [gauge]
+       call this % over_images % mean([gauge], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
+       gauge = reshape(sums, shape(gauge))
+       sums = [design_multiplier]
+       call this % over_images % mean([design_multiplier], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
+       design_multiplier = reshape(sums, shape(design_multiplier))
     end if
     call this % shared_expansions_summed(adjoint, reaction, gauge, design_multiplier)
     call system_clock(tock)
@@ -8562,7 +8617,6 @@ contains
 
       integer, intent(in) :: b1, b2
 
-      real(dp), allocatable :: own(:,:,:,:), stages_own(:,:,:,:,:)
       integer               :: b, first, last, depth, from
 
       call this % block_extent(b1, first, last, depth)
@@ -8575,12 +8629,8 @@ contains
       end do
       if (order > 0 .and. num_images() > 1 .and. this % alone_in_time() .and. .not. this % overlapped) then
          from = this % schemes % from(b1)
-         own  = state(:, :, from:whi, 1:)
-         call co_sum(own)
-         state(:, :, from:whi, 1:) = own
-         stages_own = stages(:, :, :, :, 1:)
-         call co_sum(stages_own)
-         stages(:, :, :, :, 1:) = stages_own
+         call columns_above_summed(state(:, :, from:whi, :), size(state(:, :, from:whi, :)), ncol, over=this % over_images)
+         call columns_above_summed(stages, size(stages), ncol, over=this % over_images)
       end if
 
     end subroutine blocks_solved
@@ -9042,23 +9092,37 @@ contains
     real(dp)                  , intent(inout) :: adjoint(:,:,:,0:), reaction(:,:,0:), gauge(:,:,0:)
     real(dp)                  , intent(inout) :: design_multiplier(:,0:)
 
-    real(dp), allocatable :: above4(:,:,:,:), above3(:,:,:), above2(:,:)
-
     if (ubound(adjoint, 4) < 1 .or. .not. this % shares_expansions()) return
-    above4 = adjoint(:, :, :, 1:)
-    call co_sum(above4)
-    adjoint(:, :, :, 1:) = above4
-    above3 = reaction(:, :, 1:)
-    call co_sum(above3)
-    reaction(:, :, 1:) = above3
-    above3 = gauge(:, :, 1:)
-    call co_sum(above3)
-    gauge(:, :, 1:) = above3
-    above2 = design_multiplier(:, 1:)
-    call co_sum(above2)
-    design_multiplier(:, 1:) = above2
+    call columns_above_summed(adjoint, size(adjoint), size(adjoint, 4), over=this % over_images)
+    call columns_above_summed(reaction, size(reaction), size(reaction, 3), over=this % over_images)
+    call columns_above_summed(gauge, size(gauge), size(gauge, 3), over=this % over_images)
+    call columns_above_summed(design_multiplier, size(design_multiplier), size(design_multiplier, 2), &
+         & over=this % over_images)
 
   end subroutine shared_expansions_summed
+
+  !===================================================================!
+  ! Sums over the images the columns above zero of n values, the last
+  ! dimension the column: each expansion's copies, proportion one on
+  ! its own image and zero on the others (expansion_owned), assembled
+  ! onto the whole every image has, along the identity over the images
+  ! of the discretization (over). The caller decides whether to sum.
+  !===================================================================!
+
+  subroutine columns_above_summed(values, n, columns, over)
+
+    integer         , intent(in)    :: n, columns
+    real(dp)        , intent(inout) :: values(n / columns, 0:columns - 1)
+    class(one_to_one), intent(in)   :: over
+
+    real(dp), allocatable :: above(:)
+
+    ! the columns above zero, summed over the images in place
+    above = [values(:, 1:)]
+    call over % sum([values(:, 1:)], into=above, proportions=[1.0_dp])
+    values(:, 1:) = reshape(above, [n / columns, columns - 1])
+
+  end subroutine columns_above_summed
 
   !===================================================================!
   ! Returns the highest degree along the first coordinate of the
@@ -9239,7 +9303,8 @@ contains
     type(expression)              :: rule
     logical                       :: staged
     integer                       :: nodes, factor
-    integer , allocatable         :: related(:), added(:), single(:)
+    integer , allocatable         :: related(:), added(:)
+    type(many_to_one)             :: rows_of_entries
     logical , allocatable         :: tying(:), entries(:), replaced(:), occupied(:), estimate_row(:), taken(:)
     real(dp), allocatable         :: estimate_value(:)
     type(expression), allocatable :: laws(:)
@@ -9691,13 +9756,12 @@ contains
        allocate(tying(unknowns), entries(unknowns), source=.false.)
        tying(fixed_rows) = .true.
        tying(related)    = .true.
-       allocate(single(unknowns), source=0)
+       rows_of_entries = many_to_one(of=face_rows, from=size(face_rows), to=unknowns)
        do j = 1, size(face_rows)
-          single(face_rows(j)) = single(face_rows(j)) + 1
           if (face_columns(j) == face_rows(j)) entries(face_rows(j)) = .true.
        end do
        do j = 1, size(face_rows)
-          tying(face_rows(j)) = single(face_rows(j)) == 1 .and. entries(face_rows(j))
+          tying(face_rows(j)) = rows_of_entries % multiplicity(face_rows(j)) == 1 .and. entries(face_rows(j))
        end do
        tying(added) = .true.
     end if
@@ -10608,11 +10672,23 @@ contains
           read_at = blk % time_row(e)
           row     = blk % time_column(e)
        end if
-       b(row) = b(row) + mixed_partial(symmetric_terms(0.0_dp, blk % weight_derivative(e, 1:m, d), m) &
-            & * symmetric_terms(jets(read_at, 0), [jets(read_at, 1:m - 1), 0.0_dp], m))
+       b(row) = b(row) + product_derivative([0.0_dp, blk % weight_derivative(e, 1:m, d)], [jets(read_at, 0:m - 1), 0.0_dp])
     end do
 
   end subroutine time_source
+
+  !===================================================================!
+  ! Returns the o-th derivative of a product by Leibniz's rule on the
+  ! jets, from its factors' derivatives of the orders 0 to o
+  !===================================================================!
+
+  pure real(dp) function product_derivative(a, b)
+
+    real(dp), intent(in) :: a(0:), b(0:)
+
+    product_derivative = mixed_partial(symmetric_terms(a(0), a(1:), ubound(a, 1)) * symmetric_terms(b(0), b(1:), ubound(a, 1)))
+
+  end function product_derivative
 
   !===================================================================!
   ! Adds the m-th derivative along the design coordinate d of every
@@ -10669,7 +10745,9 @@ contains
           source(row) = -mixed_partial(r)
        end do
     end do
-    if (divided) call co_sum(source)
+    if (divided) then
+       call rows % over_images % sum([source], into=source, proportions=[1.0_dp])
+    end if
     b = b + source
 
   end subroutine design_source
@@ -11341,9 +11419,7 @@ contains
                               tau = el % test(0, k0, i0, qp, el_cell)
                               q   = blk % tuple_at(m, el % node(i0, el_cell)) &
                                    & + this % coefficient_component(row_field, k0, row_order) + 1
-                              in_design(kd, column) = in_design(kd, column) + mixed_partial( &
-                                   & symmetric_terms(mu(q, 0), mu(q, 1:o), o) &
-                                   & * symmetric_terms(tau * slope(0), tau * slope(1:o), o))
+                              in_design(kd, column) = in_design(kd, column) + product_derivative(mu(q, 0:o), tau * slope)
                            end do
                         end do
                      end do
@@ -11359,9 +11435,8 @@ contains
                 ! the row x - h(nu): its partial in nu_k is -dh/dnu_k, and
                 ! the product of the row's multiplier with it is
                 ! subtracted, as the equation rows' products are
-                in_design(k, column) = in_design(k, column) + mixed_partial( &
-                     & symmetric_terms(reaction(c, e, 0), reaction(c, e, lo:lo + o - 1), o) &
-                     & * symmetric_terms(slope(0), slope(1:o), o))
+                in_design(k, column) = in_design(k, column) &
+                     & + product_derivative([reaction(c, e, 0), reaction(c, e, lo:lo + o - 1)], slope)
              end do
           end do
        end do
@@ -11395,8 +11470,8 @@ contains
     real(dp)               , intent(inout) :: rhs(:)
 
     type(derivative_terms), allocatable :: q(:), design(:)
-    type(derivative_terms)              :: r, along
-    real(dp), allocatable               :: partial(:), lower(:), source(:)
+    type(derivative_terms)              :: r
+    real(dp), allocatable               :: partial(:), source(:)
     logical, allocatable                :: is_fixed(:)
     integer, allocatable                :: reads(:)
     integer                             :: deg, npts, j, p, c, k, row, m
@@ -11408,7 +11483,7 @@ contains
     is_fixed = rows % fixed_indicator()
     deg      = rows % stride()
     npts     = size(rows % at)
-    allocate(lower(o), partial(0:o), source=0.0_dp)
+    allocate(partial(0:o), source=0.0_dp)
     allocate(source(size(rhs)), source=0.0_dp)
     design = design_terms(values, seed, o, o + 1)
     allocate(q(0:deg - 1))
@@ -11423,9 +11498,6 @@ contains
           do c = 0, deg - 1
              q(c) = symmetric_terms(jets(rows % at(p) + c + 1, 0), jets(rows % at(p) + c + 1, 1:o), o + 1)
           end do
-          lower(1:o - 1) = mu(row, 1:o - 1)
-          lower(o)       = 0.0_dp
-          along = symmetric_terms(mu(row, 0), lower, o)
           do m = 1, size(reads)
              c = reads(m)
              call q(c) % set_coefficient(2**o, 1.0_dp)
@@ -11435,11 +11507,13 @@ contains
                 partial(k) = coefficient(r, 2**k - 1 + 2**o)
              end do
              source(rows % at(p) + c + 1) = source(rows % at(p) + c + 1) &
-                  & - mixed_partial(along * symmetric_terms(partial(0), partial(1:o), o))
+                  & - product_derivative([mu(row, 0:o - 1), 0.0_dp], partial)
           end do
        end do
     end do
-    if (divided) call co_sum(source)
+    if (divided) then
+       call rows % over_images % sum([source], into=source, proportions=[1.0_dp])
+    end if
     rhs = rhs + source
 
   end subroutine adjoint_source
@@ -11493,7 +11567,9 @@ contains
              total = total + mu(row, 0) * gd
           end do
        end do
-       if (divided) call co_sum(total)
+       if (divided) then
+          call rows % over_images % sum([total], into=total, proportions=[1.0_dp])
+       end if
        return
     end if
     allocate(partial(0:o), q(0:deg - 1))
@@ -11512,12 +11588,13 @@ contains
              do k = 0, o
                 partial(k) = coefficient(r, 2**k - 1 + 2**o)
              end do
-             total(i) = total(i) + mixed_partial(symmetric_terms(mu(row, 0), mu(row, 1:o), o) &
-                  & * symmetric_terms(partial(0), partial(1:o), o))
+             total(i) = total(i) + product_derivative(mu(row, 0:o), partial)
           end do
        end do
     end do
-    if (divided) call co_sum(total)
+    if (divided) then
+       call rows % over_images % sum([total], into=total, proportions=[1.0_dp])
+    end if
 
   end function design_products
 
@@ -11615,7 +11692,9 @@ contains
          end if
       end if
     end associate
-    if (divided) call co_sum(source)
+    if (divided) then
+       call rows % over_images % sum([source], into=source, proportions=[1.0_dp])
+    end if
     b = b + source
 
   end subroutine projected_design_source
@@ -11639,9 +11718,9 @@ contains
     real(dp)               , intent(inout) :: rhs(:)
 
     type(derivative_terms), allocatable :: q(:), design(:)
-    type(derivative_terms)              :: r, along
+    type(derivative_terms)              :: r
     logical , allocatable               :: is_fixed(:)
-    real(dp), allocatable               :: source(:), formed(:,:), lambda(:), partial(:), lower(:)
+    real(dp), allocatable               :: source(:), formed(:,:), lambda(:), partial(:)
     integer , allocatable               :: reads(:)
     integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, i, p, row, i2, p2, k2, offset, dd, m
     real(dp)                            :: value, tau
@@ -11649,7 +11728,7 @@ contains
     is_fixed = rows % fixed_indicator()
     width    = size(rows % projected % formed, 2)
     design   = design_terms(values, seed, o, o + 1)
-    allocate(q(0:width - 1), lambda(0:o - 1), partial(0:o), lower(o))
+    allocate(q(0:width - 1), lambda(0:o - 1), partial(0:o))
     allocate(source(size(rhs)), source=0.0_dp)
     allocate(formed(width * rows % sites % num_vertices(), 0:o))
     do k = 0, o
@@ -11682,9 +11761,6 @@ contains
                      lambda = lambda + tau * mu(row, 0:o - 1)
                   end do
                end do
-               lower(1:o - 1) = lambda(1:o - 1)
-               lower(o)       = 0.0_dp
-               along = symmetric_terms(lambda(0), lower, o)
                do c = 0, width - 1
                   q(c) = symmetric_terms(formed((s - 1) * width + c + 1, 0), &
                        & [(formed((s - 1) * width + c + 1, k), k = 1, o)], o + 1)
@@ -11697,7 +11773,7 @@ contains
                   do k = 0, o
                      partial(k) = coefficient(r, 2**k - 1 + 2**o)
                   end do
-                  value = -mixed_partial(along * symmetric_terms(partial(0), partial(1:o), o))
+                  value = -product_derivative([lambda, 0.0_dp], partial)
                   dd = pr % formed(0, c + 1)
                   do i2 = 1, size(pr % element_point, 1)
                      p2 = abs(pr % element_point(i2, n))
@@ -11713,7 +11789,9 @@ contains
          end do
       end do
     end associate
-    if (divided) call co_sum(source)
+    if (divided) then
+       call rows % over_images % sum([source], into=source, proportions=[1.0_dp])
+    end if
     rhs = rhs + source
 
   end subroutine projected_adjoint_source
@@ -11832,8 +11910,7 @@ contains
                   do k = 0, o
                      partial(k) = coefficient(r, 2**k - 1 + 2**o)
                   end do
-                  total(l) = total(l) + mixed_partial(symmetric_terms(lambda(0), lambda(1:o), o) &
-                       & * symmetric_terms(partial(0), partial(1:o), o))
+                  total(l) = total(l) + product_derivative(lambda, partial)
                end do
             end do
          end do
@@ -11855,14 +11932,15 @@ contains
                total = total + mu(row, 0) * pr % load_rate(:, n)
             else
                do l = 1, size(values)
-                  total(l) = total(l) + mixed_partial(symmetric_terms(mu(row, 0), mu(row, 1:o), o) &
-                       & * symmetric_terms(pr % load_rate(l, n), spread(0.0_dp, 1, o), o))
+                  total(l) = total(l) + product_derivative(mu(row, 0:o), [pr % load_rate(l, n), spread(0.0_dp, 1, o)])
                end do
             end if
          end do
       end if
     end associate
-    if (divided) call co_sum(total)
+    if (divided) then
+       call rows % over_images % sum([total], into=total, proportions=[1.0_dp])
+    end if
 
   end function projected_design_products
 
@@ -12828,11 +12906,10 @@ contains
     real(dp)                  , intent(in), optional  :: density(:)
     real(dp), allocatable     , intent(out), optional :: step_term(:)
 
-    type(derivative_terms), allocatable :: dt(:), weight(:)
-    integer , allocatable :: instant(:), cell_owner(:), formed(:,:)
-    real(dp), allocatable :: position(:)
+    integer , allocatable :: cell_owner(:), formed(:,:), step_end(:), weighed(:), stage_of(:)
+    real(dp), allocatable :: position(:), measure(:), rate(:,:)
     type(product_graph)   :: sites, nodes
-    integer :: stride, ninst, nsites, nq, nnodes, nn, nb, b, first, last, depth, n, s, smax, k, i, j, e, q, site
+    integer :: stride, ninst, nsites, nq, nnodes, nn, nb, b, first, last, depth, smax, k, l, e, q, site
     logical :: staged
     real(dp) :: h
 
@@ -12865,6 +12942,7 @@ contains
     allocate(solution % node_face_weight(nnodes), source=0.0_dp)
     allocate(solution % node_image(nnodes), source=this_image())
     solution % nodes_divided = this % divides_points()
+    solution % over_images   = this % over_images
     solution % node_rule = this % flux
     cell_owner = this % cell_owners()
     if (present(step_term)) allocate(step_term(this % points % num_points()), source=0.0_dp)
@@ -12905,62 +12983,39 @@ contains
 
     nn = nodes % num_vertices()
     do b = 1, nb
-       call this % block_extent(b, first, last, depth)
-       n      = last - first + 1
        staged = marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, this % manifold % num_unknowns) + 1)
+       call block_quadrature(this, b, step_end, weighed, stage_of, measure, rate)
        associate (scheme => this % schemes % scheme(b))
-         if (staged) then
-            s = scheme % num_stages()
-            do k = max(1, depth), n - 1
-               h = this % points % step(first + k)
-               do i = 1, s
-                  do e = 1, this % elements % num_cells()
-                     do q = 1, nq
-                        site = sites % vertex_of(e, q)
-                        nn   = nn + 1
-                        stage_node(first + k, i, site) = nn
-                        solution % node_image(nn)  = cell_owner(this % elements % node(1, e))
-                        solution % node_weight(nn) = h * scheme % stage_weight(i) * this % elements % weight(q, e)
-                        call with_rates(nn, e, q, h * scheme % stage_weight(i))
-                        position = this % points % position(this % points % point_of(first + k - 1, &
-                             & this % elements % node(1, e)))
-                        position(1) = position(1) + scheme % stage_abscissa(i) * h
-                        position(size(position) - this % elements % dimension + 1:) = this % elements % position(:, q, e)
-                        solution % node_position(:, nn) = position
-                        solution % node_jet(:, nn, :) = this % site_jet(formed, e, q, stages(:, :, i, first + k, :))
-                        if (present(step_term)) step_term(this % points % point_of(first + k, this % elements % node(1, e))) &
-                             & = step_term(this % points % point_of(first + k, this % elements % node(1, e))) &
-                             & + solution % node_weight(nn) * density(nn)
-                     end do
-                  end do
+         do l = 1, size(measure)
+            h = this % points % step(step_end(l))
+            do e = 1, this % elements % num_cells()
+               do q = 1, nq
+                  site = sites % vertex_of(e, q)
+                  if (staged) then
+                     ! a node at the site for each stage of the step
+                     nn   = nn + 1
+                     stage_node(step_end(l), stage_of(l), site) = nn
+                     solution % node_image(nn)  = cell_owner(this % elements % node(1, e))
+                     solution % node_weight(nn) = measure(l) * this % elements % weight(q, e)
+                     call with_rates(nn, e, q, measure(l))
+                     position = this % points % position(this % points % point_of(step_end(l) - 1, &
+                          & this % elements % node(1, e)))
+                     position(1) = position(1) + scheme % stage_abscissa(stage_of(l)) * h
+                     position(size(position) - this % elements % dimension + 1:) = this % elements % position(:, q, e)
+                     solution % node_position(:, nn) = position
+                     solution % node_jet(:, nn, :) = this % site_jet(formed, e, q, stages(:, :, stage_of(l), step_end(l), :))
+                  else
+                     ! the node of the site at the instant the rule weighs
+                     nn   = nodes % vertex_of(weighed(l), site)
+                     solution % node_weight(nn) = solution % node_weight(nn) + measure(l) * this % elements % weight(q, e)
+                     call with_rates(nn, e, q, measure(l))
+                  end if
+                  if (present(step_term)) step_term(this % points % point_of(step_end(l), this % elements % node(1, e))) &
+                       & = step_term(this % points % point_of(step_end(l), this % elements % node(1, e))) &
+                       & + measure(l) * this % elements % weight(q, e) * density(nn)
                end do
             end do
-         else
-            allocate(dt(n))
-            do j = 1, n
-               dt(j) = derivative_terms(this % points % step(first + j - 1), 0)
-            end do
-            do k = depth + 1, n
-               call scheme % step_quadrature(dt, k, weight, instant=instant)
-               h = this % points % step(first + k - 1)
-               do j = 1, size(weight)
-                  do e = 1, this % elements % num_cells()
-                     do q = 1, nq
-                        site = sites % vertex_of(e, q)
-                        nn   = nodes % vertex_of(first + instant(j) - 1, site)
-                        solution % node_weight(nn) = solution % node_weight(nn) &
-                             & + h * value(weight(j)) * this % elements % weight(q, e)
-                        call with_rates(nn, e, q, h * value(weight(j)))
-                        if (present(step_term)) step_term(this % points % point_of(first + k - 1, &
-                             & this % elements % node(1, e))) = step_term(this % points % point_of(first + k - 1, &
-                             & this % elements % node(1, e))) + h * value(weight(j)) * this % elements % weight(q, e) &
-                             & * density(nn)
-                     end do
-                  end do
-               end do
-            end do
-            deallocate(dt)
-         end if
+         end do
        end associate
     end do
 
@@ -15011,15 +15066,16 @@ contains
     type(discrete_field) :: state, replay, value_field, value_plus
     type(chain_block) :: blk
     type(stencil), allocatable :: rows_along(:,:)
-    real(dp), allocatable :: coarse(:,:,:,:), tuple(:,:,:,:), stages(:,:,:,:,:), zeros(:,:,:,:,:), stages_above(:,:,:,:,:)
+    real(dp), allocatable :: coarse(:,:,:,:), tuple(:,:,:,:), stages(:,:,:,:,:), zeros(:,:,:,:,:)
     real(dp), allocatable :: value(:,:), total(:), gradient(:,:,:), partial(:,:), density(:), term(:), term_plus(:)
     real(dp), allocatable :: adjoint(:,:,:,:), incoming(:,:,:,:), reaction(:,:,:), gauge(:,:,:), in_design(:,:)
     real(dp), allocatable :: jets(:,:), mu(:,:), x(:), y(:), density_jet(:,:), term_column(:), x1(:), y1(:), b1(:)
     real(dp), allocatable :: jacobian_weight(:)
-    integer , allocatable :: stage_node(:,:,:), base_node(:,:,:), jacobian_row(:), jacobian_column(:)
+    integer , allocatable :: stage_node(:,:,:), base_node(:,:,:), jacobian_row(:), jacobian_column(:), row_point(:)
+    type(many_to_one) :: points_of_rows, rows_of_entries
     character(len=32), allocatable :: names(:)
     integer :: stride, nf, ncells, ninst, npts, ncol, nd, nb, b, first, last, depth, k, c, f, top, r, m, width
-    integer :: d, column, i
+    integer :: d, column
     logical :: face, expanding, jacobian_defined
     real(dp) :: growth
     character(len=250) :: message
@@ -15120,9 +15176,7 @@ contains
     ! the stages' columns of an expansion another image owns, left zero
     ! by the solves: summed over the images, every image has each
     if (expanding .and. plus % shares_expansions()) then
-       stages_above = stages(:, :, :, :, 1:)
-       call co_sum(stages_above)
-       stages(:, :, :, :, 1:) = stages_above
+       call columns_above_summed(stages, size(stages), ncol, over=plus % over_images)
     end if
 
     ! P Q, its nodes by the enrichment's quadrature
@@ -15220,13 +15274,17 @@ contains
        jets(:, 0) = blk % q
        call plus % adjoint_order(origin, blk, 0, 1, jets, mu, gradient, stage_node, incoming, x, by=by)
        call rows_evaluated(blk % rows, plus % rows_design(blk % rows), blk % q, y, blk % inputs)
+       ! the point of each row, at its cell and its moment's first instant
+       allocate(row_point(size(y)))
        do r = 1, size(y)
           m = (r - 1) / width + 1
           c = mod(r - 1, width) / stride + 1
           k = findloc(blk % instant_moment >= m, .true., dim=1)
-          contribution(plus % points % point_of(first + k - 1, c)) = &
-               & contribution(plus % points % point_of(first + k - 1, c)) + x(r) * y(r)
+          row_point(r) = plus % points % point_of(first + k - 1, c)
        end do
+       points_of_rows = many_to_one(of=row_point, from=size(y), to=npts)
+       ! each row's product summed into its point
+       call points_of_rows % sum(x * y, into=contribution, adding=.true.)
        ! along each expansion: the multipliers' derivative x1 by the
        ! adjoint of order one, the rows' y1 = A x - b at P Q, and the
        ! product's derivative x1 y + x y1 at each row
@@ -15234,6 +15292,7 @@ contains
           mu(:, 0) = x
           call blk % rows % explicit_jacobian(blk % rows % unknown_graph(), blk % rows % bind(blk % inputs), 1, &
                & jacobian_row, jacobian_column, jacobian_weight, jacobian_defined)
+          rows_of_entries = many_to_one(of=jacobian_row, from=size(jacobian_row), to=size(blk % q))
           deallocate(jets)
           allocate(jets(size(blk % q), 0:1), source=0.0_dp)
           jets(:, 0) = blk % q
@@ -15243,20 +15302,14 @@ contains
                   & stages(:, :, :, :, column))
              call plus % adjoint_order(origin, blk, 1, d, jets, mu, gradient, stage_node, incoming, x1, by=by)
              call plus % expansion_source(blk, origin, d, 1, coarse, stages, b1)
+             ! y1 = A x - b, the jacobian's entries summed into their rows
              y1 = -b1
-             do i = 1, size(jacobian_row)
-                y1(jacobian_row(i)) = y1(jacobian_row(i)) + jacobian_weight(i) * jets(jacobian_column(i), 1)
-             end do
-             do r = 1, size(y)
-                m = (r - 1) / width + 1
-                c = mod(r - 1, width) / stride + 1
-                k = findloc(blk % instant_moment >= m, .true., dim=1)
-                derivative(plus % points % point_of(first + k - 1, c), column) = &
-                     & derivative(plus % points % point_of(first + k - 1, c), column) + x1(r) * y(r) + x(r) * y1(r)
-             end do
+             call rows_of_entries % sum(jacobian_weight * jets(jacobian_column, 1), into=y1, adding=.true.)
+             ! the product's derivative at each row summed into its point
+             call points_of_rows % sum(x1 * y + x * y1, into=derivative(:, column), adding=.true.)
           end do
        end if
-       deallocate(jets, mu, x)
+       deallocate(jets, mu, x, row_point)
     end do
 
   end function time_disagreement

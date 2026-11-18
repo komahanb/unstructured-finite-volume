@@ -217,7 +217,7 @@ contains
   !      halo      none      no          another part
   !===================================================================!
 
-  subroutine partition_graph(this, global_graph, part_graph, rel)
+  subroutine partition_graph(this, global_graph, part_graph, rel, everywhere)
 
     class(partitioner)                , intent(in)  :: this
     class(directed_graph)             , intent(in)  :: global_graph
@@ -232,6 +232,10 @@ contains
     ! leaving the relation is taking half the output.
     type(share_whole_relation), intent(out) :: rel
 
+    ! Vertices every part contains, after its halo, read by every vertex
+    ! through edges the graph given leaves out; none when absent
+    integer, intent(in), optional :: everywhere(:)
+
     integer, allocatable :: owner(:), own_part(:), part_index(:)
     integer, allocatable :: ltail(:), lhead(:), eglobal(:), eowner(:), vowner(:)
     integer              :: nv, ne, e, t, h, k, num_part_edges
@@ -240,7 +244,11 @@ contains
     ne = global_graph % num_edges()
 
     call this % assign_owners(global_graph, owner)
-    call gather_part(global_graph, owner, this % part, own_part, part_index)
+    if (present(everywhere)) then
+       call gather_part(global_graph, owner, this % part, own_part, part_index, everywhere)
+    else
+       call gather_part(global_graph, owner, this % part, own_part, part_index, [integer ::])
+    end if
 
     ! Retain an edge when both its ends are in this part and at least
     ! one of them is owned here. An edge with neither end owned belongs
@@ -444,13 +452,15 @@ contains
   ! solver reduces over is a contiguous slice.
   !===================================================================!
 
-  subroutine gather_part(global_graph, owner, part, own_part, part_index)
+  subroutine gather_part(global_graph, owner, part, own_part, part_index, everywhere)
 
     class(directed_graph), intent(in)  :: global_graph
     integer              , intent(in)  :: owner(:)
     integer              , intent(in)  :: part
     integer, allocatable , intent(out) :: own_part(:)
     integer, allocatable , intent(out) :: part_index(:)
+    ! vertices every part contains, after its halo
+    integer              , intent(in)  :: everywhere(:)
 
     integer, allocatable :: nbrs(:)
     integer              :: nv, v, i, n
@@ -470,6 +480,7 @@ contains
        end if
     end do
 
+    ! The halo: the vertices adjacent to the owned ones
     do v = 1, nv
        if (owner(v) /= part) cycle
        call global_graph % adjacent_vertices(v, nbrs)
@@ -480,6 +491,15 @@ contains
              part_index(nbrs(i)) = n
           end if
        end do
+    end do
+
+    ! The vertices every part contains, after the halo
+    do i = 1, size(everywhere)
+       v = everywhere(i)
+       if (part_index(v) /= 0) cycle
+       n = n + 1
+       own_part(n)   = v
+       part_index(v) = n
     end do
 
     own_part = own_part(1:n)

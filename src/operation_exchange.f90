@@ -193,6 +193,14 @@ module operation_exchange
      ! owned one, the neighbour that sends it for one of the halo
      integer, allocatable :: entry_owner(:)
 
+     ! Of a part: the global points, every image's, each read by every
+     ! point (the first point of each moment, where an unknown of time
+     ! alone has its equation); the part's places of their unknowns, the
+     ! whole's unknowns and their owners, in the order of the global
+     ! points. Every part contains them; they are refreshed by a reduction
+     ! over every image, and no neighbour is formed by them.
+     integer, allocatable :: global_place(:), global_whole(:), global_owner(:)
+
      ! Whether the part is the whole, formed whole by each image that
      ! forms it (replicated): its restriction and assembly the identity
      logical :: identity = .false.
@@ -389,12 +397,17 @@ contains
   ! coupling onto the points, a graph on the points given.
   !===================================================================!
 
-  function part(this, coupling, points) result(local)
+  function part(this, coupling, points, global_points, halo_coupling) result(local)
 
     class(exchange)      , intent(in) :: this
     class(directed_graph), intent(in) :: coupling
     ! the points the unknowns are the tuples of
     class(directed_graph), intent(in) :: points
+    ! the points every point reads (global_place), none when absent,
+    ! and the coupling without the edges by which every point reads
+    ! them, from which the halo is grown
+    integer              , intent(in), optional :: global_points(:)
+    class(directed_graph), intent(in), optional :: halo_coupling
     type(exchange)                    :: local
 
     type(stored_directed_graph)        :: blocks, own_coupling
@@ -405,7 +418,7 @@ contains
     type(share_whole_relation)           :: rel
     class(directed_graph), allocatable :: cut_part
     integer, allocatable               :: block_owner(:), local_blocks(:), colours(:), level(:)
-    logical, allocatable               :: within(:)
+    logical, allocatable               :: within(:), is_global(:)
     integer                            :: nb, w, i, b, j, e, owned_blocks, length, t, h
     character(len=250)                 :: message
 
@@ -453,7 +466,14 @@ contains
 
     ! This image's part alone
     cut = prescribed_partitioner(this % images, part=this % image, rank=block_owner)
-    call cut % partition_graph(blocks, cut_part, rel)
+    allocate(is_global(nb), source=.false.)
+    if (present(global_points)) is_global(global_points) = .true.
+    if (present(halo_coupling)) then
+       call cut % partition_graph(unknowns % projection(halo_coupling, FIRST_FACTOR), cut_part, rel, &
+            & everywhere=pack([(i, i = 1, nb)], is_global))
+    else
+       call cut % partition_graph(blocks, cut_part, rel)
+    end if
     owned_blocks = count(block_owner == this % image)
     local_blocks = [(rel % global_vertex_index(i), i = 1, cut_part % num_vertices())]
     local % whole_points = finite_set(blocks % vertex_set(), nb)
@@ -498,10 +518,28 @@ contains
        error stop 'operation_exchange: a part numbers its owned entries first'
     end if
 
-    call segments(local, blocks, block_owner, colours, local_blocks, owned_blocks)
+    ! The global points: every part's, their unknowns refreshed by a
+    ! reduction over every image
+    local % global_whole = [((unknowns % vertex_of(global_points_of(i), j), j = 1, w), i = 1, count(is_global))]
+    local % global_owner = this % owner(local % global_whole)
+    local % global_place = places(local, local % global_whole)
+    if (any(local % global_place == 0)) error stop 'operation_exchange: a global point lies outside a part'
+
+    call segments(local, blocks, block_owner, colours, local_blocks, owned_blocks, is_global)
     call allocate_outbox(max(size(local % sent), size(local % received), &
          & 1 + size(local % neighbours) * (local % num_colours + 2)))
     call converse_segments(local)
+
+  contains
+
+    ! the i-th global point, ascending
+    integer function global_points_of(i)
+      integer, intent(in)  :: i
+      integer, allocatable :: listed(:)
+      integer              :: k
+      listed = pack([(k, k = 1, nb)], is_global)
+      global_points_of = listed(i)
+    end function global_points_of
 
   end function part
 
@@ -523,12 +561,14 @@ contains
   ! owned ones, which is what the pass reads.
   !===================================================================!
 
-  subroutine segments(local, blocks, block_owner, colours, local_blocks, owned_blocks)
+  subroutine segments(local, blocks, block_owner, colours, local_blocks, owned_blocks, is_global)
 
     type(exchange)             , intent(inout) :: local
     type(stored_directed_graph), intent(in)    :: blocks
     integer                    , intent(in)    :: block_owner(:), colours(:), local_blocks(:)
     integer                    , intent(in)    :: owned_blocks
+    ! the global points, refreshed by a reduction and not by a neighbour
+    logical                    , intent(in)    :: is_global(:)
 
     integer, allocatable :: neighbour_index(:), marked(:), adjacent(:)
     integer, allocatable :: send_count(:,:), receive_count(:,:), before(:)
@@ -543,6 +583,7 @@ contains
     ! The neighbours, ascending, from the owners of the halo blocks
     allocate(neighbour_index(local % images), source=0)
     do i = owned_blocks + 1, size(local_blocks)
+       if (is_global(local_blocks(i))) cycle
        neighbour_index(block_owner(local_blocks(i))) = 1
     end do
     nn = 0
@@ -582,6 +623,7 @@ contains
           receive_at = local % received_first(1:nc, :)
        end if
        do b = 1, nb
+          if (is_global(b)) cycle
           o = block_owner(b)
           if (o /= me) then
              if (neighbour_index(o) == 0) cycle
@@ -589,6 +631,7 @@ contains
           c = colours(b)
           call blocks % adjacent_vertices(b, adjacent)
           do i = 1, size(adjacent)
+             if (is_global(adjacent(i))) cycle
              m = block_owner(adjacent(i))
              ! Each adjacent image once per block and pass
              if (m == o .or. marked(m) == (pass - 1) * nb + b) cycle
@@ -625,7 +668,8 @@ contains
        end do
     end do
 
-    if (size(local % received) /= (size(local_blocks) - owned_blocks) * w) then
+    if (size(local % received) /= (size(local_blocks) - owned_blocks &
+         & - count(is_global(local_blocks(owned_blocks + 1:)))) * w) then
        error stop 'operation_exchange: the halo of the part is not the union of the neighbours'' segments'
     end if
 
@@ -800,9 +844,32 @@ contains
        call read_remote(outbox, ra, rb, this % neighbours(k), segment)
        x(this % received(a:b)) = segment(1:b - a + 1)
     end do
+    call global_refreshed(this, x)
     if (present(summed_into)) call this % add_summed_rows(x, summed_into, factor)
 
   end subroutine gather
+
+  !===================================================================!
+  ! Refreshes the global points of a part: each one's unknowns, its
+  ! owner's values, given to every image by one reduction over every
+  ! image of a vector of one entry a global unknown, the owner's values
+  ! and every other image's zero. Every image calls it at once.
+  !===================================================================!
+
+  subroutine global_refreshed(this, x)
+
+    class(exchange), intent(in)    :: this
+    real(dp)       , intent(inout) :: x(:)
+
+    real(dp), allocatable :: values(:)
+
+    if (.not. allocated(this % global_place)) return
+    if (size(this % global_place) == 0) return
+    values = merge(x(this % global_place), 0.0_dp, this % global_owner == this % image)
+    call co_sum(values)
+    x(this % global_place) = values
+
+  end subroutine global_refreshed
 
   !===================================================================!
   ! Reads the entries first..last of the box on the image into the
@@ -1159,6 +1226,16 @@ contains
        r(this % sent(a:b)) = r(this % sent(a:b)) + segment(1:b - a + 1)
     end do
 
+    ! The rows of the global points, every image's terms, summed by a
+    ! reduction over every image into their owners'
+    if (allocated(this % global_place)) then
+       if (size(this % global_place) > 0) then
+          segment = merge(0.0_dp, r(this % global_place), this % global_owner == this % image)
+          call co_sum(segment)
+          where (this % global_owner == this % image) r(this % global_place) = r(this % global_place) + segment
+       end if
+    end if
+
     ! The halo's values belong to their owners now
     where (.not. this % is_owned) r = 0.0_dp
 
@@ -1255,17 +1332,25 @@ contains
 
     real(dp), allocatable :: header(:), values(:)
     integer , allocatable :: count_of(:), first(:), at(:)
+    logical , allocatable :: neighbouring(:)
     integer               :: nn, k, kk, e, j, needed, remote_nn, a, b, t
 
     nn = size(this % neighbours)
     allocate(received_rows(0), received_columns(0), received_weights(0))
     if (this % images == 1) return
 
+    ! A term for an image that is not a neighbour, of a global point,
+    ! passed by a reduction over every image (global_terms)
+    neighbouring = [(any(this % neighbours == owners(e)), e = 1, size(owners))]
+    call global_terms(this, pack(owners, .not. neighbouring), pack(rows, .not. neighbouring), &
+         & pack(columns, .not. neighbouring), pack(weights, .not. neighbouring), &
+         & received_rows, received_columns, received_weights)
+
     ! The terms for each neighbour, counted, then where each begins
     allocate(count_of(nn), source=0)
     do e = 1, size(owners)
+       if (.not. neighbouring(e)) cycle
        kk = findloc(this % neighbours, owners(e), dim=1)
-       if (kk == 0) error stop 'operation_exchange: a term is passed to an image that is not a neighbour'
        count_of(kk) = count_of(kk) + 1
     end do
     allocate(first(nn + 1))
@@ -1290,6 +1375,7 @@ contains
     end if
     at = first(1:nn)
     do e = 1, size(owners)
+       if (.not. neighbouring(e)) cycle
        kk = findloc(this % neighbours, owners(e), dim=1)
        passed_box(at(kk):at(kk) + 2) = [real(rows(e), dp), real(columns(e), dp), weights(e)]
        at(kk) = at(kk) + 3
@@ -1320,6 +1406,53 @@ contains
     if (nn > 0) sync images(this % neighbours)
 
   end subroutine passed_terms
+
+  !===================================================================!
+  ! Passes terms to owners that are not neighbours, the terms of the
+  ! global points' rows and columns, by a reduction over every image:
+  ! their number first, a scalar, and only where some image has any,
+  ! each image's terms in a segment of its own, in the order of the
+  ! images; each image retains those for it. Every image calls it at
+  ! once. Appends to the terms received.
+  !===================================================================!
+
+  subroutine global_terms(this, owners, rows, columns, weights, received_rows, received_columns, received_weights)
+
+    class(exchange)      , intent(in)    :: this
+    integer              , intent(in)    :: owners(:), rows(:), columns(:)
+    real(dp)             , intent(in)    :: weights(:)
+    integer , allocatable, intent(inout) :: received_rows(:), received_columns(:)
+    real(dp), allocatable, intent(inout) :: received_weights(:)
+
+    integer , allocatable :: count_of(:), to(:), passed_row(:), passed_column(:)
+    real(dp), allocatable :: passed_weight(:)
+    logical , allocatable :: addressed(:)
+    integer               :: total, own, first
+
+    total = size(owners)
+    call co_sum(total)
+    if (total == 0) return
+    own = size(owners)
+    allocate(count_of(this % images), source=0)
+    count_of(this % image) = own
+    call co_sum(count_of)
+    first = sum(count_of(1:this % image - 1))
+    allocate(to(total), passed_row(total), passed_column(total), source=0)
+    allocate(passed_weight(total), source=0.0_dp)
+    to(first + 1:first + own)            = owners
+    passed_row(first + 1:first + own)    = rows
+    passed_column(first + 1:first + own) = columns
+    passed_weight(first + 1:first + own) = weights
+    call co_sum(to)
+    call co_sum(passed_row)
+    call co_sum(passed_column)
+    call co_sum(passed_weight)
+    addressed = to == this % image
+    received_rows    = [received_rows, pack(passed_row, addressed)]
+    received_columns = [received_columns, pack(passed_column, addressed)]
+    received_weights = [received_weights, pack(passed_weight, addressed)]
+
+  end subroutine global_terms
 
   !===================================================================!
   ! Returns the place in the part of each whole unknown given, zero for

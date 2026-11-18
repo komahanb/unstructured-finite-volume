@@ -283,6 +283,8 @@ module operation_residual_operator
      procedure :: first_fixed
      procedure :: stride
      procedure :: coupling
+     procedure :: global_points
+     procedure :: halo_coupling
      procedure :: part_of
      procedure, private :: terms
      procedure :: num_degrees
@@ -1073,6 +1075,69 @@ contains
          & heads=pack(heads, .not. is_summed(heads)))
 
   end function coupling
+
+  !===================================================================!
+  ! Returns the coupling without the edges from a global point's
+  ! unknowns (global_points), by which every point reads it: the
+  ! coupling a part's halo is grown from. A global point's own rows
+  ! keep the edges into them, so that its owner's halo is its stencil's.
+  !===================================================================!
+
+  function halo_coupling(this) result(graph_of)
+
+    class(point_residual), intent(in) :: this
+    type(stored_directed_graph)       :: graph_of
+
+    integer, allocatable :: heads(:), tails(:), global(:)
+    logical, allocatable :: is_global(:), retained(:)
+    integer              :: e, width
+
+    graph_of = this % coupling()
+    global   = this % global_points()
+    if (size(global) == 0) return
+    width = this % stride()
+    allocate(is_global(size(this % at)), source=.false.)
+    is_global(global) = .true.
+    heads    = [(graph_of % edge_head(e), e = 1, graph_of % num_edges())]
+    tails    = [(graph_of % edge_tail(e), e = 1, graph_of % num_edges())]
+    retained = [(.not. is_global((tails(e) - 1) / width + 1), e = 1, size(tails))]
+    graph_of = stored_directed_graph(this % unknowns, tails=pack(tails, retained), heads=pack(heads, retained))
+
+  end function halo_coupling
+
+  !===================================================================!
+  ! Returns the global points: those whose unknowns a tying row of
+  ! another point reads, the first point of each moment, where an
+  ! unknown of time alone has its equation and every other point's
+  ! copy is tied to it. Every point reads such a point, so that it is
+  ! a global quantity: the exchange keeps it on every image and
+  ! refreshes it by a reduction over every image, not by neighbours.
+  !===================================================================!
+
+  function global_points(this) result(points)
+
+    class(point_residual), intent(in) :: this
+    integer, allocatable              :: points(:)
+
+    integer , allocatable :: heads(:), tails(:)
+    real(dp), allocatable :: w(:)
+    logical , allocatable :: read(:)
+    integer               :: e, width
+
+    allocate(points(0))
+    if (.not. allocated(this % tying)) return
+    if (.not. allocated(this % prescribed)) return
+    width = this % stride()
+    call this % prescribed % entries(heads, tails, w)
+    allocate(read(size(this % at)), source=.false.)
+    do e = 1, size(heads)
+       if (.not. this % tying(heads(e))) cycle
+       if ((tails(e) - 1) / width == (heads(e) - 1) / width) cycle
+       read((tails(e) - 1) / width + 1) = .true.
+    end do
+    points = pack([(e, e = 1, size(read))], read)
+
+  end function global_points
 
   !===================================================================!
   ! Returns every stencil's terms, as (row, column, weight): the
@@ -2916,7 +2981,8 @@ contains
 
     if (.not. allocated(this % parts)) then
        whole = exchange(owners, width=this % stride())
-       part  = whole % part(this % coupling(), this % point_domain())
+       part  = whole % part(this % coupling(), this % point_domain(), global_points=this % global_points(), &
+            & halo_coupling=this % halo_coupling())
        return
     end if
     coupled  = this % coupling()

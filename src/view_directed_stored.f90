@@ -197,6 +197,7 @@ module view_directed_stored
      !----------------------------------------------------------------!
 
      procedure :: tagged_edges
+     procedure :: edge_tag
 
      !----------------------------------------------------------------!
      ! Traversal, without regard to direction and with it
@@ -874,6 +875,21 @@ contains
     edge_has_head = this % edge_head(edge_index) >= 1
 
   end function edge_has_head
+
+  !===================================================================!
+  ! Returns the tag of an edge, blank where it is untagged
+  !===================================================================!
+
+  pure function edge_tag(this, e) result(tag)
+
+    class(stored_directed_graph), intent(in) :: this
+    integer                     , intent(in) :: e
+    character(len=:), allocatable            :: tag
+
+    tag = ''
+    if (allocated(this % etag)) tag = trim(this % etag(e))
+
+  end function edge_tag
 
   !===================================================================!
   ! Returns the edges with this tag: a mesh's named patches are queried

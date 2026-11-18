@@ -31,7 +31,9 @@ program test_graph_mesh
   use map_set_store  , only : set_store
   use field_stored  , only : stored_field
   use view_mesh   , only : mesh
-  use view_mesh_builder , only : mesh_from_gmsh
+  use view_mesh_builder , only : mesh_from_gmsh, mesh_of_lattice, mesh_of_cells
+  use operation_finite_volume, only : finite_volume
+  use operation_stencil , only : stencil
   use operation_differential, only : differential_operator
   use operation_differential, only : laplacian
 
@@ -45,6 +47,7 @@ program test_graph_mesh
   call check_measurements_return(nfail)
   call check_dictionary_rows(nfail)
   call check_gmsh_path(nfail)
+  call check_mesh_of_cells(nfail)
 
   write(*, '(a)') ' ============================================='
   if (nfail == 0) then
@@ -316,5 +319,78 @@ contains
          & 'the interior rows conserve: they sum to zero on the real mesh', nfail)
 
   end subroutine check_gmsh_path
+
+
+  !===================================================================!
+  ! A part's mesh, its owned cells and the two rings their stencils
+  ! reach, gives each owned cell the finite-volume rows the whole gives
+  ! it: on a lattice of 8 x 6 cells, the first half of the cells owned,
+  ! the first and second derivatives along each axis, every owned row's
+  ! terms, by their whole cells, equal to the whole's.
+  !===================================================================!
+
+  subroutine check_mesh_of_cells(nfail)
+
+    integer, intent(inout) :: nfail
+
+    type(mesh)            :: whole, part
+    type(finite_volume)   :: fv
+    type(stencil)         :: a, b
+    integer , allocatable :: cells(:), ring(:), adjacent(:), ra(:), ca(:), rb(:), cb(:)
+    real(dp), allocatable :: wa(:), wb(:), dense_a(:,:), dense_b(:,:)
+    logical , allocatable :: taken(:)
+    integer               :: n, owned, r, k, axis, derivative, i, j
+    logical               :: equal
+
+    whole = mesh_of_lattice([0.0_dp, 0.0_dp], [1.0_dp, 0.75_dp], [8, 6])
+    n     = whole % num_vertices()
+    owned = n / 2
+
+    ! The owned cells, then two rings around them
+    allocate(taken(n), source=.false.)
+    cells = [(i, i = 1, owned)]
+    taken(cells) = .true.
+    do r = 1, 2
+       allocate(ring(0))
+       do k = 1, size(cells)
+          call whole % adjacent_vertices(cells(k), adjacent)
+          do j = 1, size(adjacent)
+             if (.not. taken(adjacent(j))) then
+                taken(adjacent(j)) = .true.
+                ring = [ring, adjacent(j)]
+             end if
+          end do
+       end do
+       cells = [cells, ring]
+       deallocate(ring)
+    end do
+    part = mesh_of_cells(whole, cells)
+    call report(part % num_vertices() == size(cells) .and. part % num_vertices() < n, &
+         & "a part's mesh has its owned cells and two rings, fewer than the whole's", nfail)
+
+    ! Each derivative's owned rows, by their whole cells
+    fv    = finite_volume(order=2)
+    equal = .true.
+    do axis = 1, 2
+       do derivative = 1, 2
+          a = fv % derivative_rows(whole, axis, derivative)
+          b = fv % derivative_rows(part, axis, derivative)
+          call a % entries(ra, ca, wa)
+          call b % entries(rb, cb, wb)
+          allocate(dense_a(owned, n), dense_b(owned, n), source=0.0_dp)
+          do k = 1, size(ra)
+             if (ra(k) <= owned) dense_a(ra(k), ca(k)) = dense_a(ra(k), ca(k)) + wa(k)
+          end do
+          do k = 1, size(rb)
+             if (rb(k) <= owned) dense_b(rb(k), cells(cb(k))) = dense_b(rb(k), cells(cb(k))) + wb(k)
+          end do
+          equal = equal .and. maxval(abs(dense_a - dense_b)) <= 1.0e-12_dp * maxval(abs(dense_a))
+          deallocate(dense_a, dense_b)
+       end do
+    end do
+    call report(equal, "every owned row of the first and second derivatives along each axis &
+         &is the whole's on the part's mesh", nfail)
+
+  end subroutine check_mesh_of_cells
 
 end program test_graph_mesh

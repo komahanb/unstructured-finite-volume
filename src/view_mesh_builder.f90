@@ -27,6 +27,7 @@ module view_mesh_builder
 
   use util_precision   , only : dp
   use view_mesh        , only : mesh, values_of
+  use map_set_representation, only : listed_set_representation
   use util_string      , only : string
   use view_mesh_loader , only : mesh_loader
   use view_gmsh_loader , only : gmsh_loader
@@ -49,6 +50,7 @@ module view_mesh_builder
   public :: mesh_of_patch
   public :: mesh_of_patches
   public :: mesh_of_lattice
+  public :: mesh_of_cells
 
 contains
 
@@ -476,6 +478,92 @@ contains
   ! point (periodic_classes), at the place of the least of them, and a
   ! cell across the period reads it with its corner's shift. Invalid
   ! input: a mesh that keeps no corners.
+  !===================================================================!
+  ! Returns the mesh of a subset of a mesh's cells, in the order given:
+  ! the cells, every face both of whose cells are among them and every
+  ! boundary face of one of them, each with the whole's measurements,
+  ! tag and periodic shift. A face between a cell given and one not
+  ! given is left out, so that a row of a cell whose every neighbour is
+  ! given reads, on this mesh, what it reads on the whole: a part's
+  ! mesh is its owned cells and the rings its stencils reach.
+  !
+  !      whole   . . . . . .        cells  [4 5 6 | 3 7 | 2 8]
+  !              . 2 3 4 5 .               owned   ring 1  ring 2
+  !              . . . . . .
+  !
+  ! The corners of the cells, an element's, are not copied.
+  ! Invalid input: a cell not of the mesh, or a cell given twice.
+  !===================================================================!
+
+  impure type(mesh) function mesh_of_cells(m, cells) result(part)
+
+    class(mesh), intent(in) :: m
+    integer    , intent(in) :: cells(:)
+
+    type(listed_set_representation) :: given
+    real(dp), allocatable :: volumes(:), centres(:), areas(:), deltas(:), normals(:), fcentres(:)
+    real(dp), allocatable :: weights(:), shifts(:)
+    integer , allocatable :: tails(:), heads(:), retained(:)
+    character(len=32), allocatable :: tags(:)
+    integer               :: d, e, t, h, n, i
+
+    if (any(cells < 1) .or. any(cells > m % num_vertices())) then
+       error stop 'mesh_of_cells: a cell given is not a cell of the mesh'
+    end if
+    given = listed_set_representation(cells)
+    if (given % num_members() /= size(cells)) error stop 'mesh_of_cells: a cell is given twice'
+    d = m % dimension
+
+    ! The faces retained: both cells given, or a boundary face of a cell given
+    allocate(retained(m % num_edges()), tails(m % num_edges()), heads(m % num_edges()))
+    n = 0
+    do e = 1, m % num_edges()
+       t = given % local_index(m % edge_tail(e))
+       if (t == 0) cycle
+       if (m % edge_has_head(e)) then
+          h = given % local_index(m % edge_head(e))
+          if (h == 0) cycle
+       else
+          h = 0
+       end if
+       n = n + 1
+       retained(n)  = e
+       tails(n) = t
+       heads(n) = h
+    end do
+
+    ! The whole's measurements of the cells and the faces retained
+    call values_of(m % volumes, volumes)
+    call values_of(m % cell_centres, centres)
+    call values_of(m % areas, areas)
+    call values_of(m % deltas, deltas)
+    call values_of(m % normals, normals)
+    call values_of(m % face_centers_, fcentres)
+    call values_of(m % weights, weights)
+    call values_of(m % shifts, shifts)
+    allocate(tags(n))
+    do i = 1, n
+       tags(i) = m % edge_tag(retained(i))
+    end do
+
+    part = mesh(size(cells), tails=tails(1:n), heads=heads(1:n), volumes=volumes(cells), &
+         & cell_centres=components_of(centres, cells), areas=areas(retained(1:n)), deltas=deltas(retained(1:n)), &
+         & normals=components_of(normals, retained(1:n)), face_centres=components_of(fcentres, retained(1:n)), &
+         & weights=weights(retained(1:n)), etags=tags, dimension=d, shifts=components_of(shifts, retained(1:n)))
+
+  contains
+
+    ! the d components of each member listed, member after member
+    pure function components_of(values, members) result(picked)
+      real(dp), intent(in)  :: values(:)
+      integer , intent(in)  :: members(:)
+      real(dp), allocatable :: picked(:)
+      integer               :: k
+      picked = [(values(d * members(k) - d + 1:d * members(k)), k = 1, size(members))]
+    end function components_of
+
+  end function mesh_of_cells
+
   !===================================================================!
 
   impure type(mesh) function mesh_of_corners(m) result(c)

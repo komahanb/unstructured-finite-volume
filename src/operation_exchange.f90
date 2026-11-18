@@ -141,8 +141,8 @@ module operation_exchange
   use view_directed_product, only : product_graph, FIRST_FACTOR
   use relation_share_whole   , only : share_whole_relation
   use transform_partitioner, only : prescribed_partitioner
-  use transform_correspondence, only : correspondence_transfer, disassembly
-  use relation_correspondence , only : many_to_one
+  use transform_correspondence, only : correspondence_transfer, disassembly, assembly
+  use relation_correspondence , only : many_to_one, one_to_one
   use map_set                 , only : finite_set
   use operation_traversal  , only : traversal, ordered_colours, TRAVERSAL_COLOURING, TRAVERSAL_LEVEL
   use field_calculus       , only : field
@@ -172,6 +172,12 @@ module operation_exchange
 
      ! Over the entries of the vectors this exchange serves
      logical, allocatable :: is_owned(:)
+
+     ! The whole's unknowns, named as a set, and onto themselves, the
+     ! correspondence along which the owned entries of every image are
+     ! counted once
+     type(stored_directed_graph) :: unknowns
+     type(one_to_one)            :: itself
      integer, allocatable :: owned(:)
 
      ! Of a part: the whole's index of each entry, owned first
@@ -293,6 +299,10 @@ contains
     end if
     this % owner    = owner
     this % is_owned = owner == this % image
+    this % unknowns = stored_directed_graph(size(owner), tails=[integer ::], heads=[integer ::])
+    this % itself   = one_to_one(of=[(i, i = 1, size(owner))], &
+         & from=finite_set(this % unknowns % vertex_set(), size(owner)), &
+         & to=finite_set(this % unknowns % vertex_set(), size(owner)))
     this % owned    = pack([(i, i = 1, size(owner))], this % is_owned)
 
   end function create
@@ -663,13 +673,23 @@ contains
     real(dp), intent(inout), optional :: summed_into(:)
     real(dp), intent(in)   , optional :: factor
 
-    real(dp), allocatable :: segment(:)
+    real(dp), allocatable     :: segment(:)
+    type(assembly)            :: accumulate
+    type(stored_field)        :: vector, owned
+    class(field), allocatable :: whole
     integer               :: c1, c2, k, a, b, ra, rb, shift
 
     if (this % images == 1) return
     if (.not. allocated(this % whole_index)) then
-       where (.not. this % is_owned) x = 0.0_dp
-       call co_sum(x)
+       ! The owned entries, counted once across the images: their mean
+       ! with the proportions one where owned and zero elsewhere
+       vector = stored_field('unknowns', this % unknowns % vertex_set(), size(x))
+       call vector % set_real_vector(x)
+       owned  = stored_field('proportions', this % unknowns % vertex_set(), size(x))
+       call owned % set_real_vector(merge(1.0_dp, 0.0_dp, this % is_owned))
+       call accumulate % mean(vector, into=whole, connectivity=this % itself, proportions=owned)
+       call whole % real_vector(segment)
+       x = segment
        return
     end if
     c1 = 1

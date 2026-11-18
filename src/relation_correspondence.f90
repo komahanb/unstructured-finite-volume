@@ -183,6 +183,7 @@ module relation_correspondence
 
   interface one_to_one
      module procedure create_one_to_one
+     module procedure create_one_to_one_counted
   end interface one_to_one
 
   interface many_to_one
@@ -341,6 +342,35 @@ contains
     call name_sets(this, from, to)
 
   end function create_one_to_one
+
+  !===================================================================!
+  ! Creates the one-to-one correspondence of a permutation between two
+  ! sets that have no identity of their own, from their counts
+  !===================================================================!
+
+  pure type(one_to_one) function create_one_to_one_counted(of, from, to) result(this)
+
+    integer, intent(in) :: of(:)
+    integer, intent(in) :: from
+    integer, intent(in) :: to
+
+    integer, allocatable :: times(:)
+    integer              :: s
+
+    ! A permutation: as many targets as sources, each reached once
+    if (size(of) /= from .or. from /= to) error stop 'one_to_one: the sources and the targets are not of one count'
+    allocate(times(to), source=0)
+    do s = 1, size(of)
+       if (of(s) < 1 .or. of(s) > to) error stop 'one_to_one: a source has no target'
+       times(of(s)) = times(of(s)) + 1
+    end do
+    if (any(times /= 1)) error stop 'one_to_one: a target is not the image of exactly one source'
+
+    this % target_of = of
+    this % sources   = from
+    this % targets   = to
+
+  end function create_one_to_one_counted
 
   !===================================================================!
   ! Returns the number of pairs of a one-to-one, one a source

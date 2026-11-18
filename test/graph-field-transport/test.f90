@@ -35,7 +35,7 @@ program test_graph_field_transport
   use relation_share_whole, only : share_whole_relation
   use relation_correspondence, only : correspondence, one_to_one, many_to_one, one_to_many, many_to_many
   use map_set, only : finite_set
-  use transform_correspondence, only : correspondence_transfer, disassembly
+  use transform_correspondence, only : correspondence_transfer, disassembly, assembly
   use field_calculus   , only : ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE
   implicit none
   type(share_whole_relation) :: rel
@@ -412,6 +412,38 @@ contains
     call on_wholes % real_vector(v)
     call report(abs(v(1) * 4.0_dp - (2.0_dp * 1.0_dp + 6.0_dp * 3.0_dp)) < 1.0e-12_dp * 20.0_dp, &
          & "volume shares make the mean the conservative average: 5 x 4 = 2 x 1 + 6 x 3", nfail)
+
+
+    ! The four maps named, each a delegate of the one movement of a
+    ! field: copy and split disassemble, mean and sum assemble, and they
+    ! give what apply gave by the field's additivity
+    block
+      type(disassembly)         :: whole_into_parts
+      type(assembly)            :: parts_into_whole
+      type(stored_field)        :: given
+      class(field), allocatable :: moved_field
+      real(dp), allocatable     :: w(:)
+      given = stored_field('given', wholes % vertex_set(), 3)
+      call given % set_real_vector([300.0_dp, 10.0_dp, 7.0_dp])
+      call whole_into_parts % copy(given, into=moved_field, connectivity=ownership)
+      call moved_field % real_vector(w)
+      call report(all(w == [300.0_dp, 300.0_dp, 10.0_dp, 10.0_dp, 7.0_dp, 7.0_dp]), &
+           & "copy: 300, 10, 7 to every part", nfail)
+      call given % set_real_vector([8.0_dp, 4.0_dp, 6.0_dp])
+      call whole_into_parts % split(given, into=moved_field, connectivity=ownership)
+      call moved_field % real_vector(w)
+      call report(all(w == [4.0_dp, 4.0_dp, 2.0_dp, 2.0_dp, 3.0_dp, 3.0_dp]), &
+           & "split: 8, 4, 6 divided between the parts", nfail)
+      given = stored_field('given', pieces % vertex_set(), 6)
+      call given % set_real_vector([300.0_dp, 300.0_dp, 10.0_dp, 10.0_dp, 7.0_dp, 7.0_dp])
+      call parts_into_whole % mean(given, into=moved_field, connectivity=ownership)
+      call moved_field % real_vector(w)
+      call report(all(w == [300.0_dp, 10.0_dp, 7.0_dp]), "mean returns 300, 10, 7", nfail)
+      call given % set_real_vector([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp, 5.0_dp, 6.0_dp])
+      call parts_into_whole % sum(given, into=moved_field, connectivity=ownership)
+      call moved_field % real_vector(w)
+      call report(all(w == [3.0_dp, 7.0_dp, 11.0_dp]), "sum: 1 to 6 into 3, 7, 11", nfail)
+    end block
 
   end subroutine check_transfer_laws
 

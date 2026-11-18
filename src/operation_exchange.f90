@@ -844,7 +844,7 @@ contains
        call read_remote(outbox, ra, rb, this % neighbours(k), segment)
        x(this % received(a:b)) = segment(1:b - a + 1)
     end do
-    call global_refreshed(this, x)
+    call global_refreshed(this, x, c1, c2)
     if (present(summed_into)) call this % add_summed_rows(x, summed_into, factor)
 
   end subroutine gather
@@ -853,18 +853,25 @@ contains
   ! Refreshes the global points of a part: each one's unknowns, its
   ! owner's values, given to every image by one reduction over every
   ! image of a vector of one entry a global unknown, the owner's values
-  ! and every other image's zero. Every image calls it at once.
+  ! and every other image's zero. A gather of the colours c1 to c2
+  ! refreshes them only when one of them is of those colours: the
+  ! colours are the whole's, so that every image decides alike, and
+  ! every image calls it at once.
   !===================================================================!
 
-  subroutine global_refreshed(this, x)
+  subroutine global_refreshed(this, x, c1, c2)
 
     class(exchange), intent(in)    :: this
     real(dp)       , intent(inout) :: x(:)
+    integer        , intent(in)    :: c1, c2
 
     real(dp), allocatable :: values(:)
+    integer , allocatable :: colour(:)
 
     if (.not. allocated(this % global_place)) return
     if (size(this % global_place) == 0) return
+    colour = this % block_colour((this % global_place - 1) / this % width + 1)
+    if (.not. any(colour >= c1 .and. colour <= c2)) return
     values = merge(x(this % global_place), 0.0_dp, this % global_owner == this % image)
     call co_sum(values)
     x(this % global_place) = values

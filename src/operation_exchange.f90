@@ -70,26 +70,15 @@
 ! columns it owns (columns_completed), the rows of an operator and not
 ! the values of a field.
 !
-! Segments. The part sends to each neighbour the unknowns of its owned
-! blocks adjacent to that neighbour's, one segment per neighbour in
-! ascending image order, each segment in the order of the colouring of
-! the whole blocks, then of the block; the halo it receives from a
-! neighbour is that neighbour's segment for it, in the same order.
-!
-!      the outbox of image k, one buffer
-!
-!      |  to image 1   |  to image 3, this one    |  to image 5   |
-!      | c1 | c2 | c3  |  c1   |   c2   |   c3    | c1 | c2 | c3  |
-!                      ^
-!                      remote_first(1, k): what image 3 reads from
-!
-! Both ends compute the segments from the same ownership and the same
-! adjacency, so nothing is exchanged to form them, and a gather of a
-! part is one write of the sent segments to this image's outbox, one
-! synchronisation with the neighbours, and one contiguous read of each
-! neighbour's segment: the volume per image is that of its own halo,
-! not of the interface of the whole, and no image waits for an image
-! that is not its neighbour, except through the one sum of the summed
+! Shares. The gather and the row sums are transfers of the template
+! (transform_correspondence) along a share: a part's points of a range
+! of colours, each with its whole point and owner, onto itself. A
+! gather copies each owner's values to the halo that copies them; the
+! row sums add the halo's values into their owners. The template forms
+! the traffic of each share once, between neighbours alone: the volume
+! per image is that of its own halo, not of the interface of the
+! whole, and no image waits for an image that is not its neighbour,
+! except through the reductions of the global points and the summed
 ! rows when there are any.
 !
 ! The part also stores the colouring of the whole blocks, the same on
@@ -122,13 +111,13 @@
 !
 ! Under one image nothing is exchanged.
 !
-! The runtime. The outbox is a coarray allocated in this module, by
+! The runtime. The traffic's box is the template's; the terms passed
+! to owners (passed_terms) use a box of this module, allocated by
 ! every image at once with the same bounds. The coarray runtime in use
-! (OpenCoarrays 2.9.2 under gfortran 14) mis-sizes a remote read whose
-! source or destination is vector-subscripted, and rejects one of zero
-! length: every remote read here is a contiguous section of positive
-! length into a contiguous vector. The reductions need no coarray
-! variable: the collectives are sound.
+! mis-sizes a remote read whose source or destination is
+! vector-subscripted, and rejects one of zero length: every remote
+! read here is a contiguous section of positive length into a
+! contiguous vector.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -224,22 +213,15 @@ module operation_exchange
      ! later colour in another part (read_later)
      logical, allocatable :: later(:)
 
-     ! Of a part: the neighbouring images, ascending; the entries sent,
-     ! in the order of the outbox, those of neighbour k and colour c at
-     ! sent_first(c, k):sent_first(c + 1, k) - 1; the halo entries
-     ! received, in the order of the neighbours' segments, those of
-     ! neighbour k and colour c at
-     ! received_first(c, k):received_first(c + 1, k) - 1, read from the
-     ! neighbour's outbox from remote_first(c, k)
+     ! Of a part: the neighbouring images, ascending, the owners of its
+     ! halo; its points ordered by colour, those of colour c at
+     ! by_colour(colour_first(c):colour_first(c + 1) - 1); and of each
+     ! range of colours c1..c2, the share of their points onto itself,
+     ! range_itself(c2 (c2 - 1) / 2 + c1), along which the gather and
+     ! the row sums are transfers (transform_correspondence)
      integer, allocatable :: neighbours(:)
-     integer, allocatable :: sent(:), received(:)
-     integer, allocatable :: sent_first(:,:), received_first(:,:), remote_first(:,:)
-
-     ! Of a part: where each neighbour's halo entries received from this
-     ! image begin in that neighbour's outbox, by colour, so that the
-     ! halo's values return to their owner (rows_summed), the converse of
-     ! the gather, read from the neighbour's own segments
-     integer, allocatable :: remote_received_first(:,:)
+     integer, allocatable :: by_colour(:), colour_first(:)
+     type(one_to_one), allocatable :: range_itself(:)
 
      ! Of a part: the summed rows, each one's row in this part when it
      ! owns it (zero otherwise) and its whole unknown, and the terms of
@@ -261,6 +243,7 @@ module operation_exchange
      ! The part, and the passage of fields and operators to it
      procedure :: part
      procedure :: num_part_points
+     procedure :: copied_entries
      procedure :: whole_point
      procedure :: restricted
      procedure :: restriction
@@ -276,23 +259,6 @@ module operation_exchange
   interface exchange
      module procedure create
   end interface exchange
-
-  ! The outbox: the segments this image sends, in two buffers alternated
-  ! by every gather of a part. A neighbour reads a buffer after the
-  ! synchronisation of its gather; the next gather writes the other
-  ! buffer, and the one after it passes a synchronisation the neighbour
-  ! reaches only after its read, so no read is overtaken by a write.
-  !
-  !      gather     1          2          3          4
-  !      writes     buffer 1   buffer 2   buffer 1   buffer 2
-  !
-  ! One vector, the second buffer after the first, each of the largest
-  ! segment total over the images, the bounds being the same on every
-  ! image.
-  real(dp), allocatable :: outbox(:)[:]
-
-  ! The buffer the last gather wrote; the first gather writes buffer 1
-  integer :: buffer = 2
 
   ! The terms an image passes to its neighbours' owners (passed_terms):
   ! its neighbours, where each one's terms begin, and the terms, three
@@ -374,7 +340,7 @@ contains
     local % whole_index = [(i, i = 1, n)]
     local % part_members = listed_set_representation(local % whole_index)
     local % entry_owner  = spread(1, 1, n)
-    allocate(local % neighbours(0), local % sent(0), local % received(0))
+    allocate(local % neighbours(0))
 
   end function replicated
 
@@ -383,7 +349,7 @@ contains
   ! coupling of the points with the whole's ownership adopted: whole
   ! points, the owned first; and the segments sent to and received from
   ! each neighbour, from one pass over the adjacency of the points.
-  ! Every image calls this at once: the outbox is allocated here. A
+  ! Every image calls this at once: the shares' traffic is formed here. A
   ! coupling of another vertex count than the ownership, points of
   ! another count than the unknowns' blocks, or a point whose unknowns
   ! have several owners, is invalid input.
@@ -576,8 +542,8 @@ contains
     if (any(is_global)) local % later(1) = .true.
     call later_of_every_image(local % later)
 
-    ! The segments by the final colours
-    call local_segments(local, graph, point, owner, is_global, colour)
+    ! The shares by the final colours
+    call colour_shares(local, point, owner, is_global, colour)
 
   end function part_of_points
 
@@ -627,9 +593,9 @@ contains
     allocate(colour(n), source=0)
     where (is_global) colour = 1
 
-    ! The segments of one colour, through which the colours are gathered
+    ! The share of one colour, through which the colours are gathered
     local % block_colour = spread(1, 1, n)
-    call local_segments(local, graph, point, owner, is_global, local % block_colour)
+    call colour_shares(local, point, owner, is_global, local % block_colour)
     do
        do i = 1, n
           if (owner(i) /= local % image .or. colour(i) /= 0) cycle
@@ -723,110 +689,92 @@ contains
   end function numbered_alike
 
   !===================================================================!
-  ! Forms the segments of a part from its own points alone: the
-  ! neighbours the owners of its halo, the global points aside; each
-  ! owned point sent to each neighbour owning a point adjacent to it,
-  ! each halo point received from its owner, both in the order of
-  ! colour and whole point, so that a neighbour's segment and this
-  ! image's agree entry for entry; then where each segment begins in
-  ! each neighbour's outbox, read from the neighbour, which checks that
-  ! each image receives what its neighbour sends (local_converse).
+  ! States a part's shares by colour: its neighbours, the owners of its
+  ! halo; its points ordered by colour and whole point; and of each
+  ! range of colours, the share of their points, each with its whole
+  ! point and owner, onto itself. A global point is owned by every
+  ! part in the shares: its value passes by a reduction over every
+  ! image (global_refreshed), never as traffic to a neighbour.
   !===================================================================!
 
-  subroutine local_segments(local, graph, point, owner, is_global, colour)
+  subroutine colour_shares(local, point, owner, is_global, colour)
 
-    type(exchange)             , intent(inout) :: local
-    type(stored_directed_graph), intent(in)    :: graph
-    integer                    , intent(in)    :: point(:), owner(:), colour(:)
-    logical                    , intent(in)    :: is_global(:)
+    type(exchange), intent(inout) :: local
+    integer       , intent(in)    :: point(:), owner(:), colour(:)
+    logical       , intent(in)    :: is_global(:)
 
-    integer, allocatable :: adjacent(:), order(:)
-    logical, allocatable :: sends(:,:)
-    integer              :: n, nn, nc, me, w, i, k, kk, c, m, at, count_s, count_r
+    type(stored_directed_graph) :: name
+    type(finite_set)            :: share
+    integer, allocatable        :: members(:), share_owner(:)
+    integer                     :: nc, c, c1, c2, m, i
 
-    n  = size(point)
-    w  = local % width
-    me = local % image
     nc = maxval([colour, 1])
     call co_max(nc)
     local % num_colours = nc
-
-    ! The neighbours, ascending: the owners of the halo, the global
-    ! points aside
-    local % neighbours = unique_ascending(pack(owner, owner /= me .and. .not. is_global))
-    nn = size(local % neighbours)
-
-    ! Which owned point goes to which neighbour
-    allocate(sends(n, nn), source=.false.)
-    do i = 1, n
-       if (owner(i) /= me .or. is_global(i)) cycle
-       call graph % adjacent_vertices(i, adjacent)
-       do k = 1, size(adjacent)
-          if (is_global(adjacent(k))) cycle
-          m = owner(adjacent(k))
-          if (m == me) cycle
-          kk = findloc(local % neighbours, m, dim=1)
-          if (kk == 0) error stop 'operation_exchange: a point adjacent to an owned one is owned by no neighbour'
-          sends(i, kk) = .true.
+    local % neighbours  = unique_ascending(pack(owner, owner /= local % image .and. .not. is_global))
+    local % by_colour   = order_by_colour_and_point(colour, point)
+    if (allocated(local % colour_first)) deallocate(local % colour_first)
+    allocate(local % colour_first(nc + 1))
+    local % colour_first(1) = 1
+    do c = 1, nc
+       local % colour_first(c + 1) = local % colour_first(c) + count(colour == c)
+    end do
+    share_owner = merge(local % image, owner, is_global)
+    if (allocated(local % range_itself)) deallocate(local % range_itself)
+    allocate(local % range_itself(nc * (nc + 1) / 2))
+    do c2 = 1, nc
+       do c1 = 1, c2
+          members = local % by_colour(local % colour_first(c1):local % colour_first(c2 + 1) - 1)
+          m       = size(members)
+          name    = stored_directed_graph(m, tails=[integer ::], heads=[integer ::])
+          share   = finite_set(name % vertex_set(), m, whole=point(members), owners=share_owner(members))
+          local % range_itself(c2 * (c2 - 1) / 2 + c1) = one_to_one(of=[(i, i = 1, m)], from=share, to=share)
        end do
     end do
 
-    ! The points in the order of colour and whole point
-    order = order_by_colour_and_point(colour, point)
+  end subroutine colour_shares
 
-    ! The sent and received entries, segment by segment: the bounds
-    ! counted first, the entries placed after
-    if (allocated(local % sent_first)) deallocate(local % sent_first)
-    if (allocated(local % received_first)) deallocate(local % received_first)
-    allocate(local % sent_first(nc + 1, nn), local % received_first(nc + 1, nn))
-    count_s = 1
-    count_r = 1
-    do kk = 1, nn
-       do c = 1, nc
-          local % sent_first(c, kk)     = count_s
-          local % received_first(c, kk) = count_r
-       end do
-       do at = 1, n
-          i = order(at)
-          if (is_global(i)) cycle
-          if (owner(i) == me .and. sends(i, kk)) then
-             local % sent_first(colour(i) + 1:, kk) = local % sent_first(colour(i) + 1:, kk) + w
-             count_s = count_s + w
-          else if (owner(i) == local % neighbours(kk)) then
-             local % received_first(colour(i) + 1:, kk) = local % received_first(colour(i) + 1:, kk) + w
-             count_r = count_r + w
-          end if
-       end do
-       local % sent_first(nc + 1, kk)     = count_s
-       local % received_first(nc + 1, kk) = count_r
-    end do
-    if (allocated(local % sent)) deallocate(local % sent)
-    if (allocated(local % received)) deallocate(local % received)
-    allocate(local % sent(count_s - 1), local % received(count_r - 1))
-    count_s = 0
-    count_r = 0
-    do kk = 1, nn
-       do at = 1, n
-          i = order(at)
-          if (is_global(i)) cycle
-          if (owner(i) == me .and. sends(i, kk)) then
-             local % sent(count_s + 1:count_s + w) = [((i - 1) * w + k, k = 1, w)]
-             count_s = count_s + w
-          else if (owner(i) == local % neighbours(kk)) then
-             local % received(count_r + 1:count_r + w) = [((i - 1) * w + k, k = 1, w)]
-             count_r = count_r + w
-          end if
-       end do
-    end do
-    if (size(local % received) /= w * count(owner /= me .and. .not. is_global)) then
-       error stop 'operation_exchange: the halo of the part is not the union of the neighbours'' segments'
+  !===================================================================!
+  ! Moves the entries of a part's points of the colours c1..c2 along
+  ! their share: the owners' values copied to the halo, or the halo's
+  ! values summed into their owners and the sums copied back (sums)
+  !===================================================================!
+
+  subroutine shared_moved(this, x, c1, c2, sums)
+
+    class(exchange), intent(in)    :: this
+    real(dp)       , intent(inout) :: x(:)
+    integer        , intent(in)    :: c1, c2
+    logical        , intent(in)    :: sums
+
+    type(disassembly)         :: copying
+    type(assembly)            :: summing
+    type(finite_set)          :: share
+    type(stored_field)        :: values, units
+    class(field), allocatable :: moved
+    integer , allocatable     :: members(:), entries(:)
+    real(dp), allocatable     :: v(:)
+    integer                   :: k, w, i, j, m
+
+    k       = c2 * (c2 - 1) / 2 + c1
+    members = this % by_colour(this % colour_first(c1):this % colour_first(c2 + 1) - 1)
+    m       = size(members)
+    w       = this % width
+    entries = [(((members(i) - 1) * w + j, j = 1, w), i = 1, m)]
+    share   = this % range_itself(k) % codomain()
+    values  = stored_field('entries', share % identity(), m, num_components=w)
+    call values % set_real_vector(x(entries))
+    if (sums) then
+       units = stored_field('proportions', share % identity(), m)
+       call units % set_real_vector(spread(1.0_dp, 1, m))
+       call summing % sum(values, into=moved, connectivity=this % range_itself(k), proportions=units)
+    else
+       call copying % copy(values, into=moved, connectivity=this % range_itself(k))
     end if
+    call moved % real_vector(v)
+    x(entries) = v
 
-    ! Where each segment begins in each neighbour's outbox
-    call allocate_outbox(max(size(local % sent), size(local % received), 1 + nn * (2 * (nc + 1) + 1)))
-    call local_converse(local)
-
-  end subroutine local_segments
+  end subroutine shared_moved
 
   !===================================================================!
   ! Returns the distinct values given, ascending
@@ -874,129 +822,12 @@ contains
 
 
   !===================================================================!
-  ! Returns the first entry of each (colour, neighbour) segment: the
-  ! segments of one neighbour consecutive by colour and the neighbours
-  ! consecutive, each block counted contributing w entries, and one
-  ! past the last segment of each neighbour in row nc + 1
-  !===================================================================!
-
-  pure subroutine segment_bounds(count, w, first)
-    integer, intent(in)  :: count(:,:), w
-    integer, intent(out) :: first(:,:)
-    integer              :: c, k, n
-    n = 1
-    do k = 1, size(count, 2)
-       do c = 1, size(count, 1)
-          first(c, k) = n
-          n = n + w * count(c, k)
-       end do
-       first(size(count, 1) + 1, k) = n
-    end do
-  end subroutine segment_bounds
-
-  !===================================================================!
-  ! States, of each neighbour, where its segment for this image begins
-  ! in its outbox (remote_first) and where its halo entries received
-  ! from this image begin there (remote_received_first), read from the
-  ! neighbour itself, and refuses a part whose segment from a neighbour
-  ! differs in any colour from the neighbour's segment for it: each
-  ! image writes its neighbours and the first entry of each of its sent
-  ! and received segments to its outbox, and reads, of each neighbour,
-  ! the columns for itself. Neighbours alone communicate; every image
-  ! calls it at once with its part.
-  !
-  !      outbox of image k    nn | neighbours(1:nn) | sent_first and
-  !                           received_first, (nc + 1) x nn each
-  !===================================================================!
-
-  subroutine local_converse(local)
-
-    type(exchange), intent(inout) :: local
-
-    real(dp), allocatable :: table(:)
-    integer , allocatable :: their_sent(:), their_received(:)
-    integer               :: nn, nc, k, j, kk, remote_nn, first, columns
-
-    nn = size(local % neighbours)
-    nc = local % num_colours
-    if (allocated(local % remote_first)) deallocate(local % remote_first)
-    if (allocated(local % remote_received_first)) deallocate(local % remote_received_first)
-    allocate(local % remote_first(nc + 1, nn), local % remote_received_first(nc + 1, nn))
-
-    ! This image's neighbours and its segments, published
-    columns = (nc + 1) * nn
-    outbox(1) = real(nn, dp)
-    if (nn > 0) then
-       outbox(2:1 + nn) = real(local % neighbours, dp)
-       outbox(2 + nn:1 + nn + columns) = real(reshape(local % sent_first, [columns]), dp)
-       outbox(2 + nn + columns:1 + nn + 2 * columns) = real(reshape(local % received_first, [columns]), dp)
-    end if
-    if (nn > 0) sync images(local % neighbours)
-
-    ! Of each neighbour, its segments for this image
-    allocate(table(size(outbox)))
-    do kk = 1, nn
-       k = local % neighbours(kk)
-       call read_remote(outbox, 1, 1, k, table)
-       remote_nn = nint(table(1))
-       call read_remote(outbox, 2, 1 + remote_nn, k, table)
-       j = findloc(nint(table(1:remote_nn)), local % image, dim=1)
-       if (j == 0) error stop 'operation_exchange: a neighbour does not name this image among its neighbours'
-       first = 2 + remote_nn + (j - 1) * (nc + 1)
-       call read_remote(outbox, first, first + nc, k, table)
-       their_sent = nint(table(1:nc + 1))
-       first = 2 + remote_nn + remote_nn * (nc + 1) + (j - 1) * (nc + 1)
-       call read_remote(outbox, first, first + nc, k, table)
-       their_received = nint(table(1:nc + 1))
-       local % remote_first(:, kk)          = their_sent
-       local % remote_received_first(:, kk) = their_received
-
-       ! The neighbour's segment for this image, colour by colour, is
-       ! the one this image receives, and the converse
-       if (any(their_sent(2:) - their_sent(:nc) /= local % received_first(2:, kk) - local % received_first(:nc, kk)) .or. &
-            & any(their_received(2:) - their_received(:nc) /= local % sent_first(2:, kk) - local % sent_first(:nc, kk))) then
-          error stop 'operation_exchange: a part receives from a neighbour what the neighbour does not send to it'
-       end if
-    end do
-
-    ! Every neighbour read before the outbox is written again
-    if (nn > 0) sync images(local % neighbours)
-
-  end subroutine local_converse
-
-  !===================================================================!
-  ! Allocates the outbox of the length given on this image, by every
-  ! image at once with the largest length over the images. An outbox
-  ! at least that long is left as it is: a reallocation synchronises
-  ! every image, and an exchange formed earlier still writes within the
-  ! length it was formed with.
-  !===================================================================!
-
-  subroutine allocate_outbox(length)
-
-    integer, intent(in) :: length
-
-    integer :: needed
-
-    needed = max(length, 1)
-    call co_max(needed)
-    if (allocated(outbox)) then
-       if (size(outbox) >= 2 * needed) return
-       deallocate(outbox)
-    end if
-    allocate(outbox(2 * needed)[*])
-    outbox = 0.0_dp
-
-  end subroutine allocate_outbox
-
-  !===================================================================!
   ! Gathers a vector. Of the whole, by one sum over the images of the
   ! vector with every entry not owned set to zero: each entry is owned
   ! by one image, so the sum is the owner's value everywhere. Of a part,
-  ! by the neighbour exchange: the sent segments written to this
-  ! image's outbox, one synchronisation with the neighbours, and each
-  ! neighbour's segment for this image read from its outbox into the
-  ! halo. Every image calls it, with the same colours.
+  ! by a copy along the share of the colours, the owners' values to the
+  ! halo, between neighbours alone. Every image calls it, with the same
+  ! colours.
   !===================================================================!
 
   subroutine gather(this, x, colours, summed_into, factor)
@@ -1017,7 +848,7 @@ contains
     type(assembly)            :: accumulate
     type(stored_field)        :: vector, owned
     class(field), allocatable :: whole
-    integer               :: c1, c2, k, a, b, ra, rb, shift
+    integer               :: c1, c2
 
     if (this % images == 1) return
     if (.not. allocated(this % whole_index)) then
@@ -1038,29 +869,7 @@ contains
        c1 = colours(1)
        c2 = colours(2)
     end if
-    buffer = 3 - buffer
-    shift  = (buffer - 1) * (size(outbox) / 2)
-    allocate(segment(size(this % received)))
-    do k = 1, size(this % neighbours)
-       a = this % sent_first(c1, k)
-       b = this % sent_first(c2 + 1, k) - 1
-       if (b < a) cycle
-       outbox(shift + a:shift + b) = x(this % sent(a:b))
-    end do
-    if (size(this % neighbours) > 0) sync images(this % neighbours)
-    do k = 1, size(this % neighbours)
-       a  = this % received_first(c1, k)
-       b  = this % received_first(c2 + 1, k) - 1
-       ! A section of no entries is not read: the runtime rejects a
-       ! remote read of zero length
-       if (b < a) cycle
-       ra = shift + this % remote_first(c1, k)
-       rb = ra + b - a
-       ! Into a contiguous vector first: the runtime mis-sizes a remote
-       ! read whose destination is vector-subscripted
-       call read_remote(outbox, ra, rb, this % neighbours(k), segment)
-       x(this % received(a:b)) = segment(1:b - a + 1)
-    end do
+    call shared_moved(this, x, c1, c2, sums=.false.)
     call global_refreshed(this, x, c1, c2)
     if (present(summed_into)) call this % add_summed_rows(x, summed_into, factor)
 
@@ -1129,6 +938,39 @@ contains
     num_part_points = this % part_points % num_vertices()
 
   end function num_part_points
+
+  !===================================================================!
+  ! Returns the owned entries a neighbour copies: those of each owned
+  ! point adjacent to a point of the halo, the global points aside
+  !===================================================================!
+
+  function copied_entries(this) result(entries)
+
+    class(exchange), intent(in) :: this
+    integer, allocatable        :: entries(:)
+
+    integer, allocatable :: adjacent(:), owner(:)
+    logical, allocatable :: is_global(:)
+    integer              :: n, w, i, k, j
+
+    allocate(entries(0))
+    if (.not. allocated(this % whole_index)) return
+    n = this % part_points % num_vertices()
+    w = this % width
+    owner = [(this % entry_owner((i - 1) * w + 1), i = 1, n)]
+    allocate(is_global(n), source=.false.)
+    if (allocated(this % global_place)) is_global((this % global_place - 1) / w + 1) = .true.
+    do i = 1, n
+       if (owner(i) /= this % image .or. is_global(i)) cycle
+       call this % part_points % adjacent_vertices(i, adjacent)
+       do k = 1, size(adjacent)
+          if (is_global(adjacent(k)) .or. owner(adjacent(k)) == this % image) cycle
+          entries = [entries, [((i - 1) * w + j, j = 1, w)]]
+          exit
+       end do
+    end do
+
+  end function copied_entries
 
   !===================================================================!
   ! Returns the whole's point that the part's point i is, the relation
@@ -1421,34 +1263,15 @@ contains
     real(dp)       , intent(inout) :: r(:)
 
     real(dp), allocatable :: segment(:)
-    integer               :: k, a, b, ra, rb, shift, nc
+    integer               :: nc
 
     if (this % identity .or. .not. allocated(this % whole_index)) return
     if (this % images == 1) return
     nc = this % num_colours
 
-    ! The halo's values, written in the order of the received segments
-    buffer = 3 - buffer
-    shift  = (buffer - 1) * (size(outbox) / 2)
-    do k = 1, size(this % neighbours)
-       a = this % received_first(1, k)
-       b = this % received_first(nc + 1, k) - 1
-       if (b < a) cycle
-       outbox(shift + a:shift + b) = r(this % received(a:b))
-    end do
-    if (size(this % neighbours) > 0) sync images(this % neighbours)
-
-    ! Each owner adds, of each neighbour, the values of its own entries
-    allocate(segment(max(1, size(this % sent))))
-    do k = 1, size(this % neighbours)
-       a = this % sent_first(1, k)
-       b = this % sent_first(nc + 1, k) - 1
-       if (b < a) cycle
-       ra = shift + this % remote_received_first(1, k)
-       rb = ra + b - a
-       call read_remote(outbox, ra, rb, this % neighbours(k), segment)
-       r(this % sent(a:b)) = r(this % sent(a:b)) + segment(1:b - a + 1)
-    end do
+    ! The halo's values summed into their owners, along the share of
+    ! every colour
+    call shared_moved(this, r, 1, nc, sums=.true.)
 
     ! The rows of the global points, every image's terms, summed by a
     ! reduction over every image into their owners'

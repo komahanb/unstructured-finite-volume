@@ -218,7 +218,7 @@ contains
     do e = 1, size(rows)
        if (owned(rows(e)) .and. .not. owned(columns(e))) bound(rows(e)) = .true.
     end do
-    if (allocated(part % sent)) bound(part % sent) = .true.
+    bound(part % copied_entries()) = .true.
     if (allocated(part % summed_row)) then
        do e = 1, size(part % summed_row)
           if (part % summed_row(e) > 0) bound(part % summed_row(e)) = .true.

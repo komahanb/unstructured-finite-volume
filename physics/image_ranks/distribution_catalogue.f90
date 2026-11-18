@@ -58,6 +58,10 @@
 !      constraint          c on image r                           multiplier
 !      density_law         n - (s_r - s_(r-1)) = 0                lambda_r
 !      share_bound         -f_kr <= 0, of the incidence           nu_share_r
+!      share_support       f_kr <= 0 beyond one step, of the      nu_support_r
+!                          incidence, with the bound zero: r holds
+!                          neither k nor a neighbour of k in the
+!                          starting plan
 !      pinned_cut          s_k - S = 0                            kappa
 !      memory_capacity     M(s_r) - M(s_(r-1)) - M_r <= 0          mu_memory_r
 !      undivided_body      s_(b-1) - B_1 <= 0, B_2 - s_b <= 0      mu_body_r
@@ -108,7 +112,7 @@ module distribution_catalogue
   public :: cut_position, incidence_share, time_bound, image_frequency
   public :: load_energy, exchange_volume, migration_cost, phase_energy, makespan, edge_exposure
   public :: level_set_cuts, rounded_owners, point_weights
-  public :: density_law, share_bound, pinned_cut, memory_capacity, undivided_body, absent_image, image_time, power_cap
+  public :: density_law, share_bound, share_support, pinned_cut, memory_capacity, undivided_body, absent_image, image_time, power_cap
 
   !-------------------------------------------------------------------!
   ! The axes of the classification of a design variable, each a finite
@@ -424,6 +428,18 @@ module distribution_catalogue
      procedure :: description                => share_bound_description
   end type share_bound
 
+  ! the support of the incidence: a point shared only among the images
+  ! within one step of it, those holding it or a neighbour of it in the
+  ! starting plan, so that an image holds the shares of its own points
+  ! and the solve moves work between neighbours alone
+  type, extends(constraint) :: share_support
+   contains
+     procedure :: restricts_image            => support_restricts_image
+     procedure :: constraint_function        => support_constraint_function
+     procedure :: multiplier_name            => support_multiplier_name
+     procedure :: description                => share_support_description
+  end type share_support
+
   ! a cut pinned at a value: s_k - S = 0
   type, extends(constraint) :: pinned_cut
      integer  :: cut = 1
@@ -656,25 +672,59 @@ contains
     type(machine_supply)          , intent(in)  :: machine
     character(len=16), allocatable, intent(out) :: names(:)
     real(dp)         , allocatable, intent(out) :: starts(:)
-    real(dp), allocatable                       :: w(:)
-    real(dp)                                    :: N, below, low, high
+    real(dp), allocatable                       :: f(:, :)
     integer                                     :: k, r, P, m
     P = machine % image_count()
-    w = point_weights(program)
-    N = sum(w)
-    allocate(names(size(w) * (P - 1)), starts(size(w) * (P - 1)))
-    below = 0.0_dp
-    do k = 1, size(w)
+    f = starting_shares(program, P)
+    allocate(names(size(f, 1) * (P - 1)), starts(size(f, 1) * (P - 1)))
+    do k = 1, size(f, 1)
        do r = 1, P - 1
           m         = (k - 1) * (P - 1) + r
           names(m)  = 'share_' // digits_of(k) // '_' // digits_of(r)
-          low       = real(r - 1, dp) * N / real(P, dp)
-          high      = real(r, dp) * N / real(P, dp)
-          starts(m) = max(0.0_dp, min(below + w(k), high) - max(below, low)) / w(k)
+          starts(m) = f(k, r)
+       end do
+    end do
+  end subroutine share_declare_coordinates
+
+  ! the starting plan of the incidence: the share of each point on each
+  ! image of equal loads, the uniform cuts of the whole
+  pure function starting_shares(program, P) result(f)
+    type(program_demand), intent(in) :: program
+    integer             , intent(in) :: P
+    real(dp), allocatable            :: f(:, :), w(:)
+    real(dp)                         :: N, below, low, high
+    integer                          :: k, r
+    w = point_weights(program)
+    N = sum(w)
+    allocate(f(size(w), P))
+    below = 0.0_dp
+    do k = 1, size(w)
+       do r = 1, P
+          low     = real(r - 1, dp) * N / real(P, dp)
+          high    = real(r, dp) * N / real(P, dp)
+          f(k, r) = max(0.0_dp, min(below + w(k), high) - max(below, low)) / w(k)
        end do
        below = below + w(k)
     end do
-  end subroutine share_declare_coordinates
+  end function starting_shares
+
+  ! the support of the incidence: whether image r may share point k,
+  ! r holding k or a neighbour of k in the starting plan
+  pure function support_of(program, P) result(reachable)
+    type(program_demand), intent(in) :: program
+    integer             , intent(in) :: P
+    logical, allocatable             :: reachable(:, :)
+    real(dp), allocatable            :: f(:, :)
+    integer, allocatable             :: edges(:, :)
+    integer                          :: e
+    f     = starting_shares(program, P)
+    reachable  = f > 0.0_dp
+    edges = program % point_edges()
+    do e = 1, size(edges, 2)
+       reachable(edges(1, e), :) = reachable(edges(1, e), :) .or. f(edges(2, e), :) > 0.0_dp
+       reachable(edges(2, e), :) = reachable(edges(2, e), :) .or. f(edges(1, e), :) > 0.0_dp
+    end do
+  end function support_of
 
   function share_classification_axes(this) result(axes)
     class(incidence_share), intent(in) :: this
@@ -1174,6 +1224,53 @@ contains
     character(len=:), allocatable  :: text
     text = 'share bound, -f_kr <= 0'
   end function share_bound_description
+
+  !===================================================================!
+  ! The support of the incidence: on each image, its share of every
+  ! point beyond one step, a point neither it nor a neighbour of the
+  ! point reachable in the starting plan, is at most zero, and with the
+  ! share bound zero. Stated as a bound, it reads the last image's
+  ! share, the rest of each point, as it reads every other: an
+  ! equality on the design is a single coordinate pinned
+  !===================================================================!
+
+  logical function support_restricts_image(this, image)
+    class(share_support), intent(in) :: this
+    type(ranked_image)  , intent(in) :: image
+    logical, allocatable             :: reachable(:, :)
+    support_restricts_image = .false.
+    if (.not. allocated(image % share)) return
+    reachable = support_of(image % program, image % P)
+    support_restricts_image = .not. all(reachable(:, image % r))
+  end function support_restricts_image
+
+  function support_constraint_function(this, image) result(c)
+    class(share_support), intent(in) :: this
+    type(ranked_image)  , intent(in) :: image
+    type(continuous_residual)        :: c
+    logical, allocatable             :: reachable(:, :)
+    integer, allocatable             :: beyond(:)
+    integer                          :: k
+    reachable   = support_of(image % program, image % P)
+    beyond = pack([(k, k = 1, size(image % share))], .not. reachable(:, image % r))
+    c = continuous_residual(image % omega % design(), [(image % share(beyond(k)), k = 1, size(beyond))], &
+         &                  inequality=.true.)
+  end function support_constraint_function
+
+  function support_multiplier_name(this, image) result(text)
+    class(share_support), intent(in) :: this
+    type(ranked_image)  , intent(in) :: image
+    character(len=:), allocatable    :: text
+    text = image % name_with_rank('nu_support')
+  end function support_multiplier_name
+
+  function share_support_description(this, program, machine) result(text)
+    class(share_support), intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
+    character(len=:), allocatable    :: text
+    text = 'share support, f_kr <= 0 beyond one step of the starting plan'
+  end function share_support_description
 
   !===================================================================!
   ! A pinned cut: the one design is shared, so its pin is stated once,

@@ -128,7 +128,7 @@ program partition_incidence
   use distribution_catalogue  , only : any_design, any_objective, any_constraint, incidence_share, &
        &                               time_bound, image_frequency, makespan, absent_image, image_time, power_cap, &
        &                               exchange_volume, migration_cost, memory_capacity, phase_energy, undivided_body, &
-       &                               edge_exposure, pinned_cut
+       &                               edge_exposure, pinned_cut, share_support
   use distribution_inputs     , only : physics_lagrangian, solver_lagrangian, hardware_lagrangian
   use distribution_lagrangian , only : partition_lagrangian
 
@@ -236,6 +236,21 @@ program partition_incidence
        &                                          constraints=[any_constraint(undivided_body(body=2, image=2))]), &
        &                       hardware_lagrangian(uniform_machine(4)), partition=incidence())
   if (chosen(L_rho % name)) call L_rho % minimize(against=[60.0_dp, 280.0_dp, 500.0_dp])
+
+  ! the support of the incidence, each point shared only within one
+  ! step of the starting plan, the locality a massively parallel solve
+  ! needs: on equal images the optimum is the starting plan, which the
+  ! support binds nowhere
+  L_rho = partition_lagrangian('uniform, supported', physics, hardware_lagrangian(uniform_machine(4)), &
+       &                       constraints=[any_constraint(share_support())], partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+
+  ! on the speeds 1, 2, 1, 1 the optimum lies beyond one step: one
+  ! solve gives the nearest reachable plan, the march the optimum
+  L_rho = partition_lagrangian('speeds, supported', physics, &
+       &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
+       &                       constraints=[any_constraint(share_support())], partition=incidence())
+  if (chosen(L_rho % name)) call L_rho % minimize(against=[144.0_dp, 432.0_dp, 576.0_dp])
 
 contains
 

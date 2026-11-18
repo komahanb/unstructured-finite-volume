@@ -1207,8 +1207,7 @@ contains
     ! The terms times this factor, one when absent
     real(dp), intent(in), optional :: factor
 
-    real(dp), allocatable :: partial(:), received(:), passed_weight(:)
-    integer , allocatable :: contributed(:), passed_row(:), passed_column(:), owners(:)
+    real(dp), allocatable :: partial(:)
     integer               :: e
 
     if (.not. allocated(this % summed_row)) return
@@ -1220,24 +1219,14 @@ contains
        partial(this % term_row(e)) = partial(this % term_row(e)) + this % term_weight(e) * x(this % term_column(e))
     end do
 
-    ! Each to the owner of its row, a neighbour, by its place among the
-    ! summed rows; and the neighbours' partial sums of this image's rows
-    allocate(contributed(0), owners(0))
-    do e = 1, size(partial)
-       if (any(this % term_row == e)) then
-          contributed = [contributed, e]
-          owners      = [owners, this % entry_owner(this % part_members % local_index(this % summed_whole(e)))]
-       end if
-    end do
-    call passed_terms(this, owners, contributed, spread(0, 1, size(contributed)), partial(contributed), &
-         & passed_row, passed_column, passed_weight)
-    allocate(received(size(this % summed_row)), source=0.0_dp)
-    do e = 1, size(passed_row)
-       received(passed_row(e)) = received(passed_row(e)) + passed_weight(e)
-    end do
-    if (present(factor)) received = factor * received
+    ! A summed row sums over every point, a gauge's integral: a global
+    ! quantity, every image a holder of its terms, so that its partial
+    ! sums are reduced over every image, a vector of one entry a summed
+    ! row and not of the whole's length
+    call co_sum(partial)
+    if (present(factor)) partial = factor * partial
     do e = 1, size(this % summed_row)
-       if (this % summed_row(e) > 0) y(this % summed_row(e)) = y(this % summed_row(e)) + received(e)
+       if (this % summed_row(e) > 0) y(this % summed_row(e)) = y(this % summed_row(e)) + partial(e)
     end do
 
   end subroutine add_summed_rows

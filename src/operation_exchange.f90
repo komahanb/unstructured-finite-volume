@@ -154,7 +154,7 @@ module operation_exchange
 
   private
 
-  public :: exchange, blocked, state_summed_rows, replicated
+  public :: exchange, blocked, state_summed_rows, replicated, part_of_points
 
   !-------------------------------------------------------------------!
   ! Type that models an exchange: of the whole when whole_index is not

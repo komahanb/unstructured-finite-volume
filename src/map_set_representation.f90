@@ -165,6 +165,7 @@ module map_set_representation
      procedure :: num_members => listed_num_members
      procedure :: member      => listed_member
      procedure :: local_index => listed_local_index
+     procedure :: ascending_order
 
   end type listed_set_representation
 
@@ -373,6 +374,21 @@ contains
   !===================================================================!
   ! Returns the position of a value, by a binary search over the
   ! listed members in increasing order, or 0 for a non-member
+  !===================================================================!
+  ! Returns the positions of the members in the ascending order of
+  ! their values: member(ascending_order()) ascends
+  !===================================================================!
+
+  pure function ascending_order(this) result(positions)
+
+    class(listed_set_representation), intent(in) :: this
+    integer, allocatable                          :: positions(:)
+
+    allocate(positions(0))
+    if (allocated(this % inverse)) positions = this % inverse
+
+  end function ascending_order
+
   !===================================================================!
 
   pure integer function listed_local_index(this, value)

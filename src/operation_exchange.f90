@@ -838,24 +838,12 @@ contains
     integer, allocatable :: distinct(:)
 
     type(listed_set_representation) :: set
-    integer                         :: i, k
-    integer, allocatable            :: sorted(:)
+    integer, allocatable            :: positions(:)
+    integer                         :: i
 
-    set = listed_set_representation(values)
-    allocate(sorted(set % num_members()))
-    do i = 1, set % num_members()
-       sorted(i) = set % member(i)
-    end do
-    ! the members by value
-    do i = 2, size(sorted)
-       k = i
-       do while (k > 1)
-          if (sorted(k - 1) <= sorted(k)) exit
-          sorted(k - 1:k) = [sorted(k), sorted(k - 1)]
-          k = k - 1
-       end do
-    end do
-    distinct = sorted
+    set       = listed_set_representation(values)
+    positions = set % ascending_order()
+    distinct  = [(set % member(positions(i)), i = 1, size(positions))]
 
   end function unique_ascending
 
@@ -868,42 +856,19 @@ contains
     integer, intent(in)  :: colour(:), point(:)
     integer, allocatable :: order(:)
 
-    integer, allocatable :: work(:)
-    integer              :: i, width, lo, mid, hi, a, b, k
+    type(listed_set_representation) :: of_colour
+    integer, allocatable            :: members(:)
+    integer                         :: c, i
 
-    order = [(i, i = 1, size(point))]
-    allocate(work(size(point)))
-
-    ! A merge sort, runs of one, two, four, ... merged
-    width = 1
-    do while (width < size(order))
-       lo = 1
-       do while (lo <= size(order))
-          mid = min(lo + width, size(order) + 1)
-          hi  = min(lo + 2 * width, size(order) + 1)
-          a = lo
-          b = mid
-          do k = lo, hi - 1
-             if (a < mid .and. (b >= hi .or. precedes(order(a), order(b)))) then
-                work(k) = order(a)
-                a = a + 1
-             else
-                work(k) = order(b)
-                b = b + 1
-             end if
-          end do
-          lo = hi
-       end do
-       order = work
-       width = 2 * width
+    ! Colour by colour, the points of each by the listed set's order
+    allocate(order(0))
+    if (size(point) == 0) return
+    do c = minval(colour), maxval(colour)
+       members = pack([(i, i = 1, size(point))], colour == c)
+       if (size(members) == 0) cycle
+       of_colour = listed_set_representation(point(members))
+       order     = [order, members(of_colour % ascending_order())]
     end do
-
-  contains
-
-    pure logical function precedes(x, y)
-      integer, intent(in) :: x, y
-      precedes = colour(x) < colour(y) .or. (colour(x) == colour(y) .and. point(x) <= point(y))
-    end function precedes
 
   end function order_by_colour_and_point
 

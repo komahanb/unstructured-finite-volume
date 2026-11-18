@@ -67,14 +67,15 @@ contains
   ! Minimizes the partition Lagrangian, the library's contract: states
   ! the Lagrangian of each image for the program on its machine, finds
   ! the stationary point of their sum over the cuts, returns the cuts,
-  ! the degrees of freedom owned and the convergence where asked, and
+  ! the degrees of freedom owned, the convergence and, where the
+  ! incidence is the design, its shares, where asked, and
   ! prints, unless quiet, the cuts, their distance from the closed form
   ! they are minimized against, the loads, the time of each image, the
   ! multipliers, the values each entry states and the degrees of
   ! freedom each image owns
   !===================================================================!
 
-  subroutine minimize(L_rho, cuts, owned, converged, against, quiet)
+  subroutine minimize(L_rho, cuts, owned, converged, against, quiet, shares)
 
     class(partition_lagrangian), intent(in)            :: L_rho
     real(dp)                   , intent(out), optional :: cuts(:)      ! the cuts found
@@ -82,6 +83,7 @@ contains
     logical                    , intent(out), optional :: converged    ! the stop of the design iteration met
     real(dp)                   , intent(in) , optional :: against(:)   ! the closed form, the distance printed
     logical                    , intent(in) , optional :: quiet        ! print nothing
+    real(dp), allocatable      , intent(out), optional :: shares(:, :) ! the incidence found, f_kr, where it is the design
 
     type(continuous_manifold)   , allocatable :: omega(:)
     type(discrete_manifold)     , allocatable :: omega_h(:)
@@ -299,6 +301,7 @@ contains
     if (present(cuts))      cuts      = found
     if (present(converged)) converged = met
     if (present(owned))     owned     = share
+    if (present(shares) .and. allocated(L_rho % partition)) shares = shares_of(partition_values)
 
   contains
 

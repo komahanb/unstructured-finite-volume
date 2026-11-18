@@ -61,7 +61,7 @@
 !      share_support       f_kr <= 0 beyond one step, of the      nu_support_r
 !                          incidence, with the bound zero: r holds
 !                          neither k nor a neighbour of k in the
-!                          starting plan
+!                          plan before, the uniform one at first
 !      pinned_cut          s_k - S = 0                            kappa
 !      memory_capacity     M(s_r) - M(s_(r-1)) - M_r <= 0          mu_memory_r
 !      undivided_body      s_(b-1) - B_1 <= 0, B_2 - s_b <= 0      mu_body_r
@@ -321,6 +321,7 @@ module distribution_catalogue
   ! the incidence of the points and the images, f_kr for r < P,
   ! started at the monotone plan of the uniform cuts
   type, extends(design_variable) :: incidence_share
+     real(dp), allocatable :: before(:, :)   ! the plan at the step before, the partition's own state
    contains
      procedure :: declare_coordinates        => share_declare_coordinates
      procedure :: classification_axes        => share_classification_axes
@@ -433,6 +434,7 @@ module distribution_catalogue
   ! starting plan, so that an image holds the shares of its own points
   ! and the solve moves work between neighbours alone
   type, extends(constraint) :: share_support
+     real(dp), allocatable :: before(:, :)   ! the plan at the step before, the centre of the support
    contains
      procedure :: restricts_image            => support_restricts_image
      procedure :: constraint_function        => support_constraint_function
@@ -676,6 +678,7 @@ contains
     integer                                     :: k, r, P, m
     P = machine % image_count()
     f = starting_shares(program, P)
+    if (allocated(this % before)) f = this % before
     allocate(names(size(f, 1) * (P - 1)), starts(size(f, 1) * (P - 1)))
     do k = 1, size(f, 1)
        do r = 1, P - 1
@@ -709,15 +712,13 @@ contains
   end function starting_shares
 
   ! the support of the incidence: whether image r may share point k,
-  ! r holding k or a neighbour of k in the starting plan
-  pure function support_of(program, P) result(reachable)
+  ! r holding k or a neighbour of k in the plan f
+  pure function support_of(program, f) result(reachable)
     type(program_demand), intent(in) :: program
-    integer             , intent(in) :: P
+    real(dp)            , intent(in) :: f(:, :)
     logical, allocatable             :: reachable(:, :)
-    real(dp), allocatable            :: f(:, :)
     integer, allocatable             :: edges(:, :)
     integer                          :: e
-    f     = starting_shares(program, P)
     reachable  = f > 0.0_dp
     edges = program % point_edges()
     do e = 1, size(edges, 2)
@@ -1240,7 +1241,7 @@ contains
     logical, allocatable             :: reachable(:, :)
     support_restricts_image = .false.
     if (.not. allocated(image % share)) return
-    reachable = support_of(image % program, image % P)
+    reachable = support_of(image % program, support_centre(this, image))
     support_restricts_image = .not. all(reachable(:, image % r))
   end function support_restricts_image
 
@@ -1251,11 +1252,24 @@ contains
     logical, allocatable             :: reachable(:, :)
     integer, allocatable             :: beyond(:)
     integer                          :: k
-    reachable   = support_of(image % program, image % P)
+    reachable   = support_of(image % program, support_centre(this, image))
     beyond = pack([(k, k = 1, size(image % share))], .not. reachable(:, image % r))
     c = continuous_residual(image % omega % design(), [(image % share(beyond(k)), k = 1, size(beyond))], &
          &                  inequality=.true.)
   end function support_constraint_function
+
+  ! the plan the support is centred on: the plan before, or the uniform
+  ! plan at the first step
+  pure function support_centre(this, image) result(f)
+    class(share_support), intent(in) :: this
+    type(ranked_image)  , intent(in) :: image
+    real(dp), allocatable            :: f(:, :)
+    if (allocated(this % before)) then
+       f = this % before
+    else
+       f = starting_shares(image % program, image % P)
+    end if
+  end function support_centre
 
   function support_multiplier_name(this, image) result(text)
     class(share_support), intent(in) :: this
@@ -1269,7 +1283,7 @@ contains
     type(program_demand), intent(in) :: program
     type(machine_supply), intent(in) :: machine
     character(len=:), allocatable    :: text
-    text = 'share support, f_kr <= 0 beyond one step of the starting plan'
+    text = 'share support, f_kr <= 0 beyond one step of the plan before'
   end function share_support_description
 
   !===================================================================!

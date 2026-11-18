@@ -138,6 +138,8 @@ program partition_incidence
   type(partition_lagrangian) :: L_rho
   real(dp)                   :: N, ends(2), alpha_e
   integer                    :: P, k
+  real(dp), allocatable      :: plan(:, :), cuts(:), cuts_before(:)
+  integer                    :: step
 
   ! the physics: a beam, a plate and a solid
   physics = physics_lagrangian(beam_plate_solid())
@@ -251,6 +253,33 @@ program partition_incidence
        &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
        &                       constraints=[any_constraint(share_support())], partition=incidence())
   if (chosen(L_rho % name)) call L_rho % minimize(against=[144.0_dp, 432.0_dp, 576.0_dp])
+
+  ! the march on the supported incidence: each step's plan the next
+  ! step's start and the centre of its support, so that work moves one
+  ! step of neighbours a solve and the plan reaches the optimum over
+  ! steps; on the speeds 1, 2, 1, 1, from 165, 384, 552 after the first
+  ! step to 144, 432, 576
+  if (chosen('speeds, marched')) then
+     allocate(cuts(3), cuts_before(3))
+     cuts_before = [180.0_dp, 360.0_dp, 540.0_dp]
+     do step = 1, 12
+        if (allocated(plan)) then
+           L_rho = partition_lagrangian('speeds, marched', physics, &
+                &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
+                &                       constraints=[any_constraint(share_support(before=plan))], &
+                &                       partition=any_design(incidence_share(before=plan)))
+        else
+           L_rho = partition_lagrangian('speeds, marched', physics, &
+                &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
+                &                       constraints=[any_constraint(share_support())], partition=incidence())
+        end if
+        call L_rho % minimize(cuts=cuts, shares=plan, quiet=.true.)
+        write(*,'(a,i3,a,3f10.4,a,es10.3)') ' speeds, marched, step', step, ', cuts ', cuts, &
+             & ', |cuts - closed form| ', maxval(abs(cuts - [144.0_dp, 432.0_dp, 576.0_dp]))
+        if (maxval(abs(cuts - cuts_before)) < 1.0e-9_dp * N) exit
+        cuts_before = cuts
+     end do
+  end if
 
 contains
 

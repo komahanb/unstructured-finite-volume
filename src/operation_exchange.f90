@@ -136,6 +136,7 @@
 module operation_exchange
 
   use util_precision       , only : dp
+  use iso_fortran_env      , only : int64
   use view_directed        , only : directed_graph
   use view_directed_stored , only : stored_directed_graph
   use view_directed_product, only : product_graph, FIRST_FACTOR
@@ -145,7 +146,7 @@ module operation_exchange
   use relation_correspondence , only : many_to_one, one_to_one
   use map_set                 , only : finite_set
   use map_set_representation  , only : listed_set_representation
-  use operation_traversal  , only : traversal, ordered_colours, TRAVERSAL_COLOURING, TRAVERSAL_LEVEL
+  use operation_traversal  , only : traversal, TRAVERSAL_LEVEL
   use field_calculus       , only : field
   use field_stored         , only : stored_field
 
@@ -410,16 +411,14 @@ contains
     class(directed_graph), intent(in), optional :: halo_coupling
     type(exchange)                    :: local
 
-    type(stored_directed_graph)        :: blocks, own_coupling
-    type(product_graph)                :: unknowns, part_unknowns
+    type(stored_directed_graph)        :: blocks
+    type(product_graph)                :: unknowns
     type(prescribed_partitioner)       :: cut
-    type(traversal)                    :: colouring, levels
-    class(field), allocatable          :: coloured, levelled
-    type(share_whole_relation)           :: rel
+    type(share_whole_relation)         :: rel
     class(directed_graph), allocatable :: cut_part
-    integer, allocatable               :: block_owner(:), local_blocks(:), colours(:), level(:)
-    logical, allocatable               :: within(:), is_global(:)
-    integer                            :: nb, w, i, b, j, e, owned_blocks, length, t, h
+    integer, allocatable               :: block_owner(:)
+    logical, allocatable               :: is_global(:)
+    integer                            :: nb, w, i, b, j
     character(len=250)                 :: message
 
     w  = this % width
@@ -445,26 +444,9 @@ contains
     end do
     ! the coupling of the points, on the points
     blocks = unknowns % projection(coupling, FIRST_FACTOR)
-    colouring = traversal(TRAVERSAL_COLOURING)
-    call colouring % apply(blocks, output=coloured)
-    call coloured % integer_vector(colours)
-    ! the colours ordered by the levels of each part's own coupling,
-    ! an edge between two parts dropped: each part relaxes its blocks
-    ! in the order they read each other, every part at once, from the
-    ! other parts' blocks of the sweep before
-    within = [(blocks % edge_has_head(e), e = 1, blocks % num_edges())]
-    do e = 1, blocks % num_edges()
-       if (within(e)) within(e) = block_owner(blocks % edge_tail(e)) == block_owner(blocks % edge_head(e))
-    end do
-    own_coupling = stored_directed_graph(nb, &
-         & tails=pack([(blocks % edge_tail(e), e = 1, blocks % num_edges())], within), &
-         & heads=pack([(max(blocks % edge_head(e), 1), e = 1, blocks % num_edges())], within))
-    levels = traversal(TRAVERSAL_LEVEL)
-    call levels % apply(own_coupling, output=levelled)
-    call levelled % integer_vector(level)
-    colours = ordered_colours(level, colours)
 
-    ! This image's part alone
+    ! This image's part alone, its halo grown from the coupling without
+    ! the edges by which every point reads a global point
     cut = prescribed_partitioner(this % images, part=this % image, rank=block_owner)
     allocate(is_global(nb), source=.false.)
     if (present(global_points)) is_global(global_points) = .true.
@@ -474,206 +456,457 @@ contains
     else
        call cut % partition_graph(blocks, cut_part, rel)
     end if
-    owned_blocks = count(block_owner == this % image)
-    local_blocks = [(rel % global_vertex_index(i), i = 1, cut_part % num_vertices())]
-    local % whole_points = finite_set(blocks % vertex_set(), nb)
-    local % rel    = rel
+
+    ! The part made from its own points alone
     select type (cut_part)
     type is (stored_directed_graph)
-       local % part_points = cut_part
+       local = part_of_points(cut_part, rel, finite_set(blocks % vertex_set(), nb), w, &
+            & pack([(i, i = 1, nb)], is_global))
     end select
-
-    local % image  = this % image
-    local % images = this % images
-    local % width  = w
-    ! the part's unknowns, the product of its blocks and the width,
-    ! each the whole's unknown of the same pair
-    part_unknowns = product_of(size(local_blocks), w)
-    length = part_unknowns % num_vertices()
-    allocate(local % whole_index(length))
-    do i = 1, size(local_blocks)
-       do j = 1, w
-          local % whole_index(part_unknowns % vertex_of(i, j)) = unknowns % vertex_of(local_blocks(i), j)
-       end do
-    end do
-    local % is_owned     = this % owner(local % whole_index) == this % image
-    local % part_members = listed_set_representation(local % whole_index)
-    local % entry_owner  = this % owner(local % whole_index)
-    local % block_colour = colours(local_blocks)
-    local % num_colours  = maxval(colours)
-    ! a colour read later: an edge between two parts whose head, the
-    ! block that reads, is of a later colour than its tail
-    allocate(local % later(local % num_colours), source=.false.)
-    do e = 1, blocks % num_edges()
-       if (.not. blocks % edge_has_head(e)) cycle
-       t = blocks % edge_tail(e)
-       h = blocks % edge_head(e)
-       if (block_owner(t) == block_owner(h)) cycle
-       if (colours(h) > colours(t)) local % later(colours(t)) = .true.
-    end do
-    local % owned        = pack([(i, i = 1, length)], local % is_owned)
-    ! the owned entries first, which the products over them read as one
-    ! segment (num_owned)
-    if (any(local % owned /= [(i, i = 1, size(local % owned))])) then
-       error stop 'operation_exchange: a part numbers its owned entries first'
-    end if
-
-    ! The global points: every part's, their unknowns refreshed by a
-    ! reduction over every image
-    local % global_whole = [((unknowns % vertex_of(global_points_of(i), j), j = 1, w), i = 1, count(is_global))]
-    local % global_owner = this % owner(local % global_whole)
-    local % global_place = places(local, local % global_whole)
-    if (any(local % global_place == 0)) error stop 'operation_exchange: a global point lies outside a part'
-
-    call segments(local, blocks, block_owner, colours, local_blocks, owned_blocks, is_global)
-    call allocate_outbox(max(size(local % sent), size(local % received), &
-         & 1 + size(local % neighbours) * (local % num_colours + 2)))
-    call converse_segments(local)
-
-  contains
-
-    ! the i-th global point, ascending
-    integer function global_points_of(i)
-      integer, intent(in)  :: i
-      integer, allocatable :: listed(:)
-      integer              :: k
-      listed = pack([(k, k = 1, nb)], is_global)
-      global_points_of = listed(i)
-    end function global_points_of
 
   end function part
 
   !===================================================================!
-  ! Forms the segments of a part. The neighbours are the owners of the
-  ! halo blocks. One pass over the blocks owned by this image or by a
-  ! neighbour reads each block's adjacent owners:
+  ! Returns the part of this image made from its own
+  ! points alone: the graph of its points, owned first and the halo
+  ! after, each point's whole point and owner (the relation the cut
+  ! wrote), the whole's points as a set, the width of a point's tuple,
+  ! and the global points (global_place). Nothing the length of the
+  ! whole is read or stored, and the images that communicate are the
+  ! neighbours, but for the reductions of a few entries the colouring,
+  ! the numbering of the colours and the global points need.
   !
-  !      block of          adjacent to         is
-  !      this image        neighbour k         sent to k
-  !      neighbour k       this image          received from k
-  !      neighbour k       an image before     before k's segment for
-  !                        this one            this image, in k's outbox
-  !
-  ! The first pass counts the blocks of each segment, the second places
-  ! their unknowns in the order of the counts. A halo block received
-  ! from no neighbour, or a received block outside the part, is invalid
-  ! input: the partitioner's halo is the set of blocks adjacent to the
-  ! owned ones, which is what the pass reads.
+  ! The colouring is the images' together (distributed_colours): no
+  ! two adjacent points of one colour, the global points of colour 1,
+  ! read first. The colours are ordered by the levels of each part's
+  ! own coupling, the pairs (level, colour) that occur on any image
+  ! numbered alike on every image. The segments order their points by
+  ! colour and by whole point on both sides, and each image checks of
+  ! each neighbour that it receives what the neighbour sends.
   !===================================================================!
 
-  subroutine segments(local, blocks, block_owner, colours, local_blocks, owned_blocks, is_global)
+  function part_of_points(graph, rel, whole_points, width, global_points) result(local)
+
+    type(stored_directed_graph), intent(in) :: graph
+    type(share_whole_relation) , intent(in) :: rel
+    type(finite_set)           , intent(in) :: whole_points
+    integer                    , intent(in) :: width
+    integer                    , intent(in) :: global_points(:)
+    type(exchange)                          :: local
+
+    type(stored_directed_graph)        :: own_coupling
+    type(traversal)                    :: levels
+    class(field), allocatable          :: levelled
+    integer, allocatable               :: point(:), owner(:), colour(:), level(:), heads(:), tails(:)
+    logical, allocatable               :: is_global(:), within(:)
+    type(listed_set_representation)    :: globals
+    integer                            :: n, owned_points, i, j, e, t, h, w
+
+    w = width
+    n = graph % num_vertices()
+    local % image        = this_image()
+    local % images       = num_images()
+    local % width        = w
+    local % whole_points = whole_points
+    local % rel          = rel
+    local % part_points  = graph
+
+    ! Each point's whole point and owner, and the global points among them
+    point   = [(rel % global_vertex_index(i), i = 1, n)]
+    owner   = [(rel % vertex_owner_part(i), i = 1, n)]
+    globals = listed_set_representation(global_points)
+    is_global = [(globals % has(point(i)), i = 1, n)]
+    owned_points = count(owner == local % image)
+    if (any(owner(1:owned_points) /= local % image)) then
+       error stop 'operation_exchange: a part numbers its owned points first'
+    end if
+
+    ! The part's unknowns, a point's tuple after another, each the
+    ! whole's unknown of the same pair
+    allocate(local % whole_index(n * w))
+    do i = 1, n
+       do j = 1, w
+          local % whole_index((i - 1) * w + j) = (point(i) - 1) * w + j
+       end do
+    end do
+    local % is_owned     = [((owner(i) == local % image, j = 1, w), i = 1, n)]
+    local % entry_owner  = [((owner(i), j = 1, w), i = 1, n)]
+    local % part_members = listed_set_representation(local % whole_index)
+    local % owned        = [(i, i = 1, owned_points * w)]
+
+    ! The global points: every part's, refreshed by a reduction over
+    ! every image
+    local % global_whole = [(((global_points(i) - 1) * w + j, j = 1, w), i = 1, size(global_points))]
+    local % global_place = places(local, local % global_whole)
+    if (any(local % global_place == 0)) error stop 'operation_exchange: a global point lies outside a part'
+    local % global_owner = local % entry_owner(local % global_place)
+
+    ! The colouring, the images' together
+    colour = distributed_colours(local, graph, point, owner, is_global)
+
+    ! Ordered by the levels of each part's own coupling, the pairs that
+    ! occur on any image numbered alike
+    heads  = [(graph % edge_head(e), e = 1, graph % num_edges())]
+    tails  = [(graph % edge_tail(e), e = 1, graph % num_edges())]
+    within = [(heads(e) >= 1, e = 1, size(heads))]
+    do e = 1, size(heads)
+       if (within(e)) within(e) = owner(tails(e)) == local % image .and. owner(heads(e)) == local % image
+    end do
+    own_coupling = stored_directed_graph(n, tails=pack(tails, within), heads=pack(heads, within))
+    levels = traversal(TRAVERSAL_LEVEL)
+    call levels % apply(own_coupling, output=levelled)
+    call levelled % integer_vector(level)
+    colour = numbered_alike(local, owner, level, colour)
+    local % block_colour = colour
+    local % num_colours  = maxval([colour, 1])
+    call co_max(local % num_colours)
+
+    ! A colour read later: an edge between two parts whose head is of a
+    ! later colour than its tail, and the global points', read by every
+    ! point; every image's
+    allocate(local % later(local % num_colours), source=.false.)
+    do e = 1, size(heads)
+       if (heads(e) < 1) cycle
+       t = tails(e)
+       h = heads(e)
+       if (owner(t) == owner(h)) cycle
+       if (owner(t) /= local % image .and. owner(h) /= local % image) cycle
+       if (colour(h) > colour(t)) local % later(colour(t)) = .true.
+    end do
+    if (any(is_global)) local % later(1) = .true.
+    call later_of_every_image(local % later)
+
+    ! The segments by the final colours
+    call local_segments(local, graph, point, owner, is_global, colour)
+
+  end function part_of_points
+
+  !===================================================================!
+  ! Returns whether each colour is read later on any image: a vector of
+  ! one entry a colour reduced over every image
+  !===================================================================!
+
+  subroutine later_of_every_image(later)
+
+    logical, intent(inout) :: later(:)
+
+    integer, allocatable :: flag(:)
+
+    flag = merge(1, 0, later)
+    call co_max(flag)
+    later = flag == 1
+
+  end subroutine later_of_every_image
+
+  !===================================================================!
+  ! Returns a colouring of the part's points made by the images
+  ! together, a point of one colour adjacent to none of its colour:
+  ! the global points of colour 1, and each other point, once every
+  ! adjacent point of a higher priority is coloured, the least colour
+  ! from 2 that none of its adjacent points has; each round colours
+  ! every such owned point and gathers the colours to the halos, until
+  ! no image has a point uncoloured. The priority of a point is fixed by
+  ! its whole point alone, so that every image orders two points alike.
+  !===================================================================!
+
+  function distributed_colours(local, graph, point, owner, is_global) result(colour)
 
     type(exchange)             , intent(inout) :: local
-    type(stored_directed_graph), intent(in)    :: blocks
-    integer                    , intent(in)    :: block_owner(:), colours(:), local_blocks(:)
-    integer                    , intent(in)    :: owned_blocks
-    ! the global points, refreshed by a reduction and not by a neighbour
+    type(stored_directed_graph), intent(in)    :: graph
+    integer                    , intent(in)    :: point(:), owner(:)
+    logical                    , intent(in)    :: is_global(:)
+    integer, allocatable                       :: colour(:)
+
+    integer , allocatable :: adjacent(:), taken(:)
+    real(dp), allocatable :: x(:)
+    integer               :: n, i, k, c, remaining, w
+    logical               :: ready
+
+    n = size(point)
+    w = local % width
+    allocate(colour(n), source=0)
+    where (is_global) colour = 1
+
+    ! The segments of one colour, through which the colours are gathered
+    local % block_colour = spread(1, 1, n)
+    call local_segments(local, graph, point, owner, is_global, local % block_colour)
+    do
+       do i = 1, n
+          if (owner(i) /= local % image .or. colour(i) /= 0) cycle
+          call graph % adjacent_vertices(i, adjacent)
+          ready = .true.
+          do k = 1, size(adjacent)
+             if (is_global(adjacent(k))) cycle
+             if (colour(adjacent(k)) == 0 .and. higher(point(adjacent(k)), point(i))) ready = .false.
+          end do
+          if (.not. ready) cycle
+          taken = pack([(colour(adjacent(k)), k = 1, size(adjacent))], [(.not. is_global(adjacent(k)), k = 1, size(adjacent))])
+          c = 2
+          do while (any(taken == c))
+             c = c + 1
+          end do
+          colour(i) = c
+       end do
+
+       ! The colours to the halos, a point's colour at each of its entries
+       x = [((real(colour(i), dp), k = 1, w), i = 1, n)]
+       call local % gather(x)
+       colour = [(nint(x((i - 1) * w + 1)), i = 1, n)]
+       where (is_global) colour = 1
+       remaining = count(owner == local % image .and. colour == 0)
+       call co_max(remaining)
+       if (remaining == 0) exit
+    end do
+
+  contains
+
+    ! whether point a precedes point b in priority, by a hash of the
+    ! whole point, ties by the whole point
+    logical function higher(a, b)
+      integer, intent(in) :: a, b
+      integer(int64)      :: ha, hb
+      ha = mod(int(a, int64) * 2654435761_int64, 4294967296_int64)
+      hb = mod(int(b, int64) * 2654435761_int64, 4294967296_int64)
+      higher = ha > hb .or. (ha == hb .and. a > b)
+    end function higher
+
+  end function distributed_colours
+
+  !===================================================================!
+  ! Returns the colours ordered by level, then by colour, the pairs
+  ! (level, colour) that occur on any image numbered alike on every
+  ! image (ordered_colours, of the images together): the largest level
+  ! and colour reduced over every image, then which pairs occur, a
+  ! table of one entry a pair; the halo's from its owners
+  !===================================================================!
+
+  function numbered_alike(local, owner, level, colour) result(ordered)
+
+    type(exchange), intent(inout) :: local
+    integer       , intent(in)    :: owner(:), level(:), colour(:)
+    integer, allocatable          :: ordered(:)
+
+    integer , allocatable :: occurs(:,:)
+    real(dp), allocatable :: x(:)
+    integer               :: n, i, k, l, c, nl, nc, w
+
+    n  = size(owner)
+    w  = local % width
+    nl = maxval([level, 1])
+    nc = maxval([colour, 1])
+    call co_max(nl)
+    call co_max(nc)
+    allocate(occurs(nl, nc), source=0)
+    do i = 1, n
+       if (owner(i) == local % image) occurs(max(level(i), 1), colour(i)) = 1
+    end do
+    call co_max(occurs)
+    k = 0
+    do l = 1, nl
+       do c = 1, nc
+          if (occurs(l, c) == 0) cycle
+          k = k + 1
+          occurs(l, c) = k
+       end do
+    end do
+    allocate(ordered(n), source=0)
+    do i = 1, n
+       if (owner(i) == local % image) ordered(i) = occurs(max(level(i), 1), colour(i))
+    end do
+
+    ! The halo's ordered colours from their owners, the global points'
+    ! by the reduction of the gather
+    x = [((real(ordered(i), dp), k = 1, w), i = 1, n)]
+    call local % gather(x)
+    ordered = [(nint(x((i - 1) * w + 1)), i = 1, n)]
+
+  end function numbered_alike
+
+  !===================================================================!
+  ! Forms the segments of a part from its own points alone: the
+  ! neighbours the owners of its halo, the global points aside; each
+  ! owned point sent to each neighbour owning a point adjacent to it,
+  ! each halo point received from its owner, both in the order of
+  ! colour and whole point, so that a neighbour's segment and this
+  ! image's agree entry for entry; then where each segment begins in
+  ! each neighbour's outbox, read from the neighbour, which checks that
+  ! each image receives what its neighbour sends (local_converse).
+  !===================================================================!
+
+  subroutine local_segments(local, graph, point, owner, is_global, colour)
+
+    type(exchange)             , intent(inout) :: local
+    type(stored_directed_graph), intent(in)    :: graph
+    integer                    , intent(in)    :: point(:), owner(:), colour(:)
     logical                    , intent(in)    :: is_global(:)
 
-    integer, allocatable :: neighbour_index(:), marked(:), adjacent(:)
-    integer, allocatable :: send_count(:,:), receive_count(:,:), before(:)
-    integer, allocatable :: send_at(:,:), receive_at(:,:), place_of(:)
-    integer              :: me, w, nc, nn, nb, b, o, i, k, c, m, pass, p, j, s, r
+    integer, allocatable :: adjacent(:), order(:)
+    logical, allocatable :: sends(:,:)
+    integer              :: n, nn, nc, me, w, i, k, kk, c, m, at, count_s, count_r
 
-    me = local % image
+    n  = size(point)
     w  = local % width
-    nc = local % num_colours
-    nb = size(block_owner)
+    me = local % image
+    nc = maxval([colour, 1])
+    call co_max(nc)
+    local % num_colours = nc
 
-    ! The neighbours, ascending, from the owners of the halo blocks
-    allocate(neighbour_index(local % images), source=0)
-    do i = owned_blocks + 1, size(local_blocks)
-       if (is_global(local_blocks(i))) cycle
-       neighbour_index(block_owner(local_blocks(i))) = 1
-    end do
-    nn = 0
-    do k = 1, local % images
-       if (neighbour_index(k) == 0) cycle
-       nn = nn + 1
-       neighbour_index(k) = nn
-    end do
-    allocate(local % neighbours(nn))
-    do k = 1, local % images
-       if (neighbour_index(k) > 0) local % neighbours(neighbour_index(k)) = k
-    end do
+    ! The neighbours, ascending: the owners of the halo, the global
+    ! points aside
+    local % neighbours = unique_ascending(pack(owner, owner /= me .and. .not. is_global))
+    nn = size(local % neighbours)
 
-    allocate(send_count(nc, nn), receive_count(nc, nn), before(nn), marked(local % images))
-    allocate(local % sent_first(nc + 1, nn), local % received_first(nc + 1, nn), local % remote_first(nc + 1, nn))
-    allocate(send_at(nc, nn), receive_at(nc, nn))
-    allocate(place_of(nb * w), source=0)
-    place_of(local % whole_index) = [(i, i = 1, size(local % whole_index))]
-    marked = 0
-
-    ! The first pass counts the blocks of each segment, the second
-    ! places their unknowns in the order of the counts
-    do pass = 1, 2
-       if (pass == 1) then
-          send_count    = 0
-          receive_count = 0
-          before        = 0
-       else
-          call segment_bounds(send_count, w, local % sent_first)
-          call segment_bounds(receive_count, w, local % received_first)
-          do k = 1, nn
-             local % remote_first(:, k) = before(k) + local % received_first(:, k) - local % received_first(1, k) + 1
-          end do
-          allocate(local % sent(w * sum(send_count)))
-          allocate(local % received(w * sum(receive_count)))
-          send_at    = local % sent_first(1:nc, :)
-          receive_at = local % received_first(1:nc, :)
-       end if
-       do b = 1, nb
-          if (is_global(b)) cycle
-          o = block_owner(b)
-          if (o /= me) then
-             if (neighbour_index(o) == 0) cycle
-          end if
-          c = colours(b)
-          call blocks % adjacent_vertices(b, adjacent)
-          do i = 1, size(adjacent)
-             if (is_global(adjacent(i))) cycle
-             m = block_owner(adjacent(i))
-             ! Each adjacent image once per block and pass
-             if (m == o .or. marked(m) == (pass - 1) * nb + b) cycle
-             marked(m) = (pass - 1) * nb + b
-             if (o == me) then
-                k = neighbour_index(m)
-                if (pass == 1) then
-                   send_count(c, k) = send_count(c, k) + 1
-                else
-                   do j = 1, w
-                      s = send_at(c, k)
-                      local % sent(s) = place_of((b - 1) * w + j)
-                      send_at(c, k) = s + 1
-                   end do
-                end if
-             else if (m == me) then
-                k = neighbour_index(o)
-                if (pass == 1) then
-                   receive_count(c, k) = receive_count(c, k) + 1
-                else
-                   do j = 1, w
-                      r = receive_at(c, k)
-                      p = place_of((b - 1) * w + j)
-                      if (p == 0) error stop 'operation_exchange: a block sent by a neighbour lies outside the part'
-                      local % received(r) = p
-                      receive_at(c, k) = r + 1
-                   end do
-                end if
-             else if (m < me .and. pass == 1) then
-                k = neighbour_index(o)
-                before(k) = before(k) + w
-             end if
-          end do
+    ! Which owned point goes to which neighbour
+    allocate(sends(n, nn), source=.false.)
+    do i = 1, n
+       if (owner(i) /= me .or. is_global(i)) cycle
+       call graph % adjacent_vertices(i, adjacent)
+       do k = 1, size(adjacent)
+          if (is_global(adjacent(k))) cycle
+          m = owner(adjacent(k))
+          if (m == me) cycle
+          kk = findloc(local % neighbours, m, dim=1)
+          if (kk == 0) error stop 'operation_exchange: a point adjacent to an owned one is owned by no neighbour'
+          sends(i, kk) = .true.
        end do
     end do
 
-    if (size(local % received) /= (size(local_blocks) - owned_blocks &
-         & - count(is_global(local_blocks(owned_blocks + 1:)))) * w) then
+    ! The points in the order of colour and whole point
+    order = order_by_colour_and_point(colour, point)
+
+    ! The sent and received entries, segment by segment: the bounds
+    ! counted first, the entries placed after
+    if (allocated(local % sent_first)) deallocate(local % sent_first)
+    if (allocated(local % received_first)) deallocate(local % received_first)
+    allocate(local % sent_first(nc + 1, nn), local % received_first(nc + 1, nn))
+    count_s = 1
+    count_r = 1
+    do kk = 1, nn
+       do c = 1, nc
+          local % sent_first(c, kk)     = count_s
+          local % received_first(c, kk) = count_r
+       end do
+       do at = 1, n
+          i = order(at)
+          if (is_global(i)) cycle
+          if (owner(i) == me .and. sends(i, kk)) then
+             local % sent_first(colour(i) + 1:, kk) = local % sent_first(colour(i) + 1:, kk) + w
+             count_s = count_s + w
+          else if (owner(i) == local % neighbours(kk)) then
+             local % received_first(colour(i) + 1:, kk) = local % received_first(colour(i) + 1:, kk) + w
+             count_r = count_r + w
+          end if
+       end do
+       local % sent_first(nc + 1, kk)     = count_s
+       local % received_first(nc + 1, kk) = count_r
+    end do
+    if (allocated(local % sent)) deallocate(local % sent)
+    if (allocated(local % received)) deallocate(local % received)
+    allocate(local % sent(count_s - 1), local % received(count_r - 1))
+    count_s = 0
+    count_r = 0
+    do kk = 1, nn
+       do at = 1, n
+          i = order(at)
+          if (is_global(i)) cycle
+          if (owner(i) == me .and. sends(i, kk)) then
+             local % sent(count_s + 1:count_s + w) = [((i - 1) * w + k, k = 1, w)]
+             count_s = count_s + w
+          else if (owner(i) == local % neighbours(kk)) then
+             local % received(count_r + 1:count_r + w) = [((i - 1) * w + k, k = 1, w)]
+             count_r = count_r + w
+          end if
+       end do
+    end do
+    if (size(local % received) /= w * count(owner /= me .and. .not. is_global)) then
        error stop 'operation_exchange: the halo of the part is not the union of the neighbours'' segments'
     end if
 
-  end subroutine segments
+    ! Where each segment begins in each neighbour's outbox
+    call allocate_outbox(max(size(local % sent), size(local % received), 1 + nn * (2 * (nc + 1) + 1)))
+    call local_converse(local)
+
+  end subroutine local_segments
+
+  !===================================================================!
+  ! Returns the distinct values given, ascending
+  !===================================================================!
+
+  pure function unique_ascending(values) result(distinct)
+
+    integer, intent(in)  :: values(:)
+    integer, allocatable :: distinct(:)
+
+    type(listed_set_representation) :: set
+    integer                         :: i, k
+    integer, allocatable            :: sorted(:)
+
+    set = listed_set_representation(values)
+    allocate(sorted(set % num_members()))
+    do i = 1, set % num_members()
+       sorted(i) = set % member(i)
+    end do
+    ! the members by value
+    do i = 2, size(sorted)
+       k = i
+       do while (k > 1)
+          if (sorted(k - 1) <= sorted(k)) exit
+          sorted(k - 1:k) = [sorted(k), sorted(k - 1)]
+          k = k - 1
+       end do
+    end do
+    distinct = sorted
+
+  end function unique_ascending
+
+  !===================================================================!
+  ! Returns the points in the order of colour, then of whole point
+  !===================================================================!
+
+  pure function order_by_colour_and_point(colour, point) result(order)
+
+    integer, intent(in)  :: colour(:), point(:)
+    integer, allocatable :: order(:)
+
+    integer, allocatable :: work(:)
+    integer              :: i, width, lo, mid, hi, a, b, k
+
+    order = [(i, i = 1, size(point))]
+    allocate(work(size(point)))
+
+    ! A merge sort, runs of one, two, four, ... merged
+    width = 1
+    do while (width < size(order))
+       lo = 1
+       do while (lo <= size(order))
+          mid = min(lo + width, size(order) + 1)
+          hi  = min(lo + 2 * width, size(order) + 1)
+          a = lo
+          b = mid
+          do k = lo, hi - 1
+             if (a < mid .and. (b >= hi .or. precedes(order(a), order(b)))) then
+                work(k) = order(a)
+                a = a + 1
+             else
+                work(k) = order(b)
+                b = b + 1
+             end if
+          end do
+          lo = hi
+       end do
+       order = work
+       width = 2 * width
+    end do
+
+  contains
+
+    pure logical function precedes(x, y)
+      integer, intent(in) :: x, y
+      precedes = colour(x) < colour(y) .or. (colour(x) == colour(y) .and. point(x) <= point(y))
+    end function precedes
+
+  end function order_by_colour_and_point
+
 
   !===================================================================!
   ! Returns the first entry of each (colour, neighbour) segment: the
@@ -697,38 +930,45 @@ contains
   end subroutine segment_bounds
 
   !===================================================================!
-  ! States where each neighbour's halo entries received from this image
-  ! begin in that neighbour's outbox (remote_received_first), read from
-  ! the neighbour itself: each image writes its neighbours and the first
-  ! entry of each of its received segments to its outbox, and reads, of
-  ! each neighbour, the column of that neighbour's segments received
-  ! from it. Neighbours alone communicate; every image calls it at once
-  ! with its part, the outbox free of a gather's values.
+  ! States, of each neighbour, where its segment for this image begins
+  ! in its outbox (remote_first) and where its halo entries received
+  ! from this image begin there (remote_received_first), read from the
+  ! neighbour itself, and refuses a part whose segment from a neighbour
+  ! differs in any colour from the neighbour's segment for it: each
+  ! image writes its neighbours and the first entry of each of its sent
+  ! and received segments to its outbox, and reads, of each neighbour,
+  ! the columns for itself. Neighbours alone communicate; every image
+  ! calls it at once with its part.
   !
-  !      outbox of image k    nn | neighbours(1:nn) | received_first
-  !                                                   (nc + 1) x nn
+  !      outbox of image k    nn | neighbours(1:nn) | sent_first and
+  !                           received_first, (nc + 1) x nn each
   !===================================================================!
 
-  subroutine converse_segments(local)
+  subroutine local_converse(local)
 
     type(exchange), intent(inout) :: local
 
     real(dp), allocatable :: table(:)
-    integer               :: nn, nc, k, j, kk, remote_nn, first
+    integer , allocatable :: their_sent(:), their_received(:)
+    integer               :: nn, nc, k, j, kk, remote_nn, first, columns
 
     nn = size(local % neighbours)
     nc = local % num_colours
-    allocate(local % remote_received_first(nc + 1, nn))
+    if (allocated(local % remote_first)) deallocate(local % remote_first)
+    if (allocated(local % remote_received_first)) deallocate(local % remote_received_first)
+    allocate(local % remote_first(nc + 1, nn), local % remote_received_first(nc + 1, nn))
 
-    ! This image's neighbours and its received segments, published
+    ! This image's neighbours and its segments, published
+    columns = (nc + 1) * nn
     outbox(1) = real(nn, dp)
     if (nn > 0) then
        outbox(2:1 + nn) = real(local % neighbours, dp)
-       outbox(2 + nn:1 + nn + (nc + 1) * nn) = real(reshape(local % received_first, [(nc + 1) * nn]), dp)
+       outbox(2 + nn:1 + nn + columns) = real(reshape(local % sent_first, [columns]), dp)
+       outbox(2 + nn + columns:1 + nn + 2 * columns) = real(reshape(local % received_first, [columns]), dp)
     end if
     if (nn > 0) sync images(local % neighbours)
 
-    ! Of each neighbour, its segments received from this image
+    ! Of each neighbour, its segments for this image
     allocate(table(size(outbox)))
     do kk = 1, nn
        k = local % neighbours(kk)
@@ -739,13 +979,25 @@ contains
        if (j == 0) error stop 'operation_exchange: a neighbour does not name this image among its neighbours'
        first = 2 + remote_nn + (j - 1) * (nc + 1)
        call read_remote(outbox, first, first + nc, k, table)
-       local % remote_received_first(:, kk) = nint(table(1:nc + 1))
+       their_sent = nint(table(1:nc + 1))
+       first = 2 + remote_nn + remote_nn * (nc + 1) + (j - 1) * (nc + 1)
+       call read_remote(outbox, first, first + nc, k, table)
+       their_received = nint(table(1:nc + 1))
+       local % remote_first(:, kk)          = their_sent
+       local % remote_received_first(:, kk) = their_received
+
+       ! The neighbour's segment for this image, colour by colour, is
+       ! the one this image receives, and the converse
+       if (any(their_sent(2:) - their_sent(:nc) /= local % received_first(2:, kk) - local % received_first(:nc, kk)) .or. &
+            & any(their_received(2:) - their_received(:nc) /= local % sent_first(2:, kk) - local % sent_first(:nc, kk))) then
+          error stop 'operation_exchange: a part receives from a neighbour what the neighbour does not send to it'
+       end if
     end do
 
     ! Every neighbour read before the outbox is written again
     if (nn > 0) sync images(local % neighbours)
 
-  end subroutine converse_segments
+  end subroutine local_converse
 
   !===================================================================!
   ! Allocates the outbox of the length given on this image, by every

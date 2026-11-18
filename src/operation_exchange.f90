@@ -144,6 +144,7 @@ module operation_exchange
   use transform_correspondence, only : correspondence_transfer, disassembly, assembly
   use relation_correspondence , only : many_to_one, one_to_one
   use map_set                 , only : finite_set
+  use map_set_representation  , only : listed_set_representation
   use operation_traversal  , only : traversal, ordered_colours, TRAVERSAL_COLOURING, TRAVERSAL_LEVEL
   use field_calculus       , only : field
   use field_stored         , only : stored_field
@@ -183,6 +184,11 @@ module operation_exchange
      ! Of a part: the whole's index of each entry, owned first
      integer, allocatable :: whole_index(:)
 
+     ! The whole's unknowns of the part, searchable: each whole unknown's
+     ! place in the part, zero outside it, so that a part stores nothing
+     ! the length of the whole
+     type(listed_set_representation) :: part_members
+
      ! Whether the part is the whole, formed whole by each image that
      ! forms it (replicated): its restriction and assembly the identity
      logical :: identity = .false.
@@ -190,7 +196,10 @@ module operation_exchange
      ! Of a part: the coupling of the whole's points, a graph on the
      ! points, the part's points cut from it, and the relation the cut
      ! wrote between them
-     type(stored_directed_graph) :: points, part_points
+     type(stored_directed_graph) :: part_points
+
+     ! The whole's points, named as a set: their identity and count
+     type(finite_set) :: whole_points
      type(share_whole_relation)    :: rel
 
      ! Of a part: the colour of each of its blocks in the colouring of
@@ -212,6 +221,12 @@ module operation_exchange
      integer, allocatable :: neighbours(:)
      integer, allocatable :: sent(:), received(:)
      integer, allocatable :: sent_first(:,:), received_first(:,:), remote_first(:,:)
+
+     ! Of a part: where each neighbour's halo entries received from this
+     ! image begin in that neighbour's outbox, by colour, so that the
+     ! halo's values return to their owner (rows_summed), the converse of
+     ! the gather, read from the neighbour's own segments
+     integer, allocatable :: remote_received_first(:,:)
 
      ! Of a part: the summed rows, each one's row in this part when it
      ! owns it (zero otherwise) and its whole unknown, and the terms of
@@ -336,10 +351,10 @@ contains
        error stop trim(message)
     end if
     local % identity    = .true.
-    local % owner       = spread(1, 1, n)
     local % is_owned    = spread(.true., 1, n)
     local % owned       = [(i, i = 1, n)]
     local % whole_index = [(i, i = 1, n)]
+    local % part_members = listed_set_representation(local % whole_index)
     allocate(local % neighbours(0), local % sent(0), local % received(0))
 
   end function replicated
@@ -431,7 +446,7 @@ contains
     call cut % partition_graph(blocks, cut_part, rel)
     owned_blocks = count(block_owner == this % image)
     local_blocks = [(rel % global_vertex_index(i), i = 1, cut_part % num_vertices())]
-    local % points = blocks
+    local % whole_points = finite_set(blocks % vertex_set(), nb)
     local % rel    = rel
     select type (cut_part)
     type is (stored_directed_graph)
@@ -441,7 +456,6 @@ contains
     local % image  = this % image
     local % images = this % images
     local % width  = w
-    local % owner  = this % owner
     ! the part's unknowns, the product of its blocks and the width,
     ! each the whole's unknown of the same pair
     part_unknowns = product_of(size(local_blocks), w)
@@ -453,6 +467,7 @@ contains
        end do
     end do
     local % is_owned     = this % owner(local % whole_index) == this % image
+    local % part_members = listed_set_representation(local % whole_index)
     local % block_colour = colours(local_blocks)
     local % num_colours  = maxval(colours)
     ! a colour read later: an edge between two parts whose head, the
@@ -473,7 +488,9 @@ contains
     end if
 
     call segments(local, blocks, block_owner, colours, local_blocks, owned_blocks)
-    call allocate_outbox(size(local % sent))
+    call allocate_outbox(max(size(local % sent), size(local % received), &
+         & 1 + size(local % neighbours) * (local % num_colours + 2)))
+    call converse_segments(local)
 
   end function part
 
@@ -623,6 +640,57 @@ contains
        first(size(count, 1) + 1, k) = n
     end do
   end subroutine segment_bounds
+
+  !===================================================================!
+  ! States where each neighbour's halo entries received from this image
+  ! begin in that neighbour's outbox (remote_received_first), read from
+  ! the neighbour itself: each image writes its neighbours and the first
+  ! entry of each of its received segments to its outbox, and reads, of
+  ! each neighbour, the column of that neighbour's segments received
+  ! from it. Neighbours alone communicate; every image calls it at once
+  ! with its part, the outbox free of a gather's values.
+  !
+  !      outbox of image k    nn | neighbours(1:nn) | received_first
+  !                                                   (nc + 1) x nn
+  !===================================================================!
+
+  subroutine converse_segments(local)
+
+    type(exchange), intent(inout) :: local
+
+    real(dp), allocatable :: table(:)
+    integer               :: nn, nc, k, j, kk, remote_nn, first
+
+    nn = size(local % neighbours)
+    nc = local % num_colours
+    allocate(local % remote_received_first(nc + 1, nn))
+
+    ! This image's neighbours and its received segments, published
+    outbox(1) = real(nn, dp)
+    if (nn > 0) then
+       outbox(2:1 + nn) = real(local % neighbours, dp)
+       outbox(2 + nn:1 + nn + (nc + 1) * nn) = real(reshape(local % received_first, [(nc + 1) * nn]), dp)
+    end if
+    if (nn > 0) sync images(local % neighbours)
+
+    ! Of each neighbour, its segments received from this image
+    allocate(table(size(outbox)))
+    do kk = 1, nn
+       k = local % neighbours(kk)
+       call read_remote(outbox, 1, 1, k, table)
+       remote_nn = nint(table(1))
+       call read_remote(outbox, 2, 1 + remote_nn, k, table)
+       j = findloc(nint(table(1:remote_nn)), local % image, dim=1)
+       if (j == 0) error stop 'operation_exchange: a neighbour does not name this image among its neighbours'
+       first = 2 + remote_nn + (j - 1) * (nc + 1)
+       call read_remote(outbox, first, first + nc, k, table)
+       local % remote_received_first(:, kk) = nint(table(1:nc + 1))
+    end do
+
+    ! Every neighbour read before the outbox is written again
+    if (nn > 0) sync images(local % neighbours)
+
+  end subroutine converse_segments
 
   !===================================================================!
   ! Allocates the outbox of the length given on this image, by every
@@ -789,7 +857,7 @@ contains
 
     along = many_to_one(of=[(this % rel % global_index(point, .true.), point = 1, this % part_points % num_vertices())], &
          & from=finite_set(this % part_points % vertex_set(), this % part_points % num_vertices()), &
-         & to=finite_set(this % points % vertex_set(), this % points % num_vertices()))
+         & to=this % whole_points)
 
   end function part_in_whole
 
@@ -838,7 +906,7 @@ contains
        y = x
        return
     end if
-    whole = stored_field('unknowns', this % points % vertex_set(), this % points % num_vertices(), &
+    whole = stored_field('unknowns', this % whole_points % identity(), this % whole_points % num_members(), &
          & num_components=this % width)
     call whole % set_real_vector(x)
     local = this % restricted(whole)
@@ -907,20 +975,19 @@ contains
     ! alone, the others' being added by add_summed_rows
     integer, intent(in), optional :: summed(:)
 
-    integer, allocatable :: place_of(:)
-    logical, allocatable :: owned_row(:), is_summed(:)
-    integer              :: i
+    type(listed_set_representation) :: summed_rows
+    logical, allocatable            :: owned_row(:)
+    integer                         :: e
 
-    allocate(place_of(size(this % owner)), source=0)
-    place_of(this % whole_index) = [(i, i = 1, size(this % whole_index))]
-    owned_row = this % owner(rows) == this % image
+    owned_row = owned_here(this, rows)
     if (present(summed)) then
-       allocate(is_summed(size(this % owner)), source=.false.)
-       is_summed(summed) = .true.
-       owned_row = owned_row .and. (.not. is_summed(rows) .or. this % owner(columns) == this % image)
+       summed_rows = listed_set_representation(summed)
+       do e = 1, size(rows)
+          if (owned_row(e) .and. summed_rows % has(rows(e))) owned_row(e) = owned_here(this, columns(e))
+       end do
     end if
-    part_rows    = place_of(pack(rows, owned_row))
-    part_columns = place_of(pack(columns, owned_row))
+    part_rows    = places(this, pack(rows, owned_row))
+    part_columns = places(this, pack(columns, owned_row))
     part_weights = pack(weights, owned_row)
     if (any(part_columns == 0)) then
        error stop 'operation_exchange: a column of an owned row lies outside the part'
@@ -958,10 +1025,10 @@ contains
     integer , allocatable, intent(inout) :: rows(:), columns(:)
     real(dp), allocatable, intent(inout) :: weights(:)
 
-    integer , allocatable :: place_of(:), count_of(:), passed_row(:), passed_column(:)
+    integer , allocatable :: count_of(:), passed_row(:), passed_column(:)
     real(dp), allocatable :: passed_weight(:)
     logical , allocatable :: stated(:), passed(:), received(:)
-    integer               :: i, first, own
+    integer               :: first, own
 
     if (this % images > 1 .and. .not. allocated(this % whole_index)) then
        error stop 'operation_exchange: an operator is completed on a part'
@@ -990,11 +1057,9 @@ contains
 
     ! The rows this part owns, and the terms of its own columns in the
     ! rows of its halo, in its numbering
-    allocate(place_of(size(this % owner)), source=0)
-    place_of(this % whole_index) = [(i, i = 1, size(this % whole_index))]
-    received = this % owner(passed_column) == this % image
-    rows     = [pack(rows, stated), place_of(pack(passed_row, received))]
-    columns  = [pack(columns, stated), place_of(pack(passed_column, received))]
+    received = owned_here(this, passed_column)
+    rows     = [pack(rows, stated), places(this, pack(passed_row, received))]
+    columns  = [pack(columns, stated), places(this, pack(passed_column, received))]
     weights  = [pack(weights, stated), pack(passed_weight, received)]
     if (any(rows == 0)) then
        error stop 'operation_exchange: a term of an owned column lies in a row outside the part: the coupling &
@@ -1026,10 +1091,10 @@ contains
     integer , allocatable, intent(inout) :: rows(:), columns(:)
     real(dp), allocatable, intent(inout) :: weights(:)
 
-    integer , allocatable :: place_of(:), count_of(:), passed_row(:), passed_column(:)
+    integer , allocatable :: count_of(:), passed_row(:), passed_column(:)
     real(dp), allocatable :: passed_weight(:)
     logical , allocatable :: stated(:), received(:)
-    integer               :: i, first, own
+    integer               :: first, own
 
     if (this % identity .or. .not. allocated(this % whole_index)) return
     stated = this % is_owned(rows)
@@ -1047,11 +1112,9 @@ contains
     call this % summed(passed_row)
     call this % summed(passed_column)
     call this % summed(passed_weight)
-    allocate(place_of(size(this % owner)), source=0)
-    place_of(this % whole_index) = [(i, i = 1, size(this % whole_index))]
-    received = this % owner(passed_row) == this % image
-    rows     = [pack(rows, stated), place_of(pack(passed_row, received))]
-    columns  = [pack(columns, stated), place_of(pack(passed_column, received))]
+    received = owned_here(this, passed_row)
+    rows     = [pack(rows, stated), places(this, pack(passed_row, received))]
+    columns  = [pack(columns, stated), places(this, pack(passed_column, received))]
     weights  = [pack(weights, stated), pack(passed_weight, received)]
     if (any(columns == 0)) then
        error stop 'operation_exchange: a term passed to the owner of its row reads a column outside the &
@@ -1063,9 +1126,13 @@ contains
   !===================================================================!
   ! Completes a vector of a part's rows on the rows it owns, each the
   ! sum of every part's term of it (rows_completed): the values of the
-  ! rows of the halo added into their owners' by one sum over the
-  ! images of a vector of the whole's length, the halo's zero after.
-  ! Of the whole, the vector itself.
+  ! rows of the halo returned to their owners and added there, the
+  ! halo's zero after. The converse of the gather, by the same segments
+  ! read the other way: each image writes its halo's values in the
+  ! order of its received segments, and each owner reads, of each
+  ! neighbour, the segment that neighbour received from it, entry for
+  ! entry its own sent segment, and adds it. Neighbours alone
+  ! communicate. Of the whole, the vector itself.
   !===================================================================!
 
   subroutine rows_summed(this, r)
@@ -1073,22 +1140,38 @@ contains
     class(exchange), intent(in)    :: this
     real(dp)       , intent(inout) :: r(:)
 
-    real(dp), allocatable :: whole(:)
-    integer               :: i
+    real(dp), allocatable :: segment(:)
+    integer               :: k, a, b, ra, rb, shift, nc
 
     if (this % identity .or. .not. allocated(this % whole_index)) return
-    allocate(whole(size(this % owner)), source=0.0_dp)
-    do i = 1, size(r)
-       if (.not. this % is_owned(i)) whole(this % whole_index(i)) = r(i)
+    if (this % images == 1) return
+    nc = this % num_colours
+
+    ! The halo's values, written in the order of the received segments
+    buffer = 3 - buffer
+    shift  = (buffer - 1) * (size(outbox) / 2)
+    do k = 1, size(this % neighbours)
+       a = this % received_first(1, k)
+       b = this % received_first(nc + 1, k) - 1
+       if (b < a) cycle
+       outbox(shift + a:shift + b) = r(this % received(a:b))
     end do
-    call this % summed(whole)
-    do i = 1, size(r)
-       if (this % is_owned(i)) then
-          r(i) = r(i) + whole(this % whole_index(i))
-       else
-          r(i) = 0.0_dp
-       end if
+    if (size(this % neighbours) > 0) sync images(this % neighbours)
+
+    ! Each owner adds, of each neighbour, the values of its own entries
+    allocate(segment(max(1, size(this % sent))))
+    do k = 1, size(this % neighbours)
+       a = this % sent_first(1, k)
+       b = this % sent_first(nc + 1, k) - 1
+       if (b < a) cycle
+       ra = shift + this % remote_received_first(1, k)
+       rb = ra + b - a
+       call read_remote(outbox, ra, rb, this % neighbours(k), segment)
+       r(this % sent(a:b)) = r(this % sent(a:b)) + segment(1:b - a + 1)
     end do
+
+    ! The halo's values belong to their owners now
+    where (.not. this % is_owned) r = 0.0_dp
 
   end subroutine rows_summed
 
@@ -1104,18 +1187,18 @@ contains
     integer       , intent(in)    :: summed(:), rows(:), columns(:)
     real(dp)      , intent(in)    :: weights(:)
 
-    integer, allocatable :: place_of(:), index_of(:)
-    logical, allocatable :: from_here(:)
-    integer              :: i
+    type(listed_set_representation) :: summed_rows
+    integer, allocatable            :: index_of(:)
+    logical, allocatable            :: from_here(:)
+    integer                         :: i
 
-    allocate(place_of(size(this % owner)), index_of(size(this % owner)), source=0)
-    place_of(this % whole_index) = [(i, i = 1, size(this % whole_index))]
-    index_of(summed) = [(i, i = 1, size(summed))]
-    this % summed_row   = merge(place_of(summed), 0, this % owner(summed) == this % image)
+    summed_rows = listed_set_representation(summed)
+    index_of    = [(summed_rows % local_index(rows(i)), i = 1, size(rows))]
+    this % summed_row   = merge(places(this, summed), 0, owned_here(this, summed))
     this % summed_whole = summed
-    from_here = index_of(rows) > 0 .and. this % owner(rows) /= this % image .and. this % owner(columns) == this % image
-    this % term_row    = index_of(pack(rows, from_here))
-    this % term_column = place_of(pack(columns, from_here))
+    from_here = index_of > 0 .and. .not. owned_here(this, rows) .and. owned_here(this, columns)
+    this % term_row    = order_of_summed(summed, pack(rows, from_here))
+    this % term_column = places(this, pack(columns, from_here))
     this % term_weight = pack(weights, from_here)
 
   end subroutine state_summed_rows
@@ -1151,6 +1234,59 @@ contains
     end do
 
   end subroutine add_summed_rows
+
+  !===================================================================!
+  ! Returns the place in the part of each whole unknown given, zero for
+  ! one outside the part, by a search over the part's own unknowns
+  !===================================================================!
+
+  pure function places(this, whole) result(place)
+
+    class(exchange), intent(in) :: this
+    integer        , intent(in) :: whole(:)
+    integer, allocatable        :: place(:)
+
+    integer :: i
+
+    place = [(this % part_members % local_index(whole(i)), i = 1, size(whole))]
+
+  end function places
+
+  !===================================================================!
+  ! Returns whether each whole unknown given is owned by this image: in
+  ! the part, and owned there
+  !===================================================================!
+
+  elemental logical function owned_here(this, whole)
+
+    class(exchange), intent(in) :: this
+    integer        , intent(in) :: whole
+
+    integer :: place
+
+    place      = this % part_members % local_index(whole)
+    owned_here = .false.
+    if (place > 0) owned_here = this % is_owned(place)
+
+  end function owned_here
+
+  !===================================================================!
+  ! Returns the position among the summed rows of each row given, each
+  ! a summed row
+  !===================================================================!
+
+  pure function order_of_summed(summed, rows) result(position)
+
+    integer, intent(in)  :: summed(:), rows(:)
+    integer, allocatable :: position(:)
+
+    type(listed_set_representation) :: summed_rows
+    integer                         :: i
+
+    summed_rows = listed_set_representation(summed)
+    position    = [(summed_rows % local_index(rows(i)), i = 1, size(rows))]
+
+  end function order_of_summed
 
   !===================================================================!
   ! Returns the coupling of the blocks of width consecutive unknowns:

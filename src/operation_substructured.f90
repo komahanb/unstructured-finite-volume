@@ -71,6 +71,7 @@ module operation_substructured
        &                           SOLVE_CONTINUE
   use operation_stencil   , only : stencil
   use operation_exchange  , only : exchange
+  use map_set_representation, only : listed_set_representation
   use field_stored        , only : stored_field
 
   implicit none
@@ -188,9 +189,10 @@ contains
 
     type(stencil)               :: interior, complement
     type(stored_directed_graph) :: unknowns
-    integer , allocatable       :: rows(:), columns(:), index_of(:), count_of(:), whole(:), position_of(:)
+    integer , allocatable       :: rows(:), columns(:), index_of(:), count_of(:), whole(:)
     integer , allocatable       :: local_whole(:), ii_row(:), ii_column(:), solved(:), block(:)
     integer , allocatable       :: term_place(:), term_column(:)
+    type(listed_set_representation) :: interface_members
     real(dp), allocatable       :: weights(:), s(:,:), column(:), y(:), ii_weight(:), term_weight(:)
     logical , allocatable       :: owned(:), bound(:), read(:), nonzero(:,:), inward(:)
     real(dp)                    :: achieved
@@ -238,9 +240,8 @@ contains
     allocate(whole(this % num_bound), source=0)
     whole(this % first_bound + 1:this % first_bound + size(this % bound_at)) = local_whole(this % bound_at)
     call part % summed(whole)
-    allocate(position_of(size(part % owner)), source=0)
-    position_of(whole) = [(k, k = 1, this % num_bound)]
-    this % place = position_of(local_whole)
+    interface_members = listed_set_representation(whole)
+    this % place = [(interface_members % local_index(local_whole(k)), k = 1, size(local_whole))]
     allocate(index_of(n), source=0)
     index_of(this % interior_at) = [(k, k = 1, ni)]
 
@@ -281,7 +282,7 @@ contains
     ! its owned columns: those of an interior column in A_BI, the
     ! others in S
     if (allocated(part % term_row)) then
-       term_place  = position_of(part % summed_whole(part % term_row))
+       term_place  = [(interface_members % local_index(part % summed_whole(part % term_row(k))), k = 1, size(part % term_row))]
        term_column = part % term_column
        term_weight = part % term_weight
        inward      = index_of(term_column) > 0

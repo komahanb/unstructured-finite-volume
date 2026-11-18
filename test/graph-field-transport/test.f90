@@ -445,6 +445,39 @@ contains
       call report(all(w == [3.0_dp, 7.0_dp, 11.0_dp]), "sum: 1 to 6 into 3, 7, 11", nfail)
     end block
 
+    ! A whole held in shares: on one image every member is owned here,
+    ! so the share transfers as the whole; the transfer in two halves
+    ! is the transfer, and into, given again, receives the values in
+    ! place
+    block
+      type(disassembly)         :: whole_into_parts
+      type(assembly)            :: parts_into_whole
+      type(many_to_one)         :: onto_share
+      type(finite_set)          :: share
+      type(stored_field)        :: given
+      class(field), allocatable :: moved_field, again_field
+      real(dp), allocatable     :: w(:)
+      share = finite_set(wholes % vertex_set(), 3, whole=[21, 22, 23], owners=[1, 1, 1])
+      call report(share % is_shared() .and. all(share % whole_members() == [21, 22, 23]) .and. &
+           & all(share % owners(1) == [1, 1, 1]), "a share names its whole members and their owners", nfail)
+      onto_share = many_to_one(of=[1, 1, 2, 2, 3, 3], from=finite_set(pieces % vertex_set(), 6), to=share)
+      given = stored_field('given', wholes % vertex_set(), 3)
+      call given % set_real_vector([300.0_dp, 10.0_dp, 7.0_dp])
+      call whole_into_parts % start(given, into=moved_field, connectivity=onto_share)
+      call whole_into_parts % finish(given, into=moved_field, connectivity=onto_share)
+      call moved_field % real_vector(w)
+      call report(all(w == [300.0_dp, 300.0_dp, 10.0_dp, 10.0_dp, 7.0_dp, 7.0_dp]), &
+           & "a copy from a share, started and finished, is the copy", nfail)
+      given = stored_field('given', pieces % vertex_set(), 6, additivity=ADDITIVITY_EXTENSIVE)
+      call given % set_real_vector([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp, 5.0_dp, 6.0_dp])
+      call parts_into_whole % apply(given, into=again_field, connectivity=onto_share)
+      call given % set_real_vector([6.0_dp, 5.0_dp, 4.0_dp, 3.0_dp, 2.0_dp, 1.0_dp])
+      call parts_into_whole % apply(given, into=again_field, connectivity=onto_share)
+      call again_field % real_vector(w)
+      call report(all(w == [11.0_dp, 7.0_dp, 3.0_dp]), &
+           & "a sum onto a share, into given again, writes the new values in place", nfail)
+    end block
+
   end subroutine check_transfer_laws
 
   !===================================================================!

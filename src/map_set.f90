@@ -86,14 +86,27 @@ module map_set
   !
   ! The count is a snapshot taken when the set is named, as a field
   ! takes the count of its domain.
+  !
+  ! A set may be a share of a whole spread across the images: each image
+  ! names the members it has, each with its member of the whole and
+  ! the image that owns it, so that no image stores anything the size
+  ! of the whole. A member owned elsewhere is a copy of its owner's.
+  !
+  !      finite_set(cells, 5, whole=[11, 12, 13, 20, 21], owners=[2, 2, 2, 3, 3])
+  !
+  ! A set named without them is whole on every image that names it.
   !-------------------------------------------------------------------!
 
   type :: finite_set
      type(graph), private :: set_identity
      integer    , private :: count = 0
+     integer, allocatable, private :: whole(:), owner(:)
    contains
      procedure :: identity
      procedure :: num_members
+     procedure :: is_shared
+     procedure :: whole_members
+     procedure :: owners
   end type finite_set
 
   interface finite_set
@@ -156,19 +169,85 @@ module map_set
 contains
 
   !===================================================================!
-  ! Names a finite set: its identity and its number of members
+  ! Names a finite set: its identity and its number of members, and,
+  ! of a share of a whole, each member's member of the whole and its
+  ! owning image
   !===================================================================!
 
-  type(finite_set) function create_finite_set(identity, num_members) result(this)
+  type(finite_set) function create_finite_set(identity, num_members, whole, owners) result(this)
 
-    type(graph), intent(in) :: identity
-    integer    , intent(in) :: num_members
+    type(graph), intent(in)           :: identity
+    integer    , intent(in)           :: num_members
+    integer    , intent(in), optional :: whole(:), owners(:)
 
     if (num_members < 0) error stop 'finite_set: the number of members is negative'
     this % set_identity = identity
     this % count        = num_members
+    if (present(whole) .neqv. present(owners)) then
+       error stop 'finite_set: a share names both the whole members and their owners'
+    end if
+    if (.not. present(whole)) return
+    if (size(whole) /= num_members .or. size(owners) /= num_members) then
+       error stop 'finite_set: a share names one whole member and one owner a member'
+    end if
+    if (any(whole < 1) .or. any(owners < 1)) then
+       error stop 'finite_set: a share names whole members and owners from one'
+    end if
+    this % whole = whole
+    this % owner = owners
 
   end function create_finite_set
+
+  !===================================================================!
+  ! Returns whether the set is a share of a whole spread across images
+  !===================================================================!
+
+  pure logical function is_shared(this)
+
+    class(finite_set), intent(in) :: this
+
+    is_shared = allocated(this % whole)
+
+  end function is_shared
+
+  !===================================================================!
+  ! Returns each member's member of the whole: the members themselves
+  ! of a set whole on every image
+  !===================================================================!
+
+  pure function whole_members(this) result(members)
+
+    class(finite_set), intent(in) :: this
+    integer, allocatable          :: members(:)
+
+    integer :: i
+
+    if (allocated(this % whole)) then
+       members = this % whole
+    else
+       members = [(i, i = 1, this % count)]
+    end if
+
+  end function whole_members
+
+  !===================================================================!
+  ! Returns each member's owning image: the image given, of a set
+  ! whole on every image
+  !===================================================================!
+
+  pure function owners(this, image) result(owning)
+
+    class(finite_set), intent(in) :: this
+    integer          , intent(in) :: image
+    integer, allocatable          :: owning(:)
+
+    if (allocated(this % owner)) then
+       owning = this % owner
+    else
+       owning = spread(image, 1, this % count)
+    end if
+
+  end function owners
 
   !===================================================================!
   ! Returns the set's identity

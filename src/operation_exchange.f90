@@ -189,6 +189,10 @@ module operation_exchange
      ! the length of the whole
      type(listed_set_representation) :: part_members
 
+     ! The owning image of each of the part's unknowns: this image for an
+     ! owned one, the neighbour that sends it for one of the halo
+     integer, allocatable :: entry_owner(:)
+
      ! Whether the part is the whole, formed whole by each image that
      ! forms it (replicated): its restriction and assembly the identity
      logical :: identity = .false.
@@ -281,6 +285,11 @@ module operation_exchange
   ! The buffer the last gather wrote; the first gather writes buffer 1
   integer :: buffer = 2
 
+  ! The terms an image passes to its neighbours' owners (passed_terms):
+  ! its neighbours, where each one's terms begin, and the terms, three
+  ! entries each, written by every image and read by its neighbours
+  real(dp), allocatable :: passed_box(:)[:]
+
 contains
 
   !===================================================================!
@@ -355,6 +364,7 @@ contains
     local % owned       = [(i, i = 1, n)]
     local % whole_index = [(i, i = 1, n)]
     local % part_members = listed_set_representation(local % whole_index)
+    local % entry_owner  = spread(1, 1, n)
     allocate(local % neighbours(0), local % sent(0), local % received(0))
 
   end function replicated
@@ -468,6 +478,7 @@ contains
     end do
     local % is_owned     = this % owner(local % whole_index) == this % image
     local % part_members = listed_set_representation(local % whole_index)
+    local % entry_owner  = this % owner(local % whole_index)
     local % block_colour = colours(local_blocks)
     local % num_colours  = maxval(colours)
     ! a colour read later: an edge between two parts whose head, the
@@ -1025,10 +1036,9 @@ contains
     integer , allocatable, intent(inout) :: rows(:), columns(:)
     real(dp), allocatable, intent(inout) :: weights(:)
 
-    integer , allocatable :: count_of(:), passed_row(:), passed_column(:)
+    integer , allocatable :: passed_row(:), passed_column(:)
     real(dp), allocatable :: passed_weight(:)
-    logical , allocatable :: stated(:), passed(:), received(:)
-    integer               :: first, own
+    logical , allocatable :: stated(:), passed(:)
 
     if (this % images > 1 .and. .not. allocated(this % whole_index)) then
        error stop 'operation_exchange: an operator is completed on a part'
@@ -1036,31 +1046,18 @@ contains
     stated = this % is_owned(rows)
     passed = stated .and. .not. this % is_owned(columns)
 
-    ! The terms of the owned rows in the columns of the halo, in a
-    ! segment of this image, each image's in the order of the images;
-    ! none on the whole
-    own = count(passed)
-    allocate(count_of(this % images), source=0)
-    count_of(this % image) = own
-    call this % summed(count_of)
-    first = sum(count_of(1:this % image - 1))
-    allocate(passed_row(sum(count_of)), passed_column(sum(count_of)), source=0)
-    allocate(passed_weight(sum(count_of)), source=0.0_dp)
-    passed_row(first + 1:first + own)    = this % whole_index(pack(rows, passed))
-    passed_column(first + 1:first + own) = this % whole_index(pack(columns, passed))
-    passed_weight(first + 1:first + own) = pack(weights, passed)
-    if (sum(count_of) > 0) then
-       call this % summed(passed_row)
-       call this % summed(passed_column)
-       call this % summed(passed_weight)
-    end if
+    ! The terms of the owned rows in the columns of the halo, each to
+    ! the owner of its column, by its whole unknowns; and the terms of
+    ! this image's columns in the rows of its neighbours' halos
+    call passed_terms(this, this % entry_owner(pack(columns, passed)), &
+         & this % whole_index(pack(rows, passed)), this % whole_index(pack(columns, passed)), &
+         & pack(weights, passed), passed_row, passed_column, passed_weight)
 
     ! The rows this part owns, and the terms of its own columns in the
     ! rows of its halo, in its numbering
-    received = owned_here(this, passed_column)
-    rows     = [pack(rows, stated), places(this, pack(passed_row, received))]
-    columns  = [pack(columns, stated), places(this, pack(passed_column, received))]
-    weights  = [pack(weights, stated), pack(passed_weight, received)]
+    rows    = [pack(rows, stated), places(this, passed_row)]
+    columns = [pack(columns, stated), places(this, passed_column)]
+    weights = [pack(weights, stated), passed_weight]
     if (any(rows == 0)) then
        error stop 'operation_exchange: a term of an owned column lies in a row outside the part: the coupling &
             &of the points is not symmetric'
@@ -1091,31 +1088,23 @@ contains
     integer , allocatable, intent(inout) :: rows(:), columns(:)
     real(dp), allocatable, intent(inout) :: weights(:)
 
-    integer , allocatable :: count_of(:), passed_row(:), passed_column(:)
+    integer , allocatable :: passed_row(:), passed_column(:)
     real(dp), allocatable :: passed_weight(:)
-    logical , allocatable :: stated(:), received(:)
-    integer               :: first, own
+    logical , allocatable :: stated(:)
 
     if (this % identity .or. .not. allocated(this % whole_index)) return
+    if (this % images == 1) return
     stated = this % is_owned(rows)
-    own    = count(.not. stated)
-    allocate(count_of(this % images), source=0)
-    count_of(this % image) = own
-    call this % summed(count_of)
-    if (sum(count_of) == 0) return
-    first = sum(count_of(1:this % image - 1))
-    allocate(passed_row(sum(count_of)), passed_column(sum(count_of)), source=0)
-    allocate(passed_weight(sum(count_of)), source=0.0_dp)
-    passed_row(first + 1:first + own)    = this % whole_index(pack(rows, .not. stated))
-    passed_column(first + 1:first + own) = this % whole_index(pack(columns, .not. stated))
-    passed_weight(first + 1:first + own) = pack(weights, .not. stated)
-    call this % summed(passed_row)
-    call this % summed(passed_column)
-    call this % summed(passed_weight)
-    received = owned_here(this, passed_row)
-    rows     = [pack(rows, stated), places(this, pack(passed_row, received))]
-    columns  = [pack(columns, stated), places(this, pack(passed_column, received))]
-    weights  = [pack(weights, stated), pack(passed_weight, received)]
+
+    ! The terms of the halo's rows, each to the owner of its row, by its
+    ! whole unknowns; and the terms of this image's rows its neighbours
+    ! form
+    call passed_terms(this, this % entry_owner(pack(rows, .not. stated)), &
+         & this % whole_index(pack(rows, .not. stated)), this % whole_index(pack(columns, .not. stated)), &
+         & pack(weights, .not. stated), passed_row, passed_column, passed_weight)
+    rows    = [pack(rows, stated), places(this, passed_row)]
+    columns = [pack(columns, stated), places(this, passed_column)]
+    weights = [pack(weights, stated), passed_weight]
     if (any(columns == 0)) then
        error stop 'operation_exchange: a term passed to the owner of its row reads a column outside the &
             &owner''s part'
@@ -1218,22 +1207,130 @@ contains
     ! The terms times this factor, one when absent
     real(dp), intent(in), optional :: factor
 
-    real(dp), allocatable :: partial(:)
+    real(dp), allocatable :: partial(:), received(:), passed_weight(:)
+    integer , allocatable :: contributed(:), passed_row(:), passed_column(:), owners(:)
     integer               :: e
 
     if (.not. allocated(this % summed_row)) return
     if (size(this % summed_row) == 0) return
+
+    ! This image's partial sums of the summed rows it does not own
     allocate(partial(size(this % summed_row)), source=0.0_dp)
     do e = 1, size(this % term_row)
        partial(this % term_row(e)) = partial(this % term_row(e)) + this % term_weight(e) * x(this % term_column(e))
     end do
-    call co_sum(partial)
-    if (present(factor)) partial = factor * partial
+
+    ! Each to the owner of its row, a neighbour, by its place among the
+    ! summed rows; and the neighbours' partial sums of this image's rows
+    allocate(contributed(0), owners(0))
+    do e = 1, size(partial)
+       if (any(this % term_row == e)) then
+          contributed = [contributed, e]
+          owners      = [owners, this % entry_owner(this % part_members % local_index(this % summed_whole(e)))]
+       end if
+    end do
+    call passed_terms(this, owners, contributed, spread(0, 1, size(contributed)), partial(contributed), &
+         & passed_row, passed_column, passed_weight)
+    allocate(received(size(this % summed_row)), source=0.0_dp)
+    do e = 1, size(passed_row)
+       received(passed_row(e)) = received(passed_row(e)) + passed_weight(e)
+    end do
+    if (present(factor)) received = factor * received
     do e = 1, size(this % summed_row)
-       if (this % summed_row(e) > 0) y(this % summed_row(e)) = y(this % summed_row(e)) + partial(e)
+       if (this % summed_row(e) > 0) y(this % summed_row(e)) = y(this % summed_row(e)) + received(e)
     end do
 
   end subroutine add_summed_rows
+
+  !===================================================================!
+  ! Passes terms to their owners through the neighbours alone: each
+  ! term (row, column, weight) to the image given, a neighbour; returns
+  ! the terms this image's neighbours pass to it, in the order of the
+  ! neighbours and of each one's terms. Each image writes its
+  ! neighbours, where each one's terms begin and the terms to its box;
+  ! each reads, of each neighbour, the terms that neighbour wrote for
+  ! it. Every image calls it at once: the box is sized by the largest
+  ! length over the images, the one scalar reduced over all of them.
+  !
+  !      box of image k    nn | neighbours(1:nn) | first(1:nn + 1) |
+  !                        terms for neighbour 1 | ... (3 entries each)
+  !===================================================================!
+
+  subroutine passed_terms(this, owners, rows, columns, weights, received_rows, received_columns, received_weights)
+
+    class(exchange)      , intent(in)  :: this
+    integer              , intent(in)  :: owners(:), rows(:), columns(:)
+    real(dp)             , intent(in)  :: weights(:)
+    integer , allocatable, intent(out) :: received_rows(:), received_columns(:)
+    real(dp), allocatable, intent(out) :: received_weights(:)
+
+    real(dp), allocatable :: header(:), values(:)
+    integer , allocatable :: count_of(:), first(:), at(:)
+    integer               :: nn, k, kk, e, j, needed, remote_nn, a, b, t
+
+    nn = size(this % neighbours)
+    allocate(received_rows(0), received_columns(0), received_weights(0))
+    if (this % images == 1) return
+
+    ! The terms for each neighbour, counted, then where each begins
+    allocate(count_of(nn), source=0)
+    do e = 1, size(owners)
+       kk = findloc(this % neighbours, owners(e), dim=1)
+       if (kk == 0) error stop 'operation_exchange: a term is passed to an image that is not a neighbour'
+       count_of(kk) = count_of(kk) + 1
+    end do
+    allocate(first(nn + 1))
+    first(1) = 2 + nn + (nn + 1)
+    do kk = 1, nn
+       first(kk + 1) = first(kk) + 3 * count_of(kk)
+    end do
+
+    ! The box sized by the longest over the images
+    needed = first(nn + 1) - 1
+    call co_max(needed)
+    if (allocated(passed_box)) then
+       if (size(passed_box) < needed) deallocate(passed_box)
+    end if
+    if (.not. allocated(passed_box)) allocate(passed_box(needed)[*])
+
+    ! This image's neighbours, where each one's terms begin, the terms
+    passed_box(1) = real(nn, dp)
+    if (nn > 0) then
+       passed_box(2:1 + nn)               = real(this % neighbours, dp)
+       passed_box(2 + nn:2 + nn + nn)     = real(first, dp)
+    end if
+    at = first(1:nn)
+    do e = 1, size(owners)
+       kk = findloc(this % neighbours, owners(e), dim=1)
+       passed_box(at(kk):at(kk) + 2) = [real(rows(e), dp), real(columns(e), dp), weights(e)]
+       at(kk) = at(kk) + 3
+    end do
+    if (nn > 0) sync images(this % neighbours)
+
+    ! Of each neighbour, the terms it wrote for this image
+    allocate(header(size(passed_box)), values(size(passed_box)))
+    do kk = 1, nn
+       k = this % neighbours(kk)
+       call read_remote(passed_box, 1, 1, k, header)
+       remote_nn = nint(header(1))
+       call read_remote(passed_box, 2, 2 + 2 * remote_nn, k, header)
+       j = findloc(nint(header(1:remote_nn)), this % image, dim=1)
+       if (j == 0) error stop 'operation_exchange: a neighbour does not name this image among its neighbours'
+       a = nint(header(remote_nn + j))
+       b = nint(header(remote_nn + j + 1)) - 1
+       if (b < a) cycle
+       call read_remote(passed_box, a, b, k, values)
+       do t = 1, (b - a + 1) / 3
+          received_rows    = [received_rows, nint(values(3 * t - 2))]
+          received_columns = [received_columns, nint(values(3 * t - 1))]
+          received_weights = [received_weights, values(3 * t)]
+       end do
+    end do
+
+    ! Every neighbour read before the box is written again
+    if (nn > 0) sync images(this % neighbours)
+
+  end subroutine passed_terms
 
   !===================================================================!
   ! Returns the place in the part of each whole unknown given, zero for

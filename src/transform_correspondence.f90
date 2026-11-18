@@ -13,8 +13,13 @@
 !
 ! The connectivity is a correspondence of any kind, one-to-one,
 ! many-to-one, one-to-many or many-to-many, from the parts to the
-! whole; it is the pattern of the transfer, its pairs, and the
-! proportions, one a pair, its coefficients. The direction belongs to the transfer, never to the
+! whole; it is the pattern of the transfer, its pairs. The proportions,
+! one a pair, are the measure of the parallel axis: how much of each
+! whole a copy on an image counts, all one in a serial run. The values
+! of an operator, a stencil's or a balance's, are not proportions: they
+! are a field on the pairs of a correspondence of their own, the
+! operator applied as a disassembly onto its pairs, their product with
+! that field, and an assembly onto its rows. The direction belongs to the transfer, never to the
 ! connectivity, so that it is stated in one place only.
 !
 !      disassembly   each part its whole's value, copied, or split by

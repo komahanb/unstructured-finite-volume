@@ -428,7 +428,10 @@ contains
 
     integer, intent(inout) :: nfail
 
-    type(stored_directed_graph)   :: two, one, three
+    type(stored_directed_graph)   :: two, one, three, pairs
+    type(many_to_one)             :: to_columns, to_rows
+    type(stored_field)            :: weighted
+    real(dp)                      :: values(6)
     type(many_to_one)             :: halves
     type(one_to_one)              :: turn
     type(many_to_many)            :: matrix
@@ -436,7 +439,7 @@ contains
     class(correspondence_transfer), allocatable :: assemble
     class(correspondence), allocatable          :: dual, again
     class(field), allocatable     :: out
-    type(stored_field)            :: u, x, h, c
+    type(stored_field)            :: u, x, h
     real(dp), allocatable         :: cu(:), mx(:), v(:)
 
     ! The measure: <C u, x>_h = <u, M x>, 2 x 7 = 0.25 x 2 x 4 + 0.75 x 2 x 8 = 14
@@ -495,26 +498,43 @@ contains
        call report(.false., "the converse of a one-to-one is its inverse", nfail)
     end select
 
-    ! A many-to-many with coefficients on its pairs, the matrix of rows
-    ! [2 0 1], [1 1 0], [0 1 3], the pairs (column, row): A x = [5, 3, 11]
-    matrix = many_to_many(of=reshape([1, 1,  3, 1,  1, 2,  2, 2,  2, 3,  3, 3], [2, 6]), &
-         & from=finite_set(three % vertex_set(), 3), to=finite_set(three % vertex_set(), 3))
-    c = stored_field('coefficients', three % vertex_set(), 6)
-    call c % set_real_vector([2.0_dp, 1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp, 3.0_dp])
-    x = stored_field('x', three % vertex_set(), 3, additivity=ADDITIVITY_INTENSIVE)
+    ! A sparse matrix, the rows [2 0 1], [1 1 0], [0 1 3]: its pairs a
+    ! set of their own, mapped many-to-one onto the columns and onto the
+    ! rows, and its values a field on the pairs. A x is three steps:
+    ! the columns' values copied onto the pairs, multiplied by the
+    ! values, and the pairs summed onto their rows: A x = [5, 3, 11]
+    pairs = stored_directed_graph(6, tails=[integer ::], heads=[integer ::])
+    to_columns = many_to_one(of=[1, 3, 1, 2, 2, 3], from=finite_set(pairs % vertex_set(), 6), &
+         & to=finite_set(three % vertex_set(), 3))
+    to_rows    = many_to_one(of=[1, 1, 2, 2, 3, 3], from=finite_set(pairs % vertex_set(), 6), &
+         & to=finite_set(three % vertex_set(), 3))
+    values = [2.0_dp, 1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp, 3.0_dp]
+    x = stored_field('x', three % vertex_set(), 3)
     call x % set_real_vector([1.0_dp, 2.0_dp, 3.0_dp])
-    call assemble % apply(x, into=out, connectivity=matrix, proportions=c)
+    call disassemble % apply(x, into=out, connectivity=to_columns)
+    call out % real_vector(v)
+    weighted = stored_field('products', pairs % vertex_set(), 6, additivity=ADDITIVITY_EXTENSIVE)
+    call weighted % set_real_vector(values * v)
+    call assemble % apply(weighted, into=out, connectivity=to_rows)
     call out % real_vector(mx)
-    call report(all(mx == [5.0_dp, 3.0_dp, 11.0_dp]), "a many-to-many with coefficients is a sparse matrix: A x = 5, 3, 11", nfail)
+    call report(all(mx == [5.0_dp, 3.0_dp, 11.0_dp]), &
+         & "a sparse matrix is a copy onto its pairs, their values, and a sum onto the rows: 5, 3, 11", nfail)
 
-    ! Its converse is the transpose: A^T [1, 1, 1] = [3, 2, 4]
-    u = stored_field('u', three % vertex_set(), 3, additivity=ADDITIVITY_EXTENSIVE)
+    ! The transpose runs the same steps from the rows: A^T 1 = [3, 2, 4]
+    u = stored_field('u', three % vertex_set(), 3)
     call u % set_real_vector([1.0_dp, 1.0_dp, 1.0_dp])
-    call disassemble % apply(u, into=out, connectivity=matrix, proportions=c)
+    call disassemble % apply(u, into=out, connectivity=to_rows)
+    call out % real_vector(v)
+    call weighted % set_real_vector(values * v)
+    call assemble % apply(weighted, into=out, connectivity=to_columns)
     call out % real_vector(cu)
-    call report(all(cu == [3.0_dp, 2.0_dp, 4.0_dp]), "and its converse the transpose: A^T 1 = 3, 2, 4", nfail)
+    call report(all(cu == [3.0_dp, 2.0_dp, 4.0_dp]), "and the transpose the same steps from the rows: 3, 2, 4", nfail)
     call report(sum(mx) == dot_product([1.0_dp, 2.0_dp, 3.0_dp], cu), &
          & "<A x, 1> = <x, A^T 1>, both 19", nfail)
+
+    ! The pairs as one many-to-many, its converse every pair's ends exchanged
+    matrix = many_to_many(of=reshape([1, 1,  3, 1,  1, 2,  2, 2,  2, 3,  3, 3], [2, 6]), &
+         & from=finite_set(three % vertex_set(), 3), to=finite_set(three % vertex_set(), 3))
 
     ! The converse of a many-to-many exchanges every pair's ends
     dual = matrix % converse()

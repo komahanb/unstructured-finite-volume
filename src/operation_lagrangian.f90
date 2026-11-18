@@ -6265,8 +6265,7 @@ contains
     select type (state)
     type is (chain_state)
        ! with the instants divided every image has formed every column
-       if (this % points % expansion % order > 0 .and. num_images() > 1 .and. this % alone_in_time() &
-            & .and. .not. this % divides_instants()) then
+       if (this % points % expansion % order > 0 .and. this % shares_expansions()) then
           call columns_above_summed(state % tuple, size(state % tuple), size(state % tuple, 4), over=this % over_images)
           call columns_above_summed(state % stages, size(state % stages), size(state % stages, 5), over=this % over_images)
        end if
@@ -8627,7 +8626,9 @@ contains
          call this % block_extent(b, first, last, depth)
          call this % solve_block(this % schemes % scheme(b), first, last, depth, rows_along, lb, state, stages, by=by)
       end do
-      if (order > 0 .and. num_images() > 1 .and. this % alone_in_time() .and. .not. this % overlapped) then
+      ! the columns are summed only where each expansion ran on one image:
+      ! not with the instants divided, where every image formed them all
+      if (order > 0 .and. this % shares_expansions()) then
          from = this % schemes % from(b1)
          call columns_above_summed(state(:, :, from:whi, :), size(state(:, :, from:whi, :)), ncol, over=this % over_images)
          call columns_above_summed(stages, size(stages), ncol, over=this % over_images)
@@ -12909,7 +12910,7 @@ contains
     integer , allocatable :: cell_owner(:), formed(:,:), step_end(:), weighed(:), stage_of(:)
     real(dp), allocatable :: position(:), measure(:), rate(:,:)
     type(product_graph)   :: sites, nodes
-    integer :: stride, ninst, nsites, nq, nnodes, nn, nb, b, first, last, depth, smax, k, l, e, q, site
+    integer :: stride, ninst, nsites, nq, nnodes, nn, nb, b, first, last, depth, smax, k, l, e, q, site, added
     logical :: staged
     real(dp) :: h
 
@@ -12981,7 +12982,9 @@ contains
        return
     end if
 
-    nn = nodes % num_vertices()
+    ! the stage nodes are numbered after the instants' nodes, counted
+    ! apart from nn, which a multistep block points at an existing node
+    added = nodes % num_vertices()
     do b = 1, nb
        staged = marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, this % manifold % num_unknowns) + 1)
        call block_quadrature(this, b, step_end, weighed, stage_of, measure, rate)
@@ -12993,7 +12996,8 @@ contains
                   site = sites % vertex_of(e, q)
                   if (staged) then
                      ! a node at the site for each stage of the step
-                     nn   = nn + 1
+                     added = added + 1
+                     nn    = added
                      stage_node(step_end(l), stage_of(l), site) = nn
                      solution % node_image(nn)  = cell_owner(this % elements % node(1, e))
                      solution % node_weight(nn) = measure(l) * this % elements % weight(q, e)

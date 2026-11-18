@@ -827,7 +827,8 @@ contains
 
     ! a moment that cancels to below a thousandth of the function's
     ! magnitude: the magnitude in its place
-    replaced = abs(moment) < 1.0e-3_dp * magnitude
+    allocate(replaced(0:nk - 1, np))
+    replaced(:, :) = abs(moment) < 1.0e-3_dp * magnitude
     where (replaced) moment = magnitude
     allocate(set % moment(0:nk - 1, size(moment, 2)))
     set % moment = moment

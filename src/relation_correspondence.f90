@@ -89,7 +89,7 @@
 !                          a loop that has its own index calls it
 !      tier 2, local       a correspondence built once with the owner
 !                          of its relation; copy, split, average,
-!                          sum, product, sweep loop over
+!                          sum, any, all, product, sweep loop over
 !                          the fibres by tier 1, pure, on this image
 !      tier 3, distributed co_copy, co_split, co_average, co_sum,
 !                          co_max, co_min, co_any, co_all: impure,
@@ -112,9 +112,9 @@ module relation_correspondence
 
   public :: correspondence
   public :: one_to_one, many_to_one, one_to_many, many_to_many
-  public :: product, identity, collapse, compose, distinct, restricted
+  public :: product, identity, collapse, compose, distinct, restrict
   public :: fibre_sum, fibre_average
-  public :: received
+  public :: receive
 
   !-------------------------------------------------------------------!
   ! Type that models the correspondence: its pairs, read by every kind,
@@ -157,18 +157,21 @@ module relation_correspondence
 
      ! Tier 2, on this image: the four transfers into new arrays, pure;
      ! disassembly, targets to sources, copied or split; assembly,
-     ! sources to targets, by the weighted average or the sum
-     procedure :: copy    => copied
-     procedure :: split   => split_values
-     procedure :: average => averaged
-     procedure :: sum     => summed
+     ! sources to targets, by the weighted average or the sum; and
+     ! whether any, or all, of the flags over each fibre are true
+     procedure :: copy    => copy_along
+     procedure :: split   => split_along
+     procedure :: average => average_along
+     procedure :: sum     => sum_along
+     procedure :: any     => any_along
+     procedure :: all     => all_along
 
      ! Tier 3, across the images: the same four into the caller's
      ! storage, and the reductions, with the traffic of a share or the
      ! reduction of a set on every image
      procedure :: co_copy    => copy_reals
      procedure :: co_split   => split_reals
-     procedure :: co_average => mean_reals
+     procedure :: co_average => average_reals
      procedure, private :: sum_reals, sum_integers
      generic   :: co_sum     => sum_reals, sum_integers
      procedure, private :: maximum_reals, maximum_integers, minimum_reals, minimum_integers
@@ -176,6 +179,16 @@ module relation_correspondence
      generic   :: co_min     => minimum_reals, minimum_integers
      procedure :: co_any     => any_of
      procedure :: co_all     => all_of
+
+     ! The readers and kernels the acts are written in: the sets named,
+     ! the pairs indexed by target, whether the target set is spread over
+     ! the images, the width on this image (the one refusal of the local
+     ! tier), the assembly and disassembly, local and across the images,
+     ! and the reductions
+     procedure, private, non_overridable :: name_sets, index_pairs, spreads_over_images, width_on_this_image
+     procedure, private, non_overridable :: disassemble_reals, assemble_reals
+     procedure, private, non_overridable :: disassemble_over_images, assemble_over_images
+     procedure, private, non_overridable :: reduce_flags, extremes, reduce_over_images
 
      ! The matrix product, the rows reading their pairs, and the ordered
      ! sweep within one set
@@ -275,7 +288,7 @@ module relation_correspondence
 
   interface one_to_one
      module procedure create_one_to_one
-     module procedure create_one_to_one_counted
+     module procedure create_one_to_one_from_counts
   end interface one_to_one
 
   interface many_to_one
@@ -289,7 +302,7 @@ module relation_correspondence
 
   interface many_to_many
      module procedure create_many_to_many
-     module procedure create_many_to_many_counted
+     module procedure create_many_to_many_from_counts
   end interface many_to_many
 
   ! The product of two correspondences, a generic beside the intrinsic
@@ -570,8 +583,8 @@ contains
 
 #define KERNEL_VALUE real(dp)
 #define KERNEL_ZERO(x) 0.0_dp
-#define KERNEL_DECOMPOSE disassembled_reals
-#define KERNEL_ASSEMBLE assembled_reals
+#define KERNEL_DECOMPOSE disassemble_reals
+#define KERNEL_ASSEMBLE assemble_reals
 #include "relation_correspondence_kernel.inc"
 #undef KERNEL_VALUE
 #undef KERNEL_ZERO
@@ -605,15 +618,33 @@ contains
   ! moves values between the images
   !===================================================================!
 
-  pure logical function spread_over_images(this)
+  pure logical function spreads_over_images(this)
 
     class(correspondence), intent(in) :: this
 
-    spread_over_images = .false.
+    spreads_over_images = .false.
     if (num_images() == 1) return
-    spread_over_images = this % target_set % is_shared() .or. this % target_set % is_everywhere()
+    spreads_over_images = this % target_set % is_shared() .or. this % target_set % is_everywhere()
 
-  end function spread_over_images
+  end function spreads_over_images
+
+  !===================================================================!
+  ! The width of values laid over members on this image alone, the
+  ! number of components of each member: the one refusal of the
+  ! local tier, since a share or a whole on every image moves through
+  ! the acts across the images
+  !===================================================================!
+
+  pure integer function width_on_this_image(this, values, members) result(width)
+
+    class(correspondence), intent(in) :: this
+    integer              , intent(in) :: values, members
+
+    if (this % spreads_over_images()) error stop &
+         & 'correspondence: a set spread over the images moves through co_copy, co_split, co_average, co_sum, co_any or co_all'
+    width = width_of(values, members, 0, 0)
+
+  end function width_on_this_image
 
   !===================================================================!
   ! Copies the targets' values onto the sources, intensive: each source
@@ -626,7 +657,7 @@ contains
     real(dp)             , intent(inout)        :: into(:)
     real(dp)             , intent(in), optional :: proportions(:)
     logical              , intent(in), optional :: adding, starts, finishes
-    call disassembled_over_images(this, .false., u, into, proportions, adding, starts, finishes)
+    call this % disassemble_over_images(.false., u, into, proportions, adding, starts, finishes)
   end subroutine copy_reals
 
   !===================================================================!
@@ -640,7 +671,7 @@ contains
     real(dp)             , intent(inout)        :: into(:)
     real(dp)             , intent(in), optional :: proportions(:)
     logical              , intent(in), optional :: adding, starts, finishes
-    call disassembled_over_images(this, .true., u, into, proportions, adding, starts, finishes)
+    call this % disassemble_over_images(.true., u, into, proportions, adding, starts, finishes)
   end subroutine split_reals
 
   !===================================================================!
@@ -649,14 +680,14 @@ contains
   ! are given; over the images, of a share or a whole on every image
   !===================================================================!
 
-  impure subroutine mean_reals(this, x, into, proportions, adding, starts, finishes)
+  impure subroutine average_reals(this, x, into, proportions, adding, starts, finishes)
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(in)           :: x(:)
     real(dp)             , intent(inout)        :: into(:)
     real(dp)             , intent(in), optional :: proportions(:)
     logical              , intent(in), optional :: adding, starts, finishes
-    call assembled_over_images(this, .true., x, into, proportions, adding, starts, finishes)
-  end subroutine mean_reals
+    call this % assemble_over_images(.true., x, into, proportions, adding, starts, finishes)
+  end subroutine average_reals
 
   !===================================================================!
   ! Assembles the sources' values onto the targets, extensive: the sum
@@ -670,7 +701,7 @@ contains
     real(dp)             , intent(inout)        :: into(:)
     real(dp)             , intent(in), optional :: proportions(:)
     logical              , intent(in), optional :: adding, starts, finishes
-    call assembled_over_images(this, .false., x, into, proportions, adding, starts, finishes)
+    call this % assemble_over_images(.false., x, into, proportions, adding, starts, finishes)
   end subroutine sum_reals
 
   !===================================================================!
@@ -687,7 +718,7 @@ contains
     logical              , intent(in), optional :: adding, starts, finishes
     real(dp), allocatable :: sums(:)
     sums = real(into, dp)
-    call assembled_over_images(this, .false., real(x, dp), sums, proportions, adding, starts, finishes)
+    call this % assemble_over_images(.false., real(x, dp), sums, proportions, adding, starts, finishes)
     into = nint(sums)
   end subroutine sum_integers
 
@@ -701,7 +732,7 @@ contains
   ! only read.
   !===================================================================!
 
-  subroutine disassembled_over_images(this, extensive, u, into, proportions, adding, starts, finishes)
+  subroutine disassemble_over_images(this, extensive, u, into, proportions, adding, starts, finishes)
 
     class(correspondence), intent(in)           :: this
     logical              , intent(in)           :: extensive
@@ -721,20 +752,20 @@ contains
     ! A set local to this image, or a whole on every image, has every
     ! target's value here
     if (.not. (this % target_set % is_shared() .and. num_images() > 1)) then
-       if (first_half) call disassembled_reals(this, extensive, u, into, proportions, adding)
+       if (first_half) call this % disassemble_reals(extensive, u, into, proportions, adding)
        return
     end if
 
     ! Of a share, the owners' values to the copies, then the kernel
     nc = width_of(size(u), this % targets, size(into), this % sources)
     at = plan_of(this % target_set, nc)
-    if (first_half) call posted(plans(at), u, owned=.true., width=nc)
+    if (first_half) call post(plans(at), u, owned=.true., width=nc)
     if (second_half) then
-       call taken(plans(at), owned=.true., by=0, width=nc)
-       call disassembled_reals(this, extensive, u, into, proportions, adding, plans(at) % halo, plans(at) % slot)
+       call take(plans(at), owned=.true., by=0, width=nc)
+       call this % disassemble_reals(extensive, u, into, proportions, adding, plans(at) % halo, plans(at) % slot)
     end if
 
-  end subroutine disassembled_over_images
+  end subroutine disassemble_over_images
 
   !===================================================================!
   ! Assembles the sources' values onto the targets, in two halves. The
@@ -747,7 +778,7 @@ contains
   ! and adds y after, so it is not split into halves there.
   !===================================================================!
 
-  subroutine assembled_over_images(this, intensive, x, into, proportions, adding, starts, finishes)
+  subroutine assemble_over_images(this, intensive, x, into, proportions, adding, starts, finishes)
 
     class(correspondence), intent(in)           :: this
     logical              , intent(in)           :: intensive
@@ -768,8 +799,8 @@ contains
     if (present(adding))   adds        = adding
 
     ! A set local to this image: the kernel alone
-    if (.not. spread_over_images(this)) then
-       if (first_half) call assembled_reals(this, intensive, x, into, proportions, adding)
+    if (.not. this % spreads_over_images()) then
+       if (first_half) call this % assemble_reals(intensive, x, into, proportions, adding)
        return
     end if
 
@@ -791,10 +822,10 @@ contains
     ! The start: each target its sources' values on this image, and of
     ! a share, the copies' partial values to their owners
     if (first_half) then
-       call assembled_reals(this, intensive, x, into, proportions)
+       call this % assemble_reals(intensive, x, into, proportions)
        if (this % target_set % is_shared()) then
           at = plan_of(this % target_set, nc)
-          call posted(plans(at), into, owned=.false., width=nc)
+          call post(plans(at), into, owned=.false., width=nc)
        end if
     end if
 
@@ -803,16 +834,16 @@ contains
     if (second_half) then
        if (this % target_set % is_shared()) then
           at = plan_of(this % target_set, nc)
-          call taken(plans(at), owned=.false., by=1, width=nc, x=into)
-          call posted(plans(at), into, owned=.true., width=nc)
-          call taken(plans(at), owned=.true., by=0, width=nc, x=into)
+          call take(plans(at), owned=.false., by=1, width=nc, x=into)
+          call post(plans(at), into, owned=.true., width=nc)
+          call take(plans(at), owned=.true., by=0, width=nc, x=into)
        else
           call co_sum(into(1:n))
        end if
     end if
     if (adds) into(1:n) = before + into(1:n)
 
-  end subroutine assembled_over_images
+  end subroutine assemble_over_images
 
   !===================================================================!
   ! Returns the copy, the split, the weighted mean and the sum into new
@@ -820,45 +851,90 @@ contains
   ! more than one image a share or a whole on every image is refused
   !===================================================================!
 
-  pure function copied(this, u, proportions) result(x)
+  pure function copy_along(this, u, proportions) result(x)
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(in)           :: u(:)
     real(dp)             , intent(in), optional :: proportions(:)
     real(dp), allocatable                       :: x(:)
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
-    allocate(x(this % sources * width_of(size(u), this % targets, 0, 0)))
-    call disassembled_reals(this, .false., u, x, proportions)
-  end function copied
+    allocate(x(this % sources * this % width_on_this_image(size(u), this % targets)))
+    call this % disassemble_reals(.false., u, x, proportions)
+  end function copy_along
 
-  pure function split_values(this, u, proportions) result(x)
+  pure function split_along(this, u, proportions) result(x)
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(in)           :: u(:)
     real(dp)             , intent(in), optional :: proportions(:)
     real(dp), allocatable                       :: x(:)
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
-    allocate(x(this % sources * width_of(size(u), this % targets, 0, 0)))
-    call disassembled_reals(this, .true., u, x, proportions)
-  end function split_values
+    allocate(x(this % sources * this % width_on_this_image(size(u), this % targets)))
+    call this % disassemble_reals(.true., u, x, proportions)
+  end function split_along
 
-  pure function averaged(this, x, proportions) result(u)
+  pure function average_along(this, x, proportions) result(u)
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(in)           :: x(:)
     real(dp)             , intent(in), optional :: proportions(:)
     real(dp), allocatable                       :: u(:)
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
-    allocate(u(this % targets * width_of(size(x), this % sources, 0, 0)))
-    call assembled_reals(this, .true., x, u, proportions)
-  end function averaged
+    allocate(u(this % targets * this % width_on_this_image(size(x), this % sources)))
+    call this % assemble_reals(.true., x, u, proportions)
+  end function average_along
 
-  pure function summed(this, x, proportions) result(u)
+  pure function sum_along(this, x, proportions) result(u)
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(in)           :: x(:)
     real(dp)             , intent(in), optional :: proportions(:)
     real(dp), allocatable                       :: u(:)
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
-    allocate(u(this % targets * width_of(size(x), this % sources, 0, 0)))
-    call assembled_reals(this, .false., x, u, proportions)
-  end function summed
+    allocate(u(this % targets * this % width_on_this_image(size(x), this % sources)))
+    call this % assemble_reals(.false., x, u, proportions)
+  end function sum_along
+
+  !===================================================================!
+  ! Returns, for each target, whether any, or all, of the flags of its
+  ! fibre are true, component by component, into a new array: pure,
+  ! and local, so that on more than one image a share or a whole on
+  ! every image is refused, as the transfers refuse it
+  !===================================================================!
+
+  pure function any_along(this, flags) result(into)
+    class(correspondence), intent(in) :: this
+    logical              , intent(in) :: flags(:)
+    logical, allocatable              :: into(:)
+    allocate(into(this % targets * this % width_on_this_image(size(flags), this % sources)))
+    call this % reduce_flags(flags, into, every=.false.)
+  end function any_along
+
+  pure function all_along(this, flags) result(into)
+    class(correspondence), intent(in) :: this
+    logical              , intent(in) :: flags(:)
+    logical, allocatable              :: into(:)
+    allocate(into(this % targets * this % width_on_this_image(size(flags), this % sources)))
+    call this % reduce_flags(flags, into, every=.true.)
+  end function all_along
+
+  !===================================================================!
+  ! The fibre loop of the flags, written once for both tiers: into(t)
+  ! is the all, when every is true, or else the any, of the flags of
+  ! the fibre of t; an empty fibre is true for all and false for any
+  !===================================================================!
+
+  pure subroutine reduce_flags(this, flags, into, every)
+    class(correspondence), intent(in)    :: this
+    logical              , intent(in)    :: flags(:)
+    logical              , intent(inout) :: into(:)
+    logical              , intent(in)    :: every
+    integer :: w, t, j
+    w = width_of(size(flags), this % sources, size(into), this % targets)
+    do t = 1, this % targets
+       associate (sources => this % source_order(this % pair_start(t) : this % pair_start(t + 1) - 1))
+         do j = 1, w
+            if (every) then
+               into((t - 1) * w + j) = all(flags((sources - 1) * w + j))
+            else
+               into((t - 1) * w + j) = any(flags((sources - 1) * w + j))
+            end if
+         end do
+       end associate
+    end do
+  end subroutine reduce_flags
 
   !===================================================================!
   ! Reduces the values over each fibre to its largest or least value,
@@ -876,7 +952,7 @@ contains
     real(dp)             , intent(in)           :: levels(:)
     real(dp)             , intent(inout)        :: into(:)
     logical              , intent(in), optional :: starts, finishes
-    call extremes(this, 2, levels, into, starts, finishes)
+    call this % extremes(2, levels, into, starts, finishes)
   end subroutine maximum_reals
 
   impure subroutine minimum_reals(this, levels, into, starts, finishes)
@@ -884,7 +960,7 @@ contains
     real(dp)             , intent(in)           :: levels(:)
     real(dp)             , intent(inout)        :: into(:)
     logical              , intent(in), optional :: starts, finishes
-    call extremes(this, 3, levels, into, starts, finishes)
+    call this % extremes(3, levels, into, starts, finishes)
   end subroutine minimum_reals
 
   impure subroutine maximum_integers(this, levels, into, starts, finishes)
@@ -894,7 +970,7 @@ contains
     logical              , intent(in), optional :: starts, finishes
     real(dp), allocatable :: reduced(:)
     reduced = real(into, dp)
-    call extremes(this, 2, real(levels, dp), reduced, starts, finishes)
+    call this % extremes(2, real(levels, dp), reduced, starts, finishes)
     into = nint(reduced)
   end subroutine maximum_integers
 
@@ -905,7 +981,7 @@ contains
     logical              , intent(in), optional :: starts, finishes
     real(dp), allocatable :: reduced(:)
     reduced = real(into, dp)
-    call extremes(this, 3, real(levels, dp), reduced, starts, finishes)
+    call this % extremes(3, real(levels, dp), reduced, starts, finishes)
     into = nint(reduced)
   end subroutine minimum_integers
 
@@ -944,7 +1020,7 @@ contains
           end do
        end do
     end if
-    if (spread_over_images(this)) call reduced_over_images(this, into(1:this % targets * w), by, starts, finishes)
+    if (this % spreads_over_images()) call this % reduce_over_images(into(1:this % targets * w), by, starts, finishes)
 
   end subroutine extremes
 
@@ -962,22 +1038,15 @@ contains
     logical              , intent(inout)        :: into(:)
     logical              , intent(in), optional :: starts, finishes
     real(dp), allocatable :: level(:)
-    integer :: w, t, j
+    integer :: w
     logical :: first_half
     w = width_of(size(flags), this % sources, size(into), this % targets)
     first_half = .true.
     if (present(starts)) first_half = starts
-    if (first_half) then
-       do t = 1, this % targets
-          do j = 1, w
-             into((t - 1) * w + j) = any(flags((this % source_order(this % pair_start(t) : &
-                  & this % pair_start(t + 1) - 1) - 1) * w + j))
-          end do
-       end do
-    end if
-    if (.not. spread_over_images(this)) return
+    if (first_half) call this % reduce_flags(flags, into, every=.false.)
+    if (.not. this % spreads_over_images()) return
     level = merge(1.0_dp, 0.0_dp, into(1:this % targets * w))
-    call reduced_over_images(this, level, 2, starts, finishes)
+    call this % reduce_over_images(level, 2, starts, finishes)
     into(1:this % targets * w) = level == 1.0_dp
   end subroutine any_of
 
@@ -987,22 +1056,15 @@ contains
     logical              , intent(inout)        :: into(:)
     logical              , intent(in), optional :: starts, finishes
     real(dp), allocatable :: level(:)
-    integer :: w, t, j
+    integer :: w
     logical :: first_half
     w = width_of(size(flags), this % sources, size(into), this % targets)
     first_half = .true.
     if (present(starts)) first_half = starts
-    if (first_half) then
-       do t = 1, this % targets
-          do j = 1, w
-             into((t - 1) * w + j) = all(flags((this % source_order(this % pair_start(t) : &
-                  & this % pair_start(t + 1) - 1) - 1) * w + j))
-          end do
-       end do
-    end if
-    if (.not. spread_over_images(this)) return
+    if (first_half) call this % reduce_flags(flags, into, every=.true.)
+    if (.not. this % spreads_over_images()) return
     level = merge(1.0_dp, 0.0_dp, into(1:this % targets * w))
-    call reduced_over_images(this, level, 3, starts, finishes)
+    call this % reduce_over_images(level, 3, starts, finishes)
     into(1:this % targets * w) = level == 1.0_dp
   end subroutine all_of
 
@@ -1015,7 +1077,7 @@ contains
   ! and return the result to the copies.
   !===================================================================!
 
-  subroutine reduced_over_images(this, values, by, starts, finishes)
+  subroutine reduce_over_images(this, values, by, starts, finishes)
 
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(inout)        :: values(:)
@@ -1045,14 +1107,14 @@ contains
     ! place of the sum
     w  = width_of(size(values), this % targets, 0, 0)
     at = plan_of(this % target_set, w)
-    if (first_half) call posted(plans(at), values, owned=.false., width=w)
+    if (first_half) call post(plans(at), values, owned=.false., width=w)
     if (second_half) then
-       call taken(plans(at), owned=.false., by=by, width=w, x=values)
-       call posted(plans(at), values, owned=.true., width=w)
-       call taken(plans(at), owned=.true., by=0, width=w, x=values)
+       call take(plans(at), owned=.false., by=by, width=w, x=values)
+       call post(plans(at), values, owned=.true., width=w)
+       call take(plans(at), owned=.true., by=0, width=w, x=values)
     end if
 
-  end subroutine reduced_over_images
+  end subroutine reduce_over_images
 
   !===================================================================!
   ! Returns y = A x for a matrix stated by its pairs: the rows (this)
@@ -1075,8 +1137,7 @@ contains
     integer :: nc, t, k, e, c, j
 
     if (size(weights) /= this % sources) error stop 'correspondence: one weight a pair'
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
-    nc   = width_of(size(x), along % targets, 0, 0)
+    nc   = this % width_on_this_image(size(x), along % targets)
     adds = .false.
     if (present(adding)) adds = adding
     select type (along)
@@ -1115,8 +1176,7 @@ contains
     integer :: nc, i, t, k, lo, hi
 
     if (size(weights) /= this % count()) error stop 'correspondence: one weight a pair'
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
-    nc = width_of(size(values), this % targets, 0, 0)
+    nc = this % width_on_this_image(size(values), this % targets)
     do i = 1, size(order)
        t  = order(i)
        hi = (t - 1) * nc
@@ -1134,7 +1194,7 @@ contains
   ! then each pair placed, in the order of the pairs
   !===================================================================!
 
-  pure subroutine pairs_indexed(this)
+  pure subroutine index_pairs(this)
 
     class(correspondence), intent(inout) :: this
 
@@ -1167,7 +1227,7 @@ contains
        next(pair_target(p)) = next(pair_target(p)) + 1
     end do
 
-  end subroutine pairs_indexed
+  end subroutine index_pairs
 
   !===================================================================!
   ! Creates the one-to-one correspondence of a permutation: of(s) is
@@ -1182,8 +1242,8 @@ contains
     type(finite_set), intent(in) :: to
 
     ! The permutation checked and indexed from the counts, then the sets named
-    this = create_one_to_one_counted(of, from % num_members(), to % num_members())
-    call name_sets(this, from, to)
+    this = create_one_to_one_from_counts(of, from % num_members(), to % num_members())
+    call this % name_sets(from, to)
 
   end function create_one_to_one
 
@@ -1192,7 +1252,7 @@ contains
   ! sets that have no identity of their own, from their counts
   !===================================================================!
 
-  pure type(one_to_one) function create_one_to_one_counted(of, from, to) result(this)
+  pure type(one_to_one) function create_one_to_one_from_counts(of, from, to) result(this)
 
     integer, intent(in) :: of(:)
     integer, intent(in) :: from
@@ -1213,9 +1273,9 @@ contains
     this % target_of = of
     this % sources   = from
     this % targets   = to
-    call pairs_indexed(this)
+    call this % index_pairs()
 
-  end function create_one_to_one_counted
+  end function create_one_to_one_from_counts
 
   !===================================================================!
   ! Returns the number of pairs of a one-to-one, one a source
@@ -1282,7 +1342,7 @@ contains
        dual % sources    = this % targets
        dual % targets    = this % sources
        dual % identified = this % identified
-       call pairs_indexed(dual)
+       call dual % index_pairs()
     end select
 
   end function one_to_one_converse
@@ -1315,7 +1375,7 @@ contains
 
     ! The pairs ordered by target, each preimage in the order of the
     ! sources
-    call pairs_indexed(this)
+    call this % index_pairs()
 
   end function create
 
@@ -1335,7 +1395,7 @@ contains
     this = create(of, from % num_members(), to % num_members())
 
     ! The sets they relate
-    call name_sets(this, from, to)
+    call this % name_sets(from, to)
 
   end function create_between
 
@@ -1400,7 +1460,7 @@ contains
        dual % sources    = this % targets
        dual % targets    = this % sources
        dual % identified = this % identified
-       call pairs_indexed(dual)
+       call dual % index_pairs()
     end select
 
   end function many_to_one_converse
@@ -1431,8 +1491,8 @@ contains
     type(finite_set), intent(in) :: to
 
     this % reversed = create_between(of, to, from)
-    call name_sets(this, from, to)
-    call pairs_indexed(this)
+    call this % name_sets(from, to)
+    call this % index_pairs()
 
   end function create_one_to_many
 
@@ -1512,8 +1572,8 @@ contains
 
     this % source_of = of(1, :)
     this % target_of = of(2, :)
-    call name_sets(this, from, to)
-    call pairs_indexed(this)
+    call this % name_sets(from, to)
+    call this % index_pairs()
 
   end function create_many_to_many
 
@@ -1576,7 +1636,7 @@ contains
        dual % sources    = this % targets
        dual % targets    = this % sources
        dual % identified = this % identified
-       call pairs_indexed(dual)
+       call dual % index_pairs()
     end select
 
   end function many_to_many_converse
@@ -1586,7 +1646,7 @@ contains
   ! sets that have no identity of their own, from their counts
   !===================================================================!
 
-  pure type(many_to_many) function create_many_to_many_counted(of, from, to) result(this)
+  pure type(many_to_many) function create_many_to_many_from_counts(of, from, to) result(this)
 
     integer, intent(in) :: of(:, :)
     integer, intent(in) :: from
@@ -1601,9 +1661,9 @@ contains
     this % target_of = of(2, :)
     this % sources   = from
     this % targets   = to
-    call pairs_indexed(this)
+    call this % index_pairs()
 
-  end function create_many_to_many_counted
+  end function create_many_to_many_from_counts
 
   !===================================================================!
   ! Returns the identity on n members: each its own target. Everywhere,
@@ -1623,9 +1683,9 @@ contains
 
     integer :: i
 
-    identity = create_one_to_one_counted([(i, i = 1, n)], n, n)
+    identity = create_one_to_one_from_counts([(i, i = 1, n)], n, n)
     if (.not. present(everywhere)) return
-    if (everywhere) call name_sets(identity, finite_set(n), finite_set(n, everywhere=.true.))
+    if (everywhere) call identity % name_sets(finite_set(n), finite_set(n, everywhere=.true.))
 
   end function identity
 
@@ -1679,12 +1739,12 @@ contains
           allocate(pairs, source=create(of(2, :), outer % sources * inner % sources, outer % targets * inner % targets))
        end select
     end select
-    if (.not. allocated(pairs)) allocate(pairs, source=create_many_to_many_counted(of, &
+    if (.not. allocated(pairs)) allocate(pairs, source=create_many_to_many_from_counts(of, &
          & outer % sources * inner % sources, outer % targets * inner % targets))
 
     ! The product of two named sets is a set of its own, with an identity of its own
     if (outer % identified .and. inner % identified) then
-       call name_sets(pairs, product_set(outer % source_set, inner % source_set), &
+       call pairs % name_sets(product_set(outer % source_set, inner % source_set), &
             & product_set(outer % target_set, inner % target_set))
     end if
 
@@ -1742,10 +1802,10 @@ contains
           of(:, n)       = [s1(a), t2(second_pair(n))]
        end do
     end do
-    paths = create_many_to_many_counted(of, first % sources, second % targets)
+    paths = create_many_to_many_from_counts(of, first % sources, second % targets)
 
     ! The paths run from the first's sources to the second's targets
-    if (first % identified .and. second % identified) call name_sets(paths, first % source_set, second % target_set)
+    if (first % identified .and. second % identified) call paths % name_sets(first % source_set, second % target_set)
 
   end subroutine compose
 
@@ -1784,11 +1844,11 @@ contains
        place(touched) = 0
 
     end do
-    unique = create_many_to_many_counted(of(:, 1:n), pairs % sources, pairs % targets)
+    unique = create_many_to_many_from_counts(of(:, 1:n), pairs % sources, pairs % targets)
     onto   = create(image_of, pairs % count(), n)
 
     ! The distinct pairs relate the same two sets
-    if (pairs % identified) call name_sets(unique, pairs % source_set, pairs % target_set)
+    if (pairs % identified) call unique % name_sets(pairs % source_set, pairs % target_set)
 
   end subroutine distinct
 
@@ -1797,7 +1857,7 @@ contains
   ! partial map, a subset of rows or of columns
   !===================================================================!
 
-  function restricted(pairs, allowed) result(part)
+  function restrict(pairs, allowed) result(part)
 
     class(correspondence), intent(in) :: pairs
     logical              , intent(in) :: allowed(:)
@@ -1805,17 +1865,17 @@ contains
 
     integer, allocatable :: s(:), t(:)
 
-    if (size(allowed) /= pairs % count()) error stop 'restricted: one choice a pair'
+    if (size(allowed) /= pairs % count()) error stop 'restrict: one choice a pair'
     s = pack(pairs % pair_sources(), allowed)
     t = pack(pairs % pair_targets(), allowed)
-    part = create_many_to_many_counted(reshape([s, t], [2, size(s)], order=[2, 1]), pairs % sources, pairs % targets)
+    part = create_many_to_many_from_counts(reshape([s, t], [2, size(s)], order=[2, 1]), pairs % sources, pairs % targets)
     if (pairs % identified) then
        part % source_set = pairs % source_set
        part % target_set = pairs % target_set
        part % identified = .true.
     end if
 
-  end function restricted
+  end function restrict
 
 
   !===================================================================!
@@ -1827,7 +1887,7 @@ contains
   ! them, scaled by the width.
   !===================================================================!
 
-  subroutine posted(plan, x, owned, width)
+  subroutine post(plan, x, owned, width)
 
     type(traffic), intent(inout) :: plan
     real(dp)     , intent(in)    :: x(:)
@@ -1839,23 +1899,23 @@ contains
     plan % round = plan % round + 1
     shift = plan % base + mod(plan % round, 2) * plan % length
     if (owned) then
-       call members_posted(plan % owned_at)
+       call post_members(plan % owned_at)
     else
-       call members_posted(plan % copy_at)
+       call post_members(plan % copy_at)
     end if
 
   contains
 
     ! Each member named, its entries into the box at its place
-    subroutine members_posted(at)
+    subroutine post_members(at)
       integer, intent(in) :: at(:)
       integer             :: i
       do i = 1, size(at)
          box(shift + (i - 1) * width + 1:shift + i * width) = x((at(i) - 1) * width + 1:at(i) * width)
       end do
-    end subroutine members_posted
+    end subroutine post_members
 
-  end subroutine posted
+  end subroutine post
 
   !===================================================================!
   ! Takes the round posted, owned naming what was posted: after one
@@ -1871,7 +1931,7 @@ contains
   !      copies on p        halo or x(copy_at) <- box(...)[q]
   !===================================================================!
 
-  subroutine taken(plan, owned, by, width, x)
+  subroutine take(plan, owned, by, width, x)
 
     type(traffic), intent(inout)           :: plan
     logical      , intent(in)              :: owned
@@ -1887,16 +1947,16 @@ contains
     ! The neighbour's owned members, posted for this image, into its
     ! copies; or its copies into this image's owned members
     if (owned) then
-       call segments_taken(plan % copy_first, plan % copy_at, plan % remote_owned_first)
+       call take_segments(plan % copy_first, plan % copy_at, plan % remote_owned_first)
     else
-       call segments_taken(plan % owned_first, plan % owned_at, plan % remote_copy_first)
+       call take_segments(plan % owned_first, plan % owned_at, plan % remote_copy_first)
     end if
 
   contains
 
     ! Each neighbour's segment for this image, read from its box into
     ! the halo, or into the entries of the members named
-    subroutine segments_taken(first, at, remote_first)
+    subroutine take_segments(first, at, remote_first)
       integer, intent(in) :: first(:), at(:), remote_first(:)
       integer             :: k, a, b, ra, m, i, lo, hi
       do k = 1, size(plan % neighbours)
@@ -1925,9 +1985,9 @@ contains
             end select
          end do
       end do
-    end subroutine segments_taken
+    end subroutine take_segments
 
-  end subroutine taken
+  end subroutine take
 
   !===================================================================!
   ! Returns the place of a share's traffic among the plans, of the set
@@ -2012,7 +2072,7 @@ contains
     sync all
     do k = 1, size(owners_of_copies)
        count_of = count(owner == owners_of_copies(k))
-       offset(k) = int(reserved(incoming, owners_of_copies(k), count_of + 2))
+       offset(k) = int(reserve(incoming, owners_of_copies(k), count_of + 2))
     end do
     sync all
     call atomic_ref(need, incoming)
@@ -2140,7 +2200,7 @@ contains
   !      image q    arriving = [a, c], each owned by p
   !===================================================================!
 
-  function received(from, owners) result(arriving)
+  function receive(from, owners) result(arriving)
 
     class(finite_set), intent(in) :: from
     integer          , intent(in) :: owners(:)
@@ -2160,7 +2220,7 @@ contains
     call atomic_define(incoming, 0_atomic_kind)
     sync all
     do k = 1, size(destinations)
-       offset(k) = int(reserved(incoming, destinations(k), count(owners == destinations(k)) + 2))
+       offset(k) = int(reserve(incoming, destinations(k), count(owners == destinations(k)) + 2))
     end do
     sync all
     call atomic_ref(need, incoming)
@@ -2192,7 +2252,7 @@ contains
     ! Every request read before they are written again
     sync all
 
-  end function received
+  end function receive
 
   !===================================================================!
   ! Returns the place reserved for a request of the length given in the
@@ -2201,7 +2261,7 @@ contains
   ! changed it between
   !===================================================================!
 
-  function reserved(counter, image, length) result(before)
+  function reserve(counter, image, length) result(before)
 
     integer(atomic_kind), intent(inout) :: counter[*]
     integer             , intent(in)    :: image, length
@@ -2216,7 +2276,7 @@ contains
        before = found
     end do
 
-  end function reserved
+  end function reserve
 
   !===================================================================!
   ! Returns the distinct values given, ascending, by the correspondence

@@ -113,7 +113,7 @@
 !
 ! The runtime. Every movement between images is the template's: the
 ! shares' traffic, and the terms passed to their owners (passed_terms)
-! named to them (received) and copied along a share of their own.
+! named to them (receive) and copied along a share of their own.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -127,7 +127,7 @@ module operation_exchange
   use view_directed_product, only : product_graph, FIRST_FACTOR
   use transform_partitioner, only : prescribed_partitioner
   use transform_correspondence, only : disassembly, assembly
-  use relation_correspondence , only : correspondence, many_to_one, one_to_one, received, identity
+  use relation_correspondence , only : correspondence, many_to_one, one_to_one, receive, identity
   use map_set                 , only : finite_set
   use map_set_representation  , only : listed_set_representation
   use operation_traversal  , only : traversal, TRAVERSAL_LEVEL
@@ -1318,7 +1318,7 @@ contains
     ids = [((this % image - 1) * most(1) + k, k = 1, n)]
     sent_name = stored_directed_graph(n, tails=[integer ::], heads=[integer ::])
     sent      = finite_set(sent_name % vertex_set(), n, whole=ids, owners=owners)
-    arriving = received(sent, owners)
+    arriving = receive(sent, owners)
     m        = arriving % num_members()
 
     ! The share of the terms sent, owned here, and of those arriving,

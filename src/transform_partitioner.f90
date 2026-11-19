@@ -242,9 +242,8 @@ contains
     ! here would add its flux to the balance twice.
     vertex_of = global_graph % incidence(SIDE_VERTEX)
     edge_of   = global_graph % incidence(SIDE_EDGE)
-    allocate(in_part(ne), owned(ne))
-    call edge_of % co_all(part_index(vertex_of % pair_targets()) > 0, into=in_part)
-    call edge_of % co_any(owner(vertex_of % pair_targets()) == this % part, into=owned)
+    in_part = edge_of % all(part_index(vertex_of % pair_targets()) > 0)
+    owned   = edge_of % any(owner(vertex_of % pair_targets()) == this % part)
     eglobal = pack([(e, e = 1, ne)], in_part .and. owned)
 
     ! Each edge retained, in the part's numbering, a missing head none

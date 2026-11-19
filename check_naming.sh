@@ -193,4 +193,15 @@ banned='walk|walks|walked|walking|stamp|stamps|stamped|gate|gates|gated|gatekeep
 
 NAMING_BANNED="$banned" python3 "$root/tools/check_vocabulary.py" "$root"
 
+#---------------------------------------------------------------------
+# 9. A procedure on an object is a binding of the object's type: a
+#    function or subroutine whose first dummy argument is this, and
+#    that no type binds, is the procedural spelling of a method,
+#    f(this, ...) for this % f(...). Refused in src and in the
+#    programs; the procedures listed when the rule was made are in
+#    tools/unbound_this.txt, a list that may only shrink.
+#---------------------------------------------------------------------
+
+python3 "$root/tools/check_bound_this.py" "$root" src physics engineering telemetry
+
 echo " PASS : the naming rules hold"

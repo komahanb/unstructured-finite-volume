@@ -23,7 +23,8 @@ git checkout-index --prefix="$staged_tree/" -a
 
 # The staged checker and scanner must both be present in the commit.
 naming_check="$staged_tree/check_naming.sh"
-if [ ! -f "$naming_check" ] || [ ! -f "$staged_tree/tools/check_vocabulary.py" ]; then
+if [ ! -f "$naming_check" ] || [ ! -f "$staged_tree/tools/check_vocabulary.py" ] \
+        || [ ! -f "$staged_tree/tools/check_bound_this.py" ]; then
     echo " the commit is rejected: the staged naming checks are incomplete"
     exit 1
 fi

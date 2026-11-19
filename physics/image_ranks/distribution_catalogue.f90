@@ -33,6 +33,7 @@
 !      time_bound          T               continuous   statement auxiliary   start
 !      image_frequency     f_1 .. f_P      continuous   image     sizing      start
 !      round_count         K               integer      statement trajectory  start
+!      move_bound          C               continuous   statement auxiliary   start
 !
 ! The rate of image r is c_r, times f_r where the frequencies are
 ! design variables.
@@ -55,6 +56,7 @@
 !      migration_cost      a (s_r - s_r^0)^2 / 2, each cut
 !      phase_energy        beta (V(s_r) - V(s_(r-1)))^2 / (2 c_r)
 !      edge_exposure       alpha_e sum over edges of (1 / P - f_kr f_(k+1)r)
+!      move_time           C / (S P), the sum over the images C / S
 !
 !      constraint          c on image r                           multiplier
 !      density_law         n - (s_r - s_(r-1)) = 0                lambda_r
@@ -70,14 +72,18 @@
 !      absent_image        s_a - s_(a-1) <= 0                      mu_absent_a
 !      image_time          (s_r - s_(r-1)) / (c_r f_r) - T <= 0    mu_time_r
 !      power_cap           sum of k f_r^3 - W <= 0                 mu_power
-!      link_time           alpha d_r K + beta b B_r - T <= 0       mu_link_r
+!      link_time           alpha d_r K + beta b B_r - C <= 0       mu_link_r, two
+!                          components, B_r sent and B_r received
 !      transit_memory      b A_r - K sigma_r <= 0                  mu_transit_r
 !      round_bound         1 - K <= 0                              mu_rounds
 !
-! The last three, with the rounds K, the bound T and the makespan,
+! The last three, with the rounds K, the bound C and the move's time,
 ! state the move Lagrangian: the least time of the move from the cuts
 ! before to the cuts now, in K rounds that end on every image
-! together. Image r sends and receives the degrees of freedom of the
+! together. Beside the load energy, whose derivative along a cut is
+! the jump of the images' times there, the move's time divided by the
+! S steps the partition serves gives the partition its cost of
+! reaching it, so that one solve weighs balance against the move. Image r sends and receives the degrees of freedom of the
 ! pieces it shares with the other images, B_r the larger and A_r those
 ! it receives, one message a round to each of its d_r partners, and
 ! receives in a round at most its free memory sigma_r, its memory less
@@ -127,8 +133,8 @@ module distribution_catalogue
   private
   public :: ranked_image, objective, constraint, any_objective, any_constraint
   public :: design_variable, any_design, classification
-  public :: cut_position, incidence_share, time_bound, image_frequency, round_count
-  public :: load_energy, exchange_volume, migration_cost, phase_energy, makespan, edge_exposure
+  public :: cut_position, incidence_share, time_bound, image_frequency, round_count, move_bound
+  public :: load_energy, exchange_volume, migration_cost, phase_energy, makespan, edge_exposure, move_time
   public :: level_set_cuts, rounded_owners, point_weights, partners_in_move
   public :: density_law, share_bound, share_support, pinned_cut, memory_capacity, undivided_body, absent_image, image_time, power_cap
   public :: link_time, transit_memory, round_bound
@@ -382,6 +388,16 @@ module distribution_catalogue
      procedure :: print_stated_quantity      => round_print_values
   end type round_count
 
+  ! a bound C on every image's time in a move, the epigraph of the move's
+  ! time, started at zero
+  type, extends(design_variable) :: move_bound
+   contains
+     procedure :: declare_coordinates        => move_bound_declare_coordinates
+     procedure :: classification_axes        => move_bound_classification_axes
+     procedure :: description                => move_bound_description
+     procedure :: print_stated_quantity      => move_bound_print_values
+  end type move_bound
+
   !-------------------------------------------------------------------!
   ! The objectives
   !-------------------------------------------------------------------!
@@ -416,6 +432,15 @@ module distribution_catalogue
      procedure :: integrand                  => migration_integrand
      procedure :: description                => migration_description
   end type migration_cost
+
+  ! the time of a move, the bound C, over the S steps the partition
+  ! serves: C / (S P) on each image
+  type, extends(objective) :: move_time
+     real(dp) :: steps = 1.0_dp
+   contains
+     procedure :: integrand                  => move_time_integrand
+     procedure :: description                => move_time_description
+  end type move_time
 
   ! the energy of a second phase of other work V, beta V^2 / (2 c_r)
   type, extends(objective) :: phase_energy
@@ -537,8 +562,10 @@ module distribution_catalogue
   end type absent_image
 
   ! the time of each image's links in a move from the cuts before at
-  ! most the bound: alpha d_r K + beta b B_r - T <= 0, d_r its partners
-  ! and B_r the larger of the degrees of freedom it sends and receives
+  ! most the bound: alpha d_r K + beta b B_r - C <= 0, d_r its partners
+  ! and B_r the larger of the degrees of freedom it sends and receives,
+  ! stated as two laws, the sent and the received each at most the
+  ! bound, so that the epigraph replaces the corner of the larger
   type, extends(constraint) :: link_time
      real(dp), allocatable :: before(:)     ! the cuts the move begins from, the partition's state before
      integer , allocatable :: partners(:)   ! d_r, the other images each image shares a piece with
@@ -1942,8 +1969,67 @@ contains
   end subroutine round_print_values
 
   !===================================================================!
+  ! The bound of the move's time: an auxiliary variable of its
+  ! epigraph, of the statement, continuous, chosen at the start
+  !===================================================================!
+
+  subroutine move_bound_declare_coordinates(this, program, machine, names, starts)
+    class(move_bound)             , intent(in)  :: this
+    type(program_demand)          , intent(in)  :: program
+    type(machine_supply)          , intent(in)  :: machine
+    character(len=16), allocatable, intent(out) :: names(:)
+    real(dp)         , allocatable, intent(out) :: starts(:)
+    names  = [character(len=16) :: 'C']
+    starts = [0.0_dp]
+  end subroutine move_bound_declare_coordinates
+
+  function move_bound_classification_axes(this) result(axes)
+    class(move_bound), intent(in) :: this
+    type(classification)          :: axes
+    axes = classification(VALUE_CONTINUOUS, SUPPORT_STATEMENT, VARIES_NOTHING, STAGE_START)
+  end function move_bound_classification_axes
+
+  function move_bound_description(this) result(text)
+    class(move_bound), intent(in) :: this
+    character(len=:), allocatable :: text
+    text = 'move bound, C'
+  end function move_bound_description
+
+  subroutine move_bound_print_values(this, program, P, solution)
+    class(move_bound)   , intent(in) :: this
+    type(program_demand), intent(in) :: program
+    integer             , intent(in) :: P
+    type(discrete_field), intent(in) :: solution
+    type(discrete_field)             :: chosen
+    chosen = solution % fields(['C'])
+    write(*,'(a,f10.4)') '   move bound C              ', chosen % value(1, 1)
+  end subroutine move_bound_print_values
+
+  !===================================================================!
+  ! The time of the move over the steps the partition serves: C / (S P)
+  ! on each image, C / S over the P images
+  !===================================================================!
+
+  function move_time_integrand(this, image) result(f)
+    class(move_time)  , intent(in) :: this
+    type(ranked_image), intent(in) :: image
+    type(continuous_field)         :: f
+    f = image % omega % coordinate('C') / (this % steps * real(image % P, dp))
+  end function move_time_integrand
+
+  function move_time_description(this, program, machine) result(text)
+    class(move_time)    , intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
+    character(len=:), allocatable    :: text
+    character(len=48)                :: line
+    write(line, '(a,f0.2)') 'move time, C / S, S = ', this % steps
+    text = trim(line)
+  end function move_time_description
+
+  !===================================================================!
   ! The time of each image's links in the move at most the bound, on
-  ! every image: alpha d_r K + beta b B_r - T <= 0
+  ! every image: alpha d_r K + beta b B_r - C <= 0
   !===================================================================!
 
   logical function link_restricts_image(this, image)
@@ -1960,8 +2046,11 @@ contains
     call moved_by_image(image, this % before, sent, received)
     c = continuous_residual(image % omega % design(), &
          &                  [image % machine % latency * this % partners(image % r) * image % omega % coordinate('K') &
-         &                   + image % machine % time_to_move(image % program % moved) * larger_field(sent, received) &
-         &                   - image % omega % coordinate('T')], inequality=.true.)
+         &                   + image % machine % time_to_move(image % program % moved) * sent &
+         &                   - image % omega % coordinate('C'), &
+         &                   image % machine % latency * this % partners(image % r) * image % omega % coordinate('K') &
+         &                   + image % machine % time_to_move(image % program % moved) * received &
+         &                   - image % omega % coordinate('C')], inequality=.true.)
   end function link_constraint_function
 
   function link_multiplier_name(this, image) result(text)
@@ -1977,7 +2066,7 @@ contains
     type(machine_supply), intent(in) :: machine
     character(len=:), allocatable    :: text
     character(len=112)               :: line
-    write(line, '(a,es9.2,a,es9.2,a,*(i0,1x))') 'link time, alpha d_r K + beta b B_r <= T, alpha = ', machine % latency, &
+    write(line, '(a,es9.2,a,es9.2,a,*(i0,1x))') 'link time, alpha d_r K + beta b B_r <= C, alpha = ', machine % latency, &
          & ', beta b = ', machine % time_to_move(program % moved), ', d_r = ', this % partners
     text = trim(line)
   end function link_description

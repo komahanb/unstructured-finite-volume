@@ -228,9 +228,12 @@ contains
        chosen  = solutions(r) % fields([label])
        time(r) = -chosen % value(chosen % num_points(), 1)
        do k = 1, size(solutions(r) % name)
+          ! a multiplier of several components is named once a component,
+          ! and read once, all its components together
           if (index(solutions(r) % name(k), 'mu_') /= 1) cycle
+          if (any(solutions(r) % name(1:k - 1) == solutions(r) % name(k))) cycle
           chosen = solutions(r) % fields([solutions(r) % name(k)])
-          mu(r)  = mu(r) + chosen % value(1, 1)
+          mu(r)  = mu(r) + sum(chosen % value(1, :))
        end do
     end do
 

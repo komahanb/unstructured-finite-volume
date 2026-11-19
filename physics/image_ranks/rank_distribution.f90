@@ -71,7 +71,7 @@ program rank_distribution
        &                               makespan, exchange_volume, migration_cost, phase_energy, &
        &                               pinned_cut, memory_capacity, undivided_body, absent_image, &
        &                               image_time, power_cap, round_count, link_time, transit_memory, round_bound, &
-       &                               partners_in_move
+       &                               partners_in_move, move_bound, move_time
   use distribution_inputs     , only : physics_lagrangian, solver_lagrangian, hardware_lagrangian
   use distribution_lagrangian , only : partition_lagrangian
 
@@ -179,17 +179,17 @@ program rank_distribution
   ! cuts 240, 480 pinned, alpha = 1000 and beta = 0.5 a byte, b = 8
   ! bytes a degree of freedom: image 1 sends 60 to image 2, image 2
   ! receives them and sends 80 to image 3, the partners 1, 2, 1. With
-  ! ample memory one round, T = alpha 2 + 4 80 = 2320, the bottleneck
+  ! ample memory one round, C = alpha 2 + 4 80 = 2320, the bottleneck
   ! image 2; with the memory of image 3 at 960, its free memory 320 of
-  ! the 640 bytes it receives, K = 2, T = 4320 and mu_transit_3 =
+  ! the 640 bytes it receives, K = 2, C = 4320 and mu_transit_3 =
   ! alpha 2 / 320 = 6.25
   given  = [300.0_dp, 560.0_dp]
   chosen = [240.0_dp, 480.0_dp]
   L_rho = partition_lagrangian('a move, ample memory', physics_lagrangian(demand), &
        &                       hardware_lagrangian(machine_supply(speed=unit_speeds(3), memory=[(1.0e6_dp, k = 1, 3)], &
        &                                                          latency=1000.0_dp, byte_time=0.5_dp)), &
-       &                       designs=[any_design(time_bound()), any_design(round_count())], &
-       &                       objectives=[any_objective(makespan())], &
+       &                       designs=[any_design(move_bound()), any_design(round_count())], &
+       &                       objectives=[any_objective(move_time())], &
        &                       constraints=[any_constraint(pinned_cut(cut=1, at=chosen(1))), &
        &                                    any_constraint(pinned_cut(cut=2, at=chosen(2))), &
        &                                    any_constraint(link_time(before=given, partners=partners_in_move(given, chosen, N))), &
@@ -198,11 +198,33 @@ program rank_distribution
   L_rho = partition_lagrangian('a move, tight memory', physics_lagrangian(demand), &
        &                       hardware_lagrangian(machine_supply(speed=unit_speeds(3), memory=[2000.0_dp, 2000.0_dp, 960.0_dp], &
        &                                                          latency=1000.0_dp, byte_time=0.5_dp)), &
-       &                       designs=[any_design(time_bound()), any_design(round_count())], &
-       &                       objectives=[any_objective(makespan())], &
+       &                       designs=[any_design(move_bound()), any_design(round_count())], &
+       &                       objectives=[any_objective(move_time())], &
        &                       constraints=[any_constraint(pinned_cut(cut=1, at=chosen(1))), &
        &                                    any_constraint(pinned_cut(cut=2, at=chosen(2))), &
        &                                    any_constraint(link_time(before=given, partners=partners_in_move(given, chosen, N))), &
+       &                                    any_constraint(transit_memory(before=given)), any_constraint(round_bound())])
+  call L_rho % minimize(against=chosen)
+
+  ! the move within the partition: the cuts free, the step's makespan T
+  ! and the move's time C over the S = 6 steps the partition serves,
+  ! beside the load energy E of the uniform distribution. Raising the
+  ! first cut by d and the second by 2 d from 240, 480 lengthens the
+  ! step by d / c, adds 3 d^2 / c to E, and shortens image 2's sending
+  ! by 2 d, of beta b = 4 a degree of freedom, so that the move is
+  ! stationary at d = (2 beta b c / S - 1) / 6 = 1 / 18: the cuts
+  ! 240.0556, 480.1111, T = 240.0556, C = 2319.5556, the times of
+  ! images 1 and 2 equal, mu_link_2 = 1 / S and mu_rounds = 2 alpha / S
+  chosen = [240.0_dp + 1.0_dp / 18.0_dp, 480.0_dp + 2.0_dp / 18.0_dp]
+  L_rho = partition_lagrangian('the move within the partition', physics_lagrangian(demand), &
+       &                       hardware_lagrangian(machine_supply(speed=unit_speeds(3), memory=[(1.0e6_dp, k = 1, 3)], &
+       &                                                          latency=1000.0_dp, byte_time=0.5_dp)), &
+       &                       solver=solver_lagrangian('synchronized', designs=[any_design(time_bound())], &
+       &                                                objectives=[any_objective(makespan())], &
+       &                                                constraints=[any_constraint(image_time())]), &
+       &                       designs=[any_design(move_bound()), any_design(round_count())], &
+       &                       objectives=[any_objective(move_time(steps=6.0_dp))], &
+       &                       constraints=[any_constraint(link_time(before=given, partners=partners_in_move(given, chosen, N))), &
        &                                    any_constraint(transit_memory(before=given)), any_constraint(round_bound())])
   call L_rho % minimize(against=chosen)
 

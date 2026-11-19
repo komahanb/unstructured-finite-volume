@@ -141,6 +141,8 @@ module operation_differential
      procedure :: domain => operator_domain
      procedure :: apply  => operator_apply
 
+     procedure, private, non_overridable :: compiled_map
+     procedure, private, non_overridable :: read_values
   end type differential_operator
 
   interface differential_operator
@@ -742,7 +744,7 @@ contains
        error stop trim(message)
     end if
 
-    a = compiled_map(operator, input_graph, enters_on_edges=.false.)
+    a = operator % compiled_map(input_graph, enters_on_edges=.false.)
 
     compiled = stencil(a % rows, a % cols, a % weights, &
          & a % constants, label=operator % name())
@@ -798,9 +800,9 @@ contains
     ! The input: vertex values first; on the vertex landing an edge
     ! field is also valid and enters at the incidence step
     enters_on_edges = .false.
-    call read_values(this, inputs, input_graph, .false., nv, q, nc)
+    call this % read_values(inputs, input_graph, .false., nv, q, nc)
     if (nc == 0 .and. this % landing == SIDE_VERTEX) then
-       call read_values(this, inputs, input_graph, .true., ne, q, nc)
+       call this % read_values(inputs, input_graph, .true., ne, q, nc)
        enters_on_edges = nc > 0
     end if
 
@@ -816,7 +818,7 @@ contains
 
     ! The map compiled once, and applied to every component at once
     y = spread(0.0_dp, 1, nout * max(nc, 1))
-    if (nc >= 1) y = affine_product(compiled_map(this, input_graph, enters_on_edges), q, nc)
+    if (nc >= 1) y = affine_product(this % compiled_map(input_graph, enters_on_edges), q, nc)
 
     call out % set_real_vector(y)
 

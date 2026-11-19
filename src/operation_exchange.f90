@@ -254,6 +254,12 @@ module operation_exchange
      procedure :: rows_summed
      procedure :: rows_completed
 
+     procedure, private, non_overridable :: shared_moved
+     procedure, private, non_overridable :: global_refreshed
+     procedure, private, non_overridable :: part_in_whole
+     procedure, non_overridable :: state_summed_rows
+     procedure, private, non_overridable :: passed_terms
+     procedure, private, non_overridable :: owned_here
   end type exchange
 
   interface exchange
@@ -802,8 +808,8 @@ contains
        c1 = colours(1)
        c2 = colours(2)
     end if
-    call shared_moved(this, x, c1, c2, sums=.false.)
-    call global_refreshed(this, x, c1, c2)
+    call this % shared_moved(x, c1, c2, sums=.false.)
+    call this % global_refreshed(x, c1, c2)
     if (present(summed_into)) call this % add_summed_rows(x, summed_into, factor)
 
   end subroutine gather
@@ -935,7 +941,7 @@ contains
        local = whole
        return
     end if
-    call disassemble % apply(whole, into=part_data, connectivity=part_in_whole(this))
+    call disassemble % apply(whole, into=part_data, connectivity=this % part_in_whole())
     select type (part_data)
     type is (stored_field)
        local = part_data
@@ -998,7 +1004,7 @@ contains
     ! Of a part, its points in the whole's, one for a point it owns and
     ! zero for its halo; of the whole, its unknowns onto themselves
     if (allocated(this % whole_index)) then
-       allocate(along, source=part_in_whole(this))
+       allocate(along, source=this % part_in_whole())
        parts = along % domain()
        owned = merge(1.0_dp, 0.0_dp, parts % owners(this % image) == this % image)
     else
@@ -1042,11 +1048,11 @@ contains
     logical, allocatable            :: owned_row(:)
     integer                         :: e
 
-    owned_row = owned_here(this, rows)
+    owned_row = this % owned_here(rows)
     if (present(summed)) then
        summed_rows = listed_set_representation(summed)
        do e = 1, size(rows)
-          if (owned_row(e) .and. summed_rows % has(rows(e))) owned_row(e) = owned_here(this, columns(e))
+          if (owned_row(e) .and. summed_rows % has(rows(e))) owned_row(e) = this % owned_here(columns(e))
        end do
     end if
     part_rows    = places(this, pack(rows, owned_row))
@@ -1101,7 +1107,7 @@ contains
     ! The terms of the owned rows in the columns of the halo, each to
     ! the owner of its column, by its whole unknowns; and the terms of
     ! this image's columns in the rows of its neighbours' halos
-    call passed_terms(this, this % entry_owner(pack(columns, passed)), &
+    call this % passed_terms(this % entry_owner(pack(columns, passed)), &
          & this % whole_index(pack(rows, passed)), this % whole_index(pack(columns, passed)), &
          & pack(weights, passed), passed_row, passed_column, passed_weight)
 
@@ -1151,7 +1157,7 @@ contains
     ! The terms of the halo's rows, each to the owner of its row, by its
     ! whole unknowns; and the terms of this image's rows its neighbours
     ! form
-    call passed_terms(this, this % entry_owner(pack(rows, .not. stated)), &
+    call this % passed_terms(this % entry_owner(pack(rows, .not. stated)), &
          & this % whole_index(pack(rows, .not. stated)), this % whole_index(pack(columns, .not. stated)), &
          & pack(weights, .not. stated), passed_row, passed_column, passed_weight)
     rows    = [pack(rows, stated), places(this, passed_row)]
@@ -1190,7 +1196,7 @@ contains
 
     ! The halo's values summed into their owners, along the share of
     ! every colour
-    call shared_moved(this, r, 1, nc, sums=.true.)
+    call this % shared_moved(r, 1, nc, sums=.true.)
 
     ! The rows of the global points, every image's terms, summed by a
     ! reduction over every image into their owners'
@@ -1215,7 +1221,7 @@ contains
 
   subroutine state_summed_rows(this, summed, rows, columns, weights)
 
-    type(exchange), intent(inout) :: this
+    class(exchange), intent(inout) :: this
     integer       , intent(in)    :: summed(:), rows(:), columns(:)
     real(dp)      , intent(in)    :: weights(:)
 
@@ -1226,9 +1232,9 @@ contains
 
     summed_rows = listed_set_representation(summed)
     index_of    = [(summed_rows % local_index(rows(i)), i = 1, size(rows))]
-    this % summed_row   = merge(places(this, summed), 0, owned_here(this, summed))
+    this % summed_row   = merge(places(this, summed), 0, this % owned_here(summed))
     this % summed_whole = summed
-    from_here = index_of > 0 .and. .not. owned_here(this, rows) .and. owned_here(this, columns)
+    from_here = index_of > 0 .and. .not. this % owned_here(rows) .and. this % owned_here(columns)
     this % term_row    = order_of_summed(summed, pack(rows, from_here))
     this % term_column = places(this, pack(columns, from_here))
     this % term_weight = pack(weights, from_here)

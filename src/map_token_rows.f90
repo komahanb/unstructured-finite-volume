@@ -94,6 +94,8 @@ module map_token_rows
      procedure :: append
      procedure :: remove
 
+     procedure, private, non_overridable :: place
+     procedure, private, non_overridable :: reserve
   end type identity_rows
 
 contains
@@ -201,7 +203,7 @@ contains
     if (allocated(this % slot_row)) deallocate(this % slot_row)
     allocate(this % slot_row(num_slots), source=0)
     do at = 1, this % num_stored
-       call place(this, at)
+       call this % place(at)
     end do
 
   end subroutine reserve
@@ -263,11 +265,11 @@ contains
     if (.not. key % declared())     error stop undeclared
     if (this % position(key) /= 0) error stop duplicate
 
-    call reserve(this, this % num_stored + 1)
+    call this % reserve(this % num_stored + 1)
     this % num_stored = this % num_stored + 1
     at = this % num_stored
     this % keys(at) = key
-    call place(this, at)
+    call this % place(at)
 
   end function append
 
@@ -300,7 +302,7 @@ contains
     this % num_stored = this % num_stored - 1
     this % slot_row = 0
     do slot = 1, this % num_stored
-       call place(this, slot)
+       call this % place(slot)
     end do
 
   end subroutine remove

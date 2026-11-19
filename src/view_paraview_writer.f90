@@ -180,6 +180,8 @@ module view_paraview_writer
      procedure :: write
      procedure :: write_binary
 
+     procedure, private, non_overridable :: projected
+     procedure, private, non_overridable :: sectioned
   end type paraview_writer
 
   ! The constructors: of a mesh and padded corners, of a mesh and
@@ -441,9 +443,9 @@ contains
 
     if (sliced) then
        call require(all(cell_types == hypercube_cell), 'hypercube cells for a slice')
-       call sectioned(this, coordinates, corners, projection_axes, fixed, slice)
+       call this % sectioned(coordinates, corners, projection_axes, fixed, slice)
     else
-       call projected(this, coordinates, corners, cell_types, projection_axes)
+       call this % projected(coordinates, corners, cell_types, projection_axes)
     end if
 
   end function construct_ragged
@@ -467,7 +469,7 @@ contains
     call require(size(coordinates, 1) <= 3, 'three or fewer coordinates drawn without a slice')
     call require(all(corners % entries >= 1) .and. all(corners % entries <= size(coordinates, 2)), &
          &    'corners among the points')
-    call projected(this, coordinates, corners, cell_types, [(k, k = 1, size(coordinates, 1))])
+    call this % projected(coordinates, corners, cell_types, [(k, k = 1, size(coordinates, 1))])
 
   end function construct_cells
 
@@ -510,7 +512,7 @@ contains
 
   subroutine projected(this, coordinates, corners, cell_types, projection_axes)
 
-    type(paraview_writer), intent(inout) :: this
+    class(paraview_writer), intent(inout) :: this
     real(dp)             , intent(in)    :: coordinates(:,:)
     type(ragged)         , intent(in)    :: corners
     integer              , intent(in)    :: cell_types(:)
@@ -560,7 +562,7 @@ contains
 
   subroutine sectioned(this, coordinates, corners, projection_axes, fixed, slice)
 
-    type(paraview_writer), intent(inout) :: this
+    class(paraview_writer), intent(inout) :: this
     real(dp)             , intent(in)    :: coordinates(:,:)
     type(ragged)         , intent(in)    :: corners
     integer              , intent(in)    :: projection_axes(:)

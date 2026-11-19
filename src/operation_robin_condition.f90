@@ -92,6 +92,8 @@ module operation_robin_condition
      procedure :: boundary_values
      procedure :: boundary_relation
 
+     procedure, private, non_overridable :: face_formula
+     procedure, private, non_overridable :: denom
   end type robin_condition
 
 contains
@@ -202,7 +204,7 @@ contains
 
     call this % faces(m, sets, members)
     call measures_at(m, sets, members, delta, area)
-    call face_formula(this, delta, coefficient, q, p, values, prefactor=sign_factor * scale * area)
+    call this % face_formula(delta, coefficient, q, p, values, prefactor=sign_factor * scale * area)
 
   end subroutine coefficient_values
 
@@ -265,8 +267,8 @@ contains
     real(dp), allocatable :: delta(:)
 
     call measures_at(m, sets, members, delta)
-    call face_formula(this, delta, this % a, 0, 0, weights)
-    call face_formula(this, delta, this % c, 0, 0, values)
+    call this % face_formula(delta, this % a, 0, 0, weights)
+    call this % face_formula(delta, this % c, 0, 0, values)
 
   end subroutine boundary_relation
 
@@ -295,7 +297,7 @@ contains
     do f = 1, size(delta)
        numerator = coefficient / delta(f) ** q
        if (present(prefactor)) numerator = prefactor(f) * numerator
-       values(f) = numerator / (delta(f) ** p * denom(this, delta(f)))
+       values(f) = numerator / (delta(f) ** p * this % denom(delta(f)))
     end do
 
   end subroutine face_formula

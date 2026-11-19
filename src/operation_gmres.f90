@@ -79,6 +79,7 @@ module operation_gmres
      procedure :: storage_entries => gmres_storage_entries
      procedure :: solve
 
+     procedure, private, non_overridable :: preconditioned
   end type gmres
 
   ! A GMRES stated by its preconditioner and its options
@@ -280,7 +281,7 @@ contains
           ! unrotated subdiagonal is retained separately: the rotations
           ! overwrite its entry, and both the next basis vector and the
           ! breakdown test need the unrotated value.
-          call preconditioned(this, basis(:, j), z, direction_admissible)
+          call this % preconditioned(basis(:, j), z, direction_admissible)
           if (.not. direction_admissible) then
              call this % record_result(unpreconditioned, outer - 1, SOLVE_INNER_FAILED)
              achieved = unpreconditioned
@@ -346,7 +347,7 @@ contains
           z(:owned) = z(:owned) + y(i) * basis(:owned, i)
        end do
        deallocate(y)
-       call preconditioned(this, z, w, direction_admissible)
+       call this % preconditioned(z, w, direction_admissible)
        if (.not. direction_admissible) then
           call this % record_result(unpreconditioned, outer - 1, SOLVE_INNER_FAILED)
           achieved = unpreconditioned

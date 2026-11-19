@@ -90,6 +90,10 @@ module view_expression
      procedure :: brackets
      procedure :: digraph
 
+     procedure, private, non_overridable :: tree_lines
+     procedure, private, non_overridable :: drawn
+     procedure, private, non_overridable :: infix
+     procedure, private, non_overridable :: bracketed
   end type expression_view
 
   interface expression_view
@@ -386,7 +390,7 @@ contains
     character(len=:)      , allocatable :: text
 
     text = ''
-    call tree_lines(this, size(this % v), '', '', '', text)
+    call this % tree_lines(size(this % v), '', '', '', text)
     text = text(1:len(text) - 1)
 
   end function tree
@@ -410,10 +414,10 @@ contains
     write(column, '(i4,2x)') i
     text = text // column // prefix // branch // this % label(i) % str // new_line('a')
     if (this % v(i) % second > 0) then
-       call tree_lines(this, this % v(i) % first,  continuation, '├── ', continuation // '│   ', text)
-       call tree_lines(this, this % v(i) % second, continuation, '└── ', continuation // '    ', text)
+       call this % tree_lines(this % v(i) % first,  continuation, '├── ', continuation // '│   ', text)
+       call this % tree_lines(this % v(i) % second, continuation, '└── ', continuation // '    ', text)
     else if (this % v(i) % first > 0) then
-       call tree_lines(this, this % v(i) % first,  continuation, '└── ', continuation // '    ', text)
+       call this % tree_lines(this % v(i) % first,  continuation, '└── ', continuation // '    ', text)
     end if
 
   end subroutine tree_lines
@@ -433,7 +437,7 @@ contains
     character(len=3), allocatable :: cells(:,:)
     integer                       :: centre, r, c, n
 
-    call drawn(this, size(this % v), cells, centre)
+    call this % drawn(size(this % v), cells, centre)
     text = ''
     do r = 1, size(cells, 1)
        do c = 1, size(cells, 2)
@@ -488,7 +492,7 @@ contains
     end if
 
     if (this % v(i) % second == 0) then
-       call drawn(this, this % v(i) % first, below, cl)
+       call this % drawn(this % v(i) % first, below, cl)
        start  = cl - (len(text) - 1) / 2
        offset = max(0, 1 - start)
        w = max(size(below, 2), start + len(text) - 1) + offset
@@ -504,8 +508,8 @@ contains
        return
     end if
 
-    call drawn(this, this % v(i) % first,  left,  cl)
-    call drawn(this, this % v(i) % second, right, cr)
+    call this % drawn(this % v(i) % first,  left,  cl)
+    call this % drawn(this % v(i) % second, right, cr)
     wl = size(left, 2)
     wr = size(right, 2)
     hl = size(left, 1)
@@ -561,7 +565,7 @@ contains
     class(expression_view), intent(in)  :: this
     character(len=:)      , allocatable :: text
 
-    text = infix(this, size(this % v), 0)
+    text = this % infix(size(this % v), 0)
 
   end function formula
 
@@ -590,32 +594,32 @@ contains
        level = 0
        text  = operator
        if (this % v(i) % second > 0) then
-          first  = infix(this, this % v(i) % first, 0)
-          second = infix(this, this % v(i) % second, 0)
+          first  = this % infix(this % v(i) % first, 0)
+          second = this % infix(this % v(i) % second, 0)
           text   = first // operator // ' ' // second
        else if (this % v(i) % first > 0) then
-          first = infix(this, this % v(i) % first, 2)
+          first = this % infix(this % v(i) % first, 2)
           text  = operator // ' ' // first
        else
           level = 5
        end if
     case (VERTEX_FUNCTION, VERTEX_DERIVATIVE)
        level = 4
-       first = infix(this, this % v(i) % first, 0)
+       first = this % infix(this % v(i) % first, 0)
        text  = operator // '(' // first // ')'
     case (VERTEX_INTEGER_POWER, VERTEX_REAL_POWER)
        level = 3
-       first = infix(this, this % v(i) % first, 4)
+       first = this % infix(this % v(i) % first, 4)
        text  = first // operator
     case (VERTEX_PRODUCT, VERTEX_QUOTIENT)
        level  = 2
-       first  = infix(this, this % v(i) % first, 2)
-       second = infix(this, this % v(i) % second, merge(3, 2, this % v(i) % kind == VERTEX_QUOTIENT))
+       first  = this % infix(this % v(i) % first, 2)
+       second = this % infix(this % v(i) % second, merge(3, 2, this % v(i) % kind == VERTEX_QUOTIENT))
        text   = first // operator // second
     case default
        level  = 1
-       first  = infix(this, this % v(i) % first, 1)
-       second = infix(this, this % v(i) % second, merge(2, 1, this % v(i) % kind == VERTEX_DIFFERENCE))
+       first  = this % infix(this % v(i) % first, 1)
+       second = this % infix(this % v(i) % second, merge(2, 1, this % v(i) % kind == VERTEX_DIFFERENCE))
        text   = first // ' ' // operator // ' ' // second
     end select
     if (level < above) text = '(' // text // ')'
@@ -632,7 +636,7 @@ contains
     class(expression_view), intent(in)  :: this
     character(len=:)      , allocatable :: text
 
-    text = bracketed(this, size(this % v))
+    text = this % bracketed(size(this % v))
 
   end function brackets
 
@@ -650,11 +654,11 @@ contains
 
     text = '[' // this % label(i) % str
     if (this % v(i) % first > 0) then
-       operand = bracketed(this, this % v(i) % first)
+       operand = this % bracketed(this % v(i) % first)
        text = text // ' ' // operand
     end if
     if (this % v(i) % second > 0) then
-       operand = bracketed(this, this % v(i) % second)
+       operand = this % bracketed(this % v(i) % second)
        text = text // ' ' // operand
     end if
     text = text // ']'

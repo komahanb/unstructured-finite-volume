@@ -112,6 +112,7 @@ module operation_gauss_seidel
      procedure :: storage_entries => gauss_seidel_storage_entries
      procedure :: solve
 
+     procedure, private, non_overridable :: subtracted_columns
   end type gauss_seidel
 
   ! A Gauss-Seidel iteration stated by its sweeps
@@ -390,7 +391,7 @@ contains
             ! This image's increments of this colour subtracted at once,
             ! and stored until they are sent
             associate (columns => ordered(first(col):first(col + 1) - 1))
-              call subtracted_columns(this, columns, dx, rs)
+              call this % subtracted_columns(columns, dx, rs)
               pending(columns) = dx(columns)
               dx(columns) = 0.0_dp
             end associate
@@ -402,7 +403,7 @@ contains
                call this % distribution % gather(pending, colours=[since, col], summed_into=rs, factor=-1.0_dp)
                associate (received => halo(halo_first(since):halo_first(col + 1) - 1), &
                     &     sent     => ordered(first(since):first(col + 1) - 1))
-                 call subtracted_columns(this, received, pending, rs)
+                 call this % subtracted_columns(received, pending, rs)
                  pending(received) = 0.0_dp
                  pending(sent)     = 0.0_dp
                end associate

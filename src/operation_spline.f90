@@ -154,6 +154,11 @@ module operation_spline
      procedure :: position_at
      procedure :: refined
 
+     procedure, private, non_overridable :: span_indices
+     procedure, private, non_overridable :: functions_of
+     procedure, private, non_overridable :: point_jets
+     procedure, private, non_overridable :: tensor_derivative
+     procedure, private, non_overridable :: tensor_jets
   end type spline_patch
 
   interface spline_patch
@@ -679,7 +684,7 @@ contains
   !===================================================================!
 
   pure function span_indices(this, e) result(s)
-    type(spline_patch), intent(in) :: this
+    class(spline_patch), intent(in) :: this
     integer           , intent(in) :: e
     integer                        :: s(3), plane
     plane = this % cells % member(FIRST_FACTOR, e)
@@ -700,12 +705,12 @@ contains
 
     integer :: s(3), knot(3), a
 
-    s    = span_indices(this, e)
+    s    = this % span_indices(e)
     knot = 0
     do a = 1, this % dimension
        knot(a) = this % axis(a) % span_knot(s(a))
     end do
-    global = functions_of(this, knot)
+    global = this % functions_of(knot)
 
   end function span_functions
 
@@ -717,7 +722,7 @@ contains
 
   pure function functions_of(this, knot) result(global)
 
-    type(spline_patch), intent(in) :: this
+    class(spline_patch), intent(in) :: this
     integer           , intent(in) :: knot(3)
     integer, allocatable           :: global(:)
 
@@ -775,7 +780,7 @@ contains
     if (size(rule % point, 1) /= d .or. size(beta, 1) /= n) then
        error stop 'operation_spline: a rule of the parameters, and the derivatives along the space of the points'
     end if
-    s    = span_indices(this, e)
+    s    = this % span_indices(e)
     knot = 0
     u    = 0.0_dp
     span = 1.0_dp
@@ -783,7 +788,7 @@ contains
        knot(a) = this % axis(a) % span_knot(s(a))
        span(a) = this % axis(a) % knot(knot(a) + 1) - this % axis(a) % knot(knot(a))
     end do
-    global = functions_of(this, knot)
+    global = this % functions_of(knot)
     allocate(weight(rule % num_points()), position(n, rule % num_points()))
     allocate(jet(size(beta, 2), size(global), rule % num_points()), t(n, d), h(n, nh))
     if (present(tangent)) allocate(tangent(n, d, rule % num_points()))
@@ -795,7 +800,7 @@ contains
        do a = 1, d
           u(a) = this % axis(a) % knot(knot(a)) + span(a) * rule % point(a, q)
        end do
-       call point_jets(this, knot, u, global, beta, set, pairs, rule % weight(q) * product(span(1:d)), weight(q), &
+       call this % point_jets(knot, u, global, beta, set, pairs, rule % weight(q) * product(span(1:d)), weight(q), &
             & position(:, q), jet(:, :, q), t, h)
        if (present(tangent)) tangent(:, :, q) = t
        if (present(curvature)) curvature(:, :, q) = h
@@ -836,10 +841,10 @@ contains
        knot(a) = this % axis(a) % span_of(u(a))
        v(a)    = u(a)
     end do
-    global = functions_of(this, knot)
+    global = this % functions_of(knot)
     allocate(jet(size(beta, 2), size(global)), position(n), t(n, d), h(n, d * (d + 1) / 2))
     set = taylor_indices(d, maxval(sum(beta, dim=1)))
-    call point_jets(this, knot, v, global, beta, set, taylor_pairs(set), 1.0_dp, weight, position, jet, t, h)
+    call this % point_jets(knot, v, global, beta, set, taylor_pairs(set), 1.0_dp, weight, position, jet, t, h)
     if (present(tangent)) tangent = t
 
   end subroutine jets_at
@@ -861,7 +866,7 @@ contains
 
   subroutine point_jets(this, knot, u, global, beta, set, pairs, rule_weight, weight, position, jet, t, h)
 
-    type(spline_patch), intent(in)  :: this
+    class(spline_patch), intent(in)  :: this
     integer              , intent(in)  :: knot(3), global(:), beta(:,:), set(:,:)
     class(correspondence), intent(in)  :: pairs
     real(dp)          , intent(in)  :: u(3), rule_weight
@@ -884,7 +889,7 @@ contains
        ders(:, 0:this % axis(a) % degree, a) = this % axis(a) % basis_jets(knot(a), u(a), 2)
     end do
     ! the tensor products, the first parameter outer
-    call tensor_jets(this, ders, n0, n1, n2)
+    call this % tensor_jets(ders, n0, n1, n2)
     ! the rational basis
     big_w  = dot_product(w, n0)
     big_w1 = 0.0_dp
@@ -928,7 +933,7 @@ contains
     end do
     allocate(taylor(size(set, 2), nl), reciprocal(size(set, 2)), shift(size(set, 2)), term(size(set, 2)))
     do k = 1, size(set, 2)
-       taylor(k, :) = tensor_derivative(this, ders, set(:, k)) / factorial_of(set(:, k))
+       taylor(k, :) = this % tensor_derivative(ders, set(:, k)) / factorial_of(set(:, k))
     end do
     ! 1 / W = (1 / W0) sum over m of (-delta)^m, delta = W / W0 - 1
     shift    = matmul(taylor, w) / dot_product(taylor(1, :), w)
@@ -996,7 +1001,7 @@ contains
 
   pure subroutine tensor_jets(this, ders, n0, n1, n2)
 
-    type(spline_patch), intent(in)  :: this
+    class(spline_patch), intent(in)  :: this
     real(dp)          , intent(in)  :: ders(0:, 0:, :)
     real(dp)          , intent(out) :: n0(:), n1(:,:), n2(:,:)
 
@@ -1004,11 +1009,11 @@ contains
 
     ! the values, then the slopes along each parameter
     d  = this % dimension
-    n0 = tensor_derivative(this, ders, [0, 0, 0])
+    n0 = this % tensor_derivative(ders, [0, 0, 0])
     do a = 1, d
        order    = 0
        order(a) = 1
-       n1(a, :) = tensor_derivative(this, ders, order)
+       n1(a, :) = this % tensor_derivative(ders, order)
     end do
 
     ! the second derivatives of each pair a <= b in turn
@@ -1019,7 +1024,7 @@ contains
           order    = 0
           order(a) = order(a) + 1
           order(b) = order(b) + 1
-          n2(k, :) = tensor_derivative(this, ders, order)
+          n2(k, :) = this % tensor_derivative(ders, order)
        end do
     end do
 
@@ -1047,8 +1052,8 @@ contains
        knot(a) = this % axis(a) % span_of(u(a))
        ders(:, 0:this % axis(a) % degree, a) = this % axis(a) % basis_jets(knot(a), u(a), 0)
     end do
-    global = functions_of(this, knot)
-    basis  = tensor_derivative(this, ders, [0, 0, 0])
+    global = this % functions_of(knot)
+    basis  = this % tensor_derivative(ders, [0, 0, 0])
 
     ! the control points combined by the rational basis
     w = this % weight(global)

@@ -387,6 +387,9 @@ module multibody_dynamics
      procedure :: draw_with
      procedure :: draw_elastic_with
      procedure :: draw
+     procedure, private, non_overridable :: joint_number
+     procedure, private, non_overridable :: restate_velocities
+     procedure, private, non_overridable :: record_owner
   end type mechanism
 
   interface mechanism
@@ -602,7 +605,7 @@ contains
     L % continuous_lagrangian = L % kinematics * law(1) + L % rates * law(2) + L % motion * law(3) &
          &                    + L % levels * law(4)
     this % body_lagrangians = [this % body_lagrangians, L]
-    call record_owner(this, OWNER_BODY, b % number, omega)
+    call this % record_owner(OWNER_BODY, b % number, omega)
 
     ! the initial data: at rest in the reference configuration but for
     ! the velocity of the centre and the rate of the rotation, stated
@@ -752,12 +755,12 @@ contains
     end do
     this % joints = [this % joints, added]
     this % joint_lagrangians = [this % joint_lagrangians, L]
-    call record_owner(this, OWNER_JOINT, size(this % joint_lagrangians), omega)
+    call this % record_owner(OWNER_JOINT, size(this % joint_lagrangians), omega)
     n = size(this % explicit) + size(conditions % explicit)
     this % rate        = reshape([this % rate, conditions % rate], [12, n])
     this % explicit    = [this % explicit, conditions % explicit]
     this % rate_bodies = reshape([this % rate_bodies, (conditions % body, k = 1, size(conditions % explicit))], [2, n])
-    call restate_velocities(this)
+    call this % restate_velocities()
 
   end subroutine joint
 
@@ -776,7 +779,7 @@ contains
 
     integer :: j, b, k, d
 
-    j = joint_number(this, joint)
+    j = this % joint_number(joint)
     b = 0
     do k = 1, 2
        if (this % joints(j) % body(k) == 0) cycle
@@ -809,7 +812,7 @@ contains
 
     integer :: j, k
 
-    j = joint_number(this, joint)
+    j = this % joint_number(joint)
     p = 0.0_dp * this % t
     associate (g => this % joints(j))
       do k = 1, size(g % condition)
@@ -1145,7 +1148,7 @@ contains
        L % continuous_lagrangian = L % deformation * law(1) + this % body_lagrangians(b % number) % motion * law(2)
     end if
     this % part_lagrangians = [this % part_lagrangians, L]
-    call record_owner(this, OWNER_PART, size(this % part_lagrangians), omega)
+    call this % record_owner(OWNER_PART, size(this % part_lagrangians), omega)
 
     ! at the first instant at rest in the body's axes and not
     ! accelerated there, so that its law of motion gives its
@@ -1185,7 +1188,7 @@ contains
   ! and its number among the owners of its kind, and the manifold the
   ! Lagrangian is stated on
   subroutine record_owner(this, kind, number, omega)
-    type(mechanism)          , intent(inout) :: this
+    class(mechanism)          , intent(inout) :: this
     integer                  , intent(in)    :: kind, number
     type(continuous_manifold), intent(in)    :: omega
     this % declared    = reshape([this % declared, kind, number], [2, size(this % declared, 2) + 1])

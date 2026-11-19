@@ -91,6 +91,7 @@ module operation_action
 
      procedure :: accepts => contract_accepts
 
+     procedure, private, non_overridable :: fix_components
   end type contract
 
   interface contract
@@ -226,6 +227,7 @@ module operation_action
      procedure, private :: bind_fields, bind_bindings
      generic   :: bind => bind_fields, bind_bindings
 
+     procedure, non_overridable :: seeded_argument
   end type operation
 
   abstract interface
@@ -264,7 +266,7 @@ contains
     end if
 
     this % value_kinds = [value_kind]
-    call fix_components(this, components)
+    call this % fix_components(components)
 
   end function create_contract
 
@@ -286,7 +288,7 @@ contains
     end if
 
     this % value_kinds = value_kinds
-    call fix_components(this, components)
+    call this % fix_components(components)
 
   end function create_contract_set
 
@@ -297,7 +299,7 @@ contains
 
   pure subroutine fix_components(this, components)
 
-    type(contract), intent(inout)        :: this
+    class(contract), intent(inout)        :: this
     integer       , intent(in), optional :: components
 
     this % components = 0

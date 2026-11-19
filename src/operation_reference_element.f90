@@ -245,6 +245,7 @@ module operation_reference_element
      procedure :: face_rule
      procedure :: face_tangents
 
+     procedure, private, non_overridable :: lattice_functionals
   end type reference_element
 
   interface reference_element
@@ -492,7 +493,7 @@ contains
     if (this % degree > 1) this % centre = sum(this % vertex, dim=2) / real(nv, dp)
 
     if (this % degree > 1) then
-       call lattice_functionals(this)
+       call this % lattice_functionals()
     else
        ! The functionals: the vertices times the multi-indices {0..r}^d,
        ! the vertex outer, the first axis outer within a vertex
@@ -605,7 +606,7 @@ contains
 
   subroutine lattice_functionals(this)
 
-    type(reference_element), intent(inout) :: this
+    class(reference_element), intent(inout) :: this
 
     real(dp), allocatable :: lobatto(:), place(:)
     integer , allocatable :: lambda(:), index(:), corner(:), triangle(:,:)

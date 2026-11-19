@@ -158,6 +158,7 @@ module operation_reduction
      procedure :: domain => reduction_domain
      procedure :: apply  => reduction_apply
 
+     procedure, private, non_overridable :: reduce_measured
   end type reduction
 
   ! Constructor. Specify the rule; the power is read only for a norm.
@@ -634,7 +635,7 @@ contains
        if (size(inputs) >= 2) then
           call bound_value(inputs, this % argument(1), values)
           call bound_value(inputs, this % argument(2), measure)
-          call reduce_measured(this, values, measure, reduced)
+          call this % reduce_measured(values, measure, reduced)
        else
           call bound_value(inputs, this % argument(1), values)
           call this % reduce(values, reduced)

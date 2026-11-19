@@ -265,6 +265,9 @@ module operation_field
      procedure :: is_coordinate
      procedure :: is_integral
 
+     procedure, private, non_overridable :: field_on_points
+     procedure, private, non_overridable :: maximum_over
+     procedure, private, non_overridable :: maximum_parts
   end type continuous_field
 
   interface continuous_field
@@ -377,6 +380,8 @@ module operation_field
      procedure :: num_components => discrete_num_components
      procedure :: instant        => discrete_instant
 
+     procedure, private, non_overridable :: jet_expansion
+     procedure, private, non_overridable :: stored_component
   end type discrete_field
 
   interface discrete_field
@@ -773,11 +778,11 @@ contains
     integer                        :: d, o
 
     if (.not. this % is_integral()) then
-       functional = field_on_points(this, solution)
+       functional = this % field_on_points(solution)
        return
     end if
     if (this % weight > 0.0_dp) then
-       total = maximum_over(this, solution)
+       total = this % maximum_over(solution)
     else
        call functional_over(this, solution, total, gradient, partial)
     end if
@@ -817,7 +822,7 @@ contains
        error stop 'operation_field: a field is evaluated on the solution of a residual, which stores the jet &
             &at every point'
     end if
-    expanded = jet_expansion(solution)
+    expanded = solution % jet_expansion()
     designs  = expanded % values()
     allocate(values(size(solution % jet, 2), size(this % component)))
     allocate(names(size(this % component)))
@@ -891,7 +896,7 @@ contains
        ! of the smooth maximum m + log(I) / rho: the differential of I
        ! over rho I, and along each expansion the derivative of that
        ! quotient, I's own derivative read in its value's column
-       call maximum_parts(this, solution, m, total, gradient, partial, density)
+       call this % maximum_parts(solution, m, total, gradient, partial, density)
        scale = 1.0_dp / (this % weight * total(1))
        if (present(density)) density = density * scale
        gradient(:, :, 0) = gradient(:, :, 0) * scale
@@ -1029,7 +1034,7 @@ contains
     else
        stride   = size(solution % jet, 1)
        nnodes   = size(solution % jet, 2)
-       expanded = jet_expansion(solution)
+       expanded = solution % jet_expansion()
     end if
     order  = expanded % order
     values = expanded % values()
@@ -1505,7 +1510,7 @@ contains
     real(dp), allocatable :: gradient(:,:,:), partial(:,:)
     real(dp)              :: m
 
-    call maximum_parts(this, solution, m, total, gradient, partial)
+    call this % maximum_parts(solution, m, total, gradient, partial)
     total(2:) = total(2:) / (this % weight * total(1))
     total(1)  = m + log(total(1)) / this % weight
 
@@ -1526,7 +1531,7 @@ contains
     real(dp), allocatable :: total(:), gradient(:,:,:), partial(:,:)
 
     if (.not. this % weight > 0.0_dp) error stop 'operation_field: a peak is of a smooth maximum'
-    call maximum_parts(this, solution, m, total, gradient, partial)
+    call this % maximum_parts(solution, m, total, gradient, partial)
 
   end function maximum_peak
 
@@ -1635,7 +1640,7 @@ contains
 
   function jet_expansion(this) result(expanded)
 
-    type(discrete_field), intent(in) :: this
+    class(discrete_field), intent(in) :: this
     type(expansion)                  :: expanded
 
     real(dp), allocatable :: seed(:)
@@ -1851,7 +1856,7 @@ contains
           error stop 'operation_field: a multi-index names the coordinates of time and space before those of &
                &the design'
        end if
-       d = stored_component(this, along(1:m))
+       d = this % stored_component(along(1:m))
        if (m < size(along)) d = d % derivative(along(m + 1:))
        return
     end if
@@ -1867,7 +1872,7 @@ contains
        error stop 'operation_field: the derivative along the design is read from the solution of a &
             &residual discretized with an expansion along the design'
     end if
-    expanded = jet_expansion(this)
+    expanded = this % jet_expansion()
     order = expanded % order
     npts  = size(this % value, 1)
     seed  = seed_of(along(1))

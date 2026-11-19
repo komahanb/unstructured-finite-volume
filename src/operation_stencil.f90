@@ -97,6 +97,7 @@ module operation_stencil
      procedure :: row_product
      procedure :: diagonal_blocks
 
+     procedure, private, non_overridable :: accumulate_edges
   end type stencil
 
   !-------------------------------------------------------------------!
@@ -459,7 +460,7 @@ contains
 
     if (present(inputs)) then
        call bound_real_vector(inputs, this % argument(1), q)
-       call accumulate_edges(this, q, y)
+       call this % accumulate_edges(q, y)
     end if
 
     image = typed_field_domain(input_graph % vertex_set(), input_graph % num_vertices())
@@ -707,7 +708,7 @@ contains
     call variations(1) % direction(v)
     allocate(y(this % pattern % num_vertices()))
     y = 0.0_dp
-    call accumulate_edges(this, v, y)
+    call this % accumulate_edges(v, y)
 
     image = typed_field_domain(input_graph % vertex_set(), input_graph % num_vertices())
     out   = image % real_field(this % name(), y)

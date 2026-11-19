@@ -332,6 +332,9 @@ module operation_driver
      procedure :: expired_at              ! released_at with the step's outputs nothing reads
      procedure, private :: neighbourhood
 
+     procedure, private, non_overridable :: scheduled
+     procedure, private, non_overridable :: applied_at
+     procedure, private, non_overridable :: completed
   end type driver
 
   interface driver
@@ -363,7 +366,7 @@ contains
             &', reverse
        error stop trim(message)
     end if
-    call scheduled(this)
+    call this % scheduled()
     call this % declare_arguments(rule % num_arguments(), rule % contracts())
 
   end function driven_by
@@ -839,8 +842,8 @@ contains
     ! nothing, but the arcs entering it are reads like any other, so a
     ! datum's last reader may be located there and the lifetimes must
     ! be resolved at this step as well.
-    if (allocated(rule)) call applied_at(this, input_graph, v, rule)
-    call completed(this, k)
+    if (allocated(rule)) call this % applied_at(input_graph, v, rule)
+    call this % completed(k)
     if (present(executed)) executed = v
 
   end subroutine advance
@@ -875,8 +878,8 @@ contains
     rule % vertex = v
     call this % neighbourhood(FIRST_PART, v, .true., rule % reads)
     if (rule % num_arguments() /= size(rule % reads)) call rule % declare_arguments(size(rule % reads))
-    call applied_at(this, input_graph, v, rule)
-    call completed(this, k)
+    call this % applied_at(input_graph, v, rule)
+    call this % completed(k)
     if (present(executed)) executed = v
 
   end subroutine advance_with

@@ -98,6 +98,7 @@ module operation_family
      procedure, private :: chain_equal
      generic :: operator(==) => chain_equal
 
+     procedure, private, non_overridable :: chain_enrichment
   end type chain
 
   interface chain
@@ -153,6 +154,9 @@ module operation_family
      procedure, private :: family_equal
      generic :: operator(==) => family_equal
 
+     procedure, private, non_overridable :: require_newmark_equation
+     procedure, private, non_overridable :: family_enrichment
+     procedure, private, non_overridable :: tableau_order
   end type family
 
 contains
@@ -323,7 +327,7 @@ contains
     class(family), intent(in) :: this
     integer      , intent(in) :: equation_degree
 
-    call require_newmark_equation(this, equation_degree)
+    call this % require_newmark_equation(equation_degree)
     select case (this % geometry)
     case (FAMILY_ADAMS)
        family_history_depth = max(this % order - 1, 1)
@@ -349,7 +353,7 @@ contains
     case (FAMILY_ADAMS, FAMILY_BDF)
        family_accuracy = this % order
     case (FAMILY_DIRK)
-       family_accuracy = tableau_order(this)
+       family_accuracy = this % tableau_order()
     case default
        family_accuracy = merge(2, 1, this % gamma == 0.5_dp)
     end select
@@ -384,7 +388,7 @@ contains
     class(family), intent(in) :: this
     integer      , intent(in) :: equation_degree
 
-    call require_newmark_equation(this, equation_degree)
+    call this % require_newmark_equation(equation_degree)
     family_primary_degree = merge(0, equation_degree, this % geometry == FAMILY_BDF)
 
   end function family_primary_degree
@@ -558,7 +562,7 @@ contains
 
     integer :: i
 
-    call require_newmark_equation(this, equation_degree)
+    call this % require_newmark_equation(equation_degree)
     select case (this % geometry)
     case (FAMILY_ADAMS)
        if (head_degree < 0 .or. head_degree >= equation_degree) then
@@ -1272,7 +1276,7 @@ contains
        end if
        enriched = bdf_family(this % order + 1)
     case (FAMILY_DIRK)
-       enriched = dirk_of_order(tableau_order(this) + 1)
+       enriched = dirk_of_order(this % tableau_order() + 1)
     case default
        error stop 'operation_family: Newmark has no enrichment of its own geometry'
     end select
@@ -1293,7 +1297,7 @@ contains
 
     allocate(enriched % scheme(size(this % scheme)))
     do b = 1, size(this % scheme)
-       enriched % scheme(b) = family_enrichment(this % scheme(b))
+       enriched % scheme(b) = this % scheme(b) % family_enrichment()
     end do
     enriched % from = this % from
 

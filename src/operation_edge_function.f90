@@ -72,6 +72,7 @@ module operation_edge_function
      procedure :: partial_action => edge_partial_action
      procedure :: declare_edge_arguments
 
+     procedure, private, non_overridable :: full_terms
   end type edge_function
 
   abstract interface
@@ -206,7 +207,7 @@ contains
     end if
     call bound_integer_vector(inputs, this % argument(2), tail_degree)
     call bound_integer_vector(inputs, this % argument(3), head_degree)
-    call full_terms(this, input_graph, dt, tail_degree, head_degree, output)
+    call this % full_terms(input_graph, dt, tail_degree, head_degree, output)
 
   end subroutine edge_partial_action
 

@@ -143,6 +143,13 @@ module operation_isogeometric
      procedure :: face_quadrature
      procedure :: chart_face
 
+     procedure, private, non_overridable :: patch_face
+     procedure, private, non_overridable :: patch_intersection
+     procedure, private, non_overridable :: contained_faces
+     procedure, private, non_overridable :: combined
+     procedure, private, non_overridable :: combined_nodes
+     procedure, private, non_overridable :: shares_faces
+     procedure, private, non_overridable :: require_points
   end type isogeometric
 
   interface isogeometric
@@ -206,7 +213,7 @@ contains
          & this % retained)
     do b = 1, size(patches)
        do e = 1, patches(b) % num_cells()
-          nodes = combined_nodes(this, b, patches(b) % span_functions(e))
+          nodes = this % combined_nodes(b, patches(b) % span_functions(e))
           this % width = max(this % width, size(nodes))
        end do
     end do
@@ -302,14 +309,14 @@ contains
          end do
        end associate
     end do
-    if (order > this % smoothness .and. shares_faces(this)) then
+    if (order > this % smoothness .and. this % shares_faces()) then
        write(message,'(a,i0,a,i0,a)') 'operation_isogeometric: the law reads the derivatives of the order ', order, &
             & ' across the cells; patches joined at their shared control points are C^', this % smoothness, &
             & ' across the faces they share, isogeometric(patches, smoothness) and control_points(patches, &
             &smoothness) of the law''s order'
        error stop trim(message)
     end if
-    call require_points(this, cells)
+    call this % require_points(cells)
     n  = size(this % patches(1) % point, 1)
     d  = this % patches(1) % dimension
     nl = this % width
@@ -343,7 +350,7 @@ contains
        do c = 1, this % patches(b) % num_cells()
           call this % patches(b) % mapped(c, rule, beta, weight, position, jet, global)
           e = e + 1
-          call combined(this, b, global, jet, nodes, jets)
+          call this % combined(b, global, jet, nodes, jets)
           m = size(nodes)
           set % node(1:m, e)      = nodes
           set % node(m + 1:, e)   = nodes(1)
@@ -431,8 +438,8 @@ contains
     integer , allocatable :: local(:,:), global(:), axis(:), face_end(:), patch_of(:), combination(:)
     integer               :: k, a, b, nl, index(3), m, row
 
-    call require_points(this, cells)
-    call contained_faces(this, on_face, local, axis, face_end, patch_of)
+    call this % require_points(cells)
+    call this % contained_faces(on_face, local, axis, face_end, patch_of)
     nl = this % width
     allocate(rows(size(on_face)), nodes(nl, size(on_face)), weights(size(beta, 2), nl, size(on_face)))
     weights = 0.0_dp
@@ -451,7 +458,7 @@ contains
             u(a) = g(index(a))
          end do
          call patch % jets_at(u, beta, jet, global)
-         call combined(this, b, global, reshape(jet, [size(jet, 1), size(jet, 2), 1]), combination, jets)
+         call this % combined(b, global, reshape(jet, [size(jet, 1), size(jet, 2), 1]), combination, jets)
          m = size(combination)
          nodes(1:m, k)      = combination
          nodes(m + 1:, k)   = combination(1)
@@ -503,7 +510,7 @@ contains
     integer               :: b, k, codim
 
     associate (u1 => order); end associate
-    call require_points(this, cells)
+    call this % require_points(cells)
     codim = 1
     if (present(codimension)) codim = codimension
     allocate(pieces(0))
@@ -518,7 +525,7 @@ contains
           end if
           index = reshape([(this % patches(b) % net_indices(local_of(k)), k = 1, size(local_of))], [3, size(local_of)])
           if (.not. contains_intersection(this % patches(b), index, codim)) cycle
-          pieces = [pieces, patch_intersection(this, b, index, derivatives, codim)]
+          pieces = [pieces, this % patch_intersection(b, index, derivatives, codim)]
           ! a corner, the first patch's
           if (codim == this % patches(b) % dimension) exit
        end do
@@ -529,13 +536,13 @@ contains
        set = joined(pieces, derivatives)
        return
     end if
-    call contained_faces(this, on_face, local, axis, face_end, patch_of, whole)
+    call this % contained_faces(on_face, local, axis, face_end, patch_of, whole)
     do b = 1, size(this % patches)
        if (.not. any(patch_of == b)) cycle
        if (whole(b)) then
-          pieces = [pieces, patch_face(this, b, axis(b), face_end(b), derivatives)]
+          pieces = [pieces, this % patch_face(b, axis(b), face_end(b), derivatives)]
        else
-          pieces = [pieces, patch_face(this, b, axis(b), face_end(b), derivatives, this % retained(on_face))]
+          pieces = [pieces, this % patch_face(b, axis(b), face_end(b), derivatives, this % retained(on_face))]
        end if
     end do
     set = joined(pieces, derivatives)
@@ -692,7 +699,7 @@ contains
                call patch % jets_at(u, beta, jet, global, tangent)
                call conormal(tangent, e_face, -real(inward, dp) * tangent(:, axis), measure, normal(1:n))
                ns = ns + 1
-               call combined(this, b, global, reshape(jet, [size(jet, 1), size(jet, 2), 1]), nodes, jets)
+               call this % combined(b, global, reshape(jet, [size(jet, 1), size(jet, 2), 1]), nodes, jets)
                m  = size(nodes)
                set % node(1:m, ns)      = nodes
                set % node(m + 1:, ns)   = nodes(1)
@@ -813,7 +820,7 @@ contains
       set % normal = 0.0_dp
       do q = 1, ns
          call patch % jets_at(sites(:, q), beta, jet, global, tangent)
-         call combined(this, b, global, reshape(jet, [size(jet, 1), size(jet, 2), 1]), nodes, jets)
+         call this % combined(b, global, reshape(jet, [size(jet, 1), size(jet, 2), 1]), nodes, jets)
          set % node(1:size(nodes), q)  = nodes
          set % node(size(nodes) + 1:, q) = nodes(1)
          set % weight(1, q)      = lengths(q)
@@ -1011,7 +1018,7 @@ contains
 
     integer :: i, e, g, j
 
-    nodes = combined_nodes(this, b, local)
+    nodes = this % combined_nodes(b, local)
     allocate(jets(size(jet, 1), size(nodes), size(jet, 3)), source=0.0_dp)
     do i = 1, size(local)
        g = this % global(local(i), b)

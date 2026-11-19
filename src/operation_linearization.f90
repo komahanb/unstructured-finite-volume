@@ -67,6 +67,7 @@ module operation_linearization
      procedure, private :: freeze_inputs
      generic            :: freeze => freeze_inputs
 
+     procedure, private, non_overridable :: frozen_tuple
   end type linearization
 
 contains
@@ -245,7 +246,7 @@ contains
        error stop trim(message)
     end if
 
-    call frozen_tuple(this, tuple, p)
+    call this % frozen_tuple(tuple, p)
 
     along = tuple(p) % domain()
     call tuple(p) % real_vector(x)

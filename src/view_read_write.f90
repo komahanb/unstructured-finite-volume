@@ -133,6 +133,9 @@ module view_read_write
      procedure, private :: require_position
      procedure, private :: offset
 
+     procedure, private, non_overridable :: step
+     procedure, private, non_overridable :: neighbourhood
+     procedure, private, non_overridable :: two_step_endpoints
   end type bipartite_digraph
 
   interface bipartite_digraph
@@ -297,7 +300,7 @@ contains
     logical                 , intent(in)  :: backwards
     integer, allocatable    , intent(out) :: neighbours(:)
     call this % require_position(part, vertex)
-    call step(this, this % offset(part) + vertex, backwards, neighbours)
+    call this % step(this % offset(part) + vertex, backwards, neighbours)
     neighbours = neighbours - this % offset(other_part(part))
   end subroutine neighbourhood
 
@@ -309,7 +312,7 @@ contains
     class(bipartite_digraph), intent(in)  :: this
     integer                 , intent(in)  :: part, vertex
     integer, allocatable    , intent(out) :: neighbours(:)
-    call neighbourhood(this, part, vertex, .true., neighbours)
+    call this % neighbourhood(part, vertex, .true., neighbours)
   end subroutine in_neighbourhood
 
   !===================================================================!
@@ -320,7 +323,7 @@ contains
     class(bipartite_digraph), intent(in)  :: this
     integer                 , intent(in)  :: part, vertex
     integer, allocatable    , intent(out) :: neighbours(:)
-    call neighbourhood(this, part, vertex, .false., neighbours)
+    call this % neighbourhood(part, vertex, .false., neighbours)
   end subroutine out_neighbourhood
 
   !===================================================================!
@@ -344,17 +347,17 @@ contains
 
     call this % require_position(part, vertex)
     u = this % offset(part) + vertex
-    call step(this, u, backwards, first_neighbours)
+    call this % step(u, backwards, first_neighbours)
     ! The paths are counted, then placed: linear in their number
     total = 0
     do y = 1, size(first_neighbours)
-       call step(this, first_neighbours(y), backwards, second_neighbours)
+       call this % step(first_neighbours(y), backwards, second_neighbours)
        total = total + count(second_neighbours /= u)
     end do
     allocate(ends(total))
     total = 0
     do y = 1, size(first_neighbours)
-       call step(this, first_neighbours(y), backwards, second_neighbours)
+       call this % step(first_neighbours(y), backwards, second_neighbours)
        do k = 1, size(second_neighbours)
           if (second_neighbours(k) == u) cycle
           total = total + 1
@@ -374,7 +377,7 @@ contains
     class(bipartite_digraph), intent(in)  :: this
     integer                 , intent(in)  :: part, vertex
     integer, allocatable    , intent(out) :: vertices(:)
-    vertices = distinct(two_step_endpoints(this, part, vertex, .true.))
+    vertices = distinct(this % two_step_endpoints(part, vertex, .true.))
   end subroutine previous
 
   !===================================================================!
@@ -387,7 +390,7 @@ contains
     class(bipartite_digraph), intent(in)  :: this
     integer                 , intent(in)  :: part, vertex
     integer, allocatable    , intent(out) :: vertices(:)
-    vertices = distinct(two_step_endpoints(this, part, vertex, .false.))
+    vertices = distinct(this % two_step_endpoints(part, vertex, .false.))
   end subroutine next
 
   !===================================================================!
@@ -427,12 +430,12 @@ contains
     allocate(first(n + 1))
     first(1) = 1
     do u = 1, n
-       ends = two_step_endpoints(this, part, u, .false.)
+       ends = this % two_step_endpoints(part, u, .false.)
        first(u + 1) = first(u) + size(ends)
     end do
     allocate(tails(first(n + 1) - 1), heads(first(n + 1) - 1))
     do u = 1, n
-       ends = two_step_endpoints(this, part, u, .false.)
+       ends = this % two_step_endpoints(part, u, .false.)
        tails(first(u):first(u + 1) - 1) = u
        heads(first(u):first(u + 1) - 1) = ends
     end do

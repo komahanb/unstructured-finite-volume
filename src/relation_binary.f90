@@ -143,6 +143,7 @@ module relation_binary
      procedure, private, non_overridable :: read_members => fibre_read
      procedure, private, non_overridable :: read_context => fibre_read_context
      generic :: read => read_members, read_context
+     procedure, private, non_overridable :: copy_fibre
   end type integer_fibre
 
   interface integer_fibre
@@ -382,7 +383,7 @@ contains
     class(integer_fibre), intent(in) :: this
     integer, allocatable             :: members(:)
 
-    call copy_fibre(this, members)
+    call this % copy_fibre(members)
 
   end function fibre_values
 
@@ -480,7 +481,7 @@ contains
     type(integer_fibre)                         :: fibre
 
     fibre = this % image_view(member)
-    call copy_fibre(fibre, indices)
+    call fibre % copy_fibre(indices)
 
   end subroutine image
 
@@ -497,7 +498,7 @@ contains
     type(integer_fibre)                         :: fibre
 
     fibre = this % preimage_view(member)
-    call copy_fibre(fibre, indices)
+    call fibre % copy_fibre(indices)
 
   end subroutine preimage
 

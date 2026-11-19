@@ -99,6 +99,7 @@ module transform_coarsener
      procedure :: coarsen_graph
      procedure :: blocks
 
+     procedure, private, non_overridable :: blocks_of
   end type coarsener
 
   interface coarsener
@@ -208,7 +209,7 @@ contains
     type(many_to_one)    :: onto
     integer              :: nb, ne, e, u
 
-    call blocks_of(this, fine_graph, blk, nb)
+    call this % blocks_of(fine_graph, blk, nb)
 
     ! Each fine face read on the blocks of its cells, a boundary face
     ! with no head
@@ -248,7 +249,7 @@ contains
     integer, allocatable , intent(out) :: assignment(:)
     integer              , intent(out) :: nblocks
 
-    call blocks_of(this, fine_graph, assignment, nblocks)
+    call this % blocks_of(fine_graph, assignment, nblocks)
 
   end subroutine blocks
 

@@ -177,6 +177,13 @@ module operation_elimination
      procedure :: storage_entries => elimination_storage_entries
      procedure :: solve           => elimination_solve
 
+     procedure, private, non_overridable :: substitution_rows
+     procedure, private, non_overridable :: complement_rows
+     procedure, private, non_overridable :: admitted
+     procedure, private, non_overridable :: refused
+     procedure, private, non_overridable :: admissible
+     procedure, private, non_overridable :: clear_partition
+     procedure, private, non_overridable :: substituted
   end type elimination
 
   ! An elimination stated by the minimizer of the rows it retains
@@ -289,7 +296,7 @@ contains
 
     call state(this, action, context, unknown_domain, num_unknowns, &
          & num_components, coupling, stored_inputs)
-    call clear_partition(this)
+    call this % clear_partition()
     this % storage_exceeded = .false.
     if (this % max_entries < 1) then
        write(message,'(a,i0)') 'elimination: the storage limit must be one entry at least; &
@@ -341,7 +348,7 @@ contains
     this % storage % input         = int(m, int64)
     this % storage % temporary     = int(n, int64) + int(nk, int64)
     this % storage % factorisation = this % inner % storage_entries(nk)
-    if (.not. admitted(this)) return
+    if (.not. this % admitted()) return
 
     select type (action)
     type is (stencil)
@@ -389,7 +396,7 @@ contains
     nn  = count(block == 4)
     this % storage % input        = int(m, int64) + int(nkk, int64)
     this % storage % substitution = int(nke, int64) + int(nek, int64) + int(nn, int64) + int(ne, int64)
-    if (.not. admitted(this)) return
+    if (.not. this % admitted()) return
 
     ! Each block's triples in the numbering of each set, an eliminated
     ! row divided by its diagonal
@@ -429,25 +436,25 @@ contains
     ! capacity its account admits; a row beyond it is refused with the
     ! account naming the requirement
     stored_substitution = this % storage % substitution
-    capacity = admissible(this, stored_substitution) - int(stored_substitution)
-    call substitution_rows(this, nk, first_ek, by_row, capacity, first_m, count_m, m_column, m_weight, total, within)
+    capacity = this % admissible(stored_substitution) - int(stored_substitution)
+    call this % substitution_rows(nk, first_ek, by_row, capacity, first_m, count_m, m_column, m_weight, total, within)
     this % storage % substitution = stored_substitution + int(total, int64)
     if (.not. within) then
-       call refused(this)
+       call this % refused()
        return
     end if
-    capacity = admissible(this, 0_int64)
-    call complement_rows(this, nk, kk_row, kk_column, kk_weight, first_m, count_m, m_column, m_weight, capacity, &
+    capacity = this % admissible(0_int64)
+    call this % complement_rows(nk, kk_row, kk_column, kk_weight, first_m, count_m, m_column, m_weight, capacity, &
          & s_row, s_column, s_weight, first_s, total, within)
     this % storage % schur = int(total, int64)
     if (.not. within) then
-       call refused(this)
+       call this % refused()
        return
     end if
 
     ! Each row's columns ascending, by two permutations of the entries
     this % storage % temporary = this % storage % temporary + 2_int64 * int(total, int64)
-    if (.not. admitted(this)) return
+    if (.not. this % admitted()) return
     call ordered_columns(nk, first_s, s_row, s_column, s_weight)
 
     complement = stencil(s_row, s_column, s_weight, spread(0.0_dp, 1, nk), 'eliminated tangent')
@@ -677,7 +684,7 @@ contains
     class(elimination), intent(inout) :: this
 
     admitted = this % storage % admitted()
-    if (.not. admitted) call refused(this)
+    if (.not. admitted) call this % refused()
 
   end function admitted
 
@@ -690,7 +697,7 @@ contains
 
     class(elimination), intent(inout) :: this
 
-    call clear_partition(this)
+    call this % clear_partition()
     this % storage_exceeded = .true.
     call this % record_result(0.0_dp, 0, SOLVE_STORAGE_EXCEEDED)
 
@@ -804,7 +811,7 @@ contains
     character(len=250)   :: message
 
     call restrict(this, selected)
-    call clear_partition(this)
+    call this % clear_partition()
     this % storage_exceeded = .false.
     this % storage = elimination_storage(limit = int(this % max_entries, int64))
     if (.not. allocated(this % eliminated)) then
@@ -1026,7 +1033,7 @@ contains
       real(dp), intent(inout) :: y(:)
       logical , intent(out)   :: failed
       x_eliminated = b(this % eliminated_at) / this % diagonal
-      call substituted(this, x_eliminated)
+      call this % substituted(x_eliminated)
       rhs_retained = b(this % retained_at)
       call this % ke_rows % product(along=this % ke_columns, weights=-this % ke_weight, x=x_eliminated, into=rhs_retained, &
            & adding=.true.)
@@ -1039,7 +1046,7 @@ contains
       x_eliminated = b(this % eliminated_at) / this % diagonal
       call this % ek_rows % product(along=this % ek_columns, weights=-this % ek_weight, x=x_retained, into=x_eliminated, &
            & adding=.true.)
-      call substituted(this, x_eliminated)
+      call this % substituted(x_eliminated)
       y(this % retained_at)   = x_retained
       y(this % eliminated_at) = x_eliminated
     end subroutine by_complement

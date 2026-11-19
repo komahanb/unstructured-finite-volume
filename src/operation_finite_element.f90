@@ -127,6 +127,16 @@ module operation_finite_element
      procedure :: elements
      procedure :: face_quadrature
 
+     procedure, private, non_overridable :: corner_elements
+     procedure, private, non_overridable :: jet_elements
+     procedure, private, non_overridable :: jet_element
+     procedure, private, non_overridable :: kinds_of
+     procedure, private, non_overridable :: intersection_quadrature
+     procedure, private, non_overridable :: jet_face_quadrature
+     procedure, private, non_overridable :: triangle_elements
+     procedure, private, non_overridable :: triangle_face_quadrature
+     procedure, private, non_overridable :: triangle_corners
+     procedure, private, non_overridable :: require_triangle_jets
   end type finite_element
 
   interface finite_element
@@ -223,11 +233,11 @@ contains
     character(len=250)      :: message
 
     if ((cells % dimension > 1 .or. cells % has_corners()) .and. order > 0) then
-       set = jet_elements(this, cells, order, derivatives)
+       set = this % jet_elements(cells, order, derivatives)
        return
     end if
     if (cells % dimension > 1 .or. cells % has_corners()) then
-       set = corner_elements(this, cells, order, derivatives)
+       set = this % corner_elements(cells, order, derivatives)
        return
     end if
     if (this % degree /= 2 * order + 1) then
@@ -338,7 +348,7 @@ contains
     end if
     d  = cells % dimension
     ne = size(cells % num_cell_corners)
-    call kinds_of(this, cells, elements, of, vertex_node)
+    call this % kinds_of(cells, elements, of, vertex_node)
 
     ! The element of the values at the nodes of the degree of each kind,
     ! the corners at degree one, at the product of Gauss-Legendre rules
@@ -407,11 +417,11 @@ contains
     integer                 :: d, kind, ne, nv, nq, nk, nb, e
 
     if (triangles(cells)) then
-       set = triangle_elements(this, cells, order, derivatives)
+       set = this % triangle_elements(cells, order, derivatives)
        return
     end if
     d = cells % dimension
-    call jet_element(this, cells, order, kind, element, place)
+    call this % jet_element(cells, order, kind, element, place)
     ne = size(cells % num_cell_corners)
     nv = element % num_vertices()
     set % dimension   = d
@@ -605,7 +615,7 @@ contains
     on(on_face) = .true.
     if (present(codimension)) then
        if (codimension > 1) then
-          set = intersection_quadrature(this, cells, on, order, derivatives, codimension)
+          set = this % intersection_quadrature(cells, on, order, derivatives, codimension)
           return
        end if
     end if
@@ -662,7 +672,7 @@ contains
     ! the vertex jets on boxes: each face of a cell with its corners on
     ! the region's face, at a rule of p + 1 points along each axis
     if (order > 0) then
-       set = jet_face_quadrature(this, cells, on, order, derivatives)
+       set = this % jet_face_quadrature(cells, on, order, derivatives)
        return
     end if
 
@@ -671,7 +681,7 @@ contains
     ! node past its own as its elements do
     d  = cells % dimension
     ne = size(cells % num_cell_corners)
-    call kinds_of(this, cells, elements, of, vertex_node)
+    call this % kinds_of(cells, elements, of, vertex_node)
     nn = maxval([(elements(k) % num_coefficients(), k = 1, size(elements))])
     beta = jet_indices(d, derivatives, derivatives)
     allocate(site_node(nn, 0), site_weight(0), site_position(d, 0), site_normal(d, 0))
@@ -765,7 +775,7 @@ contains
             &its edges'
     end if
     if (order > 0 .and. triangles(cells)) then
-       set = triangle_corners(this, cells, on, (this % degree - 1) / 4, derivatives)
+       set = this % triangle_corners(cells, on, (this % degree - 1) / 4, derivatives)
        return
     end if
     set % dimension   = d
@@ -776,13 +786,13 @@ contains
     nb = set % num_derivatives()
     ne = size(cells % num_cell_corners)
     if (order > 0) then
-       call jet_element(this, cells, order, kind, element, place)
+       call this % jet_element(cells, order, kind, element, place)
        elements = [element]
        allocate(of(ne), source=1)
        nn = element % num_vertices()
        n  = this % degree + 1
     else
-       call kinds_of(this, cells, elements, of, vertex_node)
+       call this % kinds_of(cells, elements, of, vertex_node)
        nn = maxval([(elements(k) % num_coefficients(), k = 1, size(elements))])
        n  = merge(3, this % degree + 2, this % degree == 1)
     end if
@@ -915,11 +925,11 @@ contains
     integer                 :: d, kind, ne, nv, e, f, q, ns, nk, nb
 
     if (triangles(cells)) then
-       set = triangle_face_quadrature(this, cells, on, (this % degree - 1) / 4, derivatives)
+       set = this % triangle_face_quadrature(cells, on, (this % degree - 1) / 4, derivatives)
        return
     end if
     d = cells % dimension
-    call jet_element(this, cells, order, kind, element, place)
+    call this % jet_element(cells, order, kind, element, place)
     set % dimension   = d
     set % order       = order
     set % derivatives = derivatives
@@ -1019,7 +1029,7 @@ contains
     real(dp), allocatable :: centre(:), corner(:,:), points(:,:), sites(:,:,:)
     integer               :: ne, nq, e, q
 
-    call require_triangle_jets(this, order)
+    call this % require_triangle_jets(order)
     ne = size(cells % num_cell_corners)
     call triangle_set(set, order, derivatives)
     rule = quadrature_rule(CELL_TRIANGLE, this % degree)
@@ -1070,7 +1080,7 @@ contains
     real(dp)              :: tangent(2), normal(2), length
     integer               :: e, a, v, w, u, q, ns, nk, nb
 
-    call require_triangle_jets(this, order)
+    call this % require_triangle_jets(order)
     call triangle_set(set, order, derivatives)
     nk    = set % num_coefficients()
     nb    = set % num_derivatives()

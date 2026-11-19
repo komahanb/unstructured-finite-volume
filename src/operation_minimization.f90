@@ -394,6 +394,10 @@ module operation_minimization
      procedure :: reversed => minimization_reversed
      procedure :: tree     => minimizer_tree
      procedure, private :: block_solved
+     procedure, private, non_overridable :: block_exchange
+     procedure, private, non_overridable :: inputs_ensured
+     procedure, private, non_overridable :: factorised
+     procedure, private, non_overridable :: linearized_solution
   end type discrete_minimizer
 
   interface discrete_minimizer
@@ -514,8 +518,8 @@ contains
        end if
        call data % written(blk, blk % q, 0, march)
        if (size(columns, 2) == 0) cycle
-       part = block_exchange(this, data, blk)
-       call factorised(this, data, blk, part, .false., system, tolerance)
+       part = this % block_exchange(data, blk)
+       call this % factorised(data, blk, part, .false., system, tolerance)
        do j = 1, size(columns, 2)
           if (verbosity >= 1) print '(a,i0,a,i0)', 'expansion ', columns(1, j), ' along the design, order ', &
                & columns(2, j)
@@ -582,7 +586,7 @@ contains
        label = data % block_label(b)
        if (verbosity >= 1 .and. len(label) > 0) print '(a)', 'adjoint  ' // label
        call data % block_system(b, state, .true., blk)
-       part    = block_exchange(this, data, blk)
+       part    = this % block_exchange(data, blk)
        factors = .false.
        do j = 1, size(orders, 2)
           if (verbosity >= 1 .and. orders(2, j) > 0) print '(a,i0,a,i0)', 'adjoint expansion ', orders(1, j), &
@@ -594,12 +598,12 @@ contains
           if (nonzero == 0.0_dp) then
              x = spread(0.0_dp, 1, size(rhs))
           else
-             if (.not. factors) call factorised(this, data, blk, part, .true., system, tolerance)
+             if (.not. factors) call this % factorised(data, blk, part, .true., system, tolerance)
              factors = .true.
              if (allocated(system)) then
                 call substituted(system, part, rhs, tolerance, x)
              else
-                call linearized_solution(this, data, blk, .true., rhs, x)
+                call this % linearized_solution(data, blk, .true., rhs, x)
              end if
           end if
           call data % adjoint_received(blk, orders(2, j), orders(1, j), x, state)
@@ -1174,7 +1178,7 @@ contains
     class(minimizer), allocatable            :: M_b
     logical                                  :: met
     integer                                  :: level
-    call inputs_ensured(this, data, blk)
+    call this % inputs_ensured(data, blk)
     lin = blk % rows % linearize(blk % rows % unknown_graph(), blk % rows % bind(blk % inputs), rhs, &
          & transposed=transposed, version_number=blk % rows % version())
     call minimizer_of(lin, data % facts(), M_b, this)

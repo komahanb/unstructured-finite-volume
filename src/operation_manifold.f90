@@ -268,6 +268,8 @@ module operation_manifold
      procedure :: is_space_factor
      procedure :: is_design_factor
 
+     procedure, private, non_overridable :: default_arguments
+     procedure, private, non_overridable :: part_of
   end type continuous_manifold
 
   interface continuous_manifold
@@ -768,7 +770,7 @@ contains
           names(k) = arguments(k) % name
        end do
     else
-       names = default_arguments(this)
+       names = this % default_arguments()
     end if
 
     u = unknown_field(this, name, this % num_unknowns + 1, n, names)
@@ -877,7 +879,7 @@ contains
     end if
     ! a field of the default arguments, those of this manifold
     n = size(q % index)
-    defaults = default_arguments(this)
+    defaults = this % default_arguments()
     if (size(defaults) == size(q % argument)) then
        if (all(defaults == q % argument)) then
           u = this % unknown(q % name, components=n)
@@ -1108,7 +1110,7 @@ contains
             & span % a, ', ', span % b
        error stop trim(message)
     end if
-    face = part_of(this, merge(TIME_FACE, SPACE_FACE, of_time))
+    face = this % part_of(merge(TIME_FACE, SPACE_FACE, of_time))
     face % with_time  = this % with_time .and. .not. of_time
     if (face % with_time) face % span = this % span
     face % with_space = this % with_space .and. of_time
@@ -1269,7 +1271,7 @@ contains
     if (.not. this % with_time) then
        error stop 'operation_manifold: the time factor requires a manifold with a time coordinate'
     end if
-    factor = part_of(this, TIME_FACTOR)
+    factor = this % part_of(TIME_FACTOR)
     factor % with_time = .true.
     factor % span      = this % span
 
@@ -1288,7 +1290,7 @@ contains
     if (.not. this % with_space) then
        error stop 'operation_manifold: the space factor requires a manifold with a region'
     end if
-    factor = part_of(this, SPACE_FACTOR)
+    factor = this % part_of(SPACE_FACTOR)
     factor % with_space = .true.
     factor % geometry   = this % geometry
 
@@ -1338,7 +1340,7 @@ contains
     if (.not. this % with_design) then
        error stop 'operation_manifold: the design factor requires a manifold with a design coordinate'
     end if
-    factor = part_of(this, DESIGN_FACTOR)
+    factor = this % part_of(DESIGN_FACTOR)
 
   end function manifold_design
 

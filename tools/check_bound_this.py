@@ -9,12 +9,6 @@ not bound is the procedural spelling of a method, called as
 
     usage: check_bound_this.py <tree> [directories...]
 
-The procedures that existed when the rule was made are listed in
-tools/unbound_this.txt, one `path:name` a line. The list may only
-shrink: a procedure not on it is refused, and an entry no longer found
-is refused until it is deleted from the list, so that a binding made
-is recorded at once.
-
 A helper that no extension replaces is bound `private, non_overridable`,
 so that `this % helper(...)` is resolved when it is compiled, as a
 direct call, and costs a hot loop nothing over `helper(this, ...)`.
@@ -129,23 +123,13 @@ def main():
                 if name.endswith('.f90'):
                     path = os.path.join(base, name)
                     found.extend((os.path.relpath(path, root), kind, proc) for kind, proc in unbound(path))
-    listed = set()
-    listing = os.path.join(root, 'tools', 'unbound_this.txt')
-    if os.path.exists(listing):
-        with open(listing) as handle:
-            listed = {l.strip() for l in handle if l.strip() and not l.startswith('#')}
-    present = {'%s:%s' % (path, proc) for path, _, proc in found}
-    new = [(path, kind, proc) for path, kind, proc in found if '%s:%s' % (path, proc) not in listed]
-    stale = sorted(l for l in listed if l not in present and l.split(':')[0].split('/')[0] in folders)
-    for path, kind, proc in new:
+    for path, kind, proc in found:
         print('   %s: %s %s(this, ...) is not a binding' % (path, kind, proc))
-    for entry in stale:
-        print('   %s: bound now; delete it from tools/unbound_this.txt' % entry)
-    if new or stale:
+    if found:
         print(' FAIL : a procedure that takes this is a binding of its type, called as this %% name(...)'
-              ' (%d new, %d listed entries stale)' % (len(new), len(stale)))
+              ' (%d unbound)' % len(found))
         return 1
-    print(' PASS : every procedure that takes this is a binding of its type (%d listed, to be bound)' % len(present))
+    print(' PASS : every procedure that takes this is a binding of its type')
     return 0
 
 

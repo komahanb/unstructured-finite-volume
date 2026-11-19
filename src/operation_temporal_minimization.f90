@@ -109,6 +109,9 @@ module operation_temporal_minimization
      ! the inner minimizer's
      procedure :: solve
 
+     procedure, private, non_overridable :: partitioned_solve
+     procedure, private, non_overridable :: local_stored
+     procedure, private, non_overridable :: require_schedule
   end type temporal_minimizer
 
 contains
@@ -189,7 +192,7 @@ contains
     type(pairing)            , intent(in)           :: connection
     integer                  , intent(in), optional :: position
 
-    call require_schedule(this)
+    call this % require_schedule()
     call this % schedule % pair_with(connection, position)
     call this % initialize_residual_history()
 
@@ -204,7 +207,7 @@ contains
     class(temporal_minimizer), intent(in) :: this
     type(pairing)                         :: connection
 
-    call require_schedule(this)
+    call this % require_schedule()
     connection = this % schedule % pairing_of()
 
   end function pairing_of
@@ -345,7 +348,7 @@ contains
     class(temporal_minimizer), intent(in) :: this
     integer, allocatable                  :: order(:)
 
-    call require_schedule(this)
+    call this % require_schedule()
     order = this % schedule % visits()
 
   end function visits
@@ -356,7 +359,7 @@ contains
 
   integer function next_rule(this)
     class(temporal_minimizer), intent(in) :: this
-    call require_schedule(this)
+    call this % require_schedule()
     next_rule = this % schedule % next_rule()
   end function next_rule
 
@@ -366,7 +369,7 @@ contains
 
   logical function complete(this)
     class(temporal_minimizer), intent(in) :: this
-    call require_schedule(this)
+    call this % require_schedule()
     complete = this % schedule % complete()
   end function complete
 
@@ -376,7 +379,7 @@ contains
 
   integer function num_completed(this)
     class(temporal_minimizer), intent(in) :: this
-    call require_schedule(this)
+    call this % require_schedule()
     num_completed = this % schedule % num_completed()
   end function num_completed
 
@@ -388,7 +391,7 @@ contains
   subroutine advance(this, executed)
     class(temporal_minimizer), intent(inout)         :: this
     integer                  , intent(out), optional :: executed
-    call require_schedule(this)
+    call this % require_schedule()
     call this % schedule % advance(this % graph, executed)
     if (this % schedule % complete()) then
        call this % initialize_residual_history()
@@ -406,7 +409,7 @@ contains
     class(temporal_minimizer), intent(inout)         :: this
     class(vertex_rule)       , intent(inout)         :: rule
     integer                  , intent(out), optional :: executed
-    call require_schedule(this)
+    call this % require_schedule()
     call this % schedule % advance_with(this % graph, rule, executed)
     if (this % schedule % complete()) then
        call this % initialize_residual_history()
@@ -422,7 +425,7 @@ contains
     class(temporal_minimizer), intent(inout) :: this
     integer                  , intent(in)    :: vertex
     class(operation)         , intent(in)    :: rule
-    call require_schedule(this)
+    call this % require_schedule()
     call this % schedule % set_rule(vertex, rule)
   end subroutine set_rule
 
@@ -433,7 +436,7 @@ contains
   subroutine clear_rule(this, vertex)
     class(temporal_minimizer), intent(inout) :: this
     integer                  , intent(in)    :: vertex
-    call require_schedule(this)
+    call this % require_schedule()
     call this % schedule % clear_rule(vertex)
   end subroutine clear_rule
 
@@ -448,7 +451,7 @@ contains
     integer                  , intent(in) :: step
     integer, allocatable                  :: vertices(:)
 
-    call require_schedule(this)
+    call this % require_schedule()
     vertices = this % schedule % released_after(step)
 
   end function released_after
@@ -461,7 +464,7 @@ contains
     class(temporal_minimizer), intent(in) :: this
     integer                  , intent(in) :: step
     integer, allocatable                  :: vertices(:)
-    call require_schedule(this)
+    call this % require_schedule()
     vertices = this % schedule % released_at(step)
   end function released_at
 
@@ -474,7 +477,7 @@ contains
     class(temporal_minimizer), intent(in) :: this
     integer                  , intent(in) :: step
     integer, allocatable                  :: vertices(:)
-    call require_schedule(this)
+    call this % require_schedule()
     vertices = this % schedule % expired_at(step)
   end function expired_at
 
@@ -487,7 +490,7 @@ contains
     class(temporal_minimizer), intent(in) :: this
     integer                  , intent(in) :: step
     integer, allocatable                  :: vertices(:)
-    call require_schedule(this)
+    call this % require_schedule()
     vertices = this % schedule % live_after(step)
   end function live_after
 
@@ -514,7 +517,7 @@ contains
                &side; size(rhs) = ', size(rhs), ', size(x) = ', size(x)
           error stop trim(message)
        end if
-       call require_schedule(this)
+       call this % require_schedule()
        call this % schedule % evaluate(this % graph)
        achieved = 0.0_dp
        call this % initialize_residual_history()
@@ -523,7 +526,7 @@ contains
     end if
 
     if (allocated(this % member_of)) then
-       call partitioned_solve(this, rhs, x, achieved)
+       call this % partitioned_solve(rhs, x, achieved)
        return
     end if
 
@@ -644,7 +647,7 @@ contains
                 call sub % versioned(abs(residual % version()) * size(this % member_order) + m, &
                      & transposed=residual % transpose_version())
              end if
-             call local_stored(this, residual, member, sub, inputs)
+             call this % local_stored(residual, member, sub, inputs)
              ! The inner minimizer restricted to the member: each solver
              ! maps its own metadata and its children's
              allocate(local, source=this % inner)

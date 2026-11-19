@@ -116,6 +116,8 @@ module util_counted_storage
      procedure, private :: assign
      generic            :: assignment(=) => assign
      final              :: release
+     procedure, private, non_overridable :: release_binding
+     procedure, private, non_overridable :: remove_binding
   end type counted_reference
 
   ! The registry: the free list, and the version and binding serials
@@ -140,7 +142,7 @@ contains
     class(counted_storage), pointer :: cleared
 
     !$omp critical(counted_storage_registry)
-    call remove_binding(this, cleared)
+    call this % remove_binding(cleared)
     !$omp end critical(counted_storage_registry)
     call recycle(cleared)
 
@@ -309,7 +311,7 @@ contains
        version = rhs % version
        binding = new_binding(cell)
     end if
-    call remove_binding(lhs, cleared)
+    call lhs % remove_binding(cleared)
     lhs % cell => cell
     lhs % version = version
     lhs % binding = binding
@@ -330,7 +332,7 @@ contains
 
     class(counted_storage), pointer :: cleared
 
-    call release_binding(this, cleared)
+    call this % release_binding(cleared)
     call recycle(cleared)
 
   end subroutine release
@@ -342,11 +344,11 @@ contains
 
   subroutine release_binding(this, cleared)
 
-    type(counted_reference)        , intent(inout) :: this
+    class(counted_reference)        , intent(inout) :: this
     class(counted_storage), pointer, intent(out)   :: cleared
 
     !$omp critical(counted_storage_registry)
-    call remove_binding(this, cleared)
+    call this % remove_binding(cleared)
     !$omp end critical(counted_storage_registry)
 
   end subroutine release_binding
@@ -364,7 +366,7 @@ contains
 
   subroutine remove_binding(this, cleared)
 
-    type(counted_reference)        , intent(inout) :: this
+    class(counted_reference)        , intent(inout) :: this
     class(counted_storage), pointer, intent(out)   :: cleared
 
     integer :: k, n

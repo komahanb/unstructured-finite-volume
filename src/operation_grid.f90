@@ -107,6 +107,13 @@ module operation_grid
 
      procedure, private :: weight_of
 
+     procedure, private, non_overridable :: fixed_weight
+     procedure, private, non_overridable :: gauss_weight
+     procedure, private, non_overridable :: uniform_weight
+     procedure, private, non_overridable :: random_weight
+     procedure, private, non_overridable :: designed_weight
+     procedure, private, non_overridable :: partitioned_terms
+     procedure, private, non_overridable :: placed
   end type grid
 
   interface uniform_grid
@@ -270,11 +277,11 @@ contains
     type(derivative_terms)             :: w
 
     select case (this % kind)
-    case (GRID_UNIFORM);  w = uniform_weight(this, design, k, n)
-    case (GRID_RANDOM);   w = random_weight(this, design, k, n)
-    case (GRID_DESIGNED); w = designed_weight(this, design, k, n)
-    case (GRID_GAUSS);    w = gauss_weight(this, design, k, n)
-    case default;         w = fixed_weight(this, design, k, n)
+    case (GRID_UNIFORM);  w = this % uniform_weight(design, k, n)
+    case (GRID_RANDOM);   w = this % random_weight(design, k, n)
+    case (GRID_DESIGNED); w = this % designed_weight(design, k, n)
+    case (GRID_GAUSS);    w = this % gauss_weight(design, k, n)
+    case default;         w = this % fixed_weight(design, k, n)
     end select
 
   end function weight_of
@@ -648,7 +655,7 @@ contains
     end if
     if (size(design) == 0) design = [derivative_terms(0.0_dp, size(variations))]
     call partitioned(this, design, input_graph % num_vertices(), dt)
-    call placed(this, input_graph, dt, output)
+    call this % placed(input_graph, dt, output)
 
   end subroutine grid_partial_action
 

@@ -633,6 +633,29 @@ module operation_lagrangian
      procedure, private :: scheduled_march
      procedure, private :: wavefront_march
      procedure, private :: adjoint_right_side_of
+     procedure, private, non_overridable :: part_added
+     procedure, private, non_overridable :: joined_checked
+     procedure, private, non_overridable :: joined_march
+     procedure, private, non_overridable :: free_design
+     procedure, private, non_overridable :: joined_zero_at_design
+     procedure, private, non_overridable :: joined_objective
+     procedure, private, non_overridable :: joined_begun
+     procedure, private, non_overridable :: joined_block_system
+     procedure, private, non_overridable :: joined_maps
+     procedure, private, non_overridable :: declaration_of
+     procedure, private, non_overridable :: neighbour_of
+     procedure, private, non_overridable :: joined_written
+     procedure, private, non_overridable :: joined_expansion_side
+     procedure, private, non_overridable :: joined_solved
+     procedure, private, non_overridable :: joined_adjoint_begun
+     procedure, private, non_overridable :: shares_of_unions
+     procedure, private, non_overridable :: joined_adjoint_side
+     procedure, private, non_overridable :: joined_adjoint_received
+     procedure, private, non_overridable :: joined_adjoint_placed
+     procedure, private, non_overridable :: joined_adjoint_solution
+     procedure, private, non_overridable :: joined_solution
+     procedure, private, non_overridable :: solution_completed
+     procedure, private, non_overridable :: block_quadrature
   end type discretization
 
   !-------------------------------------------------------------------!
@@ -1937,9 +1960,9 @@ contains
     integer :: k
 
     if (allocated(a % parts) .or. allocated(b % parts) .or. .not. a % points % identity % matches(b % points % identity)) then
-       call part_added(this, a)
-       call part_added(this, b)
-       call joined_checked(this)
+       call this % part_added(a)
+       call this % part_added(b)
+       call this % joined_checked()
        return
     end if
     if (a % points % num_instants() /= b % points % num_instants()) then
@@ -1983,9 +2006,9 @@ contains
 
     if (size(terms) == 0) error stop 'operation_lagrangian: a join has one part at least'
     do k = 1, size(terms)
-       call part_added(this, terms(k))
+       call this % part_added(terms(k))
     end do
-    call joined_checked(this)
+    call this % joined_checked()
 
   end function joined_discrete_lagrangians
 
@@ -2038,9 +2061,9 @@ contains
 
     if (size(terms) == 0) error stop 'operation_lagrangian: a join has one part at least'
     do k = 1, size(terms)
-       call part_added(this, terms(k))
+       call this % part_added(terms(k))
     end do
-    call joined_checked(this)
+    call this % joined_checked()
 
   end function joined_discrete
 
@@ -2098,7 +2121,7 @@ contains
        select type (inner => term % parts)
        type is (discrete_lagrangian)
           do p = 1, size(inner)
-             call part_added(this, inner(p))
+             call this % part_added(inner(p))
           end do
        end select
        return
@@ -2208,7 +2231,7 @@ contains
        do p = 1, size(parts)
           if (.not. allocated(parts(p) % manifold % pulled_back)) cycle
           do f = 1, parts(p) % manifold % num_unknowns
-             if (parts(p) % manifold % pulled_back(f)) call declaration_of(this, p, f, q, g)
+             if (parts(p) % manifold % pulled_back(f)) call this % declaration_of(p, f, q, g)
           end do
        end do
        this % with_adjoint = parts(1) % with_adjoint
@@ -2432,7 +2455,7 @@ contains
        end do
        part_estimates = estimate % partition(images)
        call this % minimize(part_estimates, part_solutions, checkpoint, snapshots, continued, by, converged)
-       solution = joined_solution(this, part_solutions, estimate % on)
+       solution = this % joined_solution(part_solutions, estimate % on)
        return
     end if
     call this % validate()
@@ -2449,7 +2472,7 @@ contains
        call this % placement_iteration(estimate, solution, checkpoint, snapshots, by=by)
        return
     end if
-    if (.not. free_design(this) .and. .not. any(this % condition % inequality)) then
+    if (.not. this % free_design() .and. .not. any(this % condition % inequality)) then
        call this % zero_at_design(estimate, solution, checkpoint, snapshots, by=by)
        return
     end if
@@ -2491,7 +2514,7 @@ contains
        call this % minimize(estimates(1), solutions(1), checkpoint, snapshots, continued, by, converged)
        return
     end if
-    call joined_march(this, estimates, solutions, checkpoint, snapshots, continued, by, converged)
+    call this % joined_march(estimates, solutions, checkpoint, snapshots, continued, by, converged)
 
   end subroutine minimize_fields
 
@@ -2547,7 +2570,7 @@ contains
                 parts(p) % continued = continued
              end do
           end select
-          call joined_march(iterate, estimates, solutions, by=by, converged=converged)
+          call iterate % joined_march(estimates, solutions, by=by, converged=converged)
           return
        end if
     end if
@@ -2668,7 +2691,7 @@ contains
     if (placement % work > 0) then
        error stop 'operation_lagrangian: the least error at a work is chosen with a pool of families'
     end if
-    free  = free_design(iterate)
+    free  = iterate % free_design()
     nf    = iterate % manifold % num_unknowns
     allocate(names(nf))
     names = iterate % manifold % unknown_name(1:nf)
@@ -2969,7 +2992,7 @@ contains
     integer                        :: nf, top, g, n, k, round, returned, a, level, accepted
     logical                        :: converged, refused, at_work
 
-    if (free_design(this)) then
+    if (this % free_design()) then
        error stop 'operation_lagrangian: a pool of families is chosen for a design fixed by an equality'
     end if
     if ((placement % tolerance > 0.0_dp) .eqv. (placement % work > 0)) then
@@ -4644,10 +4667,10 @@ contains
             error stop 'operation_lagrangian: a join is solved without a schedule of checkpoints or snapshots'
          end if
          if (quasi) then
-            call joined_zero_at_design(iterates(k), estimates(entered(k):entered(k + 1) - 1), &
+            call iterates(k) % joined_zero_at_design(estimates(entered(k):entered(k + 1) - 1), &
                  & solutions(entered(k):entered(k + 1) - 1), kappa, functional_kappa, by)
          else
-            call joined_zero_at_design(iterates(k), estimates(entered(k):entered(k + 1) - 1), &
+            call iterates(k) % joined_zero_at_design(estimates(entered(k):entered(k + 1) - 1), &
                  & solutions(entered(k):entered(k + 1) - 1), kappa, by=by)
          end if
          return
@@ -4678,7 +4701,7 @@ contains
       type(discrete_field) :: functional
 
       if (allocated(iterates(k) % parts)) then
-         objective_of = joined_objective(iterates(k), solutions(entered(k):entered(k + 1) - 1))
+         objective_of = iterates(k) % joined_objective(solutions(entered(k):entered(k + 1) - 1))
          return
       end if
       objective_of = 0.0_dp
@@ -5820,7 +5843,7 @@ contains
           do p = 1, size(parts)
              do f = 1, first(p + 1) - first(p)
                 if (.not. pulled(parts(p), f)) cycle
-                call declaration_of(this, p, f, q, g)
+                call this % declaration_of(p, f, q, g)
                 whole(first(p) + f) = whole(first(q) + g)
              end do
           end do
@@ -6036,7 +6059,7 @@ contains
     character(len=250)             :: message
 
     if (allocated(this % parts)) then
-       call joined_begun(this, estimates, state)
+       call this % joined_begun(estimates, state)
        return
     end if
     if (size(estimates) /= 1) then
@@ -6110,7 +6133,7 @@ contains
     logical               :: met
 
     if (allocated(this % parts)) then
-       call joined_block_system(this, b, state, reversed, blk)
+       call this % joined_block_system(b, state, reversed, blk)
        return
     end if
     select type (state)
@@ -6173,7 +6196,7 @@ contains
     class(march_state)        , intent(inout) :: state
 
     if (allocated(this % parts)) then
-       call joined_written(this, x, column, state)
+       call this % joined_written(x, column, state)
        return
     end if
     select type (state)
@@ -6225,7 +6248,7 @@ contains
     real(dp), allocatable     , intent(out)   :: rhs(:)
 
     if (allocated(this % parts)) then
-       call joined_expansion_side(this, blk, d, m, state, rhs)
+       call this % joined_expansion_side(blk, d, m, state, rhs)
        return
     end if
     select type (state)
@@ -6252,7 +6275,7 @@ contains
     integer               :: nf, ncells, ninst, stride, k, c, f
 
     if (allocated(this % parts)) then
-       call joined_solved(this, state, solutions)
+       call this % joined_solved(state, solutions)
        return
     end if
     if (size(solutions) /= 1) then
@@ -6317,7 +6340,7 @@ contains
     class(march_state)        , intent(inout) :: state
 
     if (allocated(this % parts)) then
-       call joined_adjoint_begun(this, solutions, state)
+       call this % joined_adjoint_begun(solutions, state)
        return
     end if
     if (size(solutions) /= 1) then
@@ -6352,7 +6375,7 @@ contains
     real(dp), allocatable     , intent(out)   :: rhs(:)
 
     if (allocated(this % parts)) then
-       call joined_adjoint_side(this, blk, o, d, state, rhs)
+       call this % joined_adjoint_side(blk, o, d, state, rhs)
        return
     end if
     select type (state)
@@ -6385,7 +6408,7 @@ contains
     integer :: k, c, base, stride, column
 
     if (allocated(this % parts)) then
-       call joined_adjoint_received(this, o, d, x, state)
+       call this % joined_adjoint_received(o, d, x, state)
        return
     end if
     stride = blk % rows % stride()
@@ -6422,7 +6445,7 @@ contains
     integer :: d, o, order, nd
 
     if (allocated(this % parts)) then
-       call joined_adjoint_placed(this, state)
+       call this % joined_adjoint_placed(state)
        return
     end if
     order = this % points % expansion % order
@@ -6452,7 +6475,7 @@ contains
     type(discrete_field)      , intent(inout) :: solutions(:)
 
     if (allocated(this % parts)) then
-       call joined_adjoint_solution(this, state, solutions)
+       call this % joined_adjoint_solution(state, solutions)
        return
     end if
     if (size(solutions) /= 1) then
@@ -6464,7 +6487,7 @@ contains
             & state % gauge, state % design_multiplier)
        call this % multipliers_assembled(this % rule % num_components(), state % adjoint, state % reaction, &
             & state % gauge, state % design_multiplier, state % names, state % jet, state % value, state % slot)
-       call solution_completed(this, state % value, state % names, state % jet, state % slot, solutions(1))
+       call this % solution_completed(state % value, state % names, state % jet, state % slot, solutions(1))
     end select
 
   end subroutine march_adjoint_solution
@@ -6538,7 +6561,7 @@ contains
              end associate
           end select
        end do
-       call joined_maps(this, state % block, state % maps, unknowns, width)
+       call this % joined_maps(state % block, state % maps, unknowns, width)
        blk % rows   = joined_rows(state % block % rows, state % maps, unknowns, width)
        designs      = blk % rows % design_fields()
        blk % design = designs % design(nu)
@@ -6622,7 +6645,7 @@ contains
           do f = 1, parts(p) % manifold % num_unknowns
              if (.not. parts(p) % manifold % pulled_back(f)) cycle
              if (across_face(parts(p) % manifold, f)) then
-                call neighbour_of(this, p, f, q, g)
+                call this % neighbour_of(p, f, q, g)
                 call parts(p) % points_shared(f, parts(q), here, there)
                 do m = 1, size(blocks(p) % rows % at) / blocks(p) % num_cells
                    do j = 1, size(here)
@@ -6638,7 +6661,7 @@ contains
                 end do
                 cycle
              end if
-             call declaration_of(this, p, f, q, g)
+             call this % declaration_of(p, f, q, g)
              do m = 1, size(blocks(p) % rows % at) / blocks(p) % num_cells
                 do a = 0, parts(p) % rule % degree_of_field(f)
                    owner(first(p) + blocks(p) % tuple_at(m, 1) + parts(p) % rule % offset_of_field(f) + a + 1) = &
@@ -6926,7 +6949,7 @@ contains
     end if
     select type (state)
     type is (joined_state)
-       call shares_of_unions(this, solutions, state)
+       call this % shares_of_unions(solutions, state)
        do p = 1, size(this % parts)
           call this % parts(p) % adjoint_begun(solutions(p:p), state % part(p))
        end do
@@ -7858,9 +7881,9 @@ contains
        n      = last - first + 1
        staged = marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, nf) + 1)
        if (moving) then
-          call block_quadrature(this, b, step_end, weighed, stage_of, measure, rate, motion)
+          call this % block_quadrature(b, step_end, weighed, stage_of, measure, rate, motion)
        else
-          call block_quadrature(this, b, step_end, weighed, stage_of, measure, rate)
+          call this % block_quadrature(b, step_end, weighed, stage_of, measure, rate)
        end if
        associate (scheme => this % schemes % scheme(b))
          do l = 1, size(measure)
@@ -8034,7 +8057,7 @@ contains
 
     ! each weight of each block's rule summed into the instant it weighs
     do b = 1, this % schemes % num_blocks()
-       call block_quadrature(this, b, step_end, weighed, stage_of, measure, rate, motion)
+       call this % block_quadrature(b, step_end, weighed, stage_of, measure, rate, motion)
        do l = 1, size(measure)
           m(weighed(l), 0) = m(weighed(l), 0) + measure(l)
           if (allocated(motion)) m(weighed(l), 1:) = m(weighed(l), 1:) + rate(:, l)
@@ -12987,7 +13010,7 @@ contains
     added = nodes % num_vertices()
     do b = 1, nb
        staged = marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, this % manifold % num_unknowns) + 1)
-       call block_quadrature(this, b, step_end, weighed, stage_of, measure, rate)
+       call this % block_quadrature(b, step_end, weighed, stage_of, measure, rate)
        associate (scheme => this % schemes % scheme(b))
          do l = 1, size(measure)
             h = this % points % step(step_end(l))

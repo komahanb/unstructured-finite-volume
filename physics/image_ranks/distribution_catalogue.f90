@@ -440,6 +440,7 @@ module distribution_catalogue
      procedure :: constraint_function        => support_constraint_function
      procedure :: multiplier_name            => support_multiplier_name
      procedure :: description                => share_support_description
+     procedure, private, non_overridable :: support_centre
   end type share_support
 
   ! a cut pinned at a value: s_k - S = 0
@@ -1241,7 +1242,7 @@ contains
     logical, allocatable             :: reachable(:, :)
     support_restricts_image = .false.
     if (.not. allocated(image % share)) return
-    reachable = support_of(image % program, support_centre(this, image))
+    reachable = support_of(image % program, this % support_centre(image))
     support_restricts_image = .not. all(reachable(:, image % r))
   end function support_restricts_image
 
@@ -1252,7 +1253,7 @@ contains
     logical, allocatable             :: reachable(:, :)
     integer, allocatable             :: beyond(:)
     integer                          :: k
-    reachable   = support_of(image % program, support_centre(this, image))
+    reachable   = support_of(image % program, this % support_centre(image))
     beyond = pack([(k, k = 1, size(image % share))], .not. reachable(:, image % r))
     c = continuous_residual(image % omega % design(), [(image % share(beyond(k)), k = 1, size(beyond))], &
          &                  inequality=.true.)

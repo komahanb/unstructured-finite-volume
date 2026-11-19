@@ -258,6 +258,10 @@ module operation_newton
      procedure :: storage_entries => newton_storage_entries
      procedure :: solve
 
+     procedure, private, non_overridable :: print_short
+     procedure, private, non_overridable :: reported
+     procedure, private, non_overridable :: rounding_of_terms
+     procedure, private, non_overridable :: halley_correction
   end type newton
 
   ! A newton stated by its inner minimizer and its options
@@ -442,7 +446,7 @@ contains
        if (iterates(this % inner) .and. (outcome % reason == SOLVE_EXHAUSTED .or. &
             & outcome % reason == SOLVE_STAGNATED)) then
           if (jacobian_defined) then
-             call print_short(this, outcome, directly=.true.)
+             call this % print_short(outcome, directly=.true.)
              this % inner = direct_over(dense_direct(equilibrated=.true., block_triangular=.true.), &
                   & this % distribution)
              this % inner % distribution = this % distribution
@@ -459,13 +463,13 @@ contains
              call this % inner % solve(-residual, dq, linear_achieved)
              outcome = this % inner % result()
           else
-             call print_short(this, outcome, directly=.false.)
+             call this % print_short(outcome, directly=.false.)
           end if
        end if
        failed = outcome % failed() .or. .not. ieee_is_finite(linear_achieved) .or. &
             & linear_achieved > huge(1.0_dp) / 2.0_dp
        if (.not. failed .and. this % higher_order_jacobian_product > 1) then
-          call halley_correction(this, inputs, dq, linear_achieved)
+          call this % halley_correction(inputs, dq, linear_achieved)
           outcome = this % inner % result()
           failed = outcome % failed() .or. .not. ieee_is_finite(linear_achieved) .or. &
                & linear_achieved > huge(1.0_dp) / 2.0_dp
@@ -502,7 +506,7 @@ contains
        ! The norm of the step is a reduction over the images, taken by
        ! every image whether or not it prints
        step_norm = this % norm(dq)
-       if (verbosity >= 1) call reported(this, it, achieved, initial, step_norm, factor, jacobian_defined, nonzeros, &
+       if (verbosity >= 1) call this % reported(it, achieved, initial, step_norm, factor, jacobian_defined, nonzeros, &
             & forming, outcome)
        ! At the rounding of the residual: no halving of the step
        ! decreases the residual, and the full step is below half the
@@ -519,7 +523,7 @@ contains
        if (.not. decreased) then
           at_rounding = full_step <= half_digits * this % norm(x)
           if (jacobian_defined .and. this % num_components == 1) then
-             level       = rounding_of_terms(this, rows, columns, weights, x, rhs)
+             level       = this % rounding_of_terms(rows, columns, weights, x, rhs)
              at_rounding = at_rounding .or. previous <= level
           end if
           if (at_rounding) then

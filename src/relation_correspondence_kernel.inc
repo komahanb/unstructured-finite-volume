@@ -109,8 +109,8 @@
     real(dp)             , intent(in), optional :: proportions(:)
     logical              , intent(in), optional :: adding
 
-    KERNEL_VALUE :: total, term
-    logical      :: adds, weighted, first
+    KERNEL_VALUE :: total
+    logical      :: adds, weighted
     integer      :: nc, t, k, s, p, m, j, lo, hi
 
     nc = width_of(size(source_values), this % sources, size(target_values), this % targets)
@@ -129,28 +129,19 @@
              if (.not. adds) target_values(hi + j) = KERNEL_ZERO(target_values(hi + j))
              cycle
           end if
-          first = .true.
-          do k = this % pair_start(t), this % pair_start(t + 1) - 1
-             s  = this % source_order(k)
-             p  = this % pair_at(k)
-             lo = (s - 1) * nc
-             if (weighted) then
-                ! a pair of proportion zero, a copy its target does not
-                ! count, is skipped and never multiplied
-                if (proportions(p) == 0.0_dp) cycle
-                term = proportions(p) * source_values(lo + j)
-             else
-                term = source_values(lo + j)
-             end if
-             if (first) then
-                total = term
-                first = .false.
-             else
-                total = total + term
-             end if
-          end do
-          if (first) total = KERNEL_ZERO(source_values(1))
-          if (intensive .and. .not. present(proportions)) total = (1.0_dp / real(m, dp)) * total
+          ! the fibre's values onto its target, by the elemental tier
+          associate (sources => this % source_order(this % pair_start(t) : this % pair_start(t + 1) - 1))
+            if (.not. intensive) then
+               total = fibre_sum(source_values(j::nc), sources)
+            else if (.not. present(proportions)) then
+               total = fibre_mean(source_values(j::nc), sources)
+            else if (allocated(this % pair_order)) then
+               total = fibre_mean(source_values(j::nc), sources, proportions, &
+                    & this % pair_order(this % pair_start(t) : this % pair_start(t + 1) - 1))
+            else
+               total = fibre_mean(source_values(j::nc), sources, proportions)
+            end if
+          end associate
           if (adds) then
              target_values(hi + j) = target_values(hi + j) + total
           else

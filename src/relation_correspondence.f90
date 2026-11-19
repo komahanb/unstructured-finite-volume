@@ -79,6 +79,25 @@
 ! they refuse a share and a whole on every image.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
+!
+! The transfer along a correspondence is one template in three tiers,
+! each built from the one below, so that it is optimal for one call
+! and for a million:
+!
+!      tier 1, elemental   fibre_sum, fibre_mean: the values of one
+!                          fibre onto its target, nothing built, pure;
+!                          a loop that has its own index calls it
+!      tier 2, local       a correspondence built once with the owner
+!                          of its relation; copied, split_values,
+!                          averaged, summed, product, sweep loop over
+!                          the fibres by tier 1, pure, on this image
+!      tier 3, distributed copy, split, mean, sum, maximum, minimum,
+!                          any, all: tier 2 on this image's part, and
+!                          the traffic of a share between neighbours,
+!                          or one reduction of a whole on every image
+!
+! A structure is built where its relation begins and applied where
+! values move; a primitive the template rests on stays a primitive.
 !=====================================================================!
 
 module relation_correspondence
@@ -93,6 +112,7 @@ module relation_correspondence
   public :: correspondence
   public :: one_to_one, many_to_one, one_to_many, many_to_many
   public :: product, identity, collapse, compose, distinct, restricted
+  public :: fibre_sum, fibre_mean
   public :: received
 
   !-------------------------------------------------------------------!
@@ -477,6 +497,75 @@ contains
     end if
 
   end function pair_at
+
+  !===================================================================!
+  ! The elemental tier of the template: the values of one fibre moved
+  ! onto its target, nothing built. It costs the same called once or a
+  ! million times, so a loop that has its own index (a compressed
+  ! row, an element's nodes) calls it on that slice; the acts of a
+  ! correspondence, the higher tier, call it once a fibre.
+  !
+  !      fibre_sum   sum over k of w(pairs(k)) x(sources(k)), w one
+  !                  when absent
+  !      fibre_mean  the same weighted, a proportion of zero skipped
+  !                  and never multiplied; the plain mean over the
+  !                  fibre when no weights are given
+  !===================================================================!
+
+  pure real(dp) function fibre_sum(values, sources, weights, pairs) result(total)
+
+    real(dp), intent(in)           :: values(:)
+    integer , intent(in)           :: sources(:)
+    real(dp), intent(in), optional :: weights(:)
+    integer , intent(in), optional :: pairs(:)
+
+    integer :: k
+
+    total = 0.0_dp
+    if (.not. present(weights)) then
+       do k = 1, size(sources)
+          total = total + values(sources(k))
+       end do
+    else if (present(pairs)) then
+       do k = 1, size(sources)
+          total = total + weights(pairs(k)) * values(sources(k))
+       end do
+    else
+       do k = 1, size(sources)
+          total = total + weights(sources(k)) * values(sources(k))
+       end do
+    end if
+
+  end function fibre_sum
+
+  pure real(dp) function fibre_mean(values, sources, weights, pairs) result(average)
+
+    real(dp), intent(in)           :: values(:)
+    integer , intent(in)           :: sources(:)
+    real(dp), intent(in), optional :: weights(:)
+    integer , intent(in), optional :: pairs(:)
+
+    integer  :: k, p
+    real(dp) :: w
+
+    average = 0.0_dp
+    if (.not. present(weights)) then
+       do k = 1, size(sources)
+          average = average + values(sources(k))
+       end do
+       if (size(sources) > 0) average = (1.0_dp / real(size(sources), dp)) * average
+       return
+    end if
+    do k = 1, size(sources)
+       p = sources(k)
+       if (present(pairs)) p = pairs(k)
+       w = weights(p)
+       ! a pair of proportion zero, a copy its target does not count
+       if (w == 0.0_dp) cycle
+       average = average + w * values(sources(k))
+    end do
+
+  end function fibre_mean
 
 #define KERNEL_VALUE real(dp)
 #define KERNEL_ZERO(x) 0.0_dp

@@ -8,6 +8,7 @@
 *.pdf
 lib/
 lib_par/
+build/
 *.vtu
 *.msh
 test/*/run

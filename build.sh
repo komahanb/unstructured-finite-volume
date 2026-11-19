@@ -16,9 +16,16 @@ OPENMP=${OPENMP:-no}
 # every thread inherits; the default build traps.
 FPETRAP=${FPETRAP:-yes}
 
-mkdir -p lib
-make -C src clean PRECISION=$PRECISION OPTIMIZE=yes OPENMP=$OPENMP FPETRAP=$FPETRAP
-make -C src PRECISION=$PRECISION OPTIMIZE=yes OPENMP=$OPENMP FPETRAP=$FPETRAP
-make -C src install PRECISION=$PRECISION OPTIMIZE=yes OPENMP=$OPENMP FPETRAP=$FPETRAP
+# CLEAN=yes empties the variant's build folder first; the default build
+# is incremental, compiling only the sources that changed and the users
+# of a changed module interface (src/Makefile).
+CLEAN=${CLEAN:-no}
+
+# JOBS compiles that many sources at once; the default is every core.
+JOBS=${JOBS:-$(nproc)}
+
+options="PRECISION=$PRECISION OPTIMIZE=yes OPENMP=$OPENMP FPETRAP=$FPETRAP"
+[ "$CLEAN" = yes ] && make -C src clean $options
+make -C src -j"$JOBS" install $options
 
 echo "library built in lib/ - now 'make' and run an example (e.g. examples/solver)"

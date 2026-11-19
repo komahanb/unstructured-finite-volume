@@ -1,37 +1,85 @@
 include ../Makefile.in
 
 #=====================================================================#
-# Object Files
+# THE LIBRARY, built out of the tree and incrementally.
+#
+# The objects and module files of a variant stay in ../build/<variant>
+# (lib, lib_par for COARRAY=lib, lib_quad for PRECISION=quad, with
+# _openmp and _debug for those builds), so a
+# second build compiles only what changed. Each object depends on the
+# module file of every module it uses, generated from the sources by
+# depend.awk; gfortran rewrites a module file only when the interface
+# changes, so an edit inside a procedure recompiles one source, and an
+# edit of an interface recompiles its users. A change of the compiler
+# or of its flags recompiles everything. The dependencies make the
+# build parallel: make -j.
+#
+#   make            the library of the variant, in ../build/<variant>
+#   make install    the library, then its files copied to $(LIBDIR),
+#                   only those that differ, so a program's objects are
+#                   compiled again only when the library changed
+#   make clean      the variant's build folder and $(LIBDIR) emptied
+#
+# Two builds of one variant take a lock in turn, so build.sh and the
+# Makefile of a program never compile into the same folder at once.
 #=====================================================================#
 
 include OBJECTS
 
-#=====================================================================#
-# Library
-#=====================================================================#
+BUILD   := ../build/$(notdir $(LIBDIR))$(if $(filter yes,$(OPENMP)),_openmp)$(if $(filter yes,$(DEBUG)),_debug)
+SOURCES := $(objects:.o=.f90)
+OBJS    := $(addprefix $(BUILD)/,$(objects))
+FLAGS   := $(BUILD)/flags.stamp
 
-default: $(objects) 
-	ar rvs libufvm.a $(objects)
-	@echo "----------- static library: libufvm.a created -----------"
-	$(F90) $(F90FLAGS) -shared -o libufvm.so $(objects)
-	@echo "----------- shared library: libufvm.so created -----------"
+.DEFAULT_GOAL := default
+.PHONY: default install clean library installed FORCE
+.SUFFIXES:
+.DELETE_ON_ERROR:
+FORCE:
 
-install:
-	mkdir -p $(LIBDIR)
-	mv *.o $(LIBDIR)
-	mv *.a $(LIBDIR)
-	mv *.so $(LIBDIR)
-	mv *.mod $(LIBDIR)
+# The entry points take the lock, then build under it
+default install:
+	@mkdir -p $(BUILD)
+	@flock $(BUILD).lock $(MAKE) --no-print-directory $(if $(filter install,$@),installed,library)
+
+library: $(BUILD)/libufvm.a $(BUILD)/libufvm.so
+
+installed: library
+	@mkdir -p $(LIBDIR)
+	@for f in $(BUILD)/*.mod $(OBJS) $(BUILD)/libufvm.a $(BUILD)/libufvm.so; do \
+	   cmp -s $$f $(LIBDIR)/$${f##*/} || cp -p $$f $(LIBDIR)/; done
+	@echo "----------- library installed in $(LIBDIR) -----------"
+
+$(BUILD)/libufvm.a: $(OBJS)
+	@rm -f $@
+	@ar rcs $@ $(OBJS)
+	@echo "----------- static library: $@ -----------"
+
+$(BUILD)/libufvm.so: $(OBJS)
+	@$(F90) $(F90FLAGS) -shared -o $@ $(OBJS)
+	@echo "----------- shared library: $@ -----------"
+
+# The compiler and its flags, rewritten only when they change
+$(FLAGS): FORCE
+	@mkdir -p $(BUILD)
+	@echo '$(F90) $(F90FLAGS)' | cmp -s - $@ || echo '$(F90) $(F90FLAGS)' > $@
+
+$(BUILD)/%.o: %.f90 $(FLAGS)
+	$(F90) $(F90FLAGS) -J $(BUILD) -c $< -o $@
+
+# A module file is written by its object's compile, and only when the
+# interface changed; its time is what the users compare against
+$(BUILD)/%.mod: $(BUILD)/%.o
+	@:
+
+$(BUILD)/depend.mk: $(SOURCES) depend.awk
+	@mkdir -p $(BUILD)
+	@awk -v build=$(BUILD) -f depend.awk $(SOURCES) > $@
+
+ifneq ($(filter library installed,$(MAKECMDGOALS)),)
+include $(BUILD)/depend.mk
+endif
 
 clean:
-	@rm -f $(LIBDIR)/*.o $(LIBDIR)/*.mod $(LIBDIR)/*.so $(LIBDIR)/*.a *.mod *.o
-
-#=====================================================================#
-# Rule
-#=====================================================================#
-
-.SUFFIXES: .f90 .o
-.PHONY: all clean 
-
-%.o: %.f90
-	$(F90) $(F90FLAGS) -c $<
+	@rm -rf $(BUILD) $(BUILD).lock
+	@rm -f $(LIBDIR)/*.o $(LIBDIR)/*.mod $(LIBDIR)/*.so $(LIBDIR)/*.a *.mod *.o *.a *.so

@@ -512,7 +512,7 @@ contains
     call levelled % integer_vector(level)
     colour = numbered_alike(local, owner, level, colour)
     local % block_colour = colour
-    call local % over_images % maximum([maxval([colour, 1])], into=most)
+    call local % over_images % co_max([maxval([colour, 1])], into=most)
     local % num_colours  = most(1)
 
     ! A colour read later: an edge between two parts whose head is of a
@@ -528,7 +528,7 @@ contains
        if (colour(h) > colour(t)) local % later(colour(t)) = .true.
     end do
     if (any(is_global)) local % later(1) = .true.
-    call local % over_images % any([local % later], into=local % later)
+    call local % over_images % co_any([local % later], into=local % later)
 
     ! The shares by the final colours
     call colour_shares(local, point, owner, is_global, colour)
@@ -590,7 +590,7 @@ contains
        call local % gather(x)
        colour = [(nint(x((i - 1) * w + 1)), i = 1, n)]
        where (is_global) colour = 1
-       call local % over_images % maximum([count(owner == local % image .and. colour == 0)], into=remaining)
+       call local % over_images % co_max([count(owner == local % image .and. colour == 0)], into=remaining)
        if (remaining(1) == 0) exit
     end do
 
@@ -628,16 +628,16 @@ contains
 
     n  = size(owner)
     w  = local % width
-    call local % over_images % maximum([maxval([level, 1])], into=most)
+    call local % over_images % co_max([maxval([level, 1])], into=most)
     nl = most(1)
-    call local % over_images % maximum([maxval([colour, 1])], into=most)
+    call local % over_images % co_max([maxval([colour, 1])], into=most)
     nc = most(1)
     allocate(occurs(nl, nc), source=0)
     do i = 1, n
        if (owner(i) == local % image) occurs(max(level(i), 1), colour(i)) = 1
     end do
     flat = reshape(occurs, [nl * nc])
-    call local % over_images % maximum([flat], into=flat)
+    call local % over_images % co_max([flat], into=flat)
     occurs = reshape(flat, [nl, nc])
     k = 0
     do l = 1, nl
@@ -681,7 +681,7 @@ contains
     integer, allocatable        :: members(:), share_owner(:)
     integer                     :: nc, c, c1, c2, m, i, most(1)
 
-    call local % over_images % maximum([maxval([colour, 1])], into=most)
+    call local % over_images % co_max([maxval([colour, 1])], into=most)
     nc = most(1)
     local % num_colours = nc
     local % neighbours  = unique_ascending(pack(owner, owner /= local % image .and. .not. is_global))
@@ -832,7 +832,7 @@ contains
     colour = this % block_colour((this % global_place - 1) / this % width + 1)
     if (.not. any(colour >= c1 .and. colour <= c2)) return
     values = merge(x(this % global_place), 0.0_dp, this % global_owner == this % image)
-    call this % over_images % sum([values], into=values, proportions=[1.0_dp])
+    call this % over_images % co_sum([values], into=values, proportions=[1.0_dp])
     x(this % global_place) = values
 
   end subroutine global_refreshed
@@ -1197,7 +1197,7 @@ contains
     if (allocated(this % global_place)) then
        if (size(this % global_place) > 0) then
           segment = merge(0.0_dp, r(this % global_place), this % global_owner == this % image)
-          call this % over_images % sum([segment], into=segment, proportions=[1.0_dp])
+          call this % over_images % co_sum([segment], into=segment, proportions=[1.0_dp])
           where (this % global_owner == this % image) r(this % global_place) = r(this % global_place) + segment
        end if
     end if
@@ -1266,7 +1266,7 @@ contains
     ! quantity, every image a holder of its terms, so that its partial
     ! sums are reduced over every image, a vector of one entry a summed
     ! row and not of the whole's length
-    call this % over_images % sum([partial], into=partial, proportions=[1.0_dp])
+    call this % over_images % co_sum([partial], into=partial, proportions=[1.0_dp])
     if (present(factor)) partial = factor * partial
     do e = 1, size(this % summed_row)
        if (this % summed_row(e) > 0) y(this % summed_row(e)) = y(this % summed_row(e)) + partial(e)
@@ -1313,7 +1313,7 @@ contains
 
     ! Each term a member of its own, numbered uniquely over the images,
     ! sent to the owner given; none passed where no image has a term
-    call this % over_images % maximum([n], into=most)
+    call this % over_images % co_max([n], into=most)
     if (most(1) == 0) return
     ids = [((this % image - 1) * most(1) + k, k = 1, n)]
     sent_name = stored_directed_graph(n, tails=[integer ::], heads=[integer ::])
@@ -1443,7 +1443,7 @@ contains
     real(dp) :: sums(1)
     total = s
     if (this % images == 1) return
-    call this % over_images % sum([s], into=sums, proportions=[1.0_dp])
+    call this % over_images % co_sum([s], into=sums, proportions=[1.0_dp])
     total = sums(1)
   end function total
 
@@ -1457,7 +1457,7 @@ contains
     real(dp) :: most(1)
     maximum = s
     if (this % images == 1) return
-    call this % over_images % maximum([s], into=most)
+    call this % over_images % co_max([s], into=most)
     maximum = most(1)
   end function maximum
 
@@ -1473,10 +1473,10 @@ contains
     if (this % images == 1) return
     select rank (a)
     rank (1)
-       call this % over_images % sum([a], into=a, proportions=[1.0_dp])
+       call this % over_images % co_sum([a], into=a, proportions=[1.0_dp])
     rank (2)
        allocate(sums(size(a)))
-       call this % over_images % sum([a], into=sums, proportions=[1.0_dp])
+       call this % over_images % co_sum([a], into=sums, proportions=[1.0_dp])
        a = reshape(sums, shape(a))
     rank default
        error stop 'operation_exchange: a sum over the images reads a vector or a matrix'
@@ -1487,7 +1487,7 @@ contains
     class(exchange), intent(in)    :: this
     integer        , intent(inout) :: a(:)
     if (this % images == 1) return
-    call this % over_images % sum([a], into=a, proportions=[1.0_dp])
+    call this % over_images % co_sum([a], into=a, proportions=[1.0_dp])
   end subroutine summed_integers
 
   !===================================================================!

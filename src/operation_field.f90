@@ -1200,12 +1200,12 @@ contains
     ! the sums over the owned nodes, summed over the images once: each
     ! array one value of its own width on a member every image names
     if (over_nodes .and. solution % nodes_divided) then
-       call solution % over_images % sum([total], into=total, proportions=[1.0_dp])
+       call solution % over_images % co_sum([total], into=total, proportions=[1.0_dp])
        sums = [gradient]
-       call solution % over_images % sum([gradient], into=sums, proportions=[1.0_dp])
+       call solution % over_images % co_sum([gradient], into=sums, proportions=[1.0_dp])
        gradient = reshape(sums, shape(gradient))
        sums = [partial]
-       call solution % over_images % sum([partial], into=sums, proportions=[1.0_dp])
+       call solution % over_images % co_sum([partial], into=sums, proportions=[1.0_dp])
        partial = reshape(sums, shape(partial))
     end if
 
@@ -1329,9 +1329,9 @@ contains
 
       ! the sums over the owned nodes, summed over the images once
       if (over_nodes .and. solution % nodes_divided) then
-         call solution % over_images % sum([total], into=total, proportions=[1.0_dp])
+         call solution % over_images % co_sum([total], into=total, proportions=[1.0_dp])
          sums = [partial]
-         call solution % over_images % sum([partial], into=sums, proportions=[1.0_dp])
+         call solution % over_images % co_sum([partial], into=sums, proportions=[1.0_dp])
          partial = reshape(sums, shape(partial))
       end if
 
@@ -1607,9 +1607,9 @@ contains
        end do
     end do
     if (over_nodes .and. solution % nodes_divided) then
-       call solution % over_images % maximum([m], into=reduced)
+       call solution % over_images % co_max([m], into=reduced)
        m = reduced(1)
-       call solution % over_images % sum([volume], into=reduced, proportions=[1.0_dp])
+       call solution % over_images % co_sum([volume], into=reduced, proportions=[1.0_dp])
        volume = reduced(1)
     end if
 

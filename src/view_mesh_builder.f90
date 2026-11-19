@@ -915,7 +915,7 @@ contains
     ! from its place along the correspondence of the retained points
     if (s > 0) then
        along  = many_to_one(of=retained, from=size(retained), to=n)
-       centre = along % copied(centre)
+       centre = along % copy(centre)
     end if
     ne = 0
     do b = 1, size(patches)
@@ -995,7 +995,7 @@ contains
     incident = [((e, i = 1, sizes(e)), e = 1, ncell)]
     point_of = many_to_one(of=[((cells(i, e), i = 1, sizes(e)), e = 1, ncell)], from=size(incident), to=n)
     cell_of  = many_to_one(of=incident, from=size(incident), to=ncell)
-    volume   = point_of % summed(cell_of % split_values(measure))
+    volume   = point_of % sum(cell_of % split(measure))
 
     ! Every two points of a cell, the lesser first, and the shift of the
     ! greater from the lesser

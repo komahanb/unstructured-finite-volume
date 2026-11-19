@@ -5722,16 +5722,16 @@ contains
             & state % stage_node, state % adjoint, state % incoming, state % reaction, state % gauge, &
             & state % design_multiplier, by=by)
        sums = [state % adjoint]
-       call this % over_images % sum([state % adjoint], into=sums, proportions=[1.0_dp])
+       call this % over_images % co_sum([state % adjoint], into=sums, proportions=[1.0_dp])
        state % adjoint = reshape(sums, shape(state % adjoint))
        sums = [state % reaction]
-       call this % over_images % sum([state % reaction], into=sums, proportions=[1.0_dp])
+       call this % over_images % co_sum([state % reaction], into=sums, proportions=[1.0_dp])
        state % reaction = reshape(sums, shape(state % reaction))
        sums = [state % gauge]
-       call this % over_images % sum([state % gauge], into=sums, proportions=[1.0_dp])
+       call this % over_images % co_sum([state % gauge], into=sums, proportions=[1.0_dp])
        state % gauge = reshape(sums, shape(state % gauge))
        sums = [state % design_multiplier]
-       call this % over_images % sum([state % design_multiplier], into=sums, proportions=[1.0_dp])
+       call this % over_images % co_sum([state % design_multiplier], into=sums, proportions=[1.0_dp])
        state % design_multiplier = reshape(sums, shape(state % design_multiplier))
     end select
     call this % adjoint_solution(state, solutions)
@@ -6551,8 +6551,8 @@ contains
        ! the estimate of each unknown, that of the part whose own it is
        allocate(blk % q(unknowns), source=0.0_dp)
        do p = 1, size(this % parts)
-          call state % unknowns_joined(p) % mean(state % block(p) % q, into=blk % q, &
-               & proportions=merge(1.0_dp, 0.0_dp, state % maps(p) % own), adding=.true.)
+          blk % q = blk % q + state % unknowns_joined(p) % average(state % block(p) % q, &
+               & merge(1.0_dp, 0.0_dp, state % maps(p) % own))
        end do
     class default
        error stop 'operation_lagrangian: the state of the march of a join is the join''s'
@@ -6855,7 +6855,7 @@ contains
     select type (state)
     type is (joined_state)
        do p = 1, size(this % parts)
-          x_p = state % unknowns_joined(p) % copied(x)
+          x_p = state % unknowns_joined(p) % copy(x)
           ! the part's rows at the solution, which its right sides read
           if (column == 0) state % block(p) % q = x_p
           call this % parts(p) % written(state % block(p), x_p, column, state % part(p))
@@ -6882,8 +6882,8 @@ contains
        allocate(rhs(size(blk % q)), source=0.0_dp)
        do p = 1, size(this % parts)
           call this % parts(p) % expansion_right_side(state % block(p), d, m, state % part(p), side)
-          call state % unknowns_joined(p) % mean(side, into=rhs, &
-               & proportions=merge(state % maps(p) % weight, 0.0_dp, state % maps(p) % added), adding=.true.)
+          rhs = rhs + state % unknowns_joined(p) % average(side, &
+               & merge(state % maps(p) % weight, 0.0_dp, state % maps(p) % added))
        end do
     class default
        error stop 'operation_lagrangian: the state of the march of a join is the join''s'
@@ -7073,7 +7073,7 @@ contains
        allocate(rhs(size(blk % q)), source=0.0_dp)
        do p = 1, size(this % parts)
           call this % parts(p) % adjoint_right_side(state % block(p), o, d, state % part(p), side)
-          call state % unknowns_joined(p) % sum(side, into=rhs, adding=.true.)
+          rhs = rhs + state % unknowns_joined(p) % sum(side)
        end do
     class default
        error stop 'operation_lagrangian: the state of the march of a join is the join''s'
@@ -7094,8 +7094,8 @@ contains
     select type (state)
     type is (joined_state)
        do p = 1, size(this % parts)
-          x_p = state % unknowns_joined(p) % split_values(x, &
-               & proportions=merge(state % maps(p) % weight, 0.0_dp, state % maps(p) % added))
+          x_p = state % unknowns_joined(p) % split(x, &
+               & merge(state % maps(p) % weight, 0.0_dp, state % maps(p) % added))
           call this % parts(p) % adjoint_received(state % block(p), o, d, x_p, state % part(p))
        end do
     class default
@@ -8552,16 +8552,16 @@ contains
        ! and zero on every other
        sync all
        sums = [adjoint]
-       call this % over_images % mean([adjoint], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
+       call this % over_images % co_average([adjoint], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
        adjoint = reshape(sums, shape(adjoint))
        sums = [reaction]
-       call this % over_images % mean([reaction], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
+       call this % over_images % co_average([reaction], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
        reaction = reshape(sums, shape(reaction))
        sums = [gauge]
-       call this % over_images % mean([gauge], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
+       call this % over_images % co_average([gauge], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
        gauge = reshape(sums, shape(gauge))
        sums = [design_multiplier]
-       call this % over_images % mean([design_multiplier], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
+       call this % over_images % co_average([design_multiplier], into=sums, proportions=[merge(1.0_dp, 0.0_dp, this_image() == 1)])
        design_multiplier = reshape(sums, shape(design_multiplier))
     end if
     call this % shared_expansions_summed(adjoint, reaction, gauge, design_multiplier)
@@ -9120,7 +9120,7 @@ contains
 
     ! the columns above zero, summed over the images in place
     above = [values(:, 1:)]
-    call over % sum([values(:, 1:)], into=above, proportions=[1.0_dp])
+    call over % co_sum([values(:, 1:)], into=above, proportions=[1.0_dp])
     values(:, 1:) = reshape(above, [n / columns, columns - 1])
 
   end subroutine columns_above_summed
@@ -10747,7 +10747,7 @@ contains
        end do
     end do
     if (divided) then
-       call rows % over_images % sum([source], into=source, proportions=[1.0_dp])
+       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
     end if
     b = b + source
 
@@ -11513,7 +11513,7 @@ contains
        end do
     end do
     if (divided) then
-       call rows % over_images % sum([source], into=source, proportions=[1.0_dp])
+       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
     end if
     rhs = rhs + source
 
@@ -11569,7 +11569,7 @@ contains
           end do
        end do
        if (divided) then
-          call rows % over_images % sum([total], into=total, proportions=[1.0_dp])
+          call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
        end if
        return
     end if
@@ -11594,7 +11594,7 @@ contains
        end do
     end do
     if (divided) then
-       call rows % over_images % sum([total], into=total, proportions=[1.0_dp])
+       call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
     end if
 
   end function design_products
@@ -11694,7 +11694,7 @@ contains
       end if
     end associate
     if (divided) then
-       call rows % over_images % sum([source], into=source, proportions=[1.0_dp])
+       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
     end if
     b = b + source
 
@@ -11791,7 +11791,7 @@ contains
       end do
     end associate
     if (divided) then
-       call rows % over_images % sum([source], into=source, proportions=[1.0_dp])
+       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
     end if
     rhs = rhs + source
 
@@ -11940,7 +11940,7 @@ contains
       end if
     end associate
     if (divided) then
-       call rows % over_images % sum([total], into=total, proportions=[1.0_dp])
+       call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
     end if
 
   end function projected_design_products
@@ -15288,7 +15288,7 @@ contains
        end do
        points_of_rows = many_to_one(of=row_point, from=size(y), to=npts)
        ! each row's product summed into its point
-       call points_of_rows % sum(x * y, into=contribution, adding=.true.)
+       contribution = contribution + points_of_rows % sum(x * y)
        ! along each expansion: the multipliers' derivative x1 by the
        ! adjoint of order one, the rows' y1 = A x - b at P Q, and the
        ! product's derivative x1 y + x y1 at each row
@@ -15308,9 +15308,9 @@ contains
              call plus % expansion_source(blk, origin, d, 1, coarse, stages, b1)
              ! y1 = A x - b, the jacobian's entries summed into their rows
              y1 = -b1
-             call rows_of_entries % sum(jacobian_weight * jets(jacobian_column, 1), into=y1, adding=.true.)
+             y1 = y1 + rows_of_entries % sum(jacobian_weight * jets(jacobian_column, 1))
              ! the product's derivative at each row summed into its point
-             call points_of_rows % sum(x1 * y + x * y1, into=derivative(:, column), adding=.true.)
+             derivative(:, column) = derivative(:, column) + points_of_rows % sum(x1 * y + x * y1)
           end do
        end if
        deallocate(jets, mu, x, row_point)

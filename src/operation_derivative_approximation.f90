@@ -822,8 +822,8 @@ contains
 
     ! The moments and the magnitudes, each the sum onto its point
     allocate(moment(0:nk - 1, np), magnitude(0:nk - 1, np))
-    moment(:, :)    = reshape(to_points % summed(reshape(term, [size(term)])), [nk, np])
-    magnitude(:, :) = reshape(to_points % summed(reshape(size_term, [size(size_term)])), [nk, np])
+    moment(:, :)    = reshape(to_points % sum(reshape(term, [size(term)])), [nk, np])
+    magnitude(:, :) = reshape(to_points % sum(reshape(size_term, [size(size_term)])), [nk, np])
 
     ! a moment that cancels to below a thousandth of the function's
     ! magnitude: the magnitude in its place
@@ -851,7 +851,7 @@ contains
                 end do
              end do
           end do
-          call to_points % sum(reshape(rate, [size(rate)]), into=set % moment_rate(0, :, l))
+          set % moment_rate(0, :, l) = to_points % sum(reshape(rate, [size(rate)]))
        end do
     end if
     allocate(set % test, mold=set % basis)

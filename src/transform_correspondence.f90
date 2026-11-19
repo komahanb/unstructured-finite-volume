@@ -315,9 +315,9 @@ contains
        error stop 'disassembly: the field is not on the whole of the connectivity'
     end if
     if (additivity == ADDITIVITY_EXTENSIVE) then
-       call connectivity % split(source, into=into, proportions=proportions, finishes=.false.)
+       call connectivity % co_split(source, into=into, proportions=proportions, finishes=.false.)
     else
-       call connectivity % copy(source, into=into, proportions=proportions, finishes=.false.)
+       call connectivity % co_copy(source, into=into, proportions=proportions, finishes=.false.)
     end if
 
   end subroutine disassembly_started
@@ -340,9 +340,9 @@ contains
 
     associate (u1 => this, u2 => width); end associate
     if (additivity == ADDITIVITY_EXTENSIVE) then
-       call connectivity % split(source, into=into, proportions=proportions, starts=.false.)
+       call connectivity % co_split(source, into=into, proportions=proportions, starts=.false.)
     else
-       call connectivity % copy(source, into=into, proportions=proportions, starts=.false.)
+       call connectivity % co_copy(source, into=into, proportions=proportions, starts=.false.)
     end if
 
   end subroutine disassembly_finished
@@ -431,9 +431,9 @@ contains
        error stop 'assembly: the field is not on the parts of the connectivity'
     end if
     if (additivity == ADDITIVITY_EXTENSIVE) then
-       call connectivity % sum(source, into=into, proportions=proportions, finishes=.false.)
+       call connectivity % co_sum(source, into=into, proportions=proportions, finishes=.false.)
     else
-       call connectivity % mean(source, into=into, proportions=proportions, finishes=.false.)
+       call connectivity % co_average(source, into=into, proportions=proportions, finishes=.false.)
     end if
 
   end subroutine assembly_started
@@ -455,9 +455,9 @@ contains
 
     associate (u1 => this, u2 => width); end associate
     if (additivity == ADDITIVITY_EXTENSIVE) then
-       call connectivity % sum(source, into=into, proportions=proportions, starts=.false.)
+       call connectivity % co_sum(source, into=into, proportions=proportions, starts=.false.)
     else
-       call connectivity % mean(source, into=into, proportions=proportions, starts=.false.)
+       call connectivity % co_average(source, into=into, proportions=proportions, starts=.false.)
     end if
 
   end subroutine assembly_finished

@@ -368,7 +368,7 @@ contains
     ! entries of the eliminated rows summed onto their rows
     diagonal_entries = pack([(e, e = 1, size(rows))], rows == columns .and. this % eliminated(rows))
     onto            = many_to_one(of=position(rows(diagonal_entries)), from=size(diagonal_entries), to=ne)
-    this % diagonal = onto % summed(weights(diagonal_entries))
+    this % diagonal = onto % sum(weights(diagonal_entries))
     if (any(this % diagonal == 0.0_dp)) then
        write(message,'(a,i0,a)') 'elimination: eliminated unknown ', &
             & this % eliminated_at(findloc(this % diagonal, 0.0_dp, dim=1)), ' has no diagonal - &

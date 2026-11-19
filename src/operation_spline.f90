@@ -1405,7 +1405,7 @@ contains
           do k = 1, nb
              ! the jump of the two sides' functions, summed onto their points
              row(points) = 0.0_dp
-             call at_points % sum([jet_a(k, :), -jet_b(k, :)], into=row, adding=.true.)
+             row = row + at_points % sum([jet_a(k, :), -jet_b(k, :)])
              ! a jump that cancels to the rounding of the functions'
              ! own derivatives, as the derivatives along the face do
              ! for any continuous join, states nothing

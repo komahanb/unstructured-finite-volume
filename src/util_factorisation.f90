@@ -308,7 +308,7 @@ contains
     sorted    = by_column % source_at([(e, e = 1, size(columns))])
     call distinct(many_to_many(of=reshape([columns(sorted), rows(sorted)], [2, size(sorted)], order=[2, 1]), &
          & from=n, to=n), unique, onto)
-    value  = onto % summed(weights(sorted))
+    value  = onto % sum(weights(sorted))
     nonzero = value /= 0.0_dp
     column = pack(unique % pair_sources(), nonzero)
     value  = pack(value, nonzero)

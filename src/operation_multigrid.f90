@@ -380,7 +380,7 @@ contains
        ! by the sum; prolongation: the correction computed there,
        ! intensive, decomposed onto the unknowns by copying, the
        ! transpose of the sum, and added to them
-       call aggregation % sum(r, into=rc)
+       rc = aggregation % sum(r)
        ec = 0.0_dp
        call this % coarse % solve(rc, ec, coarse_residual)
        outcome = this % coarse % result()
@@ -389,7 +389,7 @@ contains
           call this % record_result(achieved, it - 1, SOLVE_INNER_FAILED)
           return
        end if
-       call aggregation % copy(ec, into=x, adding=.true.)
+       x = x + aggregation % copy(ec)
 
        ! Smooth again
        call this % smoother % solve(rhs, x, smoothed)

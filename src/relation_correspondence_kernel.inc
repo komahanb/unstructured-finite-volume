@@ -134,12 +134,12 @@
             if (.not. intensive) then
                total = fibre_sum(source_values(j::nc), sources)
             else if (.not. present(proportions)) then
-               total = fibre_mean(source_values(j::nc), sources)
+               total = fibre_average(source_values(j::nc), sources)
             else if (allocated(this % pair_order)) then
-               total = fibre_mean(source_values(j::nc), sources, proportions, &
+               total = fibre_average(source_values(j::nc), sources, proportions, &
                     & this % pair_order(this % pair_start(t) : this % pair_start(t + 1) - 1))
             else
-               total = fibre_mean(source_values(j::nc), sources, proportions)
+               total = fibre_average(source_values(j::nc), sources, proportions)
             end if
           end associate
           if (adds) then

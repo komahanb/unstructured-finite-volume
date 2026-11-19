@@ -74,9 +74,9 @@
 ! proceeds between them; one act is between its start and its finish
 ! at a time on a share.
 !
-! The function forms, copied, split_values, averaged and summed, and
-! the product and the sweep, are pure and local: on more than one image
-! they refuse a share and a whole on every image.
+! The tier-2 forms, copy, split, average and sum, and the product and
+! the sweep, are pure and local: on more than one image they refuse a
+! share and a whole on every image, which move through the co_ acts.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !
@@ -84,15 +84,16 @@
 ! each built from the one below, so that it is optimal for one call
 ! and for a million:
 !
-!      tier 1, elemental   fibre_sum, fibre_mean: the values of one
+!      tier 1, elemental   fibre_sum, fibre_average: the values of one
 !                          fibre onto its target, nothing built, pure;
 !                          a loop that has its own index calls it
 !      tier 2, local       a correspondence built once with the owner
-!                          of its relation; copied, split_values,
-!                          averaged, summed, product, sweep loop over
+!                          of its relation; copy, split, average,
+!                          sum, product, sweep loop over
 !                          the fibres by tier 1, pure, on this image
-!      tier 3, distributed copy, split, mean, sum, maximum, minimum,
-!                          any, all: tier 2 on this image's part, and
+!      tier 3, distributed co_copy, co_split, co_average, co_sum,
+!                          co_max, co_min, co_any, co_all: impure,
+!                          tier 2 on this image's part, and
 !                          the traffic of a share between neighbours,
 !                          or one reduction of a whole on every image
 !
@@ -112,7 +113,7 @@ module relation_correspondence
   public :: correspondence
   public :: one_to_one, many_to_one, one_to_many, many_to_many
   public :: product, identity, collapse, compose, distinct, restricted
-  public :: fibre_sum, fibre_mean
+  public :: fibre_sum, fibre_average
   public :: received
 
   !-------------------------------------------------------------------!
@@ -154,27 +155,27 @@ module relation_correspondence
      procedure :: source_at
      procedure :: pair_at
 
-     ! The transfer along the pairs, each act once an algebra of values:
+     ! Tier 2, on this image: the four transfers into new arrays, pure;
      ! disassembly, targets to sources, copied or split; assembly,
-     ! sources to targets, by the weighted mean or the sum
-     procedure :: copy  => copy_reals
-     procedure :: split => split_reals
-     procedure :: mean  => mean_reals
+     ! sources to targets, by the weighted average or the sum
+     procedure :: copy    => copied
+     procedure :: split   => split_values
+     procedure :: average => averaged
+     procedure :: sum     => summed
+
+     ! Tier 3, across the images: the same four into the caller's
+     ! storage, and the reductions, with the traffic of a share or the
+     ! reduction of a set on every image
+     procedure :: co_copy    => copy_reals
+     procedure :: co_split   => split_reals
+     procedure :: co_average => mean_reals
      procedure, private :: sum_reals, sum_integers
-     generic   :: sum   => sum_reals, sum_integers
-
-     ! The same four into new arrays
-     procedure :: copied
-     procedure :: split_values
-     procedure :: averaged
-     procedure :: summed
-
-     ! Reductions over each fibre, of integers or reals
+     generic   :: co_sum     => sum_reals, sum_integers
      procedure, private :: maximum_reals, maximum_integers, minimum_reals, minimum_integers
-     generic   :: maximum => maximum_reals, maximum_integers
-     generic   :: minimum => minimum_reals, minimum_integers
-     procedure :: any => any_of
-     procedure :: all => all_of
+     generic   :: co_max     => maximum_reals, maximum_integers
+     generic   :: co_min     => minimum_reals, minimum_integers
+     procedure :: co_any     => any_of
+     procedure :: co_all     => all_of
 
      ! The matrix product, the rows reading their pairs, and the ordered
      ! sweep within one set
@@ -507,7 +508,7 @@ contains
   !
   !      fibre_sum   sum over k of w(pairs(k)) x(sources(k)), w one
   !                  when absent
-  !      fibre_mean  the same weighted, a proportion of zero skipped
+  !      fibre_average  the same weighted, a proportion of zero skipped
   !                  and never multiplied; the plain mean over the
   !                  fibre when no weights are given
   !===================================================================!
@@ -538,7 +539,7 @@ contains
 
   end function fibre_sum
 
-  pure real(dp) function fibre_mean(values, sources, weights, pairs) result(average)
+  pure real(dp) function fibre_average(values, sources, weights, pairs) result(average)
 
     real(dp), intent(in)           :: values(:)
     integer , intent(in)           :: sources(:)
@@ -565,7 +566,7 @@ contains
        average = average + w * values(sources(k))
     end do
 
-  end function fibre_mean
+  end function fibre_average
 
 #define KERNEL_VALUE real(dp)
 #define KERNEL_ZERO(x) 0.0_dp
@@ -619,7 +620,7 @@ contains
   ! its target's value; a copy of a share's member its owner's
   !===================================================================!
 
-  subroutine copy_reals(this, u, into, proportions, adding, starts, finishes)
+  impure subroutine copy_reals(this, u, into, proportions, adding, starts, finishes)
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(in)           :: u(:)
     real(dp)             , intent(inout)        :: into(:)
@@ -633,7 +634,7 @@ contains
   ! or by the proportions; a copy of a share's member its owner's
   !===================================================================!
 
-  subroutine split_reals(this, u, into, proportions, adding, starts, finishes)
+  impure subroutine split_reals(this, u, into, proportions, adding, starts, finishes)
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(in)           :: u(:)
     real(dp)             , intent(inout)        :: into(:)
@@ -648,7 +649,7 @@ contains
   ! are given; over the images, of a share or a whole on every image
   !===================================================================!
 
-  subroutine mean_reals(this, x, into, proportions, adding, starts, finishes)
+  impure subroutine mean_reals(this, x, into, proportions, adding, starts, finishes)
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(in)           :: x(:)
     real(dp)             , intent(inout)        :: into(:)
@@ -663,7 +664,7 @@ contains
   ! image
   !===================================================================!
 
-  subroutine sum_reals(this, x, into, proportions, adding, starts, finishes)
+  impure subroutine sum_reals(this, x, into, proportions, adding, starts, finishes)
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(in)           :: x(:)
     real(dp)             , intent(inout)        :: into(:)
@@ -678,7 +679,7 @@ contains
   ! over the images, of a share or a whole on every image
   !===================================================================!
 
-  subroutine sum_integers(this, x, into, proportions, adding, starts, finishes)
+  impure subroutine sum_integers(this, x, into, proportions, adding, starts, finishes)
     class(correspondence), intent(in)           :: this
     integer              , intent(in)           :: x(:)
     integer              , intent(inout)        :: into(:)
@@ -824,7 +825,7 @@ contains
     real(dp)             , intent(in)           :: u(:)
     real(dp)             , intent(in), optional :: proportions(:)
     real(dp), allocatable                       :: x(:)
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through copy, split, mean or sum'
+    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
     allocate(x(this % sources * width_of(size(u), this % targets, 0, 0)))
     call disassembled_reals(this, .false., u, x, proportions)
   end function copied
@@ -834,7 +835,7 @@ contains
     real(dp)             , intent(in)           :: u(:)
     real(dp)             , intent(in), optional :: proportions(:)
     real(dp), allocatable                       :: x(:)
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through copy, split, mean or sum'
+    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
     allocate(x(this % sources * width_of(size(u), this % targets, 0, 0)))
     call disassembled_reals(this, .true., u, x, proportions)
   end function split_values
@@ -844,7 +845,7 @@ contains
     real(dp)             , intent(in)           :: x(:)
     real(dp)             , intent(in), optional :: proportions(:)
     real(dp), allocatable                       :: u(:)
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through copy, split, mean or sum'
+    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
     allocate(u(this % targets * width_of(size(x), this % sources, 0, 0)))
     call assembled_reals(this, .true., x, u, proportions)
   end function averaged
@@ -854,7 +855,7 @@ contains
     real(dp)             , intent(in)           :: x(:)
     real(dp)             , intent(in), optional :: proportions(:)
     real(dp), allocatable                       :: u(:)
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through copy, split, mean or sum'
+    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
     allocate(u(this % targets * width_of(size(x), this % sources, 0, 0)))
     call assembled_reals(this, .false., x, u, proportions)
   end function summed
@@ -870,7 +871,7 @@ contains
   ! exact below 2**53.
   !===================================================================!
 
-  subroutine maximum_reals(this, levels, into, starts, finishes)
+  impure subroutine maximum_reals(this, levels, into, starts, finishes)
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(in)           :: levels(:)
     real(dp)             , intent(inout)        :: into(:)
@@ -878,7 +879,7 @@ contains
     call extremes(this, 2, levels, into, starts, finishes)
   end subroutine maximum_reals
 
-  subroutine minimum_reals(this, levels, into, starts, finishes)
+  impure subroutine minimum_reals(this, levels, into, starts, finishes)
     class(correspondence), intent(in)           :: this
     real(dp)             , intent(in)           :: levels(:)
     real(dp)             , intent(inout)        :: into(:)
@@ -886,7 +887,7 @@ contains
     call extremes(this, 3, levels, into, starts, finishes)
   end subroutine minimum_reals
 
-  subroutine maximum_integers(this, levels, into, starts, finishes)
+  impure subroutine maximum_integers(this, levels, into, starts, finishes)
     class(correspondence), intent(in)           :: this
     integer              , intent(in)           :: levels(:)
     integer              , intent(inout)        :: into(:)
@@ -897,7 +898,7 @@ contains
     into = nint(reduced)
   end subroutine maximum_integers
 
-  subroutine minimum_integers(this, levels, into, starts, finishes)
+  impure subroutine minimum_integers(this, levels, into, starts, finishes)
     class(correspondence), intent(in)           :: this
     integer              , intent(in)           :: levels(:)
     integer              , intent(inout)        :: into(:)
@@ -955,7 +956,7 @@ contains
   ! and zero for false.
   !===================================================================!
 
-  subroutine any_of(this, flags, into, starts, finishes)
+  impure subroutine any_of(this, flags, into, starts, finishes)
     class(correspondence), intent(in)           :: this
     logical              , intent(in)           :: flags(:)
     logical              , intent(inout)        :: into(:)
@@ -980,7 +981,7 @@ contains
     into(1:this % targets * w) = level == 1.0_dp
   end subroutine any_of
 
-  subroutine all_of(this, flags, into, starts, finishes)
+  impure subroutine all_of(this, flags, into, starts, finishes)
     class(correspondence), intent(in)           :: this
     logical              , intent(in)           :: flags(:)
     logical              , intent(inout)        :: into(:)
@@ -1074,7 +1075,7 @@ contains
     integer :: nc, t, k, e, c, j
 
     if (size(weights) /= this % sources) error stop 'correspondence: one weight a pair'
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through copy, split, mean or sum'
+    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
     nc   = width_of(size(x), along % targets, 0, 0)
     adds = .false.
     if (present(adding)) adds = adding
@@ -1114,7 +1115,7 @@ contains
     integer :: nc, i, t, k, lo, hi
 
     if (size(weights) /= this % count()) error stop 'correspondence: one weight a pair'
-    if (spread_over_images(this)) error stop 'correspondence: a share transfers through copy, split, mean or sum'
+    if (spread_over_images(this)) error stop 'correspondence: a share transfers through co_copy, co_split, co_average or co_sum'
     nc = width_of(size(values), this % targets, 0, 0)
     do i = 1, size(order)
        t  = order(i)

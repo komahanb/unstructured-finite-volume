@@ -758,7 +758,7 @@ contains
        ! the space coordinates
        this % site_point = many_to_one(of=[((abs(projected % element_point(1, n)), q = 1, nq), &
             & n = 1, size(projected % element_cell))], from=this % sites % num_vertices(), to=size(at))
-       this % site_positions = reshape(this % site_point % copied(reshape(positions, [size(positions)])), &
+       this % site_positions = reshape(this % site_point % copy(reshape(positions, [size(positions)])), &
             & [size(positions, 1), this % sites % num_vertices()])
        do n = 1, size(projected % element_cell)
           do q = 1, nq
@@ -1813,7 +1813,7 @@ contains
        points  = domain % state_fields()
        designs = domain % design_fields()
        state   = points % state(this % formed_at_sites(x))
-       design  = designs % design(this % site_point % copied(design_values))
+       design  = designs % design(this % site_point % copy(design_values))
     else
        domain  = continuous % discrete(this % points)
        points  = domain % state_fields()
@@ -2019,7 +2019,7 @@ contains
 
     call bound_real_vector(inputs, this % argument(2), design_values)
     xs     = this % formed_at_sites(x)
-    ns     = this % site_point % copied(design_values)
+    ns     = this % site_point % copy(design_values)
     width  = size(this % projected % formed, 2)
     nd     = this % designs
     nsites = this % sites % num_vertices()
@@ -2050,7 +2050,7 @@ contains
     end do
     if (this % divided) then
        sums = [governing]
-       call this % over_images % sum([governing], into=sums, proportions=[1.0_dp])
+       call this % over_images % co_sum([governing], into=sums, proportions=[1.0_dp])
        governing = reshape(sums, shape(governing))
     end if
 
@@ -3057,7 +3057,7 @@ contains
     ! Each part's slice of the whole join's design copied, one part after another
     along        = many_to_one(of=[((this % whole_design_first(p) + j, j = 0, this % whole_design_count(p) - 1), &
          & p = 1, size(this % whole_design_first))], from=sum(this % whole_design_count), to=size(values))
-    local_values = along % copied(values)
+    local_values = along % copy(values)
     local = stored_field('design', this % points % vertex_set(), size(local_values), num_components=1)
     call local % set_real_vector(local_values)
 
@@ -3173,7 +3173,7 @@ contains
     end do
 
     ! Each joined row the sum of the rows its parts add, each by its weight
-    r = this % added_rows % summed(rows)
+    r = this % added_rows % sum(rows)
     if (allocated(this % contributed_by)) call this % contributed_by % rows_summed(r)
     call this % placed_output(r, output)
 
@@ -3269,7 +3269,7 @@ contains
     end do
 
     ! Each joined row the sum of the rows its parts add, each by its weight
-    r = this % added_rows % summed(rows)
+    r = this % added_rows % sum(rows)
     if (allocated(this % contributed_by)) call this % contributed_by % rows_summed(r)
     call this % placed_output(r, output)
 
@@ -3337,7 +3337,7 @@ contains
        at_points = variation(this % physics % argument(1), direction)
     else if (given % argument_is(this % argument(2)) .and. allocated(this % projected)) then
        points    = typed_field_domain(this % sites, this % designs)
-       direction = points % direction(this % site_point % copied(v))
+       direction = points % direction(this % site_point % copy(v))
        at_points = variation(this % physics % argument(2), direction)
     else if (given % argument_is(this % argument(2))) then
        at_points = given % with_argument(this % physics % argument(2))
@@ -3801,7 +3801,7 @@ contains
     width   = size(this % projected % formed, 2)
     nd      = this % designs
     xs      = this % formed_at_sites(x)
-    ns      = this % site_point % copied(nu)
+    ns      = this % site_point % copy(nu)
     call this % projected_columns(offsets, slot, columns_of, first, column)
     no      = size(offsets)
     allocate(place(0:maxval([offsets, 0])), source=0)
@@ -3828,7 +3828,7 @@ contains
             if (this % instance_owned(n)) call instance_matrix(n, matrices(:, n))
          end do
          sums = [matrices]
-         call this % over_images % sum([matrices], into=sums, proportions=[1.0_dp])
+         call this % over_images % co_sum([matrices], into=sums, proportions=[1.0_dp])
          matrices = reshape(sums, shape(matrices))
       end if
       allocate(local(base(nf + 1)))

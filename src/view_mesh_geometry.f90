@@ -507,7 +507,7 @@ contains
     ! and the first moments
     onto = many_to_one(of=[((face_cells(j, f), j = 1, num_face_cells(f)), f = 1, size(num_face_cells))], &
          & from=sum(num_face_cells), to=ncell)
-    summed = reshape(onto % summed(terms), [rows + 1, ncell])
+    summed = reshape(onto % sum(terms), [rows + 1, ncell])
     cell_volumes = summed(1, :)
     if (any(cell_volumes .lt. 0.0_dp)) then
        error stop 'view_mesh_geometry: a cell''s divergence-theorem volume came out negative &

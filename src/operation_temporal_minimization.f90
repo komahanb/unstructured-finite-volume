@@ -790,7 +790,7 @@ contains
        ! every piece of the member a copy of the predecessor, along the
        ! pieces collapsed onto one, times the identity on a piece
        allocate(along, source=product(collapse(size(member) / size(previous)), identity(size(previous))))
-       x(member) = along % copied(x(previous))
+       x(member) = along % copy(x(previous))
     else if (mod(size(previous), size(member)) == 0) then
        width = size(member)
        x(member) = x(previous(size(previous) - width + 1:))

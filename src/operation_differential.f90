@@ -568,7 +568,7 @@ contains
     ! The distinct pairs, ordered by column, each the sum of its paths'
     ! products in the order of the paths
     call distinct(paths, unique, onto)
-    w = onto % summed(a2 % weights(first) * a1 % weights(second))
+    w = onto % sum(a2 % weights(first) * a1 % weights(second))
 
     ! Read by row, the columns of each row ascending
     allocate(by_row, source=unique % converse())

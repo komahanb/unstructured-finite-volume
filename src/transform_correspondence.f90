@@ -70,7 +70,6 @@
 module transform_correspondence
 
   use util_precision         , only : dp
-  use graph_fractal          , only : graph
   use field_calculus         , only : field, ADDITIVITY_INTENSIVE, ADDITIVITY_EXTENSIVE, FIELD_REAL
   use field_stored           , only : stored_field
   use relation_correspondence, only : correspondence
@@ -236,7 +235,6 @@ contains
 
     type(stored_field)    :: out
     type(finite_set)      :: set
-    type(graph)           :: on
     real(dp), allocatable :: values(:), result_values(:), weights(:), before(:)
     integer               :: width
     logical               :: adds
@@ -260,8 +258,7 @@ contains
             & into % additivity() /= source % additivity() .or. into % name() /= source % name()) then
           deallocate(into)
        else
-          on = into % domain()
-          if (.not. on % same_as(set % identity())) deallocate(into)
+          if (.not. set % same_set(finite_set(into % domain(), set % num_members()))) deallocate(into)
        end if
     end if
     if (.not. allocated(into)) then

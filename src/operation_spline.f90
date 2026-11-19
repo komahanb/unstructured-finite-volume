@@ -945,7 +945,7 @@ contains
        taylor(:, c) = w(c) * taylor_product(taylor(:, c), reciprocal, pairs)
     end do
     allocate(high_jet(size(high), nl))
-    call composed_jets(this % point(:, global), taylor, taylor, set, pairs, beta(:, high), high_jet)
+    call composed_jets(this % point(:, global), taylor, taylor, set, beta(:, high), high_jet, pairs=pairs)
     jet(high, :) = high_jet
 
   end subroutine point_jets

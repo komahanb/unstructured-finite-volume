@@ -72,7 +72,7 @@
        end if
        do k = this % pair_start(t), this % pair_start(t + 1) - 1
           s  = this % source_order(k)
-          p  = this % pair_order(k)
+          p  = this % pair_at(k)
           lo = (s - 1) * nc
           if (.not. extensive) then
              weight = 1.0_dp
@@ -132,7 +132,7 @@
           first = .true.
           do k = this % pair_start(t), this % pair_start(t + 1) - 1
              s  = this % source_order(k)
-             p  = this % pair_order(k)
+             p  = this % pair_at(k)
              lo = (s - 1) * nc
              if (weighted) then
                 ! a pair of proportion zero, a copy its target does not

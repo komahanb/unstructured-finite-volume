@@ -470,7 +470,11 @@ contains
     class(correspondence), intent(in) :: this
     integer              , intent(in) :: k
 
-    pair_at = this % pair_order(k)
+    if (allocated(this % pair_order)) then
+       pair_at = this % pair_order(k)
+    else
+       pair_at = this % source_order(k)
+    end if
 
   end function pair_at
 
@@ -1028,7 +1032,7 @@ contains
        hi = (t - 1) * nc
        do k = this % pair_start(t), this % pair_start(t + 1) - 1
           lo = (this % source_order(k) - 1) * nc
-          values(hi + 1 : hi + nc) = values(hi + 1 : hi + nc) + weights(this % pair_order(k)) * values(lo + 1 : lo + nc)
+          values(hi + 1 : hi + nc) = values(hi + 1 : hi + nc) + weights(this % pair_at(k)) * values(lo + 1 : lo + nc)
        end do
     end do
 
@@ -1046,10 +1050,12 @@ contains
 
     integer, allocatable :: pair_source(:), pair_target(:), next(:)
     integer              :: p, t
+    logical              :: own
 
     pair_source = this % pair_sources()
     pair_target = this % pair_targets()
-    if (allocated(this % pair_start)) deallocate(this % pair_start, this % pair_order, this % source_order)
+    if (allocated(this % pair_start)) deallocate(this % pair_start, this % source_order)
+    if (allocated(this % pair_order)) deallocate(this % pair_order)
     allocate(this % pair_start(this % targets + 1), source=0)
     do p = 1, size(pair_target)
        this % pair_start(pair_target(p) + 1) = this % pair_start(pair_target(p) + 1) + 1
@@ -1058,10 +1064,15 @@ contains
     do t = 1, this % targets
        this % pair_start(t + 1) = this % pair_start(t + 1) + this % pair_start(t)
     end do
-    allocate(this % pair_order(size(pair_target)), this % source_order(size(pair_target)), next(this % targets))
+    ! where every pair is its own source (a many-to-one, a one-to-one)
+    ! the pairs in order are the sources in order, and are not stored
+    own = size(pair_source) == this % sources
+    if (own) own = all(pair_source == [(p, p = 1, size(pair_source))])
+    allocate(this % source_order(size(pair_target)), next(this % targets))
+    if (.not. own) allocate(this % pair_order(size(pair_target)))
     next = this % pair_start(1:this % targets)
     do p = 1, size(pair_target)
-       this % pair_order(next(pair_target(p)))   = p
+       if (.not. own) this % pair_order(next(pair_target(p))) = p
        this % source_order(next(pair_target(p))) = pair_source(p)
        next(pair_target(p)) = next(pair_target(p)) + 1
     end do
@@ -1678,7 +1689,7 @@ contains
              place(s) = n
              of(:, n) = [s, t]
           end if
-          image_of(pairs % pair_order(k)) = place(s)
+          image_of(pairs % pair_at(k)) = place(s)
        end do
        place(touched) = 0
 

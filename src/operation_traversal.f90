@@ -75,7 +75,6 @@ module operation_traversal
   use graph_fractal     , only : graph
   use field_stored      , only : stored_field
   use util_factorisation, only : components_of_edges
-  use relation_correspondence, only : many_to_one
 
   implicit none
 
@@ -347,11 +346,11 @@ contains
 
   !===================================================================!
   ! Assigns every cell its level, an edge read as its head reading its
-  ! tail. The cells each cell reads, in compressed rows, the preimages
-  ! of the edges with a head onto their heads, give the strongly
-  ! connected components, each after every component it reads
-  ! (util_factorisation). A component is then one level above the
-  ! highest component it reads, and at level one where it reads none.
+  ! tail. The cells each cell reads, in compressed rows, give the
+  ! strongly connected components, each after every component it
+  ! reads (util_factorisation). A component is then one level above
+  ! the highest component it reads, and at level one where it reads
+  ! none.
   !===================================================================!
 
   subroutine levels(input_graph, labels)
@@ -359,16 +358,21 @@ contains
     class(directed_graph), intent(in)  :: input_graph
     integer, allocatable , intent(out) :: labels(:)
 
-    type(many_to_one)    :: onto_heads
-    integer, allocatable :: start(:), edge(:), heads(:), tails(:), permutation(:), block_first(:), component(:)
+    integer, allocatable :: start(:), edge(:), read(:), permutation(:), block_first(:), component(:)
     integer              :: nv, v, c, i, j, level
 
-    nv    = input_graph % num_vertices()
-    heads = [(input_graph % edge_head(i), i = 1, input_graph % num_edges())]
-    tails = pack([(input_graph % edge_tail(i), i = 1, size(heads))], heads >= 1)
-    onto_heads = many_to_one(of=pack(heads, heads >= 1), from=size(tails), to=nv)
-    start = onto_heads % preimage_first([(v, v = 1, nv + 1)])
-    edge  = tails(onto_heads % source_at([(i, i = 1, size(tails))]))
+    nv = input_graph % num_vertices()
+    allocate(start(nv + 1))
+    start(1) = 1
+    do v = 1, nv
+       call input_graph % incoming_vertices(v, read)
+       start(v + 1) = start(v) + size(read)
+    end do
+    allocate(edge(start(nv + 1) - 1))
+    do v = 1, nv
+       call input_graph % incoming_vertices(v, read)
+       edge(start(v):start(v + 1) - 1) = read
+    end do
     call components_of_edges(start, edge, permutation, block_first)
 
     allocate(component(nv), labels(nv))

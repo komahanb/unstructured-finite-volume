@@ -1360,8 +1360,8 @@ contains
                   basis_taylor(k, :)    = el % jet(rule % point(:, q), set(:, k)) / factorial_of(set(:, k))
                   geometry_taylor(k, :) = this % geometry % jet(rule % point(:, q), set(:, k)) / factorial_of(set(:, k))
                end do
-               call composed_jets(coordinates, basis_taylor, geometry_taylor, set, this % taylor_pairs, &
-                    & this % beta(:, high), high_jet)
+               call composed_jets(coordinates, basis_taylor, geometry_taylor, set, this % beta(:, high), high_jet, &
+                    & pairs=this % taylor_pairs)
                jet(high, :, q) = high_jet
             end if
             if (present(tangent)) tangent(:, :, q) = tangent_at
@@ -1722,17 +1722,20 @@ contains
   ! Invalid input: a degenerate map.
   !===================================================================!
 
-  subroutine composed_jets(coordinates, basis, geometry, set, pairs, beta, jet)
+  subroutine composed_jets(coordinates, basis, geometry, set, beta, jet, pairs)
 
     real(dp)             , intent(in)  :: coordinates(:,:), basis(:,:), geometry(:,:)
     integer              , intent(in)  :: set(:,:), beta(:,:)
-    class(correspondence), intent(in)  :: pairs
     real(dp)             , intent(out) :: jet(:,:)
+    class(correspondence), intent(in), optional :: pairs
 
     real(dp), allocatable :: x(:,:), dxi(:,:), power(:,:), image(:,:), composed(:)
     real(dp)              :: jacobian(3, 3), inverse(3, 3), determinant
     integer               :: d, nk, top, k, a, r, i, c, b, m, from, kb
+    type(many_to_many)    :: own_pairs
 
+    ! the Taylor pairs of the set, built here when the caller has none
+    if (.not. present(pairs)) own_pairs = taylor_pairs(set)
     d   = size(set, 1)
     nk  = size(set, 2)
     top = maxval(sum(set, dim=1))
@@ -1792,7 +1795,11 @@ contains
       do j = 2, nk
          q    = findloc(set(:, j) > 0, .true., dim=1)
          from = place_of(set(:, j) - unit_vector(q, d), set)
-         power(:, j) = taylor_product(power(:, from), dxi(:, q), pairs)
+         if (present(pairs)) then
+            power(:, j) = taylor_product(power(:, from), dxi(:, q), pairs)
+         else
+            power(:, j) = taylor_product(power(:, from), dxi(:, q), own_pairs)
+         end if
       end do
     end subroutine powers
 

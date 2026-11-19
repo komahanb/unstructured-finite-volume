@@ -52,6 +52,7 @@ module operation_stencil
   use field_stored        , only : stored_field, typed_field_domain
   use view_directed_stored, only : stored_directed_graph
   use graph_fractal       , only : graph
+  use relation_binary     , only : group_by_key
   use relation_correspondence, only : correspondence, many_to_one, many_to_many, distinct, compose
 
   implicit none
@@ -625,10 +626,9 @@ contains
   !===================================================================!
   ! Returns the diagonal blocks of a stated width,
   ! d(i, k, b) = A(row, column) for row = (b-1) width + i and
-  ! column = (b-1) width + k: the weights of the edges whose two ends
-  ! lie in one block summed onto their entries of the blocks, entry
-  ! mod(row - 1, width) + 1 + (column - 1) width. A vertex count that
-  ! is not a whole number of blocks is invalid input.
+  ! column = (b-1) width + k, read from the edges whose two ends lie in
+  ! one block. A vertex count that is not a whole number of blocks is
+  ! invalid input.
   !
   !      width 2         | d1  d1 | .   .  |
   !                      | d1  d1 | .   .  |
@@ -642,12 +642,9 @@ contains
     integer              , intent(in)  :: width
     real(dp), allocatable, intent(out) :: d(:,:,:)
 
-    real(dp), pointer    :: w(:)
-    integer, allocatable :: rows(:), columns(:)
-    logical, allocatable :: within(:)
-    integer              :: n, nb, e
-    character(len=250)   :: message
-    type(many_to_one)    :: onto
+    real(dp), pointer  :: w(:)
+    integer            :: n, nb, e, row, column, b
+    character(len=250) :: message
 
     n  = this % pattern % num_vertices()
     nb = n / width
@@ -661,12 +658,14 @@ contains
     w => this % weights % real_values()
     if (.not. associated(w)) return
 
-    rows    = [(this % pattern % edge_head(e), e = 1, this % pattern % num_edges())]
-    columns = [(this % pattern % edge_tail(e), e = 1, this % pattern % num_edges())]
-    within  = (rows - 1) / width == (columns - 1) / width
-    onto = many_to_one(of=pack(mod(rows - 1, width) + 1 + (columns - 1) * width, within), from=count(within), &
-         & to=width * width * nb)
-    d = reshape(onto % summed(pack(w, within)), [width, width, nb])
+    do e = 1, this % pattern % num_edges()
+       row    = this % pattern % edge_head(e)
+       column = this % pattern % edge_tail(e)
+       b      = (row - 1) / width + 1
+       if ((column - 1) / width + 1 /= b) cycle
+       d(row - (b - 1) * width, column - (b - 1) * width, b) = &
+            & d(row - (b - 1) * width, column - (b - 1) * width, b) + w(e)
+    end do
 
   end subroutine diagonal_blocks
 
@@ -779,21 +778,18 @@ contains
 
   !===================================================================!
   ! Combines duplicate (row, column) entries of a weighted triple list:
-  ! a matrix has one entry per pair, so equal pairs sum. The triples
-  ! ordered by column, stably, are pairs from their columns to their
-  ! rows; their distinct pairs are ordered by row, then by first
-  ! appearance, which is by column, and the weights of equal pairs are
-  ! summed onto their distinct pair in the order given. Used wherever
-  ! triples are produced with repeats, a sparse product's emitted
-  ! terms, a Galerkin coarsening's aggregated edges, before they
-  ! become a stencil.
+  ! a matrix has one entry per pair, so equal pairs sum. Two stable
+  ! groupings (by column, then by row) place equal pairs adjacent; one
+  ! pass merges them. Used wherever triples are produced with repeats,
+  ! a sparse product's emitted terms, a Galerkin coarsening's
+  ! aggregated edges, before they become a stencil.
   !
   !      given      (2,1,a)   (1,2,b)   (2,1,c)
-  !      by column  (2,1,a)   (2,1,c)   (1,2,b)
-  !      distinct   (1,2,b)   (2,1,a+c)              by row, then column
+  !      grouped    (1,2,b)   (2,1,a)   (2,1,c)      by row, then column
+  !      merged     (1,2,b)   (2,1,a+c)
   !===================================================================!
 
-  subroutine combine_triples(nrows, ncols, r, c, w, rows, cols, weights)
+  pure subroutine combine_triples(nrows, ncols, r, c, w, rows, cols, weights)
 
     integer              , intent(in)  :: nrows, ncols
     integer              , intent(in)  :: r(:), c(:)
@@ -802,18 +798,46 @@ contains
     integer , allocatable, intent(out) :: cols(:)
     real(dp), allocatable, intent(out) :: weights(:)
 
-    type(many_to_one)    :: by_column, onto
-    type(many_to_many)   :: unique
-    integer, allocatable :: sorted(:)
-    integer              :: j
+    integer, allocatable :: identity(:), ptr(:), by_c(:), by_rc(:)
+    integer              :: j, n, m
 
-    by_column = many_to_one(of=c, from=size(c), to=ncols)
-    sorted    = by_column % source_at([(j, j = 1, size(c))])
-    call distinct(many_to_many(of=reshape([c(sorted), r(sorted)], [2, size(sorted)], order=[2, 1]), &
-         & from=ncols, to=nrows), unique, onto)
-    rows    = unique % pair_targets()
-    cols    = unique % pair_sources()
-    weights = onto % summed(w(sorted))
+    n = size(r)
+
+    allocate(identity(n))
+    identity = [(j, j = 1, n)]
+    call group_by_key(ncols, c, identity, ptr, by_c)
+
+    block
+      integer, allocatable :: rkey(:), order(:)
+      allocate(rkey(n))
+      do j = 1, n
+         rkey(j) = r(by_c(j))
+      end do
+      call group_by_key(nrows, rkey, identity, ptr, order)
+      allocate(by_rc(n))
+      do j = 1, n
+         by_rc(j) = by_c(order(j))
+      end do
+    end block
+
+    allocate(rows(n), cols(n), weights(n))
+    m = 0
+    do j = 1, n
+       if (m > 0) then
+          if (rows(m) == r(by_rc(j)) .and. cols(m) == c(by_rc(j))) then
+             weights(m) = weights(m) + w(by_rc(j))
+             cycle
+          end if
+       end if
+       m = m + 1
+       rows(m)    = r(by_rc(j))
+       cols(m)    = c(by_rc(j))
+       weights(m) = w(by_rc(j))
+    end do
+
+    rows    = rows(1:m)
+    cols    = cols(1:m)
+    weights = weights(1:m)
 
   end subroutine combine_triples
 

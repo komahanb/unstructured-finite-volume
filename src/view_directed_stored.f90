@@ -60,15 +60,14 @@
 
 module view_directed_stored
 
-  use view_directed         , only : directed_graph, forward, reverse, SIDE_VERTEX, SIDE_EDGE, incidence, incidence_roles
+  use view_directed         , only : directed_graph, forward, reverse, SIDE_VERTEX, SIDE_EDGE
   use relation_algorithms   , only : topological_order
   use graph_fractal         , only : graph
   use token_identity        , only : token
-  use relation_binary       , only : csr_relation
+  use relation_binary       , only : group_by_key, csr_relation
   use map_set_representation, only : counted_set_representation, listed_set_representation
   use map_set               , only : set_map, finite_set
   use map_set_store         , only : set_store
-  use relation_correspondence, only : many_to_one, many_to_many, compose, distinct, restricted
 
   implicit none
 
@@ -122,18 +121,11 @@ module view_directed_stored
      ! the other two; its incident edges are the incidence's fibre.
      !----------------------------------------------------------------!
 
+     integer, allocatable :: xinc(:), einc(:)
      integer, allocatable :: xadj(:), vadj(:)
      integer, allocatable :: xout(:), eout(:)
      integer, allocatable :: xin(:) , ein(:)
 
-     !----------------------------------------------------------------!
-     ! The oriented incidence, built once: read onto the vertices and
-     ! onto the edges, and the role of each incidence as stored, +1 at
-     ! a tail and -1 at a head (negated when the view is reversed)
-     !----------------------------------------------------------------!
-
-     type(many_to_one)    :: onto_vertices, onto_edges
-     integer, allocatable :: roles(:)
 
      !----------------------------------------------------------------!
      ! Names stored on vertices and edges. Blank means untagged.
@@ -213,8 +205,6 @@ module view_directed_stored
      !----------------------------------------------------------------!
 
      procedure :: incident_edges
-     procedure :: incidence       => stored_incidence
-     procedure :: incidence_roles => stored_incidence_roles
      procedure :: adjacent_vertices
      procedure :: outgoing_edges
      procedure :: incoming_edges
@@ -510,15 +500,14 @@ contains
     ! again
 
     ! The oriented incidence, read once onto either side
-    this % onto_vertices = incidence(this, SIDE_VERTEX)
-    this % onto_edges    = incidence(this, SIDE_EDGE)
-    this % roles         = incidence_roles(this)
+    call build_incidence(this % nv, this % tail, this % head, &
+         &               this % xinc, this % einc)
 
-    ! The adjacency and the edges leaving and entering each vertex, read
-    ! from the incidence: its tails and its heads
-    call build_adjacency(this % nv, this % onto_vertices, this % onto_edges, this % xadj, this % vadj)
-    call build_directed(this % onto_vertices, this % onto_edges, this % roles == 1, this % xout, this % eout)
-    call build_directed(this % onto_vertices, this % onto_edges, this % roles == -1, this % xin, this % ein)
+    call build_adjacency(this % nv, this % tail, this % head, &
+         &               this % xinc, this % einc, this % xadj, this % vadj)
+
+    call build_directed(this % nv, this % tail, this % xout, this % eout)
+    call build_directed(this % nv, this % head, this % xin , this % ein )
 
   end function create
 
@@ -540,56 +529,116 @@ contains
   end function injective
 
   !===================================================================!
-  ! Builds the adjacency: a vertex's neighbours are the far ends of the
-  ! edges touching it, each once however many edges join the pair, in
-  ! the order of its incidences. They are the paths vertex -> edge ->
-  ! vertex through the incidence, its own end left out, each distinct
-  ! pair once.
+  ! Builds the incidence: every edge touches its tail, and its head
+  ! when it has one. One grouping of the (endpoint, edge) pairs, two
+  ! passes and no growing arrays.
   !===================================================================!
 
-  subroutine build_adjacency(nv, onto_vertices, onto_edges, xptr, vlist)
+  pure subroutine build_incidence(nv, tail, head, xptr, elist)
 
     integer             , intent(in)  :: nv
-    type(many_to_one)   , intent(in)  :: onto_vertices, onto_edges
+    integer             , intent(in)  :: tail(:), head(:)
+    integer, allocatable, intent(out) :: xptr(:), elist(:)
+
+    integer, allocatable :: keys(:), values(:)
+    integer              :: ne, e
+
+    ! One (endpoint, edge) pair per end, interleaved tail-then-head so
+    ! each vertex's fibre retains the single-pass edge order; a missing
+    ! head is key zero and belongs to no vertex
+    ne = size(tail)
+    allocate(keys(2 * ne), values(2 * ne))
+    do e = 1, ne
+       keys(2 * e - 1) = tail(e)
+       keys(2 * e)     = head(e)
+       values(2 * e - 1) = e
+       values(2 * e)     = e
+    end do
+
+    call group_by_key(nv, keys, values, xptr, elist)
+
+  end subroutine build_incidence
+
+  !===================================================================!
+  ! Builds the adjacency: a vertex's neighbours are the far ends of the
+  ! edges touching it, each counted once however many edges join the
+  ! pair. The incident list is already grouped by vertex, so one pass
+  ! writes the distinct far ends; a marker records the vertex each far
+  ! end was last written for.
+  !===================================================================!
+
+  pure subroutine build_adjacency(nv, tail, head, xinc, einc, xptr, vlist)
+
+    integer             , intent(in)  :: nv
+    integer             , intent(in)  :: tail(:), head(:)
+    integer             , intent(in)  :: xinc(:), einc(:)
     integer, allocatable, intent(out) :: xptr(:), vlist(:)
 
-    type(many_to_many)   :: ends, paths, unique
-    type(many_to_one)    :: onto
-    integer, allocatable :: first(:), second(:)
-    integer              :: v, k
+    integer, allocatable :: last_marked(:)
+    integer              :: v, k, e, other, total
 
-    ! The paths from a far end through an edge to a vertex
-    ends = many_to_many(of=reshape([onto_vertices % pair_targets(), onto_edges % pair_targets()], &
-         & [2, onto_vertices % count()], order=[2, 1]), from=nv, to=onto_edges % num_targets())
-    call compose(ends, ends % converse(), paths, first, second)
+    allocate(xptr(nv + 1), vlist(size(einc)), last_marked(nv))
+    last_marked = 0
 
-    ! Each vertex's far ends once, its own end left out
-    call distinct(restricted(paths, paths % pair_sources() /= paths % pair_targets()), unique, onto)
-    xptr  = unique % preimage_first([(v, v = 1, nv + 1)])
-    vlist = unique % source_at([(k, k = 1, unique % count())])
+    total   = 0
+    xptr(1) = 1
+    do v = 1, nv
+       do k = xinc(v), xinc(v + 1) - 1
+          e = einc(k)
+          other = opposite_endpoint(tail(e), head(e), v)
+          if (other >= 1 .and. other /= v) then
+             if (last_marked(other) /= v) then
+                last_marked(other) = v
+                total = total + 1
+                vlist(total) = other
+             end if
+          end if
+       end do
+       xptr(v + 1) = total + 1
+    end do
+    vlist = vlist(1:total)
 
   end subroutine build_adjacency
 
   !===================================================================!
-  ! Builds the edges of each vertex at the incidences chosen: its tails
-  ! for the outgoing lists, its heads for the incoming ones, each list
-  ! in the order of the edges
+  ! Returns the other end of an edge, given both ends and one of them.
+  ! Returns zero when the edge has no head, which is how a boundary face
+  ! records that there is no cell beyond it.
   !===================================================================!
 
-  subroutine build_directed(onto_vertices, onto_edges, chosen, xptr, elist)
+  pure integer function opposite_endpoint(tail, head, endpoint)
 
-    type(many_to_one)   , intent(in)  :: onto_vertices, onto_edges
-    logical             , intent(in)  :: chosen(:)
+    integer, intent(in) :: tail, head, endpoint
+
+    if (tail == endpoint) then
+       opposite_endpoint = head
+    else
+       opposite_endpoint = tail
+    end if
+
+  end function opposite_endpoint
+
+  !===================================================================!
+  ! Groups the edges by one of their endpoints: tails to get the
+  ! outgoing lists, heads to get the incoming ones. An endpoint of zero
+  ! belongs to no vertex and is skipped.
+  !===================================================================!
+
+  pure subroutine build_directed(nv, endpoint, xptr, elist)
+
+    integer             , intent(in)  :: nv
+    integer             , intent(in)  :: endpoint(:)
     integer, allocatable, intent(out) :: xptr(:), elist(:)
 
-    type(many_to_many)   :: part
-    integer, allocatable :: edges(:)
-    integer              :: v, k
+    integer, allocatable :: identity(:)
+    integer              :: e
 
-    part  = restricted(onto_vertices, chosen)
-    edges = onto_edges % pair_targets()
-    xptr  = part % preimage_first([(v, v = 1, part % num_targets() + 1)])
-    elist = edges(part % source_at([(k, k = 1, part % count())]))
+    ! Group the edges by the chosen endpoint; an endpoint of zero
+    ! belongs to no vertex and is skipped by the kernel
+    allocate(identity(size(endpoint)))
+    identity = [(e, e = 1, size(endpoint))]
+
+    call group_by_key(nv, endpoint, identity, xptr, elist)
 
   end subroutine build_directed
 
@@ -920,48 +969,6 @@ contains
     end if
   end function select_owner
 
-  !===================================================================!
-  ! Returns the oriented incidence read onto a side, the one built
-  ! when the graph was made
-  !===================================================================!
-
-  function stored_incidence(this, side) result(along)
-
-    class(stored_directed_graph), intent(in) :: this
-    integer                     , intent(in) :: side
-    type(many_to_one)                        :: along
-
-    if (.not. allocated(this % roles)) then
-       along = incidence(this, side)
-    else if (side == SIDE_VERTEX) then
-       along = this % onto_vertices
-    else if (side == SIDE_EDGE) then
-       along = this % onto_edges
-    else
-       error stop 'stored_directed_graph: the incidence is read onto the vertices or the edges'
-    end if
-
-  end function stored_incidence
-
-  !===================================================================!
-  ! Returns the role of each incidence: +1 at a tail and -1 at a head,
-  ! read in the orientation of the view
-  !===================================================================!
-
-  function stored_incidence_roles(this) result(role)
-
-    class(stored_directed_graph), intent(in) :: this
-    integer, allocatable                     :: role(:)
-
-    if (.not. allocated(this % roles)) then
-       role = incidence_roles(this)
-    else if (this % reversed) then
-       role = -this % roles
-    else
-       role = this % roles
-    end if
-
-  end function stored_incidence_roles
 
   !===================================================================!
   ! Returns the edges incident to a vertex. Each traversal is a slice
@@ -975,14 +982,7 @@ contains
     integer                     , intent(in)  :: vertex_index
     integer, allocatable        , intent(out) :: indices(:)
 
-    integer :: k, first
-
-    ! The edge of each incidence of the vertex, read from the incidence
-    first = this % onto_vertices % preimage_first(vertex_index)
-    allocate(indices(this % onto_vertices % preimage_first(vertex_index + 1) - first))
-    do k = 1, size(indices)
-       indices(k) = this % onto_edges % image(this % onto_vertices % source_at(first + k - 1))
-    end do
+    indices = this % einc(this % xinc(vertex_index) : this % xinc(vertex_index + 1) - 1)
 
   end subroutine incident_edges
 

@@ -4,9 +4,14 @@ include ../../Makefile.in
 # The partition / assembly law suite, for more than one part.
 #=====================================================================#
 
-# Ufvm (-I../../lib for the .mod files)
-F90FLAGS += -I../../lib/ -I../../src/
-LDFLAGS += -L../../lib/ ../../lib/libufvm.a
+# Ufvm (-I../../lib for the .mod files; lib_par for COARRAY=lib,
+# whose link line Makefile.in supplies, run by mpiexec.mpich -np N)
+LIB = ../../lib
+ifeq ($(COARRAY),lib)
+  LIB = ../../lib_par
+endif
+F90FLAGS += -I$(LIB)/
+LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
 
 all: run refusal
 

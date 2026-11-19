@@ -22,13 +22,20 @@
 !     H  the move          from a given partition to a chosen one, for
 !                          every kind: one to one, one to many, many to
 !                          one, many to many, and a mesh from geometry
+!     I  on the images     the move carried by the template's acts
+!                          across the images, the parts the images
+!
+! Laws A to H state parts within one image, so that on several images
+! (make COARRAY=lib, mpiexec.mpich -np N ./run) propositions I alone
+! apply, the parts being the images; on one image I is the one-part
+! case.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 program partition_law
 
-  use iso_fortran_env      , only : dp => REAL64
+  use iso_fortran_env      , only : dp => REAL64, int64
   use view_directed_stored          , only : stored_directed_graph
   use view_directed  , only : SIDE_VERTEX, SIDE_EDGE
   use field_calculus , only : field
@@ -43,7 +50,11 @@ program partition_law
 
   integer :: failures = 0
 
-  write(*,'(1x,a)') "partition law suite"
+  if (this_image() == 1) write(*,'(1x,a)') "partition law suite"
+
+  ! laws A to H state parts within one image; on several images the
+  ! parts are the images, and the move on them, I, alone applies
+  if (num_images() == 1) then
 
   call structure_law(1)
   call structure_law(2)
@@ -82,16 +93,26 @@ program partition_law
   call move_law(2, 3, .false.)
   call move_law(3, 2, .false.)
 
-  if (failures .eq. 0) then
-     print *, ''
-     print *, ' ALL PROPOSITIONS ARE TRUE'
-  else
-     print *, ''
-     print *, ' FAILURES :', failures
-     error stop 'partition_law: a proposition failed'
   end if
 
+  ! the move on the images; on one image the one-part case
+  call move_on_images()
+
+  call conclude()
+
 contains
+
+  ! every image's verdict, printed by the first
+  subroutine conclude()
+    if (failures .eq. 0) then
+       if (this_image() == 1) print *, ''
+       if (this_image() == 1) print *, ' ALL PROPOSITIONS ARE TRUE'
+    else
+       if (this_image() == 1) print *, ''
+       if (this_image() == 1) print *, ' FAILURES :', failures
+       error stop 'partition_law: a proposition failed'
+    end if
+  end subroutine conclude
 
   type(stored_directed_graph) function chain_of_six() result(g)
 
@@ -780,15 +801,148 @@ contains
          & all([(any(a2 == a1(k) .and. b2 == b1(k)), k = 1, size(a1))])
   end function same_pairs
 
+  !===================================================================!
+  ! I . THE MOVE ON THE IMAGES. The chain of 720 cells is held by the
+  ! images in the library's uniform cut, pi0, and moves to the cuts in
+  ! proportion to 1, 2, ..., P, pi: N k (k + 1) / (P (P + 1)). On each
+  ! image a share names the cells it held, its own, and the cells it
+  ! comes to own, copies of their holders'; the template's co_copy along
+  ! the many-to-one of its new cells onto the share brings each value
+  ! from its holder, the traffic between the images that share a piece
+  ! of the common refinement alone. Five laws:
+  !
+  !     1  arrival        every new cell's value is its holder's, exactly
+  !     2  round trip     the move back, by the converse share, returns
+  !                       every held value exactly
+  !     3  conservation   the sum of an extensive field over the images,
+  !                       by co_sum onto a set named everywhere, is its
+  !                       sum over the chain
+  !     4  traffic        the copies each image names are the degrees of
+  !                       freedom it receives in the move Lagrangian's
+  !                       closed form, and the images it reads from and
+  !                       sends to are its partners there, d_r
+  !     5  time           the act's least time over 20 moves, printed
+  !                       beside the bytes it moves, 8 a copy
+  !
+  ! On one image the move is the one-part case: no copy, no traffic.
+  !===================================================================!
+
+  subroutine move_on_images()
+
+    integer, parameter :: cells = 720, trips = 20
+
+    type(many_to_one)     :: forward, backward, total
+    type(finite_set)      :: share, back_share
+    integer, allocatable  :: holder_of(:), image_of(:), members(:), back_members(:), positions(:)
+    integer, allocatable  :: new_cells(:), old_cells(:), takes(:, :)
+    real(dp), allocatable :: values(:), arrived(:), returned(:), sums(:)
+    real(dp)              :: old_cut(0:num_images()), new_cut(0:num_images()), shared, received, least
+    integer               :: P, me, c, k, r, h, wrong, partners, closed_partners, copies
+    integer(int64)        :: start, finish, rate
+    character(len=96)     :: label
+
+    P  = num_images()
+    me = this_image()
+
+    ! the holders, the library's uniform cut, and the images of the cuts
+    ! in proportion to the image number
+    holder_of = owners_of(cells, P)
+    old_cut   = [0.0_dp, [(real(count(holder_of <= k), dp), k = 1, P)]]
+    new_cut   = [(real(cells, dp) * real(k * (k + 1), dp) / real(P * (P + 1), dp), k = 0, P)]
+    image_of  = [(count(new_cut(1:P - 1) < real(c, dp) - 0.5_dp) + 1, c = 1, cells)]
+    new_cells = pack([(c, c = 1, cells)], image_of == me)
+    old_cells = pack([(c, c = 1, cells)], holder_of == me)
+
+    ! the share: the cells held, then the new cells held by another, each
+    ! owned by its holder; the many-to-one of the new cells onto it
+    members   = [old_cells, pack(new_cells, holder_of(new_cells) /= me)]
+    share     = finite_set(size(members), whole=members, owners=holder_of(members))
+    positions = [(findloc(members, new_cells(k), dim=1), k = 1, size(new_cells))]
+    forward   = many_to_one(of=positions, from=finite_set(size(new_cells)), to=share)
+
+    ! 1. arrival: the holders' values, whole numbers, copied to the new cells
+    values = merge(cell_value(members), 0.0_dp, holder_of(members) == me)
+    allocate(arrived(size(new_cells)))
+    call forward % co_copy(values, into=arrived)
+    wrong = count(arrived /= cell_value(new_cells))
+    call co_sum(wrong)
+    write(label, '(a,i0,a)') 'I  on ', P, ' images: every new cell''s value is its holder''s, exactly'
+    call check(trim(label), wrong == 0)
+
+    ! 2. round trip: the share of the new owners, the old cells copied back
+    back_members = [new_cells, pack(old_cells, image_of(old_cells) /= me)]
+    back_share   = finite_set(size(back_members), whole=back_members, owners=image_of(back_members))
+    positions    = [(findloc(back_members, old_cells(k), dim=1), k = 1, size(old_cells))]
+    backward     = many_to_one(of=positions, from=finite_set(size(old_cells)), to=back_share)
+    values       = [arrived, [(0.0_dp, k = 1, size(back_members) - size(new_cells))]]
+    allocate(returned(size(old_cells)))
+    call backward % co_copy(values, into=returned)
+    wrong = count(returned /= cell_value(old_cells))
+    call co_sum(wrong)
+    call check('   and the move back returns every held value exactly', wrong == 0)
+
+    ! 3. conservation: the new cells' values summed onto a set named
+    ! everywhere, each pair of proportion one
+    total = many_to_one(of=[(1, k = 1, size(new_cells))], from=finite_set(size(new_cells)), &
+         &              to=finite_set(1, everywhere=.true.))
+    allocate(sums(1), source=0.0_dp)
+    call total % co_sum(arrived, into=sums, proportions=[(1.0_dp, k = 1, size(new_cells))])
+    call check('   and the sum over the images of the moved field is its sum over the chain', &
+         & sums(1) == sum(cell_value([(c, c = 1, cells)])))
+
+    ! 4. traffic: the copies against the closed form of the degrees of
+    ! freedom received, and the images read from or sent to against the
+    ! partners of the intervals
+    copies   = count(holder_of(members) /= me)
+    shared   = max(0.0_dp, min(new_cut(me), old_cut(me)) - max(new_cut(me - 1), old_cut(me - 1)))
+    received = (new_cut(me) - new_cut(me - 1)) - shared
+    allocate(takes(P, P), source=0)
+    do k = 1, size(members)
+       if (holder_of(members(k)) /= me) takes(me, holder_of(members(k))) = 1
+    end do
+    call co_sum(takes)
+    partners = count([(takes(me, h) == 1 .or. takes(h, me) == 1, h = 1, P)])
+    closed_partners = count([(h /= me .and. min(old_cut(h), new_cut(me)) - max(old_cut(h - 1), new_cut(me - 1)) > 0.0_dp &
+         &              .or. h /= me .and. min(old_cut(me), new_cut(h)) - max(old_cut(me - 1), new_cut(h - 1)) > 0.0_dp, &
+         &              h = 1, P)])
+    wrong = merge(0, 1, real(copies, dp) == received .and. partners == closed_partners)
+    call co_sum(wrong)
+    call check('   and each image''s copies are the dofs it receives, its readers and senders its partners d_r', &
+         & wrong == 0)
+
+    ! 5. time: the least of 20 moves on the slowest image, the traffic
+    ! formed by the first act
+    least = huge(1.0_dp)
+    do r = 1, trips
+       sync all
+       call system_clock(start, rate)
+       call forward % co_copy(cell_value(members) * merge(1.0_dp, 0.0_dp, holder_of(members) == me), into=arrived)
+       call system_clock(finish)
+       least = min(least, real(finish - start, dp) / real(rate, dp))
+    end do
+    call co_max(least)
+    copies = count(holder_of(members) /= me)
+    call co_max(copies)
+    if (me == 1) write(*,'(a,es10.3,a,i0,a)') '      the move''s least time ', least * 1.0e9_dp, &
+         & ' ns, the busiest image receiving ', 8 * copies, ' bytes'
+
+  end subroutine move_on_images
+
+  ! the value of each cell, a whole number, so that every sum is exact
+  elemental real(dp) function cell_value(c)
+    integer, intent(in) :: c
+    cell_value = real(mod(7 * c, 11) + 1, dp)
+  end function cell_value
+
   subroutine check(label, satisfied)
 
     character(len=*), intent(in) :: label
     logical         , intent(in) :: satisfied
 
     if (satisfied) then
-       print *, ' PASS : ', label
+       if (this_image() == 1) print *, ' PASS : ', label
     else
-       print *, ' FAIL : ', label
+       if (this_image() == 1) print *, ' FAIL : ', label
        failures = failures + 1
     end if
 

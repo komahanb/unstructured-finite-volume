@@ -32,6 +32,7 @@
 !      incidence_share     f_kr, r < P     continuous   point     topology    start
 !      time_bound          T               continuous   statement auxiliary   start
 !      image_frequency     f_1 .. f_P      continuous   image     sizing      start
+!      round_count         K               integer      statement trajectory  start
 !
 ! The rate of image r is c_r, times f_r where the frequencies are
 ! design variables.
@@ -69,6 +70,18 @@
 !      absent_image        s_a - s_(a-1) <= 0                      mu_absent_a
 !      image_time          (s_r - s_(r-1)) / (c_r f_r) - T <= 0    mu_time_r
 !      power_cap           sum of k f_r^3 - W <= 0                 mu_power
+!      link_time           alpha d_r K + beta b B_r - T <= 0       mu_link_r
+!      transit_memory      b A_r - K sigma_r <= 0                  mu_transit_r
+!      round_bound         1 - K <= 0                              mu_rounds
+!
+! The last three, with the rounds K, the bound T and the makespan,
+! state the move Lagrangian: the least time of the move from the cuts
+! before to the cuts now, in K rounds that end on every image
+! together. Image r sends and receives the degrees of freedom of the
+! pieces it shares with the other images, B_r the larger and A_r those
+! it receives, one message a round to each of its d_r partners, and
+! receives in a round at most its free memory sigma_r, its memory less
+! what it owned before.
 !
 ! Each entry pairs a demand of the program (distribution_program) with
 ! a supply of the machine (distribution_machine), and its multiplier is
@@ -89,6 +102,9 @@
 !      absent_image        -                             an image without capacity
 !      image_time          the load                      the rate, under the bound T
 !      power_cap           -                             the power k f_r^3 under the cap W
+!      link_time           the bytes b of a degree of    the latency alpha and the byte time beta
+!                          freedom moved, the cuts before
+!      transit_memory      b, the memory owned before    the memory M_r of image r
 !
 ! Each entry is verified by its partition Lagrangian in rank_distribution, whose
 ! cuts equal the closed form of the conditions of Karush, Kuhn and
@@ -100,7 +116,7 @@ module distribution_catalogue
 
   use util_precision      , only : dp
   use operation_manifold  , only : continuous_manifold
-  use operation_field     , only : continuous_field, discrete_field, sqrt
+  use operation_field     , only : continuous_field, discrete_field, max
   use operation_field     , only : operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian, only : continuous_residual
   use distribution_program, only : program_demand
@@ -111,10 +127,11 @@ module distribution_catalogue
   private
   public :: ranked_image, objective, constraint, any_objective, any_constraint
   public :: design_variable, any_design, classification
-  public :: cut_position, incidence_share, time_bound, image_frequency
+  public :: cut_position, incidence_share, time_bound, image_frequency, round_count
   public :: load_energy, exchange_volume, migration_cost, phase_energy, makespan, edge_exposure
-  public :: level_set_cuts, rounded_owners, point_weights
+  public :: level_set_cuts, rounded_owners, point_weights, partners_in_move
   public :: density_law, share_bound, share_support, pinned_cut, memory_capacity, undivided_body, absent_image, image_time, power_cap
+  public :: link_time, transit_memory, round_bound
 
   !-------------------------------------------------------------------!
   ! The axes of the classification of a design variable, each a finite
@@ -355,6 +372,16 @@ module distribution_catalogue
      procedure :: print_stated_quantity               => frequency_print_values
   end type image_frequency
 
+  ! the number of rounds K of a move from the cuts before, each round
+  ! ending on every image together, started at one
+  type, extends(design_variable) :: round_count
+   contains
+     procedure :: declare_coordinates        => round_declare_coordinates
+     procedure :: classification_axes        => round_classification_axes
+     procedure :: description                => round_description
+     procedure :: print_stated_quantity      => round_print_values
+  end type round_count
+
   !-------------------------------------------------------------------!
   ! The objectives
   !-------------------------------------------------------------------!
@@ -508,6 +535,41 @@ module distribution_catalogue
      procedure :: multiplier_name            => absent_multiplier_name
      procedure :: description                => absent_description
   end type absent_image
+
+  ! the time of each image's links in a move from the cuts before at
+  ! most the bound: alpha d_r K + beta b B_r - T <= 0, d_r its partners
+  ! and B_r the larger of the degrees of freedom it sends and receives
+  type, extends(constraint) :: link_time
+     real(dp), allocatable :: before(:)     ! the cuts the move begins from, the partition's state before
+     integer , allocatable :: partners(:)   ! d_r, the other images each image shares a piece with
+   contains
+     procedure :: restricts_image            => link_restricts_image
+     procedure :: constraint_function        => link_constraint_function
+     procedure :: multiplier_name            => link_multiplier_name
+     procedure :: description                => link_description
+     procedure :: print_stated_quantity      => link_print_values
+  end type link_time
+
+  ! the memory in transit of each image in a round at most its free
+  ! memory: b A_r - K sigma_r <= 0, A_r the degrees of freedom it
+  ! receives and sigma_r its memory less what it owned before
+  type, extends(constraint) :: transit_memory
+     real(dp), allocatable :: before(:)     ! the cuts the move begins from
+   contains
+     procedure :: restricts_image            => transit_restricts_image
+     procedure :: constraint_function        => transit_constraint_function
+     procedure :: multiplier_name            => transit_multiplier_name
+     procedure :: description                => transit_description
+  end type transit_memory
+
+  ! at least one round: 1 - K <= 0, stated once
+  type, extends(constraint) :: round_bound
+   contains
+     procedure :: restricts_image            => rounds_restricts_image
+     procedure :: constraint_function        => rounds_constraint_function
+     procedure :: multiplier_name            => rounds_multiplier_name
+     procedure :: description                => rounds_description
+  end type round_bound
 
 contains
 
@@ -1294,7 +1356,11 @@ contains
   !===================================================================!
   ! A pinned cut: the one design is shared, so its pin is stated once,
   ! on the first image; the design started at it; kappa against its
-  ! closed form -dE/ds_k, the difference of the times on either side
+  ! closed form -dE/ds_k, the difference of the times on either side.
+  ! The pin of cut k names its multiplier kappa_k, so that pins of
+  ! several cuts are several multipliers; the pin of the incidence, of
+  ! image 1's shares, names its one multiplier of a component a point
+  ! kappa
   !===================================================================!
 
   logical function pin_restricts_image(this, image)
@@ -1339,6 +1405,7 @@ contains
     type(ranked_image), intent(in) :: image
     character(len=:), allocatable  :: text
     text = 'kappa'
+    if (.not. allocated(image % share)) text = 'kappa_' // digits_of(this % cut)
   end function pin_multiplier_name
 
   function pin_description(this, program, machine) result(text)
@@ -1392,12 +1459,13 @@ contains
     integer                          :: k
     real(dp), allocatable            :: w(:)
     integer                          :: m
-    k      = this % cut
-    chosen = solution % fields(['kappa'])
-    if (size(chosen % value, 2) == 1) then
+    k = this % cut
+    if (any(solution % name == 'kappa_' // digits_of(k))) then
+       chosen = solution % fields(['kappa_' // digits_of(k)])
        write(*,'(a,f10.4,a,f10.4)') '   kappa ', chosen % value(1, 1), ', its closed form ', &
             & -((cut(k) - cut(k - 1)) / machine % speed(k) - (cut(k + 1) - cut(k)) / machine % speed(k + 1))
     else
+       chosen = solution % fields(['kappa'])
        w = point_weights(program)
        write(*,'(a,*(f9.3))') '   kappa_k / w_k  ', (chosen % value(1, m) / w(m), m = 1, size(w))
        write(*,'(a,f10.4)')   '   -(t_1 - t_P), each kappa_k / w_k where no bound is active ', &
@@ -1823,7 +1891,7 @@ contains
   function ramp(t) result(h)
     type(continuous_field), intent(in) :: t
     type(continuous_field)             :: h
-    h = (t + sqrt(t * t)) / 2.0_dp
+    h = max(0.0_dp, t)
   end function ramp
 
   pure real(dp) function cumulative_value(z, density, ends) result(X)
@@ -1834,5 +1902,340 @@ contains
        X = X + (density(k + 1) - density(k)) * max(0.0_dp, z - ends(k))
     end do
   end function cumulative_value
+
+  !===================================================================!
+  ! The rounds of a move: an integer variable of the statement, a
+  ! trajectory in the time of execution, chosen at the start, relaxed
+  ! to the continuum and started at one round
+  !===================================================================!
+
+  subroutine round_declare_coordinates(this, program, machine, names, starts)
+    class(round_count)            , intent(in)  :: this
+    type(program_demand)          , intent(in)  :: program
+    type(machine_supply)          , intent(in)  :: machine
+    character(len=16), allocatable, intent(out) :: names(:)
+    real(dp)         , allocatable, intent(out) :: starts(:)
+    names  = [character(len=16) :: 'K']
+    starts = [1.0_dp]
+  end subroutine round_declare_coordinates
+
+  function round_classification_axes(this) result(axes)
+    class(round_count), intent(in) :: this
+    type(classification)           :: axes
+    axes = classification(VALUE_INTEGER, SUPPORT_STATEMENT, VARIES_TRAJECTORY, STAGE_START)
+  end function round_classification_axes
+
+  function round_description(this) result(text)
+    class(round_count), intent(in) :: this
+    character(len=:), allocatable  :: text
+    text = 'rounds of the move, K'
+  end function round_description
+
+  subroutine round_print_values(this, program, P, solution)
+    class(round_count)  , intent(in) :: this
+    type(program_demand), intent(in) :: program
+    integer             , intent(in) :: P
+    type(discrete_field), intent(in) :: solution
+    type(discrete_field)             :: chosen
+    chosen = solution % fields(['K'])
+    write(*,'(a,f10.4)') '   rounds K                  ', chosen % value(1, 1)
+  end subroutine round_print_values
+
+  !===================================================================!
+  ! The time of each image's links in the move at most the bound, on
+  ! every image: alpha d_r K + beta b B_r - T <= 0
+  !===================================================================!
+
+  logical function link_restricts_image(this, image)
+    class(link_time)  , intent(in) :: this
+    type(ranked_image), intent(in) :: image
+    link_restricts_image = .true.
+  end function link_restricts_image
+
+  function link_constraint_function(this, image) result(c)
+    class(link_time)  , intent(in) :: this
+    type(ranked_image), intent(in) :: image
+    type(continuous_residual)      :: c
+    type(continuous_field)         :: sent, received
+    call moved_by_image(image, this % before, sent, received)
+    c = continuous_residual(image % omega % design(), &
+         &                  [image % machine % latency * this % partners(image % r) * image % omega % coordinate('K') &
+         &                   + image % machine % time_to_move(image % program % moved) * larger_field(sent, received) &
+         &                   - image % omega % coordinate('T')], inequality=.true.)
+  end function link_constraint_function
+
+  function link_multiplier_name(this, image) result(text)
+    class(link_time)  , intent(in) :: this
+    type(ranked_image), intent(in) :: image
+    character(len=:), allocatable  :: text
+    text = image % name_with_rank('mu_link')
+  end function link_multiplier_name
+
+  function link_description(this, program, machine) result(text)
+    class(link_time)    , intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
+    character(len=:), allocatable    :: text
+    character(len=112)               :: line
+    write(line, '(a,es9.2,a,es9.2,a,*(i0,1x))') 'link time, alpha d_r K + beta b B_r <= T, alpha = ', machine % latency, &
+         & ', beta b = ', machine % time_to_move(program % moved), ', d_r = ', this % partners
+    text = trim(line)
+  end function link_description
+
+  !===================================================================!
+  ! Prints the move's closed form at the cuts found: the cells each
+  ! image sends and receives, its free memory, the rounds and the time
+  ! of the move, and the multipliers the closed form gives
+  !===================================================================!
+
+  subroutine link_print_values(this, cut, program, machine, solution)
+    class(link_time)    , intent(in) :: this
+    real(dp)            , intent(in) :: cut(0:)
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
+    type(discrete_field), intent(in) :: solution
+    real(dp), dimension(size(cut) - 1) :: sent, received, free, time, mu, mu_link, mu_transit
+    real(dp), dimension(size(cut) - 1) :: sent_rate, received_rate, larger_rate
+    real(dp)                           :: K, kappa(size(cut) - 2)
+    integer                            :: r, r_t, r_m, j
+
+    ! the cells moved, the free memory, the rounds and each image's time
+    call moved_values(cut, this % before, sent, received)
+    free = free_memory(this % before, program, machine)
+    K    = max(1.0_dp, maxval(program % moved * received / free))
+    time = [(machine % latency * this % partners(r) * K &
+         &   + machine % time_to_move(program % moved) * max(sent(r), received(r)), r = 1, size(time))]
+
+    ! the multipliers: one on the link of the bottleneck of time r_t,
+    ! and on the transit of the image of least free memory r_m, where
+    ! more than one round is needed, alpha d_(r_t) / sigma_(r_m); on
+    ! the bound of one round, stated on image 1, alpha d_(r_t) where one
+    ! round suffices, so that the stationarity in K holds
+    r_t = maxloc(time, dim=1)
+    r_m = maxloc(program % moved * received / free, dim=1)
+    mu_link         = 0.0_dp
+    mu_transit      = 0.0_dp
+    mu_link(r_t)    = 1.0_dp
+    if (K > 1.0_dp) mu_transit(r_m) = machine % latency * this % partners(r_t) / free(r_m)
+    mu = mu_link + mu_transit
+    if (K <= 1.0_dp) mu(1) = mu(1) + machine % latency * this % partners(r_t)
+
+    ! each pin's multiplier, the derivative of the move's time along its
+    ! cut through the laws that bind: kappa_j = -(sum of mu_link_r beta
+    ! b dB_r/ds_j + sum of mu_transit_r b dA_r/ds_j), the derivatives
+    ! from the right where a piece's end meets a cut
+    do j = 1, size(kappa)
+       call moved_rates(cut, this % before, j, sent_rate, received_rate, larger_rate)
+       kappa(j) = -sum(mu_link * machine % time_to_move(program % moved) * larger_rate &
+            &          + mu_transit * program % moved * received_rate)
+    end do
+
+    write(*,'(a,*(f10.4))')  '   dofs sent, closed form    ', sent
+    write(*,'(a,*(f10.4))')  '   dofs received, closed form', received
+    write(*,'(a,*(es10.3))') '   free memory sigma_r       ', free
+    write(*,'(a,f10.4)')     '   rounds K, closed form     ', K
+    write(*,'(a,f10.4)')     '   time of the move, closed  ', maxval(time)
+    write(*,'(a,*(f10.4))')  '   mu by image, closed form  ', mu
+    write(*,'(a,*(f10.4))')  '   kappa of the move, closed ', kappa
+  end subroutine link_print_values
+
+  !===================================================================!
+  ! The memory in transit of each image at most its free memory in a
+  ! round, on every image: b A_r - K sigma_r <= 0
+  !===================================================================!
+
+  logical function transit_restricts_image(this, image)
+    class(transit_memory), intent(in) :: this
+    type(ranked_image)   , intent(in) :: image
+    transit_restricts_image = .true.
+  end function transit_restricts_image
+
+  function transit_constraint_function(this, image) result(c)
+    class(transit_memory), intent(in) :: this
+    type(ranked_image)   , intent(in) :: image
+    type(continuous_residual)         :: c
+    type(continuous_field)            :: sent, received
+    real(dp)                          :: free(image % P)
+    call moved_by_image(image, this % before, sent, received)
+    free = free_memory(this % before, image % program, image % machine)
+    c = continuous_residual(image % omega % design(), &
+         &                  [image % program % moved * received - free(image % r) * image % omega % coordinate('K')], &
+         &                  inequality=.true.)
+  end function transit_constraint_function
+
+  function transit_multiplier_name(this, image) result(text)
+    class(transit_memory), intent(in) :: this
+    type(ranked_image)   , intent(in) :: image
+    character(len=:), allocatable     :: text
+    text = image % name_with_rank('mu_transit')
+  end function transit_multiplier_name
+
+  function transit_description(this, program, machine) result(text)
+    class(transit_memory), intent(in) :: this
+    type(program_demand) , intent(in) :: program
+    type(machine_supply) , intent(in) :: machine
+    character(len=:), allocatable     :: text
+    text = 'memory in transit, b A_r <= K sigma_r'
+  end function transit_description
+
+  !===================================================================!
+  ! At least one round, stated once on the first image: 1 - K <= 0
+  !===================================================================!
+
+  logical function rounds_restricts_image(this, image)
+    class(round_bound), intent(in) :: this
+    type(ranked_image), intent(in) :: image
+    rounds_restricts_image = image % r == 1
+  end function rounds_restricts_image
+
+  function rounds_constraint_function(this, image) result(c)
+    class(round_bound), intent(in) :: this
+    type(ranked_image), intent(in) :: image
+    type(continuous_residual)      :: c
+    c = continuous_residual(image % omega % design(), [1.0_dp - image % omega % coordinate('K')], inequality=.true.)
+  end function rounds_constraint_function
+
+  function rounds_multiplier_name(this, image) result(text)
+    class(round_bound), intent(in) :: this
+    type(ranked_image), intent(in) :: image
+    character(len=:), allocatable  :: text
+    text = 'mu_rounds'
+  end function rounds_multiplier_name
+
+  function rounds_description(this, program, machine) result(text)
+    class(round_bound)  , intent(in) :: this
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
+    character(len=:), allocatable    :: text
+    text = 'at least one round, 1 <= K'
+  end function rounds_description
+
+  !===================================================================!
+  ! The move of image r from its interval before, [a0, b0], to its
+  ! interval now, [a, b]: the degrees of freedom it shares with the
+  ! interval before, max(0, min(b, b0) - max(a, a0)), and those it
+  ! sends and receives, its length before and now less the shared
+  !===================================================================!
+
+  subroutine moved_by_image(image, before, sent, received)
+
+    type(ranked_image)    , intent(in)  :: image
+    real(dp)              , intent(in)  :: before(:)
+    type(continuous_field), intent(out) :: sent, received
+
+    type(continuous_field) :: a, b, shared
+    real(dp)               :: a0, b0, N
+    integer                :: r
+
+    ! the interval now, its ends fields of the cuts or the ends of the axis
+    r    = image % r
+    N    = image % program % degrees_of_freedom()
+    a    = 0.0_dp * image % s(1)
+    b    = N + 0.0_dp * image % s(1)
+    if (r > 1)        a = image % s(r - 1)
+    if (r < image % P) b = image % s(r)
+
+    ! the interval before
+    a0 = 0.0_dp
+    b0 = N
+    if (r > 1)        a0 = before(r - 1)
+    if (r < image % P) b0 = before(r)
+
+    ! the shared, then the sent and the received
+    shared   = max(0.0_dp, smaller_field(b, b0 + 0.0_dp * b) - larger_field(a, a0 + 0.0_dp * a))
+    sent     = (b0 - a0) - shared
+    received = (b - a) - shared
+
+  end subroutine moved_by_image
+
+  pure subroutine moved_values(cut, before, sent, received)
+    real(dp), intent(in)  :: cut(0:), before(:)
+    real(dp), intent(out) :: sent(:), received(:)
+    real(dp)              :: old(0:size(cut) - 1), shared
+    integer               :: r
+    old = [cut(0), before, cut(size(cut) - 1)]
+    do r = 1, size(sent)
+       shared      = max(0.0_dp, min(cut(r), old(r)) - max(cut(r - 1), old(r - 1)))
+       sent(r)     = (old(r) - old(r - 1)) - shared
+       received(r) = (cut(r) - cut(r - 1)) - shared
+    end do
+  end subroutine moved_values
+
+  ! the derivatives of the degrees of freedom each image sends and
+  ! receives, and of the larger of the two, along cut k: the rules of
+  ! moved_by_image differentiated, the step H(0) = 1 where two ends meet
+  pure subroutine moved_rates(cut, before, k, sent_rate, received_rate, larger_rate)
+    real(dp), intent(in)  :: cut(0:), before(:)
+    integer , intent(in)  :: k
+    real(dp), intent(out) :: sent_rate(:), received_rate(:), larger_rate(:)
+    real(dp)              :: old(0:size(cut) - 1), sent(size(sent_rate)), received(size(sent_rate))
+    real(dp)              :: low, high, low_rate, high_rate, shared_rate
+    integer               :: r
+    old = [cut(0), before, cut(size(cut) - 1)]
+    call moved_values(cut, before, sent, received)
+    do r = 1, size(sent_rate)
+       low       = max(cut(r - 1), old(r - 1))
+       high      = min(cut(r), old(r))
+       low_rate  = merge(1.0_dp, 0.0_dp, r - 1 == k .and. cut(r - 1) - old(r - 1) >= 0.0_dp)
+       high_rate = merge(1.0_dp, 0.0_dp, r == k .and. cut(r) - old(r) < 0.0_dp)
+       shared_rate = merge(high_rate - low_rate, 0.0_dp, high - low >= 0.0_dp)
+       sent_rate(r)     = -shared_rate
+       received_rate(r) = merge(1.0_dp, 0.0_dp, r == k) - merge(1.0_dp, 0.0_dp, r - 1 == k) - shared_rate
+       larger_rate(r)   = received_rate(r) + merge(sent_rate(r) - received_rate(r), 0.0_dp, sent(r) - received(r) >= 0.0_dp)
+    end do
+  end subroutine moved_rates
+
+  ! the larger and the smaller of two fields, by the positive part
+  function larger_field(x, y) result(z)
+    type(continuous_field), intent(in) :: x, y
+    type(continuous_field)             :: z
+    z = y + max(0.0_dp, x - y)
+  end function larger_field
+
+  function smaller_field(x, y) result(z)
+    type(continuous_field), intent(in) :: x, y
+    type(continuous_field)             :: z
+    z = x - max(0.0_dp, x - y)
+  end function smaller_field
+
+  !===================================================================!
+  ! Returns the memory each image has free during the move: its memory
+  ! less what it holds of the program on its interval before
+  !===================================================================!
+
+  function free_memory(before, program, machine) result(free)
+    real(dp)            , intent(in) :: before(:)
+    type(program_demand), intent(in) :: program
+    type(machine_supply), intent(in) :: machine
+    real(dp)                         :: free(size(before) + 1)
+    real(dp)                         :: old(0:size(before) + 1), ends(size(program % counts) - 1)
+    integer                          :: r
+    ends = program % body_ends()
+    old  = [0.0_dp, before, program % degrees_of_freedom()]
+    free = [(machine % memory(r) - (cumulative_value(old(r), program % memory, ends) &
+         &   - cumulative_value(old(r - 1), program % memory, ends)), r = 1, size(free))]
+  end function free_memory
+
+  !===================================================================!
+  ! Returns the partners of each image in a move from the cuts before
+  ! to the cuts now: the other images with which it shares a piece of
+  ! the common refinement
+  !===================================================================!
+
+  pure function partners_in_move(before, now, N) result(d)
+    real(dp), intent(in) :: before(:), now(:), N
+    integer              :: d(size(before) + 1)
+    real(dp)             :: old(0:size(before) + 1), new(0:size(before) + 1)
+    logical              :: shares(size(before) + 1, size(before) + 1)
+    integer              :: h, i
+    old = [0.0_dp, before, N]
+    new = [0.0_dp, now, N]
+    do h = 1, size(d)
+       do i = 1, size(d)
+          shares(h, i) = min(old(h), new(i)) - max(old(h - 1), new(i - 1)) > 0.0_dp .and. h /= i
+       end do
+    end do
+    d = [(count(shares(h, :) .or. shares(:, h)), h = 1, size(d))]
+  end function partners_in_move
 
 end module distribution_catalogue

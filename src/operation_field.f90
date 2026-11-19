@@ -39,7 +39,7 @@ module operation_field
   use operation_expression , only : boundary_terms
   use operation_expression , only : FIRST_COORDINATE
   use operation_expression , only : operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_expression , only : sin, cos, exp, log, sqrt, heaviside
+  use operation_expression , only : sin, cos, exp, log, sqrt, heaviside, max
   use view_expression      , only : expression_view
   use relation_correspondence, only : one_to_one
 
@@ -63,7 +63,7 @@ module operation_field
   integer, parameter :: WHOLE = 0, TIME_FACE = 1, TIME_FACTOR = 2, SPACE_FACTOR = 3, DESIGN_FACTOR = 4, &
        & SPACE_FACE = 5
   public :: operator(+), operator(-), operator(*), operator(/), operator(**)
-  public :: sin, cos, exp, log, sqrt, heaviside
+  public :: sin, cos, exp, log, sqrt, heaviside, max
 
   !-------------------------------------------------------------------!
   ! Type that models a continuous support, known to a field by its
@@ -429,6 +429,10 @@ module operation_field
   interface sqrt
      module procedure root_of
   end interface sqrt
+
+  interface max
+     module procedure larger_of_number_and_field
+  end interface max
 
   interface heaviside
      module procedure step_of
@@ -3433,6 +3437,21 @@ contains
     this = composed(a, sqrt(a % component(1)))
 
   end function root_of
+
+  !===================================================================!
+  ! Returns max(c, a), the larger of the number c and a
+  !===================================================================!
+
+  function larger_of_number_and_field(c, a) result(this)
+
+    real(dp)              , intent(in) :: c
+    type(continuous_field), intent(in) :: a
+    type(continuous_field)             :: this
+
+    call require_scalar(a, 'max'); call require_linear(a, 'max')
+    this = composed(a, max(c, a % component(1)))
+
+  end function larger_of_number_and_field
 
   !===================================================================!
   ! Returns the step H(a), of the coordinates alone

@@ -124,6 +124,7 @@ module util_derivative_terms
   integer, parameter :: EXPONENTIAL = 3
   integer, parameter :: LOGARITHM   = 4
   integer, parameter :: SQUARE_ROOT = 5
+  integer, parameter :: POSITIVE_PART = 7
   public :: operator(+), operator(-), operator(*), operator(/), operator(**)
   public :: sin, cos, exp, log, sqrt
 
@@ -878,6 +879,10 @@ contains
        table    = [(rotation(mod(k + f - SINE, 4)), k = 0, n)]
     case (EXPONENTIAL)
        table = exp(x)
+    case (POSITIVE_PART)
+       table = 0.0_dp
+       table(0) = max(0.0_dp, x)
+       if (n >= 1) table(1) = merge(1.0_dp, 0.0_dp, x >= 0.0_dp)
     case (LOGARITHM)
        table(0) = log(x)
        if (n >= 1) table(1) = 1.0_dp / x

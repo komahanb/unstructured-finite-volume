@@ -127,7 +127,7 @@ module operation_expression
   public :: stationarity, boundary_terms, orders_of
   public :: flux_form, coefficient_form
   public :: operator(+), operator(-), operator(*), operator(/), operator(**)
-  public :: sin, cos, exp, log, sqrt, heaviside
+  public :: sin, cos, exp, log, sqrt, heaviside, max
 
   ! The vertex kinds
   integer, parameter, public :: VERTEX_LEAF          = 1
@@ -163,15 +163,19 @@ module operation_expression
   ! The elementary functions. The step H(a), one where a >= 0 and zero
   ! elsewhere, is of a function of the coordinates alone: its
   ! derivative along a coordinate a reads is a measure, not a
-  ! function, and is refused, and along any other zero. The first five
-  ! are tabulated with the jets (util_derivative_terms), which reads
-  ! the same codes.
+  ! function, and is refused, and along any other zero. The positive
+  ! part max(0, a) is the integral of the step: its derivative is H(a),
+  ! the derivative from the right where a = 0, as H(0) = 1, and its
+  ! second derivative zero, the measure at a = 0 omitted, as for a
+  ! piecewise linear function. All but the step are tabulated with the
+  ! jets (util_derivative_terms), which reads the same codes.
   integer, parameter, public :: SINE        = 1
   integer, parameter, public :: COSINE      = 2
   integer, parameter, public :: EXPONENTIAL = 3
   integer, parameter, public :: LOGARITHM   = 4
   integer, parameter, public :: SQUARE_ROOT = 5
   integer, parameter, public :: UNIT_STEP   = 6
+  integer, parameter, public :: POSITIVE_PART = 7
 
   !-------------------------------------------------------------------!
   ! Type that models one vertex as a value, for a view: the kind, the
@@ -344,6 +348,10 @@ module operation_expression
   interface heaviside
      module procedure step_of
   end interface heaviside
+
+  interface max
+     module procedure larger_of_number_and
+  end interface max
 
 contains
 
@@ -1303,6 +1311,8 @@ contains
        case (UNIT_STEP)
           error stop 'operation_expression: the derivative of a step along a variable its argument reads is a &
                &measure, not a function'
+       case (POSITIVE_PART)
+          this = product_of(applied(a, VERTEX_FUNCTION, UNIT_STEP, 0.0_dp), da)
        case default
           error stop 'operation_expression: the function is not one this module differentiates'
        end select
@@ -2337,6 +2347,21 @@ contains
   end function root_of
 
   !===================================================================!
+  ! Returns max(c, a), the larger of the number c and a: c plus the
+  ! positive part of a - c
+  !===================================================================!
+
+  function larger_of_number_and(c, a) result(this)
+
+    real(dp)        , intent(in) :: c
+    type(expression), intent(in) :: a
+    type(expression)             :: this
+
+    this = constant(c) + applied(a - constant(c), VERTEX_FUNCTION, POSITIVE_PART, 0.0_dp)
+
+  end function larger_of_number_and
+
+  !===================================================================!
   ! Returns the step H(a), of the coordinates and the design; a step
   ! of the state or of a multiplier stops the program. A step that
   ! reads the design is integrated over its manifold cut at the roots
@@ -2502,7 +2527,7 @@ contains
           dv(i) = this % coefficient(i) * v(f) ** (this % coefficient(i) - 1.0_dp) * dv(f)
        case (VERTEX_FUNCTION)
           select case (this % order(i))
-          case (SINE, COSINE, EXPONENTIAL, LOGARITHM, SQUARE_ROOT)
+          case (SINE, COSINE, EXPONENTIAL, LOGARITHM, SQUARE_ROOT, POSITIVE_PART)
              table = derivative_table(this % order(i), v(f), 1)
              v(i)  = table(0)
              dv(i) = table(1) * dv(f)
@@ -2837,7 +2862,7 @@ contains
           call function_terms(v(:, f), 0, v(:, i), exponent=this % coefficient(i))
        case (VERTEX_FUNCTION)
           select case (this % order(i))
-          case (SINE, COSINE, EXPONENTIAL, LOGARITHM, SQUARE_ROOT)
+          case (SINE, COSINE, EXPONENTIAL, LOGARITHM, SQUARE_ROOT, POSITIVE_PART)
              call function_terms(v(:, f), this % order(i), v(:, i))
           case (UNIT_STEP)
              if (any(v(1:, f) /= 0.0_dp)) error stop 'operation_expression: a step is differentiated along a &

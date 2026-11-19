@@ -19,6 +19,9 @@
 !     D  ownership         every member owned exactly once
 !     F  one share         the cut and both transfers read the SAME share
 !     G  the wrong one     a share from another part is told apart
+!     H  the move          from a given partition to a chosen one, for
+!                          every kind: one to one, one to many, many to
+!                          one, many to many, and a mesh from geometry
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -33,7 +36,7 @@ program partition_law
   use graph_fractal      , only : graph
   use transform_partitioner, only : linear_partitioner
   use transform_correspondence, only : assembly, disassembly
-  use relation_correspondence, only : many_to_one
+  use relation_correspondence, only : correspondence, many_to_one, many_to_many, compose, distinct
   use map_set, only : finite_set
 
   implicit none
@@ -60,6 +63,24 @@ program partition_law
 
   call check_share_consistency()
   call check_share_identity()
+
+  ! the move, one to one: a serial file on one image, a file in three
+  ! parts unchanged on three, a mesh from geometry on three
+  call move_law(1, 1, .false.)
+  call move_law(3, 3, .false.)
+  call move_law(3, 3, .true.)
+
+  ! one to many: a serial file on three images, two parts on four
+  call move_law(1, 3, .false.)
+  call move_law(2, 4, .false.)
+
+  ! many to one: three parts on one image, four on two
+  call move_law(3, 1, .false.)
+  call move_law(4, 2, .false.)
+
+  ! many to many: two parts on three images, three on two
+  call move_law(2, 3, .false.)
+  call move_law(3, 2, .false.)
 
   if (failures .eq. 0) then
      print *, ''
@@ -579,6 +600,185 @@ contains
     back  = stored_directed_graph(whole % num_members(), tails=tails, heads=heads)
 
   end function whole_named
+
+  !===================================================================!
+  ! H . THE MOVE FROM A GIVEN PARTITION. The mesh is given in M parts,
+  ! pi0, and the run wants P, pi; both are many-to-one correspondences
+  ! of the cells. The move is R = pi o converse(pi0), holders to
+  ! images: compose gives one path a cell, holder -> cell -> image, and
+  ! distinct gives the distinct pairs, the move, and maps each path onto
+  ! its pair, so that the pairs are the pieces of the common refinement
+  ! and each cell's piece is read from the map. Five laws, for every
+  ! kind of move:
+  !
+  !     1  bijection      every cell in one piece; the pieces' cells sum
+  !                       to each holder's and to each image's
+  !     2  conservation   an extensive field summed into the pieces and
+  !                       then into the images equals its sum over pi
+  !     3  kind           the kind of R, read from its pairs, is the one
+  !                       the order of refinement of pi and pi0 predicts
+  !     4  round trip     the move back, pi0 o converse(pi), has the
+  !                       same pieces, each pair reversed
+  !     5  traffic        the cells moved, of the pieces not already on
+  !                       their image, are those whose holder is read by
+  !                       another image than their own; none for one to one
+  !
+  ! Holder h is read by image mod(h - 1, P) + 1. A mesh created from the
+  ! geometry is given on every image, each image creating its own
+  ! cells: its holders are the images, pi0 = pi.
+  !===================================================================!
+
+  subroutine move_law(M, P, from_geometry)
+
+    integer, intent(in) :: M, P
+    logical, intent(in) :: from_geometry
+
+    integer, parameter :: cells = 24
+
+    type(many_to_one)                  :: given, chosen, onto, into_pieces, pieces_to_images, pieces_to_holders
+    type(many_to_many)                 :: paths, move, back_paths, back
+    type(many_to_one)                  :: back_onto
+    class(correspondence), allocatable :: reversed
+    integer, allocatable               :: holder_of(:), image_of(:), first_pair(:), second_pair(:), cell_of_path(:)
+    integer, allocatable               :: piece_of(:), holders(:), images(:), fan_out(:), fan_in(:)
+    real(dp), allocatable              :: ones(:), size_of(:), field(:), by_pieces(:), by_images(:), directly(:)
+    character(len=16)                  :: predicted, found
+    character(len=96)                  :: label
+    integer                            :: q, c, h, i, moved, counted
+    logical                            :: finer, coarser
+
+    ! the given and the chosen partitions of the chain's cells, by the
+    ! library's partitioner; from the geometry, the chosen one itself
+    image_of  = owners_of(cells, P)
+    holder_of = owners_of(cells, M)
+    if (from_geometry) holder_of = image_of
+    given  = many_to_one(of=holder_of, from=cells, to=maxval(holder_of))
+    chosen = many_to_one(of=image_of , from=cells, to=P)
+
+    ! the move: the paths holder -> cell -> image, their distinct pairs
+    ! the pieces, and each cell's piece
+    allocate(reversed, source=given % converse())
+    call compose(reversed, chosen, paths, first_pair, second_pair)
+    call distinct(paths, move, onto)
+    cell_of_path = reversed % pair_targets()
+    cell_of_path = cell_of_path(first_pair)
+    allocate(piece_of(cells))
+    piece_of(cell_of_path) = [(onto % image(q), q = 1, onto % count())]
+    holders = move % pair_sources()
+    images  = move % pair_targets()
+
+    ! the correspondences of the pieces: their cells, their image (the
+    ! assembly), their holder (the converse of the disassembly)
+    into_pieces       = many_to_one(of=piece_of, from=cells, to=move % count())
+    pieces_to_images  = many_to_one(of=images  , from=move % count(), to=P)
+    pieces_to_holders = many_to_one(of=holders , from=move % count(), to=maxval(holder_of))
+
+    ! 1. bijection: one path a cell, and the pieces' cells summed
+    allocate(ones(cells), source=1.0_dp)
+    size_of = into_pieces % sum(ones)
+    write(label, '(a,i0,a,i0,a)') 'H  M = ', M, ', P = ', P, ': every cell in one piece, the pieces summing to pi0 and pi'
+    if (from_geometry) write(label, '(a,i0,a)') 'H  geometry on P = ', P, ': every cell in one piece, the pieces summing to pi0 and pi'
+    call check(trim(label), paths % count() == cells .and. all(count_of(cell_of_path, cells) == 1) .and. &
+         & all(pieces_to_images % sum(size_of) == real(count_of(image_of, P), dp)) .and. &
+         & all(pieces_to_holders % sum(size_of) == real(count_of(holder_of, maxval(holder_of)), dp)))
+
+    ! 2. conservation: an extensive field, of whole values so that every
+    ! sum is exact, into the pieces and then the images, against pi
+    field     = [(real(mod(7 * c, 11) + 1, dp), c = 1, cells)]
+    by_pieces = into_pieces % sum(field)
+    by_images = pieces_to_images % sum(by_pieces)
+    directly  = chosen % sum(field)
+    call check('   and an extensive field moved through the pieces equals its sum over pi', all(by_images == directly))
+
+    ! 3. kind: predicted by the order of refinement, found from the pairs
+    finer   = all([(count_of_distinct(pack(holder_of, image_of == i)) <= 1, i = 1, P)])
+    coarser = all([(count_of_distinct(pack(image_of, holder_of == h)) <= 1, h = 1, maxval(holder_of))])
+    if (finer .and. coarser) then
+       predicted = 'one to one'
+    else if (finer) then
+       predicted = 'one to many'
+    else if (coarser) then
+       predicted = 'many to one'
+    else
+       predicted = 'many to many'
+    end if
+    fan_out = count_of(holders, maxval(holder_of))
+    fan_in  = count_of(images, P)
+    if (maxval(fan_out) == 1 .and. maxval(fan_in) == 1) then
+       found = 'one to one'
+    else if (maxval(fan_in) == 1) then
+       found = 'one to many'
+    else if (maxval(fan_out) == 1) then
+       found = 'many to one'
+    else
+       found = 'many to many'
+    end if
+    call check('   and the move is ' // trim(found) // ', as the order of refinement predicts', predicted == found)
+
+    ! 4. round trip: the move back has the same pieces, each reversed
+    deallocate(reversed)
+    allocate(reversed, source=chosen % converse())
+    call compose(reversed, given, back_paths, first_pair, second_pair)
+    call distinct(back_paths, back, back_onto)
+    call check('   and the move back has the same pieces, each pair reversed', &
+         & back % count() == move % count() .and. same_pairs(back % pair_targets(), back % pair_sources(), holders, images))
+
+    ! 5. traffic: the cells of the pieces not on their image, against the
+    ! cells whose holder another image reads
+    moved   = int(sum(size_of, mask=[(mod(holders(q) - 1, P) + 1 /= images(q), q = 1, move % count())]))
+    counted = count([(mod(holder_of(c) - 1, P) + 1 /= image_of(c), c = 1, cells)])
+    if (from_geometry) moved = 0
+    if (from_geometry) counted = count([(holder_of(c) /= image_of(c), c = 1, cells)])
+    write(label, '(a,i0,a)') '   and the cells moved, ', moved, ', are those another image reads'
+    call check(trim(label), moved == counted .and. (trim(found) /= 'one to one' .or. moved == 0))
+
+  end subroutine move_law
+
+  ! the owner of each of n cells in a chain cut into k parts by the
+  ! library's partitioner, read from each part's share
+  function owners_of(n, k) result(owner)
+    integer, intent(in)              :: n, k
+    integer                          :: owner(n)
+    type(stored_directed_graph)              :: g
+    type(linear_partitioner)                 :: p
+    type(stored_directed_graph), allocatable :: part
+    type(finite_set)                         :: share
+    integer, allocatable                     :: names(:), owners(:)
+    integer                                  :: part_index, l
+    g = stored_directed_graph(n, tails=[(l, l = 1, n - 1)], heads=[(l + 1, l = 1, n - 1)])
+    owner = 0
+    do part_index = 1, k
+       p = linear_partitioner(num_parts=k, part=part_index)
+       call p % partition_graph(g, part)
+       share  = part % share(SIDE_VERTEX)
+       names  = share % whole_members()
+       owners = share % owners(part % id())
+       do l = 1, size(names)
+          if (owners(l) == part % id()) owner(names(l)) = part_index
+       end do
+    end do
+  end function owners_of
+
+  ! the number of times each of 1..n appears
+  pure function count_of(members, n) result(times)
+    integer, intent(in) :: members(:), n
+    integer             :: times(n), k
+    times = [(count(members == k), k = 1, n)]
+  end function count_of
+
+  pure integer function count_of_distinct(members)
+    integer, intent(in) :: members(:)
+    integer             :: k
+    count_of_distinct = count([(all(members(1:k - 1) /= members(k)), k = 1, size(members))])
+  end function count_of_distinct
+
+  ! whether two lists of pairs are the same set of pairs
+  pure logical function same_pairs(a1, b1, a2, b2)
+    integer, intent(in) :: a1(:), b1(:), a2(:), b2(:)
+    integer             :: k
+    same_pairs = size(a1) == size(a2) .and. &
+         & all([(any(a2 == a1(k) .and. b2 == b1(k)), k = 1, size(a1))])
+  end function same_pairs
 
   subroutine check(label, satisfied)
 

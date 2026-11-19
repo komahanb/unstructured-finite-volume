@@ -18,6 +18,8 @@
 !      work                         w, degrees of freedom        the points of the bodies
 !      memory                       m, per degree of freedom     the rows of a point's block
 !      exchange                     values a cut exposes         the interface of the mesh
+!      move                         b, bytes per degree of       the values a degree of freedom takes
+!                                   freedom moved                to its new image, a value's storage
 !
 ! The bodies lie in their order along the points, body b of counts(b)
 ! points with dofs(b) degrees of freedom each; a density per degree of
@@ -43,6 +45,7 @@ module distribution_program
      integer , allocatable :: dofs(:)             ! degrees of freedom of a point of each body
      real(dp), allocatable :: memory(:)           ! memory per degree of freedom, by body
      real(dp)              :: exposed = 1.0_dp    ! values a cut at s exposes per degree of freedom below it
+     real(dp)              :: moved   = real(storage_size(0.0_dp) / 8, dp)  ! b, bytes a degree of freedom moves, its value
      integer , allocatable :: edges(:, :)         ! the points' graph, the ends of each edge; the chain where not given
    contains
      procedure :: degrees_of_freedom

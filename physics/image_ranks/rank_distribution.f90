@@ -187,6 +187,10 @@ program rank_distribution
      write(*,'(a,*(f10.4))')  '   speed, per nanosecond     ', hardware % speed
      write(*,'(a,*(es10.3))') '   memory, bytes             ', hardware % memory
      write(*,'(a,*(i10))')    '   node                      ', hardware % node
+     write(*,'(a,es10.3)')    '   latency alpha, ns         ', hardware % latency
+     write(*,'(a,es10.3)')    '   byte time beta, ns        ', hardware % byte_time
+     write(*,'(a,f10.1)')     '   bytes moved b, per dof    ', demand % moved
+     write(*,'(a,es10.3)')    '   time to move a dof, ns    ', hardware % time_to_move(demand % moved)
   end if
   L_rho = partition_lagrangian('this machine', physics_lagrangian(beam_plate_solid(memory=8.0_dp * demand % dofs)), &
        &                       hardware_lagrangian(hardware), &

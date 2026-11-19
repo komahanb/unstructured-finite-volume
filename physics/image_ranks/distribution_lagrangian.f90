@@ -347,7 +347,7 @@ contains
     ! the machine's capacities and time of a move, the program's
     ! degrees of freedom
     c = L_rho % hardware % supply % image_capacities()
-    a = L_rho % hardware % supply % move_time
+    a = L_rho % hardware % supply % time_to_move(L_rho % physics % demand % moved)
     N = L_rho % physics % demand % degrees_of_freedom()
 
     ! the system: the diagonal, the coupling of each cut to the one

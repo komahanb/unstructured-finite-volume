@@ -79,8 +79,10 @@
 !      entry               the program's demand          the machine's supply
 !      load_energy         the load n                    the rate c_r f_r
 !      memory_capacity     memory per degree of freedom  the memory M_r of image r
-!      exchange_volume     the values a cut exposes      the time of one value
-!      migration_cost      the cuts of its previous run  the time of one degree of freedom moved
+!      exchange_volume     the values a cut exposes      the time of one value, stated or by the byte time
+!      migration_cost      the cuts of its previous run, the time of one degree of freedom moved, stated
+!                          the bytes b of a degree of    or the byte time beta measured, times b
+!                          freedom moved
 !      phase_energy        second-phase work per dof     the rate c_r
 !      undivided_body      the ends of a body            -
 !      pinned_cut          a preferred cut               -
@@ -1043,7 +1045,8 @@ contains
     type(ranked_image)    , intent(in) :: image
     type(continuous_field)             :: f
     if (image % r < image % P) then
-       f = image % machine % exchange_time * image % program % exposed * image % s(image % r)
+       f = image % machine % time_to_exchange(real(storage_size(0.0_dp) / 8, dp)) * image % program % exposed &
+            & * image % s(image % r)
     else
        f = 0.0_dp * image % s(1)
     end if
@@ -1055,7 +1058,8 @@ contains
     type(machine_supply)  , intent(in) :: machine
     character(len=:), allocatable      :: text
     character(len=48)                  :: line
-    write(line, '(a,f0.4)') 'exchange volume, alpha s_r, alpha = ', machine % exchange_time * program % exposed
+    write(line, '(a,f0.4)') 'exchange volume, alpha s_r, alpha = ', &
+         & machine % time_to_exchange(real(storage_size(0.0_dp) / 8, dp)) * program % exposed
     text = trim(line)
   end function exchange_description
 
@@ -1071,7 +1075,7 @@ contains
     integer                           :: r
     r = image % r
     if (r < image % P) then
-       f = image % machine % move_time * (image % s(r) - this % before(r)) &
+       f = image % machine % time_to_move(image % program % moved) * (image % s(r) - this % before(r)) &
             & * (image % s(r) - this % before(r)) / 2.0_dp
     else
        f = 0.0_dp * image % s(1)
@@ -1084,7 +1088,7 @@ contains
     type(machine_supply) , intent(in) :: machine
     character(len=:), allocatable     :: text
     character(len=96)                 :: line
-    write(line, '(a,f0.4,a,*(f0.1,1x))') 'migration cost, a = ', machine % move_time, ' from ', this % before
+    write(line, '(a,f0.4,a,*(f0.1,1x))') 'migration cost, a = ', machine % time_to_move(program % moved), ' from ', this % before
     text = trim(line)
   end function migration_description
 

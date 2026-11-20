@@ -68,7 +68,6 @@ module view_directed_stored
   use map_set_representation, only : counted_set_representation, listed_set_representation
   use map_set               , only : set_map, finite_set
   use map_set_store         , only : set_store
-  use relation_correspondence, only : many_to_many, many_to_one, distinct
 
   implicit none
 
@@ -563,33 +562,41 @@ contains
   !===================================================================!
   ! Builds the adjacency: a vertex's neighbours are the far ends of the
   ! edges touching it, each counted once however many edges join the
-  ! pair. The far end of every incidence listed onto the vertex it
-  ! touches, the distinct pairs (the template's distinct) are the
-  ! neighbours of each vertex in the order they first appear.
+  ! pair. The incident list is already grouped by vertex, so one pass
+  ! writes the distinct far ends; a marker records the vertex each far
+  ! end was last written for.
   !===================================================================!
 
-  subroutine build_adjacency(nv, tail, head, xinc, einc, xptr, vlist)
+  pure subroutine build_adjacency(nv, tail, head, xinc, einc, xptr, vlist)
 
     integer             , intent(in)  :: nv
     integer             , intent(in)  :: tail(:), head(:)
     integer             , intent(in)  :: xinc(:), einc(:)
     integer, allocatable, intent(out) :: xptr(:), vlist(:)
 
-    type(many_to_many)   :: unique
-    type(many_to_one)    :: onto
-    integer, allocatable :: touched(:), far(:)
-    logical, allocatable :: joined(:)
-    integer              :: v, k
+    integer, allocatable :: last_marked(:)
+    integer              :: v, k, e, other, total
 
-    ! The far end of every incidence, a missing head or the vertex
-    ! itself no neighbour
-    touched = [((v, k = xinc(v), xinc(v + 1) - 1), v = 1, nv)]
-    far     = [(opposite_endpoint(tail(einc(k)), head(einc(k)), touched(k)), k = 1, size(einc))]
-    joined  = far >= 1 .and. far /= touched
-    call distinct(many_to_many(of=reshape([pack(far, joined), pack(touched, joined)], [2, count(joined)], &
-         &                                order=[2, 1]), from=nv, to=nv), unique, onto)
-    xptr  = unique % preimage_first([(v, v = 1, nv + 1)])
-    vlist = unique % source_at([(k, k = 1, unique % count())])
+    allocate(xptr(nv + 1), vlist(size(einc)), last_marked(nv))
+    last_marked = 0
+
+    total   = 0
+    xptr(1) = 1
+    do v = 1, nv
+       do k = xinc(v), xinc(v + 1) - 1
+          e = einc(k)
+          other = opposite_endpoint(tail(e), head(e), v)
+          if (other >= 1 .and. other /= v) then
+             if (last_marked(other) /= v) then
+                last_marked(other) = v
+                total = total + 1
+                vlist(total) = other
+             end if
+          end if
+       end do
+       xptr(v + 1) = total + 1
+    end do
+    vlist = vlist(1:total)
 
   end subroutine build_adjacency
 

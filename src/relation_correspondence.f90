@@ -110,6 +110,7 @@ module relation_correspondence
 
   private
 
+  public :: index_by_target
   public :: correspondence
   public :: one_to_one, many_to_one, one_to_many, many_to_many
   public :: product, identity, collapse, compose, distinct, restrict
@@ -1376,36 +1377,89 @@ contains
 
     class(correspondence), intent(inout) :: this
 
-    integer, allocatable :: pair_source(:), pair_target(:), next(:)
-    integer              :: p, t
-    logical              :: own
+    integer, allocatable :: pair_source(:), pair_target(:)
 
-    pair_source = this % pair_sources()
-    pair_target = this % pair_targets()
-    if (allocated(this % pair_start)) deallocate(this % pair_start, this % source_order)
-    if (allocated(this % pair_order)) deallocate(this % pair_order)
-    allocate(this % pair_start(this % targets + 1), source=0)
-    do p = 1, size(pair_target)
-       this % pair_start(pair_target(p) + 1) = this % pair_start(pair_target(p) + 1) + 1
-    end do
-    this % pair_start(1) = 1
-    do t = 1, this % targets
-       this % pair_start(t + 1) = this % pair_start(t + 1) + this % pair_start(t)
-    end do
-    ! where every pair is its own source (a many-to-one, a one-to-one)
-    ! the pairs in order are the sources in order, and are not stored
-    own = size(pair_source) == this % sources
-    if (own) own = all(pair_source == [(p, p = 1, size(pair_source))])
-    allocate(this % source_order(size(pair_target)), next(this % targets))
-    if (.not. own) allocate(this % pair_order(size(pair_target)))
-    next = this % pair_start(1:this % targets)
-    do p = 1, size(pair_target)
-       if (.not. own) this % pair_order(next(pair_target(p))) = p
-       this % source_order(next(pair_target(p))) = pair_source(p)
-       next(pair_target(p)) = next(pair_target(p)) + 1
-    end do
+    ! The pairs as each kind stores them, read in place where it
+    ! stores them as arrays: a many-to-one's pairs are its sources
+    select type (this)
+    type is (many_to_one)
+       call index_by_target(this % targets, this % image_of, [integer ::], .true., &
+            & this % pair_start, this % source_order, this % pair_order)
+    type is (many_to_many)
+       call index_by_target(this % targets, this % target_of, this % source_of, .false., &
+            & this % pair_start, this % source_order, this % pair_order)
+    class default
+       pair_source = this % pair_sources()
+       pair_target = this % pair_targets()
+       call index_by_target(this % targets, pair_target, pair_source, .false., &
+            & this % pair_start, this % source_order, this % pair_order)
+    end select
 
   end subroutine index_pairs
+
+  !===================================================================!
+  ! Orders the pairs by target, stably: the start of every target's
+  ! fibre, and at each position the pair's source and the pair, the
+  ! pair not stored where every pair is its own source. sources_given
+  ! states that the pairs' sources are the pairs themselves, so that
+  ! pair_source is not read. The one counting kernel: every
+  ! correspondence indexes its pairs by it, and a caller that groups
+  ! values by a key reads it directly
+  !===================================================================!
+
+  pure subroutine index_by_target(targets, pair_target, pair_source, sources_given, pair_start, source_order, pair_order)
+
+    integer             , intent(in)    :: targets
+    integer             , intent(in)    :: pair_target(:), pair_source(:)
+    logical             , intent(in)    :: sources_given
+    integer, allocatable, intent(inout) :: pair_start(:), source_order(:), pair_order(:)
+
+    integer, allocatable :: next(:)
+    integer              :: p, t, n
+    logical              :: own
+
+    n = size(pair_target)
+    if (allocated(pair_start)) deallocate(pair_start)
+    if (allocated(source_order)) deallocate(source_order)
+    if (allocated(pair_order)) deallocate(pair_order)
+    allocate(pair_start(targets + 1), source=0)
+    do p = 1, n
+       pair_start(pair_target(p) + 1) = pair_start(pair_target(p) + 1) + 1
+    end do
+    pair_start(1) = 1
+    do t = 1, targets
+       pair_start(t + 1) = pair_start(t + 1) + pair_start(t)
+    end do
+
+    ! where every pair is its own source (a many-to-one, a one-to-one)
+    ! the pairs in order are the sources in order, and are not stored
+    own = sources_given
+    if (.not. own) then
+       own = .true.
+       do p = 1, size(pair_source)
+          if (pair_source(p) /= p) then
+             own = .false.
+             exit
+          end if
+       end do
+    end if
+    allocate(source_order(n), next(targets))
+    if (.not. own) allocate(pair_order(n))
+    next = pair_start(1:targets)
+    if (own) then
+       do p = 1, n
+          source_order(next(pair_target(p))) = p
+          next(pair_target(p)) = next(pair_target(p)) + 1
+       end do
+    else
+       do p = 1, n
+          pair_order(next(pair_target(p)))   = p
+          source_order(next(pair_target(p))) = pair_source(p)
+          next(pair_target(p)) = next(pair_target(p)) + 1
+       end do
+    end if
+
+  end subroutine index_by_target
 
   !===================================================================!
   ! Creates the one-to-one correspondence of a permutation: of(s) is
@@ -2000,7 +2054,7 @@ contains
     type(many_to_many)   , intent(out) :: unique
     type(many_to_one)    , intent(out) :: onto
 
-    integer, allocatable :: place(:), image_of(:), of(:, :), touched(:)
+    integer, allocatable :: place(:), image_of(:), of(:, :)
     integer              :: t, k, s, n
 
     allocate(place(pairs % sources), source=0)
@@ -2009,7 +2063,6 @@ contains
     do t = 1, pairs % targets
 
        ! Each source of the fibre once, its place among the distinct
-       touched = pairs % source_order(pairs % pair_start(t) : pairs % pair_start(t + 1) - 1)
        do k = pairs % pair_start(t), pairs % pair_start(t + 1) - 1
           s = pairs % source_order(k)
           if (place(s) == 0) then
@@ -2019,7 +2072,9 @@ contains
           end if
           image_of(pairs % pair_at(k)) = place(s)
        end do
-       place(touched) = 0
+       do k = pairs % pair_start(t), pairs % pair_start(t + 1) - 1
+          place(pairs % source_order(k)) = 0
+       end do
 
     end do
     unique = create_many_to_many_from_counts(of(:, 1:n), pairs % sources, pairs % targets)

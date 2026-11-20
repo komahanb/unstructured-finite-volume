@@ -115,7 +115,7 @@ module relation_binary
   use relation_finitary     , only : relation
   use map_set               , only : set_map
   use map_set_representation, only : set_representation
-  use relation_correspondence, only : many_to_one
+  use relation_correspondence, only : index_by_target
 
   implicit none
 
@@ -845,18 +845,21 @@ contains
     integer, allocatable, intent(out) :: ptr(:)
     integer, allocatable, intent(out) :: grouped(:)
 
-    type(many_to_one)    :: by_key
+    integer, allocatable :: keyed_values(:), order(:), pairs(:)
     logical, allocatable :: keyed(:)
-    integer, allocatable :: keyed_values(:)
-    integer              :: k
 
-    ! The pairs with a key, each onto its key: the fibres in key order,
-    ! the sources of each in the order given
-    keyed       = keys >= 1 .and. keys <= nkeys
-    keyed_values = pack(values, keyed)
-    by_key      = many_to_one(of=pack(keys, keyed), from=size(keyed_values), to=nkeys)
-    ptr         = by_key % preimage_first([(k, k = 1, nkeys + 1)])
-    grouped     = keyed_values(by_key % source_at([(k, k = 1, size(keyed_values))]))
+    ! The pairs with a key ordered by key (the template's counting
+    ! kernel): the fibres in key order, the values of each in the order
+    ! given; a key outside 1..nkeys left out
+    keyed = keys >= 1 .and. keys <= nkeys
+    if (all(keyed)) then
+       call index_by_target(nkeys, keys, [integer ::], .true., ptr, order, pairs)
+       grouped = values(order)
+    else
+       keyed_values = pack(values, keyed)
+       call index_by_target(nkeys, pack(keys, keyed), [integer ::], .true., ptr, order, pairs)
+       grouped = keyed_values(order)
+    end if
 
   end subroutine group_by_key
 

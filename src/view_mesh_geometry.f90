@@ -53,7 +53,7 @@ module view_mesh_geometry
 
   use util_precision         , only : dp
   use view_mesh              , only : mesh
-  use relation_correspondence, only : many_to_one
+  use relation_correspondence, only : correspondence, many_to_one, many_to_many, compose, distinct
 
   implicit none
 
@@ -180,7 +180,14 @@ contains
     integer, allocatable, intent(out) :: face_tags(:)
     integer, allocatable, intent(out) :: face_types(:)
 
-    integer              :: iface, icell, jcell, ivertex
+    type(many_to_many)                 :: cell_vertex, paths, unique
+    class(correspondence), allocatable :: vertex_cell
+    type(many_to_one)                  :: by_higher, onto
+    integer , allocatable              :: cells(:), vertices(:), lower(:), higher(:), sorted(:)
+    integer , allocatable              :: first_pair(:), second_pair(:)
+    real(dp), allocatable              :: shared(:)
+    logical , allocatable              :: below(:)
+    integer              :: iface, icell, jcell, ivertex, k
     integer              :: shared_node_count, shared_kind
     integer, allocatable :: shared_vertices(:)
     integer              :: nf
@@ -207,45 +214,64 @@ contains
             & bface_vertices(1:bnum_face_vertices(iface), iface)
     end do
 
-    ! Interior faces from shared vertices, upper-triangle cell pairs
+    ! The pairs of cells that share a vertex: the paths from a cell
+    ! through a vertex to another (the template's compose of the cells'
+    ! vertices with its converse), the lower cell first, ordered by the
+    ! higher stably and summed onto their distinct pairs, so that each
+    ! pair of cells is listed once, by the lower cell and then the
+    ! higher, with the number of vertices it shares
+    cells       = [((icell, ivertex = 1, num_cell_vertices(icell)), icell = 1, num_cells)]
+    vertices    = [((cell_vertices(ivertex, icell), ivertex = 1, num_cell_vertices(icell)), icell = 1, num_cells)]
+    cell_vertex = many_to_many(of=reshape([cells, vertices], [2, size(cells)], order=[2, 1]), from=num_cells, to=num_points)
+    allocate(vertex_cell, source=cell_vertex % converse())
+    call compose(cell_vertex, vertex_cell, paths, first_pair, second_pair)
+    lower     = paths % pair_sources()
+    higher    = paths % pair_targets()
+    below     = lower < higher
+    lower     = pack(lower, below)
+    higher    = pack(higher, below)
+    by_higher = many_to_one(of=higher, from=size(higher), to=num_cells)
+    sorted    = by_higher % source_at([(k, k = 1, size(higher))])
+    call distinct(many_to_many(of=reshape([higher(sorted), lower(sorted)], [2, size(sorted)], order=[2, 1]), &
+         & from=num_cells, to=num_cells), unique, onto)
+    shared = onto % sum([(1.0_dp, k = 1, size(sorted))])
+    lower  = unique % pair_targets()
+    higher = unique % pair_sources()
+
+    ! Interior faces from shared vertices, the pairs of cells in order
     nf = nbfaces
 
-    do icell = 1, num_cells
+    do k = 1, unique % count()
 
-       shared_vertices = 0
+       ! A shared vertex is never a face, and in 3d neither is a shared
+       ! segment: a face has as many vertices as the space has
+       ! dimensions, at the least, and is a kind the table defines
+       if (nint(shared(k)) < spatial_dim) cycle
+       icell = lower(k)
+       jcell = higher(k)
 
-       do jcell = icell + 1, num_cells
-
-          shared_node_count = 0
-          do ivertex = 1, num_cell_vertices(icell)
-             if (any(cell_vertices(1:num_cell_vertices(jcell), jcell) .eq. &
-                  & cell_vertices(ivertex, icell))) then
-                shared_node_count = shared_node_count + 1
-                shared_vertices(shared_node_count) = &
-                     & cell_vertices(ivertex, icell)
-             end if
-          end do
-
-          ! A shared vertex is never a face, and in 3d neither is a
-          ! shared segment: a face has as many vertices as the space has
-          ! dimensions, at the least, and is a kind the table defines
-          if (shared_node_count >= spatial_dim) then
-             shared_kind = face_kind(spatial_dim - 1, shared_node_count)
-             if (shared_kind == 0) then
-                write(message,'(a,i0,a,i0,a)') 'view_mesh_geometry: cells ', icell, ' and ', jcell, &
-                     & ' share a vertex set the element table has no face kind for'
-                error stop trim(message)
-             end if
-             nf = nf + 1
-             face_tags(nf)         = cell_tags(icell)
-             face_types(nf)        = shared_kind
-             num_face_vertices(nf) = shared_node_count
-             call order_face_vertices(cell_types(jcell), cell_vertices(:, jcell), &
-                  & shared_vertices(1:shared_node_count))
-             face_vertices(1:shared_node_count, nf) = shared_vertices(1:shared_node_count)
+       ! The vertices shared, in the order of the lower cell
+       shared_vertices   = 0
+       shared_node_count = 0
+       do ivertex = 1, num_cell_vertices(icell)
+          if (any(cell_vertices(1:num_cell_vertices(jcell), jcell) .eq. cell_vertices(ivertex, icell))) then
+             shared_node_count = shared_node_count + 1
+             shared_vertices(shared_node_count) = cell_vertices(ivertex, icell)
           end if
-
        end do
+
+       shared_kind = face_kind(spatial_dim - 1, shared_node_count)
+       if (shared_kind == 0) then
+          write(message,'(a,i0,a,i0,a)') 'view_mesh_geometry: cells ', icell, ' and ', jcell, &
+               & ' share a vertex set the element table has no face kind for'
+          error stop trim(message)
+       end if
+       nf = nf + 1
+       face_tags(nf)         = cell_tags(icell)
+       face_types(nf)        = shared_kind
+       num_face_vertices(nf) = shared_node_count
+       call order_face_vertices(cell_types(jcell), cell_vertices(:, jcell), shared_vertices(1:shared_node_count))
+       face_vertices(1:shared_node_count, nf) = shared_vertices(1:shared_node_count)
 
     end do
 

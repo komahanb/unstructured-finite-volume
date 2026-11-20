@@ -74,7 +74,8 @@ module relation_algebra
   use relation_finitary, only : relation, stored_relation
   use map_set          , only : set_map
   use map_inclusion    , only : inclusion_map, declared_subobject
-  use relation_binary  , only : group_by_key, csr_relation
+  use relation_binary  , only : csr_relation
+  use relation_correspondence, only : many_to_one, many_to_many, compose
 
   implicit none
 
@@ -262,47 +263,30 @@ contains
     call r_ab % tuples(tab)
     call r_bc % tuples(tbc)
 
-    ! The sparse product. The right factor's tuples are grouped once by
-    ! the local index of their first slot, and each left tuple then
-    ! traverses its matching group: linear in the tuples plus the
-    ! output, not the all-pairs scan. The output order is unchanged:
-    ! left tuples in order, matches in the right factor's tuple order.
+    ! The sparse product is the template's compose: each left tuple
+    ! reaches the middle member it ends at, each middle member the
+    ! right tuples that begin at it, and every path from a left tuple
+    ! to a right tuple is one pair (a, c). The paths run in the left
+    ! tuples' order, the matches of each in the right factor's order.
     !
-    !   middle index m       the right tuples whose first slot is m
-    !   1                    grouped(ptr(1) : ptr(2) - 1)
-    !   2                    grouped(ptr(2) : ptr(3) - 1)
-    !   ...
-    !   left (a, b)  -->  the group of b's index  -->  (a, c) for each
+    !   left tuple i  -->  middle member m  -->  right tuple j
+    !   (a, b)             b's index            (b, c)       gives (a, c)
     sparse_product : block
 
-      integer, allocatable :: keys(:), identity(:), ptr(:), grouped(:)
-      integer              :: nmid, k, m
+      type(many_to_one)    :: left_ends
+      type(many_to_many)   :: right_starts, paths
+      integer, allocatable :: left_pair(:), right_pair(:)
+      integer              :: nmid
 
       nmid = sets % num_members_of(db)
-
-      allocate(keys(size(tbc, 2)), identity(size(tbc, 2)))
-      do j = 1, size(tbc, 2)
-         keys(j)     = sets % index_in(db, tbc(1, j))
-         identity(j) = j
-      end do
-      call group_by_key(nmid, keys, identity, ptr, grouped)
-
-      ! The number of pairs, then the pairs
-      n = 0
-      do i = 1, size(tab, 2)
-         m = sets % index_in(db, tab(2, i))
-         n = n + ptr(m + 1) - ptr(m)
-      end do
-      allocate(pairs(2, n))
-
-      n = 0
-      do i = 1, size(tab, 2)
-         m = sets % index_in(db, tab(2, i))
-         do k = ptr(m), ptr(m + 1) - 1
-            n = n + 1
-            pairs(:, n) = [tab(1, i), tbc(2, grouped(k))]
-         end do
-      end do
+      left_ends    = many_to_one(of=[(sets % index_in(db, tab(2, i)), i = 1, size(tab, 2))], &
+           & from=size(tab, 2), to=nmid)
+      right_starts = many_to_many(of=reshape([[(sets % index_in(db, tbc(1, j)), j = 1, size(tbc, 2))], &
+           &                                  [(j, j = 1, size(tbc, 2))]], [2, size(tbc, 2)], order=[2, 1]), &
+           & from=nmid, to=size(tbc, 2))
+      call compose(left_ends, right_starts, paths, left_pair, right_pair)
+      n     = size(left_pair)
+      pairs = reshape([tab(1, left_pair), tbc(2, right_pair)], [2, n], order=[2, 1])
 
     end block sparse_product
 

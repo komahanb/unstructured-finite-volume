@@ -58,8 +58,8 @@ module operation_derivative_approximation
 
   use util_precision         , only : dp
   use view_mesh              , only : mesh
-  use operation_stencil      , only : stencil, triple_list
-  use relation_correspondence, only : many_to_one
+  use operation_stencil      , only : stencil
+  use relation_correspondence, only : correspondence, many_to_one, many_to_many, compose, distinct
 
   implicit none
 
@@ -262,7 +262,11 @@ contains
   !===================================================================!
   ! Returns the product of two stencils over the same cells, a applied
   ! to the result of b, its rows a's: entry (i, k) the sum over j of
-  ! a(i, j) b(j, k), each row's columns in the order first reached
+  ! a(i, j) b(j, k), each row's columns in the order first reached.
+  ! The paths from a row of a through its columns to the columns of b
+  ! are the template's compose of a's pairs from row to column, ordered
+  ! by row, with b's; read from column to row and summed onto their
+  ! distinct pairs, each entry is its paths' sum, row by row
   !===================================================================!
 
   function product_of(a, b) result(c)
@@ -270,50 +274,37 @@ contains
     type(stencil), intent(in) :: a, b
     type(stencil)             :: c
 
-    type(triple_list)     :: triples
-    type(many_to_one)     :: a_rows, b_rows
-    real(dp), allocatable :: wa(:), wb(:), row(:), weights(:)
-    integer , allocatable :: touched(:), rows(:), columns(:)
-    logical , allocatable :: reached(:)
-    integer               :: n, i, j, k, ea, eb, t, nt, e
+    type(many_to_one)                  :: a_rows
+    type(many_to_many)                 :: a_pairs, b_pairs, paths, unique
+    class(correspondence), allocatable :: reversed
+    type(many_to_one)                  :: onto
+    real(dp), allocatable              :: wa(:), wb(:)
+    integer , allocatable              :: a_heads(:), a_tails(:), by_row(:), first_pair(:), second_pair(:)
+    integer                            :: n, e, na, nb
 
-    n = a % pattern % num_vertices()
+    n  = a % pattern % num_vertices()
+    na = a % pattern % num_edges()
+    nb = b % pattern % num_edges()
     call a % weights % real_vector(wa)
     call b % weights % real_vector(wb)
 
-    ! The edges of each stencil by their row, the head, in their order
-    a_rows = many_to_one(of=[(a % pattern % edge_head(e), e = 1, a % pattern % num_edges())], &
-         & from=a % pattern % num_edges(), to=n)
-    b_rows = many_to_one(of=[(b % pattern % edge_head(e), e = 1, b % pattern % num_edges())], &
-         & from=b % pattern % num_edges(), to=n)
+    ! a's edges by their row, the head, in their order, each from its
+    ! row to its column; b's from row to column in their order
+    a_heads = [(a % pattern % edge_head(e), e = 1, na)]
+    a_tails = [(a % pattern % edge_tail(e), e = 1, na)]
+    a_rows  = many_to_one(of=a_heads, from=na, to=n)
+    by_row  = a_rows % source_at([(e, e = 1, na)])
+    a_pairs = many_to_many(of=reshape([a_heads(by_row), a_tails(by_row)], [2, na], order=[2, 1]), from=n, to=n)
+    b_pairs = many_to_many(of=reshape([[(b % pattern % edge_head(e), e = 1, nb)], &
+         &                             [(b % pattern % edge_tail(e), e = 1, nb)]], [2, nb], order=[2, 1]), from=n, to=n)
 
-    ! Each row of a, the rows of b its columns name, summed by column
-    allocate(row(n), source=0.0_dp)
-    allocate(reached(n), source=.false.)
-    allocate(touched(n))
-    do i = 1, n
-       nt = 0
-       do ea = a_rows % preimage_first(i), a_rows % preimage_first(i + 1) - 1
-          j = a % pattern % edge_tail(a_rows % source_at(ea))
-          do eb = b_rows % preimage_first(j), b_rows % preimage_first(j + 1) - 1
-             k = b % pattern % edge_tail(b_rows % source_at(eb))
-             if (.not. reached(k)) then
-                reached(k)  = .true.
-                nt          = nt + 1
-                touched(nt) = k
-             end if
-             row(k) = row(k) + wa(a_rows % source_at(ea)) * wb(b_rows % source_at(eb))
-          end do
-       end do
-       do t = 1, nt
-          k = touched(t)
-          call triples % assign(i, k, row(k))
-          row(k)     = 0.0_dp
-          reached(k) = .false.
-       end do
-    end do
-    call triples % entries(rows, columns, weights)
-    c = stencil(rows, columns, weights, spread(0.0_dp, 1, n), 'product of rows')
+    ! The paths from each row to the columns it reaches, each entry the
+    ! sum of its paths' products
+    call compose(a_pairs, b_pairs, paths, first_pair, second_pair)
+    allocate(reversed, source=paths % converse())
+    call distinct(reversed, unique, onto)
+    c = stencil(unique % pair_targets(), unique % pair_sources(), &
+         & onto % sum(wa(by_row(first_pair)) * wb(second_pair)), spread(0.0_dp, 1, n), 'product of rows')
 
   end function product_of
 

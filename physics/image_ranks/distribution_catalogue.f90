@@ -2061,15 +2061,27 @@ contains
     class(link_time)  , intent(in) :: this
     type(ranked_image), intent(in) :: image
     type(continuous_residual)      :: c
-    type(continuous_field)         :: sent, received
-    call moved_by_image(image, this % before, sent, received)
-    c = continuous_residual(image % omega % design(), &
-         &                  [image % machine % latency * this % partners(image % r) * image % omega % coordinate('K') &
-         &                   + image % machine % time_to_move(image % program % moved) * sent &
-         &                   - image % omega % coordinate('C'), &
-         &                   image % machine % latency * this % partners(image % r) * image % omega % coordinate('K') &
-         &                   + image % machine % time_to_move(image % program % moved) * received &
-         &                   - image % omega % coordinate('C')], inequality=.true.)
+    type(continuous_field), allocatable :: sending(:), receiving(:), sent(:), received(:), laws(:)
+    type(continuous_field)              :: latency_time
+    real(dp)                            :: a
+    integer                             :: j
+
+    ! the latency of the partners, alone where nothing moves, and with
+    ! every subset of the parts sent and of the parts received
+    call move_parts(image, this % before, sending, receiving)
+    sent         = subset_sums(sending)
+    received     = subset_sums(receiving)
+    a            = image % machine % time_to_move(image % program % moved)
+    latency_time = image % machine % latency * this % partners(image % r) * image % omega % coordinate('K') &
+         &         - image % omega % coordinate('C')
+    allocate(laws(1 + size(sent) + size(received)))
+    laws(1) = latency_time
+    do j = 1, size(sent)
+       laws(1 + j) = latency_time + a * sent(j)
+       laws(1 + size(sent) + j) = latency_time + a * received(j)
+    end do
+    c = continuous_residual(image % omega % design(), laws, inequality=.true.)
+
   end function link_constraint_function
 
   function link_multiplier_name(this, image) result(text)
@@ -2162,13 +2174,20 @@ contains
     class(transit_memory), intent(in) :: this
     type(ranked_image)   , intent(in) :: image
     type(continuous_residual)         :: c
-    type(continuous_field)            :: sent, received
-    real(dp)                          :: free(image % P)
-    call moved_by_image(image, this % before, sent, received)
-    free = free_memory(this % before, image % program, image % machine)
-    c = continuous_residual(image % omega % design(), &
-         &                  [image % program % moved * received - free(image % r) * image % omega % coordinate('K')], &
-         &                  inequality=.true.)
+    type(continuous_field), allocatable :: sending(:), receiving(:), received(:), laws(:)
+    real(dp)                            :: free(image % P)
+    integer                             :: j
+
+    ! every subset of the parts received; the empty one, -K sigma_r <= 0,
+    ! is implied by K >= 1 and left out
+    call move_parts(image, this % before, sending, receiving)
+    received = subset_sums(receiving)
+    free     = free_memory(this % before, image % program, image % machine)
+    allocate(laws(size(received)))
+    do j = 1, size(received)
+       laws(j) = image % program % moved * received(j) - free(image % r) * image % omega % coordinate('K')
+    end do
+    c = continuous_residual(image % omega % design(), laws, inequality=.true.)
   end function transit_constraint_function
 
   function transit_multiplier_name(this, image) result(text)
@@ -2219,42 +2238,64 @@ contains
   end function rounds_description
 
   !===================================================================!
-  ! The move of image r from its interval before, [a0, b0], to its
-  ! interval now, [a, b]: the degrees of freedom it shares with the
-  ! interval before, max(0, min(b, b0) - max(a, a0)), and those it
-  ! sends and receives, its length before and now less the shared
+  ! The parts of the move of image r from its interval before, [a0, b0],
+  ! to its interval now, [a, b], each affine in one cut: it sends
+  ! (a - a0)^+ to the image below and (b0 - b)^+ to the image above,
+  ! and receives (a0 - a)^+ and (b - b0)^+, wherever each interval now
+  ! overlaps its interval before. A sum of positive parts is at most a
+  ! bound exactly when the sum of every subset of them is, so that a law
+  ! on what an image sends or receives is one smooth law a subset, and
+  ! has no corner where a cut meets its place before, the move that
+  ! moves nothing.
   !===================================================================!
 
-  subroutine moved_by_image(image, before, sent, received)
+  subroutine move_parts(image, before, sending, receiving)
 
-    type(ranked_image)    , intent(in)  :: image
-    real(dp)              , intent(in)  :: before(:)
-    type(continuous_field), intent(out) :: sent, received
+    type(ranked_image)                 , intent(in)  :: image
+    real(dp)                           , intent(in)  :: before(:)
+    type(continuous_field), allocatable, intent(out) :: sending(:), receiving(:)
 
-    type(continuous_field) :: a, b, shared
-    real(dp)               :: a0, b0, N
-    integer                :: r
+    integer :: r, j
 
-    ! the interval now, its ends fields of the cuts or the ends of the axis
-    r    = image % r
-    N    = image % program % degrees_of_freedom()
-    a    = 0.0_dp * image % s(1)
-    b    = N + 0.0_dp * image % s(1)
-    if (r > 1)        a = image % s(r - 1)
-    if (r < image % P) b = image % s(r)
+    ! one part a cut the image has, below it and above it
+    r = image % r
+    allocate(sending(merge(1, 0, r > 1) + merge(1, 0, r < image % P)))
+    allocate(receiving(size(sending)))
+    j = 0
+    if (r > 1) then
+       j = j + 1
+       sending(j)   = image % s(r - 1) - before(r - 1)
+       receiving(j) = before(r - 1) - image % s(r - 1)
+    end if
+    if (r < image % P) then
+       j = j + 1
+       sending(j)   = before(r) - image % s(r)
+       receiving(j) = image % s(r) - before(r)
+    end if
 
-    ! the interval before
-    a0 = 0.0_dp
-    b0 = N
-    if (r > 1)        a0 = before(r - 1)
-    if (r < image % P) b0 = before(r)
+  end subroutine move_parts
 
-    ! the shared, then the sent and the received
-    shared   = max(0.0_dp, smaller_field(b, b0 + 0.0_dp * b) - larger_field(a, a0 + 0.0_dp * a))
-    sent     = (b0 - a0) - shared
-    received = (b - a) - shared
-
-  end subroutine moved_by_image
+  ! the sum of every nonempty subset of the parts, the subset m the
+  ! parts of its bits
+  function subset_sums(parts) result(sums)
+    type(continuous_field), intent(in)  :: parts(:)
+    type(continuous_field), allocatable :: sums(:)
+    logical                             :: first
+    integer                             :: m, j
+    allocate(sums(2**size(parts) - 1))
+    do m = 1, size(sums)
+       first = .true.
+       do j = 1, size(parts)
+          if (.not. btest(m, j - 1)) cycle
+          if (first) then
+             sums(m) = parts(j)
+          else
+             sums(m) = sums(m) + parts(j)
+          end if
+          first = .false.
+       end do
+    end do
+  end function subset_sums
 
   pure subroutine moved_values(cut, before, sent, received)
     real(dp), intent(in)  :: cut(0:), before(:)
@@ -2271,7 +2312,7 @@ contains
 
   ! the derivatives of the degrees of freedom each image sends and
   ! receives, and of the larger of the two, along cut k: the rules of
-  ! moved_by_image differentiated, the step H(0) = 1 where two ends meet
+  ! moved_values differentiated, the step H(0) = 1 where two ends meet
   pure subroutine moved_rates(cut, before, k, sent_rate, received_rate, larger_rate)
     real(dp), intent(in)  :: cut(0:), before(:)
     integer , intent(in)  :: k
@@ -2292,19 +2333,6 @@ contains
        larger_rate(r)   = received_rate(r) + merge(sent_rate(r) - received_rate(r), 0.0_dp, sent(r) - received(r) >= 0.0_dp)
     end do
   end subroutine moved_rates
-
-  ! the larger and the smaller of two fields, by the positive part
-  function larger_field(x, y) result(z)
-    type(continuous_field), intent(in) :: x, y
-    type(continuous_field)             :: z
-    z = y + max(0.0_dp, x - y)
-  end function larger_field
-
-  function smaller_field(x, y) result(z)
-    type(continuous_field), intent(in) :: x, y
-    type(continuous_field)             :: z
-    z = x - max(0.0_dp, x - y)
-  end function smaller_field
 
   !===================================================================!
   ! Returns the memory each image has free during the move: its memory

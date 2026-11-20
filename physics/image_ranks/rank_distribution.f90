@@ -230,6 +230,25 @@ program rank_distribution
        &                                    any_constraint(transit_memory(before=given)), any_constraint(round_bound())])
   call L_rho % minimize(against=chosen)
 
+  ! the same move over S = 3 steps: raising both cuts lengthens the step
+  ! by d and shortens the move by 4 d / 3, so they rise to their places
+  ! before, 300 and 560, and nothing moves: T = 300, C = 2 alpha, the
+  ! latency of image 2's partners alone, mu_time_1 = 1, mu_link_2 = 1 / S
+  ! among the laws that meet at the corner, mu_rounds = 2 alpha / S. The
+  ! cuts sit on the corner of every part of the move, where a law on the
+  ! positive parts had a slope from one side only and did not converge
+  L_rho = partition_lagrangian('a move not made', physics_lagrangian(demand), &
+       &                       hardware_lagrangian(machine_supply(speed=unit_speeds(3), memory=[(1.0e6_dp, k = 1, 3)], &
+       &                                                          latency=1000.0_dp, byte_time=0.5_dp)), &
+       &                       solver=solver_lagrangian('synchronized', designs=[any_design(time_bound())], &
+       &                                                objectives=[any_objective(makespan())], &
+       &                                                constraints=[any_constraint(image_time())]), &
+       &                       designs=[any_design(move_bound()), any_design(round_count())], &
+       &                       objectives=[any_objective(move_time(steps=3.0_dp))], &
+       &                       constraints=[any_constraint(link_time(before=given, partners=partners_in_move(given, chosen, N))), &
+       &                                    any_constraint(transit_memory(before=given)), any_constraint(round_bound())])
+  call L_rho % minimize(against=given)
+
   end if
 
   ! the machine this runs on, measured: its images, or four sharing

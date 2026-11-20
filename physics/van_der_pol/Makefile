@@ -8,7 +8,11 @@
 # time.
 #=====================================================================#
 
-MODULES  =
-PROGRAMS = van_der_pol coupled_van_der_pol
+# van_der_pol_studies poses the studies of the paper on graph time
+# integrators from a setup, which telemetry_link declares and reads
+vpath %.f90 ../../telemetry
+
+MODULES  = telemetry_link.o
+PROGRAMS = van_der_pol coupled_van_der_pol van_der_pol_studies
 
 include ../../program.mk

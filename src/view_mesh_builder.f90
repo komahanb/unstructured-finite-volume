@@ -37,7 +37,7 @@ module view_mesh_builder
   use operation_spline   , only : spline_patch, joined_points, smooth_points, spanned_coefficients
   use view_mesh_geometry, only : derive_faces, derive_face_cells, &
        & mesh_from_incidence
-  use relation_correspondence, only : correspondence, many_to_one, many_to_many, distinct, compose
+  use relation_correspondence, only : correspondence, many_to_one, many_to_many, distinct, compose, compact_labels
 
   implicit none
 
@@ -782,12 +782,7 @@ contains
             &the mesh keeps its corners, as a mesh read from a file does'
     end if
     ! one element per kind of cell
-    kinds = [integer ::]
-    allocate(of(ncell))
-    do e = 1, ncell
-       if (.not. any(kinds == cell_kind(e))) kinds = [kinds, cell_kind(e)]
-       of(e) = findloc(kinds, cell_kind(e), dim=1)
-    end do
+    call compact_labels(cell_kind(1:ncell), of, kinds)
     ! and the values at its vertices, which blend the vertices into
     ! each node
     allocate(elements(size(kinds)), vertex_values(size(kinds)))

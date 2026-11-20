@@ -132,7 +132,6 @@ module operation_minimizer
   public :: minimizer
   public :: state
   public :: restrict
-  public :: compact_labels
   public :: state_tuple
   public :: saturated_sum
 
@@ -980,42 +979,6 @@ contains
     end if
 
   end function saturated_sum
-
-  !===================================================================!
-  ! Returns labels renumbered compactly in order of first appearance:
-  ! mapped(i) is the compact label of label(i), and representative(j)
-  ! the original label of the compact label j. A metadata restriction
-  ! maps its labels through this, and the representatives are the
-  ! selection induced on the domain the labels index.
-  !
-  !      label            7  3  7  9
-  !      mapped           1  2  1  3
-  !      representative   7  3  9
-  !===================================================================!
-
-  subroutine compact_labels(label, mapped, representative)
-
-    integer             , intent(in)  :: label(:)
-    integer, allocatable, intent(out) :: mapped(:), representative(:)
-
-    integer, allocatable :: distinct(:)
-    integer              :: i, at, n
-
-    allocate(mapped(size(label)), distinct(size(label)))
-    n = 0
-    do i = 1, size(label)
-       at = 0
-       if (n > 0) at = findloc(distinct(1:n), label(i), dim=1)
-       if (at == 0) then
-          n = n + 1
-          distinct(n) = label(i)
-          at = n
-       end if
-       mapped(i) = at
-    end do
-    representative = distinct(1:n)
-
-  end subroutine compact_labels
 
   !===================================================================!
   ! Returns the inputs a statement is evaluated on at the state x: x

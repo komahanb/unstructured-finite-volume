@@ -101,6 +101,7 @@ module operation_finite_element
   use util_precision                    , only : dp
   use view_mesh                         , only : mesh, values_of
   use operation_stencil                 , only : stencil
+  use relation_correspondence           , only : compact_labels
   use operation_reference_element       , only : reference_element, quadrature_rule, element_table, CELL_SEGMENT, &
        & CELL_TRIANGLE, CELL_QUADRANGLE, CELL_HEXAHEDRON, conormal, triangle_jet_basis
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested, jet_indices
@@ -552,15 +553,11 @@ contains
     integer              :: e, k, c, ne
 
     ne = size(cells % num_cell_corners)
-    allocate(kinds(0), of(ne))
-    do e = 1, ne
-       if (cells % cell_kinds(e) < 1 .or. cells % cell_kinds(e) > 7) then
-          error stop 'operation_finite_element: the elements are segments, triangles, quadrangles, tetrahedra, &
-               &hexahedra, prisms or pyramids'
-       end if
-       if (.not. any(kinds == cells % cell_kinds(e))) kinds = [kinds, cells % cell_kinds(e)]
-       of(e) = findloc(kinds, cells % cell_kinds(e), dim=1)
-    end do
+    if (any(cells % cell_kinds(1:ne) < 1 .or. cells % cell_kinds(1:ne) > 7)) then
+       error stop 'operation_finite_element: the elements are segments, triangles, quadrangles, tetrahedra, &
+            &hexahedra, prisms or pyramids'
+    end if
+    call compact_labels(cells % cell_kinds(1:ne), of, kinds)
     allocate(elements(size(kinds)))
     allocate(vertex_node(8, size(kinds)), source=0)
     do k = 1, size(kinds)

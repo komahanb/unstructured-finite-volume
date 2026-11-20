@@ -110,7 +110,7 @@ module relation_correspondence
 
   private
 
-  public :: index_by_target, distinct_in_fibres
+  public :: index_by_target, distinct_in_fibres, compact_labels
   public :: correspondence
   public :: one_to_one, many_to_one, one_to_many, many_to_many
   public :: product, identity, collapse, compose, distinct, restrict
@@ -1461,6 +1461,42 @@ contains
     end if
 
   end subroutine index_by_target
+
+  !===================================================================!
+  ! Returns labels renumbered compactly in order of first appearance:
+  ! mapped(i) is the compact label of label(i), and representative(j)
+  ! the original label of the compact label j: the many-to-one from
+  ! the positions onto the labels they read, its targets numbered by
+  ! first appearance. The labels may be any integers.
+  !
+  !      label            7  3  7  9
+  !      mapped           1  2  1  3
+  !      representative   7  3  9
+  !===================================================================!
+
+  pure subroutine compact_labels(label, mapped, representative)
+
+    integer             , intent(in)  :: label(:)
+    integer, allocatable, intent(out) :: mapped(:), representative(:)
+
+    integer, allocatable :: distinct(:)
+    integer              :: i, at, n
+
+    allocate(mapped(size(label)), distinct(size(label)))
+    n = 0
+    do i = 1, size(label)
+       at = 0
+       if (n > 0) at = findloc(distinct(1:n), label(i), dim=1)
+       if (at == 0) then
+          n = n + 1
+          distinct(n) = label(i)
+          at = n
+       end if
+       mapped(i) = at
+    end do
+    representative = distinct(1:n)
+
+  end subroutine compact_labels
 
   !===================================================================!
   ! Retains each member of every fibre once, at its first appearance:

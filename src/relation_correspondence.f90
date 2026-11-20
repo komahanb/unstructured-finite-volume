@@ -307,6 +307,7 @@ module relation_correspondence
   interface many_to_many
      module procedure create_many_to_many
      module procedure create_many_to_many_from_counts
+     module procedure create_many_to_many_of_lists
   end interface many_to_many
 
   ! The product of two correspondences, a generic beside the intrinsic
@@ -1919,6 +1920,29 @@ contains
     end select
 
   end function many_to_many_converse
+
+  !===================================================================!
+  ! Creates the many-to-many correspondence of padded lists: source s
+  ! paired with the first counts(s) entries of column s of lists, in
+  ! their order, the targets numbered 1 .. to
+  !
+  !      lists      | 4  2 |      counts  2  1      pairs  (1, 4)
+  !                 | 7  0 |                               (1, 7)
+  !                                                        (2, 2)
+  !===================================================================!
+
+  pure type(many_to_many) function create_many_to_many_of_lists(lists, counts, to) result(this)
+
+    integer, intent(in) :: lists(:, :)
+    integer, intent(in) :: counts(:)
+    integer, intent(in) :: to
+
+    integer :: s, k
+
+    this = create_many_to_many_from_counts(reshape([[((s, k = 1, counts(s)), s = 1, size(counts))], &
+         & [(lists(1:counts(s), s), s = 1, size(counts))]], [2, sum(counts)], order=[2, 1]), size(counts), to)
+
+  end function create_many_to_many_of_lists
 
   !===================================================================!
   ! Creates the many-to-many correspondence of its pairs between two

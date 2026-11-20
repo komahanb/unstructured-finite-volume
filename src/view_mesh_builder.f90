@@ -194,7 +194,7 @@ contains
 
     type(many_to_many)   :: face_vertex
     logical, allocatable :: removed(:)
-    integer, allocatable :: masters(:), master_of(:), faces(:), vertices(:), candidates(:)
+    integer, allocatable :: masters(:), master_of(:), candidates(:)
     integer              :: num_faces, num_vertices, f, g, l, i, k, j, at, d
 
     num_faces    = size(num_face_vertices)
@@ -203,10 +203,7 @@ contains
     allocate(removed(num_faces), source=.false.)
 
     ! The faces' vertices, the fibre of a vertex the faces at it
-    faces       = [((f, k = 1, num_face_vertices(f)), f = 1, num_faces)]
-    vertices    = [((face_vertices(k, f), k = 1, num_face_vertices(f)), f = 1, num_faces)]
-    face_vertex = many_to_many(of=reshape([faces, vertices], [2, size(faces)], order=[2, 1]), &
-         & from=num_faces, to=num_vertices)
+    face_vertex = many_to_many(lists=face_vertices, counts=num_face_vertices, to=num_vertices)
     allocate(master_of(num_vertices), source=0)
 
     do l = 1, size(first)

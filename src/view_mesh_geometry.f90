@@ -183,7 +183,7 @@ contains
     type(many_to_many)                 :: cell_vertex, paths, unique
     class(correspondence), allocatable :: vertex_cell
     type(many_to_one)                  :: by_higher, onto
-    integer , allocatable              :: cells(:), vertices(:), lower(:), higher(:), sorted(:)
+    integer , allocatable              :: lower(:), higher(:), sorted(:)
     integer , allocatable              :: first_pair(:), second_pair(:)
     real(dp), allocatable              :: shared(:)
     logical , allocatable              :: below(:)
@@ -220,9 +220,7 @@ contains
     ! higher stably and summed onto their distinct pairs, so that each
     ! pair of cells is listed once, by the lower cell and then the
     ! higher, with the number of vertices it shares
-    cells       = [((icell, ivertex = 1, num_cell_vertices(icell)), icell = 1, num_cells)]
-    vertices    = [((cell_vertices(ivertex, icell), ivertex = 1, num_cell_vertices(icell)), icell = 1, num_cells)]
-    cell_vertex = many_to_many(of=reshape([cells, vertices], [2, size(cells)], order=[2, 1]), from=num_cells, to=num_points)
+    cell_vertex = many_to_many(lists=cell_vertices, counts=num_cell_vertices(1:num_cells), to=num_points)
     allocate(vertex_cell, source=cell_vertex % converse())
     call compose(cell_vertex, vertex_cell, paths, first_pair, second_pair)
     lower     = paths % pair_sources()
@@ -318,9 +316,8 @@ contains
     class(correspondence), allocatable :: vertex_face
     type(many_to_one)                  :: onto
     real(dp), allocatable              :: shared(:)
-    integer , allocatable              :: cells(:), faces(:), first_pair(:), second_pair(:)
-    integer , allocatable              :: pair_face(:), pair_cell(:)
-    integer                            :: c, f, k, iface
+    integer , allocatable              :: first_pair(:), second_pair(:), pair_face(:), pair_cell(:)
+    integer                            :: k, iface
 
     allocate(num_face_cells(num_faces))
     allocate(face_cells(2, num_faces))
@@ -328,13 +325,8 @@ contains
     face_cells     = 0
 
     ! The cells' vertices and the faces' vertices, as pairs
-    cells       = [((c, k = 1, num_cell_vertices(c)), c = 1, size(num_cell_vertices))]
-    cell_vertex = many_to_many(of=reshape([cells, [(cell_vertices(1:num_cell_vertices(c), c), &
-         & c = 1, size(num_cell_vertices))]], [2, size(cells)], order=[2, 1]), &
-         & from=size(num_cell_vertices), to=num_points)
-    faces       = [((f, k = 1, num_face_vertices(f)), f = 1, num_faces)]
-    face_vertex = many_to_many(of=reshape([faces, [(face_vertices(1:num_face_vertices(f), f), &
-         & f = 1, num_faces)]], [2, size(faces)], order=[2, 1]), from=num_faces, to=num_points)
+    cell_vertex = many_to_many(lists=cell_vertices, counts=num_cell_vertices, to=num_points)
+    face_vertex = many_to_many(lists=face_vertices, counts=num_face_vertices(1:num_faces), to=num_points)
     allocate(vertex_face, source=face_vertex % converse())
 
     ! The vertices each cell shares with each face, the faces' fibres in

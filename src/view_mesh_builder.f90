@@ -34,10 +34,10 @@ module view_mesh_builder
   use view_mesh_geometry, only : element_dimension
   use operation_reference_element, only : reference_element, numbered_cells, quadrature_rule, &
        & CELL_SEGMENT, CELL_QUADRANGLE, CELL_HEXAHEDRON
-  use operation_spline   , only : spline_patch, joined_points, smooth_points
+  use operation_spline   , only : spline_patch, joined_points, smooth_points, spanned_coefficients
   use view_mesh_geometry, only : derive_faces, derive_face_cells, &
        & mesh_from_incidence
-  use relation_correspondence, only : many_to_one, many_to_many, distinct
+  use relation_correspondence, only : correspondence, many_to_one, many_to_many, distinct, compose
 
   implicit none
 
@@ -921,7 +921,7 @@ contains
     nl = 0
     do b = 1, size(patches)
        do e = 1, patches(b) % num_cells()
-          nl = max(nl, size(spanned(joined(patches(b) % span_functions(e), b))))
+          nl = max(nl, size(spanned_coefficients(joined(patches(b) % span_functions(e), b), first, dof)))
        end do
     end do
     allocate(cells(nl, ne), source=0)
@@ -940,7 +940,7 @@ contains
        do e = 1, patches(b) % num_cells()
           call patches(b) % mapped(e, rule, beta, weight, position, jet, global)
           ne = ne + 1
-          over = spanned(joined(global, b))
+          over = spanned_coefficients(joined(global, b), first, dof)
           cells(1:size(over), ne) = over
           sizes(ne) = size(over)
           kinds(ne) = kind
@@ -948,23 +948,6 @@ contains
        end do
     end do
     c = mesh_of_points(d, centre, measure, cells, sizes, kinds)
-
-  contains
-
-    ! the coefficients the joined points given combine, each once, in
-    ! the order they are first read
-    function spanned(points) result(coefficients)
-      integer, intent(in)  :: points(:)
-      integer, allocatable :: coefficients(:)
-      integer              :: p, i
-      allocate(coefficients(0))
-      do p = 1, size(points)
-         do i = first(points(p)), first(points(p) + 1) - 1
-            if (.not. any(coefficients == dof(i))) coefficients = [coefficients, dof(i)]
-         end do
-      end do
-    end function spanned
-
 
   end function mesh_of_patches
 
@@ -995,13 +978,16 @@ contains
     real(dp), intent(in), optional :: shifts(:,:,:)
     integer , intent(in), optional :: places(:,:)
 
-    type(many_to_many)    :: unique
-    type(many_to_one)     :: onto, point_of, cell_of
+    type(many_to_many)                 :: unique, cell_point, paths
+    class(correspondence), allocatable :: point_cell
+    type(many_to_one)                  :: onto, point_of, cell_of
     integer , allocatable :: incident(:), lesser(:), greater(:), first(:), tails(:), heads(:)
+    integer , allocatable :: from_pair(:), to_pair(:)
+    logical , allocatable :: ascending(:)
     real(dp), allocatable :: volume(:), areas(:), deltas(:), normals(:), face_centres(:), weights(:)
-    real(dp), allocatable :: across(:,:), face_shifts(:)
+    real(dp), allocatable :: across(:,:), face_shifts(:), placed(:,:)
     real(dp)              :: span(3), tolerance
-    integer               :: n, ncell, e, i, j, a, b, f, nf, np
+    integer               :: n, ncell, e, i, f, nf, np
 
     n     = size(centre) / d
     ncell = size(cells, 2)
@@ -1014,24 +1000,21 @@ contains
     volume   = point_of % sum(cell_of % split(measure))
 
     ! Every two points of a cell, the lesser first, and the shift of the
-    ! greater from the lesser
-    np = sum(sizes * (sizes - 1) / 2)
-    allocate(lesser(np), greater(np))
+    ! greater from the lesser: the paths from a point through a cell to
+    ! another (the template's compose of the cells' points with its
+    ! converse), in the order of the cells and of their points
+    cell_point = many_to_many(lists=cells, counts=sizes, to=n)
+    allocate(point_cell, source=cell_point % converse())
+    call compose(point_cell, cell_point, paths, from_pair, to_pair)
+    ascending = paths % pair_sources() < paths % pair_targets()
+    lesser    = pack(paths % pair_sources(), ascending)
+    greater   = pack(paths % pair_targets(), ascending)
+    np        = size(lesser)
     allocate(across(3, np), source=0.0_dp)
-    np = 0
-    do e = 1, ncell
-       do i = 1, sizes(e)
-          do j = 1, sizes(e)
-             a = cells(i, e)
-             b = cells(j, e)
-             if (a >= b) cycle
-             np = np + 1
-             lesser(np)  = a
-             greater(np) = b
-             if (present(shifts)) across(:, np) = shifts(:, j, e) - shifts(:, i, e)
-          end do
-       end do
-    end do
+    if (present(shifts)) then
+       placed = reshape([((shifts(:, i, e), i = 1, sizes(e)), e = 1, ncell)], [3, size(incident)])
+       across = placed(:, pack(to_pair, ascending)) - placed(:, pack(from_pair, ascending))
+    end if
 
     ! Each pair once, ordered by its lesser point, then in the order of
     ! the cells, and the first of its repetitions

@@ -90,7 +90,7 @@ module operation_spline
 
   private
 
-  public :: knot_vector, spline_patch, joined_points, smooth_points
+  public :: knot_vector, spline_patch, joined_points, smooth_points, spanned_coefficients
 
   !-------------------------------------------------------------------!
   ! Type that models a knot vector of a degree: the knots u_0 .. u_m
@@ -1560,6 +1560,28 @@ contains
     end subroutine mark_near
 
   end subroutine smooth_points
+
+  !===================================================================!
+  ! Returns the coefficients the points given combine, each once, in
+  ! the order first read: the coefficients of point p are
+  ! dof(first(p) : first(p + 1) - 1), as smooth_points states them
+  !===================================================================!
+
+  pure function spanned_coefficients(points, first, dof) result(coefficients)
+
+    integer, intent(in)  :: points(:), first(:), dof(:)
+    integer, allocatable :: coefficients(:)
+
+    integer :: p, i
+
+    allocate(coefficients(0))
+    do p = 1, size(points)
+       do i = first(points(p)), first(points(p) + 1) - 1
+          if (.not. any(coefficients == dof(i))) coefficients = [coefficients, dof(i)]
+       end do
+    end do
+
+  end function spanned_coefficients
 
   !===================================================================!
   ! Returns the multi-indices of the derivatives of the orders 1 to s

@@ -101,7 +101,7 @@ module operation_isogeometric
   use operation_stencil                 , only : stencil
   use operation_reference_element       , only : quadrature_rule, conormal, CELL_SEGMENT, CELL_QUADRANGLE, &
        & CELL_HEXAHEDRON
-  use operation_spline                  , only : spline_patch, joined_points, smooth_points
+  use operation_spline                  , only : spline_patch, joined_points, smooth_points, spanned_coefficients
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested, jet_indices
 
   implicit none
@@ -147,7 +147,6 @@ module operation_isogeometric
      procedure, private, non_overridable :: patch_intersection
      procedure, private, non_overridable :: contained_faces
      procedure, private, non_overridable :: combined
-     procedure, private, non_overridable :: combined_nodes
      procedure, private, non_overridable :: shares_faces
      procedure, private, non_overridable :: require_points
   end type isogeometric
@@ -213,7 +212,7 @@ contains
          & this % retained)
     do b = 1, size(patches)
        do e = 1, patches(b) % num_cells()
-          nodes = this % combined_nodes(b, patches(b) % span_functions(e))
+          nodes = spanned_coefficients(this % global(patches(b) % span_functions(e), b), this % first, this % dof)
           this % width = max(this % width, size(nodes))
        end do
     end do
@@ -1002,7 +1001,7 @@ contains
 
   !===================================================================!
   ! Returns the region's coefficients that the functions of patch b
-  ! given combine (combined_nodes), and the jets of the region's basis
+  ! given combine (spanned_coefficients), and the jets of the region's basis
   ! there: jets(:, j, q) the sum over the functions of the share of the
   ! coefficient nodes(j) in each one's control point times its jet
   ! jet(:, i, q); joined C^0, the functions' own points and jets
@@ -1018,7 +1017,7 @@ contains
 
     integer :: i, e, g, j
 
-    nodes = this % combined_nodes(b, local)
+    nodes = spanned_coefficients(this % global(local, b), this % first, this % dof)
     allocate(jets(size(jet, 1), size(nodes), size(jet, 3)), source=0.0_dp)
     do i = 1, size(local)
        g = this % global(local(i), b)
@@ -1030,28 +1029,6 @@ contains
 
   end subroutine combined
 
-  !===================================================================!
-  ! Returns the region's coefficients that the functions of patch b
-  ! given combine, each once, in the order first read
-  !===================================================================!
-
-  function combined_nodes(this, b, local) result(nodes)
-
-    class(isogeometric), intent(in) :: this
-    integer            , intent(in) :: b, local(:)
-    integer, allocatable            :: nodes(:)
-
-    integer :: i, e, g
-
-    allocate(nodes(0))
-    do i = 1, size(local)
-       g = this % global(local(i), b)
-       do e = this % first(g), this % first(g + 1) - 1
-          if (.not. any(nodes == this % dof(e))) nodes = [nodes, this % dof(e)]
-       end do
-    end do
-
-  end function combined_nodes
 
   !===================================================================!
   ! Returns whether control points are shared, by two of the patches or

@@ -72,6 +72,7 @@ module view_read_write
 
   use view_directed       , only : forward, reverse
   use view_directed_stored, only : stored_directed_graph
+  use relation_correspondence, only : many_to_one, many_to_many, compose, compact_labels
 
   implicit none
 
@@ -377,7 +378,8 @@ contains
     class(bipartite_digraph), intent(in)  :: this
     integer                 , intent(in)  :: part, vertex
     integer, allocatable    , intent(out) :: vertices(:)
-    vertices = distinct(this % two_step_endpoints(part, vertex, .true.))
+    integer, allocatable                  :: mapped(:)
+    call compact_labels(this % two_step_endpoints(part, vertex, .true.), mapped, vertices)
   end subroutine previous
 
   !===================================================================!
@@ -390,19 +392,9 @@ contains
     class(bipartite_digraph), intent(in)  :: this
     integer                 , intent(in)  :: part, vertex
     integer, allocatable    , intent(out) :: vertices(:)
-    vertices = distinct(this % two_step_endpoints(part, vertex, .false.))
+    integer, allocatable                  :: mapped(:)
+    call compact_labels(this % two_step_endpoints(part, vertex, .false.), mapped, vertices)
   end subroutine next
-
-  !===================================================================!
-  ! Returns each entry of a list once, at its first occurrence
-  !===================================================================!
-
-  pure function distinct(list) result(distinct_members)
-    integer, intent(in)  :: list(:)
-    integer, allocatable :: distinct_members(:)
-    integer              :: i
-    distinct_members = pack(list, [(all(list(1:i-1) /= list(i)), i = 1, size(list))])
-  end function distinct
 
   !===================================================================!
   ! Returns the projection onto one part: u -> w once for every
@@ -421,26 +413,32 @@ contains
     integer                 , intent(in) :: part
     type(stored_directed_graph)          :: induced
 
-    integer, allocatable :: tails(:), heads(:), ends(:), first(:)
-    integer              :: u, n
+    type(many_to_many)   :: arc, paths
+    type(many_to_one)    :: by_tail
+    integer, allocatable :: tails(:), heads(:), first_pair(:), second_pair(:), order(:)
+    logical, allocatable :: within(:)
+    integer              :: n, lo, e, ne
 
-    ! The paths are counted by vertex, then placed: linear in their
-    ! number, where growing one array by concatenation is quadratic
-    n = this % order_of_part(part)
-    allocate(first(n + 1))
-    first(1) = 1
-    do u = 1, n
-       ends = this % two_step_endpoints(part, u, .false.)
-       first(u + 1) = first(u) + size(ends)
-    end do
-    allocate(tails(first(n + 1) - 1), heads(first(n + 1) - 1))
-    do u = 1, n
-       ends = this % two_step_endpoints(part, u, .false.)
-       tails(first(u):first(u + 1) - 1) = u
-       heads(first(u):first(u + 1) - 1) = ends
-    end do
+    ! The paths of length two, the template's compose of the arcs with
+    ! themselves, from the part's vertices to others of it, ordered
+    ! stably by the vertex they leave: at each, its arcs in the order
+    ! stored and the second arcs of each in theirs
+    n   = this % order_of_part(part)
+    lo  = this % offset(part)
+    ne  = this % arcs % num_edges()
+    arc = many_to_many(of=reshape([[(this % arcs % edge_tail(e), e = 1, ne)], &
+         &                         [(this % arcs % edge_head(e), e = 1, ne)]], [2, ne], order=[2, 1]), &
+         & from=this % arcs % num_vertices(), to=this % arcs % num_vertices())
+    call compose(arc, arc, paths, first_pair, second_pair)
+    tails   = paths % pair_sources()
+    heads   = paths % pair_targets()
+    within  = tails > lo .and. tails <= lo + n .and. heads /= tails
+    tails   = pack(tails, within) - lo
+    heads   = pack(heads, within) - lo
+    by_tail = many_to_one(of=tails, from=size(tails), to=n)
+    order   = by_tail % source_at([(e, e = 1, size(tails))])
 
-    induced = stored_directed_graph(n, tails=tails, heads=heads)
+    induced = stored_directed_graph(n, tails=tails(order), heads=heads(order))
 
   end function projection
 

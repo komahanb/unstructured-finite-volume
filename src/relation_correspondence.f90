@@ -193,7 +193,8 @@ module relation_correspondence
      ! The matrix product, the rows reading their pairs, and the ordered
      ! sweep within one set
      procedure :: product => rows_product
-     procedure :: sweep
+     procedure, private :: sweep_numbers, sweep_blocks
+     generic   :: sweep   => sweep_numbers, sweep_blocks
 
   end type correspondence
 
@@ -1163,10 +1164,12 @@ contains
   ! its pairs of weight times the value of the pair's source, read after
   ! every earlier target was written. A triangular solve and a forward
   ! pass over an acyclic graph are such sweeps; the transpose is the
-  ! converse swept in the reverse order.
+  ! converse swept in the reverse order. The weight of a pair is a
+  ! number, or a square block of the width of the values, which
+  ! multiplies the source's components
   !===================================================================!
 
-  pure subroutine sweep(this, weights, values, order)
+  pure subroutine sweep_numbers(this, weights, values, order)
 
     class(correspondence), intent(in)    :: this
     real(dp)             , intent(in)    :: weights(:)
@@ -1186,7 +1189,30 @@ contains
        end do
     end do
 
-  end subroutine sweep
+  end subroutine sweep_numbers
+
+  pure subroutine sweep_blocks(this, weights, values, order)
+
+    class(correspondence), intent(in)    :: this
+    real(dp)             , intent(in)    :: weights(:,:,:)
+    real(dp)             , intent(inout) :: values(:)
+    integer              , intent(in)    :: order(:)
+
+    integer :: nc, i, t, k, lo, hi
+
+    if (size(weights, 3) /= this % count()) error stop 'correspondence: one weight a pair'
+    nc = this % width_on_this_image(size(values), this % targets)
+    if (size(weights, 1) /= nc .or. size(weights, 2) /= nc) error stop 'correspondence: a block of the width of the values'
+    do i = 1, size(order)
+       t  = order(i)
+       hi = (t - 1) * nc
+       do k = this % pair_start(t), this % pair_start(t + 1) - 1
+          lo = (this % source_order(k) - 1) * nc
+          values(hi + 1 : hi + nc) = values(hi + 1 : hi + nc) + matmul(weights(:, :, this % pair_at(k)), values(lo + 1 : lo + nc))
+       end do
+    end do
+
+  end subroutine sweep_blocks
 
   !===================================================================!
   ! Orders the pairs of a correspondence by target, once, when it is

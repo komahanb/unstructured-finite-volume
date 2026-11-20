@@ -204,6 +204,12 @@ module operation_minimizer
      ! One is the default case, each unknown its own block.
      integer :: block_width = 1
 
+     ! The reactions of an integral over the region, whose rows read
+     ! every point of their moment and not their own unknown: a
+     ! relaxation by blocks takes them out of their blocks. In the
+     ! numbering of the rows, the same on every image
+     integer, allocatable :: unrelaxed(:)
+
      real(dp), allocatable :: affine(:)
 
      ! The fixed inputs. Inputs fixed during this solve (a scheme's
@@ -283,6 +289,7 @@ module operation_minimizer
      procedure :: norm
      procedure :: sweep_order
      procedure :: block_diagonal
+     procedure :: reaction_places
 
      ! The operation interface: a solver is an operation, the one that
      ! solves its own stated action. apply solves from zero, so a solver
@@ -1353,5 +1360,23 @@ contains
     call emit(out, output)
 
   end subroutine solver_apply
+
+  !===================================================================!
+  ! Returns each reaction's entry in this image's vectors, its whole
+  ! unknown found in the part, zero where the part does not have it
+  !===================================================================!
+
+  pure function reaction_places(this) result(place)
+
+    class(minimizer), intent(in) :: this
+    integer         , allocatable :: place(:)
+
+    integer :: j
+
+    allocate(place(0))
+    if (.not. allocated(this % unrelaxed)) return
+    place = [(findloc(this % distribution % whole_index, this % unrelaxed(j), dim=1), j = 1, size(this % unrelaxed))]
+
+  end function reaction_places
 
 end module operation_minimizer

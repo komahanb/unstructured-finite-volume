@@ -64,6 +64,7 @@ module operation_minimization
   use operation_substructured    , only : substructured, direct_over
   use operation_gmres            , only : gmres
   use operation_gauss_seidel     , only : gauss_seidel
+  use operation_spanning_tree    , only : spanning_tree
   use operation_stencil          , only : stencil
   use operation_exchange         , only : exchange, replicated
   use operation_residual_operator, only : residual_operator, chain_block
@@ -820,18 +821,36 @@ contains
     type is (gmres)
        if (allocated(M_b % preconditioner)) call paired_with(M_b % preconditioner, rows, facts)
     type is (gauss_seidel)
-       if (rows % moment_width() > 0) then
-          M_b % block_width = rows % moment_width()
-       else
-          M_b % block_width = rows % stride()
-          if (facts % whole_line) M_b % block_width = rows % stride() * facts % cells
-       end if
+       M_b % block_width = width_of_a_block(rows, facts)
        ! the reactions of an integral over the region, whose rows read
        ! every point of their moment: out of their blocks
+       if (allocated(rows % reaction_rows)) M_b % unrelaxed = rows % reaction_rows
+    type is (spanning_tree)
+       M_b % block_width = width_of_a_block(rows, facts)
        if (allocated(rows % reaction_rows)) M_b % unrelaxed = rows % reaction_rows
     end select
 
   end subroutine paired_with
+
+  !===================================================================!
+  ! Returns the width of a block a relaxation takes: the components of
+  ! a moment where the rows state moments, else of a point, and of the
+  ! whole line where the line is one block
+  !===================================================================!
+
+  pure integer function width_of_a_block(rows, facts) result(width)
+
+    type(residual_operator), intent(in) :: rows
+    type(block_facts)      , intent(in) :: facts
+
+    if (rows % moment_width() > 0) then
+       width = rows % moment_width()
+    else
+       width = rows % stride()
+       if (facts % whole_line) width = rows % stride() * facts % cells
+    end if
+
+  end function width_of_a_block
 
   !===================================================================!
   ! Returns the default minimizer of the rows of a block.

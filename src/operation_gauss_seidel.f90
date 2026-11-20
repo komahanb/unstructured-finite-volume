@@ -95,11 +95,8 @@ module operation_gauss_seidel
      ! After each sweep they are corrected together so that their rows
      ! are met, each moving along the sweep's response to it, the
      ! response's product with the operator and the complement on their
-     ! rows stored with the diagonal. unrelaxed is in the numbering of
-     ! the rows, the same on every image; place is each one's entry in
-     ! this image's vectors, which of a part is its own numbering, zero
-     ! where the part does not have it
-     integer                  , allocatable          :: unrelaxed(:)
+     ! rows stored with the diagonal. place is each reaction's entry in
+     ! this image's vectors (reaction_places)
      integer                  , allocatable, private :: place(:)
      logical                  , allocatable, private :: relaxed(:)
      real(dp)                 , allocatable, private :: response(:,:), response_product(:,:)
@@ -269,14 +266,10 @@ contains
        if (allocated(this % relaxed)) deallocate(this % relaxed)
        allocate(this % relaxed(size(x)), source=.true.)
        if (allocated(this % place)) deallocate(this % place)
-       if (allocated(this % unrelaxed)) then
-          ! each reaction's place in the part, by its whole unknown
-          this % place = [(findloc(this % distribution % whole_index, this % unrelaxed(j), dim=1), &
-               &           j = 1, size(this % unrelaxed))]
-          do j = 1, size(this % place)
-             if (this % place(j) > 0) this % relaxed(this % place(j)) = .false.
-          end do
-       end if
+       this % place = this % reaction_places()
+       do j = 1, size(this % place)
+          if (this % place(j) > 0) this % relaxed(this % place(j)) = .false.
+       end do
 
        if (w == 1) then
           do b = 1, nb

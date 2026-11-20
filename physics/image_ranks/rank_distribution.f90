@@ -208,15 +208,17 @@ program rank_distribution
 
   ! the move within the partition: the cuts free, the step's makespan T
   ! and the move's time C over the S = 6 steps the partition serves,
-  ! beside the load energy E of the uniform distribution. Raising the
-  ! first cut by d and the second by 2 d from 240, 480 lengthens the
-  ! step by d / c, adds 3 d^2 / c to E, and shortens image 2's sending
-  ! by 2 d, of beta b = 4 a degree of freedom, so that the move is
-  ! stationary at d = (2 beta b c / S - 1) / 6 = 1 / 18: the cuts
-  ! 240.0556, 480.1111, T = 240.0556, C = 2319.5556, the times of
-  ! images 1 and 2 equal, mu_link_2 = 1 / S and mu_rounds = 2 alpha / S
-  chosen = [240.0_dp + 1.0_dp / 18.0_dp, 480.0_dp + 2.0_dp / 18.0_dp]
-  L_rho = partition_lagrangian('the move within the partition', physics_lagrangian(demand), &
+  ! T + C / S, the makespan measuring the step in place of the load
+  ! energy. Raising the second cut from 480 by 2 d and the first from
+  ! 240 by d lengthens the step by d and shortens image 2's sending by
+  ! 2 d, of beta b = 4 a degree of freedom: 1 against 8 / 6, so the cuts
+  ! rise until image 2 sends as much as it receives, at 260, 520;
+  ! raising both further lengthens the step by d and shortens the move
+  ! by 4 d / 6, so they rise no further. T = 260, C = 2160, mu_link_2 =
+  ! 1 / S between its sending and its receiving, mu_rounds = 2 alpha /
+  ! S, the times of images 1 and 2 equal
+  chosen = [260.0_dp, 520.0_dp]
+  L_rho = partition_lagrangian('a move in the partition', physics_lagrangian(demand), &
        &                       hardware_lagrangian(machine_supply(speed=unit_speeds(3), memory=[(1.0e6_dp, k = 1, 3)], &
        &                                                          latency=1000.0_dp, byte_time=0.5_dp)), &
        &                       solver=solver_lagrangian('synchronized', designs=[any_design(time_bound())], &

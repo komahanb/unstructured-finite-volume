@@ -107,7 +107,7 @@ contains
     character(len=16)           :: label
     real(dp)                    :: N
     integer                     :: P, owner, r, k, j, b, m, partition_count
-    logical                     :: met, first, printing
+    logical                     :: met, first, printing, balanced
 
     ! the machine's images and the program's degrees of freedom, and
     ! whether image 1 prints
@@ -133,15 +133,19 @@ contains
        if (m == 1) partition_count = size(more)
     end do
 
-    ! the uniform distribution's objective and constraint, then those of
-    ! the hardware, the solver, the physics and the coupling
-    objectives  = [any_objective(load_energy())]
+    ! the uniform distribution's constraint, then the objectives and
+    ! constraints of the hardware, the solver, the physics and the
+    ! coupling, and the uniform distribution's objective, the load
+    ! energy, first, unless an objective stated measures the step itself
+    allocate(objectives(0))
     constraints = [any_constraint(density_law())]
     if (allocated(L_rho % partition)) constraints = [constraints, any_constraint(share_bound())]
     if (allocated(L_rho % hardware % objectives))  objectives  = [objectives, L_rho % hardware % objectives]
     if (allocated(L_rho % solver % objectives))    objectives  = [objectives, L_rho % solver % objectives]
     if (allocated(L_rho % physics % objectives))   objectives  = [objectives, L_rho % physics % objectives]
     if (allocated(L_rho % objectives))             objectives  = [objectives, L_rho % objectives]
+    balanced = .not. any([(objectives(m) % entry % measures_step(), m = 1, size(objectives))])
+    if (balanced) objectives = [any_objective(load_energy()), objectives]
     if (allocated(L_rho % hardware % constraints)) constraints = [constraints, L_rho % hardware % constraints]
     if (allocated(L_rho % solver % constraints))   constraints = [constraints, L_rho % solver % constraints]
     if (allocated(L_rho % physics % constraints))  constraints = [constraints, L_rho % physics % constraints]
@@ -237,6 +241,10 @@ contains
        end do
     end do
 
+    ! the load energy absent, its multiplier is no time: each image's
+    ! load over its speed
+    if (.not. balanced) time = share / L_rho % hardware % supply % speed(1:P)
+
     ! image 1 prints them
     if (printing) then
        write(*,'(a,a,a,i0,a,l1)') ' ', trim(L_rho % name), ', P = ', P, ', converged ', met
@@ -245,7 +253,7 @@ contains
           write(*,'(a,a,a,a,a)') '   design variable           ', designs(m) % entry % description(), ' (', &
                &                 designs(m) % entry % classification_description(), ')'
        end do
-       do m = 2, size(objectives)
+       do m = merge(2, 1, balanced), size(objectives)
           write(*,'(a,a)')     '   objective                 ', &
                & objectives(m) % entry % description(L_rho % physics % demand, L_rho % hardware % supply)
        end do
@@ -256,7 +264,11 @@ contains
        write(*,'(a,*(f10.4))')  '   cuts                      ', found
        if (present(against)) write(*,'(a,es10.3)') '   |cuts - closed form|      ', maxval(abs(found - against))
        write(*,'(a,*(f10.4))')  '   loads                     ', share
-       write(*,'(a,*(es10.3))') '   time, -lambda             ', time
+       if (balanced) then
+          write(*,'(a,*(es10.3))') '   time, -lambda             ', time
+       else
+          write(*,'(a,*(es10.3))') '   time, load / speed        ', time
+       end if
        if (allocated(L_rho % partition)) then
           view = level_set_cuts(L_rho % physics % demand, shares_of(partition_values), time)
           write(*,'(a,*(f10.4))')  '   cuts by the field view     ', view

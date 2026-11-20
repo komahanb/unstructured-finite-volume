@@ -222,6 +222,7 @@ module distribution_catalogue
      procedure(objective_integrand), deferred           :: integrand
      procedure(objective_description), deferred         :: description
      procedure                                          :: print_stated_quantity         => objective_print_values
+     procedure                                          :: measures_step                 => objective_measures_step
   end type objective
 
   !-------------------------------------------------------------------!
@@ -415,6 +416,7 @@ module distribution_catalogue
    contains
      procedure :: integrand                  => makespan_integrand
      procedure :: description                => makespan_description
+     procedure :: measures_step              => makespan_measures_step
   end type makespan
 
   ! the time of the values exchanged at each cut: the program's values
@@ -641,6 +643,19 @@ contains
     type(machine_supply), intent(in) :: machine
     type(discrete_field), intent(in) :: solution
   end subroutine objective_print_values
+
+  ! whether the objective measures the step itself, the balance the load
+  ! energy of the uniform distribution measures otherwise: none but the
+  ! makespan does
+  logical function objective_measures_step(this)
+    class(objective), intent(in) :: this
+    objective_measures_step = .false.
+  end function objective_measures_step
+
+  logical function makespan_measures_step(this)
+    class(makespan), intent(in) :: this
+    makespan_measures_step = .true.
+  end function makespan_measures_step
 
   subroutine constraint_print_values(this, cut, program, machine, solution)
     class(constraint)   , intent(in) :: this
@@ -1970,7 +1985,10 @@ contains
 
   !===================================================================!
   ! The bound of the move's time: an auxiliary variable of its
-  ! epigraph, of the statement, continuous, chosen at the start
+  ! epigraph, of the statement, continuous, chosen at the start, and
+  ! started above the time of any move in one round, every other image
+  ! a partner and every degree of freedom moved, alpha (P - 1) + beta b
+  ! N, so that the start is feasible as the time bound's is
   !===================================================================!
 
   subroutine move_bound_declare_coordinates(this, program, machine, names, starts)
@@ -1980,7 +1998,8 @@ contains
     character(len=16), allocatable, intent(out) :: names(:)
     real(dp)         , allocatable, intent(out) :: starts(:)
     names  = [character(len=16) :: 'C']
-    starts = [0.0_dp]
+    starts = [machine % latency * real(machine % image_count() - 1, dp) &
+         &    + machine % time_to_move(program % moved) * program % degrees_of_freedom()]
   end subroutine move_bound_declare_coordinates
 
   function move_bound_classification_axes(this) result(axes)
@@ -2124,7 +2143,7 @@ contains
     write(*,'(a,*(es10.3))') '   free memory sigma_r       ', free
     write(*,'(a,f10.4)')     '   rounds K, closed form     ', K
     write(*,'(a,f10.4)')     '   time of the move, closed  ', maxval(time)
-    write(*,'(a,*(f10.4))')  '   mu by image, closed form  ', mu
+    write(*,'(a,*(f10.4))')  '   mu, the move alone, closed', mu
     write(*,'(a,*(f10.4))')  '   kappa of the move, closed ', kappa
   end subroutine link_print_values
 

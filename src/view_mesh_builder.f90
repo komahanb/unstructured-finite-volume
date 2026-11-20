@@ -182,7 +182,7 @@ contains
   ! master face is -T. remaining lists the faces that remain, in order.
   !===================================================================!
 
-  pure subroutine merge_periodic_faces(first, last, image, master, translation, face_vertices, &
+  subroutine merge_periodic_faces(first, last, image, master, translation, face_vertices, &
        & num_face_vertices, face_cells, num_face_cells, face_shift, remaining)
 
     integer , intent(in)               :: first(:), last(:), image(:), master(:)
@@ -192,30 +192,43 @@ contains
     real(dp), intent(inout)            :: face_shift(:,:)
     integer , allocatable, intent(out) :: remaining(:)
 
+    type(many_to_many)   :: face_vertex
     logical, allocatable :: removed(:)
-    integer, allocatable :: masters(:)
-    integer              :: num_faces, f, g, l, i, k, at, d
+    integer, allocatable :: masters(:), master_of(:), faces(:), vertices(:), candidates(:)
+    integer              :: num_faces, num_vertices, f, g, l, i, k, j, at, d
 
-    num_faces = size(num_face_vertices)
-    d         = size(face_shift, 1)
+    num_faces    = size(num_face_vertices)
+    num_vertices = max(maxval(face_vertices), maxval(image), maxval(master), 0)
+    d            = size(face_shift, 1)
     allocate(removed(num_faces), source=.false.)
 
+    ! The faces' vertices, the fibre of a vertex the faces at it
+    faces       = [((f, k = 1, num_face_vertices(f)), f = 1, num_faces)]
+    vertices    = [((face_vertices(k, f), k = 1, num_face_vertices(f)), f = 1, num_faces)]
+    face_vertex = many_to_many(of=reshape([faces, vertices], [2, size(faces)], order=[2, 1]), &
+         & from=num_faces, to=num_vertices)
+    allocate(master_of(num_vertices), source=0)
+
     do l = 1, size(first)
+
+       ! The master of each image vertex under this link
+       do i = first(l), last(l)
+          master_of(image(i)) = master(i)
+       end do
+
        do f = 1, num_faces
           if (num_face_cells(f) /= 1 .or. removed(f)) cycle
 
           ! The masters of the face's vertices under this link
-          masters = spread(0, 1, num_face_vertices(f))
-          do k = 1, num_face_vertices(f)
-             do i = first(l), last(l)
-                if (image(i) == face_vertices(k, f)) masters(k) = master(i)
-             end do
-          end do
+          masters = master_of(face_vertices(1:num_face_vertices(f), f))
           if (any(masters == 0)) cycle
 
-          ! The boundary face with that vertex set
+          ! The boundary face with that vertex set, among the faces at
+          ! its first master
+          candidates = face_vertex % preimage(masters(1))
           at = 0
-          do g = 1, num_faces
+          do j = 1, size(candidates)
+             g = candidates(j)
              if (g == f .or. num_face_cells(g) /= 1 .or. removed(g)) cycle
              if (num_face_vertices(g) /= num_face_vertices(f)) cycle
              if (same_set(face_vertices(1:num_face_vertices(g), g), masters)) at = g
@@ -230,6 +243,12 @@ contains
           face_shift(:, at)    = -translation(1:d, l)
           removed(f)           = .true.
        end do
+
+       ! The link's marks cleared
+       do i = first(l), last(l)
+          master_of(image(i)) = 0
+       end do
+
     end do
 
     remaining = pack([(f, f = 1, num_faces)], .not. removed)

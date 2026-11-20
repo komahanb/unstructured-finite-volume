@@ -374,7 +374,9 @@ contains
        if (.not. this % singular) exit
     end do
 
-    ! The weights of the two sweeps, one a pair, each pair its child's
+    ! The weights of the two sweeps, one a pair, each pair its child's,
+    ! where every pivot was formed
+    if (this % singular) return
     this % upward   = -up_of(child(1:c)) / this % pivot(child(1:c))
     this % downward = -down_of(child(1:c)) / this % pivot(child(1:c))
 

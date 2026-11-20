@@ -80,7 +80,6 @@ module util_factorisation
   public :: dense_factorisation
   ! The strongly connected components of a graph in compressed rows,
   ! which the levels of a sweep (operation_traversal) also read
-  public :: components_of_edges
 
   !-------------------------------------------------------------------!
   ! Type that models the factorisation retained. One of three forms
@@ -283,8 +282,8 @@ contains
     logical                   , intent(in)    :: equilibrated
 
     type(many_to_one)     :: by_column, by_row, onto
-    type(many_to_many)    :: unique
-    integer , allocatable :: start(:), column(:), edge_start(:), edge(:), position(:), sorted(:)
+    type(many_to_many)    :: unique, pattern
+    integer , allocatable :: start(:), column(:), row(:), position(:), sorted(:)
     integer , allocatable :: lower_row(:), lower_column(:)
     real(dp), allocatable :: value(:), scales(:), block(:,:), lower_value(:)
     logical , allocatable :: nonzero(:)
@@ -345,21 +344,13 @@ contains
        end do
     end if
 
-    ! The blocks: the components of the pattern, an edge from i to j
-    ! where the scaled entry is not zero and i /= j
-    allocate(edge_start(n + 1))
-    allocate(edge(filled))
-    k = 0
-    do i = 1, n
-       edge_start(i) = k + 1
-       do e = start(i), start(i + 1) - 1
-          if (column(e) == i .or. value(e) == 0.0_dp) cycle
-          k = k + 1
-          edge(k) = column(e)
-       end do
-    end do
-    edge_start(n + 1) = k + 1
-    call components_of_edges(edge_start, edge(1:k), this % permutation, this % block_first)
+    ! The blocks: the components of the pattern, a pair from column j to
+    ! row i where the scaled entry is not zero and i /= j
+    row     = [((i, e = start(i), start(i + 1) - 1), i = 1, n)]
+    nonzero = column(1:filled) /= row .and. value(1:filled) /= 0.0_dp
+    pattern = many_to_many(of=reshape([pack(column(1:filled), nonzero), pack(row, nonzero)], [2, count(nonzero)], &
+         &                            order=[2, 1]), from=n, to=n)
+    call pattern % strong_components(this % permutation, this % block_first)
     allocate(position(n))
     position(this % permutation) = [(i, i = 1, n)]
 
@@ -571,127 +562,19 @@ contains
     real(dp)            , intent(in)  :: a(:,:)
     integer, allocatable, intent(out) :: permutation(:), block_first(:)
 
-    integer, allocatable :: count(:), start(:), edge(:)
+    type(many_to_many)   :: couplings
+    logical, allocatable :: coupled(:)
     integer              :: n, i, j
 
+    ! The pairs from each column to each row it couples, column by column
     n = size(a, 1)
-    ! The edges of each vertex, in compressed rows, from a sweep of the
-    ! columns
-    allocate(count(n), source=0)
-    do j = 1, n
-       do i = 1, n
-          if (i /= j .and. a(i, j) /= 0.0_dp) count(i) = count(i) + 1
-       end do
-    end do
-    allocate(start(n + 1))
-    start(1) = 1
-    do i = 1, n
-       start(i + 1) = start(i) + count(i)
-    end do
-    allocate(edge(start(n + 1) - 1))
-    count = 0
-    do j = 1, n
-       do i = 1, n
-          if (i /= j .and. a(i, j) /= 0.0_dp) then
-             edge(start(i) + count(i)) = j
-             count(i) = count(i) + 1
-          end if
-       end do
-    end do
-    call components_of_edges(start, edge, permutation, block_first)
+    coupled   = [((i /= j .and. a(i, j) /= 0.0_dp, i = 1, n), j = 1, n)]
+    couplings = many_to_many(of=reshape([pack([((j, i = 1, n), j = 1, n)], coupled), &
+         &                               pack([((i, i = 1, n), j = 1, n)], coupled)], [2, count(coupled)], order=[2, 1]), &
+         &                   from=n, to=n)
+    call couplings % strong_components(permutation, block_first)
 
   end subroutine strong_components
-
-  !===================================================================!
-  ! Returns the strongly connected components of the graph whose edges
-  ! from vertex i are edge(start(i):start(i + 1) - 1), as
-  ! strong_components states them. The recursion of Tarjan's algorithm
-  ! runs on a stack of its own:
-  !
-  !      visit(1:depth)    the vertices of the search, root first
-  !      next(depth)       the next edge of visit(depth) to follow
-  !      path(1:top)       the vertices not yet in a component, the
-  !                        stack of the algorithm
-  !      index, low        the number of each vertex in the visit, and
-  !                        the least number it reaches on the path
-  !
-  ! A vertex whose low is its own index closes a component: the path
-  ! is popped down to it.
-  !===================================================================!
-
-  subroutine components_of_edges(start, edge, permutation, block_first)
-
-    integer             , intent(in)  :: start(:), edge(:)
-    integer, allocatable, intent(out) :: permutation(:), block_first(:)
-
-    integer, allocatable :: index(:), low(:), path(:), next(:), visit(:)
-    logical, allocatable :: on_path(:)
-    integer              :: n, v, w, top, depth, number, filled, root, blocks
-
-    n = size(start) - 1
-    allocate(index(n), low(n), source=0)
-    allocate(on_path(n), source=.false.)
-    allocate(path(n), visit(n), next(n))
-    allocate(permutation(n), block_first(n + 1))
-    blocks = 0
-    top    = 0
-    depth  = 0
-    number = 0
-    filled = 0
-    do root = 1, n
-       if (index(root) /= 0) cycle
-       v     = root
-       depth = 1
-       visit(depth) = v
-       next(depth)  = start(v)
-       number     = number + 1
-       index(v)   = number
-       low(v)     = number
-       top        = top + 1
-       path(top)  = v
-       on_path(v) = .true.
-       do while (depth > 0)
-          v = visit(depth)
-          if (next(depth) < start(v + 1)) then
-             w = edge(next(depth))
-             next(depth) = next(depth) + 1
-             if (index(w) == 0) then
-                depth = depth + 1
-                visit(depth) = w
-                next(depth)  = start(w)
-                number     = number + 1
-                index(w)   = number
-                low(w)     = number
-                top        = top + 1
-                path(top)  = w
-                on_path(w) = .true.
-             else if (on_path(w)) then
-                low(v) = min(low(v), index(w))
-             end if
-             cycle
-          end if
-          ! Every edge of v visited: v closes a component where it is
-          ! its own root
-          if (low(v) == index(v)) then
-             blocks = blocks + 1
-             block_first(blocks) = filled + 1
-             do
-                w = path(top)
-                top = top - 1
-                on_path(w) = .false.
-                filled = filled + 1
-                permutation(filled) = w
-                if (w == v) exit
-             end do
-          end if
-          depth = depth - 1
-          if (depth > 0) low(visit(depth)) = min(low(visit(depth)), low(v))
-       end do
-    end do
-    block_first(blocks + 1) = n + 1
-    block_first = block_first(1:blocks + 1)
-
-  end subroutine components_of_edges
 
   !===================================================================!
   ! Returns the order of the matrix factorised; zero before a

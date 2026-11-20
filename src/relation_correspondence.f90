@@ -153,6 +153,7 @@ module relation_correspondence
      procedure :: multiplicity
      procedure :: preimage_first
      procedure :: acyclic_order
+     procedure :: strong_components
      procedure :: source_at
      procedure :: pair_at
 
@@ -504,6 +505,106 @@ contains
     order = order(1:placed)
 
   end function acyclic_order
+
+  !===================================================================!
+  ! Returns the strongly connected components of a correspondence whose
+  ! sources and targets are one set, a member reaching the sources of
+  ! its pairs, by Tarjan's algorithm: the members in the order the
+  ! components are emitted, each component after every component it
+  ! reaches, and the first of each component in that order, with one
+  ! past the last after it. Where no member reaches itself through
+  ! others, every component is one member, in an acyclic order. The
+  ! recursion runs on a stack of its own:
+  !
+  !      visit(1:depth)    the members of the search, root first
+  !      next(depth)       the next pair of visit(depth) to follow
+  !      path(1:top)       the members not yet in a component, the
+  !                        stack of the algorithm
+  !      index, low        the number of each member in the visit, and
+  !                        the least number it reaches on the path
+  !
+  ! A member whose low is its own index closes a component: the path
+  ! is popped down to it.
+  !
+  !      pairs   2 -> 1   2 -> 3   3 -> 2      permutation   1 | 3 2
+  !                                            block_first   1 2 4
+  !===================================================================!
+
+  pure subroutine strong_components(this, permutation, block_first)
+
+    class(correspondence), intent(in)  :: this
+    integer, allocatable , intent(out) :: permutation(:), block_first(:)
+
+    integer, allocatable :: index(:), low(:), path(:), next(:), visit(:)
+    logical, allocatable :: on_path(:)
+    integer              :: n, v, w, top, depth, number, filled, root, blocks
+
+    if (this % sources /= this % targets) error stop 'correspondence: components of one set, its sources its targets'
+
+    n = this % targets
+    allocate(index(n), low(n), source=0)
+    allocate(on_path(n), source=.false.)
+    allocate(path(n), visit(n), next(n))
+    allocate(permutation(n), block_first(n + 1))
+    blocks = 0
+    top    = 0
+    depth  = 0
+    number = 0
+    filled = 0
+    do root = 1, n
+       if (index(root) /= 0) cycle
+       v     = root
+       depth = 1
+       visit(depth) = v
+       next(depth)  = this % pair_start(v)
+       number     = number + 1
+       index(v)   = number
+       low(v)     = number
+       top        = top + 1
+       path(top)  = v
+       on_path(v) = .true.
+       do while (depth > 0)
+          v = visit(depth)
+          if (next(depth) < this % pair_start(v + 1)) then
+             w = this % source_order(next(depth))
+             next(depth) = next(depth) + 1
+             if (index(w) == 0) then
+                depth = depth + 1
+                visit(depth) = w
+                next(depth)  = this % pair_start(w)
+                number     = number + 1
+                index(w)   = number
+                low(w)     = number
+                top        = top + 1
+                path(top)  = w
+                on_path(w) = .true.
+             else if (on_path(w)) then
+                low(v) = min(low(v), index(w))
+             end if
+             cycle
+          end if
+          ! Every pair of v followed: v closes a component where it is
+          ! its own root
+          if (low(v) == index(v)) then
+             blocks = blocks + 1
+             block_first(blocks) = filled + 1
+             do
+                w = path(top)
+                top = top - 1
+                on_path(w) = .false.
+                filled = filled + 1
+                permutation(filled) = w
+                if (w == v) exit
+             end do
+          end if
+          depth = depth - 1
+          if (depth > 0) low(visit(depth)) = min(low(visit(depth)), low(v))
+       end do
+    end do
+    block_first(blocks + 1) = n + 1
+    block_first = block_first(1:blocks + 1)
+
+  end subroutine strong_components
 
   !===================================================================!
   ! Returns the multiplicity of a target, the number of its pairs

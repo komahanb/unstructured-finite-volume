@@ -74,7 +74,7 @@ module operation_traversal
   use field_calculus    , only : field
   use graph_fractal     , only : graph
   use field_stored      , only : stored_field
-  use util_factorisation, only : components_of_edges
+  use relation_correspondence, only : many_to_many
 
   implicit none
 
@@ -346,11 +346,11 @@ contains
 
   !===================================================================!
   ! Assigns every cell its level, an edge read as its head reading its
-  ! tail. The cells each cell reads, in compressed rows, give the
-  ! strongly connected components, each after every component it
-  ! reads (util_factorisation). A component is then one level above
-  ! the highest component it reads, and at level one where it reads
-  ! none.
+  ! tail. The pairs from each tail to the head reading it give the
+  ! strongly connected components (relation_correspondence), each
+  ! after every component it reads. A component is then one level
+  ! above the highest component it reads, and at level one where it
+  ! reads none.
   !===================================================================!
 
   subroutine levels(input_graph, labels)
@@ -358,34 +358,35 @@ contains
     class(directed_graph), intent(in)  :: input_graph
     integer, allocatable , intent(out) :: labels(:)
 
-    integer, allocatable :: start(:), edge(:), read(:), permutation(:), block_first(:), component(:)
-    integer              :: nv, v, c, i, j, level
+    type(many_to_many)   :: reads
+    integer, allocatable :: tails(:), heads(:), permutation(:), block_first(:), component(:), read(:)
+    logical, allocatable :: joined(:)
+    integer              :: nv, ne, e, v, c, i, j, level
 
-    nv = input_graph % num_vertices()
-    allocate(start(nv + 1))
-    start(1) = 1
-    do v = 1, nv
-       call input_graph % incoming_vertices(v, read)
-       start(v + 1) = start(v) + size(read)
-    end do
-    allocate(edge(start(nv + 1) - 1))
-    do v = 1, nv
-       call input_graph % incoming_vertices(v, read)
-       edge(start(v):start(v + 1) - 1) = read
-    end do
-    call components_of_edges(start, edge, permutation, block_first)
+    ! The pairs from each tail to the head reading it, of the edges with
+    ! both ends
+    nv     = input_graph % num_vertices()
+    ne     = input_graph % num_edges()
+    tails  = [(input_graph % edge_tail(e), e = 1, ne)]
+    heads  = [(input_graph % edge_head(e), e = 1, ne)]
+    joined = tails >= 1 .and. heads >= 1
+    reads  = many_to_many(of=reshape([pack(tails, joined), pack(heads, joined)], [2, count(joined)], order=[2, 1]), &
+         & from=nv, to=nv)
+    call reads % strong_components(permutation, block_first)
 
     allocate(component(nv), labels(nv))
     do c = 1, size(block_first) - 1
        component(permutation(block_first(c):block_first(c + 1) - 1)) = c
     end do
+
     ! Every component the components before it have levels for
     do c = 1, size(block_first) - 1
        level = 1
        do i = block_first(c), block_first(c + 1) - 1
           v = permutation(i)
-          do j = start(v), start(v + 1) - 1
-             if (component(edge(j)) /= c) level = max(level, labels(edge(j)) + 1)
+          read = reads % preimage(v)
+          do j = 1, size(read)
+             if (component(read(j)) /= c) level = max(level, labels(read(j)) + 1)
           end do
        end do
        labels(permutation(block_first(c):block_first(c + 1) - 1)) = level

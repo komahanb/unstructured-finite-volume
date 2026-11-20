@@ -115,7 +115,7 @@ module relation_binary
   use relation_finitary     , only : relation
   use map_set               , only : set_map
   use map_set_representation, only : set_representation
-  use relation_correspondence, only : index_by_target
+  use relation_correspondence, only : index_by_target, distinct_in_fibres
 
   implicit none
 
@@ -512,7 +512,7 @@ contains
   !
   !      count rows        one pass with local_index
   !      place tuples      counting sort by source row
-  !      collapse          one marker array over target rows
+  !      collapse          the distinct target rows within each row
   !      backward build    the same, mirrored
   !===================================================================!
 
@@ -525,10 +525,10 @@ contains
     integer         , intent(in) :: table(:,:)
     type(set_map)   , intent(in) :: sets
 
-    integer, allocatable :: aloc(:), bloc(:), order(:), marker(:)
+    integer, allocatable :: aloc(:), bloc(:), order(:)
     integer, allocatable :: source_members(:), target_rows(:)
     integer              :: na, nb, nt
-    integer              :: j, p, q, row, col, num_retained
+    integer              :: j, num_retained
     character(len=250)   :: message
 
     call this % declare(name, [source, target])
@@ -571,37 +571,20 @@ contains
        bloc(j) = this % target_coords % local_index(table(2, j))
     end do
 
-    ! Forward: group the tuples by source row, duplicates included, then
-    ! collapse each row with one pass over the marker array: marker(col)
-    ! is the last row that retained col
+    ! Forward: the tuples grouped by source row, duplicates included,
+    ! then each row's target rows retained once, at their first
+    ! appearance (the template's distinct within fibres)
     block
-      integer, allocatable :: ptr(:), identity(:)
-      allocate(identity(nt))
+      integer, allocatable :: ptr(:), identity(:), first_at(:), retained(:)
       identity = [(j, j = 1, nt)]
       call group_by_key(na, aloc, identity, ptr, order)
-
-      allocate(this % xfwd(na + 1))
-      allocate(this % tgt(nt), marker(max(nb, 1)))
-      allocate(source_members(nt), target_rows(nt))
-      marker = 0
-      num_retained  = 0
-      do row = 1, na
-         p = ptr(row)
-         q = ptr(row + 1) - 1
-         this % xfwd(row) = num_retained + 1
-         do j = p, q
-            col = bloc(order(j))
-            if (marker(col) /= row) then
-               marker(col)                  = row
-               num_retained                 = num_retained + 1
-               this % tgt(num_retained)     = table(2, order(j))
-               source_members(num_retained) = table(1, order(j))
-               target_rows(num_retained)    = col
-            end if
-         end do
-      end do
-      this % xfwd(na + 1) = num_retained + 1
-      this % nnz          = num_retained
+      call distinct_in_fibres(ptr, bloc(order), nb, this % xfwd, first_at)
+      retained       = order(first_at)
+      num_retained   = size(retained)
+      this % tgt     = table(2, retained)
+      source_members = table(1, retained)
+      target_rows    = bloc(retained)
+      this % nnz     = num_retained
     end block
 
     ! Backward: the retained tuples grouped by target row

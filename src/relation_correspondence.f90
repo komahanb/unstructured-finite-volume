@@ -110,7 +110,7 @@ module relation_correspondence
 
   private
 
-  public :: index_by_target
+  public :: index_by_target, distinct_in_fibres
   public :: correspondence
   public :: one_to_one, many_to_one, one_to_many, many_to_many
   public :: product, identity, collapse, compose, distinct, restrict
@@ -1462,6 +1462,53 @@ contains
   end subroutine index_by_target
 
   !===================================================================!
+  ! Retains each member of every fibre once, at its first appearance:
+  ! the fibres the positions start(f) .. start(f + 1) - 1, member(k)
+  ! the member at position k, a member below one passed over. Returns
+  ! the start of every fibre among the retained positions, the retained
+  ! positions in order, and, if requested, the place among the retained of
+  ! every position's member (zero where passed over). One mark a
+  ! member, the fibre that last retained it, so that no fibre clears its
+  ! marks. The second counting kernel, beside index_by_target
+  !===================================================================!
+
+  pure subroutine distinct_in_fibres(start, member, members, distinct_start, first_at, place_of)
+
+    integer             , intent(in)            :: start(:), member(:), members
+    integer, allocatable, intent(out)           :: distinct_start(:), first_at(:)
+    integer, allocatable, intent(out), optional :: place_of(:)
+
+    integer, allocatable :: marked_by(:), place(:)
+    integer              :: f, k, m, n
+
+    allocate(distinct_start(size(start)), first_at(size(member)))
+    allocate(marked_by(max(members, 1)), source=0)
+    allocate(place(max(members, 1)))
+    if (present(place_of)) allocate(place_of(size(member)), source=0)
+    n = 0
+    do f = 1, size(start) - 1
+       distinct_start(f) = n + 1
+
+       ! Each member of the fibre retained once, its place among the retained
+       do k = start(f), start(f + 1) - 1
+          m = member(k)
+          if (m < 1) cycle
+          if (marked_by(m) /= f) then
+             marked_by(m) = f
+             n            = n + 1
+             place(m)     = n
+             first_at(n)   = k
+          end if
+          if (present(place_of)) place_of(k) = place(m)
+       end do
+
+    end do
+    distinct_start(size(start)) = n + 1
+    first_at = first_at(1:n)
+
+  end subroutine distinct_in_fibres
+
+  !===================================================================!
   ! Creates the one-to-one correspondence of a permutation: of(s) is
   ! the target of source s, every target the image of exactly one
   ! source, from one finite set to another of the same count
@@ -2054,30 +2101,23 @@ contains
     type(many_to_many)   , intent(out) :: unique
     type(many_to_one)    , intent(out) :: onto
 
-    integer, allocatable :: place(:), image_of(:), of(:, :)
-    integer              :: t, k, s, n
+    integer, allocatable :: distinct_start(:), first_at(:), place_of(:), image_of(:), of(:, :)
+    integer              :: t, k, n
 
-    allocate(place(pairs % sources), source=0)
-    allocate(image_of(pairs % count()), of(2, pairs % count()))
-    n = 0
+    ! Each source of every target's fibre once, at its first appearance
+    call distinct_in_fibres(pairs % pair_start, pairs % source_order, pairs % sources, &
+         & distinct_start, first_at, place_of)
+    n = size(first_at)
+    allocate(of(2, n), image_of(pairs % count()))
     do t = 1, pairs % targets
-
-       ! Each source of the fibre once, its place among the distinct
-       do k = pairs % pair_start(t), pairs % pair_start(t + 1) - 1
-          s = pairs % source_order(k)
-          if (place(s) == 0) then
-             n = n + 1
-             place(s) = n
-             of(:, n) = [s, t]
-          end if
-          image_of(pairs % pair_at(k)) = place(s)
+       do k = distinct_start(t), distinct_start(t + 1) - 1
+          of(:, k) = [pairs % source_order(first_at(k)), t]
        end do
-       do k = pairs % pair_start(t), pairs % pair_start(t + 1) - 1
-          place(pairs % source_order(k)) = 0
-       end do
-
     end do
-    unique = create_many_to_many_from_counts(of(:, 1:n), pairs % sources, pairs % targets)
+    do k = 1, pairs % count()
+       image_of(pairs % pair_at(k)) = place_of(k)
+    end do
+    unique = create_many_to_many_from_counts(of, pairs % sources, pairs % targets)
     onto   = create(image_of, pairs % count(), n)
 
     ! The distinct pairs relate the same two sets

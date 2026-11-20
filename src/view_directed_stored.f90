@@ -65,6 +65,7 @@ module view_directed_stored
   use graph_fractal         , only : graph
   use token_identity        , only : token
   use relation_binary       , only : group_by_key, csr_relation
+  use relation_correspondence, only : distinct_in_fibres
   use map_set_representation, only : counted_set_representation, listed_set_representation
   use map_set               , only : set_map, finite_set
   use map_set_store         , only : set_store
@@ -562,9 +563,10 @@ contains
   !===================================================================!
   ! Builds the adjacency: a vertex's neighbours are the far ends of the
   ! edges touching it, each counted once however many edges join the
-  ! pair. The incident list is already grouped by vertex, so one pass
-  ! writes the distinct far ends; a marker records the vertex each far
-  ! end was last written for.
+  ! pair. The incident list is already grouped by vertex, so the far
+  ! ends are retained once within each vertex's fibre, at their first
+  ! appearance (the template's distinct within fibres); a missing far
+  ! end or the vertex itself passed over.
   !===================================================================!
 
   pure subroutine build_adjacency(nv, tail, head, xinc, einc, xptr, vlist)
@@ -574,29 +576,20 @@ contains
     integer             , intent(in)  :: xinc(:), einc(:)
     integer, allocatable, intent(out) :: xptr(:), vlist(:)
 
-    integer, allocatable :: last_marked(:)
-    integer              :: v, k, e, other, total
+    integer, allocatable :: far_end(:), first_at(:)
+    integer              :: v, k
 
-    allocate(xptr(nv + 1), vlist(size(einc)), last_marked(nv))
-    last_marked = 0
-
-    total   = 0
-    xptr(1) = 1
+    ! The far end at every position of the incident list
+    allocate(far_end(size(einc)))
     do v = 1, nv
        do k = xinc(v), xinc(v + 1) - 1
-          e = einc(k)
-          other = opposite_endpoint(tail(e), head(e), v)
-          if (other >= 1 .and. other /= v) then
-             if (last_marked(other) /= v) then
-                last_marked(other) = v
-                total = total + 1
-                vlist(total) = other
-             end if
-          end if
+          far_end(k) = opposite_endpoint(tail(einc(k)), head(einc(k)), v)
+          if (far_end(k) == v) far_end(k) = 0
        end do
-       xptr(v + 1) = total + 1
     end do
-    vlist = vlist(1:total)
+
+    call distinct_in_fibres(xinc(1:nv + 1), far_end, nv, xptr, first_at)
+    vlist = far_end(first_at)
 
   end subroutine build_adjacency
 

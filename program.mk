@@ -30,6 +30,12 @@ endif
 F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
 LDFLAGS  += -L$(LIB)/ $(LIB)/libufvm.a
 
+# A program states its problem and the library solves it, so a program
+# compiles at -Og while the library keeps -O3: the rotor compiles in 151
+# s rather than 965 s and marches 36 steps in the same 15.3 s, its
+# output the same, since the time of a run is spent in the library
+F90FLAGS := $(subst -O3,-Og,$(F90FLAGS))
+
 .DEFAULT_GOAL := all
 all: $(PROGRAMS)
 

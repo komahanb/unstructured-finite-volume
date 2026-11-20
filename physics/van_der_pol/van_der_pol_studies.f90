@@ -44,8 +44,10 @@
 ! span. A window's steps are blocks of its family; a multistep family
 ! reads the instants before it, those of the window before it among
 ! them. Near t = 0, where the instants before a step are fewer than
-! its family reads, the step is of the order those instants admit
-! (lower_orders) or a DIRK of its order (dirk). The first instant
+! its family reads, the step is a DIRK of its order (dirk, the
+! default) or of the order those instants admit (lower_orders), whose
+! first steps of order 1 set the error of the whole march: bdf(4) on
+! primal_steps is of order 1.97 so, and 3.74 by dirk. The first instant
 ! takes no step and bears the initial data.
 !
 ! The families are the library's, each stiffly accurate, its weights
@@ -66,8 +68,8 @@
 !                      and the order between three successive steps,
 !                      log(|F_(j-1) - F_j| / |F_j - F_(j+1)|) /
 !                      log(h_(j-1) / h_j);
-!   derivative_order   Section IV.C: g_k at each step of
-!                      derivative_steps and at reference_step, and the
+!   derivative_order   Section IV.C: g_k by the adjoint at each step
+!                      of derivative_steps and at reference_step, and the
 !                      order between successive steps,
 !                      log(e_j / e_(j+1)) / log(h_j / h_(j+1)), e the
 !                      difference from the reference;
@@ -85,8 +87,8 @@
 !      van_der_pol_studies study=primal_order order=3
 !
 ! The records. The program writes van_der_pol_studies.jsonl, one JSON
-! object a line: the setup received; window, one a window (k, scheme,
-! order, step, start, end, steps); with verification and windows,
+! object a line: the setup received; with verification and windows,
+! window, one a window (k, scheme, order, step, start, end, steps),
 ! derivative, one a k (k, adjoint, tangent, difference,
 ! difference_step, adjoint_tangent = |A - B| / |B| and
 ! adjoint_difference = |A - C| / |C|), and motion (t, q, q_t, lambda,
@@ -177,9 +179,10 @@ program van_der_pol_studies
   do k = 1, 4
      call window_entries(k)
   end do
-  call setup % declare('start', 'march', 'lower_orders', [character(len=12) :: 'lower_orders', 'dirk'], 'the &
-       &steps of a multistep family near t = 0, whose instants before them are fewer than it reads: at the &
-       &order those instants admit (lower_orders), or a DIRK of its order (dirk)')
+  call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'the steps of &
+       &a multistep family near t = 0, whose instants before them are fewer than it reads: a DIRK of its order &
+       &(dirk), or the order those instants admit (lower_orders), whose first steps of order 1 set the error of &
+       &the march, so that primal_order measures bdf(4) at 2')
   call setup % declare('history', 'march', 'across', [character(len=8) :: 'across', 'within'], 'the instants a &
        &multistep window reads: those before it too (across), or its own alone, from its first instant, the end &
        &of the window before it, so that it starts again at the orders they admit (within)', applies='study=windows')
@@ -568,7 +571,6 @@ contains
 
     m = size(primal_steps, 2)
     allocate(values(m))
-    call send_windows()
     do j = 1, m
        steps(1) = primal_steps(1, j)
        call solve(nu_0, 0, tangent, adjoint, .false.)
@@ -604,10 +606,11 @@ contains
     m = size(derivative_steps, 2)
     allocate(error(0:derivatives, m))
 
-    ! the reference
+    ! the reference, g_0 by F and each g_k by the adjoint, as at each
+    ! step below
     steps(1) = reference_step
     call solve(nu_0, derivatives, reference, adjoint, .false.)
-    call send_windows()
+    reference(1:derivatives) = adjoint
     if (this_image() == 1) then
        call link % begin('reference')
        call link % put('h', reference_step)

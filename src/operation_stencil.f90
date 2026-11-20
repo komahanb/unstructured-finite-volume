@@ -733,29 +733,16 @@ contains
 
     class(stencil), intent(in) :: this
 
-    real(dp), allocatable :: zeros(:)
-
-    transposed % pattern   = this % pattern % transpose()
-    transposed % weights   = this % weights
-
-    allocate(zeros(this % pattern % num_vertices()))
-    zeros = 0.0_dp
-    transposed % constants = stored_field('stencil constants', &
-         & transposed % pattern % vertex_set(), transposed % pattern % num_vertices())
-    call transposed % constants % set_real_vector(zeros)
-
-    ! The transpose is an operation of one argument as the original is;
-    ! attached as a matrix-vector product, it is called with that
-    ! argument
-    call transposed % declare_arguments(1, [contract(FIELD_REAL, 1)], &
-         & label='transpose of ' // this % name(), max_degree=1)
+    ! The copy reversed in place, as the pattern's own transpose is
+    transposed = this
+    call transposed % reverse()
 
   end function stencil_transpose
 
   !===================================================================!
   ! Takes the transpose in place: the pattern's orientation reversed at
   ! constant cost, the constants removed, no weight and no edge copied.
-  ! The result equals the owning transpose of the former value.
+  ! The owning transpose is this reversal applied to a copy.
   !===================================================================!
 
   subroutine stencil_reverse(this)

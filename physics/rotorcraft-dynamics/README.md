@@ -11,8 +11,8 @@ for three together.
 We use the rotor of the TACS case of `komahanb/rotorcraft-optimization`
 (dissertation, section 5.4). With rigid blades it has 26 bodies and
 35 joints: TACS's 34 and the rotating scissors, which turns the upper
-swashplate with the hub. The hub turns at 109.12 rad/s, and three push
-rods drive the swashplates. The bodies begin at the velocities the
+swashplate with the hub. The hub turns at 109.12 rad/s by default, and
+three push rods drive the swashplates. The bodies begin at the velocities the
 drivers require. At setup we choose the model of each of the four
 blades: a rigid body with the plate's mass and inertia, or a beam, a
 plate or a solid fixed at its root to its cap, in any combination.
@@ -116,11 +116,18 @@ where `setup.txt` states the same setup, an entry a line,
 | blades | `chord_cells` | of a plate's or a solid's chord | 2 |
 | blades | `thickness_cells` | of a solid's thickness | 1 |
 | blades | `thickness` | a list of thicknesses, each above zero: the first for a rigid blade, a solid, and a beam or a plate without strips; with strips, the k-th begins strip k of every beam and plate, a strip beyond the list at 2 cm | 2 cm |
-| scenarios | `collective`, `longitudinal`, `lateral` | `yes` marches the scenario, each on manifolds of its own, in this order; the first states the mass to optimize; one at least | `yes`, `no`, `no` |
-| march | `revolutions` | of the hub | 1 |
-| march | `steps` | per revolution | 360 |
-| march | `order` | of the backward differences of the march, 1 or 2 | 2 |
+| scenarios | `speed` | the hub's rate of turning, in rad/s; the bodies the table turns with the shaft start at it | 109.12 |
+| scenarios | `rod_rate` | the rate of the push rods' sine over the hub's | 0.25 |
+| scenarios | `collective`, `longitudinal`, `lateral`, `custom` | `yes` marches the scenario, each on manifolds of its own, in this order; the first states the mass to optimize; one at least | `yes`, `no`, `no`, `no` |
+| scenarios | `rod_amplitude` | with `custom`, the push rods' three amplitudes at 90, 180 and 270 degrees, in m | 0.05 each |
+| march | `revolutions`, `steps`, `scheme`, `order` | of the first interval of the march: its revolutions of the hub, its steps a revolution, its scheme (`bdf`, `adams` or `dirk`) and the scheme's order (bdf and adams 1 to 6, dirk 2 to 4) | 1, 360, `bdf`, 2 |
+| march | `scheme_<k>`, `revolutions_<k>`, `steps_<k>`, `order_<k>` | of interval k of 2 to 4, after the one before it; `none`, no such interval | `none` |
+| march | `start` | the instants near t = 0 whose history is shorter than their scheme reads: `lower_orders`, the scheme at the order the history admits; `dirk`, a DIRK of the scheme's order, at least two | `lower_orders` |
 | march | `blocks` | `steps`, each step a block solved alone; `revolutions`, each revolution a block, its instants divided among the images where there are several and the blades are rigid | `steps` |
+| material | `density`, `modulus`, `poisson` | of the blades, in kg/m^3 and Pa; a rigid blade's mass reads the density | 2500, 70e9, 0.3 |
+| solver | `newton_tolerance`, `newton_chord`, `newton_order` | Newton's tolerance on each block, its chord method, and the order of the Halley-Chebyshev family, above one refused with the chord method | 1e-13, `yes`, 1 |
+| solver | `continued`, `equilibrated`, `singular_tolerance`, `block_triangular` | with blocks of steps: a block started from the history's Taylor extrapolation; the dense LU's rows and columns scaled (`flexible`, where a blade is flexible, `yes` or `no`), its least pivot and its block triangular form | `yes`, `flexible`, spacing(1.0), `no` |
+| solver | `newton_explicit`, `gmres_restart`, `gmres_tolerance` | with blocks of revolutions: the jacobian stored as a matrix, and GMRES's restart and tolerance | `yes`, 60, 1e-10 |
 | functions | `yield` | the yield stress, in Pa | 350e6 |
 | functions | `ks_bound` | the bound of the von Mises ratio: the failure index, the ratio's square over its square, has its smooth maximum at most one | 0.25 |
 | functions | `ks_weight` | the weight of the smooth maximum of the failure index | 100 |

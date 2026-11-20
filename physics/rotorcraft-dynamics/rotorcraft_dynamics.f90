@@ -160,18 +160,36 @@
 !                   thickness(k) initializes strip k of every beam
 !                   and plate, a strip beyond the list at 0.02
 !   scenarios
-!      collective, longitudinal, lateral
-!                   yes or no, yes, no and no by default: the push
+!      speed        the hub's rate of turning, 109.12 rad/s; the
+!                   bodies the table turns with the shaft start at
+!                   this rate
+!      rod_rate     the rate of the push rods' sine over the hub's,
+!                   0.25: in one revolution a rod rises from zero to
+!                   its amplitude
+!      collective, longitudinal, lateral, custom
+!                   yes or no, yes, no, no and no by default: the push
 !                   rods' amplitudes, 0.05 each, or 0.025, 0.025 and
-!                   0.05, or 0.025, 0.05 and 0.025 at 90, 180 and 270
-!                   degrees; each of yes is stated on manifolds of its
-!                   own and marched in turn, in this order, one at
-!                   least
-!   march
-!      revolutions  of the hub, 1
-!      steps        per revolution, 360
-!      order        of the backward differences of the march, 1 or 2
-!                   (2), from one step of bdf(1)
+!                   0.05, or 0.025, 0.05 and 0.025, or rod_amplitude
+!                   at 90, 180 and 270 degrees; each of yes is stated
+!                   on manifolds of its own and marched in turn, in
+!                   this order, one at least
+!      rod_amplitude the three amplitudes of custom, in m, 0.05 each
+!   march, cut into one to four intervals in turn, each of its own
+!   revolutions, steps and scheme
+!      revolutions  of the hub in the first interval, 1
+!      steps        per revolution in the first interval, 360
+!      scheme       of the first interval: bdf (by default), adams
+!                   or dirk
+!      order        of that scheme, 2: bdf of 1 to 6, adams of 1 to
+!                   6 and dirk of 2 to 4
+!      scheme_<k>   of interval k of 2 to 4, none (by default), bdf,
+!                   adams or dirk, with its revolutions_<k>, steps_<k>
+!                   and order_<k>; an interval follows the one before
+!      start        the instants near t = 0 whose history is shorter
+!                   than their scheme reads: lower_orders (by
+!                   default), the scheme at the order the history
+!                   admits, bdf(1) then bdf(2) for bdf(2); or dirk, a
+!                   DIRK of the scheme's order, at least two
 !      blocks       steps, each step a block solved alone (by
 !                   default); or revolutions, each revolution a
 !                   block, its instants divided among the images
@@ -179,6 +197,32 @@
 !                   with beam blades a block of the sweeps is a
 !                   moment's whole line, factorized dense, 4.1 GB an
 !                   instant at 9 span points
+!   material, of the blades
+!      density      2500 kg/m^3; a rigid blade's mass reads it
+!      modulus      Young's modulus, 70e9 Pa
+!      poisson      Poisson's ratio, 0.3
+!   solver, of each block of the march
+!      newton_tolerance of Newton's method, 1e-13
+!      newton_chord the jacobian of a block's first step for its
+!                   steps after (yes), or formed at each step (no)
+!      newton_order of the Halley-Chebyshev family, 1, Newton's
+!                   method; above one refused with the chord method
+!      newton_explicit with blocks of revolutions, the jacobian
+!                   stored as a matrix (yes), or a product alone (no)
+!      continued    with blocks of steps, each block starts from the
+!                   history's Taylor extrapolation (yes), or from the
+!                   estimate (no)
+!      equilibrated with blocks of steps, the rows and the columns
+!                   of the dense LU scaled to a largest entry of one:
+!                   flexible (by default), where a blade is flexible;
+!                   yes; no
+!      singular_tolerance with blocks of steps, the least pivot of
+!                   the dense LU, spacing(1.0)
+!      block_triangular with blocks of steps, the diagonal blocks of
+!                   the block triangular form alone factorized (yes),
+!                   or the whole (no)
+!      gmres_restart, gmres_tolerance
+!                   with blocks of revolutions, of GMRES, 60 and 1e-10
 !   functions
 !      yield        the yield stress, 350e6
 !      ks_bound     the bound of the von Mises ratio, 0.25: the failure
@@ -511,7 +555,7 @@ program rotorcraft_dynamics
   use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
        &                           discrete_lagrangian, operator(+), operator(*), minimize_together, &
        &                           joined_lagrangian, joined_residual
-  use operation_family  , only : family, dirk, bdf, chain
+  use operation_family  , only : family, dirk, bdf, adams, chain
   use operation_elasticity  , only : elastic_body, elastic_beam, elastic_plate, elastic_solid, &
        &                             BODY_BEAM, BODY_PLATE, BODY_SOLID
   use shelf                 , only : body_mesh
@@ -530,24 +574,34 @@ program rotorcraft_dynamics
 
   implicit none
 
-  real(dp), parameter :: pi = acos(-1.0_dp), speed = 109.12_dp
+  real(dp), parameter :: pi = acos(-1.0_dp)
   real(dp), parameter :: ex(3) = [1.0_dp, 0.0_dp, 0.0_dp], ey(3) = [0.0_dp, 1.0_dp, 0.0_dp], &
        &                 ez(3) = [0.0_dp, 0.0_dp, 1.0_dp], origin(3) = 0.0_dp
-  real(dp), parameter :: density = 2500.0_dp, root = 0.44_dp, tip = 2.0_dp, chord = 0.121_dp, height = 0.9_dp
-  real(dp), parameter :: modulus = 70.0e9_dp, poisson = 0.3_dp
+  real(dp), parameter :: root = 0.44_dp, tip = 2.0_dp, chord = 0.121_dp, height = 0.9_dp
 
   ! the setup, each entry declared once, and the records of the run
   ! (telemetry_link); the scenarios in the order they are marched
   type(command)      :: setup
   type(downlink)     :: link
-  character(len=12), parameter :: scenarios(3) = [character(len=12) :: 'collective', 'longitudinal', 'lateral']
-  character(len=16)  :: blades(4), methods(4), scenario(3) = '', blocks
+  character(len=12), parameter :: scenarios(4) = [character(len=12) :: 'collective', 'longitudinal', 'lateral', &
+       &                                           'custom']
+  character(len=16)  :: blades(4), methods(4), scenario(4) = '', blocks
   character(len=:), allocatable :: meshes
   real(dp)           :: thickness(48) = 0.02_dp, yield, ks_weight, ks_bound, bounds(2), smoothness
   real(dp), allocatable :: given(:,:)
-  integer            :: revolutions, steps, every, span_points, strips, order, degrees(4), chord_cells, &
-       &                thickness_cells
+  integer            :: revolutions, every, span_points, strips, degrees(4), chord_cells, thickness_cells
   logical            :: sensitivities, optimize, lagrangian, each_blade, monitors
+
+  ! the drivers: the hub's rate, the push rods' rate over it and the
+  ! amplitudes of the custom scenario; the material of the blades
+  real(dp) :: speed, rod_rate, rod_amplitude(3), density, modulus, poisson
+
+  ! the march's intervals in turn, each of its revolutions, its steps a
+  ! revolution, its scheme and its order, each entry's name ending in
+  ! its interval's suffix; and the start of the march
+  character(len=8), parameter :: suffix(4) = [character(len=8) :: '', '_2', '_3', '_4']
+  character(len=12)  :: schemes(4), start
+  integer            :: turns(4), steps(4), orders(4), num_intervals
 
   type(discrete_manifold) :: time_h
   type(discrete_residual)   :: R_h(size(scenario))
@@ -562,6 +616,7 @@ program rotorcraft_dynamics
   logical :: optimizing, continued, scene_sent = .false.
   type(discrete_minimizer) :: M_h
   type(newton)             :: block_minimizer
+  type(dense_direct)       :: direct
   logical                  :: lagrangian_stated
 
   ! THE SETUP, each entry declared once (telemetry_link): the model of
@@ -594,22 +649,84 @@ program rotorcraft_dynamics
        &zero: its first point for a rigid blade, a solid, and a beam or a plate without strips; with strips, &
        &its k-th point begins strip k of every beam and plate, a strip beyond its points at 0.02', &
        & low=[0.0_dp], high=[huge(1.0_dp)], least=1, most=48)
+  call setup % declare('speed', 'scenarios', 109.12_dp, 'the hub''s rate of turning, in rad/s; the bodies the &
+       &table turns with the shaft start at this rate', low=0.0_dp, open_low=.true.)
+  call setup % declare('rod_rate', 'scenarios', 0.25_dp, 'the rate of the push rods'' sine over the hub''s rate: &
+       &at 0.25 a rod rises from zero to its amplitude in one revolution', low=0.0_dp, open_low=.true.)
   call setup % declare('collective', 'scenarios', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the push &
-       &rods at 90, 180 and 270 degrees move along z by 0.05 sin(w t) m each, w a quarter of the hub''s rate. &
-       &Each scenario of yes is stated on manifolds of its own and marched in turn, collective, longitudinal &
-       &and lateral in this order, the first stating the mass to optimize; one at least')
+       &rods at 90, 180 and 270 degrees move along z by 0.05 sin(w t) m each, w the push rods'' rate. Each &
+       &scenario of yes is stated on manifolds of its own and marched in turn, collective, longitudinal, &
+       &lateral and custom in this order, the first stating the mass to optimize; one at least')
   call setup % declare('longitudinal', 'scenarios', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the push &
        &rods move by 0.025, 0.025 and 0.05 m at 90, 180 and 270 degrees')
   call setup % declare('lateral', 'scenarios', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the push rods &
        &move by 0.025, 0.05 and 0.025 m at 90, 180 and 270 degrees')
-  call setup % declare('revolutions', 'march', 1, 'the revolutions of the hub', low=1)
-  call setup % declare('steps', 'march', 360, 'the steps of the march a revolution', low=1)
-  call setup % declare('order', 'march', 2, 'the order of the backward differences of the march, from one &
-       &step of bdf(1)', low=1, high=2)
+  call setup % declare('custom', 'scenarios', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the push rods &
+       &move by the amplitudes of rod_amplitude at 90, 180 and 270 degrees')
+  call setup % declare('rod_amplitude', 'scenarios', reshape([0.05_dp, 0.05_dp, 0.05_dp], [1, 3]), 'the &
+       &amplitudes of the push rods at 90, 180 and 270 degrees in the custom scenario, in m', &
+       & low=[-huge(1.0_dp)], high=[huge(1.0_dp)], least=3, most=3, applies='custom=yes')
+  call setup % declare('revolutions', 'march', 1, 'the revolutions of the hub in the first interval of the &
+       &march', low=1)
+  call setup % declare('steps', 'march', 360, 'the steps a revolution in the first interval', low=1)
+  call setup % declare('scheme', 'march', 'bdf', [character(len=5) :: 'bdf', 'adams', 'dirk'], 'the scheme &
+       &of the first interval: the backward differences, Adams-Moulton, or a diagonally implicit Runge-Kutta &
+       &tableau, stiffly accurate')
+  call setup % declare('order', 'march', 2, 'the order of the scheme of the first interval: bdf and adams of &
+       &1 to 6, dirk of 2 to 4', low=1, high=6)
+  do k = 2, 4
+     call setup % declare('scheme' // trim(suffix(k)), 'march', 'none', [character(len=5) :: 'none', 'bdf', &
+          & 'adams', 'dirk'], 'the scheme of interval ' // achar(iachar('0') + k) // ' of the march, after &
+          &the one before it; none, no such interval')
+     call setup % declare('revolutions' // trim(suffix(k)), 'march', 1, 'the revolutions of the hub in &
+          &interval ' // achar(iachar('0') + k), low=1, applies='scheme' // trim(suffix(k)) // &
+          & '=bdf|adams|dirk')
+     call setup % declare('steps' // trim(suffix(k)), 'march', 360, 'the steps a revolution in interval ' &
+          & // achar(iachar('0') + k), low=1, applies='scheme' // trim(suffix(k)) // '=bdf|adams|dirk')
+     call setup % declare('order' // trim(suffix(k)), 'march', 2, 'the order of the scheme of interval ' // &
+          & achar(iachar('0') + k), low=1, high=6, applies='scheme' // trim(suffix(k)) // '=bdf|adams|dirk')
+  end do
+  call setup % declare('start', 'march', 'lower_orders', [character(len=12) :: 'lower_orders', 'dirk'], 'the &
+       &instants near t = 0 whose history is shorter than their scheme reads. lower_orders: the scheme at the &
+       &order the history admits, bdf(1) then bdf(2) for bdf(2). dirk: a DIRK of the scheme''s order, at least &
+       &two. The first instant bears the initial data')
   call setup % declare('blocks', 'march', 'steps', [character(len=11) :: 'steps', 'revolutions'], 'steps: &
        &each step a block solved alone. revolutions: each revolution a block, solved by GMRES with one &
        &Gauss-Seidel sweep, its instants divided among the images where there are several and the blades &
        &are rigid')
+  call setup % declare('density', 'material', 2500.0_dp, 'the density of the blades, in kg/m^3', low=0.0_dp, &
+       & open_low=.true.)
+  call setup % declare('modulus', 'material', 70.0e9_dp, 'Young''s modulus of the blades, in Pa', low=0.0_dp, &
+       & open_low=.true.)
+  call setup % declare('poisson', 'material', 0.3_dp, 'Poisson''s ratio of the blades', low=-1.0_dp, &
+       & high=0.5_dp, open_low=.true., open_high=.true.)
+  call setup % declare('newton_tolerance', 'solver', 1.0e-13_dp, 'the tolerance of Newton''s method on each &
+       &block; Newton also ends at the rounding of the residual, where no halving of the step decreases it', &
+       & low=0.0_dp, open_low=.true.)
+  call setup % declare('newton_chord', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the jacobian &
+       &of a block''s first Newton step for the steps after it, formed again after a step the line search &
+       &shortens; no: formed at every step')
+  call setup % declare('newton_order', 'solver', 1, 'the order of the Halley-Chebyshev family of the &
+       &iteration: 1, Newton''s method; 2, Halley''s; the statement''s highest degree bounds it, and the chord &
+       &method refuses an order above one', low=1, high=3)
+  call setup % declare('newton_explicit', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the &
+       &jacobian stored as a matrix; no: a product with no stored matrix, which GMRES iterates', &
+       & applies='blocks=revolutions')
+  call setup % declare('continued', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: each block &
+       &starts from the history''s Taylor extrapolation to its instants; no: from the program''s estimate, the &
+       &rigid rotation', applies='blocks=steps')
+  call setup % declare('equilibrated', 'solver', 'flexible', [character(len=8) :: 'flexible', 'yes', 'no'], &
+       & 'the rows, then the columns, of the dense LU scaled to a largest entry of one, for rows of different &
+       &units: flexible, where a blade is flexible; yes, always; no, never', applies='blocks=steps')
+  call setup % declare('singular_tolerance', 'solver', spacing(1.0_dp), 'the least pivot of the dense LU, below &
+       &which the matrix is singular', low=0.0_dp, open_low=.true., applies='blocks=steps')
+  call setup % declare('block_triangular', 'solver', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the &
+       &matrix permuted to its block triangular form and its diagonal blocks alone factorized, for a scheme of &
+       &several stages each reading the stages before it; no: the whole', applies='blocks=steps')
+  call setup % declare('gmres_restart', 'solver', 60, 'the Krylov vectors of GMRES before it restarts', low=1, &
+       & applies='blocks=revolutions')
+  call setup % declare('gmres_tolerance', 'solver', 1.0e-10_dp, 'the tolerance of GMRES, relative to its first &
+       &residual', low=0.0_dp, open_low=.true., applies='blocks=revolutions')
   call setup % declare('yield', 'functions', 350.0e6_dp, 'the yield stress, in Pa', low=0.0_dp, &
        & open_low=.true.)
   call setup % declare('ks_bound', 'functions', 0.25_dp, 'the bound of the von Mises ratio: the failure index &
@@ -666,9 +783,6 @@ program rotorcraft_dynamics
   span_points     = setup % whole('span_points')
   chord_cells     = setup % whole('chord_cells')
   thickness_cells = setup % whole('thickness_cells')
-  revolutions     = setup % whole('revolutions')
-  steps           = setup % whole('steps')
-  order           = setup % whole('order')
   blocks          = setup % word('blocks')
   yield           = setup % number('yield')
   ks_bound        = setup % number('ks_bound')
@@ -683,6 +797,36 @@ program rotorcraft_dynamics
   lagrangian      = setup % word('lagrangian') == 'yes'
   meshes          = setup % word('meshes')
   every           = setup % whole('every')
+
+  ! the drivers and the material of the blades
+  speed         = setup % number('speed')
+  rod_rate      = setup % number('rod_rate')
+  given         = setup % points('rod_amplitude')
+  rod_amplitude = given(1, :)
+  density       = setup % number('density')
+  modulus       = setup % number('modulus')
+  poisson       = setup % number('poisson')
+
+  ! the march's intervals, each after the one before it, and its start;
+  ! revolutions counts the revolutions of them all
+  do k = 1, 4
+     schemes(k) = setup % word('scheme' // trim(suffix(k)))
+     turns(k)   = setup % whole('revolutions' // trim(suffix(k)))
+     steps(k)   = setup % whole('steps' // trim(suffix(k)))
+     orders(k)  = setup % whole('order' // trim(suffix(k)))
+  end do
+  num_intervals = count(schemes /= 'none')
+  if (any(schemes(1:num_intervals) == 'none')) error stop 'rotorcraft_dynamics: each interval of the march &
+       &follows the one before it'
+  if (any(schemes(1:num_intervals) == 'dirk' .and. orders(1:num_intervals) < 2)) error stop &
+       & 'rotorcraft_dynamics: a DIRK of the march is tabulated at orders 2, 3 and 4'
+  if (any(schemes(1:num_intervals) == 'dirk' .and. orders(1:num_intervals) > 4)) error stop &
+       & 'rotorcraft_dynamics: a DIRK of the march is tabulated at orders 2, 3 and 4'
+  revolutions = sum(turns(1:num_intervals))
+  start       = setup % word('start')
+  if (setup % whole('newton_order') > 1 .and. setup % word('newton_chord') == 'yes') error stop &
+       & 'rotorcraft_dynamics: an order above one reads the derivatives of the jacobian at each step, which &
+       &the chord method does not form; newton_chord = no for newton_order above one'
 
   ! the records, written by image 1 as the run proceeds, the setup
   ! received first
@@ -728,7 +872,7 @@ program rotorcraft_dynamics
   ! flexible blade, one estimate and one solution on each
   ns = count(len_trim(scenario) > 0)
   if (ns == 0) error stop 'rotorcraft_dynamics: the setup lists a scenario at least'
-  num_instants = revolutions * steps + 1
+  num_instants = sum(turns(1:num_intervals) * steps(1:num_intervals)) + 1
   allocate(np(size(flexible)), tip_point(size(flexible)))
   allocate(estimates(1 + size(flexible), size(scenario)), solutions(1 + size(flexible), size(scenario)))
   optimizing = strips > 0 .and. optimize .and. size(designed) > 0
@@ -739,7 +883,8 @@ program rotorcraft_dynamics
 
   ! THE MINIMIZER M_h, paired with each L_h once L_h is stated
   ! (operation_minimization).
-  ! Each block of instants is solved by Newton's method to 1e-13.
+  ! Each block of instants is solved by Newton's method, by default to
+  ! 1e-13.
   ! The chord method reuses the first jacobian of a block for every
   ! Newton step of that block.
   ! Each step is a block by default (blocks = 'steps').
@@ -768,14 +913,30 @@ program rotorcraft_dynamics
   ! At 9 span points a moment has 22608 unknowns, 4.1 GB an instant.
   ! A revolution starts from the program's estimate, the rigid rotation.
   ! The history's Taylor extrapolation estimates a step, not a revolution.
-  continued = trim(blocks) == 'steps'
-  if (continued) then
-     block_minimizer = newton(elimination(dense_direct(equilibrated=size(flexible) > 0)), tolerance=1.0e-13_dp, &
-          &                   chord=.true.)
+  ! The setup's solver entries choose each of these: Newton's
+  ! tolerance, its chord method, its order and its stored jacobian; the
+  ! LU's equilibration, its least pivot and its block triangular form;
+  ! GMRES's restart and tolerance; and whether a step is continued.
+  continued = trim(blocks) == 'steps' .and. setup % word('continued') == 'yes'
+  if (trim(blocks) == 'steps') then
+     select case (setup % word('equilibrated'))
+     case ('flexible')
+        direct = dense_direct(equilibrated=size(flexible) > 0, block_triangular=setup % word('block_triangular') &
+             &                == 'yes')
+     case default
+        direct = dense_direct(equilibrated=setup % word('equilibrated') == 'yes', &
+             &                block_triangular=setup % word('block_triangular') == 'yes')
+     end select
+     direct % singular_tolerance = setup % number('singular_tolerance')
+     block_minimizer = newton(elimination(direct), tolerance=setup % number('newton_tolerance'), &
+          &                   chord=setup % word('newton_chord') == 'yes')
   else
-     block_minimizer = newton(gmres(gauss_seidel(1), restart=60, tolerance=1.0e-10_dp), tolerance=1.0e-13_dp, &
-          &                   chord=.true.)
+     block_minimizer = newton(gmres(gauss_seidel(1), restart=setup % whole('gmres_restart'), &
+          &                         tolerance=setup % number('gmres_tolerance')), &
+          &                   tolerance=setup % number('newton_tolerance'), chord=setup % word('newton_chord') == 'yes')
+     block_minimizer % explicit = setup % word('newton_explicit') == 'yes'
   end if
+  block_minimizer % higher_order_jacobian_product = setup % whole('newton_order')
 
   ! to optimize with the bodies drawn, the initial design marched,
   ! reported and drawn first, beside the design found
@@ -909,11 +1070,16 @@ contains
     nf = size(flexible)
 
     select case (trim(name))
-    case ('collective');   amplitude = [0.05_dp, 0.05_dp, 0.05_dp]
-    case ('longitudinal'); amplitude = [0.025_dp, 0.025_dp, 0.05_dp]
-    case ('lateral');      amplitude = [0.025_dp, 0.05_dp, 0.025_dp]
+    case ('collective')
+       amplitude = [0.05_dp, 0.05_dp, 0.05_dp]
+    case ('longitudinal')
+       amplitude = [0.025_dp, 0.025_dp, 0.05_dp]
+    case ('lateral')
+       amplitude = [0.025_dp, 0.05_dp, 0.025_dp]
+    case ('custom')
+       amplitude = rod_amplitude
     case default
-       error stop 'rotorcraft_dynamics: the scenario is collective, longitudinal or lateral'
+       error stop 'rotorcraft_dynamics: the scenario is collective, longitudinal, lateral or custom'
     end select
 
     ! THE MANIFOLDS. The time of the revolutions, omegas(0), bears the
@@ -932,7 +1098,13 @@ contains
     ! a plate, 2 for a solid), span_points - 1 spans along the span,
     ! chord_cells across the chord and thickness_cells through the
     ! thickness.
-    instants = points(num_instants)
+    ! the instants of the march: equally spaced where every interval
+    ! has the same steps a revolution, else each interval's own
+    if (all(steps(1:num_intervals) == steps(1))) then
+       instants = points(num_instants)
+    else
+       instants = points(instant_positions())
+    end if
     ! the derivatives by the expansion of order one; to optimize, by the
     ! reverse sweeps alone, the hessian by its BFGS update
     if (sensitivities .and. .not. optimize) then
@@ -992,14 +1164,15 @@ contains
     end do
     t = omegas(0) % coordinate('t')
 
-    ! THE BODIES: the table's, each turning at its rate about z, on the
+    ! THE BODIES: the table's, those of a rate turning with the shaft at
+    ! the hub's speed about z, the others at rest, on the
     ! time of the revolutions
     rotor = mechanism(t)
     table = body_table('rotor_bodies.txt')
     allocate(part(size(table % name)))
     do k = 1, size(table % name)
        call rotor % body(omegas(0), part(k), trim(table % name(k)), table % centre(:, k), table % mass(k), &
-            & table % inertia(:, :, k), angular_velocity=table % rate(k) * ez)
+            & table % inertia(:, :, k), angular_velocity=merge(speed, 0.0_dp, table % rate(k) /= 0.0_dp) * ez)
     end do
 
     ! Build the thickness of each beam and plate along its span, on its
@@ -1091,7 +1264,7 @@ contains
          call rotor % joint(omegas(0), 'rod_swashplate_' // trim(azimuth(k)), &
               & spherical(part(rod), turned([0.4004_dp, 0.0_dp, 0.38_dp], k), lsp))
          call rotor % joint(omegas(0), 'rod_driver_' // trim(azimuth(k)), &
-              & motion_driver(part(rod), amplitude(k) * ez, speed / 4.0_dp, t))
+              & motion_driver(part(rod), amplitude(k) * ez, rod_rate * speed, t))
       end do
 
       ! the base plate fixed, the horns hinged to it and to each other
@@ -1153,24 +1326,10 @@ contains
        if (.not. each_blade) pieces(1:nf) = united(pieces(1:nf))
     end if
 
-    ! the march: bdf of the setup's order, from one step of bdf(1), each
-    ! step a block, or each revolution; the first revolution starts
-    ! after the steps of a lower order
-    if (trim(blocks) == 'steps') then
-       if (order == 1) then
-          march = chain([dirk(2), (bdf(1), k = 2, num_instants)], from=[(k, k = 1, num_instants)])
-       else
-          march = chain([dirk(2), bdf(1), (bdf(order), k = 3, num_instants)], from=[(k, k = 1, num_instants)])
-       end if
-    else
-       if (order == 1) then
-          march = chain([dirk(2), (bdf(1), k = 1, revolutions)], &
-               &        from=[1, (max(2, (k - 1) * steps + 2), k = 1, revolutions)])
-       else
-          march = chain([dirk(2), bdf(1), (bdf(order), k = 1, revolutions)], &
-               &        from=[1, 2, (max(3, (k - 1) * steps + 2), k = 1, revolutions)])
-       end if
-    end if
+    ! the march: the first instant bears the initial data; each step
+    ! after it the scheme of its interval, near t = 0 at the start the
+    ! setup chooses; each step a block, or each revolution
+    march = marched_chain()
 
     ! THE LAWS of each manifold, each discretized on its points. On the
     ! time of the revolutions: those of the rotor's Lagrangian there,
@@ -2116,6 +2275,115 @@ contains
     inertia(3, 3) = mass * (span**2 + chord**2) / 12.0_dp
     if (mod(k, 2) == 1) inertia(1:2, 1:2) = reshape([inertia(2, 2), 0.0_dp, 0.0_dp, inertia(1, 1)], [2, 2])
   end function plate
+
+  ! the positions of the instants, in s: each interval's revolutions
+  ! cut into its own equal steps, the last at the end of the march
+  function instant_positions() result(position)
+    real(dp), allocatable :: position(:)
+    real(dp) :: revolution
+    integer :: i, m, n
+    revolution = 2.0_dp * pi / speed
+    allocate(position(num_instants))
+    position(1) = 0.0_dp
+    n = 1
+    do i = 1, num_intervals
+       do m = 1, turns(i) * steps(i)
+          position(n + m) = (real(sum(turns(1:i - 1)), dp) + real(m, dp) / real(steps(i), dp)) * revolution
+       end do
+       n = n + turns(i) * steps(i)
+    end do
+    position(num_instants) = revolutions * 2.0_dp * pi / speed
+  end function instant_positions
+
+  ! the family of a scheme of an order
+  function scheme_family(scheme, order) result(f)
+    character(len=*), intent(in) :: scheme
+    integer         , intent(in) :: order
+    type(family) :: f
+    select case (trim(scheme))
+    case ('bdf')
+       f = bdf(order)
+    case ('adams')
+       f = adams(order)
+    case default
+       f = dirk(order)
+    end select
+  end function scheme_family
+
+  ! the family of the step to instant i, of interval of its scheme and
+  ! order: near t = 0, where the i - 1 instants before it are fewer
+  ! than the scheme reads, at the order those instants admit
+  ! (lower_orders) or a DIRK of its order (dirk)
+  function step_family(i, of) result(f)
+    integer, intent(in) :: i, of
+    type(family) :: f
+    integer :: p
+    f = scheme_family(schemes(of), orders(of))
+    if (f % history_depth(1) <= i - 1) return
+    if (trim(start) == 'dirk') then
+       f = dirk(min(4, max(2, orders(of))))
+       return
+    end if
+    p = orders(of)
+    do while (p > 1)
+       p = p - 1
+       f = scheme_family(schemes(of), p)
+       if (f % history_depth(1) <= i - 1) return
+    end do
+  end function step_family
+
+  ! the chain of the march: the first instant alone, by dirk(2), which
+  ! takes no step and bears the initial data; then each step a block of
+  ! the family of its interval, or each revolution a block, after the
+  ! steps near t = 0 that start the march, each a block of its own
+  function marched_chain() result(march)
+    type(chain) :: march
+    type(family), allocatable :: families(:)
+    type(family) :: f
+    integer, allocatable :: first(:), of(:)
+    integer :: i, k, m, n, r, b
+    ! of(i), the interval of the step to instant i
+    allocate(of(num_instants))
+    of(1) = 1
+    n = 1
+    do k = 1, num_intervals
+       of(n + 1:n + turns(k) * steps(k)) = k
+       n = n + turns(k) * steps(k)
+    end do
+    families = [dirk(2)]
+    first    = [1]
+    if (trim(blocks) == 'steps') then
+       do i = 2, num_instants
+          families = [families, step_family(i, of(i))]
+          first    = [first, i]
+       end do
+    else
+       ! the steps near t = 0 whose scheme reads more instants than
+       ! precede them, each a block; then each revolution a block from
+       ! its first instant not yet solved
+       i = 2
+       do while (i <= num_instants)
+          f = scheme_family(schemes(of(i)), orders(of(i)))
+          if (f % history_depth(1) <= i - 1) exit
+          families = [families, step_family(i, of(i))]
+          first    = [first, i]
+          i = i + 1
+       end do
+       n = 1
+       do k = 1, num_intervals
+          do r = 1, turns(k)
+             b = n + (r - 1) * steps(k)
+             m = b + steps(k)
+             if (m >= i) then
+                families = [families, scheme_family(schemes(k), orders(k))]
+                first    = [first, max(i, b + 1)]
+             end if
+          end do
+          n = n + turns(k) * steps(k)
+       end do
+    end if
+    march = chain(families, from=first)
+  end function marched_chain
 
   ! a manifold over the time of the revolutions, with the region given,
   ! and with the strips the design coordinates, each at its setup

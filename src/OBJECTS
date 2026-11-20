@@ -78,6 +78,7 @@ operation_isogeometric.o \
 operation_diffusion.o \
 operation_gauss_seidel.o \
 operation_jacobi.o \
+operation_spanning_tree.o \
 operation_gmres.o \
 operation_elimination.o \
 operation_substructured.o \

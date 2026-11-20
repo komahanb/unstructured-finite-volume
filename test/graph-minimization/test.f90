@@ -315,6 +315,8 @@ program test_graph_minimization
   use operation_differential, only : differential_operator
   use operation_differential, only : laplacian, gradient
   use operation_jacobi   , only : jacobi
+  use operation_spanning_tree, only : spanning_tree
+  use util_tally, only : tally, linear_solves
   use operation_conjugate_gradient, only : conjugate_gradient
   use operation_gauss_seidel, only : gauss_seidel
   use operation_gmres    , only : gmres
@@ -363,6 +365,7 @@ program test_graph_minimization
   call check_residual_boundary(num_failures)
   call check_one_law_two_placements(num_failures)
   call check_connected_tuple(num_failures)
+  call check_spanning_tree(num_failures)
 
   write(*, '(a)') ' ============================================='
   if (num_failures == 0) then
@@ -1965,5 +1968,169 @@ contains
 
   end subroutine check_connected_tuple
 
+
+  !===================================================================!
+  ! THE SPANNING-TREE RELAXATION. A spring-mass-damper chain of n
+  ! masses, element e joining mass e - 1 to mass e and mass 0 the
+  ! ground, takes the backward Euler step of the incremental potential,
+  ! whose matrix is
+  !
+  !      A = M / dt^2 + B^T G B,    G = diag(k + eta / dt)
+  !
+  ! with B the incidence of the springs. Predicted before the runs:
+  !
+  !   1  on a chain, whose graph is a tree, nothing is dropped and T is
+  !      A: one sweep from zero is exact to rounding, symmetric or not
+  !   2  with a spring of stiffness beta k from every mass i to mass
+  !      i + 2, loops: support theory bounds the condition of T^-1 A
+  !      by 1 + sigma, independent of n, so that GMRES preconditioned
+  !      by one sweep takes about as many iterations at n = 1000 as at
+  !      n = 10000, fewer than 60 at dt = 100 and beta = 1; unpreconditioned,
+  !      it needs more than ten times as many at n = 1000
+  !   3  an operator of zero diagonal has no tree to eliminate, and the
+  !      relaxation reports it singular instead of dividing
+  !===================================================================!
+
+  subroutine check_spanning_tree(num_failures)
+
+    integer, intent(inout) :: num_failures
+
+    type(stencil)            :: a
+    type(spanning_tree)      :: sweep
+    type(gmres)              :: krylov, plain
+    type(solve_result)       :: outcome
+    type(tally), target      :: account
+    type(tally), pointer     :: counted
+    real(dp), allocatable    :: x(:), rhs(:)
+    real(dp)                 :: achieved
+    integer                  :: n, i, sizes(2), counts(2), plain_count
+    character(len=200)       :: label
+
+    ! 1. a chain, symmetric then unsymmetric: one sweep exact
+    n = 50
+    a = spring_steps(n, 1.0_dp, 0.0_dp)
+    sweep = spanning_tree(1)
+    call sweep % state(a, a % pattern, a % pattern % vertex_set(), n)
+    rhs = [(sin(0.37_dp * i), i = 1, n)]
+    allocate(x(n), source=0.0_dp)
+    call sweep % solve(rhs, x, achieved)
+    call report(achieved <= 1.0e-12_dp * norm2(rhs), &
+         & 'a chain is a tree: one sweep of the spanning-tree relaxation is exact', num_failures)
+
+    a = stencil([[(i, i = 1, n)], [(i, i = 2, n)], [(i, i = 1, n - 1)]], &
+         &      [[(i, i = 1, n)], [(i - 1, i = 2, n)], [(i + 1, i = 1, n - 1)]], &
+         &      [spread(2.5_dp, 1, n), spread(-1.5_dp, 1, n - 1), spread(-0.5_dp, 1, n - 1)], &
+         &      spread(0.0_dp, 1, n), 'upwinded chain')
+    call sweep % state(a, a % pattern, a % pattern % vertex_set(), n)
+    x = 0.0_dp
+    call sweep % solve(rhs, x, achieved)
+    call report(achieved <= 1.0e-12_dp * norm2(rhs), &
+         & '   and so is its sweep of an unsymmetric chain', num_failures)
+
+    ! 2. loops: GMRES preconditioned by one sweep, at two sizes; its
+    ! iterations within the cycles are the sweeps the tally counts, less
+    ! GMRES's own solve, and unpreconditioned at least the restart length
+    ! a cycle before the last
+    sizes = [1000, 10000]
+    allocate(krylov % preconditioner, source=spanning_tree(1))
+    krylov % tolerance = 1.0e-10_dp
+    do i = 1, 2
+       n = sizes(i)
+       a = spring_steps(n, 100.0_dp, 1.0_dp)
+       call krylov % state(a, a % pattern, a % pattern % vertex_set(), n)
+       deallocate(x)
+       allocate(x(n), source=0.0_dp)
+       rhs = [(sin(0.37_dp * i), i = 1, n)]
+       call account % open(0, ['solve'])
+       call account % enter(1)
+       counted => account
+       call krylov % bind_account(counted)
+       call krylov % solve(rhs, x, achieved)
+       call account % leave()
+       nullify(counted)
+       call krylov % bind_account(counted)
+       outcome = krylov % result()
+       counts(i) = nint(account % amount(1, 0, linear_solves)) - 1
+       if (.not. outcome % converged()) counts(i) = huge(1)
+    end do
+    plain % tolerance = 1.0e-10_dp
+    plain % max_iterations = 20000
+    n = sizes(1)
+    a = spring_steps(n, 100.0_dp, 1.0_dp)
+    call plain % state(a, a % pattern, a % pattern % vertex_set(), n)
+    deallocate(x)
+    allocate(x(n), source=0.0_dp)
+    rhs = [(sin(0.37_dp * i), i = 1, n)]
+    call plain % solve(rhs, x, achieved)
+    outcome = plain % result()
+    plain_count = (outcome % iterations - 1) * plain % restart
+    write(label, '(a,i0,a,i0,a,i0,a)') 'with loops, GMRES preconditioned by the tree takes ', counts(1), &
+         & ' and ', counts(2), ' iterations at n = 1000 and 10000; unpreconditioned more than ', plain_count
+    call report(maxval(counts) < 60 .and. real(counts(2), dp) <= 1.3_dp * counts(1) .and. &
+         & plain_count > 10 * counts(1), trim(label), num_failures)
+
+    ! 3. a zero diagonal: singular, reported
+    a = stencil([1, 2], [2, 1], [1.0_dp, 1.0_dp], [0.0_dp, 0.0_dp], 'zero diagonal')
+    sweep = spanning_tree(1)
+    call sweep % state(a, a % pattern, a % pattern % vertex_set(), 2)
+    deallocate(x)
+    allocate(x(2), source=0.0_dp)
+    call sweep % solve([1.0_dp, 1.0_dp], x, achieved)
+    outcome = sweep % result()
+    call report(outcome % failed() .and. all(x == 0.0_dp), &
+         & 'an operator of zero diagonal is reported singular, the unknown unchanged', num_failures)
+
+  end subroutine check_spanning_tree
+
+  !===================================================================!
+  ! Returns the matrix of the backward Euler step of a spring-mass-
+  ! damper chain of n masses, the step dt, with a spring of stiffness
+  ! beta k from every mass i to mass i + 2 where beta is positive. The
+  ! masses, stiffnesses and dampers vary along the chain between 0.5
+  ! and 2, the dampers a twentieth of the springs.
+  !===================================================================!
+
+  function spring_steps(n, dt, beta) result(a)
+
+    integer , intent(in) :: n
+    real(dp), intent(in) :: dt, beta
+    type(stencil)        :: a
+
+    real(dp), allocatable :: diagonal(:), weights(:)
+    integer , allocatable :: rows(:), columns(:)
+    real(dp)              :: g
+    integer               :: e, i, m
+
+    diagonal = [(1.25_dp + 0.75_dp * cos(0.7_dp * i), i = 1, n)] / dt**2
+    allocate(rows(4 * n), columns(4 * n), weights(4 * n))
+    m = 0
+    do e = 1, n
+       g = (1.25_dp + 0.75_dp * sin(1.3_dp * e)) * (1.0_dp + 0.05_dp / dt)
+       diagonal(e) = diagonal(e) + g
+       if (e == 1) cycle
+       diagonal(e - 1) = diagonal(e - 1) + g
+       rows(m + 1 : m + 2)    = [e, e - 1]
+       columns(m + 1 : m + 2) = [e - 1, e]
+       weights(m + 1 : m + 2) = -g
+       m = m + 2
+    end do
+    if (beta > 0.0_dp) then
+       do i = 1, n - 2
+          g = beta * (1.25_dp + 0.75_dp * sin(2.1_dp * i)) * (1.0_dp + 0.05_dp / dt)
+          diagonal(i) = diagonal(i) + g
+          diagonal(i + 2) = diagonal(i + 2) + g
+          rows(m + 1 : m + 2)    = [i + 2, i]
+          columns(m + 1 : m + 2) = [i, i + 2]
+          weights(m + 1 : m + 2) = -g
+          m = m + 2
+       end do
+    end if
+    rows    = rows(1:m)
+    columns = columns(1:m)
+    weights = weights(1:m)
+    a = stencil([rows, [(i, i = 1, n)]], [columns, [(i, i = 1, n)]], [weights, diagonal], &
+         & spread(0.0_dp, 1, n), 'spring-mass-damper step')
+
+  end function spring_steps
 
 end program test_graph_minimization

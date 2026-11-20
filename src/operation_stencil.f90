@@ -52,7 +52,6 @@ module operation_stencil
   use field_stored        , only : stored_field, typed_field_domain
   use view_directed_stored, only : stored_directed_graph
   use graph_fractal       , only : graph
-  use relation_binary     , only : group_by_key
   use relation_correspondence, only : correspondence, many_to_one, many_to_many, distinct, compose
 
   implicit none
@@ -779,18 +778,19 @@ contains
 
   !===================================================================!
   ! Combines duplicate (row, column) entries of a weighted triple list:
-  ! a matrix has one entry per pair, so equal pairs sum. Two stable
-  ! groupings (by column, then by row) place equal pairs adjacent; one
-  ! pass merges them. Used wherever triples are produced with repeats,
-  ! a sparse product's emitted terms, a Galerkin coarsening's
-  ! aggregated edges, before they become a stencil.
+  ! a matrix has one entry per pair, so equal pairs sum. The entries
+  ! ordered by column, stably, are listed on their pairs from column to
+  ! row, and each summed onto its distinct pair (the template's
+  ! distinct), whose order, by row and first appearance, is by row and
+  ! then by column. Used wherever triples are produced with repeats, a
+  ! sparse product's emitted terms, a Galerkin coarsening's aggregated
+  ! edges, before they become a stencil.
   !
   !      given      (2,1,a)   (1,2,b)   (2,1,c)
-  !      grouped    (1,2,b)   (2,1,a)   (2,1,c)      by row, then column
-  !      merged     (1,2,b)   (2,1,a+c)
+  !      combined   (1,2,b)   (2,1,a+c)              by row, then column
   !===================================================================!
 
-  pure subroutine combine_triples(nrows, ncols, r, c, w, rows, cols, weights)
+  subroutine combine_triples(nrows, ncols, r, c, w, rows, cols, weights)
 
     integer              , intent(in)  :: nrows, ncols
     integer              , intent(in)  :: r(:), c(:)
@@ -799,46 +799,18 @@ contains
     integer , allocatable, intent(out) :: cols(:)
     real(dp), allocatable, intent(out) :: weights(:)
 
-    integer, allocatable :: identity(:), ptr(:), by_c(:), by_rc(:)
-    integer              :: j, n, m
+    type(many_to_one)    :: by_column, onto
+    type(many_to_many)   :: unique
+    integer, allocatable :: sorted(:)
+    integer              :: j
 
-    n = size(r)
-
-    allocate(identity(n))
-    identity = [(j, j = 1, n)]
-    call group_by_key(ncols, c, identity, ptr, by_c)
-
-    block
-      integer, allocatable :: rkey(:), order(:)
-      allocate(rkey(n))
-      do j = 1, n
-         rkey(j) = r(by_c(j))
-      end do
-      call group_by_key(nrows, rkey, identity, ptr, order)
-      allocate(by_rc(n))
-      do j = 1, n
-         by_rc(j) = by_c(order(j))
-      end do
-    end block
-
-    allocate(rows(n), cols(n), weights(n))
-    m = 0
-    do j = 1, n
-       if (m > 0) then
-          if (rows(m) == r(by_rc(j)) .and. cols(m) == c(by_rc(j))) then
-             weights(m) = weights(m) + w(by_rc(j))
-             cycle
-          end if
-       end if
-       m = m + 1
-       rows(m)    = r(by_rc(j))
-       cols(m)    = c(by_rc(j))
-       weights(m) = w(by_rc(j))
-    end do
-
-    rows    = rows(1:m)
-    cols    = cols(1:m)
-    weights = weights(1:m)
+    by_column = many_to_one(of=c, from=size(c), to=ncols)
+    sorted    = by_column % source_at([(j, j = 1, size(c))])
+    call distinct(many_to_many(of=reshape([c(sorted), r(sorted)], [2, size(sorted)], order=[2, 1]), &
+         & from=ncols, to=nrows), unique, onto)
+    weights = onto % sum(w(sorted))
+    cols    = unique % pair_sources()
+    rows    = unique % pair_targets()
 
   end subroutine combine_triples
 

@@ -115,6 +115,7 @@ module relation_binary
   use relation_finitary     , only : relation
   use map_set               , only : set_map
   use map_set_representation, only : set_representation
+  use relation_correspondence, only : many_to_one
 
   implicit none
 
@@ -826,12 +827,10 @@ contains
   !===================================================================!
   ! Groups a finite family of (key, value) pairs by key: the fibres of
   ! a stored binary relation over one slot, as the compressed rows
-  ! ptr(k) .. ptr(k+1)-1 into grouped(:). One counting pass, one prefix
-  ! sum, one scatter, stable, so input order is retained within each
-  ! key. A key outside 1..nkeys is skipped: a pair with no key belongs
-  ! to no fibre. This is the one grouping kernel in the codebase; CSR
-  ! builds, incidence lists, padded transposes, and triple combination
-  ! are its callers.
+  ! ptr(k) .. ptr(k+1)-1 into grouped(:): the fibres of the template's
+  ! many-to-one onto the keys (relation_correspondence), stable, so
+  ! input order is retained within each key. A key outside 1..nkeys is
+  ! skipped: a pair with no key belongs to no fibre.
   !
   !      keys      2  1  2  3            ptr       1   2      4   5
   !      values    a  b  c  d    -->     grouped   b | a  c | d
@@ -846,32 +845,18 @@ contains
     integer, allocatable, intent(out) :: ptr(:)
     integer, allocatable, intent(out) :: grouped(:)
 
-    integer, allocatable :: cursor(:)
-    integer              :: j, k, n
+    type(many_to_one)    :: by_key
+    logical, allocatable :: keyed(:)
+    integer, allocatable :: keyed_values(:)
+    integer              :: k
 
-    allocate(ptr(nkeys + 1))
-    ptr = 0
-    do j = 1, size(keys)
-       if (keys(j) >= 1 .and. keys(j) <= nkeys) then
-          ptr(keys(j) + 1) = ptr(keys(j) + 1) + 1
-       end if
-    end do
-
-    ptr(1) = 1
-    do k = 1, nkeys
-       ptr(k + 1) = ptr(k + 1) + ptr(k)
-    end do
-
-    n = ptr(nkeys + 1) - 1
-    allocate(grouped(max(n, 0)))
-    allocate(cursor(nkeys))
-    cursor = ptr(1:nkeys)
-    do j = 1, size(keys)
-       if (keys(j) >= 1 .and. keys(j) <= nkeys) then
-          grouped(cursor(keys(j))) = values(j)
-          cursor(keys(j)) = cursor(keys(j)) + 1
-       end if
-    end do
+    ! The pairs with a key, each onto its key: the fibres in key order,
+    ! the sources of each in the order given
+    keyed       = keys >= 1 .and. keys <= nkeys
+    keyed_values = pack(values, keyed)
+    by_key      = many_to_one(of=pack(keys, keyed), from=size(keyed_values), to=nkeys)
+    ptr         = by_key % preimage_first([(k, k = 1, nkeys + 1)])
+    grouped     = keyed_values(by_key % source_at([(k, k = 1, size(keyed_values))]))
 
   end subroutine group_by_key
 

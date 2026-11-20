@@ -71,7 +71,7 @@
 module util_factorisation
 
   use util_precision         , only : dp
-  use relation_correspondence, only : many_to_one, many_to_many, distinct
+  use relation_correspondence, only : correspondence, many_to_one, many_to_many, distinct
 
   implicit none
 
@@ -111,9 +111,11 @@ module util_factorisation
 
      ! From its entries: the entries below the diagonal blocks, pairs
      ! from their columns to their rows of the permuted matrix, ordered
-     ! by row, and their values
-     type(many_to_many)   , private :: lower
-     real(dp), allocatable, private :: lower_value(:)
+     ! by row, and their values; upper, its converse, along which the
+     ! transpose is swept
+     type(many_to_many)                , private :: lower
+     class(correspondence), allocatable, private :: upper
+     real(dp)             , allocatable, private :: lower_value(:)
 
    contains
 
@@ -400,6 +402,8 @@ contains
     end do
     this % lower       = many_to_many(of=reshape([lower_column(1:k), lower_row(1:k)], [2, k], order=[2, 1]), from=n, to=n)
     this % lower_value = lower_value(1:k)
+    if (allocated(this % upper)) deallocate(this % upper)
+    allocate(this % upper, source=this % lower % converse())
 
   end subroutine factorise_entries
 
@@ -479,8 +483,13 @@ contains
           associate (first => this % block_first(k), last => this % block_first(k + 1) - 1)
             if (allocated(this % lower_value)) then
                ! From its entries, each row of the block less the entries
-               ! below the blocks times the unknowns solved before it
-               if (.not. transposed) call this % lower % sweep(weights=less, values=y, order=[(i, i = first, last)])
+               ! below the blocks times the unknowns solved before it,
+               ! along the converse against the transpose
+               if (transposed) then
+                  call this % upper % sweep(weights=less, values=y, order=[(i, i = first, last)])
+               else
+                  call this % lower % sweep(weights=less, values=y, order=[(i, i = first, last)])
+               end if
             else if (transposed) then
                if (last < n) y(first:last) = y(first:last) - matmul(y(last + 1:n), this % lu(last + 1:n, first:last))
             else
@@ -488,15 +497,6 @@ contains
             end if
             call this % diagonal(k) % substituted(y(first:last), part(first:last), transposed)
             y(first:last) = part(first:last)
-            ! Against the transpose, from its entries, the block solved
-            ! less from the right sides of the blocks before it
-            if (allocated(this % lower_value) .and. transposed) then
-               do i = first, last
-                  do j = this % lower % preimage_first(i), this % lower % preimage_first(i + 1) - 1
-                     y(this % lower % source_at(j)) = y(this % lower % source_at(j)) + less(this % lower % pair_at(j)) * y(i)
-                  end do
-               end do
-            end if
           end associate
        end do
        x(this % permutation) = y

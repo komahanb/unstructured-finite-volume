@@ -64,7 +64,7 @@ module operation_lagrangian
   use view_directed_stored              , only : stored_directed_graph
   use field_calculus                    , only : field, FIELD_REAL
   use field_stored                      , only : stored_field, typed_field_domain
-  use operation_stencil                 , only : stencil, combine_triples
+  use operation_stencil                 , only : stencil
   use operation_expression              , only : expression, euler_lagrange, multiplier, constant, jet_form, represented_component
   use operation_expression              , only : flux_form, coefficient_form, on_domain, paired
   use operation_expression              , only : operator(+), operator(-), operator(*), unknown, partial_derivative

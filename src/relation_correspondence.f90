@@ -152,6 +152,7 @@ module relation_correspondence
      procedure :: preimage
      procedure :: multiplicity
      procedure :: preimage_first
+     procedure :: acyclic_order
      procedure :: source_at
      procedure :: pair_at
 
@@ -453,6 +454,56 @@ contains
     members = this % source_order(this % pair_start(member) : this % pair_start(member + 1) - 1)
 
   end function preimage
+
+  !===================================================================!
+  ! Returns the members in an order in which each follows every source
+  ! it reads, of a correspondence whose sources and targets are one
+  ! set: the order of a sweep. A member is placed once its pairs are
+  ! all met (Kahn), so that the members of a cycle are never placed and
+  ! the order is then shorter than the set
+  !
+  !      pairs   1 -> 3   2 -> 3   3 -> 4        order   1 2 3 4
+  !===================================================================!
+
+  function acyclic_order(this) result(order)
+
+    class(correspondence), intent(in)  :: this
+    integer              , allocatable :: order(:)
+
+    class(correspondence), allocatable :: readers
+    integer              , allocatable :: pending(:), reading(:)
+    integer                            :: m, j, placed, at
+
+    if (this % sources /= this % targets) error stop 'correspondence: an order of one set, its sources its targets'
+
+    ! The pairs each member waits on, and the members waiting on none
+    allocate(readers, source=this % converse())
+    pending = [(this % multiplicity(m), m = 1, this % targets)]
+    allocate(order(this % targets))
+    placed = 0
+    do m = 1, this % targets
+       if (pending(m) == 0) then
+          placed = placed + 1
+          order(placed) = m
+       end if
+    end do
+
+    ! Each member placed meets one pair of every member that reads it
+    at = 0
+    do while (at < placed)
+       at = at + 1
+       reading = readers % preimage(order(at))
+       do j = 1, size(reading)
+          pending(reading(j)) = pending(reading(j)) - 1
+          if (pending(reading(j)) == 0) then
+             placed = placed + 1
+             order(placed) = reading(j)
+          end if
+       end do
+    end do
+    order = order(1:placed)
+
+  end function acyclic_order
 
   !===================================================================!
   ! Returns the multiplicity of a target, the number of its pairs

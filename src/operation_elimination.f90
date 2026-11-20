@@ -65,7 +65,7 @@ module operation_elimination
   use util_tally          , only : tally
   use operation_stencil   , only : stencil
   use field_stored        , only : stored_field
-  use relation_correspondence, only : many_to_one
+  use relation_correspondence, only : many_to_one, many_to_many
 
   implicit none
 
@@ -162,10 +162,11 @@ module operation_elimination
      ! along which each is applied as copy, product and sum
      type(many_to_one), private :: ke_columns, ke_rows, ek_columns, ek_rows
 
-     ! N by row: the eliminated unknowns each eliminated row reads,
-     ! first_n(e) to first_n(e + 1) - 1, and the substitution order;
-     ! every eliminated row is read divided by its diagonal
-     integer , allocatable, private :: first_n(:), n_column(:), order(:)
+     ! N as pairs from the eliminated unknown read to the eliminated row
+     ! reading it, a weight a pair, and the substitution order; every
+     ! eliminated row is read divided by its diagonal
+     type(many_to_many)   , private :: reads
+     integer , allocatable, private :: order(:)
      real(dp), allocatable, private :: n_weight(:), diagonal(:)
 
    contains
@@ -410,16 +411,12 @@ contains
     this % ek_column     = position(pack(columns, block == 3))
     this % ek_weight     = pack(weights, block == 3) / this % diagonal(this % ek_row)
     n_row                = position(pack(rows, block == 4))
-    this % n_column      = position(pack(columns, block == 4))
+    this % reads         = many_to_many(of=reshape([position(pack(columns, block == 4)), n_row], [2, nn], order=[2, 1]), &
+         &                              from=ne, to=ne)
     this % n_weight      = pack(weights, block == 4) / this % diagonal(n_row)
     deallocate(rows, columns, weights, block)
 
-    ! N and J_EK by row
-    onto            = many_to_one(of=n_row, from=nn, to=ne)
-    this % first_n  = onto % preimage_first([(e, e = 1, ne + 1)])
-    by_row          = onto % source_at([(e, e = 1, nn)])
-    this % n_column = this % n_column(by_row)
-    this % n_weight = this % n_weight(by_row)
+    ! J_EK by row
     onto     = many_to_one(of=this % ek_row, from=nek, to=ne)
     first_ek = onto % preimage_first([(e, e = 1, ne + 1)])
     by_row   = onto % source_at([(e, e = 1, nek)])
@@ -429,7 +426,10 @@ contains
     this % ek_rows    = many_to_one(of=this % ek_row, from=nek, to=ne)
 
     ! The substitution order: a row after every eliminated row it reads
-    call ordered(ne, this % first_n, this % n_column, this % order)
+    this % order = this % reads % acyclic_order()
+    if (size(this % order) /= ne) then
+       error stop 'elimination: the eliminated rows read one another in a cycle; state one of their kinds as rows'
+    end if
 
     ! M = (I + N)^-1 J_EK row by row in the substitution order, then the
     ! complement J_KK - J_KE M row by row over K, each within the
@@ -506,10 +506,10 @@ contains
        do j = first_ek(e), first_ek(e + 1) - 1
           call accumulated(this % ek_column(ek_by_row(j)), this % ek_weight(ek_by_row(j)))
        end do
-       do j = this % first_n(e), this % first_n(e + 1) - 1
-          c = this % n_column(j)
+       do j = this % reads % preimage_first(e), this % reads % preimage_first(e + 1) - 1
+          c = this % reads % source_at(j)
           do k = first_m(c), first_m(c) + count_m(c) - 1
-             call accumulated(m_column(k), -this % n_weight(j) * m_weight(k))
+             call accumulated(m_column(k), -this % n_weight(this % reads % pair_at(j)) * m_weight(k))
           end do
        end do
        ! The coefficients stored are the nonzero ones: counted exactly
@@ -855,68 +855,11 @@ contains
     if (allocated(this % eliminated_at)) deallocate(this % eliminated_at)
     if (allocated(this % ke_row))        deallocate(this % ke_row, this % ke_column, this % ke_weight)
     if (allocated(this % ek_row))        deallocate(this % ek_row, this % ek_column, this % ek_weight)
-    if (allocated(this % first_n))       deallocate(this % first_n)
-    if (allocated(this % n_column))      deallocate(this % n_column, this % n_weight)
+    if (allocated(this % n_weight))      deallocate(this % n_weight)
     if (allocated(this % order))         deallocate(this % order)
     if (allocated(this % diagonal))      deallocate(this % diagonal)
 
   end subroutine clear_partition
-
-  !===================================================================!
-  ! Returns an order of the eliminated rows with every row after the
-  ! rows it reads: rows reading none first, each row released once all
-  ! it reads are ordered. A cycle leaves rows unordered, and is refused.
-  !
-  !      pending(e)     the rows e reads that are not yet ordered
-  !      order          a queue: each row placed releases its readers
-  !===================================================================!
-
-  pure subroutine ordered(ne, first_n, n_column, order)
-
-    integer             , intent(in)  :: ne, first_n(:), n_column(:)
-    integer, allocatable, intent(out) :: order(:)
-
-    integer, allocatable :: pending(:), readers_first(:), readers(:), reads(:)
-    type(many_to_one)    :: onto
-    integer              :: e, j, placed, at, c
-
-    allocate(order(ne), pending(ne), reads(size(n_column)))
-    do e = 1, ne
-       pending(e) = first_n(e + 1) - first_n(e)
-    end do
-    ! The readers of every eliminated row, by the row read
-    do e = 1, ne
-       reads(first_n(e):first_n(e + 1) - 1) = e
-    end do
-    onto          = many_to_one(of=n_column, from=size(n_column), to=ne)
-    readers_first = onto % preimage_first([(j, j = 1, ne + 1)])
-    readers       = onto % source_at([(j, j = 1, size(n_column))])
-    placed = 0
-    do e = 1, ne
-       if (pending(e) == 0) then
-          placed = placed + 1
-          order(placed) = e
-       end if
-    end do
-    at = 0
-    do while (at < placed)
-       at = at + 1
-       c = order(at)
-       do j = readers_first(c), readers_first(c + 1) - 1
-          e = reads(readers(j))
-          pending(e) = pending(e) - 1
-          if (pending(e) == 0) then
-             placed = placed + 1
-             order(placed) = e
-          end if
-       end do
-    end do
-    if (placed /= ne) then
-       error stop 'elimination: placed is below ne - the eliminated rows read one another in &
-            &a cycle; state one of their kinds as rows'
-    end if
-
-  end subroutine ordered
 
   !===================================================================!
   ! Substitutes y <- (I + N)^-1 y in the stored order: each row less
@@ -928,14 +871,7 @@ contains
     class(elimination), intent(in)    :: this
     real(dp)          , intent(inout) :: y(:)
 
-    integer :: i, e, j
-
-    do i = 1, size(this % order)
-       e = this % order(i)
-       do j = this % first_n(e), this % first_n(e + 1) - 1
-          y(e) = y(e) - this % n_weight(j) * y(this % n_column(j))
-       end do
-    end do
+    call this % reads % sweep(weights=-this % n_weight, values=y, order=this % order)
 
   end subroutine substituted
 

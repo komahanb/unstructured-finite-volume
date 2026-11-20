@@ -291,13 +291,17 @@ contains
 
   !===================================================================!
   ! Returns F2C: a cell contains a face when the cell contains every
-  ! one of the face's vertices; the candidates are the cells incident
-  ! to the face's first vertex (V2C supplies them), so the search is
-  ! local. At most two cells contain a face; exactly one means a
-  ! boundary face. A face with no cell stops the program.
+  ! one of the face's vertices. The paths from a cell through its
+  ! vertices to the faces at them are the template's compose of the
+  ! cells' vertices with the converse of the faces' vertices; summed
+  ! onto their distinct pairs, a cell's paths to a face count the
+  ! vertices they share, and the cell contains the face when that count
+  ! is the face's. The cells of each face in ascending order. At most
+  ! two cells contain a face; exactly one means a boundary face. A face
+  ! with no cell stops the program.
   !===================================================================!
 
-  pure subroutine derive_face_cells(num_faces, face_vertices, &
+  subroutine derive_face_cells(num_faces, face_vertices, &
        & num_face_vertices, cell_vertices, num_cell_vertices, &
        & num_points, face_cells, num_face_cells)
 
@@ -310,38 +314,42 @@ contains
     integer, allocatable, intent(out) :: face_cells(:,:)
     integer, allocatable, intent(out) :: num_face_cells(:)
 
-    type(many_to_one)    :: at_vertices
-    integer, allocatable :: incident(:)
-    integer              :: icell, iface, k, iv, c, v
-    logical              :: contains_all
+    type(many_to_many)                 :: cell_vertex, face_vertex, paths, unique
+    class(correspondence), allocatable :: vertex_face
+    type(many_to_one)                  :: onto
+    real(dp), allocatable              :: shared(:)
+    integer , allocatable              :: cells(:), faces(:), first_pair(:), second_pair(:)
+    integer , allocatable              :: pair_face(:), pair_cell(:)
+    integer                            :: c, f, k, iface
 
     allocate(num_face_cells(num_faces))
     allocate(face_cells(2, num_faces))
     num_face_cells = 0
     face_cells     = 0
 
-    ! The cell of each incidence, and the incidences of each vertex, in
-    ! the order of the cells
-    incident    = [((c, k = 1, num_cell_vertices(c)), c = 1, size(num_cell_vertices))]
-    at_vertices = many_to_one(of=[(cell_vertices(1:num_cell_vertices(c), c), c = 1, size(num_cell_vertices))], &
-         & from=size(incident), to=num_points)
+    ! The cells' vertices and the faces' vertices, as pairs
+    cells       = [((c, k = 1, num_cell_vertices(c)), c = 1, size(num_cell_vertices))]
+    cell_vertex = many_to_many(of=reshape([cells, [(cell_vertices(1:num_cell_vertices(c), c), &
+         & c = 1, size(num_cell_vertices))]], [2, size(cells)], order=[2, 1]), &
+         & from=size(num_cell_vertices), to=num_points)
+    faces       = [((f, k = 1, num_face_vertices(f)), f = 1, num_faces)]
+    face_vertex = many_to_many(of=reshape([faces, [(face_vertices(1:num_face_vertices(f), f), &
+         & f = 1, num_faces)]], [2, size(faces)], order=[2, 1]), from=num_faces, to=num_points)
+    allocate(vertex_face, source=face_vertex % converse())
 
-    do iface = 1, num_faces
-       v = face_vertices(1, iface)
-       do k = at_vertices % preimage_first(v), at_vertices % preimage_first(v + 1) - 1
-          icell = incident(at_vertices % source_at(k))
-          contains_all = .true.
-          do iv = 1, num_face_vertices(iface)
-             if (.not. any(cell_vertices(1:num_cell_vertices(icell), icell) &
-                  &        .eq. face_vertices(iv, iface))) then
-                contains_all = .false.
-                exit
-             end if
-          end do
-          if (.not. contains_all) cycle
-          num_face_cells(iface) = num_face_cells(iface) + 1
-          face_cells(num_face_cells(iface), iface) = icell
-       end do
+    ! The vertices each cell shares with each face, the faces' fibres in
+    ! the order of the cells
+    call compose(cell_vertex, vertex_face, paths, first_pair, second_pair)
+    call distinct(paths, unique, onto)
+    shared = onto % sum(spread(1.0_dp, 1, paths % count()))
+
+    pair_face = unique % pair_targets()
+    pair_cell = unique % pair_sources()
+    do k = 1, size(pair_face)
+       iface = pair_face(k)
+       if (nint(shared(k)) /= num_face_vertices(iface)) cycle
+       num_face_cells(iface) = num_face_cells(iface) + 1
+       face_cells(num_face_cells(iface), iface) = pair_cell(k)
     end do
 
     if (minval(num_face_cells) .lt. 1) then

@@ -173,17 +173,14 @@
 !                   on manifolds of its own and marched in turn, in
 !                   this order, one at least
 !      rod_amplitude the three amplitudes of custom, in m, 0.05 each
-!   march, cut into one to four intervals in turn, each of its own
-!   revolutions, steps and scheme
-!      revolutions  of the hub in the first interval, 1
-!      steps        per revolution in the first interval, 360
-!      scheme       of the first interval: bdf (by default), adams
-!                   or dirk
-!      order        of that scheme, 2: bdf of 1 to 6, adams of 1 to
-!                   6 and dirk of 2 to 4
-!      scheme_<k>   of interval k of 2 to 4, none (by default), bdf,
-!                   adams or dirk, with its revolutions_<k>, steps_<k>
-!                   and order_<k>; an interval follows the one before
+!   march, cut into intervals in turn, each of its own scheme, order,
+!   revolutions and steps
+!      intervals    a row each, as many as the march has: its scheme,
+!                   bdf, adams or dirk; the order of the scheme, bdf
+!                   and adams of 1 to 6 and dirk of 2 to 4; the
+!                   revolutions of the hub; and the steps a revolution.
+!                   Each follows the one before it; by default one,
+!                   bdf 2 1 360
 !      start        the instants near t = 0 whose history is shorter
 !                   than their scheme reads: lower_orders (by
 !                   default), the scheme at the order the history
@@ -601,12 +598,12 @@ program rotorcraft_dynamics
   ! amplitudes of the custom scenario; the material of the blades
   real(dp) :: speed, rod_rate, rod_amplitude(3), density, modulus, poisson
 
-  ! the march's intervals in turn, each of its revolutions, its steps a
-  ! revolution, its scheme and its order, each entry's name ending in
-  ! its interval's suffix; and the start of the march
-  character(len=8), parameter :: suffix(4) = [character(len=8) :: '', '_2', '_3', '_4']
-  character(len=12)  :: schemes(4), start
-  integer            :: turns(4), steps(4), orders(4), num_intervals
+  ! the march's intervals in turn, each of its scheme, its order, its
+  ! revolutions and its steps a revolution; and the start of the march
+  character(len=32), allocatable :: schemes(:)
+  character(len=12)              :: start
+  integer          , allocatable :: turns(:), steps(:), orders(:)
+  integer                        :: num_intervals
 
   type(discrete_manifold) :: time_h
   type(discrete_residual)   :: R_h(size(scenario))
@@ -647,9 +644,11 @@ program rotorcraft_dynamics
           &solid', low=0, applies='blade_' // trim(azimuth(k - 1)) // '=beam|plate|solid')
   end do
   call setup % declare('span_points', 'blades', 9, 'the points of a flexible blade along its span; by &
-       &isogeometric, span_points - 1 spans', low=2)
-  call setup % declare('chord_cells', 'blades', 2, 'the cells across the chord of a plate or a solid', low=1)
-  call setup % declare('thickness_cells', 'blades', 1, 'the cells through the thickness of a solid', low=1)
+       &isogeometric, span_points - 1 spans', low=2, applies=any_blade('beam|plate|solid'))
+  call setup % declare('chord_cells', 'blades', 2, 'the cells across the chord of a plate or a solid', low=1, &
+       & applies=any_blade('plate|solid'))
+  call setup % declare('thickness_cells', 'blades', 1, 'the cells through the thickness of a solid', low=1, &
+       & applies=any_blade('solid'))
   call setup % declare('thickness', 'blades', reshape([0.02_dp], [1, 1]), 'the thickness in m, each above &
        &zero: its first point for a rigid blade and a solid; its k-th point begins strip k of every beam and &
        &plate, a strip beyond its points at 0.02', &
@@ -671,26 +670,14 @@ program rotorcraft_dynamics
   call setup % declare('rod_amplitude', 'scenarios', reshape([0.05_dp, 0.05_dp, 0.05_dp], [1, 3]), 'the &
        &amplitudes of the push rods at 90, 180 and 270 degrees in the custom scenario, in m', &
        & low=[-huge(1.0_dp)], high=[huge(1.0_dp)], least=3, most=3, applies='custom=yes')
-  call setup % declare('revolutions', 'march', 1, 'the revolutions of the hub in the first interval of the &
-       &march', low=1)
-  call setup % declare('steps', 'march', 360, 'the steps a revolution in the first interval', low=1)
-  call setup % declare('scheme', 'march', 'bdf', [character(len=5) :: 'bdf', 'adams', 'dirk'], 'the scheme &
-       &of the first interval: the backward differences, Adams-Moulton, or a diagonally implicit Runge-Kutta &
-       &tableau, stiffly accurate')
-  call setup % declare('order', 'march', 2, 'the order of the scheme of the first interval: bdf and adams of &
-       &1 to 6, dirk of 2 to 4', low=1, high=6)
-  do k = 2, 4
-     call setup % declare('scheme' // trim(suffix(k)), 'march', 'none', [character(len=5) :: 'none', 'bdf', &
-          & 'adams', 'dirk'], 'the scheme of interval ' // achar(iachar('0') + k) // ' of the march, after &
-          &the one before it; none, no such interval')
-     call setup % declare('revolutions' // trim(suffix(k)), 'march', 1, 'the revolutions of the hub in &
-          &interval ' // achar(iachar('0') + k), low=1, applies='scheme' // trim(suffix(k)) // &
-          & '=bdf|adams|dirk')
-     call setup % declare('steps' // trim(suffix(k)), 'march', 360, 'the steps a revolution in interval ' &
-          & // achar(iachar('0') + k), low=1, applies='scheme' // trim(suffix(k)) // '=bdf|adams|dirk')
-     call setup % declare('order' // trim(suffix(k)), 'march', 2, 'the order of the scheme of interval ' // &
-          & achar(iachar('0') + k), low=1, high=6, applies='scheme' // trim(suffix(k)) // '=bdf|adams|dirk')
-  end do
+  call setup % declare('intervals', 'march', 'bdf 2 1 360', 'the intervals of the march in turn, a row each: &
+       &its scheme, the backward differences, Adams-Moulton, or a diagonally implicit Runge-Kutta tableau, stiffly &
+       &accurate; the order of the scheme, bdf and adams of 1 to 6, dirk of 2 to 4; the revolutions of the hub; &
+       &and the steps a revolution. Each follows the one before it', &
+       & columns=[character(len=12) :: 'scheme', 'order', 'revolutions', 'steps'], &
+       & choices=[character(len=16) :: 'bdf|adams|dirk', '', '', ''], &
+       & low=[0.0_dp, 1.0_dp, 1.0_dp, 1.0_dp], high=[0.0_dp, 6.0_dp, huge(1.0_dp), huge(1.0_dp)], &
+       & least=1, most=100, whole=[.false., .true., .true., .true.])
   call setup % declare('start', 'march', 'lower_orders', [character(len=12) :: 'lower_orders', 'dirk'], 'the &
        &instants near t = 0 whose history is shorter than their scheme reads. lower_orders: the scheme at the &
        &order the history admits, bdf(1) then bdf(2) for bdf(2). dirk: a DIRK of the scheme''s order, at least &
@@ -733,24 +720,26 @@ program rotorcraft_dynamics
   call setup % declare('gmres_tolerance', 'solver', 1.0e-10_dp, 'the tolerance of GMRES, relative to its first &
        &residual', low=0.0_dp, open_low=.true., applies='blocks=revolutions')
   call setup % declare('yield', 'functions', 350.0e6_dp, 'the yield stress, in Pa', low=0.0_dp, &
-       & open_low=.true.)
+       & open_low=.true., applies=any_blade('beam|plate|solid'))
   call setup % declare('ks_bound', 'functions', 0.25_dp, 'the bound of the von Mises ratio: the failure index &
        &is the ratio''s square over its square, its smooth maximum at most one where the stress is within &
-       &its bound', low=0.0_dp, open_low=.true.)
+       &its bound', low=0.0_dp, open_low=.true., applies=any_blade('beam|plate|solid'))
   call setup % declare('ks_weight', 'functions', 100.0_dp, 'the weight of the smooth maximum of the failure &
-       &index, which tends to the largest index as the weight grows', low=0.0_dp, open_low=.true.)
+       &index, which tends to the largest index as the weight grows', low=0.0_dp, open_low=.true., &
+       & applies=any_blade('beam|plate|solid'))
   call setup % declare('strips', 'design', 1, 'the strips of each beam''s and plate''s span, the thickness of &
-       &each a design coordinate; 1, the uniform blade, one thickness over the span', low=1, high=48)
+       &each a design coordinate; 1, the uniform blade, one thickness over the span', low=1, high=48, &
+       & applies=any_blade('beam|plate'))
   call setup % declare('each_blade', 'design', 'no', [character(len=3) :: 'no', 'yes'], 'with strips, no: the &
        &beams and the plates share their strips; yes: each has its own, and each flexible blade''s smooth &
-       &maximum is reported and, to optimize, bounded alone')
+       &maximum is reported and, to optimize, bounded alone', applies=any_blade('beam|plate'))
   call setup % declare('study', 'design', 'physics', [character(len=12) :: 'physics', 'sensitivity', &
        & 'optimization'], 'what is attached to the laws: physics, the laws alone, each strip''s thickness &
        &pinned at its value; sensitivity, the pins kept and the functions attached, the multiplier of each pin &
        &the derivative of the mass and of the smooth maximum along its thickness; optimization, the pins &
        &removed and the mass attached as the objective, the stress within its bound in each scenario, each &
        &strip within the least and the greatest thickness and adjacent strips of a blade at most smoothness &
-       &apart; sensitivity and optimization read the strips of a beam or a plate')
+       &apart; sensitivity and optimization read the strips of a beam or a plate', applies=any_blade('beam|plate'))
   call setup % declare('least_thickness', 'design', 0.01_dp, 'the least thickness of a strip, in m', &
        & low=0.0_dp, open_low=.true., applies='study=optimization')
   call setup % declare('greatest_thickness', 'design', 0.02_dp, 'the greatest thickness of a strip, in m', &
@@ -820,15 +809,11 @@ program rotorcraft_dynamics
 
   ! the march's intervals, each after the one before it, and its start;
   ! revolutions counts the revolutions of them all
-  do k = 1, 4
-     schemes(k) = setup % word('scheme' // trim(suffix(k)))
-     turns(k)   = setup % whole('revolutions' // trim(suffix(k)))
-     steps(k)   = setup % whole('steps' // trim(suffix(k)))
-     orders(k)  = setup % whole('order' // trim(suffix(k)))
-  end do
-  num_intervals = count(schemes /= 'none')
-  if (any(schemes(1:num_intervals) == 'none')) error stop 'rotorcraft_dynamics: each interval of the march &
-       &follows the one before it'
+  schemes       = setup % words('intervals', 'scheme')
+  orders        = nint(setup % column('intervals', 'order'))
+  turns         = nint(setup % column('intervals', 'revolutions'))
+  steps         = nint(setup % column('intervals', 'steps'))
+  num_intervals = size(schemes)
   if (any(schemes(1:num_intervals) == 'dirk' .and. orders(1:num_intervals) < 2)) error stop &
        & 'rotorcraft_dynamics: a DIRK of the march is tabulated at orders 2, 3 and 4'
   if (any(schemes(1:num_intervals) == 'dirk' .and. orders(1:num_intervals) > 4)) error stop &
@@ -1019,6 +1004,20 @@ program rotorcraft_dynamics
   if (this_image() == 1) call link % close()
 
 contains
+
+  ! The condition that one blade at least is of one of the models, the
+  ! models separated by |: an entry of the flexible blades applies
+  ! where one is flexible
+  function any_blade(models) result(condition)
+    character(len=*), intent(in)  :: models
+    character(len=:), allocatable :: condition
+    integer :: k
+    condition = ''
+    do k = 0, 3
+       if (k > 0) condition = condition // ','
+       condition = condition // 'blade_' // trim(azimuth(k)) // '=' // models
+    end do
+  end function any_blade
 
   !===================================================================!
   ! ONE SCENARIO STATED on manifolds of its own: the time of the

@@ -95,7 +95,7 @@ arguments, or a file of such lines, each value checked against its
 entry; an entry no argument names takes its default.
 
     ./rotorcraft_dynamics --describe
-    ./rotorcraft_dynamics blade_0=beam blade_90=beam blade_180=beam blade_270=beam steps=144 span_points=5
+    ./rotorcraft_dynamics blade_0=beam blade_90=beam blade_180=beam blade_270=beam 'intervals=bdf 2 1 144' span_points=5
     ./rotorcraft_dynamics setup.txt
 
 where `setup.txt` states the same setup, an entry a line,
@@ -120,8 +120,7 @@ where `setup.txt` states the same setup, an entry a line,
 | scenarios | `rod_rate` | the rate of the push rods' sine over the hub's | 0.25 |
 | scenarios | `collective`, `longitudinal`, `lateral`, `custom` | `yes` marches the scenario, each on manifolds of its own, in this order; the first states the mass to optimize; one at least | `yes`, `no`, `no`, `no` |
 | scenarios | `rod_amplitude` | with `custom`, the push rods' three amplitudes at 90, 180 and 270 degrees, in m | 0.05 each |
-| march | `revolutions`, `steps`, `scheme`, `order` | of the first interval of the march: its revolutions of the hub, its steps a revolution, its scheme (`bdf`, `adams` or `dirk`) and the scheme's order (bdf and adams 1 to 6, dirk 2 to 4) | 1, 360, `bdf`, 2 |
-| march | `scheme_<k>`, `revolutions_<k>`, `steps_<k>`, `order_<k>` | of interval k of 2 to 4, after the one before it; `none`, no such interval | `none` |
+| march | `intervals` | the intervals of the march in turn, a row each, as many as the march has: its scheme (`bdf`, `adams` or `dirk`), the scheme's order (bdf and adams 1 to 6, dirk 2 to 4), its revolutions of the hub and its steps a revolution, each after the one before it; on a command line `intervals=bdf 2 1 12, dirk 3 1 24` | `bdf 2 1 360` |
 | march | `start` | the instants near t = 0 whose history is shorter than their scheme reads: `lower_orders`, the scheme at the order the history admits; `dirk`, a DIRK of the scheme's order, at least two | `lower_orders` |
 | march | `blocks` | `steps`, each step a block solved alone; `revolutions`, each revolution a block, its instants divided among the images where there are several and the blades are rigid | `steps` |
 | material | `density`, `modulus`, `poisson` | of the blades, in kg/m^3 and Pa; a rigid blade's mass reads the density | 2500, 70e9, 0.3 |

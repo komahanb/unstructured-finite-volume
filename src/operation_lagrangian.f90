@@ -609,6 +609,11 @@ module operation_lagrangian
      procedure, private :: projected_datum
      ! The minimand, what the minimization reads
      procedure :: validate
+     ! The laws and the unknowns they read, along the fields and along a
+     ! block's points
+     procedure :: law_incidence
+     procedure :: jacobian_pattern
+     procedure, private :: unknown_of_column
      procedure :: num_blocks           => march_blocks
      procedure :: history_of           => block_history
      procedure :: block_label
@@ -5811,54 +5816,21 @@ contains
     class(discretization)     , intent(in) :: this
 
     type(bipartite_digraph)         :: joined
-    integer           , allocatable :: paired(:), first(:), whole(:), tails(:), heads(:), near(:)
+    integer           , allocatable :: paired(:)
     character(len=32) , allocatable :: names(:)
-    integer                         :: f, p, q, g, i, n
+    integer                         :: f, p
     character(len=250)              :: message
 
     if (allocated(this % parts)) then
        select type (parts => this % parts)
        type is (discrete_lagrangian)
-          ! the join's number of each unknown of each part, a pullback's
-          ! that of the unknown it pulls back
-          allocate(first(size(parts) + 1), names(0))
-          first(1) = 0
           do p = 1, size(parts)
              if (.not. parts(p) % formed) then
                 error stop 'operation_lagrangian: the laws of the discrete Lagrangian leave an unknown they read &
                      &without a law; sum it with the discrete Lagrangians that state the others'
              end if
-             first(p + 1) = first(p) + parts(p) % connectivity % order_of_part(SECOND_PART)
           end do
-          allocate(whole(first(size(parts) + 1)), source=0)
-          n = 0
-          do p = 1, size(parts)
-             do f = 1, first(p + 1) - first(p)
-                if (pulled(parts(p), f)) cycle
-                n = n + 1
-                whole(first(p) + f) = n
-                names = [names, parts(p) % manifold % unknown_name(f)]
-             end do
-          end do
-          do p = 1, size(parts)
-             do f = 1, first(p + 1) - first(p)
-                if (.not. pulled(parts(p), f)) cycle
-                call this % declaration_of(p, f, q, g)
-                whole(first(p) + f) = whole(first(q) + g)
-             end do
-          end do
-          ! the arcs of each part, from an unknown into a law that reads
-          ! it, in the join's numbers
-          allocate(tails(0), heads(0))
-          do p = 1, size(parts)
-             do i = 1, first(p + 1) - first(p)
-                call parts(p) % connectivity % in_neighbourhood(FIRST_PART, i, near)
-                tails = [tails, whole(first(p) + near)]
-                heads = [heads, spread(whole(first(p) + i), 1, size(near))]
-             end do
-          end do
-          joined = bipartite_digraph(n, n, spread(SECOND_PART, 1, size(tails)), tails, &
-               & spread(FIRST_PART, 1, size(heads)), heads)
+          call this % law_incidence(joined, names)
           paired = joined % pairing(SECOND_PART)
           f      = findloc(paired, 0, 1)
           if (f > 0) then
@@ -5884,17 +5856,174 @@ contains
        error stop trim(message)
     end if
 
+  end subroutine validate
+
+  !===================================================================!
+  ! Returns the incidence of the laws and the unknowns they read, along
+  ! the fields: an arc from an unknown into each law that reads it, the
+  ! i-th law the row of the i-th unknown, with the name of each
+  ! unknown. In a join the unknowns are the join's: each part's own
+  ! unknowns after those of the parts before it, a pullback the unknown
+  ! it pulls back, its law added into that unknown's (validate). The
+  ! transpose, the unknowns each law reads, is its dual view.
+  !
+  !      part 1   q          law r1(q)
+  !      part 2   f, q*      laws r2(f, q*), r3(f)     q* = q
+  !      join     q, f       arcs q -> 1, f -> 2, q -> 2, f -> 2
+  !===================================================================!
+
+  recursive subroutine law_incidence(this, laws, names)
+
+    class(discretization)          , intent(in)  :: this
+    type(bipartite_digraph)        , intent(out) :: laws
+    character(len=32), allocatable , intent(out) :: names(:)
+
+    integer, allocatable :: first(:), whole(:), tails(:), heads(:), near(:)
+    integer              :: f, p, q, g, i, n
+
+    if (.not. allocated(this % parts)) then
+       laws  = this % connectivity
+       names = this % manifold % unknown_name(1:this % connectivity % order_of_part(SECOND_PART))
+       return
+    end if
+    select type (parts => this % parts)
+    class is (discretization)
+       ! the join's number of each unknown of each part, a pullback's
+       ! that of the unknown it pulls back
+       allocate(first(size(parts) + 1), names(0))
+       first(1) = 0
+       do p = 1, size(parts)
+          first(p + 1) = first(p) + parts(p) % connectivity % order_of_part(SECOND_PART)
+       end do
+       allocate(whole(first(size(parts) + 1)), source=0)
+       n = 0
+       do p = 1, size(parts)
+          do f = 1, first(p + 1) - first(p)
+             if (pulled(parts(p), f)) cycle
+             n = n + 1
+             whole(first(p) + f) = n
+             names = [names, parts(p) % manifold % unknown_name(f)]
+          end do
+       end do
+       do p = 1, size(parts)
+          do f = 1, first(p + 1) - first(p)
+             if (.not. pulled(parts(p), f)) cycle
+             call this % declaration_of(p, f, q, g)
+             whole(first(p) + f) = whole(first(q) + g)
+          end do
+       end do
+       ! the arcs of each part, from an unknown into a law that reads it,
+       ! in the join's numbers
+       allocate(tails(0), heads(0))
+       do p = 1, size(parts)
+          do i = 1, first(p + 1) - first(p)
+             call parts(p) % connectivity % in_neighbourhood(FIRST_PART, i, near)
+             tails = [tails, whole(first(p) + near)]
+             heads = [heads, spread(whole(first(p) + i), 1, size(near))]
+          end do
+       end do
+       laws = bipartite_digraph(n, n, spread(SECOND_PART, 1, size(tails)), tails, &
+            & spread(FIRST_PART, 1, size(heads)), heads)
+    end select
+
   contains
 
     ! whether the f-th unknown of a part is a pullback
     logical function pulled(part, f)
-      type(discrete_lagrangian), intent(in) :: part
-      integer                  , intent(in) :: f
+      class(discretization), intent(in) :: part
+      integer              , intent(in) :: f
       pulled = .false.
       if (allocated(part % manifold % pulled_back)) pulled = part % manifold % pulled_back(f)
     end function pulled
 
-  end subroutine validate
+  end subroutine law_incidence
+
+  !===================================================================!
+  ! Returns the pattern of the jacobian of block b at the estimates, the
+  ! matrix the march linearizes there: the row and the column of each
+  ! entry, and of each column the unknown, its name as its manifold
+  ! declares it, and the part of a join whose own unknown it is (one
+  ! without a join). The columns run as the block's points do, moment
+  ! outer and cell inner, each point's unknowns in the order declared.
+  !
+  !      rows(e), columns(e)   the e-th entry
+  !      names(c), parts(c)    the unknown of column c and its part
+  !===================================================================!
+
+  recursive subroutine jacobian_pattern(this, b, estimates, rows, columns, names, parts)
+
+    class(discretization)          , intent(in)  :: this
+    integer                        , intent(in)  :: b
+    type(discrete_field)           , intent(in)  :: estimates(:)
+    integer          , allocatable , intent(out) :: rows(:), columns(:)
+    character(len=32), allocatable , intent(out) :: names(:)
+    integer          , allocatable , intent(out) :: parts(:)
+
+    class(march_state), allocatable :: state
+    type(chain_block)               :: blk
+    type(stored_field), allocatable :: inputs(:)
+    real(dp)          , allocatable :: y(:), weights(:)
+    logical                         :: defined
+    integer                         :: p, j, c
+
+    call this % begun(estimates, state)
+    call this % block_system(b, state, .false., blk)
+    call rows_evaluated(blk % rows, blk % design, blk % q, y, inputs)
+    call blk % rows % explicit_jacobian(blk % rows % unknown_graph(), blk % rows % bind(inputs), 1, rows, columns, &
+         & weights, defined)
+    if (.not. defined .or. .not. allocated(rows)) then
+       rows    = [integer ::]
+       columns = [integer ::]
+    end if
+
+    ! the unknown of each column: of a join, that of the part whose own
+    ! it is, through the map of the part's columns into the join's
+    allocate(names(size(blk % q)), parts(size(blk % q)))
+    names = ''
+    parts = 1
+    select type (state)
+    type is (joined_state)
+       select type (each => this % parts)
+       class is (discretization)
+          do p = 1, size(each)
+             do j = 1, size(state % maps(p) % joined)
+                if (.not. state % maps(p) % own(j)) cycle
+                c = state % maps(p) % joined(j)
+                names(c) = each(p) % unknown_of_column(j)
+                parts(c) = p
+             end do
+          end do
+       end select
+    class default
+       do c = 1, size(names)
+          names(c) = this % unknown_of_column(c)
+       end do
+    end select
+
+  end subroutine jacobian_pattern
+
+  !===================================================================!
+  ! Returns the name of the unknown of the c-th column of a block: its
+  ! component at its point, and the field whose components hold it
+  !===================================================================!
+
+  function unknown_of_column(this, c) result(name)
+
+    class(discretization), intent(in) :: this
+    integer              , intent(in) :: c
+    character(len=32)                 :: name
+
+    integer :: component, f, nf
+
+    nf        = min(this % rule % num_fields(), this % manifold % num_unknowns)
+    component = mod(c - 1, this % rule % num_components()) + 1
+    name      = this % manifold % unknown_name(nf)
+    do f = 1, nf
+       if (this % rule % offset_of_field(f) >= component) exit
+       name = this % manifold % unknown_name(f)
+    end do
+
+  end function unknown_of_column
 
   !===================================================================!
   ! Returns the blocks that solve the instants of block b's history,

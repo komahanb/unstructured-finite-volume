@@ -39,9 +39,9 @@
 ! nu_0 +- eps, each by a solve of its own at the shifted design. The
 ! paper's complex step at k = 1 is not available in real arithmetic.
 !
-! The march. Time is cut into one to four windows in turn, each of a
-! scheme (dirk, bdf or adams), an order and a step that divides its
-! span. A window's steps are blocks of its family; a multistep family
+! The march. Time is cut into windows in turn, as many as the table
+! windows has rows, each of a scheme (dirk, bdf or adams), an order, a
+! step that divides its span and the time at which it ends. A window's steps are blocks of its family; a multistep family
 ! reads the instants before it, those of the window before it among
 ! them. Near t = 0, where the instants before a step are fewer than
 ! its family reads, the step is a DIRK of its order (dirk, the
@@ -76,8 +76,8 @@
 !   windows            Section V: the march of the windows, F summed
 !                      over them and g_k by the three routes. The
 !                      default is Section V.A's with SDIRK-4 in every
-!                      window; scheme_2 = bdf and scheme_3 = adams, each
-!                      of order 4, give Section V.B's;
+!                      window; the rows dirk 4 0.025 0.5, bdf 4 0.02 1
+!                      and adams 4 0.0125 1.5 give Section V.B's;
 !   optimization       the pin r_s removed and the energy
 !                      J = integral over [0, T] of (q^2 + q_t^2) / 2
 !                      attached in place of F, as the design problem (d)
@@ -137,8 +137,6 @@ program van_der_pol_studies
 
   implicit none
 
-  character(len=8), parameter :: suffix(4) = [character(len=8) :: '_1', '_2', '_3', '_4']
-
   type(command)  :: setup
   type(downlink) :: link
 
@@ -148,9 +146,11 @@ program van_der_pol_studies
 
   ! the windows of the march: scheme, order, step and end of each, and
   ! how the steps near t = 0 are taken
-  character(len=8) :: schemes(4), start, history
-  integer  :: orders(4), num_windows
-  real(dp) :: steps(4), ends(4)
+  character(len=32), allocatable :: schemes(:)
+  character(len=8)               :: start, history
+  integer          , allocatable :: orders(:)
+  real(dp)         , allocatable :: steps(:), ends(:)
+  integer                        :: num_windows
 
   ! the derivatives asked and the steps of the studies
   integer :: derivatives
@@ -200,9 +200,15 @@ program van_der_pol_studies
   call setup % declare('reference_step', 'scheme', 3.125e-3_dp, 'a much smaller time step $h_{\mathrm{ref}}$ &
        &whose derivatives stand in for the exact ones; it must divide $T$', &
        & low=0.0_dp, open_low=.true., applies='study=derivative_order')
-  do k = 1, 4
-     call window_entries(k)
-  end do
+  call setup % declare('windows', 'windows', 'dirk 4 0.025 0.5, dirk 4 0.02 1, dirk 4 0.0125 1.5', 'the windows of &
+       &the march in turn, a row each: its time integrator, the order of accuracy of the integrator (dirk offers &
+       &2, 3 and 4), its time step, which must divide the window''s length exactly, and the time at which it &
+       &ends. The first starts at $t = 0$ and each other where the one before it ends. By default Section V.A''s, &
+       &SDIRK-4 at 0.025 to 0.5, at 0.02 to 1 and at 0.0125 to 1.5', &
+       & columns=[character(len=8) :: 'scheme', 'order', 'step', 'end'], &
+       & choices=[character(len=16) :: 'dirk|bdf|adams', '', '', ''], &
+       & low=[0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp], high=[0.0_dp, 6.0_dp, huge(1.0_dp), huge(1.0_dp)], &
+       & least=1, most=100, whole=[.false., .true., .false., .false.], applies='study=windows')
   call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'how bdf and &
        &adams take their first steps, before enough earlier time points exist for them to reuse. dirk: those &
        &steps are taken by a Runge-Kutta method of the same order, so the full order is kept. lower_orders: the &
@@ -242,10 +248,10 @@ program van_der_pol_studies
      call read_windows()
   else
      num_windows = 1
-     schemes(1)  = setup % word('scheme')
-     orders(1)   = setup % whole('order')
-     ends(1)     = setup % number('final_time')
-     steps(1)    = setup % number('step')
+     schemes     = [character(len=32) :: setup % word('scheme')]
+     orders      = [setup % whole('order')]
+     ends        = [setup % number('final_time')]
+     steps       = [setup % number('step')]
   end if
   call check_orders()
 
@@ -274,57 +280,16 @@ program van_der_pol_studies
 
 contains
 
-  ! Declare the scheme, order, step and end of window k, the first
-  ! three by default Section V.A's: SDIRK-4 at 0.025 to 0.5, at 0.02
-  ! to 1 and at 0.0125 to 1.5
-  subroutine window_entries(k)
-    integer, intent(in) :: k
-    character(len=:), allocatable :: name, cut
-    real(dp), parameter :: step_default(4) = [0.025_dp, 0.02_dp, 0.0125_dp, 0.01_dp]
-    real(dp), parameter :: end_default(4) = [0.5_dp, 1.0_dp, 1.5_dp, 2.0_dp]
-    name = achar(iachar('0') + k)
-    cut  = 'scheme' // trim(suffix(k)) // '=dirk|bdf|adams'
-    if (k == 1) then
-       call setup % declare('scheme_1', 'windows', 'dirk', [character(len=8) :: 'dirk', 'bdf', 'adams'], 'the &
-            &time integrator of window 1, which starts at $t = 0$', applies='study=windows')
-       cut = 'study=windows'
-    else if (k <= 3) then
-       call setup % declare('scheme' // trim(suffix(k)), 'windows', 'dirk', [character(len=8) :: 'none', 'dirk', &
-            & 'bdf', 'adams'], 'the time integrator of window ' // name // &
-            & ', which starts where window ' // achar(iachar('0') + k - 1) // ' ends; none: no window ' // name, applies='study=windows')
-    else
-       call setup % declare('scheme' // trim(suffix(k)), 'windows', 'none', [character(len=8) :: 'none', 'dirk', &
-            & 'bdf', 'adams'], 'the time integrator of window ' // name // &
-            & ', which starts where window ' // achar(iachar('0') + k - 1) // ' ends; none: no window ' // name, applies='study=windows')
-    end if
-    call setup % declare('order' // trim(suffix(k)), 'windows', 4, 'the order of accuracy of window ' // name // &
-         & '''s integrator; dirk offers 2, 3 and 4', &
-         & low=1, high=6, applies=cut)
-    call setup % declare('step' // trim(suffix(k)), 'windows', step_default(k), 'the time step of window ' // name // &
-         & '; it must divide the window''s length exactly', low=0.0_dp, open_low=.true., applies=cut)
-    call setup % declare('end' // trim(suffix(k)), 'windows', end_default(k), 'the time at which window ' // name // ' ends', &
-         & low=0.0_dp, open_low=.true., applies=cut)
-  end subroutine window_entries
-
-  ! Read the windows, each up to the first of none, and refuse a
-  ! window after a gap and ends that do not ascend
+  ! Read the windows, a row each, and refuse ends that do not ascend
   subroutine read_windows()
     integer :: k
-    character(len=8) :: word
-    num_windows = 0
-    do k = 1, 4
-       word = setup % word('scheme' // trim(suffix(k)))
-       if (trim(word) == 'none') cycle
-       if (num_windows /= k - 1) error stop 'van_der_pol_studies: each window follows the one before it; &
-            &a window after one of none is refused'
-       num_windows = k
-       schemes(k)  = word
-       orders(k)   = setup % whole('order' // trim(suffix(k)))
-       steps(k)    = setup % number('step' // trim(suffix(k)))
-       ends(k)     = setup % number('end' // trim(suffix(k)))
-       if (k > 1) then
-          if (ends(k) <= ends(k - 1)) error stop 'van_der_pol_studies: each window ends after the one before it'
-       end if
+    schemes     = setup % words('windows', 'scheme')
+    orders      = nint(setup % column('windows', 'order'))
+    steps       = setup % column('windows', 'step')
+    ends        = setup % column('windows', 'end')
+    num_windows = size(schemes)
+    do k = 2, num_windows
+       if (ends(k) <= ends(k - 1)) error stop 'van_der_pol_studies: each window ends after the one before it'
     end do
   end subroutine read_windows
 

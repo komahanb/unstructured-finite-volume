@@ -39,7 +39,7 @@
 ! bodies of the table, the rigid blades and the joints. The s-th
 ! flexible blade lies on omega_s, that time x the blade's region: the
 ! span for a beam, the span x the chord for a plate, and the span x
-! the chord x the thickness for a solid. With strips > 0 every
+! the chord x the thickness for a solid. With a beam or a plate every
 ! manifold has the design coordinates, which the parts of the join
 ! share. Each law is its elastic body's (operation_elasticity),
 ! written once: the beam's stretch, two bendings and twist, the
@@ -81,8 +81,8 @@
 ! every beam and plate. With each_blade = yes, each has its own
 ! coordinates h<deg>_<k>, named by strip: for example, h90_1 through
 ! h270_8 for eight strips on the blades at 90, 180 and 270 degrees.
-! Strip k begins at thickness(k). Without strips, every beam and plate
-! has the uniform thickness(1). A solid's thickness is its region's,
+! Strip k begins at thickness(k). One strip, the default, is the
+! uniform blade, its thickness(1) one design coordinate. A solid's thickness is its region's,
 ! thickness(1), and the rigid blades keep their constant thickness and
 ! mass throughout the design calculation.
 !
@@ -119,7 +119,7 @@
 ! their multipliers kappa over the manifolds is the derivative of ks.
 ! The derivatives of each blade_ks are read from the expansion.
 !
-! To find thicknesses of least mass, optimize releases those fixed
+! To find thicknesses of least mass, the optimization releases those fixed
 ! values and makes mass the objective. On the manifold of each
 ! flexible blade, the smooth maximum of its failure index less one is
 ! at most zero. With shared strips these bounds are the pieces of one
@@ -155,8 +155,7 @@
 !      chord_cells  of a plate's or a solid's chord, 2
 !      thickness_cells of a solid's thickness, 1
 !      thickness    a list of thicknesses, each above zero, 0.02:
-!                   thickness(1) for a rigid blade, a solid, and a
-!                   beam or a plate without strips; with strips,
+!                   thickness(1) for a rigid blade and a solid;
 !                   thickness(k) initializes strip k of every beam
 !                   and plate, a strip beyond the list at 0.02
 !   scenarios
@@ -232,20 +231,25 @@
 !                   index, 100
 !   design
 !      strips       of each beam's and plate's span, each thickness a
-!                   design coordinate; 0, thickness(1) throughout
+!                   design coordinate; 1 by default, the uniform blade
 !      each_blade   no by default: shared strips; yes, each beam's and
 !                   plate's own strips and each flexible blade's
-!                   reported blade_ks, with optimize bounding each
+!                   reported blade_ks, the optimization bounding each
 !                   blade_ks separately
-!      sensitivities with strips, the functions' derivatives along each
-!                   thickness (yes), or the functions alone (no)
-!      optimize     with strips, find the least mass under the stress,
-!                   thickness and smoothness bounds (yes), or not (no
-!                   by default)
+!      study        what is attached to the laws: physics (the
+!                   default), the laws alone, each strip's thickness
+!                   pinned at its value; sensitivity, the pins kept and
+!                   the functions attached, the multiplier of each pin
+!                   the derivative along its thickness; optimization,
+!                   the pins removed and the mass attached as the
+!                   objective, with the stress, thickness and
+!                   smoothness bounds. sensitivity and optimization
+!                   read the strips of a beam or a plate
 !      least_thickness, greatest_thickness
-!                   the bounds of every strip, 0.01 and 0.02
-!      smoothness   the largest difference of adjacent strips of the
-!                   same blade, 1e-3
+!                   to optimize, the bounds of every strip, 0.01 and
+!                   0.02
+!      smoothness   to optimize, the largest difference of adjacent
+!                   strips of the same blade, 1e-3
 !   output
 !      monitors     the monitored quantities of each scenario
 !                   (rotorcraft_monitors): the shaft's torque, power
@@ -383,7 +387,7 @@
 ! At 144 steps and 5 span points, the design question has a simple
 ! answer. From eight shared strips at 2 cm, with ks_bound = 0.25, ks
 ! is below one at the uniform thicknesses of 2 and 1 cm, 0.40138 and
-! 0.39640. optimize finds every strip at its bound of 1 cm in two
+! 0.39640. The optimization finds every strip at its bound of 1 cm in two
 ! iterations: mass is 1.0868897164435392 kg s, mu_ks is zero and each
 ! strip's bound has multiplier 13.586121455544628, its mass
 ! derivative, 4 rho c (L/8) 2 pi/w = 13.5861.
@@ -416,7 +420,7 @@
 ! (9663c85) give the same table to 5.9e-14 of the largest entry of
 ! each of its rows.
 !
-! With optimize and ks_bound = 0.25, at 12 steps, 5 span points and
+! With study = optimization and ks_bound = 0.25, at 12 steps, 5 span points and
 ! eight strips, the same mixed rotor reaches every strip's bound of 1
 ! cm in two iterations: the beams' mass is 8.1516728733267496e-1 kg s,
 ! each blade_ks 0.396 against one and every component of mu_ks zero.
@@ -509,7 +513,7 @@
 ! span, a plate and a solid move with their caps, their deflection not
 ! drawn. The files are rotor_<instant>.vtu and rotor.pvd for ParaView,
 ! or rotor_<scenario>_... for several scenarios. With meshes and
-! optimize, the initial design is marched, reported and drawn first
+! the optimization, the initial design is marched, reported and drawn first
 ! as rotor_initial_*, then the design found as rotor_optimized_*.
 ! Each beam and plate is drawn at the thicknesses found for its own
 ! strips with each_blade. At 6 steps and 3 span points, a rigid blade
@@ -564,6 +568,7 @@ program rotorcraft_dynamics
   use rotorcraft_monitors, only : monitored, rotor_monitors
   use view_bdf_loader   , only : bdf_surface
   use view_residual     , only : formula, tree
+  use view_read_write   , only : bipartite_digraph, FIRST_PART
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
@@ -590,7 +595,7 @@ program rotorcraft_dynamics
   real(dp)           :: thickness(48) = 0.02_dp, yield, ks_weight, ks_bound, bounds(2), smoothness
   real(dp), allocatable :: given(:,:)
   integer            :: revolutions, every, span_points, strips, degrees(4), chord_cells, thickness_cells
-  logical            :: sensitivities, optimize, lagrangian, each_blade, monitors
+  logical            :: sensitivities, optimize, lagrangian, pattern, each_blade, monitors
 
   ! the drivers: the hub's rate, the push rods' rate over it and the
   ! amplitudes of the custom scenario; the material of the blades
@@ -646,8 +651,8 @@ program rotorcraft_dynamics
   call setup % declare('chord_cells', 'blades', 2, 'the cells across the chord of a plate or a solid', low=1)
   call setup % declare('thickness_cells', 'blades', 1, 'the cells through the thickness of a solid', low=1)
   call setup % declare('thickness', 'blades', reshape([0.02_dp], [1, 1]), 'the thickness in m, each above &
-       &zero: its first point for a rigid blade, a solid, and a beam or a plate without strips; with strips, &
-       &its k-th point begins strip k of every beam and plate, a strip beyond its points at 0.02', &
+       &zero: its first point for a rigid blade and a solid; its k-th point begins strip k of every beam and &
+       &plate, a strip beyond its points at 0.02', &
        & low=[0.0_dp], high=[huge(1.0_dp)], least=1, most=48)
   call setup % declare('speed', 'scenarios', 109.12_dp, 'the hub''s rate of turning, in rad/s; the bodies the &
        &table turns with the shaft start at this rate', low=0.0_dp, open_low=.true.)
@@ -734,23 +739,24 @@ program rotorcraft_dynamics
        &its bound', low=0.0_dp, open_low=.true.)
   call setup % declare('ks_weight', 'functions', 100.0_dp, 'the weight of the smooth maximum of the failure &
        &index, which tends to the largest index as the weight grows', low=0.0_dp, open_low=.true.)
-  call setup % declare('strips', 'design', 0, 'the strips of each beam''s and plate''s span, the thickness of &
-       &each a design coordinate; 0, the first thickness throughout', low=0, high=48)
+  call setup % declare('strips', 'design', 1, 'the strips of each beam''s and plate''s span, the thickness of &
+       &each a design coordinate; 1, the uniform blade, one thickness over the span', low=1, high=48)
   call setup % declare('each_blade', 'design', 'no', [character(len=3) :: 'no', 'yes'], 'with strips, no: the &
        &beams and the plates share their strips; yes: each has its own, and each flexible blade''s smooth &
        &maximum is reported and, to optimize, bounded alone')
-  call setup % declare('sensitivities', 'design', 'yes', [character(len=3) :: 'no', 'yes'], 'with strips, &
-       &yes: the derivatives of the mass and of the smooth maximum along each thickness, by the expansion and &
-       &by the reverse sweep; no: the functions alone')
-  call setup % declare('optimize', 'design', 'no', [character(len=3) :: 'no', 'yes'], 'with strips, yes: the &
-       &least mass whose stress is within its bound in each scenario, each strip within the least and the &
-       &greatest thickness and adjacent strips of a blade at most smoothness apart')
+  call setup % declare('study', 'design', 'physics', [character(len=12) :: 'physics', 'sensitivity', &
+       & 'optimization'], 'what is attached to the laws: physics, the laws alone, each strip''s thickness &
+       &pinned at its value; sensitivity, the pins kept and the functions attached, the multiplier of each pin &
+       &the derivative of the mass and of the smooth maximum along its thickness; optimization, the pins &
+       &removed and the mass attached as the objective, the stress within its bound in each scenario, each &
+       &strip within the least and the greatest thickness and adjacent strips of a blade at most smoothness &
+       &apart; sensitivity and optimization read the strips of a beam or a plate')
   call setup % declare('least_thickness', 'design', 0.01_dp, 'the least thickness of a strip, in m', &
-       & low=0.0_dp, open_low=.true.)
+       & low=0.0_dp, open_low=.true., applies='study=optimization')
   call setup % declare('greatest_thickness', 'design', 0.02_dp, 'the greatest thickness of a strip, in m', &
-       & low=0.0_dp, open_low=.true.)
+       & low=0.0_dp, open_low=.true., applies='study=optimization')
   call setup % declare('smoothness', 'design', 1.0e-3_dp, 'the largest difference of adjacent strips of the &
-       &same blade, in m', low=0.0_dp)
+       &same blade, in m', low=0.0_dp, applies='study=optimization')
   call setup % declare('monitors', 'output', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the monitored &
        &quantities of each scenario, the shaft''s torque, power and force, the airframe''s force, the &
        &drivers'' power, the defects of the principle of virtual work and each pitch link''s and servo''s &
@@ -758,6 +764,10 @@ program rotorcraft_dynamics
   call setup % declare('lagrangian', 'output', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the statement &
        &of each scenario, its Lagrangian or its residual on each manifold in turn, written as a formula, one &
        &equation a line, to rotor_lagrangian.txt')
+  call setup % declare('jacobian_pattern', 'output', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the pattern &
+       &of the jacobian of each scenario, a record: the laws and the unknowns each reads along the fields, and &
+       &the entries of the linearization of the second block of the march (the first where it is the only &
+       &one), each column with its unknown and its manifold')
   call setup % declare('meshes', 'output', '', 'the directory of the bodies'' surface meshes, the case''s &
        &data/mesh; none, no drawing')
   call setup % declare('every', 'output', 10, 'the stride of the instants drawn', low=1)
@@ -789,12 +799,13 @@ program rotorcraft_dynamics
   ks_weight       = setup % number('ks_weight')
   strips          = setup % whole('strips')
   each_blade      = setup % word('each_blade') == 'yes'
-  sensitivities   = setup % word('sensitivities') == 'yes'
-  optimize        = setup % word('optimize') == 'yes'
+  sensitivities   = setup % word('study') == 'sensitivity'
+  optimize        = setup % word('study') == 'optimization'
   bounds          = [setup % number('least_thickness'), setup % number('greatest_thickness')]
   smoothness      = setup % number('smoothness')
   monitors        = setup % word('monitors') == 'yes'
   lagrangian      = setup % word('lagrangian') == 'yes'
+  pattern         = setup % word('jacobian_pattern') == 'yes'
   meshes          = setup % word('meshes')
   every           = setup % whole('every')
 
@@ -843,7 +854,7 @@ program rotorcraft_dynamics
   ! names the choice in the run's titles.
   flexible = pack([(k, k = 1, 4)], blades /= 'rigid')
   designed = pack([(k, k = 1, 4)], blades == 'beam' .or. blades == 'plate')
-  if (strips > 0 .and. size(flexible) > 0 .and. size(designed) == 0) &
+  if (strips > 1 .and. size(flexible) > 0 .and. size(designed) == 0) &
        & error stop 'rotorcraft_dynamics: the strips design the thickness of a beam or a plate; a solid''s &
        &thickness is its region''s'
   where (degrees == 0 .and. blades == 'solid') degrees = 2
@@ -866,6 +877,11 @@ program rotorcraft_dynamics
         designs = [(numbered('h', k), k = 1, strips)]
      end if
   end if
+  ! a sensitivity or an optimization attaches its terms to the pins of
+  ! the strips, which a setup without them does not have
+  if ((sensitivities .or. optimize) .and. size(designs) == 0) &
+       & error stop 'rotorcraft_dynamics: a sensitivity or an optimization study reads the strips of a beam or a &
+       &plate blade'
 
   ! the scenarios listed, each on manifolds of its own: the time of the
   ! revolutions, and the product of that time with the region of each
@@ -1469,6 +1485,52 @@ contains
        motion = rotor % estimate(omegas(j))
        estimates(1 + j) = motion % discretize(omegas_h(j))
     end do
+
+    ! THE PATTERN, with jacobian_pattern: along the fields, each law
+    ! and the unknowns it reads, the i-th law the row of the i-th
+    ! unknown; along the points, the entries of the linearization of
+    ! the second block at the estimates, each column's unknown and the
+    ! manifold whose own it is, written by image 1 as a record
+    if (pattern .and. .not. marched .and. this_image() == 1) then
+       block
+         type(bipartite_digraph)        :: laws
+         character(len=32), allocatable :: unknowns(:), column_unknowns(:)
+         integer          , allocatable :: rows(:), columns(:), column_manifolds(:), near(:), law(:), read(:)
+         integer                        :: b, i
+
+         ! the statement's own incidence and pattern
+         if (lagrangian_stated) then
+            b = min(2, L_h % num_blocks())
+            call L_h % law_incidence(laws, unknowns)
+            call L_h % jacobian_pattern(b, estimates, rows, columns, column_unknowns, column_manifolds)
+         else
+            b = min(2, R_h % num_blocks())
+            call R_h % law_incidence(laws, unknowns)
+            call R_h % jacobian_pattern(b, estimates, rows, columns, column_unknowns, column_manifolds)
+         end if
+
+         ! each law's arcs, the unknowns it reads
+         allocate(law(0), read(0))
+         do i = 1, size(unknowns)
+            call laws % in_neighbourhood(FIRST_PART, i, near)
+            law  = [law, spread(i, 1, size(near))]
+            read = [read, near]
+         end do
+
+         ! one record of the scenario
+         call scenario_record('pattern', name)
+         call link % put('unknowns', unknowns)
+         call link % put('law', law)
+         call link % put('reads', read)
+         call link % put('block', b)
+         call link % put('ordering', 'moment outer, cell inner, unknowns as declared')
+         call link % put('rows', rows)
+         call link % put('columns', columns)
+         call link % put('column_unknowns', column_unknowns)
+         call link % put('column_manifolds', column_manifolds - 1)
+         call link % send()
+       end block
+    end if
 
   end subroutine stated
 

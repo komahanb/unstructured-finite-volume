@@ -115,7 +115,7 @@ where `setup.txt` states the same setup, an entry a line,
 | blades | `span_points` | of a flexible blade along its span; by `isogeometric`, `span_points - 1` spans | 9 |
 | blades | `chord_cells` | of a plate's or a solid's chord | 2 |
 | blades | `thickness_cells` | of a solid's thickness | 1 |
-| blades | `thickness` | a list of thicknesses, each above zero: the first for a rigid blade, a solid, and a beam or a plate without strips; with strips, the k-th begins strip k of every beam and plate, a strip beyond the list at 2 cm | 2 cm |
+| blades | `thickness` | a list of thicknesses, each above zero: the first for a rigid blade and a solid; the k-th begins strip k of every beam and plate, a strip beyond the list at 2 cm | 2 cm |
 | scenarios | `speed` | the hub's rate of turning, in rad/s; the bodies the table turns with the shaft start at it | 109.12 |
 | scenarios | `rod_rate` | the rate of the push rods' sine over the hub's | 0.25 |
 | scenarios | `collective`, `longitudinal`, `lateral`, `custom` | `yes` marches the scenario, each on manifolds of its own, in this order; the first states the mass to optimize; one at least | `yes`, `no`, `no`, `no` |
@@ -131,12 +131,11 @@ where `setup.txt` states the same setup, an entry a line,
 | functions | `yield` | the yield stress, in Pa | 350e6 |
 | functions | `ks_bound` | the bound of the von Mises ratio: the failure index, the ratio's square over its square, has its smooth maximum at most one | 0.25 |
 | functions | `ks_weight` | the weight of the smooth maximum of the failure index | 100 |
-| design | `strips` | of each beam's and plate's span, the thickness of each a design coordinate; 0, uniform | 0 |
-| design | `each_blade` | with strips: `no`, shared thicknesses; `yes`, each beam's and plate's own thicknesses and each flexible blade's reported `blade_ks`, with `optimize` bounding each `blade_ks` separately | `no` |
-| design | `sensitivities` | with strips: the derivatives along each thickness | `yes` |
-| design | `optimize` | with strips: the least mass whose stress is bounded | `no` |
-| design | `least_thickness`, `greatest_thickness` | the bounds of the thickness of every strip | 1 cm, 2 cm |
-| design | `smoothness` | the largest difference of adjacent strips of the same blade | 1 mm |
+| design | `strips` | of each beam's and plate's span, the thickness of each a design coordinate; 1, the uniform blade | 1 |
+| design | `each_blade` | with strips: `no`, shared thicknesses; `yes`, each beam's and plate's own thicknesses and each flexible blade's reported `blade_ks`, the optimization bounding each `blade_ks` separately | `no` |
+| design | `study` | what is attached to the laws: `physics`, the laws alone, each strip's thickness pinned at its value; `sensitivity`, the pins kept and the functions attached, each pin's multiplier the derivative along its thickness; `optimization`, the pins removed and the mass the objective, with the stress, thickness and smoothness bounds. `sensitivity` and `optimization` read the strips of a beam or a plate | `physics` |
+| design | `least_thickness`, `greatest_thickness` | to optimize, the bounds of the thickness of every strip | 1 cm, 2 cm |
+| design | `smoothness` | to optimize, the largest difference of adjacent strips of the same blade | 1 mm |
 | output | `monitors` | the monitored quantities of each scenario: the shaft's torque, power and force, the airframe's force, the drivers' power, the defects of the principle of virtual work, and each pitch link's and servo's force, each with its least and greatest over the instants and its mean | `yes` |
 | output | `lagrangian` | the statement of each scenario, its Lagrangian L or its residual R on each manifold in turn, written as a formula, one equation a line, to `rotor_lagrangian.txt` | `no` |
 | output | `meshes` | the directory of the bodies' surface meshes; none, no drawing | none |
@@ -192,7 +191,7 @@ w over the P flexible blades,
 
 which over blades of one kind is the smooth maximum over the union of
 their regions. The report prints the largest index at the nodes beside
-it. With `optimize` and shared strips, the blades' bounds are the
+it. With `study = optimization` and shared strips, the blades' bounds are the
 pieces of one bound, `ks <= 1`, with one multiplier `mu_ks`.
 
 Set `each_blade = yes` to give each beam and plate its own strips.
@@ -200,7 +199,7 @@ The function `strip` names the coordinates `h<deg>_<k>`: for example,
 `h90_1` through `h270_8` for eight strips on the blades at 90, 180 and
 270 degrees. Each blade's strip k begins at the k-th `thickness`. Each
 flexible blade's own smooth maximum, `blade_ks`, is reported; with
-`optimize`, each `blade_ks <= 1` has a component of `mu_ks`. The
+`study = optimization`, each `blade_ks <= 1` has a component of `mu_ks`. The
 bounds `least_thickness` and `greatest_thickness` apply to every
 strip, and `smoothness` compares
 adjacent strips within the same blade. The optimized report prints
@@ -233,10 +232,10 @@ setups running at once:
   at zero degrees, the blades' mass, and the smooth maximum of their
   failure index beside its largest.
 - **The derivatives along the thickness of 8 strips**, adding
-  `strips = 8`, each strip 2 cm: about 3.7 hours, the expansion
+  `strips = 8` and `study = sensitivity`, each strip 2 cm: about 3.7 hours, the expansion
   along every strip. Printed for each strip: the mass's derivative, and the
   smooth maximum's by the expansion and by the reverse sweep.
-- **The least mass, one scenario**, adding `optimize = yes`: 2
+- **The least mass, one scenario**, adding `study = optimization`: 2
   design iterations, about 15 min.
 - **The least mass, three scenarios**, adding `longitudinal = yes`
   and `lateral = yes`: 2 design iterations, about 46 min.
@@ -282,7 +281,7 @@ its own strips:
     steps = 12
     span_points = 5
     strips = 8
-    sensitivities = yes
+    study = sensitivity
 
 These measurements use coarse marches of bdf(2) from one step of
 bdf(1). Their loads are those of the motion: every level of the joints'
@@ -298,7 +297,7 @@ conditions is met from the first step.
   3.5e-12 along another blade's strips: the driven hub decouples them.
   The three beams on one manifold, as before the join, give the same
   table to 5.9e-14 of the largest entry of each of its rows.
-- **The same rotor with `optimize = yes`**, at 12 steps, 5 span
+- **The same rotor with `study = optimization`**, at 12 steps, 5 span
   points and eight strips: at `ks_bound = 0.25` two iterations put every
   strip at its bound of 1 cm, mass 8.1516728733267496e-1 kg s, each
   stress bound inactive. At `ks_bound = 0.16` all three are active:
@@ -364,7 +363,7 @@ the design found, every twelfth of the 145 instants, about 19 min:
     steps = 144
     span_points = 5
     strips = 8
-    optimize = yes
+    study = optimization
     every = 12
     meshes = /home/komahan/_git/rotorcraft-optimization/deterministic-optimization/data/mesh
 

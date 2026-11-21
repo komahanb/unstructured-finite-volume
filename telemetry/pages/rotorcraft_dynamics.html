@@ -3085,7 +3085,8 @@ const results = (function () {
         world.add(m);
         blades.push({ m, fl, host: r.bodies[F.host], F });
       });
-      built = { run: st.run, report: st.report };
+      // the run by its records, not its place in the list: a run of the service takes the first place, the place of the run shown before it
+      built = { model: D(), report: st.report };
       return true;
     }
     // the deflection's scale: a twentieth of the span for the largest displacement of the march
@@ -3241,7 +3242,7 @@ const results = (function () {
         }
         hint('');
         root.background = new T.Color(css('--surface'));
-        if (!built || built.run !== st.run || built.report !== st.report) {
+        if (!built || built.model !== D() || built.report !== st.report) {
           build();
           if (!st.scale) st.scale = autoscale();
           const sl = byId('rv-scale');

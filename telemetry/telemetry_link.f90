@@ -7,11 +7,27 @@
 ! An entry may apply under one choice of another entry alone, for
 ! example applies='model=navier_stokes', or under any of several
 ! choices separated by |, for example
-! applies='mean_lift_law=at_least|within'.
+! applies='mean_lift_law=at_least|within', or under any of several
+! such conditions separated by commas, for example
+! applies='blade_0=beam|plate,blade_90=beam|plate'.
 ! An entry of points takes a list of points of one dimension, each
 ! coordinate within its bounds, the number of points within its least
 ! and most. Its value is the coordinates in order, x y of the first
 ! point, then of the second, separated by spaces or commas.
+! An entry of points may name its coordinates as the columns of a
+! table, a point a row: each column a number, a whole number or a
+! choice of words, for example the intervals of a march, each of a
+! scheme, an order and a step. Its value is the rows in order, a
+! choice by its word, and its default is written as its value is.
+!
+!      call setup % declare('intervals', 'march', 'dirk 4 0.025, bdf 2 0.02', 'the intervals', &
+!           & columns=[character(len=8) :: 'scheme', 'order', 'step'], &
+!           & choices=[character(len=16) :: 'dirk|bdf|adams', '', ''], &
+!           & low=[0.0_dp, 1.0_dp, 0.0_dp], high=[0.0_dp, 6.0_dp, 1.0_dp], least=1, most=64, &
+!           & whole=[.false., .true., .false.])
+!      schemes = setup % words('intervals', 'scheme')
+!      steps   = setup % column('intervals', 'step')
+!
 ! An entry of text takes the rest of its line, one pair of enclosing
 ! quotes removed, for example the name of a directory.
 !
@@ -80,6 +96,13 @@ module telemetry_link
      ! each coordinate; the least and the most number of points
      real(dp)         , allocatable :: default_points(:,:), box_low(:), box_high(:)
      integer                        :: least = 0, most = 0
+     ! an entry of points whose coordinates are the columns of a table:
+     ! the name of each, its words separated by | where it is a choice
+     ! (a point holds the number of the word) and '' where it is a
+     ! number, and whether it is whole
+     character(len=32) , allocatable :: column_names(:)
+     character(len=256), allocatable :: column_choices(:)
+     logical           , allocatable :: column_whole(:)
      ! the value received
      real(dp)                      :: value = 0.0_dp
      ! the word of an entry of choices or of text
@@ -95,17 +118,21 @@ module telemetry_link
      character(len=:), allocatable :: program
      type(entry)     , allocatable :: entries(:)
    contains
-     procedure, private :: declare_real, declare_integer, declare_choice, declare_points, declare_text
-     generic            :: declare => declare_real, declare_integer, declare_choice, declare_points, declare_text
+     procedure, private :: declare_real, declare_integer, declare_choice, declare_points, declare_text, declare_table
+     generic            :: declare => declare_real, declare_integer, declare_choice, declare_points, declare_text, &
+          &                           declare_table
      procedure          :: receive
      procedure          :: number
      procedure          :: whole
      procedure          :: word
      procedure          :: points
+     procedure          :: column
+     procedure          :: words
      procedure          :: applies
      procedure          :: describe
      procedure          :: send => send_setup
      procedure, private :: find
+     procedure, private :: find_column
      procedure, private :: assign
      procedure, private :: append
   end type command
@@ -267,6 +294,55 @@ contains
   end subroutine declare_points
 
   !===================================================================!
+  ! Declares an entry of points whose coordinates are the columns of a
+  ! table, a point a row: the name of each column, its choices
+  ! separated by | ('' for a number) and, for a number, its bounds
+  ! low(c) and high(c) and whether it is whole. The default is written
+  ! as a setup writes the value, the rows in order, a choice by its
+  ! word; one the entry refuses stops the program.
+  !===================================================================!
+
+  subroutine declare_table(this, name, group, default, meaning, columns, choices, low, high, least, most, whole, &
+       & applies)
+
+    class(command)  , intent(inout)        :: this
+    character(len=*), intent(in)           :: name, group, default, meaning, columns(:), choices(:)
+    real(dp)        , intent(in)           :: low(:), high(:)
+    integer         , intent(in)           :: least, most
+    logical         , intent(in), optional :: whole(:)
+    character(len=*), intent(in), optional :: applies
+
+    type(entry) :: e
+    integer     :: c
+
+    if (size(choices) /= size(columns) .or. size(low) /= size(columns) .or. size(high) /= size(columns)) then
+       error stop 'telemetry_link: the columns of ' // name // ', their choices and their bounds differ in number'
+    end if
+    if (least < 1 .or. most < least) error stop 'telemetry_link: the number of rows of ' // name // &
+         & ' is from least to most, least at least 1'
+    e = declared(name, group, meaning, KIND_POINTS, applies)
+    e % column_names   = columns
+    e % column_choices = choices
+    e % column_whole   = spread(.false., 1, size(columns))
+    if (present(whole)) e % column_whole = whole
+    e % box_low        = low
+    e % box_high       = high
+    e % least          = least
+    e % most           = most
+
+    ! a choice is held by the number of its word
+    do c = 1, size(columns)
+       if (len_trim(choices(c)) == 0) cycle
+       e % box_low(c)  = 1.0_dp
+       e % box_high(c) = num_alternatives(trim(choices(c)))
+    end do
+    call assign_points(e, default, 'the default of ' // name)
+    e % default_points = e % points
+    call this % append(e)
+
+  end subroutine declare_table
+
+  !===================================================================!
   ! Declares an entry of text: any word, a name of a file or of a
   ! directory, or none
   !===================================================================!
@@ -370,6 +446,42 @@ contains
   end function alternative
 
   !===================================================================!
+  ! Returns the number of the conditions of an entry, separated by
+  ! commas, and the condition c of them
+  !===================================================================!
+
+  integer function num_conditions(conditions)
+
+    character(len=*), intent(in) :: conditions
+
+    integer :: k
+
+    num_conditions = 1 + count([(conditions(k:k) == ',', k = 1, len(conditions))])
+
+  end function num_conditions
+
+  function nth_condition(conditions, c) result(condition)
+
+    character(len=*), intent(in)  :: conditions
+    integer         , intent(in)  :: c
+    character(len=:), allocatable :: condition
+
+    integer :: start, comma, k
+
+    start = 1
+    do k = 1, c - 1
+       start = start + index(conditions(start:), ',')
+    end do
+    comma = index(conditions(start:), ',')
+    if (comma == 0) then
+       condition = trim(adjustl(conditions(start:)))
+    else
+       condition = trim(adjustl(conditions(start:start + comma - 2)))
+    end if
+
+  end function nth_condition
+
+  !===================================================================!
   ! Returns the number of the choices of a condition
   !===================================================================!
 
@@ -394,29 +506,32 @@ contains
     class(command)  , intent(inout) :: this
     character(len=*), intent(in)    :: program
 
-    character(len=:), allocatable :: item, line
-    integer                       :: k, length, unit, status, i, n
+    character(len=:), allocatable :: item, line, condition
+    integer                       :: k, length, unit, status, i, n, c
 
     this % program = trim(program)
     if (.not. allocated(this % entries)) allocate(this % entries(0))
-    ! a condition names a declared entry of choices, and choices of it
+    ! each condition names a declared entry of choices, and choices of it
     do k = 1, size(this % entries)
        if (len(this % entries(k) % applies) == 0) cycle
-       i = index(this % entries(k) % applies, '=')
-       if (i == 0) error stop 'telemetry_link: a condition reads name=choice: ' // this % entries(k) % applies
-       associate (other => this % find(this % entries(k) % applies(:i - 1)))
-         if (other == 0) error stop 'telemetry_link: a condition names no entry: ' // this % entries(k) % applies
-         if (this % entries(other) % kind /= KIND_CHOICE) then
-            error stop 'telemetry_link: a condition names an entry without choices: ' // this % entries(k) % applies
-         end if
-         associate (choices => this % entries(k) % applies(i + 1:))
-           do n = 1, num_alternatives(choices)
-              if (.not. any(this % entries(other) % choices == alternative(choices, n))) then
-                 error stop 'telemetry_link: a condition names no choice of its entry: ' // this % entries(k) % applies
-              end if
-           end do
-         end associate
-       end associate
+       do c = 1, num_conditions(this % entries(k) % applies)
+          condition = nth_condition(this % entries(k) % applies, c)
+          i = index(condition, '=')
+          if (i == 0) error stop 'telemetry_link: a condition reads name=choice: ' // condition
+          associate (other => this % find(condition(:i - 1)))
+            if (other == 0) error stop 'telemetry_link: a condition names no entry: ' // condition
+            if (this % entries(other) % kind /= KIND_CHOICE) then
+               error stop 'telemetry_link: a condition names an entry without choices: ' // condition
+            end if
+            associate (choices => condition(i + 1:))
+              do n = 1, num_alternatives(choices)
+                 if (.not. any(this % entries(other) % choices == alternative(choices, n))) then
+                    error stop 'telemetry_link: a condition names no choice of its entry: ' // condition
+                 end if
+              end do
+            end associate
+          end associate
+       end do
     end do
 
     do k = 1, command_argument_count()
@@ -593,14 +708,37 @@ contains
           if (spaced(i:i) == ' ') exit
           i = i + 1
        end do
+       ! the column of the token, in a table
+       d = size(e % box_low)
+       c = mod(size(coordinates), d) + 1
        associate (token => spaced(first:i - 1))
-         status = 1
-         if (verify(token, '0123456789+-.eEdD') == 0) read(token, *, iostat=status) v
-         if (status == 0) status = merge(0, 1, v == v .and. abs(v) <= huge(v))
-         if (status /= 0) then
-            reason = 'telemetry_link: ' // e % name // ' takes finite numbers; ' // source // ' gives ' // &
-                 & token // ' as its number ' // whole_text(size(coordinates) + 1)
-            error stop reason
+         if (is_choice(e, c)) then
+            ! a choice, by the number of its word
+            v = 0.0_dp
+            do k = 1, num_alternatives(trim(e % column_choices(c)))
+               if (alternative(trim(e % column_choices(c)), k) == token) v = k
+            end do
+            if (v == 0.0_dp) then
+               reason = 'telemetry_link: the ' // trim(e % column_names(c)) // ' of each row of ' // e % name // &
+                    & ' is one of ' // trim(e % column_choices(c)) // '; ' // source // ' gives ' // token // &
+                    & ' at row ' // whole_text(size(coordinates) / d + 1)
+               error stop reason
+            end if
+         else
+            status = 1
+            if (verify(token, '0123456789+-.eEdD') == 0) read(token, *, iostat=status) v
+            if (status == 0) status = merge(0, 1, v == v .and. abs(v) <= huge(v))
+            if (status /= 0) then
+               reason = 'telemetry_link: ' // e % name // ' takes finite numbers; ' // source // ' gives ' // &
+                    & token // ' as its number ' // whole_text(size(coordinates) + 1)
+               error stop reason
+            end if
+            if (is_whole(e, c) .and. v /= aint(v)) then
+               reason = 'telemetry_link: the ' // trim(e % column_names(c)) // ' of each row of ' // e % name // &
+                    & ' is a whole number; ' // source // ' gives ' // token // ' at row ' // &
+                    & whole_text(size(coordinates) / d + 1)
+               error stop reason
+            end if
          end if
        end associate
        coordinates = [coordinates, v]
@@ -715,8 +853,71 @@ contains
   end function points
 
   !===================================================================!
-  ! Returns whether an entry applies: the other entry's word is one of
-  ! the choices of its condition, or it has no condition
+  ! Returns a column of numbers of a table, a value a row
+  !===================================================================!
+
+  function column(this, name, of) result(value)
+
+    class(command)  , intent(in)  :: this
+    character(len=*), intent(in)  :: name, of
+    real(dp)        , allocatable :: value(:)
+
+    integer :: k, c
+
+    call this % find_column(name, of, k, c)
+    if (is_choice(this % entries(k), c)) error stop 'telemetry_link: the column ' // of // ' of ' // name // &
+         & ' is of words'
+    value = this % entries(k) % points(c, :)
+
+  end function column
+
+  !===================================================================!
+  ! Returns a column of choices of a table, a word a row
+  !===================================================================!
+
+  function words(this, name, of) result(value)
+
+    class(command)   , intent(in)  :: this
+    character(len=*) , intent(in)  :: name, of
+    character(len=32), allocatable :: value(:)
+
+    integer :: k, c, r
+
+    call this % find_column(name, of, k, c)
+    associate (e => this % entries(k))
+      if (.not. is_choice(e, c)) error stop 'telemetry_link: the column ' // of // ' of ' // name // ' is of numbers'
+      allocate(value(size(e % points, 2)))
+      do r = 1, size(value)
+         value(r) = alternative(trim(e % column_choices(c)), nint(e % points(c, r)))
+      end do
+    end associate
+
+  end function words
+
+  !===================================================================!
+  ! Returns the index of the entry of a table and of its column of a
+  ! name; a name that is neither stops the program
+  !===================================================================!
+
+  subroutine find_column(this, name, of, k, c)
+
+    class(command)  , intent(in)  :: this
+    character(len=*), intent(in)  :: name, of
+    integer         , intent(out) :: k, c
+
+    k = this % find(name)
+    if (k == 0) error stop 'telemetry_link: no entry ' // name
+    if (.not. allocated(this % entries(k) % column_names)) error stop 'telemetry_link: the entry ' // name // &
+         & ' is not a table'
+    c = findloc(this % entries(k) % column_names, of, 1)
+    if (c == 0) error stop 'telemetry_link: the table ' // name // ' has no column ' // of
+
+  end subroutine find_column
+
+  !===================================================================!
+  ! Returns whether an entry applies: under one of its conditions at
+  ! least, the other entry's word is one of the choices of the
+  ! condition; or it has no condition
   !===================================================================!
 
   logical function applies(this, name)
@@ -724,17 +925,22 @@ contains
     class(command)  , intent(in) :: this
     character(len=*), intent(in) :: name
 
-    integer :: k, i, n
+    character(len=:), allocatable :: condition
+    integer                       :: k, i, n, c
 
     k = this % find(name)
     if (k == 0) error stop 'telemetry_link: no entry ' // name
     applies = .true.
     if (len(this % entries(k) % applies) == 0) return
-    i = index(this % entries(k) % applies, '=')
-    associate (choices => this % entries(k) % applies(i + 1:))
-      applies = any([(this % word(this % entries(k) % applies(:i - 1)) == alternative(choices, n), &
-           &          n = 1, num_alternatives(choices))])
-    end associate
+    applies = .false.
+    do c = 1, num_conditions(this % entries(k) % applies)
+       condition = nth_condition(this % entries(k) % applies, c)
+       i = index(condition, '=')
+       associate (choices => condition(i + 1:))
+         applies = any([(this % word(condition(:i - 1)) == alternative(choices, n), n = 1, num_alternatives(choices))])
+       end associate
+       if (applies) return
+    end do
 
   end function applies
 
@@ -765,10 +971,11 @@ contains
          case (KIND_INTEGER)
             text = text // ',"default":' // whole_text(nint(e % default)) // ',"step":' // whole_text(e % step)
          case (KIND_POINTS)
-            text = text // ',"default":' // point_list(e % default_points) // ',"dimension":' // &
+            text = text // ',"default":' // row_list(e, e % default_points) // ',"dimension":' // &
                  & whole_text(size(e % box_low)) // ',"low":' // number_list(e % box_low) // ',"high":' // &
                  & number_list(e % box_high) // ',"least":' // whole_text(e % least) // ',"most":' // &
                  & whole_text(e % most)
+            if (allocated(e % column_names)) text = text // ',"columns":' // column_list(e)
          case default
             text = text // ',"default":' // number_text(e % default)
          end select
@@ -806,7 +1013,7 @@ contains
          case (KIND_INTEGER)
             call link % put(e % name, nint(e % value))
          case (KIND_POINTS)
-            call link % put(e % name, e % points)
+            link % line = link % line // ',' // quoted(e % name) // ':' // row_list(e, e % points)
          case default
             call link % put(e % name, e % value)
          end select
@@ -1015,6 +1222,73 @@ contains
     end do
     text = text // ']'
   end function point_list
+
+  ! the rows of an entry of points: a point a list of its numbers, in a
+  ! table a choice by its word and a whole number without a point
+  function row_list(e, values) result(text)
+    type(entry), intent(in)       :: e
+    real(dp)   , intent(in)       :: values(:,:)
+    character(len=:), allocatable :: text
+    integer :: k, c
+    if (.not. allocated(e % column_names)) then
+       text = point_list(values)
+       return
+    end if
+    text = '['
+    do k = 1, size(values, 2)
+       if (k > 1) text = text // ','
+       text = text // '['
+       do c = 1, size(values, 1)
+          if (c > 1) text = text // ','
+          if (is_choice(e, c)) then
+             text = text // quoted(alternative(trim(e % column_choices(c)), nint(values(c, k))))
+          else if (is_whole(e, c)) then
+             text = text // whole_text(nint(values(c, k)))
+          else
+             text = text // number_text(values(c, k))
+          end if
+       end do
+       text = text // ']'
+    end do
+    text = text // ']'
+  end function row_list
+
+  ! the columns of a table: the name of each, its kind, and its choices
+  function column_list(e) result(text)
+    type(entry), intent(in)       :: e
+    character(len=:), allocatable :: text
+    character(len=32), allocatable :: alternatives(:)
+    integer :: c, n
+    text = '['
+    do c = 1, size(e % column_names)
+       if (c > 1) text = text // ','
+       text = text // '{"name":' // quoted(trim(e % column_names(c)))
+       if (is_choice(e, c)) then
+          alternatives = [character(len=32) :: (alternative(trim(e % column_choices(c)), n), &
+               & n = 1, num_alternatives(trim(e % column_choices(c))))]
+          text = text // ',"kind":"choice","choices":' // quoted_list(alternatives) // '}'
+       else
+          text = text // ',"kind":' // quoted(trim(merge('integer', 'real   ', is_whole(e, c)))) // '}'
+       end if
+    end do
+    text = text // ']'
+  end function column_list
+
+  ! whether column c of an entry is a choice of words
+  logical function is_choice(e, c)
+    type(entry), intent(in) :: e
+    integer    , intent(in) :: c
+    is_choice = .false.
+    if (allocated(e % column_choices)) is_choice = len_trim(e % column_choices(c)) > 0
+  end function is_choice
+
+  ! whether column c of an entry is a whole number
+  logical function is_whole(e, c)
+    type(entry), intent(in) :: e
+    integer    , intent(in) :: c
+    is_whole = .false.
+    if (allocated(e % column_whole)) is_whole = e % column_whole(c)
+  end function is_whole
 
   ! a text without one pair of enclosing quotes, ' or "
   function unquoted(text) result(bare)

@@ -1,0 +1,1544 @@
+<title>Van der Pol Studies</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="katex.min.css">
+<style>
+/* Layout: a sticky bar of five views, each about one screen; cards on the overview, the setup's fields one group at a time beside its live chart, the run bar pinned to the foot; one figure at a time in the results and the paper's values */
+:root {
+  --bg: #f5f6f4; --panel: #ffffff; --ink: #1d2422; --muted: #5b6662; --rule: #d5dbd8; --soft: #e9eeec;
+  --accent: #0f6b62; --accent-ink: #ffffff; --accent-soft: #d8ece8;
+  --gain: #2f8f4e; --loss: #c2412d;
+  --warn: #9a5b00; --warn-soft: #fbefd9; --bad: #a3302a; --bad-soft: #f8e1df; --good: #2e6b2f; --good-soft: #e1f0df;
+  --s0: #0f6b62; --s1: #b06a00; --s2: #7a3f8f; --s3: #2f5fa7; --s4: #b33a3a;
+  --band1: #d8ece8; --band2: #f6e6cc; --band3: #eadff0; --band4: #dde6f3; --shadow: rgba(24, 40, 36, .10);
+  --serif: "IBM Plex Sans", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --sans: "IBM Plex Sans", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --cond: "IBM Plex Sans Condensed", "IBM Plex Sans", "Arial Narrow", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #131917; --panel: #1b2220; --ink: #e3e9e6; --muted: #9aa6a1; --rule: #33403b; --soft: #222b28;
+  --accent: #5cc2b3; --accent-ink: #0d1513; --accent-soft: #1f3a35;
+  --gain: #6fcf8a; --loss: #f0806c;
+  --warn: #e3a64a; --warn-soft: #3a2e17; --bad: #ef8a83; --bad-soft: #3d2120; --good: #8fcf8a; --good-soft: #1f3420;
+  --s0: #5cc2b3; --s1: #e3a64a; --s2: #c49ad6; --s3: #85aee8; --s4: #ef8a83;
+  --band1: #1f3a35; --band2: #3a2e17; --band3: #33263b; --band4: #22304a; --shadow: rgba(0, 0, 0, .40);
+  color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #131917; --panel: #1b2220; --ink: #e3e9e6; --muted: #9aa6a1; --rule: #33403b; --soft: #222b28;
+  --accent: #5cc2b3; --accent-ink: #0d1513; --accent-soft: #1f3a35;
+  --gain: #6fcf8a; --loss: #f0806c;
+  --warn: #e3a64a; --warn-soft: #3a2e17; --bad: #ef8a83; --bad-soft: #3d2120; --good: #8fcf8a; --good-soft: #1f3420;
+  --s0: #5cc2b3; --s1: #e3a64a; --s2: #c49ad6; --s3: #85aee8; --s4: #ef8a83;
+  --band1: #1f3a35; --band2: #3a2e17; --band3: #33263b; --band4: #22304a; --shadow: rgba(0, 0, 0, .40);
+  color-scheme: dark }
+[hidden] { display: none !important; }
+body { background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 1180px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 64px; }
+h1, h2, h3 { font-family: var(--cond); font-weight: 600; text-wrap: balance; margin: 0; }
+h1 { font-size: 2.1rem; letter-spacing: -0.01em; }
+h2 { font-size: 1.25rem; }
+h3 { font-size: 1.02rem; }
+p { margin: 0; }
+.prose { font-family: var(--serif); font-size: 1.04rem; max-width: 68ch; text-align: justify; hyphens: auto; }
+.eyebrow { font-family: var(--cond); font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+header.top { display: grid; gap: 10px; padding-bottom: 18px; border-bottom: 1px solid var(--rule); }
+.eq { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 24px; padding: 10px 0 2px; overflow-x: auto; }
+.eq > div { min-width: 0; }
+.status { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: .85rem; color: var(--muted); }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: .8rem; font-weight: 500; background: var(--soft); color: var(--muted); }
+.chip.ok { background: var(--good-soft); color: var(--good); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.chip.bad { background: var(--bad-soft); color: var(--bad); }
+.chip.run { background: var(--accent-soft); color: var(--accent); }
+
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.panel { display: grid; gap: 22px; }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.presets button { font: 500 .85rem var(--sans); padding: 6px 12px; border-radius: 6px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); cursor: pointer; }
+.presets button:hover { border-color: var(--accent); }
+.presets button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.studies { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.study { text-align: left; display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); color: var(--ink); cursor: pointer; font: inherit; }
+.study:hover { border-color: var(--accent); }
+.study[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.study b { font-family: var(--cond); font-size: 1rem; }
+.study span { font-size: .84rem; color: var(--muted); }
+fieldset { border: 0; border-top: 1px solid var(--rule); margin: 0; padding: 14px 0 0; display: grid; gap: 12px; min-width: 0; }
+legend { font-family: var(--cond); font-weight: 600; font-size: 1.05rem; padding: 0 8px 0 0; }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px 22px; }
+.field { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.field label { font-weight: 600; font-size: .88rem; font-family: var(--mono); }
+.field .meaning { font-size: .8rem; color: var(--muted); line-height: 1.4; }
+input[type="text"], select { font: 400 .92rem var(--mono); padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); width: 100%; box-sizing: border-box; }
+input.invalid { border-color: var(--bad); background: var(--bad-soft); }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; width: max-content; max-width: 100%; }
+.seg button { font: 500 .85rem var(--mono); padding: 5px 11px; border: 0; border-right: 1px solid var(--rule); background: var(--panel); color: var(--ink); cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; font-size: .88rem; width: 100%; }
+th, td { padding: 6px 10px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: middle; }
+th { font-family: var(--cond); font-weight: 600; color: var(--muted); font-size: .82rem; letter-spacing: .02em; white-space: nowrap; }
+td.num, th.num { text-align: right; }
+table.win td { padding: 5px 8px; }
+table.win tr.off td:not(:first-child):not(:nth-child(2)) { opacity: .35; }
+figure { margin: 0; display: grid; gap: 8px; }
+figcaption { font-family: var(--serif); font-size: .92rem; color: var(--muted); max-width: 75ch; }
+figcaption b { color: var(--ink); font-family: var(--sans); font-weight: 600; }
+svg text { font-family: var(--sans); font-size: 11px; fill: var(--muted); }
+svg .lbl { fill: var(--ink); font-size: 12px; }
+svg .axis { stroke: var(--rule); stroke-width: 1; fill: none; }
+svg .grid { stroke: var(--soft); stroke-width: 1; fill: none; }
+svg .bound { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; fill: none; }
+svg .line { fill: none; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+svg .guide { fill: none; stroke: var(--muted); stroke-width: 1; stroke-dasharray: 5 4; }
+.runbar { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); }
+.runrow { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.btn { font: 600 .95rem var(--sans); padding: 9px 22px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); cursor: pointer; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.ghost { background: transparent; color: var(--accent); }
+.problems { margin: 0; padding-left: 18px; color: var(--bad); font-size: .88rem; display: grid; gap: 2px; }
+.note { font-size: .88rem; color: var(--muted); }
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.stat { padding: 10px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); display: grid; gap: 2px; min-width: 0; }
+.stat .k { font-size: .76rem; color: var(--muted); font-family: var(--cond); letter-spacing: .04em; text-transform: uppercase; }
+.stat .v { font-family: var(--mono); font-size: 1.02rem; overflow-wrap: anywhere; }
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 18px 22px; }
+.panels svg, figure svg { width: 100%; height: auto; display: block; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .82rem; color: var(--muted); }
+.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.tail { font: .78rem/1.45 var(--mono); background: var(--soft); padding: 10px 12px; border-radius: 6px; overflow-x: auto; white-space: pre; max-height: 260px; }
+.match { font-size: .8rem; }
+.paper-note { border-left: 3px solid var(--warn); padding: 6px 12px; background: var(--warn-soft); font-size: .9rem; max-width: 80ch; }
+svg.anim { width: 100%; height: auto; display: block; max-width: 620px; }
+svg.anim .wall { fill: url(#hatch-anim); stroke: var(--ink); stroke-width: 1.2; }
+svg.anim .ground { stroke: var(--ink); stroke-width: 1.4; }
+svg.anim .part { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
+svg.anim .body { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2.2; }
+svg.anim .ghost { fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg.anim .rest { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+svg.anim .dim { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+svg.anim text { fill: var(--ink); font-size: 16px; }
+svg.anim .gain { fill: var(--gain); } svg.anim .loss { fill: var(--loss); }
+svg.chart .phase-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 1.5; }
+.anim-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: .86rem; }
+.anim-ctl input[type=range] { flex: 1 1 160px; min-width: 120px; accent-color: var(--accent); }
+.anim-ctl button { font: inherit; padding: 5px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); cursor: pointer; min-width: 74px; }
+.anim-ctl select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--rule); background: var(--panel); color: inherit; }
+.anim-ctl label { display: inline-flex; align-items: center; gap: 6px; }
+.readout { font-family: var(--mono); font-size: .8rem; color: var(--muted); min-height: 1.3em; }
+/* the introduction: the text beside the sketch of the oscillator */
+.intro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 400px); gap: 14px 28px; align-items: start; }
+@media (max-width: 760px) { .intro { grid-template-columns: 1fr; } }
+.intro .prose + .prose { margin-top: 8px; }
+.sketch svg { width: 100%; height: auto; display: block; }
+.sketch .wall { fill: url(#hatch); stroke: var(--ink); stroke-width: 1.4; }
+.sketch .body { fill: var(--accent-soft); stroke: var(--ink); stroke-width: 1.6; }
+.sketch .part { fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.sketch .ground { stroke: var(--ink); stroke-width: 1.4; }
+.sketch .dim { stroke: var(--accent); stroke-width: 1.6; fill: none; }
+.sketch .eqline { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.sketch .in { fill: var(--good-soft); } .sketch .out { fill: var(--bad-soft); }
+.sketch .curve { fill: none; stroke: var(--accent); stroke-width: 2.2; }
+.sketch .ax { stroke: var(--ink); stroke-width: 1.1; }
+.sketch text { font-family: var(--sans); font-size: 11.5px; fill: var(--ink); }
+.sketch .fo { font-size: 13px; color: var(--ink); line-height: 1.2; white-space: nowrap; }
+.howto { margin: 4px 0 0; padding-left: 22px; display: grid; gap: 4px; font-size: .95rem; max-width: 80ch; }
+details.help { border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); padding: 8px 14px; max-width: 900px; }
+details.help summary { cursor: pointer; font-weight: 600; font-size: .93rem; }
+details.help dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 10px 0 4px; font-size: .9rem; }
+details.help dt { font-weight: 600; }
+details.help dd { margin: 0; color: var(--ink); }
+details.help ol { margin: 10px 0 4px; padding-left: 20px; display: grid; gap: 4px; font-size: .9rem; }
+@media (max-width: 560px) { details.help dl { grid-template-columns: 1fr; } details.help dd { margin-bottom: 6px; } }
+.hint { font-size: .85rem; color: var(--muted); }
+.field label { font-family: var(--sans); font-size: .9rem; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.field label .tag { font: 400 .72rem var(--mono); color: var(--muted); }
+.field .meaning { color: var(--ink); opacity: .78; font-size: .82rem; }
+.win.segments th[scope=row] { text-align: left; font-weight: 600; white-space: nowrap; }
+.win.segments td { min-width: 76px; }
+.seg-count { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
+.seg-count label { font-weight: 600; }
+.seg-count input { width: 4.5em; font: inherit; padding: 4px 6px; border: 1px solid var(--rule); border-radius: 6px; background: transparent; color: inherit; }
+.seg-count button { font: inherit; font-size: 13px; padding: 2px 10px; border: 1px solid var(--rule); border-radius: 999px; background: transparent; color: inherit; cursor: pointer; }
+.seg-count button:disabled { opacity: 0.4; cursor: not-allowed; }
+.win.segments select, .win.segments input { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; padding: 5px 6px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface, transparent); color: inherit; }
+.win.segments thead th { text-align: left; }
+.winkeys { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: .82rem; }
+/* charts of publication quality: a closed frame, ticks, ink labels, the axes' symbols typeset beside */
+.plot { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto auto; column-gap: 4px; row-gap: 2px; }
+.plot .ptitle { grid-column: 1 / -1; font: 600 .92rem var(--sans); color: var(--ink); }
+.plot .ylab { grid-row: 2; grid-column: 1; align-self: center; font-size: 1.05rem; padding-right: 2px; }
+.plot .pbody { grid-row: 2; grid-column: 2; min-width: 0; }
+.plot .xlab { grid-row: 3; grid-column: 2; text-align: center; font-size: 1.05rem; }
+svg.chart text { fill: var(--ink); font-size: 12.5px; }
+svg.chart .frame { fill: none; stroke: var(--ink); stroke-width: 1.2; }
+svg.chart .tickm { stroke: var(--ink); stroke-width: 1.2; }
+svg.chart .grid { stroke: var(--soft); stroke-width: 1; }
+svg.chart .zero { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; }
+svg.chart .line { stroke-width: 2.4; }
+svg.chart .cursor { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 3 3; opacity: .7; }
+/* Figure 1: the setup's chart */
+#timeline svg .handle { stroke: transparent; stroke-width: 16; cursor: ew-resize; }
+#timeline svg .knob { fill: var(--panel); stroke: var(--ink); stroke-width: 1.5; cursor: ew-resize; }
+#timeline svg text { fill: var(--ink); }
+#timeline { touch-action: none; }
+#preview[aria-busy="true"] { opacity: .55; }
+.steps-strip .bad { fill: var(--bad); }
+/* the bar: the page's name, its five views and the connector's state */
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 21; background: var(--panel); }
+header.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--panel); border-bottom: 1px solid var(--rule); }
+.bar-in { max-width: 1180px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; align-items: center; gap: 6px 18px; }
+.brand { font: 600 1.02rem var(--cond); color: var(--ink); text-decoration: none; white-space: nowrap; }
+nav.tabs { flex: 1; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+nav.tabs::-webkit-scrollbar { display: none; }
+nav.tabs button { font: 500 .93rem var(--sans); background: none; border: 0; border-bottom: 3px solid transparent; color: var(--muted); padding: 15px 11px 12px; cursor: pointer; white-space: nowrap; }
+nav.tabs button:hover { color: var(--ink); }
+nav.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+@media (max-width: 700px) { .brand, nav.tabs .long { display: none; } nav.tabs button { padding: 14px 9px 11px; } }
+.view { display: grid; gap: 22px; }
+.view > h2 { font-size: 1.5rem; }
+/* the overview: the oscillator beside its statement, three steps, four cards */
+.hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px 40px; align-items: center; }
+@media (max-width: 860px) { .hero { grid-template-columns: minmax(0, 1fr); } }
+.hero-text { display: grid; gap: 12px; min-width: 0; }
+.hero h1 { font-size: 2.4rem; }
+.lede { font-size: 1.1rem; line-height: 1.62; max-width: 62ch; }
+.hero .eq { grid-template-columns: minmax(0, 1fr); padding: 0; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 760px) { .steps { grid-template-columns: minmax(0, 1fr); } }
+.steps a { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; align-items: start; padding: 12px 14px; border-radius: 8px; background: var(--accent-soft); color: var(--ink); text-decoration: none; height: 100%; box-sizing: border-box; }
+.steps a:hover, .steps a:focus-visible { outline: 1.5px solid var(--accent); }
+.steps .num-c { grid-row: span 2; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font: 600 .95rem var(--sans); }
+.steps b { font: 600 .98rem var(--sans); }
+.steps span.t { font-size: .86rem; }
+.section-title { font-size: 1.3rem; padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
+.lessons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 960px) { .lessons { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .lessons { grid-template-columns: minmax(0, 1fr); } }
+.lesson { display: grid; grid-template-rows: auto auto 1fr auto; gap: 6px; padding: 14px 16px 12px; background: var(--panel); border: 1px solid var(--rule); border-left: 4px solid var(--accent); border-radius: 6px; min-width: 0; }
+.lesson .n { font: 600 .74rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.lesson h3 { font: 600 1.04rem/1.3 var(--sans); text-wrap: balance; }
+.lesson p { font-size: .88rem; color: var(--muted); margin: 0; }
+.lesson .btn { justify-self: start; }
+.lessons-note { margin: -4px 0 2px; }
+.takeaway-line { font-size: .9rem; display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.takeaway-line span { display: contents; }
+.takeaway-line i { font-style: normal; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--ink); font-size: .82rem; }
+.lesson-banner { display: grid; gap: 6px; padding: 12px 14px; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--accent); font-size: .92rem; }
+.lesson-banner .head { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.lesson-banner .head b { font: 600 1rem var(--sans); }
+.lesson-banner .acts { display: flex; gap: 8px; }
+.lesson-banner p { margin: 0; }
+.notice { font-size: .9rem; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--soft); border-radius: 0 6px 6px 0; max-width: 75ch; margin: 6px 0 0; }
+.notice b { font-family: var(--sans); color: var(--accent); }
+.takeaways { gap: 10px !important; font-size: .94rem !important; }
+.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+@media (max-width: 1100px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .cards { grid-template-columns: minmax(0, 1fr); } }
+.card { display: grid; grid-template-rows: auto auto 1fr; gap: 8px; padding: 18px 16px 14px; background: var(--panel); border: 1px solid var(--rule); border-radius: 4px; color: var(--ink); text-decoration: none; text-align: center; min-width: 0; transition: border-color .15s, box-shadow .15s; }
+.card:hover, .card:focus-visible { border-color: var(--accent); box-shadow: 0 4px 16px var(--shadow); outline: none; }
+.card h3 { font: 600 1.14rem/1.3 var(--sans); }
+.card h3 u { color: var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.card p { font-size: .88rem; color: var(--muted); }
+.card .pic { display: grid; gap: 6px; align-content: center; justify-items: center; min-height: 150px; }
+.card .pic svg { width: 100%; height: auto; max-height: 170px; }
+.card .pic table { font-size: .8rem; width: auto; }
+.card .pic td { padding: 2px 10px; }
+.terms { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.terms span { padding: 3px 10px; border-radius: 999px; background: var(--soft); font-size: .82rem; }
+/* the setup: the start, the fields one group at a time, the chart beside them, the run bar pinned */
+#panel-setup { grid-template-columns: minmax(0, 1fr); grid-template-areas: "start" "groups" "figure" "run"; }
+@media (min-width: 1000px) {
+  #panel-setup { grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); grid-template-areas: "start figure" "groups figure" "run run"; align-items: start; }
+  .fig1 { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 66px); }
+}
+.start { grid-area: start; display: grid; gap: 10px; min-width: 0; }
+.groupbox { grid-area: groups; display: grid; gap: 14px; padding: 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; min-width: 0; }
+.groupbox fieldset { border: 0; padding: 0; }
+.groupbox legend { font-size: 1.12rem; padding: 0 0 4px; }
+.fig1 { grid-area: figure; padding: 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; min-width: 0; }
+.runbar { grid-area: run; position: sticky; bottom: 0; z-index: 5; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -6px 18px var(--shadow); }
+.problems { max-height: 6.6em; overflow-y: auto; }
+.problems button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
+.studies { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.study { padding: 9px 12px; gap: 1px; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.pills button { font: 500 .86rem var(--sans); padding: 6px 13px; border-radius: 999px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.pills button:hover { border-color: var(--accent); }
+.pills button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.badge { background: var(--bad); color: var(--panel); border-radius: 999px; font: 600 .72rem var(--sans); padding: 0 6px; line-height: 1.5; }
+.groupnav { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--rule); padding-top: 12px; }
+.btn.small { padding: 6px 14px; font-size: .88rem; }
+#preview .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.stack { display: grid; gap: 18px; }
+@media (min-width: 641px) { #results .panels { grid-template-columns: repeat(2, minmax(0, 470px)); } }
+/* a phone: the cards compact, a picture each of a modest height */
+@media (max-width: 600px) { .card { padding: 14px 14px 10px; } .card .pic { min-height: 0; } .card .pic svg { max-height: 120px; } .card .pic svg:first-child:not(:only-child) { display: none; } .sketch figcaption { font-size: .85rem; } }
+.toolbar { padding-bottom: 4px; }
+.swipe { display: none; }
+/* a phone: the plots of a figure side by side, swiped */
+@media (max-width: 640px) {
+  .panels, #preview .panels { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 12px; padding-bottom: 6px; }
+  .panels > * { flex: 0 0 88%; scroll-snap-align: start; min-width: 0; }
+  .swipe { display: block; }
+}
+/* the guide */
+.guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+@media (max-width: 760px) { .guide-grid { grid-template-columns: minmax(0, 1fr); } }
+.gcard { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 16px 18px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.gcard.wide { grid-column: 1 / -1; }
+.gcard ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: .92rem; }
+.gcard dl { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: .9rem; }
+.gcard dt { font-weight: 600; }
+.gcard dd { margin: 0; }
+@media (max-width: 960px) { .gcard dl { grid-template-columns: max-content minmax(0, 1fr); } }
+@media (max-width: 520px) { .gcard dl { grid-template-columns: minmax(0, 1fr); } .gcard dd { margin-bottom: 6px; } }
+.guide-pills { margin: 0 0 14px; }
+.guide-pills button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (max-width: 520px) { .hero h1 { font-size: 1.8rem; } .wrap { padding-block: 18px 32px; } .lede { font-size: 1.02rem; } }
+</style>
+
+<header class="bar">
+  <div class="bar-in">
+    <a class="brand" href="#overview">Van der Pol Studies</a>
+    <nav class="tabs" role="tablist" aria-label="Sections of this page">
+      <button role="tab" id="tab-overview" aria-controls="panel-overview">Overview</button>
+      <button role="tab" id="tab-setup" aria-controls="panel-setup">Set up<span class="long"> and run</span></button>
+      <button role="tab" id="tab-results" aria-controls="panel-results">Results</button>
+      <button role="tab" id="tab-paper" aria-controls="panel-paper">Paper<span class="long">'s values</span></button>
+      <button role="tab" id="tab-guide" aria-controls="panel-guide">Guide</button>
+    </nav>
+    <span id="conn" class="chip">Connecting…</span>
+  </div>
+</header>
+<div class="wrap">
+
+<section class="view" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+  <div class="hero">
+    <div class="hero-text">
+      <div class="eyebrow">A study guide · graph time integrators, Sections IV and V</div>
+      <h1>Van der Pol Studies</h1>
+      <p class="lede">Push a swing and leave it: it slows to a stop. A clock's pendulum, a beating heart and a bowed violin string do not; each keeps a rhythm of its own. In 1920 Balthasar van der Pol found the reason in a radio valve circuit: a damper that <em>pushes</em> when the motion is small and <em>brakes</em> when it is large. Here you can watch that rhythm form, ask how it changes when the damping <span data-tex="\nu"></span> changes, and check every answer three ways. Each run is computed live by the program on the machine, in about a second.</p>
+      <div class="eq">
+    <div data-tex="\ddot q - \nu\,(1 - q^2)\,\dot q + q = 0,\quad q(0) = q_0,\ \dot q(0) = \dot q_0" data-display="1"></div>
+    <div data-tex="F(\nu) = \int_0^T \tfrac12\,\nu\,q^2\,dt,\qquad g_k = \frac{d^k F}{d\nu^k}\Big|_{\nu_0}" data-display="1"></div>
+  </div>
+    </div>
+    <figure class="sketch">
+      <svg viewBox="0 0 420 200" role="img" aria-label="A unit mass on rollers joined to a wall by a spring and by a damper whose coefficient is minus nu times one minus q squared, with an inset of that coefficient against q">
+        <defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="currentColor" stroke-width="1.2" style="color:var(--muted)"/></pattern></defs>
+        <rect class="wall" x="10" y="30" width="16" height="132"/>
+        <line class="ground" x1="10" y1="162" x2="262" y2="162"/>
+        <path class="part" d="M26 66 H48 l7 -12 l14 24 l14 -24 l14 24 l14 -24 l14 24 l14 -24 l7 12 H170"/>
+        <path class="part" d="M26 126 H70 M70 110 V142 M70 110 H118 M70 142 H118 M100 116 V136 M100 126 H170"/>
+        <rect class="body" x="170" y="40" width="72" height="112" rx="4"/>
+        <circle class="part" cx="188" cy="157" r="5"/><circle class="part" cx="224" cy="157" r="5"/>
+        <line class="eqline" x1="170" y1="22" x2="170" y2="40"/>
+        <path class="dim" d="M170 28 H216 M210 23 L216 28 L210 33"/>
+        <foreignObject x="220" y="16" width="40" height="22"><div xmlns="http://www.w3.org/1999/xhtml" class="fo" data-tex="q(t)"></div></foreignObject>
+        <foreignObject x="60" y="30" width="110" height="22"><div xmlns="http://www.w3.org/1999/xhtml" class="fo" data-tex="\text{spring } k = 1"></div></foreignObject>
+        <foreignObject x="30" y="168" width="170" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="fo" data-tex="\text{damper } c(q) = -\nu\,(1 - q^2)"></div></foreignObject>
+        <foreignObject x="180" y="84" width="56" height="22"><div xmlns="http://www.w3.org/1999/xhtml" class="fo" data-tex="m = 1"></div></foreignObject>
+        <g transform="translate(282 40)">
+          <rect class="out" x="0" y="0" width="22" height="60"/><rect class="in" x="22" y="0" width="86" height="60"/><rect class="out" x="108" y="0" width="22" height="60"/>
+          <line class="ax" x1="0" y1="30" x2="130" y2="30"/><line class="ax" x1="65" y1="0" x2="65" y2="64"/>
+          <path class="curve" d="M0 0 Q65 108 130 0"/>
+          <text x="65" y="78" text-anchor="middle">|q| &lt; 1: adds energy</text>
+          <text x="65" y="94" text-anchor="middle">|q| &gt; 1: removes it</text>
+          <foreignObject x="72" y="-18" width="60" height="20"><div xmlns="http://www.w3.org/1999/xhtml" class="fo" data-tex="c(q)"></div></foreignObject>
+          <foreignObject x="112" y="32" width="30" height="20"><div xmlns="http://www.w3.org/1999/xhtml" class="fo" data-tex="q"></div></foreignObject>
+        </g>
+      </svg>
+      <figcaption><b>The oscillator.</b> A unit mass on a unit spring, with a damper whose coefficient <span data-tex="c(q)"></span> is negative for small displacements and positive for large ones (inset). Every motion therefore settles onto one steady oscillation, the limit cycle.</figcaption>
+</figure>
+  </div>
+  <h2 class="section-title">Seven questions to explore</h2>
+  <p class="note lessons-note">Each question sets up an experiment in one click. Run it, then read the line marked <b>Notice</b> beside the figures, and try the question marked <b>Ask yourself</b>.</p>
+  <div class="lessons" id="lessons"></div>
+  <p class="takeaway-line"><b>What you will take away:</b> <span id="takeaway-chips"></span> <a href="#guide" data-guide-sec="Take away">Read them in full →</a></p>
+  <h2 class="section-title">On this page</h2>
+  <div class="cards">
+    <a class="card" href="#setup"><h3>1. <u>Set up and run a study</u></h3><p>Choose a study, adjust the oscillator and its time steps, and run it.</p><div class="pic" id="pic-setup"></div></a>
+    <a class="card" href="#results"><h3>2. <u>Read the results</u></h3><p>The derivatives by three methods, the motion, and how fast each converges.</p><div class="pic" id="pic-results"></div></a>
+    <a class="card" href="#paper"><h3>3. <u>Compare with the paper</u></h3><p>The paper's published tables, beside what this library reproduces.</p><div class="pic" id="pic-paper"></div></a>
+    <a class="card" href="#guide"><h3>4. <u>Learn the terms</u></h3><p>How to use the page, every term explained, and how to connect it.</p><div class="pic"><div class="terms"><span>DIRK</span><span>BDF</span><span>Adams–Moulton</span><span>order of accuracy</span><span>time step</span><span>window</span><span>design derivative</span><span>adjoint</span><span>tangent</span><span>finite difference</span><span>Newton's method</span></div></div></a>
+  </div>
+</section>
+
+<section class="view" id="panel-setup" role="tabpanel" aria-labelledby="tab-setup" hidden>
+  <div class="start">
+    <div class="lesson-banner" data-lesson-banner hidden></div>
+    <div class="presets"><span class="eyebrow">Start from a case in the paper</span><span id="presets"></span></div>
+    <div class="eyebrow">Or choose a study</div>
+    <div class="studies" id="studies"></div>
+    <p class="note" id="study-desc"></p>
+  </div>
+  <div class="groupbox">
+    <div class="pills" id="group-tabs" role="tablist" aria-label="Groups of fields"></div>
+    <div id="groups"></div>
+    <div class="groupnav"><button type="button" class="btn ghost small" id="group-prev">← Previous</button><span class="note" id="group-pos"></span><button type="button" class="btn ghost small" id="group-next">Next →</button></div>
+  </div>
+  <figure class="fig1">
+    <h3>Figure 1. The setup at a glance</h3>
+    <div id="timeline"></div>
+    <div class="readout" id="timeline-readout"></div>
+    <div id="preview"></div>
+    <figcaption id="timeline-cap"></figcaption>
+  </figure>
+  <div class="runbar">
+    <ul class="problems" id="problems"></ul>
+    <div class="runrow">
+      <button class="btn" id="run" disabled>Run</button>
+      <button class="btn ghost" id="reset">Reset to defaults</button>
+      <span id="run-chip" class="chip" hidden></span>
+      <span class="note" id="run-note"></span>
+    </div>
+  </div>
+</section>
+
+<section class="view" id="panel-results" role="tabpanel" aria-labelledby="tab-results" hidden>
+  <div class="runrow toolbar">
+    <label class="eyebrow" for="run-pick">Run</label>
+    <select id="run-pick" style="max-width:420px"></select>
+    <span class="note" id="res-note"></span>
+  </div>
+  <div class="lesson-banner" data-lesson-banner hidden></div>
+  <div id="results" class="stack"></div>
+</section>
+
+<section class="view" id="panel-paper" role="tabpanel" aria-labelledby="tab-paper" hidden>
+  <div id="paper" class="stack"></div>
+</section>
+
+<section class="view" id="panel-guide" role="tabpanel" aria-labelledby="tab-guide" hidden>
+  <h2>Guide</h2>
+  <div class="guide-grid">
+    <article data-gsec="Take away" class="gcard wide"><h3>What to take away</h3><ol class="takeaways">
+      <li><b>A rhythm of its own.</b> The damper's coefficient <span data-tex="c(q) = -\nu(1-q^2)"></span> is negative for <span data-tex="|q| < 1"></span>, feeding energy in, and positive for <span data-tex="|q| > 1"></span>, draining it. The two balance on one closed loop, the limit cycle, which every start reaches. Electronic oscillators, heartbeats and squealing brakes are self-excited in the same way.</li>
+      <li><b>A derivative is a design tool.</b> <span data-tex="g_k = d^kF/d\nu^k"></span> says how an output answers a change in a parameter. That is what tuning, optimizing or judging robustness needs, beyond a single simulation.</li>
+      <li><b>Three roads to one derivative.</b> The tangent carries <span data-tex="\partial q/\partial\nu"></span> forward with the motion. The adjoint <span data-tex="\lambda"></span> runs once backward from <span data-tex="\lambda(T) = 0"></span>, and its cost does not grow with the number of parameters, which is why large designs use it. <span data-tex="\lambda(t)"></span> is how much <span data-tex="F"></span> would change if a small force nudged the mass at time <span data-tex="t"></span>. Finite differences are approximate: their error is about <span data-tex="\varepsilon^2"></span> plus round-off over <span data-tex="\varepsilon"></span>, so there is a best <span data-tex="\varepsilon"></span>.</li>
+      <li><b>Order of accuracy is measured, not assumed.</b> Halving the step should cut the error by <span data-tex="2^p"></span>. The slope on a log–log plot is the test, and a derivative can converge at a rate of its own.</li>
+      <li><b>The details of the integrator matter.</b> Starting a fourth-order BDF at lower orders makes the whole run second order. Integrators can change from window to window, provided each hand-off is consistent.</li>
+      <li><b>Verify like a scientist.</b> Use independent checks, compare with a fine reference, and say openly when a published number is not reproduced: the paper's V.B is off by <span data-tex="3.4\times10^{-3}"></span> where two fourth-order marches agree to <span data-tex="10^{-7}"></span>.</li>
+    </ol></article>
+    <article data-gsec="Getting started" class="gcard"><h3>Using this page</h3><ol>
+      <li>The bar at the top switches between the five sections. Each has its own address, so the browser's back button and a shared link return to it.</li>
+      <li>In <b>Set up and run</b>, start from one of the paper's cases or choose a study. The fields come in groups: pick a group with the round buttons, or step through them with Previous and Next. A red number on a group counts the problems in it.</li>
+      <li>Figure 1 redraws as you type. In the windows study, drag a boundary between windows to move it, and point at the bar to read the time, window and step there.</li>
+      <li>The run bar stays at the foot of the screen. Run is enabled once the setup has no problems; click a problem to open its group.</li>
+      <li><b>Results</b> and <b>Paper's values</b> show one figure or table at a time; choose with the buttons above it. On a phone, swipe sideways between plots. Point at a plot to read its values. Your earlier runs from this browser are in the Run list.</li>
+    </ol></article>
+    <article data-gsec="Getting started" class="gcard"><h3>Connecting this page to the machine</h3><ol>
+    <li>The computations run on the machine where the Rotorcraft service is installed. Start the service there; it prints its connector URL. Keep that URL private: it works as a password.</li>
+    <li>In claude.ai, open Settings → Connectors → Add custom connector. Name it <b>Rotorcraft</b> and paste the URL.</li>
+    <li>Open this page in claude.ai. When it asks, allow it to use the Rotorcraft connector.</li>
+    <li>The chip below turns to <i>Connected</i>, the fields are read from the installed program, and Run is enabled.</li>
+  </ol><p class="note" id="installed">The fields saved in this page are shown; the installed program's own are read when the connector answers.</p></article>
+    <article data-gsec="Terms" class="gcard wide"><h3>Terms used on this page</h3><dl>
+    <dt>Time integrator</dt><dd>The method that advances the motion from one time point to the next. Three families are offered.</dd>
+    <dt>DIRK</dt><dd>A diagonally implicit Runge–Kutta method: each step solves a few intermediate stages and starts afresh from the last point alone. Order 4 is the five-stage SDIRK-4 of Hairer and Wanner.</dd>
+    <dt>BDF</dt><dd>Backward differentiation formula: each step reuses the last <span data-tex="p"></span> time points, so one solve a step.</dd>
+    <dt>Adams–Moulton</dt><dd>Another multistep method, reusing earlier slopes of the motion.</dd>
+    <dt>Order of accuracy</dt><dd><span data-tex="p"></span>: halving the time step <span data-tex="h"></span> divides the error by about <span data-tex="2^p"></span>. The <i>observed order</i> is that rate measured from runs at several steps.</dd>
+    <dt>Time step, time points</dt><dd>The interval <span data-tex="[0, T]"></span> is divided into equal steps of length <span data-tex="h"></span>, giving <span data-tex="T/h + 1"></span> time points (the program calls them instants).</dd>
+    <dt>Window</dt><dd>A part of the time interval with its own integrator, order and step (study V).</dd>
+    <dt>Design variable</dt><dd>The damping <span data-tex="\nu"></span>, the quantity whose effect is measured.</dd>
+    <dt>Design derivative</dt><dd><span data-tex="g_k = d^k F / d\nu^k"></span>, the <span data-tex="k"></span>-th derivative of <span data-tex="F"></span> with respect to <span data-tex="\nu"></span>, at <span data-tex="\nu_0"></span>; <span data-tex="g_0"></span> is <span data-tex="F"></span> itself.</dd>
+    <dt>A: adjoint method</dt><dd>Solves one extra equation backward in time, for the adjoint <span data-tex="\lambda(t)"></span>, and reads every derivative from it.</dd>
+    <dt>B: tangent method</dt><dd>Carries the sensitivity <span data-tex="\partial q/\partial\nu"></span> forward in time with the motion. A and B come from the same single solve and should agree to round-off.</dd>
+    <dt>C: finite difference</dt><dd>Re-runs the simulation at <span data-tex="\nu_0 \pm \varepsilon"></span> and takes the difference quotient: an independent but approximate check.</dd>
+    <dt>Newton's method</dt><dd>The iteration that solves the nonlinear equations of each implicit time step.</dd>
+  </dl></article>
+  </div>
+</section>
+</div>
+
+<script id="schema" type="application/json">{"program":"van_der_pol_studies","entries":[{"name":"study","group":"study","kind":"choice","default":"verification","choices":["verification","primal_order","derivative_order","windows","optimization"],"meaning":"what the run computes. verification (the paper's Section IV.A): every design derivative at one time step, by three independent methods that must agree. primal_order (IV.B): $F$ at several time steps, to measure how fast it converges as the step shrinks. derivative_order (IV.C): the same for every design derivative. windows (V): one run whose time interval is cut into windows, each with its own time integrator and step. optimization: the pin of $\\nu$ removed and the energy $J = \\int_0^T (q^2 + \\dot q^2)/2\\,dt$ attached, so that stationarity chooses the $\\nu$ where $dJ/d\\nu = 0$; $F$ has no such point, as it falls without bound when $\\nu$ decreases"},{"name":"nu","group":"problem","kind":"real","default":1.0000000000000000E+000,"meaning":"the damping parameter $\\nu_0$ of the oscillator, the design variable: every derivative is taken with respect to $\\nu$, at this value"},{"name":"q_0","group":"problem","kind":"real","default":2.0000000000000000E+000,"meaning":"the displacement $q$ at $t = 0$"},{"name":"q_t_0","group":"problem","kind":"real","default":0.0000000000000000E+000,"meaning":"the velocity $\\dot q$ at $t = 0$"},{"name":"final_time","group":"problem","kind":"real","default":1.0000000000000000E+000,"low":0.0000000000000000E+000,"open_low":true,"applies":"study=verification|primal_order|derivative_order|optimization","meaning":"the end time $T$ of the simulation, and of the integral that defines $F$. In the windows study the last window's end sets it instead"},{"name":"scheme","group":"scheme","kind":"choice","default":"dirk","choices":["dirk","bdf","adams"],"applies":"study=verification|primal_order|derivative_order|optimization","meaning":"the time integrator. dirk: a diagonally implicit Runge-Kutta method, one step at a time with several stages (order 4 is the five-stage SDIRK-4 of Hairer and Wanner). bdf: backward differentiation, which reuses the last $p$ time points. adams: Adams-Moulton, which also reuses earlier points"},{"name":"order","group":"scheme","kind":"integer","default":4,"step":1,"low":1.0000000000000000E+000,"open_low":false,"high":6.0000000000000000E+000,"open_high":false,"applies":"study=verification|primal_order|derivative_order|optimization","meaning":"the order of accuracy $p$ of the integrator: halving the step divides its error by about $2^p$. dirk offers 2, 3 and 4"},{"name":"step","group":"scheme","kind":"real","default":2.0000000000000000E-002,"low":0.0000000000000000E+000,"open_low":true,"applies":"study=verification|optimization","meaning":"the time step $h$. $T / h$ must be a whole number, so that the last step lands exactly on $T$: with $T = 1$, $h = 0.02$ gives 50 steps, and $h = 0.03$ is refused"},{"name":"primal_steps","group":"scheme","kind":"points","default":[[4.0000000000000001E-002],[2.0000000000000000E-002],[1.0000000000000000E-002],[5.0000000000000001E-003]],"dimension":1,"low":[0.0000000000000000E+000],"high":[1.7976931348623157E+308],"least":3,"most":8,"applies":"study=primal_order","meaning":"the time steps at which $F$ is computed, coarse to fine, such as 0.04, 0.02, 0.01, 0.005. Each must divide $T$ exactly. At least three, because each estimate of the order compares three successive steps"},{"name":"derivative_steps","group":"scheme","kind":"points","default":[[1.0000000000000001E-001],[5.0000000000000003E-002],[2.5000000000000001E-002]],"dimension":1,"low":[0.0000000000000000E+000],"high":[1.7976931348623157E+308],"least":2,"most":8,"applies":"study=derivative_order","meaning":"the time steps at which every design derivative is computed, coarse to fine. Each is compared with the reference below, and the order is read from successive steps. Each must divide $T$; at least two"},{"name":"reference_step","group":"scheme","kind":"real","default":3.1250000000000002E-003,"low":0.0000000000000000E+000,"open_low":true,"applies":"study=derivative_order","meaning":"a much smaller time step $h_{\\mathrm{ref}}$ whose derivatives stand in for the exact ones; it must divide $T$"},{"name":"windows","group":"windows","kind":"points","default":[["dirk",4,2.5000000000000001E-002,5.0000000000000000E-001],["dirk",4,2.0000000000000000E-002,1.0000000000000000E+000],["dirk",4,1.2500000000000001E-002,1.5000000000000000E+000]],"dimension":4,"low":[1.0000000000000000E+000,1.0000000000000000E+000,0.0000000000000000E+000,0.0000000000000000E+000],"high":[3.0000000000000000E+000,6.0000000000000000E+000,1.7976931348623157E+308,1.7976931348623157E+308],"least":1,"most":100,"columns":[{"name":"scheme","kind":"choice","choices":["dirk","bdf","adams"]},{"name":"order","kind":"integer"},{"name":"step","kind":"real"},{"name":"end","kind":"real"}],"applies":"study=windows","meaning":"the windows of the march in turn, a row each: its time integrator, the order of accuracy of the integrator (dirk offers 2, 3 and 4), its time step, which must divide the window's length exactly, and the time at which it ends. The first starts at $t = 0$ and each other where the one before it ends. By default Section V.A's, SDIRK-4 at 0.025 to 0.5, at 0.02 to 1 and at 0.0125 to 1.5"},{"name":"start","group":"march","kind":"choice","default":"dirk","choices":["dirk","lower_orders"],"meaning":"how bdf and adams take their first steps, before enough earlier time points exist for them to reuse. dirk: those steps are taken by a Runge-Kutta method of the same order, so the full order is kept. lower_orders: the integrator starts at order 1 and raises its order as points accumulate, which limits the accuracy of the whole run (bdf of order 4 then measures about order 2)"},{"name":"history","group":"march","kind":"choice","default":"across","choices":["across","within"],"applies":"study=windows","meaning":"whether a bdf or adams window may reuse time points from the window before it. across: yes, it continues smoothly over the boundary. within: no, it restarts at the boundary as if at $t = 0$"},{"name":"derivatives","group":"derivatives","kind":"integer","default":4,"step":1,"low":1.0000000000000000E+000,"open_low":false,"high":6.0000000000000000E+000,"open_high":false,"applies":"study=verification|derivative_order|windows","meaning":"the highest order $k$ of the design derivatives $g_k = d^k F / d\\nu^k$ computed: 1 gives $dF/d\\nu$ alone, 4 gives the first four"},{"name":"difference_steps","group":"derivatives","kind":"points","default":[[1.0000000000000001E-005],[1.0000000000000001E-005],[5.0000000000000001E-004],[5.0000000000000001E-003]],"dimension":1,"low":[0.0000000000000000E+000],"high":[1.7976931348623157E+308],"least":1,"most":6,"applies":"study=verification|windows","meaning":"the perturbations $\\varepsilon$ of $\\nu$ for the finite-difference check, one for each $k$ from 1 on: $g_k$ is estimated from $g_{k-1}$ at $\\nu_0 + \\varepsilon$ and $\\nu_0 - \\varepsilon$. The last value is used for every higher $k$"},{"name":"newton_tolerance","group":"solver","kind":"real","default":1.0000000000000000E-013,"low":0.0000000000000000E+000,"open_low":true,"meaning":"the accuracy at which Newton's method stops when it solves the nonlinear equations of each time step"}]}</script>
+<script>
+(function () {
+'use strict';
+const SERVER = 'Rotorcraft', PROGRAM = 'van_der_pol';
+const byId = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const store = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+                set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* the page works without it */ } } };
+let schema = JSON.parse(byId('schema').textContent);
+let limits = { instants: 7201 };
+
+// ---- numbers ----
+const sig = (x, n) => (x === 0 ? '0' : Math.abs(x) >= 1e-3 && Math.abs(x) < 1e6 ? (+x.toPrecision(n)).toString() : x.toExponential(n - 1));
+const full = x => (typeof x === 'number' ? (x < 0 ? '−' : '+') + Math.abs(x).toPrecision(12) : '–');
+const sci = x => (typeof x === 'number' ? x.toExponential(1).replace('e', 'e') : '–');
+const tex = (s, display) => { const span = document.createElement('span'); span.dataset.tex = s; if (display) span.dataset.display = '1'; return span.outerHTML; };
+
+// ---- the values of the setup ----
+const ENTRY = {};
+schema.entries.forEach(e => { ENTRY[e.name] = e; });
+// an entry of points holds a list of numbers; a table (an entry of points with columns) holds its rows
+const defaults = () => { const v = {}; schema.entries.forEach(e => { v[e.name] = e.kind === 'points' ? (e.columns ? JSON.parse(JSON.stringify(e.default)) : e.default.map(p => p[0])) : e.default; }); return v; };
+let values = Object.assign(defaults(), store.get('vdp-values', {}));
+// a value remembered from an older declaration that no longer names it, or names other choices, is dropped
+Object.keys(values).forEach(k => { if (!ENTRY[k]) delete values[k]; else if (ENTRY[k].kind === 'choice' && !ENTRY[k].choices.includes(values[k])) values[k] = ENTRY[k].default; else if (ENTRY[k].columns && !(Array.isArray(values[k]) && values[k].every(r => Array.isArray(r) && r.length === ENTRY[k].columns.length))) values[k] = defaults()[k]; });
+// an entry applies under any of its conditions, separated by commas, each name=choice|choice
+const holds = (v, conditions) => conditions.split(',').some(c => { const [n, w] = c.split('='); return w.split('|').includes(String(v[n.trim()])); });
+const applies = e => !e.applies || holds(values, e.applies);
+// the windows of the study of windows, a row each: scheme, order, step, end
+const WIN = ['scheme', 'order', 'step', 'end'];
+// the arguments of a run of the program before the table: its windows scheme_k, order_k, step_k and end_k, up to
+// the first of none, as the table's rows
+function slotsAsRows(a) {
+  if (a.windows || !a.scheme_1) return a;
+  const rows = [];
+  for (let k = 1; k <= 4 && a['scheme_' + k] && a['scheme_' + k] !== 'none'; k++) rows.push(WIN.map(c => a[c + '_' + k]));
+  return Object.assign({}, a, { windows: rows });
+}
+
+// ---- the paper's cases ----
+const PRESETS = [
+  { key: 'IV.A', title: 'IV.A verification', set: { study: 'verification' } },
+  { key: 'IV.B', title: 'IV.B primal order', set: { study: 'primal_order' } },
+  { key: 'IV.C', title: 'IV.C derivative order', set: { study: 'derivative_order' } },
+  { key: 'V.A', title: 'V.A three DIRK windows', set: { study: 'windows', derivatives: 1 } },
+  { key: 'V.B', title: 'V.B SDIRK-4 → BDF-4 → ABM-4', set: { study: 'windows', derivatives: 1, windows: [['dirk', 4, 0.025, 0.5], ['bdf', 4, 0.02, 1], ['adams', 4, 0.0125, 1.5]] } },
+];
+const same = (a, b) => (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i])) : typeof a === 'number' ? typeof b === 'number' && Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a)) : a === b);
+// the paper's case a setup is: every entry that applies at its default or at the case's value
+function presetOf(v) {
+  return PRESETS.find(p => {
+    const want = Object.assign(defaults(), p.set);
+    return schema.entries.every(e => {
+      if (e.applies && !holds(v, e.applies)) return true;
+      return same(want[e.name], v[e.name]);
+    });
+  });
+}
+
+// ---- the studies ----
+const STUDIES = {
+  verification: ['Verification', 'Paper IV.A. Every design derivative at one time step, by three methods that must agree.'],
+  primal_order: ['Order of F', 'Paper IV.B. F at several time steps, to measure how fast it converges.'],
+  derivative_order: ['Order of each derivative', 'Paper IV.C. The same for every design derivative, against a fine reference.'],
+  windows: ['Windows', 'Paper V. The time interval cut into windows, each with its own integrator and step.'],
+  optimization: ['Optimization', 'The pin of ν removed. The energy J is attached, and stationarity chooses the ν where dJ/dν = 0.'],
+};
+// ---- the questions of the study guide: each sets up an experiment, says what to notice and what to ask next ----
+const LESSONS = [
+  { key: 'rhythm', q: 'Why does it find a rhythm of its own?', set: { study: 'verification', q_0: 0.5, final_time: 15, step: 0.05, derivatives: 1 },
+    idea: 'Started small, the oscillator gains energy; started large, it loses it. Either way it ends on one closed loop.',
+    notice: 'In the Animation the damper turns green while $|q| < 1$, pushing energy in, and red beyond, braking. In the Phase portrait the path spirals out from $q_0 = 0.5$ onto a loop of amplitude about 2: the limit cycle.',
+    ask: 'Set the initial displacement to $q_0 = 3$ and run again. Does the path reach the same loop, this time from outside?' },
+  { key: 'relax', q: 'What does the damping ν do to the rhythm?', set: { study: 'verification', nu: 4, q_0: 2, final_time: 15, step: 0.01, derivatives: 1 },
+    idea: 'Small ν gives a gentle sine-like swing; large ν gives a slow creep and a sudden snap, a relaxation oscillation.',
+    notice: 'The velocity spikes at each snap, and the phase portrait turns from an ellipse into a lopsided loop with near-vertical sides. Slow and fast parts in one motion make the equations stiff, which is why implicit integrators are used.',
+    ask: 'Set $\\nu = 10$ and $T = 40$ (a run of about 25 s) and read the period off the displacement. For large ν the period approaches $(3 - 2\\ln 2)\\,\\nu + 7.01\\,\\nu^{-1/3} \\approx 19.4$; the run gives 19.08. Then try $\\nu = 0.2$: why is the period now close to $2\\pi$?' },
+  { key: 'sense', q: 'How does F answer a change in ν?', set: { study: 'verification' },
+    idea: 'The derivatives $g_k$ answer “what if” without rerunning: $g_1$ is the slope, $g_2$ the curvature, together a Taylor series.',
+    notice: 'Table 1 lists $g_0 = F$ up to $g_4$. In the Animation, slide $\\Delta\\nu$: the faint ghost mass moves by $q + \\Delta\\nu\\,\\partial q/\\partial\\nu$, the sensitivity at work.',
+    ask: 'Predict $F$ at $\\nu = 1.1$ from $g_0 + 0.1\\,g_1 + 0.005\\,g_2$. Then set $\\nu_0 = 1.1$, run, and compare row 0 of Table 1.' },
+  { key: 'roads', q: 'Three roads to one derivative: which can you trust?', set: { study: 'verification' },
+    idea: 'The tangent goes forward with the motion, the adjoint backward from the end, finite differences by rerunning at $\\nu \\pm \\varepsilon$.',
+    notice: 'A and B agree to about $10^{-15}$, since both are exact derivatives of the computed F. C agrees only to about $\\varepsilon^2$ plus round-off over $\\varepsilon$. In Figure 2 the adjoint $\\lambda$ is zero at $T$ and grows backward.',
+    ask: 'Set the first finite-difference perturbation to $10^{-2}$, then to $10^{-9}$. Which way does the A-to-C gap move each time, and why must there be a best $\\varepsilon$?' },
+  { key: 'order', q: 'Is the computer telling the truth?', set: { study: 'primal_order' },
+    idea: 'An integrator of order $p$ should cut its error by $2^p$ whenever the step is halved. That prediction can be tested.',
+    notice: 'On the log–log plot the points fall on a line parallel to the dashed slope 4: the fourth-order DIRK delivers its order.',
+    ask: 'Switch to BDF of order 4 and set its first steps to lower orders. The slope drops to about 2: one careless start limits the whole run.' },
+  { key: 'switch', q: 'Can you change the integrator mid-flight?', set: { study: 'windows', derivatives: 1, windows: [['dirk', 4, 0.025, 0.5], ['bdf', 4, 0.02, 1], ['adams', 4, 0.0125, 1.5]] },
+    idea: 'Different stretches of a motion may want different integrators and steps, and the derivative must follow through every hand-off.',
+    notice: 'Figure 2 shades the windows: SDIRK-4, then BDF-4, then Adams–Moulton 4. $q$, $\\dot q$ and $\\partial q/\\partial\\nu$ pass smoothly across each boundary, but $\\lambda$ spikes at the last instants before each multistep window. The next integrator reads those instants as its history, so $\\lambda$ there is the exact multiplier of a discrete law whose value feeds two integrators, not a sample of the continuous adjoint. The spikes keep their size when $h$ is halved, and $dF/d\\nu$ is untouched: A and B still agree to $10^{-15}$.',
+    ask: 'Set every window to DIRK and run again: do the spikes vanish? Then set "Reuse points across windows" to within. Where do the spikes move, and why?' },
+  { key: 'design', q: 'Which damping gives the calmest motion?', set: { study: 'optimization', final_time: 2 },
+    idea: 'Remove the pin that holds ν and attach the energy $J$: stationarity then chooses ν itself, where $dJ/d\\nu = 0$.',
+    notice: 'Table 1 shows ν moving from 1 to about 1.484 and $J$ falling, with $dJ/d\\nu$ driven to round-off. The same Lagrangian that gave the motion, without one law, gave the design. In the Animation the ghost is the motion at $\\nu_0$.',
+    ask: 'Set $T = 4$ and run again. Does the best ν change? Why should the answer depend on the interval you care about?' },
+];
+let lesson = store.get('vdp-lesson', null);
+function renderLessons() {
+  byId('lessons').innerHTML = LESSONS.map((l, i) => '<article class="lesson"><span class="n">Question ' + (i + 1) + '</span><h3>' + richText(l.q) + '</h3><p>' + richText(l.idea) + '</p><button type="button" class="btn small" data-lesson="' + l.key + '">Set it up →</button></article>').join('');
+  byId('takeaway-chips').innerHTML = ['a rhythm of its own', 'derivatives as design tools', 'adjoint, tangent, difference', 'order is measured', 'integrators matter', 'verify independently'].map(t => '<i>' + t + '</i>').join('');
+  typeset(byId('lessons'));
+}
+function lessonBanner() {
+  const i = LESSONS.findIndex(l => l.key === lesson), l = LESSONS[i];
+  document.querySelectorAll('[data-lesson-banner]').forEach(b => {
+    b.hidden = !l;
+    if (!l) return;
+    const next = LESSONS[i + 1];
+    b.innerHTML = '<div class="head"><b>Question ' + (i + 1) + ' of ' + LESSONS.length + ': ' + richText(l.q) + '</b><span class="acts">' + (next ? '<button type="button" class="btn ghost small" data-lesson="' + next.key + '">Next question →</button>' : '') + '<button type="button" class="btn ghost small" data-lesson-close>Close</button></span></div>' +
+      '<p><b>Notice.</b> ' + richText(l.notice) + '</p><p><b>Ask yourself.</b> ' + richText(l.ask) + '</p>';
+    typeset(b);
+  });
+}
+function startLesson(key) {
+  const l = LESSONS.find(x => x.key === key);
+  if (!l) return;
+  lesson = key;
+  store.set('vdp-lesson', key);
+  values = Object.assign(defaults(), JSON.parse(JSON.stringify(l.set)));
+  changed(true);
+  lessonBanner();
+  select('setup');
+}
+const GROUPS = { problem: 'The oscillator and its initial state', scheme: 'Time integrator and time steps', windows: 'Time integrators and time steps, segment by segment', march: 'The first steps of a multistep integrator', derivatives: 'The design derivatives', solver: 'The nonlinear solver' };
+const GROUP_TEX = { derivatives: 'g_k = d^k F / d\\nu^k' };
+const GROUP_SHORT = { problem: 'Oscillator', scheme: 'Time steps', windows: 'Time steps', march: 'First steps', derivatives: 'Derivatives', solver: 'Solver' };
+let shownGroups = [], activeGroup = store.get('vdp-group', 'problem');
+// one group of fields shown, its button pressed, its place among the groups stated
+function showGroup(g) {
+  if (!g) return;
+  activeGroup = g;
+  store.set('vdp-group', g);
+  document.querySelectorAll('#groups fieldset[data-group]').forEach(f => { f.hidden = f.dataset.group !== g; });
+  document.querySelectorAll('#group-tabs [data-group-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.groupTab === g)));
+  const i = shownGroups.indexOf(g);
+  byId('group-pos').textContent = 'Group ' + (i + 1) + ' of ' + shownGroups.length;
+  byId('group-prev').disabled = i <= 0;
+  byId('group-next').disabled = i >= shownGroups.length - 1;
+}
+byId('group-tabs').addEventListener('click', ev => { const b = ev.target.closest('[data-group-tab]'); if (b) showGroup(b.dataset.groupTab); });
+byId('group-prev').addEventListener('click', () => showGroup(shownGroups[shownGroups.indexOf(activeGroup) - 1]));
+byId('group-next').addEventListener('click', () => showGroup(shownGroups[shownGroups.indexOf(activeGroup) + 1]));
+// the plain name of each entry and its symbol; the program's own name stays as the field's tag
+const LABELS = {
+  nu: ['Damping, the design variable', '\\nu_0'], q_0: ['Initial displacement', 'q_0'], q_t_0: ['Initial velocity', '\\dot q_0'],
+  final_time: ['End time', 'T'], scheme: ['Time integrator', null], order: ['Order of accuracy', 'p'], step: ['Time step', 'h'],
+  primal_steps: ['Time steps, coarse to fine', 'h_1, h_2, \\dots'], derivative_steps: ['Time steps, coarse to fine', 'h_1, h_2, \\dots'],
+  reference_step: ['Reference time step', 'h_{\\mathrm{ref}}'], start: ['First steps of BDF and Adams–Moulton', null],
+  history: ['Reuse points across windows', null], derivatives: ['Highest derivative order', 'k_{\\max}'],
+  difference_steps: ['Finite-difference perturbations', '\\varepsilon_1, \\varepsilon_2, \\dots'], newton_tolerance: ['Newton tolerance', null],
+};
+const CHOICES = { dirk: 'DIRK', bdf: 'BDF', adams: 'Adams–Moulton', none: 'none', lower_orders: 'lower orders', dirk_start: 'DIRK', across: 'across', within: 'within' };
+// the program's meaning: its prose escaped, its $...$ typeset, a sentence
+const sentence = t => t ? t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.') : '';
+const richText = t => String(t).split('$').map((p, i) => i % 2 ? tex(p) : esc(p)).join('');
+
+function control(e) {
+  const v = values[e.name], id = 'f-' + e.name;
+  if (e.kind === 'choice') {
+    return '<div class="seg" role="group" aria-label="' + esc((LABELS[e.name] || [e.name])[0]) + '">' + e.choices.map(c => '<button type="button" data-name="' + e.name + '" data-v="' + esc(c) + '" aria-pressed="' + (c === v) + '">' + esc(CHOICES[c] || c) + '</button>').join('') + '</div>';
+  }
+  const text = e.kind === 'points' ? v.join(', ') : String(v);
+  return '<input type="text" inputmode="decimal" id="' + id + '" data-name="' + e.name + '" value="' + esc(text) + '" autocomplete="off">';
+}
+function field(e) {
+  const [label, sym] = LABELS[e.name] || [e.name, null];
+  return '<div class="field"><label for="f-' + e.name + '">' + esc(label) + (sym ? ' ' + tex(sym) : '') + '<span class="tag">' + esc(e.name) + '</span></label>' + control(e) + '<div class="meaning">' + richText(sentence(e.meaning)) + '</div></div>';
+}
+function windowTable() {
+  // the windows of the time interval, the program's table: their number, then a column a window, as the rotor's
+  // march lays out its intervals: a window's time integrator, order, time step and end, and the steps they make
+  const e = ENTRY.windows, rows = values.windows;
+  const label = { scheme: 'time integrator', order: 'order p', step: 'time step h', end: 'ends at t' };
+  let s = '<div class="seg-count"><label for="f-windows-count">Windows in the march</label> <input type="number" id="f-windows-count" data-count="windows" min="' + e.least + '" max="' + e.most + '" step="1" value="' + rows.length + '">' +
+    '<button type="button" data-rows="add"' + (rows.length >= e.most ? ' disabled' : '') + '>add a window</button><button type="button" data-rows="remove"' + (rows.length <= e.least ? ' disabled' : '') + '>remove the last</button></div>';
+  s += '<div class="tablewrap"><table class="win segments"><thead><tr><th scope="col">window</th>' + rows.map((r, k) => '<th scope="col">S' + (k + 1) + '</th>').join('') + '</tr></thead><tbody>';
+  e.columns.forEach((col, c) => {
+    s += '<tr><th scope="row">' + label[col.name] + '</th>' + rows.map((r, k) => '<td>' + (col.kind === 'choice'
+      ? '<select data-name="windows" data-k="' + k + '" data-c="' + c + '" aria-label="' + label[col.name] + ', window ' + (k + 1) + '">' + col.choices.map(x => '<option value="' + esc(x) + '"' + (x === r[c] ? ' selected' : '') + '>' + esc(CHOICES[x] || x) + '</option>').join('') + '</select>'
+      : '<input type="text" inputmode="decimal" data-name="windows" data-k="' + k + '" data-c="' + c + '" id="f-windows-' + k + '-' + c + '" aria-label="' + label[col.name] + ', window ' + (k + 1) + '" value="' + esc(String(r[c])) + '" autocomplete="off">') + '</td>').join('') + '</tr>';
+  });
+  s += '<tr class="seg-steps"><th scope="row">steps</th>' + rows.map(() => '<td class="num"></td>').join('') + '</tr>';
+  return s + '</tbody></table></div><p class="hint">As many windows as you like: set their number, or add one, a copy of the last. Each starts where the one before it ends; drag a boundary on Figure 1 or type its end.</p><ul class="winkeys"><li>' + richText(sentence(e.meaning)) + '</li></ul>';
+}
+function build() {
+  const st = values.study;
+  byId('studies').innerHTML = Object.entries(STUDIES).map(([k, [t, d]]) => '<button type="button" class="study" data-name="study" data-v="' + k + '" aria-pressed="' + (k === st) + '"><b>' + t + '</b><span>' + esc(d.split('. ')[0]) + '</span></button>').join('');
+  byId('study-desc').textContent = STUDIES[st][1].split('. ').slice(1).join('. ');
+  const p = presetOf(values);
+  byId('presets').innerHTML = PRESETS.map(q => '<button type="button" data-preset="' + q.key + '" class="' + (p === q ? 'on' : '') + '">' + esc(q.title) + '</button>').join(' ');
+  let html = '';
+  shownGroups = [];
+  Object.keys(GROUPS).forEach(g => {
+    const es = schema.entries.filter(e => e.group === g && applies(e));
+    // the windows are the study of windows' alone; their own entries apply by their schemes
+    if (!es.length || (g === 'windows' && st !== 'windows')) return;
+    shownGroups.push(g);
+    html += '<fieldset data-group="' + g + '"><legend>' + GROUPS[g] + (GROUP_TEX[g] ? ', ' + tex(GROUP_TEX[g]) : '') + '</legend>';
+    if (g === 'windows') html += windowTable();
+    else html += '<div class="fields">' + es.map(field).join('') + '</div>';
+    html += '</fieldset>';
+  });
+  byId('groups').innerHTML = html;
+  byId('group-tabs').innerHTML = shownGroups.map(g => '<button type="button" role="tab" data-group-tab="' + g + '">' + GROUP_SHORT[g] + '<span class="badge" data-badge="' + g + '" hidden></span></button>').join('');
+  typeset(byId('groups'));
+  showGroup(shownGroups.includes(activeGroup) ? activeGroup : shownGroups[0]);
+  check();
+  drawTimeline();
+  refreshSteps();
+}
+
+// ---- reading the controls ----
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-name]');
+  if (b && b.closest('#panel-setup')) { values[b.dataset.name] = b.dataset.v; changed(true); return; }
+  const L = ev.target.closest('[data-lesson]');
+  if (L) { startLesson(L.dataset.lesson); return; }
+  if (ev.target.closest('[data-lesson-close]')) { lesson = null; store.set('vdp-lesson', null); lessonBanner(); return; }
+  const G = ev.target.closest('[data-guide-sec]');
+  if (G) { ev.preventDefault(); select('guide'); const p = document.querySelector('.guide-pills [data-gsec="' + G.dataset.guideSec + '"]'); if (p) p.click(); return; }
+  const R = ev.target.closest('button[data-rows]');
+  if (R) { resizeWindows(values.windows.length + (R.dataset.rows === 'add' ? 1 : -1)); return; }
+  const q = ev.target.closest('button[data-preset]');
+  if (q) { const pr = PRESETS.find(x => x.key === q.dataset.preset); values = Object.assign(defaults(), JSON.parse(JSON.stringify(pr.set))); changed(true); }
+});
+// the number of windows: rows added as copies of the last, each its step's span on from the last end, or the last removed
+function resizeWindows(n) {
+  const e = ENTRY.windows, rows = values.windows;
+  if (!Number.isInteger(n) || n < e.least || n > e.most) return;
+  while (rows.length < n) { const r = rows[rows.length - 1].slice(); const from = rows.length > 1 ? rows[rows.length - 2][3] : 0; r[3] = +(r[3] + Math.max(r[2], r[3] - from)).toPrecision(12); rows.push(r); }
+  while (rows.length > n) rows.pop();
+  changed(true);
+}
+byId('groups').addEventListener('input', ev => {
+  const t = ev.target;
+  if (t.dataset.count === 'windows') { resizeWindows(Number(t.value)); return; }
+  if (t.dataset.k !== undefined) {
+    const k = +t.dataset.k, c = +t.dataset.c, col = ENTRY.windows.columns[c];
+    if (col.kind === 'choice') { values.windows[k][c] = t.value; changed(true); return; }
+    const x = Number(t.value.trim());
+    const ok = t.value.trim() !== '' && isFinite(x) && (col.kind !== 'integer' || Number.isInteger(x));
+    t.classList.toggle('invalid', !ok);
+    if (ok) { values.windows[k][c] = x; changed(false); }
+    return;
+  }
+  const e = ENTRY[t.dataset.name];
+  if (!e) return;
+  if (t.tagName === 'SELECT') { values[e.name] = t.value; changed(true); return; }
+  const parsed = parse(e, t.value);
+  t.classList.toggle('invalid', parsed === null);
+  if (parsed !== null) { values[e.name] = parsed; changed(false); }
+});
+byId('groups').addEventListener('change', ev => { if (ev.target.dataset.count !== 'windows') build(); });
+byId('reset').addEventListener('click', () => { values = defaults(); changed(true); });
+byId('problems').addEventListener('click', ev => { const b = ev.target.closest('[data-goto]'); if (!b) return; showGroup(b.dataset.goto); byId('group-tabs').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+function parse(e, text) {
+  if (e.kind === 'points') {
+    const xs = text.split(/[\s,;]+/).filter(Boolean).map(Number);
+    if (!xs.length || xs.some(x => !isFinite(x))) return null;
+    return xs;
+  }
+  const x = Number(text.trim());
+  if (text.trim() === '' || !isFinite(x)) return null;
+  if (e.kind === 'integer' && !Number.isInteger(x)) return null;
+  return x;
+}
+function changed(rebuild) {
+  store.set('vdp-values', values);
+  if (rebuild) build(); else { check(); drawTimeline(); refreshPresets(); refreshSteps(); }
+}
+function refreshPresets() { const p = presetOf(values); document.querySelectorAll('#presets button').forEach(b => b.classList.toggle('on', !!p && b.dataset.preset === p.key)); }
+function refreshSteps() {
+  // the steps of each segment, the last row of the segments' table, a cell a segment
+  const cells = document.querySelectorAll('table.win tr.seg-steps td');
+  let from = 0;
+  cells.forEach((c, i) => { const r = values.windows[i]; if (!r) { c.textContent = ''; return; } const n = Math.round((r[3] - from) / r[2]); c.textContent = isFinite(n) && n > 0 ? n : ''; from = r[3]; });
+}
+
+// ---- the problems a setup has, the program's refusals stated before running ----
+function windowsOf(v) {
+  if (v.study !== 'windows') return [{ scheme: v.scheme, order: v.order, start: 0, end: v.final_time, step: v.study === 'verification' || v.study === 'optimization' ? v.step : null }];
+  let from = 0;
+  return v.windows.map((r, i) => { const w = { k: i + 1, scheme: r[0], order: r[1], start: from, end: r[3], step: r[2] }; from = r[3]; return w; });
+}
+const divides = (span, h) => { const n = Math.round(span / h); return n >= 1 && Math.abs(n * h - span) <= 1e-9 * span; };
+function instantsOf(v) {
+  const T = v.final_time;
+  if (v.study === 'verification' || v.study === 'optimization') return 1 + Math.round(T / v.step);
+  if (v.study === 'primal_order') return 1 + Math.round(T / Math.min(...v.primal_steps));
+  if (v.study === 'derivative_order') return 1 + Math.round(T / Math.min(v.reference_step, ...v.derivative_steps));
+  return 1 + windowsOf(v).reduce((n, w) => n + Math.round((w.end - w.start) / w.step), 0);
+}
+function problems() {
+  const v = values, out = [], at = (group, text) => out.push({ group, text });
+  const nameOf = e => (LABELS[e.name] || [e.name])[0];
+  schema.entries.forEach(e => {
+    if (!applies(e)) return;
+    const x = v[e.name];
+    if (e.columns) {
+      // a table: its number of rows, and each number of each row within its column's bounds
+      if (x.length < e.least || x.length > e.most) at(e.group, 'Give from ' + e.least + ' to ' + e.most + ' windows; there are ' + x.length + '.');
+      x.forEach((r, k) => e.columns.forEach((col, c) => {
+        if (col.kind === 'choice') return;
+        const y = r[c], name = 'Window ' + (k + 1) + ' ' + ({ order: 'order', step: 'time step', end: 'end' }[col.name] || col.name);
+        if (!(typeof y === 'number' && isFinite(y))) at(e.group, name + ' must be a number.');
+        else if (col.kind === 'integer' && (!Number.isInteger(y) || y < e.low[c] || y > e.high[c])) at(e.group, name + ' must be a whole number from ' + e.low[c] + ' to ' + e.high[c] + '.');
+        else if (col.kind === 'real' && !(y > e.low[c])) at(e.group, name + ' must be above ' + e.low[c] + '.');
+      }));
+      return;
+    }
+    if (e.kind === 'points') {
+      if (x.length < e.least || x.length > e.most) at(e.group, nameOf(e) + ': give from ' + e.least + ' to ' + e.most + ' values; there are ' + x.length + '.');
+      if (x.some(y => !(y > e.low[0]))) at(e.group, nameOf(e) + ': every value must be above ' + e.low[0] + '.');
+      return;
+    }
+    if (typeof x !== 'number') return;
+    if ('low' in e && (x < e.low || (e.open_low && x === e.low))) at(e.group, nameOf(e) + ' must be ' + (e.open_low ? 'above ' : 'at least ') + e.low + '.');
+    if ('high' in e && (x > e.high || (e.open_high && x === e.high))) at(e.group, nameOf(e) + ' must be ' + (e.open_high ? 'below ' : 'at most ') + e.high + '.');
+  });
+  const wg = v.study === 'windows' ? 'windows' : 'scheme';
+  const ws = windowsOf(v);
+  ws.forEach((w, i) => {
+    if (w.scheme === 'dirk' && (w.order < 2 || w.order > 4)) at(wg, (ws.length > 1 ? 'Window ' + w.k + ': ' : '') + 'DIRK is available at order 2, 3 or 4 only.');
+    if (i > 0 && w.end <= w.start) at('windows', 'Window ' + w.k + ' must end after window ' + (w.k - 1) + '.');
+    else if (w.step && w.end > w.start && !divides(w.end - w.start, w.step)) at(wg, (ws.length > 1 ? 'Window ' + w.k + ': the' : 'The') + ' time step ' + w.step + ' does not divide the interval of length ' + sig(w.end - w.start, 6) + ' into whole steps.');
+  });
+  const T = v.final_time;
+  if (v.study === 'primal_order') v.primal_steps.forEach(h => { if (h > 0 && !divides(T, h)) at('scheme', 'The time step ' + h + ' does not divide T = ' + T + ' into whole steps.'); });
+  if (v.study === 'derivative_order') [...v.derivative_steps, v.reference_step].forEach(h => { if (h > 0 && !divides(T, h)) at('scheme', 'The time step ' + h + ' does not divide T = ' + T + ' into whole steps.'); });
+  if (!out.length) { const n = instantsOf(v); if (n > limits.instants) at(wg, 'The run needs ' + n.toLocaleString('en-IN') + ' time points; the service allows at most ' + limits.instants.toLocaleString('en-IN') + '.'); }
+  return out;
+}
+function check() {
+  const ps = problems();
+  byId('problems').innerHTML = ps.map(p => '<li><button type="button" data-goto="' + p.group + '">' + esc(p.text) + '</button></li>').join('');
+  document.querySelectorAll('#group-tabs [data-badge]').forEach(b => { const n = ps.filter(p => p.group === b.dataset.badge).length; b.hidden = !n; b.textContent = n; });
+  sync();
+}
+
+// ---- Figure 1: the windows of the march ----
+const FAMILY = (s, p) => s === 'dirk' ? (p === 4 ? 'SDIRK-4' : 'DIRK-' + p + ' (Alexander)') : s === 'bdf' ? 'BDF-' + p : 'Adams–Moulton ' + p;
+function drawTimeline() {
+  const v = values, ws = windowsOf(v).filter(w => w.end > w.start);
+  const holder = byId('timeline');
+  if (!ws.length) { holder.innerHTML = ''; byId('timeline-cap').textContent = ''; schedulePreview(); return; }
+  const T = ws[ws.length - 1].end, rows = Math.ceil(ws.length / 2), movable = v.study === 'windows';
+  const W = Math.round(Math.max(360, Math.min(900, holder.clientWidth || 760))), L = 30, R = W - 30, y = 34 + 22 * rows, H = y + 44, X = t => L + (R - L) * t / T;
+  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" data-w="' + W + '" data-l="' + L + '" data-r="' + R + '" data-t="' + T + '" role="img" aria-label="The windows of the time interval">';
+  ws.forEach((w, i) => {
+    const x0 = X(w.start), x1 = X(w.end), band = 'var(--band' + (i + 1) + ')', ink = 'var(--s' + (i % 5) + ')';
+    s += '<rect x="' + x0.toFixed(1) + '" y="' + (y - 12) + '" width="' + (x1 - x0).toFixed(1) + '" height="24" fill="' + band + '" stroke="' + ink + '" stroke-width="1.6"/>';
+    if (w.step) {
+      const n = Math.round((w.end - w.start) / w.step), every = Math.max(1, Math.ceil(n / Math.max(4, (x1 - x0) / 5)));
+      for (let j = 0; j <= n; j += every) { const xi = x0 + (x1 - x0) * j / n; s += '<line x1="' + xi.toFixed(1) + '" x2="' + xi.toFixed(1) + '" y1="' + (y - 12) + '" y2="' + (y - 4) + '" stroke="' + ink + '" stroke-width="1.3"/>'; }
+    }
+    if (x1 - x0 >= 14) s += '<text class="lbl" x="' + ((x0 + x1) / 2).toFixed(1) + '" y="' + (y + 5) + '" text-anchor="middle" font-weight="600">' + (i + 1) + '</text>';
+    const key = (ws.length > 1 ? (i + 1) + ': ' : '') + FAMILY(w.scheme, w.order) + (w.step ? ', h = ' + w.step : '') + ' on [' + sig(w.start, 4) + ', ' + sig(w.end, 4) + ']';
+    s += '<rect x="' + (L + (W / 2 - 20) * (i % 2)) + '" y="' + (8 + 22 * Math.floor(i / 2)) + '" width="11" height="11" fill="' + band + '" stroke="' + ink + '" stroke-width="1.4"/>';
+    s += '<text class="lbl" x="' + (L + 17 + (W / 2 - 20) * (i % 2)) + '" y="' + (18 + 22 * Math.floor(i / 2)) + '">' + esc(key) + '</text>';
+  });
+  const ends = [0, ...ws.map(w => w.end)];
+  ends.forEach((t, i) => {
+    const x = X(t), prev = i > 0 ? X(ends[i - 1]) : -99;
+    s += '<line class="axis" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + (y - 17) + '" y2="' + (y + 17) + '" style="stroke:var(--ink)"/>';
+    if (x - prev >= 36 || i === 0) s += '<text x="' + x.toFixed(1) + '" y="' + (y + 32) + '" text-anchor="middle">t = ' + sig(t, 4) + '</text>';
+    // each boundary between windows, and the end of the last, a handle to drag
+    if (movable && i > 0) s += '<line class="handle" data-k="' + i + '" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + (y - 20) + '" y2="' + (y + 20) + '"/><rect class="knob" data-k="' + i + '" x="' + (x - 4).toFixed(1) + '" y="' + (y - 9) + '" width="8" height="18" rx="3"/>';
+  });
+  holder.innerHTML = s + '</svg>' + stepsStrip(v);
+  const n = instantsOf(v);
+  let cap = '';
+  if (v.study === 'windows') cap += 'The time interval cut into windows, each shaded with its integrator and ticked at its time steps; ' + n.toLocaleString('en-IN') + ' time points in all. Drag a boundary to move it: it snaps to times that both neighbouring steps divide. A BDF or Adams–Moulton window ' + (v.history === 'within' ? 'restarts at its boundary, as if at t = 0.' : 'reuses the time points before its boundary.');
+  else if (v.study === 'verification') cap += 'One simulation by ' + FAMILY(v.scheme, v.order) + ' at h = ' + v.step + ': ' + n.toLocaleString('en-IN') + ' time points. The run solves it ' + (v.derivatives * 2 + 1) + ' times in all, two for each finite-difference check.';
+  else if (v.study === 'optimization') cap += 'One simulation by ' + FAMILY(v.scheme, v.order) + ' at h = ' + v.step + ': ' + n.toLocaleString('en-IN') + ' time points, solved twice: pinned at ν₀, then with the pin removed, when Newton moves ν until dJ/dν = 0.';
+  else if (v.study === 'primal_order') cap += 'One simulation by ' + FAMILY(v.scheme, v.order) + ' from 0 to T at each time step marked on the strip; the finest has ' + n.toLocaleString('en-IN') + ' time points.';
+  else cap += 'One simulation by ' + FAMILY(v.scheme, v.order) + ' at each time step marked on the strip and at the reference step ' + v.reference_step + ' (' + n.toLocaleString('en-IN') + ' time points).';
+  byId('timeline-cap').innerHTML = cap + ' Point at the bar to read a time, its window and its step.';
+  schedulePreview();
+}
+// the steps of an order study on a logarithmic axis, each with its time points; a step that does not divide T in the colour of a problem
+function stepsStrip(v) {
+  if (v.study !== 'primal_order' && v.study !== 'derivative_order') return '';
+  const T = v.final_time, steps = (v.study === 'primal_order' ? v.primal_steps : v.derivative_steps).slice();
+  const marks = steps.map(h => ({ h, ref: false })).concat(v.study === 'derivative_order' ? [{ h: v.reference_step, ref: true }] : []).filter(m => m.h > 0);
+  if (!marks.length) return '';
+  const lo = Math.min(...marks.map(m => m.h)) / 1.6, hi = Math.max(...marks.map(m => m.h)) * 1.6;
+  const W = Math.round(Math.max(360, Math.min(900, byId('timeline').clientWidth || 760))), L = 30, R = W - 30, y = 40, X = scale(lo, hi, L, R, true);
+  let s = '<svg class="steps-strip" viewBox="0 0 ' + W + ' 92" role="img" aria-label="The time steps of the study on a logarithmic axis"><text x="' + L + '" y="14" font-weight="600">The time steps, on a logarithmic axis</text>';
+  s += '<line x1="' + L + '" x2="' + R + '" y1="' + y + '" y2="' + y + '" stroke="var(--ink)" stroke-width="1.2"/>';
+  marks.forEach(m => {
+    const x = X(m.h), ok = divides(T, m.h), cls = ok ? '' : ' class="bad"';
+    s += '<circle cx="' + x.toFixed(1) + '" cy="' + y + '" r="' + (m.ref ? 4 : 5.5) + '"' + cls + ' fill="' + (m.ref ? 'var(--panel)' : 'var(--s0)') + '" stroke="' + (ok ? 'var(--s0)' : 'var(--bad)') + '" stroke-width="2"/>';
+    s += '<text x="' + x.toFixed(1) + '" y="' + (y + 20) + '" text-anchor="middle">' + (m.ref ? 'ref ' : '') + m.h + '</text>';
+    s += '<text x="' + x.toFixed(1) + '" y="' + (y + 36) + '" text-anchor="middle"' + cls + '>' + (ok ? (1 + Math.round(T / m.h)).toLocaleString('en-IN') + ' points' : 'does not divide T') + '</text>';
+  });
+  return s + '</svg>';
+}
+// the window and the step at a time pointed at on the bar
+function readTimeline(x, svg) {
+  const L = +svg.dataset.l, R = +svg.dataset.r, T = +svg.dataset.t, out = byId('timeline-readout');
+  if (x < L || x > R) { out.textContent = ''; return; }
+  const t = (x - L) / (R - L) * T, ws = windowsOf(values).filter(w => w.end > w.start);
+  const k = Math.max(0, ws.findIndex(w => t <= w.end + 1e-12)), w = ws[k];
+  if (!w) { out.textContent = ''; return; }
+  let read = 't = ' + sig(t, 4) + (ws.length > 1 ? '\\quad\\text{window ' + (k + 1) + '}' : '') + '\\quad\\text{' + FAMILY(w.scheme, w.order).replace('–', '-') + '}';
+  if (w.step) read += ',\\ h = ' + w.step + ',\\ \\text{step ' + Math.min(Math.round((w.end - w.start) / w.step), Math.floor((t - w.start) / w.step) + 1) + ' of ' + Math.round((w.end - w.start) / w.step) + '}';
+  try { window.katex.render(read, out, { throwOnError: false }); } catch (err) { out.textContent = read.replace(/\\[a-z]+\{?|[{}]/g, ' '); }
+}
+// a boundary dragged to the time t, snapped to a time its window's step divides from the window's start and, between windows, the next window's step divides to its end
+function snapEnd(k, t) {
+  const ws = windowsOf(values), w = ws[k - 1], next = ws[k];
+  if (!w || !(w.step > 0)) return null;
+  const n0 = Math.max(1, Math.round((t - w.start) / w.step));
+  for (let d = 0; d < 400; d++) {
+    for (const n of d ? [n0 + d, n0 - d] : [n0]) {
+      if (n < 1) continue;
+      const end = +(w.start + n * w.step).toPrecision(12);
+      if (!next) return end;
+      if (end < next.end && divides(next.end - end, next.step)) return end;
+    }
+  }
+  return null;
+}
+let drag = null;
+{
+  const tl = byId('timeline');
+  const at = ev => { const svg = tl.querySelector('svg'); if (!svg) return null; const box = svg.getBoundingClientRect(); return { svg, x: (ev.clientX - box.left) / box.width * (+svg.dataset.w) }; };
+  tl.addEventListener('pointerdown', ev => {
+    const h = ev.target.closest('[data-k]'), p = at(ev);
+    if (!h || !p) return;
+    drag = { k: +h.dataset.k, L: +p.svg.dataset.l, R: +p.svg.dataset.r, T: +p.svg.dataset.t };
+    tl.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
+  });
+  tl.addEventListener('pointermove', ev => {
+    const p = at(ev);
+    if (!p) return;
+    if (!drag) { readTimeline(p.x, p.svg); return; }
+    const end = snapEnd(drag.k, (p.x - drag.L) / (drag.R - drag.L) * drag.T);
+    if (end === null || end === values.windows[drag.k - 1][3]) return;
+    values.windows[drag.k - 1][3] = end;
+    const input = byId('f-windows-' + (drag.k - 1) + '-3');
+    if (input) { input.value = String(end); input.classList.remove('invalid'); }
+    changed(false);
+  });
+  const stop = () => { drag = null; };
+  tl.addEventListener('pointerup', stop);
+  tl.addEventListener('pointercancel', stop);
+  tl.addEventListener('pointerleave', () => { if (!drag) byId('timeline-readout').textContent = ''; });
+}
+
+// the motion of the setup, solved once by the program on the machine (van_der_pol_preview), drawn under the bar
+let previewTimer = null, previewSeq = 0;
+const previewCache = new Map();
+function setupOf(v) { const out = {}; schema.entries.forEach(e => { out[e.name] = e.kind === 'points' && !e.columns ? v[e.name].map(x => [x]) : v[e.name]; }); return out; }
+function schedulePreview() {
+  const box = byId('preview');
+  if (!box) return;
+  clearTimeout(previewTimer);
+  const seq = ++previewSeq;
+  if (!mcp) { box.innerHTML = '<p class="note">A preview of the motion appears here when the page reaches the machine through the ' + SERVER + ' connector.</p>'; return; }
+  if (problems().length) { box.innerHTML = '<p class="note">Fix the problems listed in the run bar below to preview the motion.</p>'; return; }
+  const setup = setupOf(values), key = JSON.stringify(setup);
+  if (previewCache.has(key)) { drawPreview(previewCache.get(key)); return; }
+  box.setAttribute('aria-busy', 'true');
+  previewTimer = setTimeout(() => {
+    call('van_der_pol_preview', { setup }).then(d => { previewCache.set(key, d); if (seq === previewSeq) drawPreview(d); }, e => {
+      if (seq !== previewSeq) return;
+      const missing = e && (e.code === 'tool_not_found' || e.code === 'unknown_tool');
+      box.innerHTML = '<p class="note">' + esc(missing ? 'The preview needs the service restarted, so that it offers its new tool van_der_pol_preview; then reconnect ' + SERVER + ' in claude.ai Settings → Connectors. Run works as before.' : failure(e)) + '</p>';
+    }).finally(() => { if (seq === previewSeq) box.removeAttribute('aria-busy'); });
+  }, 400);
+}
+function drawPreview(d) {
+  const box = byId('preview'), m = d.motion, wins = d.windows.length > 1 ? d.windows : [];
+  const how = d.study === 'windows' ? 'over its ' + d.windows.length + ' window' + (d.windows.length > 1 ? 's' : '') : (d.study === 'verification' || d.study === 'optimization' ? 'at h = ' : 'at its finest step, h = ') + d.step;
+  box.innerHTML = '<div class="panels">' + seriesPanel('Displacement', m.t, [m.q], [COLORS[0]], wins, 'q') + phasePortrait(m) + '</div><div class="readout" data-readout></div>' +
+    '<p class="note">The motion of this setup ' + how + ', solved once by the program on the machine as the fields change. Run adds the design derivatives and their checks.</p>';
+  swipeHints(box);
+  typeset(box);
+  hover(box, m);
+}
+
+// ---- the paper's values (Tables 4 to 8 and equations 20 and 22) ----
+const PAPER = {
+  t4: { // scheme: [stages, [[A, C], ...] for k = 0..4]
+    'IMID-2': [1, [[1.65208997], [1.79779439, 1.79779439], [0.19985514, 0.19985514], [-0.22354341, -0.22354341], [0.22194265, 0.22194029]]],
+    'DIRK-3': [2, [[1.65210894], [1.79778676, 1.79778676], [0.19984786, 0.19984786], [-0.22348375, -0.22348375], [0.22173173, 0.22172937]]],
+    'DIRK-4': [3, [[1.65210923], [1.79778676, 1.79778676], [0.19984795, 0.19984795], [-0.22348310, -0.22348310], [0.22172814, 0.22172578]]],
+    'SDIRK-4': [5, [[1.65210922], [1.79778673, 1.79778673], [0.19984789, 0.19984789], [-0.22348274, -0.22348275], [0.22172798, 0.22172562]]],
+  },
+  t5: { 'IMID-2': [2, 2.00, 2.00], 'DIRK-3': [3, 2.57, 2.80], 'DIRK-4': [4, 5.87, 1.83], 'SDIRK-4': [4, 4.10, 4.05] },
+  t6: { 'IMID-2': [2, [2.02, 2.02, 2.02, 2.02, 2.02]], 'DIRK-3': [3, [2.49, 4.39, 4.69, 2.80, 3.07]], 'DIRK-4': [4, [8.89, 2.81, 3.62, 3.73, 4.55]], 'SDIRK-4': [4, [4.12, 4.49, 4.71, 3.95, 4.00]] },
+  va: 2.502871579137, vb: 2.499421989023,
+};
+const POSED = { 'SDIRK-4': true };
+function paperPanel() {
+  const row = (name, cells) => '<tr><td>' + name + (POSED[name] ? '' : ' <span class="chip warn match">not in this library</span>') + '</td>' + cells + '</tr>';
+  let s = '<p class="prose">The values below are the paper\'s, for comparison with a run. This library implements only the Runge–Kutta methods whose last stage is the step\'s result (stiffly accurate ones). The implicit midpoint rule and Crouzeix\'s DIRK-3 and DIRK-4 are not of that kind, so their rows are shown for reference only. SDIRK-4, the five-stage method of Hairer and Wanner, is the library\'s DIRK of order 4, and the paper\'s cases under Setup reproduce its rows.</p>';
+  s += '<figure><h3>Table 4. Three-way verification of g<sub>k</sub> at h = 0.02</h3><div class="tablewrap"><table><thead><tr><th>scheme</th><th>stages</th><th class="num">k</th><th class="num">A: adjoint–tangent</th><th class="num">C: reference</th></tr></thead><tbody>';
+  const eight = x => (x < 0 ? '−' : '+') + Math.abs(x).toFixed(8);
+  Object.entries(PAPER.t4).forEach(([n, [st, ks]]) => ks.forEach((c, k) => {
+    const name = k ? '' : n + (POSED[n] ? '' : ' <span class="chip warn match">not in this library</span>');
+    s += '<tr><td>' + name + '</td><td>' + (k ? '' : st) + '</td><td class="num">' + k + '</td><td class="num">' + eight(c[0]) + '</td><td class="num">' + (k ? eight(c[1]) + (k === 1 ? ' (CS)' : ' (FD)') : '(primal)') + '</td></tr>';
+  }));
+  s += '</tbody></table></div><figcaption>Column B, the tangent alone, equals column A to 6e-16 in every row. C is a complex step at k = 1 and central differences at k ≥ 2 with steps 1e-5, 5e-4 and 5e-3; this page\'s runs use central differences at every k, the complex step needing complex arithmetic.</figcaption></figure>';
+  s += '<figure><h3>Table 5. Observed order of F on h = 0.04, 0.02, 0.01, 0.005</h3><div class="tablewrap"><table><thead><tr><th>scheme</th><th class="num">theory p</th><th class="num">p<sub>1</sub></th><th class="num">p<sub>2</sub></th></tr></thead><tbody>';
+  Object.entries(PAPER.t5).forEach(([n, r]) => { s += row(n, r.map(x => '<td class="num">' + x.toFixed(x % 1 ? 2 : 0) + '</td>').join('')); });
+  s += '</tbody></table></div></figure>';
+  s += '<figure><h3>Table 6. Observed order of g<sub>k</sub> from the two finest of h = 0.1, 0.05, 0.025, h<sub>ref</sub> = 3.125e-3</h3><div class="tablewrap"><table><thead><tr><th>scheme</th><th class="num">theory p</th>' + [0, 1, 2, 3, 4].map(k => '<th class="num">k = ' + k + '</th>').join('') + '</tr></thead><tbody>';
+  Object.entries(PAPER.t6).forEach(([n, [p, r]]) => { s += row(n, '<td class="num">' + p + '</td>' + r.map(x => '<td class="num">' + x.toFixed(2) + '</td>').join('')); });
+  s += '</tbody></table></div></figure>';
+  s += '<figure><h3>Tables 7 and 8. Windows on [0, 1.5]</h3><div class="tablewrap"><table><thead><tr><th>case</th><th>windows</th><th class="num">dF/dν, the paper</th><th class="num">dF/dν, the library</th></tr></thead><tbody>' +
+    '<tr><td>V.A</td><td>SDIRK-4 h 0.025 to 0.5 · DIRK-4 (Crouzeix) h 0.02 to 1 · SDIRK-4 h 0.0125 to 1.5</td><td class="num">' + PAPER.va + '</td><td class="num">2.50287157276 <span class="note">(SDIRK-4 in window 2)</span></td></tr>' +
+    '<tr><td>V.B</td><td>SDIRK-4 · BDF-4 · ABM-4 on the same windows</td><td class="num">' + PAPER.vb + '</td><td class="num">2.50287147682</td></tr></tbody></table></div>' +
+    '<p class="paper-note">V.B is not reproduced. The library\'s composite agrees with its own V.A to 1e-7, as two fourth-order marches should, while the paper\'s V.B differs from its V.A by 3.4e-3. Reading only each window\'s own instants (history = within) gives 2.50277590713. The cause is open.</p></figure>';
+  byId('paper').innerHTML = s;
+  subTabs(byId('paper'), 'paper', (f, i) => ['Table 4 · verification', 'Table 5 · order of F', 'Table 6 · order of each derivative', 'Tables 7–8 · windows'][i]);
+  typeset(byId('paper'));
+}
+
+// ---- the connector ----
+let mcp = null, current = null, starting = false;
+const call = (tool, input) => mcp.callTool(SERVER, tool, input, { cache: false }).then(r => r.payload);
+function failure(e) {
+  const code = e && e.code;
+  const block = e && e.result && Array.isArray(e.result.content) && e.result.content[0];
+  const words = (block && typeof block.text === 'string' ? block.text : (e && e.message) || '');
+  const reconnect = 'Reconnect ' + SERVER + ' in claude.ai Settings → Connectors, so that claude.ai reads the service\'s tools again.';
+  const text = {
+    server_not_connected: 'Add a connector named ' + SERVER + ' in claude.ai Settings → Connectors, with the URL the service prints.',
+    server_not_found: 'The ' + SERVER + ' connector no longer exists. Add it again in claude.ai Settings → Connectors.',
+    needs_reauth: 'Reconnect ' + SERVER + ' in claude.ai Settings → Connectors.',
+    not_in_manifest: 'The ' + SERVER + ' connector is turned off for this page.',
+    tool_not_found: reconnect, unknown_tool: reconnect,
+    blocked_by_policy: 'claude.ai refused to let this page call the ' + SERVER + ' connector' + (words ? ' (' + words.slice(0, 120) + ')' : '') + '. On a personal account this usually means claude.ai has not yet read this tool of the service: reconnect ' + SERVER + ' in claude.ai Settings → Connectors, then reload the page. On a Team or Enterprise account, an administrator may also have turned the connector or this tool off.',
+    server_unavailable: 'The service does not respond. Start it, and its tunnel, on the machine.',
+    tool_error: 'The service refused: ' + words.replace(/^Error executing tool \w+: /, ''),
+  }[code];
+  return text || 'The connector failed (' + (code || 'unknown') + (words ? ': ' + words.slice(0, 160) : '') + '). ' + reconnect;
+}
+function sync() {
+  const running = current && current.state === 'running';
+  byId('run').disabled = !mcp || starting || running || problems().length > 0;
+}
+function setChip(text, cls) { const c = byId('run-chip'); c.hidden = !text; c.textContent = text || ''; c.className = 'chip ' + (cls || ''); }
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+byId('run').addEventListener('click', async () => {
+  if (!mcp || problems().length) return;
+  starting = true; sync();
+  setChip('Starting', 'run');
+  byId('run-note').textContent = '';
+  const setup = setupOf(values);
+  try {
+    const s = await call('start_program_run', { program: PROGRAM, setup });
+    current = s;
+    remember(s.id, values);
+    setChip('Running', 'run');
+    byId('run-note').textContent = 'Run ' + s.id + ', ' + s.instants.toLocaleString('en-IN') + ' instants in its largest solve.';
+    let st = s;
+    for (let i = 0; i < 2400 && st.state === 'running'; i++) { await wait(i < 10 ? 400 : 1500); st = await call('run_status', { id: s.id }); current = st; }
+    starting = false;
+    await show(s.id, true);
+  } catch (e) {
+    starting = false;
+    setChip('Not run', 'bad');
+    byId('run-note').textContent = failure(e);
+  }
+  sync();
+});
+
+// ---- the runs of this page, remembered in this browser ----
+function remember(id, v) {
+  const runs = store.get('vdp-runs', []).filter(r => r.id !== id);
+  const p = presetOf(v);
+  runs.unshift({ id, label: (p ? p.key + ' · ' : '') + STUDIES[v.study][0] });
+  store.set('vdp-runs', runs.slice(0, 20));
+  pickList();
+}
+function pickList(selected) {
+  const runs = store.get('vdp-runs', []);
+  const sel = byId('run-pick');
+  sel.innerHTML = runs.length ? runs.map(r => '<option value="' + esc(r.id) + '">' + esc(r.id + ' · ' + r.label) + '</option>').join('') : '<option value="">No run from this page yet</option>';
+  if (selected) sel.value = selected;
+}
+byId('run-pick').addEventListener('change', ev => { if (ev.target.value) show(ev.target.value, false); });
+
+async function show(id, ran) {
+  byId('res-note').textContent = 'Reading run ' + id + '…';
+  try {
+    const r = await call('run_results', { id, tail: 30 });
+    if (r.program !== PROGRAM) { byId('res-note').textContent = 'Run ' + id + ' is of the ' + r.program + ', not of van der Pol.'; return; }
+    current = r;
+    const ok = r.state === 'finished';
+    setChip(ok ? 'Finished' : r.state, ok ? 'ok' : r.state === 'running' ? 'run' : 'bad');
+    if (ran) byId('run-note').textContent = 'Run ' + id + ' ' + (ok ? 'finished in ' + sig(r.elapsed_s, 2) + ' s.' : 'ended: ' + r.state + '.') + ' Its results are under Results.';
+    pickList(id);
+    renderResults(r);
+    byId('res-note').textContent = 'Run ' + id + ', ' + r.state + (typeof r.elapsed_s === 'number' ? ', ' + sig(r.elapsed_s, 2) + ' s' : '') + ', installed program of ' + (r.installed || 'an unstated time') + '.';
+    if (ran) select('results');
+  } catch (e) {
+    byId('res-note').textContent = failure(e);
+  }
+  sync();
+}
+
+// ---- charts ----
+function scale(lo, hi, a, b, log) {
+  if (log) { const l0 = Math.log10(lo), l1 = Math.log10(hi); return x => a + (b - a) * (Math.log10(x) - l0) / (l1 - l0 || 1); }
+  return x => a + (b - a) * (x - lo) / (hi - lo || 1);
+}
+function niceTicks(lo, hi, n) {
+  const span = hi - lo || Math.abs(hi) || 1, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => span / s <= n) || 10 * mag;
+  const out = [];
+  for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-12 * span; t += step) out.push(+t.toPrecision(12));
+  return out;
+}
+const tickText = t => Math.abs(t) >= 1e4 || (Math.abs(t) < 1e-3 && t !== 0) ? t.toExponential(0) : String(+t.toPrecision(6));
+// a chart: its title, the SVG and the symbols of its axes typeset beside
+function plotFrame(title, svg, xtex, ytex) {
+  return '<div class="plot"><div class="ptitle">' + esc(title) + '</div><div class="ylab">' + tex(ytex) + '</div><div class="pbody">' + svg + '</div><div class="xlab">' + tex(xtex) + '</div></div>';
+}
+// the ticks of a frame: marks inward on all four sides, the labels outside on the left and below
+function ticks(X, Y, xs, ys, L, R, T, B, xlabel, ylabel) {
+  let s = '';
+  ys.forEach(v => { const y = Y(v).toFixed(1); s += '<line class="grid" x1="' + L + '" x2="' + R + '" y1="' + y + '" y2="' + y + '"/><line class="tickm" x1="' + L + '" x2="' + (L + 5) + '" y1="' + y + '" y2="' + y + '"/><line class="tickm" x1="' + (R - 5) + '" x2="' + R + '" y1="' + y + '" y2="' + y + '"/><text x="' + (L - 6) + '" y="' + (+y + 4) + '" text-anchor="end">' + ylabel(v) + '</text>'; });
+  xs.forEach(v => { const x = X(v).toFixed(1); s += '<line class="tickm" x1="' + x + '" x2="' + x + '" y1="' + (B - 5) + '" y2="' + B + '"/><line class="tickm" x1="' + x + '" x2="' + x + '" y1="' + T + '" y2="' + (T + 5) + '"/><text x="' + x + '" y="' + (B + 17) + '" text-anchor="middle">' + xlabel(v) + '</text>'; });
+  return s;
+}
+const PW = 380, PH = 226, PL = 52, PR = 370, PT = 8, PB = 198;
+// a panel of one or more series over t, the windows shaded behind
+// marks: the indices of the first series drawn as hollow circles
+function seriesPanel(title, t, ys, colors, windows, ytex, marks) {
+  const all = ys.flat().filter(isFinite);
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const pad = 0.06 * (hi - lo); lo -= pad; hi += pad;
+  const t0 = t[0], t1 = t[t.length - 1], X = scale(t0, t1, PL, PR), Y = scale(lo, hi, PB, PT);
+  let s = '<svg class="chart" viewBox="0 0 ' + PW + ' ' + PH + '" data-w="' + PW + '" data-l="' + PL + '" data-r="' + PR + '" data-t0="' + t0 + '" data-t1="' + t1 + '" data-top="' + PT + '" data-bottom="' + PB + '" role="img" aria-label="' + esc(title) + ' over time">';
+  (windows || []).forEach((w, i) => { s += '<rect x="' + X(w.start).toFixed(1) + '" y="' + PT + '" width="' + (X(w.end) - X(w.start)).toFixed(1) + '" height="' + (PB - PT) + '" fill="var(--band' + (i + 1) + ')" opacity="0.45"/>'; });
+  s += ticks(X, Y, niceTicks(t0, t1, 5), niceTicks(lo, hi, 4), PL, PR, PT, PB, tickText, tickText);
+  (windows || []).slice(0, -1).forEach(w => { s += '<line class="bound" x1="' + X(w.end).toFixed(1) + '" x2="' + X(w.end).toFixed(1) + '" y1="' + PT + '" y2="' + PB + '"/>'; });
+  if (lo < 0 && hi > 0) s += '<line class="zero" x1="' + PL + '" x2="' + PR + '" y1="' + Y(0).toFixed(1) + '" y2="' + Y(0).toFixed(1) + '"/>';
+  ys.forEach((y, j) => { s += '<polyline class="line" stroke="' + colors[j] + '" points="' + y.map((v, i) => X(t[i]).toFixed(1) + ',' + Y(v).toFixed(1)).join(' ') + '"/>'; });
+  (marks || []).forEach(i => { s += '<circle class="history-mark" cx="' + X(t[i]).toFixed(1) + '" cy="' + Y(ys[0][i]).toFixed(1) + '" r="4" fill="var(--panel)" stroke="' + colors[0] + '" stroke-width="1.8"><title>t = ' + sig(t[i], 5) + ': an instant the next window reads as its history</title></circle>'; });
+  s += '<rect class="frame" x="' + PL + '" y="' + PT + '" width="' + (PR - PL) + '" height="' + (PB - PT) + '"/>';
+  return plotFrame(title, s + '</svg>', 't', ytex);
+}
+// log-log points of several series against h, with a guide of slope p
+function loglogPanel(title, hs, series, p, ytex) {
+  const W = 520, H = 290, L = 62, R = 508, T = 8, B = 262;
+  const ys = series.flatMap(s => s.y).filter(v => v > 0 && isFinite(v));
+  if (!ys.length) return '';
+  const ylo = Math.min(...ys) / 2, yhi = Math.max(...ys) * 2, hlo = Math.min(...hs) / 1.3, hhi = Math.max(...hs) * 1.3;
+  const X = scale(hlo, hhi, L, R, true), Y = scale(ylo, yhi, B, T, true);
+  const decades = [];
+  for (let e = Math.ceil(Math.log10(ylo)); e <= Math.floor(Math.log10(yhi)); e++) decades.push(Math.pow(10, e));
+  let s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(title) + '">';
+  s += ticks(X, Y, hs, decades, L, R, T, B, h => String(h), v => '10<tspan dy="-6" font-size="9.5">' + Math.round(Math.log10(v)) + '</tspan>');
+  // the guide of slope p through the finest point of the first series
+  const s0 = series[0], j0 = s0.h.length - 1;
+  if (p && s0.y[j0] > 0) { const h1 = s0.h[j0], y1 = s0.y[j0], h2 = Math.max(...hs), y2 = y1 * Math.pow(h2 / h1, p); s += '<line class="guide" x1="' + X(h1).toFixed(1) + '" y1="' + Y(y1).toFixed(1) + '" x2="' + X(h2).toFixed(1) + '" y2="' + Y(Math.min(y2, yhi)).toFixed(1) + '" style="stroke:var(--ink)"/><text x="' + (X(h2) - 4).toFixed(1) + '" y="' + (Y(Math.min(y2, yhi)) - 6).toFixed(1) + '" text-anchor="end">slope ' + p + '</text>'; }
+  series.forEach(se => {
+    const pts = se.h.map((h, i) => [h, se.y[i]]).filter(q => q[1] > 0);
+    s += '<polyline class="line" stroke="' + se.color + '" points="' + pts.map(q => X(q[0]).toFixed(1) + ',' + Y(q[1]).toFixed(1)).join(' ') + '"/>';
+    pts.forEach(q => { s += '<circle cx="' + X(q[0]).toFixed(1) + '" cy="' + Y(q[1]).toFixed(1) + '" r="4.2" fill="' + se.color + '" stroke="var(--panel)" stroke-width="1.2"/>'; });
+  });
+  s += '<rect class="frame" x="' + L + '" y="' + T + '" width="' + (R - L) + '" height="' + (B - T) + '"/>';
+  return plotFrame(title, s + '</svg>', 'h', ytex);
+}
+const COLORS = [0, 1, 2, 3, 4, 0, 1].map(i => 'var(--s' + i + ')');
+const legend = items => '<div class="legend">' + items.map(([c, t]) => '<span><i style="background:' + c + '"></i>' + t + '</span>').join('') + '</div>';
+function stat(k, v) { return '<div class="stat"><span class="k">' + k + '</span><span class="v">' + v + '</span></div>'; }
+function relChip(x, kind) {
+  if (typeof x !== 'number') return '';
+  const cls = kind === 'ab' ? (x < 1e-12 ? 'ok' : x < 1e-8 ? 'warn' : 'bad') : (x < 1e-6 ? 'ok' : x < 1e-3 ? 'warn' : 'bad');
+  return '<span class="chip ' + cls + ' match">' + sci(x) + '</span>';
+}
+
+// ---- the results of a run ----
+function renderResults(r) {
+  const out = byId('results');
+  const res = r.van_der_pol || {}, rec = res.records || {};
+  const setup = (rec.setup || [])[0] || {};
+  let s = '';
+  if (r.state !== 'finished') {
+    s += '<p class="paper-note">The run ended: ' + esc(r.state) + (r.exit_code != null ? ', exit ' + r.exit_code : '') + '. The program\'s last lines follow.</p>';
+    s += '<div class="tail">' + esc((r.tail || []).join('\n')) + '</div>';
+    out.innerHTML = s; return;
+  }
+  const v = Object.assign(defaults(), slotsAsRows(r.arguments || {}));
+  Object.keys(v).forEach(k => { if (ENTRY[k] && ENTRY[k].kind === 'points' && !ENTRY[k].columns && Array.isArray(v[k]) && Array.isArray(v[k][0])) v[k] = v[k].map(p => p[0]); });
+  const preset = presetOf(v);
+  const study = setup.study || v.study;
+  s += '<div class="summary">' + stat('study', STUDIES[study][0]) + stat('paper\'s case', preset ? preset.key : 'none') + stat('largest solve', (r.instants || '–').toLocaleString('en-IN') + ' instants') + stat('time', sig(r.elapsed_s, 2) + ' s') + '</div>';
+  if (study === 'verification' || study === 'windows') s += verification(rec, v, preset, study);
+  else if (study === 'optimization') s += designed(rec, v);
+  else if (study === 'primal_order') s += primalOrder(rec, v, preset);
+  else s += derivativeOrder(rec, v, preset);
+  s += '<details><summary class="note">The program\'s last lines</summary><div class="tail">' + esc((r.tail || []).join('\n')) + '</div></details>';
+  out.innerHTML = s;
+  subTabs(out, 'results-' + study, figLabel);
+  swipeHints(out);
+  typeset(out);
+  const motion = ((r.van_der_pol || {}).records || {}).motion;
+  // the optimization writes the motion at nu_0, then at the nu it found: the found one moves, the first is its ghost
+  const shown = study === 'optimization' && motion && motion[1] ? motion[1] : motion && motion[0];
+  out.querySelectorAll('figure').forEach(f => hover(f, shown));
+  animate(out, shown, shown && shown.nu != null ? shown.nu : v.nu, study === 'optimization' && motion ? motion[0] : null);
+}
+// the optimization: the pin removed, the energy attached, the nu its stationarity chose
+function designed(rec, v) {
+  const d = (rec.design || [])[0], ms = rec.motion || [];
+  if (!d) return '<p class="note">The run wrote no design.</p>';
+  let s = '<figure><h3>Table 1. The design chosen by the energy</h3><div class="tablewrap"><table><thead><tr><th></th><th class="num">at <span data-tex="\\nu_0"></span>, pinned</th><th class="num">the pin removed</th></tr></thead><tbody>' +
+    '<tr><td><span data-tex="\\nu"></span></td><td class="num">' + full(d.nu_0) + '</td><td class="num">' + full(d.nu) + '</td></tr>' +
+    '<tr><td><span data-tex="J"></span></td><td class="num">' + full(d.energy_0) + '</td><td class="num">' + full(d.energy) + '</td></tr>' +
+    '<tr><td><span data-tex="dJ/d\\nu"></span></td><td class="num">' + full(d.gradient_0) + '</td><td class="num">' + sci(d.gradient) + '</td></tr>' +
+    '</tbody></table></div><figcaption>Pinned at <span data-tex="\\nu_0"></span>, the laws carry <span data-tex="\\lambda_s(\\nu - \\nu_0)"></span> and its reaction is <span data-tex="-dJ/d\\nu"></span>. With the pin removed, stationarity in <span data-tex="\\nu"></span> asks for <span data-tex="dJ/d\\nu = 0"></span>, and Newton on the design reads the gradient and the Hessian from the expansion of order one, in the same solve that gives the motion. <span data-tex="J = \\int_0^T \\tfrac12 (q^2 + \\dot q^2)\\,dt"></span> takes the place of F, which has no such point: it falls without bound as <span data-tex="\\nu"></span> decreases.</figcaption>' +
+    notice('The derivative found the design: ν moved from ' + sig(d.nu_0, 4) + ' to ' + sig(d.nu, 6) + ', J fell by ' + sig(d.energy_0 - d.energy, 3) + ', and dJ/dν went from ' + sig(d.gradient_0, 3) + ' to ' + sci(d.gradient) + '.') + '</figure>';
+  const m0 = ms[0], m1 = ms[1];
+  // the two halves of J, by the trapezoidal rule over the instants
+  const half = (m, y) => m.t.slice(1).reduce((a, tt, i) => a + (tt - m.t[i]) * (y[i] * y[i] + y[i + 1] * y[i + 1]) / 4, 0);
+  if (m0 && m1) {
+    const p0 = half(m0, m0.q), v0 = half(m0, m0.q_t), p1 = half(m1, m1.q), v1 = half(m1, m1.q_t);
+    s += '<figure><h3>Figure 2. The motion at the two designs</h3><div class="panels">' +
+      seriesPanel('Displacement', m1.t, [m0.q, m1.q], [COLORS[1], COLORS[0]], [], 'q') +
+      seriesPanel('Velocity', m1.t, [m0.q_t, m1.q_t], [COLORS[1], COLORS[0]], [], '\\dot q') +
+      '</div>' + legend([[COLORS[1], 'at ν₀ = ' + sig(d.nu_0, 4)], [COLORS[0], 'at the ν found, ' + sig(d.nu, 5)]]) +
+      '<div class="readout" data-readout></div><figcaption>Both motions start from the same initial state, at <span data-tex="q_0 = ' + sig(m0.q[0], 3) + '"></span>' + (Math.abs(m0.q[0]) > 1 ? ', where <span data-tex="|q| > 1"></span> and the damper brakes. The design\'s ' + (d.nu > d.nu_0 ? 'larger' : 'smaller') + ' ν brakes ' + (d.nu > d.nu_0 ? 'harder' : 'more gently') + ', so the mass leaves its start ' + (d.nu > d.nu_0 ? 'more slowly' : 'sooner') : '') + '. Over <span data-tex="[0, T]"></span> the velocity part of J, <span data-tex="\\int \\tfrac12 \\dot q^2"></span>, goes from ' + sig(v0, 3) + ' to ' + sig(v1, 3) + ', and the displacement part, <span data-tex="\\int \\tfrac12 q^2"></span>, from ' + sig(p0, 3) + ' to ' + sig(p1, 3) + '.</figcaption>' +
+      notice('The design is a trade. ' + (v1 < v0 && p1 > p0 ? 'It gives up displacement to save velocity: ' : 'The two parts move together: ') + 'J weighs them alike, and ν stops where a little more of one costs exactly what it saves of the other, <span data-tex="dJ/d\\nu = 0"></span>.') + '</figure>';
+    s += motionFigure(m1, [], m0);
+  }
+  return s;
+}
+const notice = h => '<p class="notice"><b>Notice.</b> ' + h + '</p>';
+function verification(rec, v, preset, study) {
+  const ds = rec.derivative || [], ws = (rec.window || []).map(w => ({ start: w.start, end: w.end, scheme: w.scheme, order: w.order, step: w.step }));
+  const paper = preset && preset.key === 'IV.A' ? PAPER.t4['SDIRK-4'][1] : null;
+  const pw = preset && preset.key === 'V.A' ? PAPER.va : preset && preset.key === 'V.B' ? PAPER.vb : null;
+  let s = '<figure><h3>' + (study === 'windows' ? 'Table 1. The design derivatives over the windows, by three methods' : 'Table 1. The design derivatives by three methods') + '</h3><div class="tablewrap"><table><thead><tr><th class="num">k</th><th class="num">A: adjoint method</th><th class="num">B: tangent method</th><th class="num">C: finite difference</th><th class="num">ε</th><th class="num">gap A to B</th><th class="num">gap A to C</th>' + (paper || pw ? '<th class="num">the paper\'s A</th>' : '') + '</tr></thead><tbody>';
+  ds.forEach(d => {
+    let pcell = '';
+    if (paper) pcell = '<td class="num">' + (paper[d.k] ? (paper[d.k][0] < 0 ? '−' : '+') + Math.abs(paper[d.k][0]).toFixed(8) : '–') + '</td>';
+    else if (pw) pcell = '<td class="num">' + (d.k === 1 ? pw : '–') + '</td>';
+    s += '<tr><td class="num">' + d.k + '</td><td class="num">' + (d.k ? full(d.adjoint) : '–') + '</td><td class="num">' + full(d.tangent) + '</td><td class="num">' + (d.k ? full(d.difference) : '–') + '</td><td class="num">' + (d.k ? d.difference_step : '') + '</td><td class="num">' + relChip(d.adjoint_tangent, 'ab') + '</td><td class="num">' + relChip(d.adjoint_difference, 'ac') + '</td>' + pcell + '</tr>';
+  });
+  s += '</tbody></table></div><figcaption>Row k is the design derivative <span data-tex="g_k = d^kF/d\\nu^k"></span>; row 0 is F itself. A and B come from the same single solve: A from the adjoint <span data-tex="\\lambda"></span>, computed backward in time, and B from the sensitivity <span data-tex="\\partial q/\\partial\\nu"></span>, carried forward. They agree to round-off because both are exact derivatives of the computed F. C repeats the simulation at <span data-tex="\\nu_0 \\pm \\varepsilon"></span> and takes the difference quotient of <span data-tex="g_{k-1}"></span>; it is approximate, with an error of order <span data-tex="\\varepsilon^2"></span> plus round-off divided by <span data-tex="\\varepsilon"></span>. The gaps are relative differences.' +
+    (pw ? (preset.key === 'V.A' ? ' The paper\'s V.A uses Crouzeix\'s DIRK-4 in window 2, which this library does not offer; this run uses SDIRK-4 there.' : ' The paper\'s V.B value is not reproduced; see the paper\'s values.') : '') + '</figcaption>';
+  { const ks = ds.filter(d => d.k > 0), ab = Math.max(...ks.map(d => d.adjoint_tangent || 0)), ac = ks.map(d => d.adjoint_difference || 0);
+    if (ks.length) s += notice('A and B agree to ' + sci(ab) + ' at worst: two exact derivatives of one computed F. C agrees to ' + sci(Math.min(...ac)) + ' at best' + (ks.length > 1 ? ' and ' + sci(Math.max(...ac)) + ' at worst; it loosens as k grows, because each difference quotient is taken of the one before it' : '') + '.'); }
+  s += '</figure>';
+  const m = (rec.motion || [])[0];
+  if (m) {
+    const wins = study === 'windows' ? ws : [];
+    // the instants a multistep window of order p reads from the window before it, across the boundary:
+    // that window's last p - 1, its end among them, where lambda is the multiplier of a law two stencils read
+    const across = ((rec.setup || [])[0] || {}).history !== 'within';
+    const marks = [];
+    if (across) wins.slice(1).forEach(w => {
+      if (w.scheme !== 'bdf' && w.scheme !== 'adams') return;
+      let e = 0;
+      m.t.forEach((x, i) => { if (Math.abs(x - w.start) < Math.abs(m.t[e] - w.start)) e = i; });
+      for (let i = Math.max(1, e - (w.order - 2)); i <= e; i++) marks.push(i);
+    });
+    s += '<figure><h3>Figure 2. The motion, its adjoint and its sensitivity</h3><div class="panels">' +
+      seriesPanel('Displacement', m.t, [m.q], [COLORS[0]], wins, 'q') +
+      seriesPanel('Velocity', m.t, [m.q_t], [COLORS[1]], wins, '\\dot q') +
+      seriesPanel('Adjoint', m.t, [m.lambda], [COLORS[2]], wins, '\\lambda', marks) +
+      (m.q_nu ? seriesPanel('Sensitivity to the damping', m.t, [m.q_nu], [COLORS[3]], wins, '\\partial q / \\partial \\nu') : '') +
+      '</div><div class="readout" data-readout></div><figcaption>At each of the ' + m.t.length + ' time points' + (wins.length > 1 ? ', the windows shaded and their boundaries dashed' : '') + '. The adjoint <span data-tex="\\lambda(t)"></span> says how much F would change if a small force pushed the oscillator at time t; it is computed backward from <span data-tex="\\lambda(T) = 0"></span>. At <span data-tex="t = 0"></span> the initial data take the place of the equation of motion, so their own multiplier carries the adjoint there and the plotted <span data-tex="\\lambda"></span> starts at zero. The sensitivity <span data-tex="\\partial q/\\partial\\nu"></span> says how the displacement changes with the damping. Point at a panel to read every value at that time.</figcaption>' +
+      notice('The motion starts from its initial state and runs forward; the adjoint starts from zero at the end, <span data-tex="T"></span>, and runs backward, carrying the question “what does F care about?” from the end to the beginning.' + (wins.length > 1 ? ' The motion passes smoothly across each dashed boundary.' + (wins.slice(1).some(w => w.scheme === 'bdf' || w.scheme === 'adams') ? ' Where a BDF or Adams–Moulton window of order p begins, <span data-tex="\\lambda"></span> departs at the last p − 1 instants of the window before it, which that integrator reads as its history; hollow circles mark them. BDF departs strongly, Adams–Moulton by about 1%. There <span data-tex="\\lambda"></span> is the exact multiplier of a discrete law whose value feeds two integrators\' stencils, not a sample of the continuous adjoint, and the derivative stays exact.' : ' With DIRK in every window no instant is read by two integrators, so <span data-tex="\\lambda"></span> passes the boundaries smoothly too.') : '')) + '</figure>';
+    const amp = Math.max(...m.q.slice(Math.floor(m.q.length / 2)).map(Math.abs)), r0 = Math.hypot(m.q[0], m.q_t[0]), Tend = m.t[m.t.length - 1];
+    s += '<figure style="max-width:440px"><h3>Figure 3. The phase portrait</h3>' + phasePortrait(m) + '<figcaption>The state from <span data-tex="q(0) = ' + sig(m.q[0], 4) + ',\\ \\dot q(0) = ' + sig(m.q_t[0], 4) + '"></span> toward the oscillator\'s limit cycle, which a longer T closes.</figcaption>' +
+      notice(Tend < 13 ? 'Over T = ' + sig(Tend, 3) + ' the motion covers less than two swings, so the loop has not yet closed. Lengthen T to 15 to watch the path settle on it.' : (Math.abs(r0 - amp) < 0.05 * amp ? 'The path starts on the loop and stays on it.' : r0 < amp ? 'The path starts inside the loop and spirals outward: near the centre the damper feeds energy in.' : 'The path starts outside the loop and spirals inward: far out the damper drains energy.') + ' The loop it settles on, of amplitude about ' + sig(amp, 3) + ', is the limit cycle.') + '</figure>';
+    s += motionFigure(m, wins);
+  }
+  return s;
+}
+// the state (q, q') through the motion, its start and its end marked
+function phasePortrait(m) {
+  const W = 380, H = 270, L = 52, R = 370, T = 8, B = 242;
+  const xlo = Math.min(...m.q), xhi = Math.max(...m.q), ylo = Math.min(...m.q_t), yhi = Math.max(...m.q_t);
+  const px = 0.08 * (xhi - xlo || 1), py = 0.08 * (yhi - ylo || 1);
+  const X = scale(xlo - px, xhi + px, L, R), Y = scale(ylo - py, yhi + py, B, T);
+  let s = '<svg class="chart" data-phase="' + [X(1) - X(0), X(0), Y(1) - Y(0), Y(0)].map(z => z.toFixed(4)).join(',') + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="The phase portrait of the motion">';
+  s += ticks(X, Y, niceTicks(xlo - px, xhi + px, 4), niceTicks(ylo - py, yhi + py, 4), L, R, T, B, tickText, tickText);
+  s += '<polyline class="line" stroke="' + COLORS[0] + '" points="' + m.q.map((q, i) => X(q).toFixed(1) + ',' + Y(m.q_t[i]).toFixed(1)).join(' ') + '"/>';
+  // each end's label beyond the end, along the direction the motion runs there, kept inside the frame
+  const n = m.q.length - 1, k = Math.max(1, Math.round(n / 20));
+  const mark = (i, j, text, filled) => {
+    const x = X(m.q[i]), y = Y(m.q_t[i]), dx = x - X(m.q[j]), dy = y - Y(m.q_t[j]), len = Math.hypot(dx, dy) || 1;
+    const lx = Math.min(R - 6, Math.max(L + 6, x + 14 * dx / len)), ly = Math.min(B - 5, Math.max(T + 14, y + 16 * dy / len + 4));
+    const anchor = dx < 0 ? 'end' : 'start';
+    return '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4.5" fill="' + (filled ? COLORS[0] : 'var(--panel)') + '" stroke="' + COLORS[0] + '" stroke-width="2"/>' +
+      '<text x="' + (anchor === 'end' ? Math.max(lx, L + 48) : Math.min(lx, R - 48)).toFixed(1) + '" y="' + ly.toFixed(1) + '" text-anchor="' + anchor + '">' + text + '</text>';
+  };
+  s += mark(0, Math.min(n, k), 't = 0', true) + mark(n, Math.max(0, n - k), 't = ' + sig(m.t[n], 4), false);
+  s += '<rect class="frame" x="' + L + '" y="' + T + '" width="' + (R - L) + '" height="' + (B - T) + '"/>';
+  return plotFrame('Phase portrait', s + '</svg>', 'q', '\\dot q');
+}
+function primalOrder(rec, v, preset) {
+  const rs = rec.refinement || [], o = ((rec.order || [])[0] || {}).slopes || [];
+  const paper = preset && preset.key === 'IV.B' ? PAPER.t5['SDIRK-4'] : null;
+  let s = '<figure><h3>Table 1. F at each step</h3><div class="tablewrap"><table><thead><tr><th class="num">h</th><th class="num">instants</th><th class="num">F</th><th class="num">|F(h) − F(h/2)|</th></tr></thead><tbody>';
+  rs.forEach((r, j) => { s += '<tr><td class="num">' + r.h + '</td><td class="num">' + r.instants.toLocaleString('en-IN') + '</td><td class="num">' + full(r.F) + '</td><td class="num">' + (j + 1 < rs.length ? sci(Math.abs(r.F - rs[j + 1].F)) : '') + '</td></tr>'; });
+  s += '</tbody></table></div></figure>';
+  s += '<div class="summary">' + o.map((p, j) => stat('p<sub>' + (j + 1) + '</sub>, from h = ' + rs[j].h + ', ' + rs[j + 1].h + ', ' + rs[j + 2].h, p.toFixed(3) + (paper && paper[j + 1] != null ? ' <span class="note">paper ' + paper[j + 1].toFixed(2) + '</span>' : ''))).join('') + '</div>';
+  const hs = rs.slice(0, -1).map(r => r.h), ys = rs.slice(0, -1).map((r, j) => Math.abs(r.F - rs[j + 1].F));
+  s += '<figure><h3>Figure 2. How fast F converges</h3>' + loglogPanel('Change of F between successive time steps', hs, [{ h: hs, y: ys, color: COLORS[0] }], v.order, '|F(h_j) - F(h_{j+1})|') + '<figcaption>The change of F from each time step to the next smaller one, on logarithmic axes. The slope of the line is the observed order: p<sub>j</sub> = log(|F<sub>j−1</sub> − F<sub>j</sub>| / |F<sub>j</sub> − F<sub>j+1</sub>|) / log(h<sub>j−1</sub> / h<sub>j</sub>), equation (19). No reference is needed, so the high-order schemes do not saturate at round-off. The dashed guide has the slope of the formal order ' + v.order + '.</figcaption>' + notice('An integrator that delivers its order puts the points on a line parallel to the dashed guide. A shallower line means something limits it: a lower-order start, a step too coarse for the motion, or round-off at the fine end.') + '</figure>';
+  return s;
+}
+function derivativeOrder(rec, v, preset) {
+  const ref = (rec.reference || [])[0] || { g: [] }, rs = rec.refinement || [], os = rec.order || [];
+  const K = ref.g.length - 1;
+  const paper = preset && preset.key === 'IV.C' ? PAPER.t6['SDIRK-4'][1] : null;
+  let s = '<figure><h3>Table 1. The difference of each g<sub>k</sub> from the reference h<sub>ref</sub> = ' + ref.h + '</h3><div class="tablewrap"><table><thead><tr><th class="num">h</th>' + ref.g.map((_, k) => '<th class="num">k = ' + k + '</th>').join('') + '</tr></thead><tbody>';
+  s += '<tr><td class="num">reference g</td>' + ref.g.map(g => '<td class="num">' + full(g) + '</td>').join('') + '</tr>';
+  rs.forEach(r => { s += '<tr><td class="num">' + r.h + '</td>' + r.error.map(e => '<td class="num">' + sci(e) + '</td>').join('') + '</tr>'; });
+  s += '</tbody></table></div><figcaption>Row "reference g" gives each derivative at the reference step; the rows below give the difference from it at each step. <span data-tex="g_0"></span> is F; each <span data-tex="g_k"></span>, k ≥ 1, comes from the adjoint method, as in Table 6 of the paper.</figcaption></figure>';
+  s += '<div class="tablewrap"><table><thead><tr><th>observed order</th>' + os.map(o => '<th class="num">k = ' + o.k + '</th>').join('') + '</tr></thead><tbody>';
+  const pairs = rs.length - 1;
+  for (let j = 0; j < pairs; j++) s += '<tr><td>h = ' + rs[j].h + ' → ' + rs[j + 1].h + (j === pairs - 1 ? ' (finest)' : '') + '</td>' + os.map(o => '<td class="num">' + o.slopes[j].toFixed(3) + '</td>').join('') + '</tr>';
+  if (paper) s += '<tr><td>the paper, finest</td>' + os.map(o => '<td class="num">' + (paper[o.k] != null ? paper[o.k].toFixed(2) : '–') + '</td>').join('') + '</tr>';
+  s += '</tbody></table></div>';
+  const hs = rs.map(r => r.h);
+  const series = ref.g.map((_, k) => ({ h: hs, y: rs.map(r => r.error[k]), color: COLORS[k] }));
+  s += '<figure><h3>Figure 2. How fast each design derivative converges</h3>' + loglogPanel('Error of each derivative against the reference', hs, series, v.order, '|g_k(h) - g_k(h_{\\mathrm{ref}})|') + legend(ref.g.map((_, k) => [COLORS[k], 'k = ' + k])) + '<figcaption>Each derivative\'s difference from its value at the reference step, on logarithmic axes. Parallel lines of the dashed slope ' + v.order + ' mean that differentiating does not lose accuracy: every derivative converges at the integrator\'s own order.</figcaption>' + notice('Compare the lines with one another: if one derivative falls more slowly, differentiating has cost accuracy there.') + '</figure>';
+  return s;
+}
+// the panels of a figure read every series at the time pointed at, a cursor drawn in each
+function hover(root, mo) {
+  const panels = [...root.querySelectorAll('svg.chart[data-t0]')], readout = root.querySelector('[data-readout]');
+  if (!panels.length || !readout || !mo) return;
+  const t = mo.t, NS = 'http://www.w3.org/2000/svg';
+  const cursors = panels.map(svg => { const c = document.createElementNS(NS, 'line'); c.setAttribute('class', 'cursor'); c.setAttribute('y1', svg.dataset.top); c.setAttribute('y2', svg.dataset.bottom); c.style.display = 'none'; svg.appendChild(c); return c; });
+  let frame = 0;
+  panels.forEach(svg => {
+    svg.addEventListener('pointermove', ev => {
+      const box = svg.getBoundingClientRect(), x = (ev.clientX - box.left) / box.width * (+svg.dataset.w);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const L = +svg.dataset.l, R = +svg.dataset.r, t0 = +svg.dataset.t0, t1 = +svg.dataset.t1;
+        const tt = t0 + (t1 - t0) * (x - L) / (R - L);
+        let i = 0;
+        for (let j = 1; j < t.length; j++) if (Math.abs(t[j] - tt) < Math.abs(t[i] - tt)) i = j;
+        const xc = L + (R - L) * (t[i] - t0) / (t1 - t0 || 1);
+        cursors.forEach(c => { c.setAttribute('x1', xc.toFixed(1)); c.setAttribute('x2', xc.toFixed(1)); c.style.display = ''; });
+        const read = 't = ' + sig(t[i], 5) + ' \\quad q = ' + sig(mo.q[i], 7) + ' \\quad \\dot q = ' + sig(mo.q_t[i], 7) + (mo.lambda ? ' \\quad \\lambda = ' + sig(mo.lambda[i], 7) : '') + (mo.q_nu ? ' \\quad \\partial q/\\partial\\nu = ' + sig(mo.q_nu[i], 7) : '');
+        try { window.katex.render(read.replace(/e([+-]?\d+)/g, '\\times 10^{$1}'), readout, { throwOnError: false }); } catch (err) { readout.textContent = read; }
+      });
+    });
+    svg.addEventListener('pointerleave', () => { cursors.forEach(c => { c.style.display = 'none'; }); });
+  });
+}
+
+// ---- Figure 4: the oscillator of the Overview, moved by the computed motion ----
+// the mass by q(t), the spring and the damper's piston with it; the damper shaded by the sign of
+// c(q) = -nu (1 - q^2); a ghost mass at nu + dnu by the first-order prediction q + dnu dq/dnu
+function motionFigure(m, wins, before) {
+  const ghost = !!m.q_nu || !!before, slider = !!m.q_nu && !before;
+  let s = '<figure data-anim-fig><h3>Figure 4. The oscillator in motion</h3>';
+  s += '<svg class="anim" viewBox="0 0 520 180" role="img" aria-label="The mass, spring and damper moving with the computed displacement">' +
+    '<defs><pattern id="hatch-anim" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="currentColor" stroke-width="1.2" style="color:var(--muted)"/></pattern></defs>' +
+    '<rect class="wall" x="14" y="26" width="16" height="124"/><line class="ground" x1="14" y1="150" x2="506" y2="150"/>' +
+    '<line class="rest" x1="250" y1="22" x2="250" y2="150"/>' +
+    '<path class="part" data-a="spring"/>' +
+    '<rect data-a="fill" y="101" height="26" opacity="0.4"/>' +
+    '<path class="part" d="M30 114 H44 M44 100 V128 M44 100 H176 M44 128 H176"/>' +
+    '<path class="part" data-a="piston"/>' +
+    (ghost ? '<rect class="ghost" data-a="ghost" y="46" width="80" height="92" rx="4"/>' : '') +
+    '<g data-a="mass"><rect class="body" x="0" y="46" width="80" height="92" rx="4"/><circle class="part" cx="18" cy="144" r="5"/><circle class="part" cx="62" cy="144" r="5"/><text x="40" y="97" text-anchor="middle">m = 1</text></g>' +
+    '<path class="dim" data-a="dim"/><text data-a="qlabel" y="18" text-anchor="middle">q</text>' +
+    '<text data-a="time" x="506" y="18" text-anchor="end"></text>' +
+    '<text data-a="sense" x="30" y="174"></text>' +
+    '</svg>';
+  s += '<div class="anim-ctl"><button type="button" data-a="play">Play</button>' +
+    '<input type="range" data-a="scrub" min="0" max="1000" value="0" aria-label="Time">' +
+    '<label>speed <select data-a="speed"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>' +
+    (slider ? '<label>Δν <input type="range" data-a="dnu" min="-1" max="1" step="0.05" value="0.5" style="flex:0 0 110px" aria-label="Change of the damping"><span data-a="dnuv" class="mono">+0.50</span></label>' : '') +
+    '</div>';
+  s += '<div class="panels">' + seriesPanel('Displacement', m.t, [m.q], [COLORS[0]], wins, 'q') + phasePortrait(m) + '</div>';
+  s += '<div class="readout" data-readout data-a="read"></div>';
+  s += '<figcaption>The oscillator of the Overview, moved by the displacement <span data-tex="q(t)"></span> this run computed: the mass slides, the spring stretches and the damper\'s piston follows. The damper is green while <span data-tex="|q| < 1"></span>, where <span data-tex="c(q) < 0"></span> feeds energy in, and red while <span data-tex="|q| > 1"></span>, where it takes energy out. ' +
+    (before ? 'The mass moves at the ν the optimization found, ' + sig(m.nu, 5) + '; the dashed mass is the motion at ν₀ = ' + sig(before.nu, 4) + ', computed by the pinned solve. ' : '') +
+    (slider ? 'The dashed mass is the motion at <span data-tex="\\nu + \\Delta\\nu"></span> predicted to first order from this one solve, <span data-tex="q + \\Delta\\nu\\, \\partial q/\\partial\\nu"></span>; it is a prediction, not a second run. Over a short interval the shift is small (the readout gives it); a longer T shows it clearly. ' : '') +
+    'At 1× the whole interval plays in 8 s.' + (before ? '' : ' The optimization study removes the pin of <span data-tex="\\nu"></span> and shows the design against <span data-tex="\\nu_0"></span> here.') + '</figcaption>' +
+    notice('Watch the damper\'s colour: green while <span data-tex="|q| < 1"></span>, when it pushes energy in, red while <span data-tex="|q| > 1"></span>, when it brakes. ' + (before ? 'The ghost is the motion at <span data-tex="\\nu_0"></span>: watch the design pull ahead of it where the damper brakes.' : 'The ghost is the motion at <span data-tex="\\nu + \\Delta\\nu"></span>, predicted from <span data-tex="\\partial q/\\partial\\nu"></span> without another run.')) + '</figure>';
+  return s;
+}
+function animate(root, mo, nu, before) {
+  const fig = root.querySelector('[data-anim-fig]');
+  if (!fig || !mo) return;
+  const q0 = before ? before.q : null;
+  const q = mo.q, qt = mo.q_t, qn = mo.q_nu, t = mo.t, n = t.length;
+  const A = name => fig.querySelector('[data-a="' + name + '"]');
+  const amp = Math.max(...q.map(Math.abs)) || 1, px = 60 / amp, REST = 250;
+  const NS = 'http://www.w3.org/2000/svg';
+  const panel = fig.querySelector('svg.chart[data-t0]'), phase = fig.querySelector('svg.chart[data-phase]');
+  let cursor = null, dot = null;
+  if (panel) { cursor = document.createElementNS(NS, 'line'); cursor.setAttribute('class', 'cursor'); cursor.setAttribute('y1', panel.dataset.top); cursor.setAttribute('y2', panel.dataset.bottom); panel.appendChild(cursor); }
+  if (phase) { dot = document.createElementNS(NS, 'circle'); dot.setAttribute('class', 'phase-dot'); dot.setAttribute('r', '5.5'); phase.appendChild(dot); }
+  const [ax, bx, ay, by] = phase ? phase.dataset.phase.split(',').map(Number) : [0, 0, 0, 0];
+
+  // the state at a time between two time points, by linear interpolation
+  const at = tt => {
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (t[mid] <= tt) lo = mid; else hi = mid; }
+    const w = t[hi] > t[lo] ? Math.min(1, Math.max(0, (tt - t[lo]) / (t[hi] - t[lo]))) : 0;
+    const mix = a => a ? a[lo] + w * (a[hi] - a[lo]) : null;
+    return { q: mix(q), qt: mix(qt), qn: mix(qn), q0: mix(q0) };
+  };
+
+  // the spring from the wall to the mass, eight teeth over its length
+  const spring = x => {
+    const a = 44, b = x - 12, k = 8, d = (b - a) / k;
+    let p = 'M30 72 H' + a;
+    for (let i = 0; i < k; i++) p += ' L' + (a + (i + 0.5) * d).toFixed(1) + ' ' + (i % 2 ? 84 : 60);
+    return p + ' L' + b.toFixed(1) + ' 72 H' + x.toFixed(1);
+  };
+
+  // draw the state at the fraction u of the interval
+  let u = 0;
+  const draw = () => {
+    const tt = t[0] + u * (t[n - 1] - t[0]), s = at(tt), x = REST + px * s.q;
+    A('mass').setAttribute('transform', 'translate(' + x.toFixed(1) + ' 0)');
+    A('spring').setAttribute('d', spring(x));
+    const xp = x - 140;
+    A('piston').setAttribute('d', 'M' + xp.toFixed(1) + ' 103 V125 M' + xp.toFixed(1) + ' 114 H' + x.toFixed(1));
+    const gain = Math.abs(s.q) < 1;
+    const fill = A('fill');
+    fill.setAttribute('x', '44'); fill.setAttribute('width', Math.max(0, xp - 44).toFixed(1)); fill.setAttribute('class', gain ? 'gain' : 'loss');
+    A('sense').textContent = gain ? 'c(q) < 0: feeds energy in' : 'c(q) > 0: takes energy out';
+    A('dim').setAttribute('d', 'M' + REST + ' 30 H' + x.toFixed(1) + (Math.abs(x - REST) > 8 ? ' M' + (x - 6 * Math.sign(x - REST)).toFixed(1) + ' 25 L' + x.toFixed(1) + ' 30 L' + (x - 6 * Math.sign(x - REST)).toFixed(1) + ' 35' : ''));
+    A('qlabel').setAttribute('x', ((REST + x) / 2).toFixed(1));
+    A('time').textContent = 't = ' + tt.toFixed(3);
+    const dnu = A('dnu') ? +A('dnu').value : 0;
+    if (A('ghost')) A('ghost').setAttribute('x', (REST + px * (before ? s.q0 : s.q + dnu * s.qn)).toFixed(1));
+    if (cursor) { const L = +panel.dataset.l, R = +panel.dataset.r, xc = (L + (R - L) * u).toFixed(1); cursor.setAttribute('x1', xc); cursor.setAttribute('x2', xc); }
+    if (dot) { dot.setAttribute('cx', (ax * s.q + bx).toFixed(1)); dot.setAttribute('cy', (ay * s.qt + by).toFixed(1)); }
+    const c = -nu * (1 - s.q * s.q);
+    const read = 't = ' + sig(tt, 4) + ' \\quad q = ' + sig(s.q, 5) + ' \\quad \\dot q = ' + sig(s.qt, 5) + ' \\quad c(q) = ' + sig(c, 4) +
+      (before ? ' \\quad q(\\nu_0) = ' + sig(s.q0, 5) : A('ghost') ? ' \\quad q(\\nu + ' + (dnu < 0 ? '(' + dnu.toFixed(2) + ')' : dnu.toFixed(2)) + ') \\approx ' + sig(s.q + dnu * s.qn, 5) : '');
+    try { window.katex.render(read.replace(/e([+-]?\d+)/g, '\\times 10^{$1}'), A('read'), { throwOnError: false }); } catch (err) { A('read').textContent = read; }
+    A('scrub').value = Math.round(u * 1000);
+  };
+
+  // play: the whole interval in 8 s at 1x, stopped at its end
+  let playing = false, last = 0;
+  const step = now => {
+    if (!playing || !fig.isConnected) { playing = false; return; }
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    u = Math.min(1, u + dt * (+A('speed').value) / 8);
+    draw();
+    if (u >= 1) { playing = false; A('play').textContent = 'Replay'; return; }
+    requestAnimationFrame(step);
+  };
+  A('play').addEventListener('click', () => {
+    if (playing) { playing = false; A('play').textContent = 'Play'; return; }
+    if (u >= 1) u = 0;
+    playing = true; A('play').textContent = 'Pause'; last = performance.now(); requestAnimationFrame(step);
+  });
+  A('scrub').addEventListener('input', ev => { u = +ev.target.value / 1000; if (u < 1 && A('play').textContent === 'Replay') A('play').textContent = 'Play'; draw(); });
+  if (A('dnu')) A('dnu').addEventListener('input', ev => { A('dnuv').textContent = (+ev.target.value >= 0 ? '+' : '') + (+ev.target.value).toFixed(2); draw(); });
+  draw();
+}
+
+// ---- one figure at a time ----
+const subChoice = {};
+function subTabs(root, key, labelOf) {
+  const figs = [...root.children].filter(e => e.tagName === 'FIGURE');
+  if (figs.length < 2) return;
+  const bar = document.createElement('div');
+  bar.className = 'pills';
+  bar.setAttribute('role', 'tablist');
+  const pick = i => { subChoice[key] = i; figs.forEach((f, j) => { f.hidden = j !== i; }); [...bar.children].forEach((b, j) => b.setAttribute('aria-selected', String(j === i))); };
+  figs.forEach((f, i) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.subTab = key + '-' + i; b.innerHTML = labelOf(f, i); b.addEventListener('click', () => pick(i)); bar.appendChild(b); });
+  root.insertBefore(bar, figs[0]);
+  pick(Math.min(subChoice[key] || 0, figs.length - 1));
+}
+const FIG_LABELS = [[/three methods/, 'Derivatives'], [/oscillator in motion/, 'Animation'], [/motion/, 'Motion'], [/phase portrait/i, 'Phase portrait'], [/How fast F/, 'Convergence plot'], [/How fast each/, 'Convergence plot'], [/F at each step/, 'F at each step'], [/difference of each/, 'Error of each derivative']];
+const figLabel = f => { const t = (f.querySelector('h3') || {}).textContent || ''; const hit = FIG_LABELS.find(([re]) => re.test(t)); return esc(hit ? hit[1] : t.replace(/^\S+ \d+\.\s*/, '')); };
+// a phone shows the plots of a figure side by side, swiped
+function swipeHints(root) { root.querySelectorAll('.panels').forEach(p => { if (p.children.length > 1 && !(p.nextElementSibling && p.nextElementSibling.classList.contains('swipe'))) p.insertAdjacentHTML('afterend', '<p class="note swipe">Swipe sideways for the other plots.</p>'); }); }
+// the cards of the overview drawn from the page's own figures
+function refreshOverview() {
+  const tl = byId('timeline').querySelector('svg'), pv = byId('preview').querySelector('svg.chart'), rc = [...byId('results').querySelectorAll('svg.chart')].pop();
+  let a = '';
+  if (tl) { const c = tl.cloneNode(true); c.querySelectorAll('.handle, .knob').forEach(x => x.remove()); a += c.outerHTML; }
+  if (pv) a += pv.outerHTML;
+  byId('pic-setup').innerHTML = a || '<span class="note">The setup is drawn here.</span>';
+  byId('pic-results').innerHTML = rc ? rc.outerHTML : '<span class="note">No run yet. The first run\'s plots appear here.</span>';
+}
+{
+  const g = PAPER.t4['SDIRK-4'][1];
+  byId('pic-paper').innerHTML = '<table><thead><tr><th>k</th><th class="num">paper, SDIRK-4</th></tr></thead><tbody>' + g.map((c, k) => '<tr><td>' + tex('g_' + k) + '</td><td class="num">' + (c[0] < 0 ? '−' : '+') + Math.abs(c[0]).toFixed(8) + '</td></tr>').join('') + '</tbody></table>';
+}
+
+// ---- views ----
+const VIEWS = ['overview', 'setup', 'results', 'paper', 'guide'];
+function select(name, atLoad) {
+  VIEWS.forEach(n => { const t = byId('tab-' + n); t.setAttribute('aria-selected', String(n === name)); t.tabIndex = n === name ? 0 : -1; byId('panel-' + n).hidden = n !== name; });
+  if (location.hash !== '#' + name) { if (atLoad) history.replaceState(null, '', '#' + name); else history.pushState(null, '', '#' + name); }
+  if (name === 'overview') refreshOverview();
+  if (name === 'setup') drawTimeline();
+  window.scrollTo(0, 0);
+}
+VIEWS.forEach(n => byId('tab-' + n).addEventListener('click', () => select(n)));
+// the bar of Figure 1 redrawn at a new width
+let resizeTimer = null;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (!byId('panel-setup').hidden) drawTimeline(); }, 200); });
+// the arrow keys move along the bar
+document.querySelector('nav.tabs').addEventListener('keydown', ev => {
+  const i = VIEWS.indexOf(document.activeElement.id.replace('tab-', ''));
+  if (i < 0 || (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft')) return;
+  const n = VIEWS[(i + (ev.key === 'ArrowRight' ? 1 : VIEWS.length - 1)) % VIEWS.length];
+  select(n);
+  byId('tab-' + n).focus();
+});
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (VIEWS.includes(h)) select(h); });
+
+// ---- KaTeX ----
+function typeset(root) {
+  if (!window.katex) return;
+  root.querySelectorAll('[data-tex]').forEach(e => { try { window.katex.render(e.dataset.tex, e, { displayMode: e.dataset.display === '1', throwOnError: false }); } catch (err) { /* the source text stays */ } });
+}
+window.__typeset = typeset;
+
+// ---- at load ----
+build();
+renderLessons();
+lessonBanner();
+paperPanel();
+pickList();
+byId('results').innerHTML = '<p class="note">A run\'s results appear here: the design derivatives by three methods with plots of the motion, or the measured rates of convergence. Choose one of the paper\'s cases under Set up and run, and press Run; each run takes about half a second. The paper\'s own values are under Paper\'s values.</p>';
+{ const h = location.hash.slice(1); select(VIEWS.includes(h) ? h : 'overview', true); }
+(async () => {
+  try { mcp = window.claude && typeof window.claude.use === 'function' ? await window.claude.use('mcp') : null; } catch (e) { mcp = null; }
+  const conn = byId('conn');
+  if (!mcp) { conn.textContent = 'Offline'; conn.className = 'chip warn'; byId('run-note').textContent = 'This view cannot reach the ' + SERVER + ' connector. Open the page in claude.ai to run; Setup shows the declaration recorded on this page.'; sync(); return; }
+  sync();
+  try {
+    const d = await call('program_setup', { program: PROGRAM });
+    schema = { program: d.program, entries: d.entries };
+    schema.entries.forEach(e => { ENTRY[e.name] = e; });
+    limits = Object.assign(limits, d.limits || {});
+    conn.textContent = 'Connected'; conn.className = 'chip ok';
+    byId('installed').textContent = 'The fields are those of the program installed on the machine (installed ' + (d.installed || 'at an unstated time') + ').';
+    build();
+  } catch (e) { conn.textContent = 'Not connected'; conn.className = 'chip bad'; byId('run-note').textContent = failure(e); return; }
+  const runs = store.get('vdp-runs', []);
+  if (runs.length) await show(runs[0].id, false);
+  else {
+    try { const st = await call('run_status', {}); if (st && st.program === PROGRAM && st.state !== 'none') { remember(st.id, Object.assign(defaults(), st.arguments ? slotsAsRows(Object.fromEntries(Object.entries(st.arguments).map(([k, x]) => [k, Array.isArray(x) && Array.isArray(x[0]) && !(ENTRY[k] && ENTRY[k].columns) ? x.map(p => p[0]) : x]))) : {})); await show(st.id, false); } } catch (e) { /* no last run */ }
+  }
+})();
+})();
+</script>
+<script>
+(function () {
+  // the guide's sections, one shown at a time
+  const grid = document.querySelector('#panel-guide .guide-grid');
+  if (!grid) return;
+  const cards = [...grid.querySelectorAll('.gcard')];
+  const secs = [];
+  cards.forEach(c => { const k = c.dataset.gsec; let sec = secs.find(x => x.key === k); if (!sec) secs.push(sec = { key: k, cards: [] }); sec.cards.push(c); });
+  const bar = document.createElement('div');
+  bar.className = 'pills guide-pills';
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'Sections of the guide');
+  const pick = k => { secs.forEach(x => x.cards.forEach(c => { c.hidden = x.key !== k; })); [...bar.children].forEach(b => b.setAttribute('aria-pressed', String(b.dataset.gsec === k))); };
+  secs.forEach(x => { const b = document.createElement('button'); b.type = 'button'; b.dataset.gsec = x.key; b.dataset.subTab = 'guide-' + x.key; b.textContent = x.key; b.addEventListener('click', () => pick(x.key)); bar.appendChild(b); });
+  grid.parentNode.insertBefore(bar, grid);
+  pick(secs[0].key);
+})();
+</script>
+<script src="katex.min.js"></script>
+<script>if (window.__typeset) window.__typeset(document);</script>

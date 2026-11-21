@@ -1,0 +1,6 @@
+# the state the service makes beside itself when started from here: its secret, its runs and its programs
+secret
+runs/
+programs/
+service.log
+__pycache__/

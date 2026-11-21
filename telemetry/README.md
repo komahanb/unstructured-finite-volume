@@ -15,7 +15,7 @@ and of `engineering/` use it, and it uses neither: a program compiles
 
 | module | what it states |
 |---|---|
-| `telemetry_link` | a command, the setup of a program: each entry declared once with its name, its group on the page, its kind (real, integer, choice, points, text), its default, its bounds or choices, the choice of another entry under which alone it applies, and its meaning; read from name=value arguments or a file of such lines, each value checked against its entry, a refusal stating its reason; written as JSON with `--describe`. A downlink, the records of a program: one JSON object a line, its kind and its named numbers, lists and words, flushed as each is written |
+| `telemetry_link` | a command, the setup of a program: each entry declared once with its name, its group on the page, its kind (real, integer, choice, points, text), its default, its bounds or choices, the conditions under which alone it applies (name=choice|choice, several separated by commas, any of which suffices), and its meaning; an entry of points may be a table, its columns named, each a number, a whole number or a choice of words; read from name=value arguments or a file of such lines, each value checked against its entry, a refusal stating its reason; written as JSON with `--describe`. A downlink, the records of a program: one JSON object a line, its kind and its named numbers, lists and words, flushed as each is written |
 
 ## The link
 
@@ -32,6 +32,11 @@ and of `engineering/` use it, and it uses neither: a program compiles
   bounds. A file writes it as `wall = x y, x y, ...`; a command line as
   `wall=x,y,x,y,...`, without spaces. The page draws such an entry as
   points to move by hand.
+- A table is an entry of points whose coordinates are named columns,
+  each a number, a whole number or a choice of words, a row a point.
+  A file writes it as `intervals = bdf 2 1 360, dirk 3 1 24`; the
+  describe writes its columns, and the page draws a row a column with
+  a count of rows to set.
 - An entry of the kind text takes the rest of its line, one pair of
   enclosing quotes removed, for example the name of a directory. The
   service never takes a text from the page: where the page's value
@@ -88,5 +93,34 @@ and of `engineering/` use it, and it uses neither: a program compiles
   found and each monitored quantity at every instant.
 
       rotorcraft_dynamics --describe
-      rotorcraft_dynamics blade_90=beam steps=24 span_points=3
+      rotorcraft_dynamics blade_90=beam 'intervals=bdf 2 1 24' span_points=3
       rotorcraft_dynamics setup.txt
+
+  `intervals` is a table of scheme, order, revolutions and steps a
+  revolution, a row an interval; the entries of the flexible blades
+  apply where any blade is flexible.
+
+- `physics/van_der_pol/van_der_pol_studies`: the study of windows
+  reads `windows`, a table of scheme, order, step and end, a row a
+  window.
+
+      van_der_pol_studies study=windows 'windows=dirk 4 0.025 0.5, bdf 4 0.02 1, adams 4 0.0125 1.5'
+
+## The service and the pages
+
+- `rotor_service.py`, the service: an MCP server that runs one
+  program at a time in a directory of its own under `runs/`, from the
+  executables in `programs/` beside it. It reads each program's
+  `--describe`, checks a page's setup against it, writes `setup.txt`,
+  counts the instants of a run from the setup, and returns the
+  program's records and the lines of its log. It answers on one path,
+  `/<secret>/mcp`, the secret in the file `secret` beside it, made at
+  its first start and never committed.
+
+      umask 077; python3 rotor_service.py --host-name <host>
+
+- `pages/`, the pages that run the programs through the service: each
+  draws its setup panel from the program's declaration, embedded as
+  it was at the page's publication, and its results from the records.
+  `rotorcraft_dynamics.html` and `van_der_pol_studies.html` are the
+  pages as published.

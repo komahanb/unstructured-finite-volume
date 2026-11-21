@@ -77,7 +77,17 @@
 !                      over them and g_k by the three routes. The
 !                      default is Section V.A's with SDIRK-4 in every
 !                      window; scheme_2 = bdf and scheme_3 = adams, each
-!                      of order 4, give Section V.B's.
+!                      of order 4, give Section V.B's;
+!   optimization       the pin r_s removed and the energy
+!                      J = integral over [0, T] of (q^2 + q_t^2) / 2
+!                      attached in place of F, as the design problem (d)
+!                      of van_der_pol.f90: L = J + lambda_omega . r_omega
+!                      + lambda_ic . r_ic, whose stationarity in nu
+!                      chooses nu where dJ/dnu = 0, Newton on the design
+!                      reading the gradient and the Hessian from the
+!                      expansion of order one. F has no such point:
+!                      F = nu I(nu) with I > 0, and it falls without
+!                      bound as nu decreases.
 !
 ! The setup. Each entry is declared once with its group, its default,
 ! its bounds and its meaning (telemetry_link). Each argument is
@@ -93,7 +103,9 @@
 ! difference_step, adjoint_tangent = |A - B| / |B| and
 ! adjoint_difference = |A - C| / |C|), and motion (t, q, q_t, lambda,
 ! the multiplier of the motion law, and q_nu, dq/dnu, at each
-! instant); with primal_order, refinement, one a step (h, instants,
+! instant); with optimization, design (nu_0, nu, energy_0, energy,
+! gradient = dJ/dnu at nu) and motion at nu_0 and at nu, each with
+! its nu; with primal_order, refinement, one a step (h, instants,
 ! F), and order (slopes); with derivative_order, reference (h, g),
 ! refinement, one a step (h, instants, g, error), and order, one a k
 ! (k, slopes).
@@ -113,7 +125,7 @@ program van_der_pol_studies
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
   use operation_field       , only : continuous_field, discrete_field, integral, &
-       &                             operator(+), operator(-), operator(*), operator(/)
+       &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
        &                             operator(*)
   use operation_family      , only : family, dirk, bdf, adams, chain
@@ -152,47 +164,63 @@ program van_der_pol_studies
   !===================================================================!
 
   call setup % declare('study', 'study', 'verification', [character(len=16) :: 'verification', 'primal_order', &
-       & 'derivative_order', 'windows'], 'the study of the paper: verification (IV.A), the derivatives by three &
-       &routes at one step; primal_order (IV.B), the order of F; derivative_order (IV.C), the order of each &
-       &derivative; windows (V), a march of windows of their own schemes and steps')
-  call setup % declare('nu', 'problem', 1.0_dp, 'nu_0: the damping at which F and its derivatives are taken')
-  call setup % declare('q_0', 'problem', 2.0_dp, 'q(0): the initial displacement')
-  call setup % declare('q_t_0', 'problem', 0.0_dp, 'dq/dt(0): the initial rate')
-  call setup % declare('final_time', 'problem', 1.0_dp, 'T: the end of the interval of F, outside the study &
-       &of windows, whose last window ends it', low=0.0_dp, open_low=.true., &
-       & applies='study=verification|primal_order|derivative_order')
-  call setup % declare('scheme', 'scheme', 'dirk', [character(len=8) :: 'dirk', 'bdf', 'adams'], 'the family of &
-       &every step: dirk, of order 2 or 3 (Alexander) or 4 (SDIRK-4 of Hairer and Wanner, five stages); bdf, the &
-       &backward differences; adams, Adams-Moulton', applies='study=verification|primal_order|derivative_order')
-  call setup % declare('order', 'scheme', 4, 'p: the order of the family; a DIRK of 2, 3 or 4', low=1, high=6, &
-       & applies='study=verification|primal_order|derivative_order')
-  call setup % declare('step', 'scheme', 0.02_dp, 'h: the step of the verification, a divisor of T', &
-       & low=0.0_dp, open_low=.true., applies='study=verification')
+       & 'derivative_order', 'windows', 'optimization'], 'what the run computes. verification (the paper''s Section IV.A): every &
+       &design derivative at one time step, by three independent methods that must agree. primal_order (IV.B): &
+       &$F$ at several time steps, to measure how fast it converges as the step shrinks. derivative_order (IV.C): &
+       &the same for every design derivative. windows (V): one run whose time interval is cut into windows, each &
+       &with its own time integrator and step. optimization: the pin of $\nu$ removed and the energy $J = \int_0^T &
+       &(q^2 + \dot q^2)/2\,dt$ attached, so that stationarity chooses the $\nu$ where $dJ/d\nu = 0$; $F$ has no &
+       &such point, as it falls without bound when $\nu$ decreases')
+  call setup % declare('nu', 'problem', 1.0_dp, 'the damping parameter $\nu_0$ of the oscillator, the design &
+       &variable: every derivative is taken with respect to $\nu$, at this value')
+  call setup % declare('q_0', 'problem', 2.0_dp, 'the displacement $q$ at $t = 0$')
+  call setup % declare('q_t_0', 'problem', 0.0_dp, 'the velocity $\dot q$ at $t = 0$')
+  call setup % declare('final_time', 'problem', 1.0_dp, 'the end time $T$ of the simulation, and of the integral &
+       &that defines $F$. In the windows study the last window''s end sets it instead', low=0.0_dp, open_low=.true., &
+       & applies='study=verification|primal_order|derivative_order|optimization')
+  call setup % declare('scheme', 'scheme', 'dirk', [character(len=8) :: 'dirk', 'bdf', 'adams'], 'the time &
+       &integrator. dirk: a diagonally implicit Runge-Kutta method, one step at a time with several stages (order &
+       &4 is the five-stage SDIRK-4 of Hairer and Wanner). bdf: backward differentiation, which reuses the last &
+       &$p$ time points. adams: Adams-Moulton, which also reuses earlier points', &
+       & applies='study=verification|primal_order|derivative_order|optimization')
+  call setup % declare('order', 'scheme', 4, 'the order of accuracy $p$ of the integrator: halving the step &
+       &divides its error by about $2^p$. dirk offers 2, 3 and 4', low=1, high=6, &
+       & applies='study=verification|primal_order|derivative_order|optimization')
+  call setup % declare('step', 'scheme', 0.02_dp, 'the time step $h$. $T / h$ must be a whole number, so that &
+       &the last step lands exactly on $T$: with $T = 1$, $h = 0.02$ gives 50 steps, and $h = 0.03$ is refused', &
+       & low=0.0_dp, open_low=.true., applies='study=verification|optimization')
   call setup % declare('primal_steps', 'scheme', reshape([0.04_dp, 0.02_dp, 0.01_dp, 0.005_dp], [1, 4]), &
-       & 'the steps at which F is taken, each a divisor of T; three or more', low=[0.0_dp], high=[huge(1.0_dp)], &
-       & least=3, most=8, applies='study=primal_order')
+       & 'the time steps at which $F$ is computed, coarse to fine, such as 0.04, 0.02, 0.01, 0.005. Each must &
+       &divide $T$ exactly. At least three, because each estimate of the order compares three successive steps', &
+       & low=[0.0_dp], high=[huge(1.0_dp)], least=3, most=8, applies='study=primal_order')
   call setup % declare('derivative_steps', 'scheme', reshape([0.1_dp, 0.05_dp, 0.025_dp], [1, 3]), &
-       & 'the steps at which each g_k is taken, each a divisor of T; two or more', low=[0.0_dp], &
-       & high=[huge(1.0_dp)], least=2, most=8, applies='study=derivative_order')
-  call setup % declare('reference_step', 'scheme', 3.125e-3_dp, 'h_ref: the step of the reference g_k', &
+       & 'the time steps at which every design derivative is computed, coarse to fine. Each is compared with the &
+       &reference below, and the order is read from successive steps. Each must divide $T$; at least two', &
+       & low=[0.0_dp], high=[huge(1.0_dp)], least=2, most=8, applies='study=derivative_order')
+  call setup % declare('reference_step', 'scheme', 3.125e-3_dp, 'a much smaller time step $h_{\mathrm{ref}}$ &
+       &whose derivatives stand in for the exact ones; it must divide $T$', &
        & low=0.0_dp, open_low=.true., applies='study=derivative_order')
   do k = 1, 4
      call window_entries(k)
   end do
-  call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'the steps of &
-       &a multistep family near t = 0, whose instants before them are fewer than it reads: a DIRK of its order &
-       &(dirk), or the order those instants admit (lower_orders), whose first steps of order 1 set the error of &
-       &the march, so that primal_order measures bdf(4) at 2')
-  call setup % declare('history', 'march', 'across', [character(len=8) :: 'across', 'within'], 'the instants a &
-       &multistep window reads: those before it too (across), or its own alone, from its first instant, the end &
-       &of the window before it, so that it starts again at the orders they admit (within)', applies='study=windows')
-  call setup % declare('derivatives', 'derivatives', 4, 'the highest k of g_k = d^k F / dnu^k', low=1, high=6, &
+  call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'how bdf and &
+       &adams take their first steps, before enough earlier time points exist for them to reuse. dirk: those &
+       &steps are taken by a Runge-Kutta method of the same order, so the full order is kept. lower_orders: the &
+       &integrator starts at order 1 and raises its order as points accumulate, which limits the accuracy of the &
+       &whole run (bdf of order 4 then measures about order 2)')
+  call setup % declare('history', 'march', 'across', [character(len=8) :: 'across', 'within'], 'whether a bdf or &
+       &adams window may reuse time points from the window before it. across: yes, it continues smoothly over the &
+       &boundary. within: no, it restarts at the boundary as if at $t = 0$', applies='study=windows')
+  call setup % declare('derivatives', 'derivatives', 4, 'the highest order $k$ of the design derivatives $g_k = &
+       &d^k F / d\nu^k$ computed: 1 gives $dF/d\nu$ alone, 4 gives the first four', low=1, high=6, &
        & applies='study=verification|derivative_order|windows')
   call setup % declare('difference_steps', 'derivatives', reshape([1.0e-5_dp, 1.0e-5_dp, 5.0e-4_dp, 5.0e-3_dp], &
-       & [1, 4]), 'eps of the central difference of g_k, one a k from k = 1, the last for every k past them', &
+       & [1, 4]), 'the perturbations $\varepsilon$ of $\nu$ for the finite-difference check, one for each $k$ from &
+       &1 on: $g_k$ is estimated from $g_{k-1}$ at $\nu_0 + \varepsilon$ and $\nu_0 - \varepsilon$. The last value &
+       &is used for every higher $k$', &
        & low=[0.0_dp], high=[huge(1.0_dp)], least=1, most=6, applies='study=verification|windows')
-  call setup % declare('newton_tolerance', 'solver', 1.0e-13_dp, 'the tolerance of Newton''s iteration in each &
-       &block', low=0.0_dp, open_low=.true.)
+  call setup % declare('newton_tolerance', 'solver', 1.0e-13_dp, 'the accuracy at which Newton''s method stops &
+       &when it solves the nonlinear equations of each time step', low=0.0_dp, open_low=.true.)
   call setup % receive('van_der_pol_studies')
 
   study            = setup % word('study')
@@ -238,6 +266,8 @@ program van_der_pol_studies
      call primal_order()
   case ('derivative_order')
      call derivative_order()
+  case ('optimization')
+     call optimize()
   end select
 
   if (this_image() == 1) call link % close()
@@ -256,22 +286,23 @@ contains
     cut  = 'scheme' // trim(suffix(k)) // '=dirk|bdf|adams'
     if (k == 1) then
        call setup % declare('scheme_1', 'windows', 'dirk', [character(len=8) :: 'dirk', 'bdf', 'adams'], 'the &
-            &family of window 1, from t = 0', applies='study=windows')
+            &time integrator of window 1, which starts at $t = 0$', applies='study=windows')
        cut = 'study=windows'
     else if (k <= 3) then
        call setup % declare('scheme' // trim(suffix(k)), 'windows', 'dirk', [character(len=8) :: 'none', 'dirk', &
-            & 'bdf', 'adams'], 'the family of window ' // name // ', from the end of window ' // &
-            & achar(iachar('0') + k - 1) // '; none: no such window', applies='study=windows')
+            & 'bdf', 'adams'], 'the time integrator of window ' // name // &
+            & ', which starts where window ' // achar(iachar('0') + k - 1) // ' ends; none: no window ' // name, applies='study=windows')
     else
        call setup % declare('scheme' // trim(suffix(k)), 'windows', 'none', [character(len=8) :: 'none', 'dirk', &
-            & 'bdf', 'adams'], 'the family of window ' // name // ', from the end of window ' // &
-            & achar(iachar('0') + k - 1) // '; none: no such window', applies='study=windows')
+            & 'bdf', 'adams'], 'the time integrator of window ' // name // &
+            & ', which starts where window ' // achar(iachar('0') + k - 1) // ' ends; none: no window ' // name, applies='study=windows')
     end if
-    call setup % declare('order' // trim(suffix(k)), 'windows', 4, 'the order of the family of window ' // name, &
+    call setup % declare('order' // trim(suffix(k)), 'windows', 4, 'the order of accuracy of window ' // name // &
+         & '''s integrator; dirk offers 2, 3 and 4', &
          & low=1, high=6, applies=cut)
-    call setup % declare('step' // trim(suffix(k)), 'windows', step_default(k), 'the step of window ' // name // &
-         & ', a divisor of its span', low=0.0_dp, open_low=.true., applies=cut)
-    call setup % declare('end' // trim(suffix(k)), 'windows', end_default(k), 'the end of window ' // name, &
+    call setup % declare('step' // trim(suffix(k)), 'windows', step_default(k), 'the time step of window ' // name // &
+         & '; it must divide the window''s length exactly', low=0.0_dp, open_low=.true., applies=cut)
+    call setup % declare('end' // trim(suffix(k)), 'windows', end_default(k), 'the time at which window ' // name // ' ends', &
          & low=0.0_dp, open_low=.true., applies=cut)
   end subroutine window_entries
 
@@ -408,13 +439,18 @@ contains
   end function marched_chain
 
   ! Solve L at the design nu_at, expanded to order, and return the
-  ! derivatives of F of orders 0 to order by the tangent and, from
-  ! order 1, by the adjoint; where recorded, write the motion
-  subroutine solve(nu_at, order, tangent, adjoint, recorded)
+  ! derivatives of its objective of orders 0 to order by the tangent
+  ! and, from order 1, by the adjoint; where recorded, write the
+  ! motion. attached names what the laws carry: by default the pin
+  ! and F; energy, the pin and J; design, J alone, the pin removed,
+  ! whose solve chooses nu, returned in found
+  subroutine solve(nu_at, order, tangent, adjoint, recorded, attached, found)
     real(dp), intent(in)  :: nu_at
     integer , intent(in)  :: order
     real(dp), intent(out) :: tangent(0:order), adjoint(order)
     logical , intent(in)  :: recorded
+    character(len=*), intent(in), optional :: attached
+    real(dp), intent(out), optional :: found
 
     type(continuous_manifold)   :: manifold
     type(discrete_manifold)     :: manifold_bar
@@ -423,9 +459,14 @@ contains
     type(continuous_lagrangian) :: L
     type(discrete_lagrangian)   :: L_bar
     type(discrete_minimizer)    :: M_bar
-    type(discrete_field)        :: estimate, solution, F_bar, lambda_s_bar, q_bar, rate_bar, lambda_bar, q_nu_bar
+    type(discrete_field)        :: estimate, solution, F_bar, lambda_s_bar, q_bar, rate_bar, lambda_bar, q_nu_bar, nu_bar
     real(dp), allocatable       :: position(:)
+    character(len=8)            :: what
+    real(dp) :: nu_end
     integer :: k, n
+
+    what = 'f'
+    if (present(attached)) what = attached
 
     ! the domain, its coordinates and the unknown motion
     position = instant_positions()
@@ -440,12 +481,15 @@ contains
     r_ic    = continuous_residual(manifold % boundary(t, 0.0_dp), [q - q_0, q % derivative([t]) - q_t_0])
     r_s     = continuous_residual(manifold % design(), [nu - nu_at])
 
-    ! the functional and the pairings
-    F            = integral(nu*q*q/2.0_dp, over=manifold % time())
+    ! the objective, F or the energy J, and the pairings: the pin
+    ! attached but in the design, where its removal frees nu
+    F = integral(nu*q*q/2.0_dp, over=manifold % time())
+    if (what /= 'f') F = integral((q*q + q % derivative([t])**2)/2.0_dp, over=manifold % time())
     lambda_omega = r_omega % multiplier('lambda_omega', [t, nu])
     lambda_ic    = r_ic % multiplier('lambda_ic', [nu])
     lambda_s     = r_s % multiplier('lambda_s')
     L            = F + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
+    if (what == 'design') L = F + lambda_omega*r_omega + lambda_ic*r_ic
 
     ! the instants of the windows and the expansion along nu
     if (num_windows == 1) then
@@ -467,12 +511,21 @@ contains
        tangent(k) = F_bar % value(1, 1 + k)
     end do
 
-    ! the same by the expansion of the reaction of the pin
-    lambda_s_bar = solution % fields(['lambda_s'])
-    do k = 1, order
-       if (k > 1) lambda_s_bar = lambda_s_bar % derivative([nu])
-       adjoint(k) = -lambda_s_bar % value(1, 1)
-    end do
+    ! the same by the expansion of the reaction of the pin; the design
+    ! has no pin, and its nu is the solution's
+    nu_end = nu_at
+    if (what == 'design') then
+       nu_bar = solution % fields(['nu'])
+       nu_end = nu_bar % value(1, 1)
+       adjoint = tangent(1:order)
+       if (present(found)) found = nu_end
+    else
+       lambda_s_bar = solution % fields(['lambda_s'])
+       do k = 1, order
+          if (k > 1) lambda_s_bar = lambda_s_bar % derivative([nu])
+          adjoint(k) = -lambda_s_bar % value(1, 1)
+       end do
+    end if
 
     if (.not. recorded .or. this_image() /= 1) return
 
@@ -483,6 +536,7 @@ contains
     rate_bar   = rate % at(solution)
     lambda_bar = solution % fields(['lambda_omega'])
     call link % begin('motion')
+    call link % put('nu', nu_end)
     call link % put('t', position)
     call link % put('q', [(q_bar % value(k, 1), k = 1, n)])
     call link % put('q_t', [(rate_bar % value(k, 1), k = 1, n)])
@@ -493,6 +547,27 @@ contains
     end if
     call link % send()
   end subroutine solve
+
+  ! The optimization: the energy at nu_0 with the pin, then the pin
+  ! removed, whose stationarity chooses nu; the motion written at both
+  subroutine optimize()
+    real(dp) :: before(0:1), after(0:1), unused(1), nu_found
+
+    call send_windows()
+    call solve(nu_0, 1, before, unused, .true., attached='energy')
+    call solve(nu_0, 1, after, unused, .true., attached='design', found=nu_found)
+    print '(a, es24.16, a, es24.16)', 'nu_0 = ', nu_0, '   J = ', before(0)
+    print '(a, es24.16, a, es24.16, a, es12.4)', 'nu   = ', nu_found, '   J = ', after(0), '   dJ/dnu = ', after(1)
+    if (this_image() /= 1) return
+    call link % begin('design')
+    call link % put('nu_0', nu_0)
+    call link % put('nu', nu_found)
+    call link % put('energy_0', before(0))
+    call link % put('energy', after(0))
+    call link % put('gradient_0', before(1))
+    call link % put('gradient', after(1))
+    call link % send()
+  end subroutine optimize
 
   ! Write the windows of the march
   subroutine send_windows()

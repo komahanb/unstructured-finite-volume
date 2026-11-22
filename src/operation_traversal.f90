@@ -74,7 +74,7 @@ module operation_traversal
   use field_calculus    , only : field
   use graph_fractal     , only : graph
   use field_stored      , only : stored_field
-  use relation_correspondence, only : many_to_many
+  use relation_correspondence, only : many_to_many, many_to_one
 
   implicit none
 
@@ -253,47 +253,24 @@ contains
     integer, allocatable , intent(out) :: labels(:)
     logical              , intent(in)  :: depth_mode
 
-    integer, allocatable :: queue(:), depth(:), nbrs(:)
-    integer              :: nv, head_of_queue, tail_of_queue, v, i, rank
-
-    nv = input_graph % num_vertices()
-    allocate(labels(nv), queue(nv), depth(nv))
-    labels = -1
-    depth  = -1
-
-    if (seed < 1 .or. seed > nv) return
-
-    queue(1)      = seed
-    head_of_queue = 1
-    tail_of_queue = 1
-    depth(seed)   = 0
-    rank          = 1
-    if (depth_mode) then
-       labels(seed) = 0
-    else
-       labels(seed) = rank
-    end if
-
-    do while (head_of_queue <= tail_of_queue)
-
-       v = queue(head_of_queue)
-       head_of_queue = head_of_queue + 1
-
-       call input_graph % adjacent_vertices(v, nbrs)
-       do i = 1, size(nbrs)
-          if (depth(nbrs(i)) >= 0) cycle
-          depth(nbrs(i))       = depth(v) + 1
-          rank                 = rank + 1
-          tail_of_queue        = tail_of_queue + 1
-          queue(tail_of_queue) = nbrs(i)
-          if (depth_mode) then
-             labels(nbrs(i)) = depth(nbrs(i))
-          else
-             labels(nbrs(i)) = rank
-          end if
-       end do
-
-    end do
+    type(many_to_many) :: adjacent
+    type(many_to_one) :: by_source
+    integer, allocatable :: source(:), target(:), sorted(:), order(:), depth(:)
+    logical, allocatable :: joined(:)
+    integer :: nv, ne, e
+    nv = input_graph % num_vertices(); ne = input_graph % num_edges()
+    source = [(input_graph % edge_tail(e), e=1,ne)]
+    target = [(input_graph % edge_head(e), e=1,ne)]
+    joined = source >= 1 .and. target >= 1
+    source = pack(source, joined); target = pack(target, joined)
+    sorted = source
+    source = [source, target]; target = [target, sorted]
+    by_source = many_to_one(of=source, from=size(source), to=nv)
+    sorted = by_source % source_at([(e, e=1,size(source))])
+    adjacent = many_to_many(of=reshape([source(sorted), target(sorted)], [2, size(source)], &
+         & order=[2,1]), from=nv, to=nv)
+    call adjacent % breadth_first(seed, order, depth)
+    labels = merge(depth, order, depth_mode)
 
   end subroutine breadth_first
 

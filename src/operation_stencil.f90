@@ -761,6 +761,7 @@ contains
 
     call this % declare_arguments(1, [contract(FIELD_REAL, 1)], &
          & label='transpose of ' // this % name(), max_degree=1)
+    call this % versioned(this % version(), .not. this % transpose_version())
 
   end subroutine stencil_reverse
 

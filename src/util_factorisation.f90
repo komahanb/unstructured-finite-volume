@@ -65,6 +65,16 @@
 ! the blocks once each. Its scaling, its blocks and their factors are
 ! those of the matrix the entries state.
 !
+! Automatic Schur form. Recursive incidence separators give independent
+! interiors and a shared interface. Complete pivoting on equilibrated
+! local blocks delays weak equations and unknowns to that interface.
+! Their coefficients are retained, and the interface is D - C A^-1 B.
+! Stored local factors, W = A^-1 B and C serve both solve directions.
+! The symbolic plan is reused while the complete stated pattern is
+! unchanged, including entries whose current value is zero. A failed
+! interface factorisation retries the original entries through the
+! existing block-triangular solver before reporting singularity.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -82,7 +92,7 @@ module util_factorisation
   ! which the levels of a sweep (operation_traversal) also read
 
   !-------------------------------------------------------------------!
-  ! Type that models the factorisation retained. One of three forms
+  ! Type that models the factorisation retained. One of four forms
   ! is stored:
   !
   !      dense             lu, pivot_rows
@@ -116,6 +126,16 @@ module util_factorisation
      class(correspondence), allocatable, private :: upper
      real(dp)             , allocatable, private :: lower_value(:)
 
+     ! Schur form: rows and columns may differ after delayed pivots.
+     ! diagonal contains the interiors, then the interface factor.
+     ! right = A_EE^-1 A_EK and left = A_KE, for both solve directions.
+     integer, allocatable, private :: schur_rows(:), schur_columns(:), schur_first(:)
+     real(dp), allocatable, private :: schur_right(:,:), schur_left(:,:)
+     ! Symbolic ordering survives numerical refactorisation. Its key is
+     ! the complete stated pattern, including coefficients now zero.
+     integer, allocatable, private :: pattern_rows(:), pattern_columns(:), interior_order(:), interior_first(:)
+     integer, private :: pattern_order = 0
+
    contains
 
      ! The factorisation
@@ -129,6 +149,9 @@ module util_factorisation
      ! What it is
      procedure :: order
      procedure :: singular
+     procedure :: schur_sizes
+     procedure, private :: factorise_separated
+     procedure, private :: clear_schur
 
   end type dense_factorisation
 
@@ -142,17 +165,23 @@ contains
   ! column's scale, which equilibrated is one.
   !===================================================================!
 
-  recursive subroutine factorise(this, a, threshold, scales, equilibrated, block_triangular)
+  recursive subroutine factorise(this, a, threshold, scales, equilibrated, block_triangular, &
+       & partial_rank, row_order, column_order)
 
     class(dense_factorisation), intent(inout)        :: this
     real(dp)                  , intent(in)           :: a(:,:)
     real(dp)                  , intent(in)           :: threshold
     real(dp)                  , intent(in), optional :: scales(:)
     logical                   , intent(in), optional :: equilibrated, block_triangular
+    ! With partial_rank, use complete pivoting and return the safe
+    ! leading factor. Unselected equations/unknowns are delayed, never
+    ! dropped. The orders identify its rows/columns in the input matrix.
+    integer, intent(out), optional :: partial_rank
+    integer, allocatable, intent(out), optional :: row_order(:), column_order(:)
 
     real(dp), allocatable :: row(:)
     real(dp)              :: factor
-    integer               :: n, k, p, j, b
+    integer               :: n, k, p, j, b, q, pair(2), saved_index
     character(len=150)    :: message
 
     n = size(a, 1)
@@ -162,8 +191,15 @@ contains
        error stop trim(message)
     end if
 
+    call this % clear_schur()
     this % n           = n
     this % lu          = a
+    if (present(partial_rank)) then
+       if (.not. present(row_order) .or. .not. present(column_order)) &
+            & error stop 'util_factorisation: partial factors require row and column orders'
+       partial_rank = n
+       row_order = [(k, k=1,n)]; column_order = row_order
+    end if
     this % is_singular = .false.
     if (allocated(this % row_scale)) deallocate(this % row_scale, this % column_scale)
     if (present(equilibrated)) then
@@ -222,7 +258,19 @@ contains
     !         l_ik   |   a_ij - l_ik u_kj  every later column, at once
     do k = 1, n
 
-       p = k - 1 + maxloc(abs(this % lu(k:n, k)), dim=1)
+       if (present(partial_rank)) then
+          pair = maxloc(abs(this % lu(k:n, k:n))) + k - 1
+          p = pair(1); q = pair(2)
+          if (abs(this % lu(p,q)) <= threshold) then
+             partial_rank = k - 1
+             exit
+          end if
+          row = this % lu(:, k); this % lu(:, k) = this % lu(:, q); this % lu(:, q) = row
+          saved_index = column_order(k); column_order(k) = column_order(q); column_order(q) = saved_index
+          saved_index = row_order(k); row_order(k) = row_order(p); row_order(p) = saved_index
+       else
+          p = k - 1 + maxloc(abs(this % lu(k:n, k)), dim=1)
+       end if
        this % pivot_rows(k) = p
 
        if (p /= k) then
@@ -255,6 +303,16 @@ contains
 
     end do
 
+    if (present(partial_rank)) then
+       n = partial_rank
+       this % lu = this % lu(1:n,1:n)
+       this % pivot_rows = [(k,k=1,n)]
+       if (allocated(this % row_scale)) then
+          this % row_scale = this % row_scale(row_order(1:n))
+          this % column_scale = this % column_scale(column_order(1:n))
+       end if
+       this % n = n
+    end if
   end subroutine factorise
 
   !===================================================================!
@@ -274,24 +332,35 @@ contains
   !                                       zeros dropped
   !===================================================================!
 
-  subroutine factorise_entries(this, n, rows, columns, weights, threshold, equilibrated)
+  recursive subroutine factorise_entries(this, n, rows, columns, weights, threshold, equilibrated, &
+       & nested_dissection, block_triangular)
 
     class(dense_factorisation), intent(inout) :: this
     integer                   , intent(in)    :: n, rows(:), columns(:)
     real(dp)                  , intent(in)    :: weights(:), threshold
     logical                   , intent(in)    :: equilibrated
+    logical                   , intent(in), optional :: nested_dissection, block_triangular
 
     type(many_to_one)     :: by_column, by_row, onto
     type(many_to_many)    :: unique, pattern
     integer , allocatable :: start(:), column(:), row(:), position(:), sorted(:)
-    integer , allocatable :: lower_row(:), lower_column(:)
+    integer , allocatable :: lower_row(:), lower_column(:), inner_row(:), inner_column(:)
+    real(dp), allocatable :: inner_value(:)
     real(dp), allocatable :: value(:), scales(:), block(:,:), lower_value(:)
     logical , allocatable :: nonzero(:)
-    integer               :: e, i, j, k, b, m, filled
+    logical :: separated, triangular
+    integer               :: e, i, j, k, b, m, filled, ni
 
+    separated = .false.
+    if (present(nested_dissection)) separated = nested_dissection
+    triangular = .false.
+    if (present(block_triangular)) triangular = block_triangular
+    if (size(rows) /= size(columns) .or. size(rows) /= size(weights)) &
+         & error stop 'util_factorisation: entry arrays must have equal extents'
     if (any(rows < 1) .or. any(rows > n) .or. any(columns < 1) .or. any(columns > n)) then
        error stop 'util_factorisation: an entry of the matrix lies outside its order'
     end if
+    call this % clear_schur()
     this % n           = n
     this % is_singular = .false.
     if (allocated(this % lu)) deallocate(this % lu)
@@ -311,6 +380,7 @@ contains
          & from=n, to=n), unique, onto)
     value  = onto % sum(weights(sorted))
     nonzero = value /= 0.0_dp
+    if (separated) nonzero = .true.
     column = pack(unique % pair_sources(), nonzero)
     value  = pack(value, nonzero)
     filled = size(value)
@@ -347,7 +417,12 @@ contains
     ! The blocks: the components of the pattern, a pair from column j to
     ! row i where the scaled entry is not zero and i /= j
     row     = [((i, e = start(i), start(i + 1) - 1), i = 1, n)]
+    if (separated .and. .not. triangular) then
+       call this % factorise_separated(n, row, column, value, threshold)
+       return
+    end if
     nonzero = column(1:filled) /= row .and. value(1:filled) /= 0.0_dp
+    if (separated) nonzero = column(1:filled) /= row
     pattern = many_to_many(of=reshape([pack(column(1:filled), nonzero), pack(row, nonzero)], [2, count(nonzero)], &
          &                            order=[2, 1]), from=n, to=n)
     call pattern % strong_components(this % permutation, this % block_first)
@@ -362,15 +437,25 @@ contains
     do b = 1, size(this % diagonal)
        associate (first => this % block_first(b), last => this % block_first(b + 1) - 1)
          m = last - first + 1
-         allocate(block(m, m), source=0.0_dp)
+         if (separated) then
+            allocate(inner_row(filled), inner_column(filled), inner_value(filled))
+            ni = 0
+         else
+            allocate(block(m, m), source=0.0_dp)
+         end if
          do i = first, last
             do e = start(this % permutation(i)), start(this % permutation(i) + 1) - 1
                ! A scaled entry of zero is no edge, and may lie above the
                ! blocks
-               if (value(e) == 0.0_dp) cycle
+               if (value(e) == 0.0_dp .and. .not. separated) cycle
                j = position(column(e))
                if (j >= first) then
-                  block(i - first + 1, j - first + 1) = value(e)
+                  if (separated) then
+                     ni = ni + 1
+                     inner_row(ni) = i - first + 1; inner_column(ni) = j - first + 1; inner_value(ni) = value(e)
+                  else
+                     block(i - first + 1, j - first + 1) = value(e)
+                  end if
                else
                   k = k + 1
                   lower_row(k)    = i
@@ -379,12 +464,16 @@ contains
                end if
             end do
          end do
-         if (equilibrated) then
+         if (separated) then
+            call this % diagonal(b) % factorise_entries(m, inner_row(1:ni), inner_column(1:ni), inner_value(1:ni), &
+                 & threshold, .false., nested_dissection=.true.)
+            deallocate(inner_row, inner_column, inner_value)
+         else if (equilibrated) then
             call this % diagonal(b) % factorise(block, threshold)
          else
             call this % diagonal(b) % factorise(block, threshold, scales(this % permutation(first:last)))
          end if
-         deallocate(block)
+         if (allocated(block)) deallocate(block)
          if (this % diagonal(b) % is_singular) then
             this % is_singular = .true.
             return
@@ -397,6 +486,130 @@ contains
     allocate(this % upper, source=this % lower % converse())
 
   end subroutine factorise_entries
+
+  subroutine clear_schur(this)
+    class(dense_factorisation), intent(inout) :: this
+    if (allocated(this % schur_rows)) then
+       deallocate(this % schur_rows, this % schur_columns, this % schur_first, &
+            & this % schur_right, this % schur_left)
+       if (allocated(this % diagonal)) deallocate(this % diagonal)
+    end if
+  end subroutine clear_schur
+
+  ! Sizes of the last Schur interiors, then its shared interface.
+  ! Empty for an ordinary or block-triangular factorisation.
+  pure function schur_sizes(this) result(sizes)
+    class(dense_factorisation), intent(in) :: this
+    integer, allocatable :: sizes(:)
+    sizes = [integer ::]
+    if (allocated(this % schur_first)) sizes = this % schur_first(2:) - &
+         & this % schur_first(:size(this % schur_first)-1)
+  end function schur_sizes
+
+  ! An arrow factorisation, discovered from incidence alone. Separator
+  ! ordering is symbolic; complete pivoting delays unsafe equations and
+  ! unknowns to the interface. All original entries and induced fill
+  ! remain in D - C A^-1 B. No inverse is formed. Each local factor and
+  ! the interface reuse factorise/substituted, including the transpose.
+  subroutine factorise_separated(this, n, rows, columns, values, threshold)
+    class(dense_factorisation), intent(inout) :: this
+    integer, intent(in) :: n, rows(:), columns(:)
+    real(dp), intent(in) :: values(:), threshold
+    integer, parameter :: maximum = 192
+    type(many_to_many) :: pattern
+    real(dp), allocatable :: block(:,:), complement(:,:), solved(:), previous_rows(:), previous_columns(:)
+    integer, allocatable :: ids(:), position(:), rorder(:), corder(:), rpos(:), cpos(:)
+    integer :: nb, b, m, rank, used, delayed, k, i, j, e, nr, nc, first, last
+    logical :: same
+
+    same = .false.
+    if (allocated(this % pattern_rows)) then
+       if (this % pattern_order == n .and. size(this % pattern_rows) == size(rows)) &
+            & same = all(this % pattern_rows == rows) .and. all(this % pattern_columns == columns)
+    end if
+    if (.not. same) then
+       pattern = many_to_many(of=reshape([columns, rows], [2,size(rows)], order=[2,1]), from=n, to=n)
+       call pattern % separator_order(maximum, this % interior_order, this % interior_first)
+       this % pattern_rows = rows; this % pattern_columns = columns; this % pattern_order = n
+    end if
+    nb = size(this % interior_first) - 2
+    allocate(this % diagonal(nb + 1), this % schur_rows(n), this % schur_columns(n), this % schur_first(nb+2))
+    allocate(position(n), rpos(n), cpos(n))
+    used = 0; delayed = n
+    do b = 1, nb
+       ids = this % interior_order(this % interior_first(b):this % interior_first(b+1)-1)
+       m = size(ids); position = 0; position(ids) = [(i,i=1,m)]
+       allocate(block(m,m), source=0.0_dp)
+       do e = 1, size(values)
+          i = position(rows(e)); j = position(columns(e))
+          if (i > 0 .and. j > 0) block(i,j) = values(e)
+       end do
+       if (m <= maximum) then
+          ! A weak local pivot is postponed, not declared globally
+          ! singular. A final interface pivot uses the caller's tolerance.
+          call this % diagonal(b) % factorise(block, max(threshold,sqrt(epsilon(1.0_dp))), &
+               & equilibrated=.true., partial_rank=rank, row_order=rorder, column_order=corder)
+       else
+          ! No useful separator: ordinary LU, without a
+          ! complete-pivot search over a dense irreducible leaf.
+          call this % diagonal(b) % factorise(block, threshold, equilibrated=.true.)
+          rank = m
+          if (this % diagonal(b) % singular()) rank = 0
+          rorder = [(i,i=1,m)]; corder = rorder
+       end if
+       deallocate(block)
+       this % schur_first(b) = used + 1
+       this % schur_rows(used+1:used+rank) = ids(rorder(1:rank))
+       this % schur_columns(used+1:used+rank) = ids(corder(1:rank))
+       this % schur_rows(delayed-m+rank+1:delayed) = ids(rorder(rank+1:m))
+       this % schur_columns(delayed-m+rank+1:delayed) = ids(corder(rank+1:m))
+       used = used + rank; delayed = delayed - m + rank
+    end do
+    ids = this % interior_order(this % interior_first(nb+1):n)
+    this % schur_rows(used+1:delayed) = ids
+    this % schur_columns(used+1:delayed) = ids
+    this % schur_first(nb+1) = used + 1; this % schur_first(nb+2) = n + 1
+    k = n - used
+    rpos(this % schur_rows) = [(i,i=1,n)]; cpos(this % schur_columns) = [(i,i=1,n)]
+    allocate(this % schur_right(used,k), this % schur_left(k,used), complement(k,k), source=0.0_dp)
+    do e = 1, size(values)
+       nr = rpos(rows(e)); nc = cpos(columns(e))
+       if (nr <= used .and. nc > used) this % schur_right(nr,nc-used) = values(e)
+       if (nr > used .and. nc <= used) this % schur_left(nr-used,nc) = values(e)
+       if (nr > used .and. nc > used) complement(nr-used,nc-used) = values(e)
+    end do
+    do b = 1, nb
+       first = this % schur_first(b); last = this % schur_first(b+1)-1
+       if (last < first) cycle
+       allocate(solved(last-first+1))
+       do j = 1, k
+          if (.not. any(this % schur_right(first:last,j) /= 0.0_dp)) cycle
+          call this % diagonal(b) % substituted(this % schur_right(first:last,j), solved, .false.)
+          this % schur_right(first:last,j) = solved
+       end do
+       deallocate(solved)
+       complement = complement - matmul(this % schur_left(:,first:last), this % schur_right(first:last,:))
+    end do
+    if (k > 0) then
+       call this % diagonal(nb+1) % factorise(complement, threshold, equilibrated=.true.)
+       this % is_singular = this % diagonal(nb+1) % singular()
+       if (this % is_singular) then
+          ! A numerically poor separator is not proof that the whole
+          ! system is singular. Retry its original entries with the
+          ! existing pivoted block-triangular factorisation. Compose
+          ! its scaling with any scaling already applied by this parent.
+          if (allocated(this % row_scale)) then
+             previous_rows = this % row_scale; previous_columns = this % column_scale
+          end if
+          deallocate(complement)
+          call this % factorise_entries(n, rows, columns, values, threshold, .true.)
+          if (allocated(previous_rows)) then
+             this % row_scale = this % row_scale * previous_rows
+             this % column_scale = this % column_scale * previous_columns
+          end if
+       end if
+    end if
+  end subroutine factorise_separated
 
   !===================================================================!
   ! Returns x with A x = b, or with A^T x = b where transposed. A right
@@ -462,6 +675,37 @@ contains
 
     x = b
     if (allocated(this % row_scale)) x = b * merge(this % column_scale, this % row_scale, transposed)
+
+    if (allocated(this % schur_rows)) then
+       nb = size(this % diagonal) - 1
+       k = this % schur_first(nb + 1) - 1
+       allocate(part(n))
+       if (transposed) then
+          y = x(this % schur_columns)
+          part(k+1:n) = y(k+1:n) - matmul(transpose(this % schur_right), y(1:k))
+          if (k < n) call this % diagonal(nb+1) % substituted(part(k+1:n), y(k+1:n), .true.)
+          part(1:k) = y(1:k) - matmul(transpose(this % schur_left), y(k+1:n))
+          do j = 1, nb
+             associate (first=>this % schur_first(j), last=>this % schur_first(j+1)-1)
+               if (last >= first) call this % diagonal(j) % substituted(part(first:last), y(first:last), .true.)
+             end associate
+          end do
+          x(this % schur_rows) = y
+       else
+          y = x(this % schur_rows)
+          do j = 1, nb
+             associate (first=>this % schur_first(j), last=>this % schur_first(j+1)-1)
+               if (last >= first) call this % diagonal(j) % substituted(y(first:last), part(first:last), .false.)
+             end associate
+          end do
+          part(k+1:n) = y(k+1:n) - matmul(this % schur_left, part(1:k))
+          if (k < n) call this % diagonal(nb+1) % substituted(part(k+1:n), y(k+1:n), .false.)
+          y(1:k) = part(1:k) - matmul(this % schur_right, y(k+1:n))
+          x(this % schur_columns) = y
+       end if
+       if (allocated(this % row_scale)) x = x * merge(this % row_scale, this % column_scale, transposed)
+       return
+    end if
 
     if (allocated(this % permutation)) then
        ! The blocks in order, or in reverse against the transpose, each

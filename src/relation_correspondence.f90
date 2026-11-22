@@ -155,6 +155,8 @@ module relation_correspondence
      procedure :: preimage_first
      procedure :: acyclic_order
      procedure :: strong_components
+     procedure :: breadth_first
+     procedure :: separator_order
      procedure :: source_at
      procedure :: pair_at
 
@@ -531,6 +533,127 @@ contains
   !      pairs   2 -> 1   2 -> 3   3 -> 2      permutation   1 | 3 2
   !                                            block_first   1 2 4
   !===================================================================!
+
+  ! Breadth first on the stated pairs; an undirected traversal states
+  ! both orientations. The optional active set restricts the traversal
+  ! without copying the incidence. Unreached members have label -1.
+  pure subroutine breadth_first(this, seed, order, depth, active)
+    class(correspondence), intent(in) :: this
+    integer, intent(in) :: seed
+    integer, allocatable, intent(out) :: order(:), depth(:)
+    logical, intent(in), optional :: active(:)
+    integer, allocatable :: queue(:)
+    integer :: n, first, last, v, w, e
+    n = this % targets
+    if (this % sources /= n) error stop 'correspondence: a traversal requires one member set'
+    allocate(order(n), depth(n), source=-1)
+    allocate(queue(n))
+    if (present(active)) then
+       if (size(active) /= n) error stop 'correspondence: the active set must cover the members'
+    end if
+    if (seed < 1 .or. seed > n) return
+    if (present(active)) then
+       if (.not. active(seed)) return
+    end if
+    first = 1; last = 1; queue(1) = seed
+    order(seed) = 1; depth(seed) = 0
+    do while (first <= last)
+       v = queue(first); first = first + 1
+       do e = this % pair_start(v), this % pair_start(v + 1) - 1
+          w = this % source_order(e)
+          if (depth(w) >= 0) cycle
+          if (present(active)) then
+             if (.not. active(w)) cycle
+          end if
+          last = last + 1; queue(last) = w
+          order(w) = last; depth(w) = depth(v) + 1
+       end do
+    end do
+  end subroutine breadth_first
+
+  ! Recursive level separators of the undirected incidence. Interiors
+  ! are emitted first, one interval per leaf, and the union
+  ! of separators last. No pair joins two distinct interiors. A leaf
+  ! may exceed maximum where no useful separator exists (a dense graph).
+  pure subroutine separator_order(this, maximum, permutation, block_first)
+    class(correspondence), intent(in) :: this
+    integer, intent(in) :: maximum
+    integer, allocatable, intent(out) :: permutation(:), block_first(:)
+    type(many_to_many) :: adjacent
+    integer, allocatable :: source(:), target(:), cuts(:), boundary(:), components(:), starts(:)
+    integer :: n, i, used, nb, ns
+    n = this % targets
+    if (this % sources /= n .or. maximum < 1) error stop 'correspondence: invalid separator ordering'
+    source = this % pair_sources(); target = this % pair_targets()
+    adjacent = many_to_many(of=reshape([source, target, target, source], [2, 2*size(source)], &
+         & order=[2, 1]), from=n, to=n)
+    allocate(permutation(n), cuts(n + 2), boundary(n))
+    used = 0; nb = 0; ns = 0
+    call adjacent % strong_components(components, starts)
+    do i = 1, size(starts) - 1
+       call visit(components(starts(i):starts(i+1)-1), permutation, cuts, boundary, used, nb, ns)
+    end do
+    cuts(nb + 1) = used + 1
+    permutation(used + 1:n) = boundary(1:ns)
+    cuts(nb + 2) = n + 1
+    block_first = cuts(1:nb + 2)
+  contains
+    recursive pure subroutine visit(ids, permutation, cuts, boundary, used, nb, ns)
+      integer, intent(in) :: ids(:)
+      integer, intent(inout) :: permutation(:), cuts(:), boundary(:), used, nb, ns
+      integer, allocatable :: order(:), depth(:), group(:)
+      logical, allocatable :: active(:)
+      integer :: seed, level, cut_level, left, right, middle, j
+      real(dp) :: score, least
+      if (size(ids) == 0) return
+      if (size(ids) <= maximum) then
+         nb = nb + 1; cuts(nb) = used + 1
+         permutation(used + 1:used + size(ids)) = ids
+         used = used + size(ids)
+         return
+      end if
+      allocate(active(n), source=.false.)
+      active(ids) = .true.
+      ! First separate existing components, including isolated members.
+      call adjacent % breadth_first(ids(1), order, depth, active)
+      if (count(depth(ids) >= 0) < size(ids)) then
+         do j = 1, size(ids)
+            if (.not. active(ids(j))) cycle
+            call adjacent % breadth_first(ids(j), order, depth, active)
+            group = pack(ids, depth(ids) >= 0)
+            active(group) = .false.
+            call visit(group, permutation, cuts, boundary, used, nb, ns)
+         end do
+         return
+      end if
+      cut_level = -1
+      if (size(ids) > maximum) then
+         ! A second sweep from a distant member exposes thin levels.
+         seed = maxloc(depth, dim=1)
+         call adjacent % breadth_first(seed, order, depth, active)
+         least = huge(1.0_dp)
+         do level = 1, maxval(depth) - 1
+            left = count(depth(ids) < level); right = count(depth(ids) > level)
+            middle = size(ids) - left - right
+            if (min(left, right) < max(1, size(ids)/8)) cycle
+            score = real(middle, dp) + 0.02_dp * real(abs(left - right), dp)
+            if (score < least) then
+               least = score; cut_level = level
+            end if
+         end do
+      end if
+      if (cut_level < 0) then
+         nb = nb + 1; cuts(nb) = used + 1
+         permutation(used + 1:used + size(ids)) = ids
+         used = used + size(ids)
+      else
+         group = pack(ids, depth(ids) == cut_level)
+         boundary(ns + 1:ns + size(group)) = group; ns = ns + size(group)
+         call visit(pack(ids, depth(ids) < cut_level), permutation, cuts, boundary, used, nb, ns)
+         call visit(pack(ids, depth(ids) > cut_level), permutation, cuts, boundary, used, nb, ns)
+      end if
+    end subroutine visit
+  end subroutine separator_order
 
   pure subroutine strong_components(this, permutation, block_first)
 

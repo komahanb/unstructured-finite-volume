@@ -44,7 +44,7 @@
 module operation_dense_direct
 
   use util_precision     , only : dp, spacing_at_one
-  use operation_stencil  , only : compile_matrix_from_action, compile_entries_from_action
+  use operation_stencil  , only : stencil, compile_matrix_from_action, compile_entries_from_action
   use operation_minimizer, only : minimizer, restrict, solve_result, SOLVE_SINGULAR, SOLVE_CONTINUE, SOLVE_EXHAUSTED
   use iso_fortran_env    , only : int64
   use util_factorisation , only : dense_factorisation
@@ -80,6 +80,8 @@ module operation_dense_direct
      ! for the step of a family of several stages, each reading the
      ! stages before it
      logical  :: block_triangular = .false.
+     ! Automatic incidence separators and exact Schur complements.
+     logical  :: nested_dissection = .false.
 
      ! The factors retained, and the version of the statement they
      ! belong to. A statement with the same version is not formed or
@@ -144,8 +146,10 @@ contains
 
   !===================================================================!
   ! Returns the entries stored while the matrix is factorised: the
-  ! assembled matrix and its factorisation, n^2 entries each, the count
-  ! set to huge where 2 n^2 would overflow
+  ! assembled matrix and its factorisation, n^2 entries each. Schur
+  ! mode also admits entry compilation, the symbolic pattern and the
+  ! coupling workspaces, conservatively bounded by eight n^2 entries.
+  ! The count saturates where the bound would overflow
   !===================================================================!
 
   pure integer(int64) function dense_direct_storage_entries(this, num_unknowns) result(entries)
@@ -153,10 +157,12 @@ contains
     class(dense_direct), intent(in) :: this
     integer            , intent(in) :: num_unknowns
 
-    associate (u1 => this); end associate
+    integer(int64) :: copies
+
+    copies = merge(8_int64, 2_int64, this % nested_dissection)
     entries = int(num_unknowns, int64) * int(num_unknowns, int64)
-    if (entries <= huge(entries) - entries) then
-       entries = 2_int64 * entries
+    if (entries <= huge(entries) / copies) then
+       entries = copies * entries
     else
        entries = huge(entries)
     end if
@@ -201,6 +207,7 @@ contains
     integer               :: n
     logical               :: factors_current, entries_stated
     type(solve_result)    :: outcome
+    type(stencil) :: compiled
     character(len=250)    :: message
 
     if (this % singular_tolerance <= 0.0_dp) then
@@ -241,13 +248,13 @@ contains
     ! Block triangular, a stencil is factorised from its entries, with
     ! no matrix of the order of the system formed
     entries_stated = .false.
-    if (.not. factors_current .and. this % block_triangular) then
+    if (.not. factors_current .and. (this % block_triangular .or. this % nested_dissection)) then
        call compile_entries_from_action(this % action, n, rows, columns, weights, entries_stated)
     end if
     if (entries_stated) then
        call this % record_event(factorisations)
        call this % factor % factorise_entries(n, rows, columns, weights, this % singular_tolerance, &
-            & this % equilibrated)
+            & this % equilibrated, nested_dissection=this % nested_dissection, block_triangular=this % block_triangular)
        this % retained_version    = this % action % version()
        this % retained_transposed = this % action % transpose_version()
     else if (.not. factors_current) then
@@ -256,7 +263,15 @@ contains
        call this % record_event(factorisations)
        ! The scale of each column bounds its pivots; equilibrated, every
        ! column's is one
-       if (this % equilibrated) then
+       if (this % nested_dissection) then
+          compiled = stencil(a)
+          call compiled % entries(rows, columns, weights)
+          rows = pack(rows, weights /= 0.0_dp)
+          columns = pack(columns, weights /= 0.0_dp)
+          weights = pack(weights, weights /= 0.0_dp)
+          call this % factor % factorise_entries(n, rows, columns, weights, this % singular_tolerance, &
+               & this % equilibrated, nested_dissection=.true., block_triangular=this % block_triangular)
+       else if (this % equilibrated) then
           call this % factor % factorise(a, this % singular_tolerance, equilibrated=.true., &
                & block_triangular=this % block_triangular)
        else
@@ -307,11 +322,14 @@ contains
   ! factorised
   !===================================================================!
 
-  function dense_direct_of(equilibrated, block_triangular) result(this)
-    logical, intent(in), optional :: equilibrated, block_triangular
+
+
+  function dense_direct_of(equilibrated, block_triangular, nested_dissection) result(this)
+    logical, intent(in), optional :: equilibrated, block_triangular, nested_dissection
     type(dense_direct)            :: this
     if (present(equilibrated)) this % equilibrated = equilibrated
     if (present(block_triangular)) this % block_triangular = block_triangular
+    if (present(nested_dissection)) this % nested_dissection = nested_dissection
   end function dense_direct_of
 
 end module operation_dense_direct

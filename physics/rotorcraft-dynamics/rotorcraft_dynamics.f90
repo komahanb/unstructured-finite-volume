@@ -709,12 +709,16 @@ program rotorcraft_dynamics
        &rigid rotation', applies='blocks=steps')
   call setup % declare('equilibrated', 'solver', 'flexible', [character(len=8) :: 'flexible', 'yes', 'no'], &
        & 'the rows, then the columns, of the dense LU scaled to a largest entry of one, for rows of different &
-       &units: flexible, where a blade is flexible; yes, always; no, never', applies='blocks=steps')
+       &units: flexible, where a blade is flexible; yes, always; no, no global scaling. Schur factors are locally &
+       &scaled independently', applies='blocks=steps')
   call setup % declare('singular_tolerance', 'solver', spacing(1.0_dp), 'the least pivot of the dense LU, below &
        &which the matrix is singular', low=0.0_dp, open_low=.true., applies='blocks=steps')
   call setup % declare('block_triangular', 'solver', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the &
        &matrix permuted to its block triangular form and its diagonal blocks alone factorized, for a scheme of &
        &several stages each reading the stages before it; no: the whole', applies='blocks=steps')
+  call setup % declare('nested_dissection', 'solver', 'no', [character(len=3) :: 'no', 'yes'], &
+       & 'yes: discover incidence separators and solve exact Schur complements, delaying unsafe local &
+       &pivots to the shared solve; no: the direct solve without separators', applies='blocks=steps')
   call setup % declare('gmres_restart', 'solver', 60, 'the Krylov vectors of GMRES before it restarts', low=1, &
        & applies='blocks=revolutions')
   call setup % declare('gmres_tolerance', 'solver', 1.0e-10_dp, 'the tolerance of GMRES, relative to its first &
@@ -928,6 +932,7 @@ program rotorcraft_dynamics
         direct = dense_direct(equilibrated=setup % word('equilibrated') == 'yes', &
              &                block_triangular=setup % word('block_triangular') == 'yes')
      end select
+     direct % nested_dissection = setup % word('nested_dissection') == 'yes'
      direct % singular_tolerance = setup % number('singular_tolerance')
      block_minimizer = newton(elimination(direct), tolerance=setup % number('newton_tolerance'), &
           &                   chord=setup % word('newton_chord') == 'yes')

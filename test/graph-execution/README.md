@@ -226,3 +226,75 @@ Full-run performance must include physics construction, plan preparation,
 model construction, schedule verification, the march and output. Report
 paired uninstrumented runs separately from instrumented phase measurements.
 A smaller operation count is not itself a runtime speedup.
+
+
+## Derivatives as ordinary execution graphs
+
+`execution_linearization(plan)` lowers supported multiplier stationarities
+to ordinary tangent vertices and expresses local edge partials with the
+existing instructions. A mutable `linearization_workspace` holds values for
+one input epoch. `evaluate`, `gradient`, `forward_action` and
+`transpose_action` preserve selection and argument identities. Singular
+partial domains fall back to the reference CPU kernel for that output and
+evaluation; a numerical zero never removes graph incidence. The guards cover
+zero, subnormal and non-finite guard values, not every finite partial that
+can overflow. The emitted derivative graphs require their derivative domains.
+
+`emitted_jacobian` exposes a selected sparse Jacobian as another ordinary
+plan. Existing Taylor kernels then differentiate it further. Emission is
+intended for bounded demands; emitting a whole large Jacobian may expand its
+arithmetic substantially. An emitted derivative plan has no runtime domain
+guards of its own, so the caller must supply inputs in its derivative domain.
+
+## Automatic forward/reverse accumulation
+
+`accumulation_partition(lin%extended_plan(), selected)` finds a minimum cut
+on the expression incidence, independently of physical parts. Let `rho(v)`
+select the reverse side and `beta(v)` select its union with its input
+boundary. For each operand `p` of consumer `v`, the laws are
+
+```
+rho(p) <= rho(v)
+rho(v) <= beta(v)
+rho(v) <= beta(p)
+beta(root) = 1                     for every demanded output root
+0 <= rho, beta <= 1
+```
+
+The forward side is closed under operands. Its sparse tangents are computed
+once; each reverse output sweep stops at the boundary and combines its
+weights with those tangents. Paths wholly on the reverse side accumulate
+directly into input leaves. This is a regrouping of the chain rule, retaining
+all couplings; it need not preserve the original floating-point grouping.
+
+With `i(v)` distinct state inputs and `u(v)` demanded outputs reaching `v`,
+the cost coefficients count structural edge visits and leaf accumulations:
+
+```
+C_f(v) = sum over operand slots p of i(p)
+C_r(v) = (operand slots + state-leaf indicator) * u(v)
+C_b(v) = i(v) * u(v)
+G = sum_v C_f(v)*(1-rho(v)) + C_r(v)*rho(v) + C_b(v)*(beta(v)-rho(v))
+```
+
+Its Lagrangian pairs every inequality with a nonnegative multiplier and each
+root equality with a free multiplier, including the box bounds. This
+comparison-constraint matrix is totally unimodular: the bounded relaxation
+has an integral optimum. Maximum-flow/minimum-cut equality certifies the
+minimum of this stated model without enumerating plans. The boundary term
+uses a conservative output reachability count; `partition%costs()` reports
+both its bound and the exact structural recount for the chosen cut. Neither
+is elapsed time; dispatch, allocations and memory traffic also take time.
+
+Prepare the partition once, then use:
+
+```fortran
+lin = execution_linearization(plan)
+partition = accumulation_partition(lin%extended_plan(), selected)
+call lin%evaluate(work, q, z, values, position, selected, partition=partition)
+call lin%partition_gradient(work, partition, output, value, state_gradient)
+```
+
+The partitioned interface currently returns state derivatives. Design and
+coordinate derivatives remain available from `lin%gradient`. A different
+partition or input epoch cannot reuse stale numeric tangents.

@@ -778,6 +778,44 @@ header.bar .state { margin: 0; flex-wrap: nowrap; white-space: nowrap; font-size
 #panel-run .runbar { margin-top: 0; }
 @media (min-width: 761px) { .gcard dl:not(.meta) { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); } }
 .gcard table.t { margin: 0; }
+
+/* ---- workbench pass (2026-11-21): workflow strip, status chips, technical details, verification ---- */
+.flow { list-style: none; margin: 18px 0 8px; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); overflow: hidden; }
+@media (max-width: 760px) { .flow { grid-template-columns: minmax(0, 1fr); } }
+.flow li { border-left: 1px solid var(--rule); }
+.flow li:first-child { border-left: 0; }
+.flow a { display: block; padding: 12px 16px; color: var(--ink); text-decoration: none; height: 100%; box-sizing: border-box; }
+.flow a:hover { background: var(--motion-wash); }
+.flow a:focus-visible { outline: 2px solid var(--motion); outline-offset: -2px; }
+.flow .k { font-family: var(--sans); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--motion); }
+.flow b { display: block; font-size: 16px; margin: 2px 0 4px; }
+.flow .t { display: block; font-size: 13.5px; line-height: 1.45; color: var(--ink-2); }
+.flow .arrow { color: var(--muted); font-weight: 400; }
+.chip { display: inline; }
+.chip + .chip { padding-left: 12px; border-left: 1px solid var(--rule); }
+.chip.off { color: var(--muted); }
+details.tech { margin: 14px 0; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); padding: 0 12px; }
+details.tech > summary { cursor: pointer; padding: 8px 0; font-family: var(--sans); font-size: 13.5px; color: var(--ink-2); }
+details.tech[open] > summary { border-bottom: 1px solid var(--rule); margin-bottom: 8px; }
+details.tech pre.code { margin: 8px 0; }
+#setup-file .na { color: var(--muted); }
+.run-why { font-family: var(--sans); font-size: 13.5px; color: var(--ink-2); margin: 8px 0 0; }
+.run-why b { color: var(--ink); }
+table.t.ver td:nth-child(3) { color: var(--ink-2); }
+@media (max-width: 600px) {
+  table.t.ver thead { display: none; }
+  table.t.ver tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+  table.t.ver td { display: block; border: none; padding: 0; text-align: left; }
+  table.t.ver td:first-child { font-weight: 600; }
+}
+.vb { display: inline-block; font-family: var(--sans); font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.vb-done { background: var(--motion-wash); color: var(--motion); }
+.vb-part { background: var(--work-wash); color: var(--work); }
+.vb-pend { background: transparent; color: var(--muted); border: 1px dashed var(--muted); }
+.st-banner { border-left: 3px solid var(--work); background: var(--work-wash); padding: 8px 12px; margin: 8px 0 12px; font-size: 14px; }
+.st-stages td, .st-stages th { vertical-align: top; }
+.backend { border-left: 3px solid var(--muted); padding: 4px 12px; color: var(--ink-2); font-size: 14px; }
+.dg .small { font-size: 12px !important; }
 </style>
 </head>
 <body>
@@ -791,29 +829,38 @@ header.bar .state { margin: 0; flex-wrap: nowrap; white-space: nowrap; font-size
 <button type="button" role="tab" id="tab-guide" aria-controls="panel-guide" aria-selected="false" tabindex="-1">Guide</button>
 <button type="button" role="tab" id="tab-proposals" class="prop" aria-controls="panel-proposals" aria-selected="false" tabindex="-1">Proposals</button>
 </div>
-<p class="state"><span id="setup-state" aria-live="polite"></span><span id="run-chip" aria-live="polite"></span></p>
+<p class="state" aria-label="Status"><span id="setup-state" class="chip" aria-live="polite"></span><span id="conn-chip" class="chip off" aria-live="polite"><b>Connector</b>: checking…</span><span id="run-chip" class="chip off" aria-live="polite"><b>Run</b>: —</span></p>
 </div></header>
 <main class="page"><div class="col">
 <section role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" class="view">
 <div class="hero-r">
 <p class="eyebrow">Multibody dynamics · a model helicopter rotor</p>
 <h1>Rotorcraft simulation</h1>
-<p class="lede">Simulate a model helicopter rotor: 26 bodies, from the push rods under the swashplate to four blades that may be rigid or flexible, joined by 35 joints while the hub turns. Choose the blades, the manoeuvre, the time steps and the solver; run the program on the machine; then watch the rotor turn from any point of view and plot the motion of every body.</p>
+<p class="lede">Configure and analyze a constrained multibody rotor with rigid or flexible blades.</p>
 </div>
-<ol class="steps">
-<li><a href="#setup"><span class="num-c">1</span><b>Set up the rotor</b><span class="t">Choose the blades, a manoeuvre and the time steps; every field is checked as you type.</span></a></li>
-<li><a href="#run"><span class="num-c">2</span><b>Run it on the machine</b><span class="t">One press sends the setup; a run takes from seconds to a few minutes.</span></a></li>
-<li><a href="#results"><span class="num-c">3</span><b>Watch and plot</b><span class="t">The rotor in 3D from any frame, blade deflections, motions, energy and errors.</span></a></li>
+<ol class="flow" aria-label="Workflow">
+<li><a href="#setup"><span class="k">1 · Configure</span><b>Setup <span class="arrow">→</span></b><span class="t">Blade models and meshes, push-rod scenarios, time integration, material and solver. Each value is checked against the program's declaration as you type.</span></a></li>
+<li><a href="#run"><span class="k">2 · Run</span><b>Run <span class="arrow">→</span></b><span class="t">Sends the setup through the Rotorcraft connector. Runtime depends on the blade models, the number of instants and the hardware; it is not estimated here.</span></a></li>
+<li><a href="#results"><span class="k">3 · Analyze</span><b>Results</b><span class="t">3D scene from any frame, blade fields, body motion, functions, time-integration records, monitors and solver structure.</span></a></li>
 </ol>
-<h2 class="section-title">On this page</h2>
-<div class="cards">
-<a class="card" href="#setup"><h3>1. <u>Set up the rotor</u></h3><p>The blades and their shape functions, the manoeuvres, the time march, the material and the solver.</p><div class="pic" id="pic-setup"></div></a>
-<a class="card" href="#run"><h3>2. <u>Run on the machine</u></h3><p>The file the service writes from your setup, and the run's progress.</p><div class="pic" id="pic-run"></div></a>
-<a class="card" href="#results"><h3>3. <u>Watch the results</u></h3><p>One solution, observed from the ground, the hub or any body.</p><div class="pic" id="pic-results"></div></a>
-<a class="card" href="#guide"><h3>4. <u>Learn the terms</u></h3><p>How to use the page, the rotor's vocabulary, and how to connect it.</p><div class="pic"><div class="terms"><span>swashplate</span><span>collective</span><span>cyclic</span><span>push rods</span><span>rigid or flexible blade</span><span>finite element</span><span>isogeometric</span><span>shape function</span><span>BDF</span><span>DIRK</span><span>Newton's method</span><span>frame of observation</span></div></div></a>
-</div>
+<h2 class="section-title">About the model</h2>
+<p class="body">The rotor has 26 bodies, from the push rods under the swashplate to four blades, joined by 35 joints while the hub is driven at a prescribed rate. Each blade is rigid or flexible (a beam, a plate or a solid, by finite elements or isogeometric splines). The equations of motion are integrated in time (the program calls this the <i>march</i>) by BDF, Adams–Moulton or DIRK schemes, interval by interval, with Newton's method on each block of instants.</p>
+<details class="tech" id="provenance">
+<summary>Technical details: versions and provenance</summary>
+<p class="body">The parts of this page come from different versions of the program. They are kept distinct rather than merged.</p>
+<div class="scroll"><table class="t">
+<thead><tr><th>Part</th><th>Source</th><th>Version</th></tr></thead>
+<tbody>
+<tr><td>Setup fields (offline)</td><td>declaration recorded in this page</td><td><code>338b228</code></td></tr>
+<tr><td>Setup fields (connected)</td><td>declaration read from the installed program when the page opens</td><td id="prov-installed">installed executable; timestamp shown once connected</td></tr>
+<tr><td>Geometry documentation (Guide)</td><td><code>rotorcraft_dynamics.f90</code> line references</td><td><code>4ffa85e</code></td></tr>
+<tr><td>Recorded runs (Results)</td><td>three runs recorded in this page</td><td><code>3531cc9</code></td></tr>
+<tr><td>Service runs (Results)</td><td>records read through the connector</td><td>the executable installed when each run ran</td></tr>
+<tr><td>Example solver structure</td><td>one run of rigid blades, custom manoeuvre, two intervals (12 and 24 steps a revolution)</td><td>not recorded; shown only as an explicitly separate example</td></tr>
+</tbody></table></div>
+</details>
 <h2 class="section-title">The rotor</h2>
-<p class="body">The rotorcraft is fixed: its 26 bodies, its 35 joints and the plan form of its blades.</p>
+<p class="body">The topology is fixed: 26 bodies and 35 joints. Only the blade models, the scenarios and the numerical settings are configurable.</p>
 <figure>
 <div class="frame">
 <svg class="dg" viewBox="0 0 960 440" role="img" aria-label="The rotor's 26 bodies and 35 joints as a chain from the frame to the blades. The base plate is fixed; two horns, hinged to each other, hinge the lower swashplate to the base plate; three driven push rods move the lower swashplate; a sphere on the lower swashplate slides on a line fixed along z; the upper swashplate turns on the lower one and with the hub through the scissors; four lower and four upper pitch links transmit the motion to the four caps, which hold the blades. The hub is driven about z. Joints are plum; the four drivers, which do work, are amber.">
@@ -841,7 +888,7 @@ header.bar .state { margin: 0; flex-wrap: nowrap; white-space: nowrap; font-size
   <text x="92" y="288" class="small">revolute</text>
   <text x="84" y="202" class="small" text-anchor="middle">hinged to each other</text>
   <line x1="144" y1="232" x2="200" y2="232" class="fo-line"/>
-  <text x="172" y="224" class="small" text-anchor="middle">spherical</text>
+  <text x="176" y="205" class="small" text-anchor="middle">spherical</text>
   <line x1="260" y1="316" x2="260" y2="252" class="fo-line"/>
   <text x="268" y="288" class="small">spherical ×3</text>
   <line x1="320" y1="244" x2="380" y2="322" class="fo-line"/>
@@ -861,7 +908,7 @@ header.bar .state { margin: 0; flex-wrap: nowrap; white-space: nowrap; font-size
   <text x="810" y="174" class="small" text-anchor="end">rigid link, or</text>
   <text x="810" y="188" class="small" text-anchor="end">a flexible blade's root</text>
   <path d="M552,40 L260,40 L260,108" class="fo-line"/>
-  <text x="406" y="32" class="small" text-anchor="middle">scissors: the upper swashplate turns with the hub</text>
+  <text x="400" y="32" class="small" text-anchor="middle">scissors: upper swashplate turns with the hub</text>
 
   <!-- drivers, amber: they do work -->
   <line x1="260" y1="356" x2="260" y2="402" class="wo-line" marker-end="url(#g-wo)"/>
@@ -900,7 +947,7 @@ header.bar .state { margin: 0; flex-wrap: nowrap; white-space: nowrap; font-size
 <div class="pills" id="group-tabs" role="group" aria-label="Groups of fields"></div>
 <button type="button" id="setup-reset" class="ghost-btn" title="Every field at the program's default">Reset Setup</button>
 </div>
-<p class="hint">The fields are <span id="decl-source">those recorded in this page, declared by the program of commit 6d26928</span>. Each value is checked as you type.</p>
+<p class="hint">Each value is checked against the program's declaration as you type. <details class="tech" style="display:inline-block;margin:0 0 0 6px;padding:0 8px"><summary style="padding:2px 0">Declaration source</summary><span id="decl-source">those recorded in this page, declared by the program of commit 338b228</span></details></p>
 <div id="decl-panel" class="decl"></div>
 <div class="groupnav"><button type="button" class="ghost-btn" id="group-prev">← Previous</button><span class="hint" id="group-pos"></span><button type="button" class="ghost-btn" id="group-next">Next →</button></div>
 </section>
@@ -910,12 +957,14 @@ header.bar .state { margin: 0; flex-wrap: nowrap; white-space: nowrap; font-size
 <p class="lead-in">Run sends the setup to the machine: the service checks it, writes <code>setup.txt</code>, runs the program and keeps its records for Results.</p>
 <ul class="list" id="run-state"></ul>
 <div class="runbar"><button type="button" class="btn" id="run" disabled>Run</button><button type="button" class="btn quiet" id="run-stop" hidden>Stop</button><progress id="run-bar" hidden></progress><span id="run-note" aria-live="polite">Run starts the program on the machine with the values of Setup, through the Rotorcraft connector.</span></div>
+<p class="run-why" id="run-why" aria-live="polite"></p>
 <div id="run-out"></div>
-<div class="files">
-<h3><code>setup.txt</code> from Setup, as the service writes it</h3>
+<details class="tech files">
+<summary>Technical details: <code>setup.txt</code> preview</summary>
+<p class="hint">Every declared entry is written, one <code>name = value</code> per line. Entries that do not apply under the current choices (in grey) are not sent by this page; the file carries their declared defaults, and by their declared condition they have no effect. This matches the service's checked arguments for run <code>20261121-111304-f84a38</code>, which list <code>method_90 = finite_element</code> and <code>degree_90 = 0</code> for a rigid blade. Download and Copy give the file without the shading.</p>
 <pre class="code" id="setup-file"></pre>
 <div class="bar"><button type="button" class="btn" id="setup-save">Download</button><button type="button" class="btn quiet" id="setup-copy">Copy</button><span id="setup-note" aria-live="polite"></span></div>
-</div>
+</details>
 
 </section>
 
@@ -945,23 +994,24 @@ header.bar .state { margin: 0; flex-wrap: nowrap; white-space: nowrap; font-size
 <div id="rv-monitors" class="rv-view" hidden></div>
 <div id="rv-structure" class="rv-view" hidden></div>
 <details class="rv-law" id="rv-law">
-<summary>The frame of observation, as a Lagrangian</summary>
-<p class="body"><b>1.</b> The program solves the rotor's laws in one frame, the ground's, which is inertial. A frame of observation is the viewer's choice and not the solver's: it states no law of the rotor, and no objective reads what it gives. It is therefore stated as a Lagrangian of its own, added to the run's Lagrangian after the solve,</p>
-<div class="eq"><span class="tex" data-tex="L_{\mathrm{view}}(y,\mu)=\mu\cdot\bigl(y-R_F^{\mathsf T}\,(x-o_F)\bigr),">L_view(y, μ) = μ · (y − R_Fᵀ (x − o_F)),</span><span class="no">(1)</span></div>
-<p class="body">in which <i>x</i> is the place of a point in the ground's axes, <i>o<sub>F</sub></i> the origin of the frame <i>F</i> and <i>R<sub>F</sub></i> its rotation. For a body of centre <i>r</i><sub>0</sub>, displacement <i>u</i> and Euler parameters (η, ε), the point <i>X</i> of the reference configuration is at <i>x</i> = <i>r</i><sub>0</sub> + <i>u</i> + <i>R</i>(<i>X</i> − <i>r</i><sub>0</sub>), with</p>
+<summary>Frames of observation: the transformation, its rates, and an optional auxiliary Lagrangian</summary>
+<p class="body"><b>1. The moving-frame transformation.</b> The program solves the rotor's laws in one frame, the ground's, which is inertial. A frame of observation is a post-processing choice: it states no law of the rotor. The position observed from a frame <i>F</i> is</p>
+<div class="eq"><span class="tex" data-tex="y=g(q)=R_F^{\mathsf T}\,(x-o_F),">y = g(q) = R_Fᵀ (x − o_F),</span><span class="no">(1)</span></div>
+<p class="body">in which <i>x</i> is the position of a point in the ground's axes, <i>o<sub>F</sub></i> the origin of the frame <i>F</i> and <i>R<sub>F</sub></i> its rotation. For a body of centre <i>r</i><sub>0</sub>, displacement <i>u</i> and Euler parameters (η, ε), the point <i>X</i> of the reference configuration is at <i>x</i> = <i>r</i><sub>0</sub> + <i>u</i> + <i>R</i>(<i>X</i> − <i>r</i><sub>0</sub>), with</p>
 <div class="eq"><span class="tex" data-tex="R=I+2\eta\,\varepsilon^{\times}+2\,\varepsilon^{\times}\varepsilon^{\times}=C^{\mathsf T},">R = I + 2η ε^× + 2 ε^× ε^× = Cᵀ,</span><span class="no">(2)</span></div>
 <p class="body">the transpose of the matrix <i>C</i> by which <code>multibody_dynamics</code> turns the reference axes into the body's. A frame is the ground, a body's centre with its axes, or a point of a body with that body's axes.</p>
-<p class="body"><b>2.</b> The stationarity of (1) in μ gives the observed place, and its stationarity in <i>y</i> gives the multiplier:</p>
-<div class="eq"><span class="tex" data-tex="\frac{\partial L_{\mathrm{view}}}{\partial\mu}=0\;\Longrightarrow\;y=R_F^{\mathsf T}\,(x-o_F),\qquad \frac{\partial L_{\mathrm{view}}}{\partial y}=\mu=\frac{\partial J}{\partial y}=0.">∂L_view/∂μ = 0 ⟹ y = R_Fᵀ (x − o_F);  ∂L_view/∂y = μ = ∂J/∂y = 0.</span><span class="no">(3)</span></div>
-<p class="body">No objective reads <i>y</i>, so μ vanishes, and the term changes neither the primal of the run nor its adjoint: one solve serves every frame, and switching the frame is a reading of the solution, not a solve.</p>
-<p class="body"><b>3.</b> The rates follow from (3) by differentiation along time, ω<sub><i>F</i></sub> and α<sub><i>F</i></sub> being the angular velocity of the frame and its rate in the frame's axes:</p>
+<p class="body"><b>2. Optional auxiliary formulation.</b> The observation (1) may also be written as a constraint with its own multiplier μ, appended to an objective <i>J</i> that might read <i>y</i>. With the sign convention that the constraint enters with a plus sign,</p>
+<div class="eq"><span class="tex" data-tex="L(y,\mu)=J(y)+\mu^{\mathsf T}\bigl(y-g(q)\bigr),\qquad \frac{\partial L}{\partial\mu}=0\;\Longrightarrow\;y=g(q),\qquad \frac{\partial L}{\partial y}=J_y+\mu=0\;\Longrightarrow\;\mu=-J_y.">L(y, μ) = J(y) + μᵀ (y − g(q));  ∂L/∂μ = 0 ⟹ y = g(q);  ∂L/∂y = J_y + μ = 0 ⟹ μ = −J_y.</span><span class="no">(3)</span></div>
+<p class="body">(With the opposite convention, <i>J</i> − μ<sup>T</sup>(<i>y</i> − <i>g</i>), one gets μ = +<i>J<sub>y</sub></i>.) No objective of the program reads <i>y</i>, so <i>J</i> does not depend on <i>y</i>, <i>J<sub>y</sub></i> = 0 and μ = 0: the term changes neither the primal of the run nor its adjoint. One solve serves every frame; switching the frame is a reading of the solution, not a solve. This formulation is auxiliary and is not needed to use the frames.</p>
+<p class="body"><b>3. Rate equations.</b> The rates follow from (1) by differentiation in time, ω<sub><i>F</i></sub> and α<sub><i>F</i></sub> being the angular velocity of the frame and its rate in the frame's axes:</p>
 <div class="eq"><span class="tex" data-tex="\dot y=R_F^{\mathsf T}(\dot x-\dot o_F)-\omega_F\times y,">ẏ = R_Fᵀ (ẋ − ȯ_F) − ω_F × y,</span><span class="no">(4)</span></div>
 <div class="eq"><span class="tex" data-tex="\ddot y=R_F^{\mathsf T}(\ddot x-\ddot o_F)-2\,\omega_F\times\dot y-\omega_F\times(\omega_F\times y)-\alpha_F\times y.">ÿ = R_Fᵀ (ẍ − ö_F) − 2 ω_F × ẏ − ω_F × (ω_F × y) − α_F × y.</span><span class="no">(5)</span></div>
 <p class="body">The terms of (5) after the first are the Coriolis, centripetal and Euler accelerations of the frame. A force is turned into the frame's axes and not otherwise changed, and a body's angular velocity relative to the frame is its own less the frame's:</p>
 <div class="eq"><span class="tex" data-tex="f_F=R_F^{\mathsf T}f,\qquad \omega_{\mathrm{rel}}=R_F^{\mathsf T}R_b\,\omega_b-\omega_F.">f_F = R_Fᵀ f,  ω_rel = R_Fᵀ R_b ω_b − ω_F.</span><span class="no">(6)</span></div>
-<p class="body"><b>4.</b> The tangents follow from (3) by differentiation along a design coordinate <i>h</i>, from the tangents of <i>x</i>, <i>o<sub>F</sub></i> and <i>R<sub>F</sub></i> that the program records with each body:</p>
+<p class="body"><b>4. Design tangents.</b> The tangents follow from (1) by differentiation along a design coordinate <i>h</i>, from the tangents of <i>x</i>, <i>o<sub>F</sub></i> and <i>R<sub>F</sub></i> that the program records with each body:</p>
 <div class="eq"><span class="tex" data-tex="y_h=R_F^{\mathsf T}\,(x_h-o_{F,h})+R_{F,h}^{\mathsf T}\,(x-o_F),\qquad R_h=\tfrac12\bigl(R(q+q_h)-R(q-q_h)\bigr).">y_h = R_Fᵀ (x_h − o_F,h) + R_F,hᵀ (x − o_F),  R_h = ½ (R(q + q_h) − R(q − q_h)).</span><span class="no">(7)</span></div>
-<p class="body"><i>R</i> is quadratic in the Euler parameters <i>q</i>, so the central difference of unit step along their tangent <i>q<sub>h</sub></i> is its derivative exactly. The fields of a flexible blade are its displacements in its own axes, fixed to the body that bears its root: they are the same from every frame, and the scene places them by (3).</p>
+<p class="body">The identity in (7) rests on one condition: <i>R</i> is evaluated by the <i>unnormalized</i> quadratic map (2) of the Euler parameters <i>q</i> = (η, ε). For any quadratic map, the central difference of unit step along <i>q<sub>h</sub></i> equals the directional derivative <i>R</i>′(<i>q</i>)[<i>q<sub>h</sub></i>] exactly, whatever the size of <i>q<sub>h</sub></i>; <i>q</i> ± <i>q<sub>h</sub></i> need not be unit quaternions, and <i>R</i>(<i>q</i> ± <i>q<sub>h</sub></i>) need not be rotations. Were <i>R</i> evaluated at <i>q</i>/|<i>q</i>|, the map would no longer be quadratic and the identity would not hold. The exactness is algebraic; in floating point the two sides agree to rounding error only, not bit for bit.</p>
+<p class="body">The fields of a flexible blade are its displacements in its own axes, fixed to the body that bears its root: they are the same from every frame, and the scene positions them by (1).</p>
 <figure>
 <p class="fig-title">One solution, two observers</p>
 <div class="frame">
@@ -977,7 +1027,7 @@ header.bar .state { margin: 0; flex-wrap: nowrap; white-space: nowrap; font-size
 <line x1="40" y1="232" x2="80" y2="232" class="ax" marker-end="url(#fr-a)"/><line x1="40" y1="232" x2="40" y2="192" class="ax" marker-end="url(#fr-a)"/><text x="86" y="236">x</text><text x="34" y="186">y</text>
 <line x1="318" y1="130" x2="440" y2="130" class="ax" marker-end="url(#fr-a)"/>
 <text x="379" y="114" text-anchor="middle">y = R_Fᵀ (x − o_F)</text>
-<text x="379" y="152" text-anchor="middle" class="mu">μ = ∂J/∂y = 0</text>
+<text x="379" y="152" text-anchor="middle" class="mu">μ = −∂J/∂y = 0</text>
 <text x="600" y="22" text-anchor="middle">from the hub</text>
 <line x1="600" y1="130" x2="686" y2="130" class="blade"/>
 <circle cx="600" cy="130" r="16" class="hub"/>
@@ -990,9 +1040,9 @@ header.bar .state { margin: 0; flex-wrap: nowrap; white-space: nowrap; font-size
 <line x1="600" y1="130" x2="640" y2="130" class="axF"/><line x1="600" y1="130" x2="600" y2="90" class="axF"/>
 </svg>
 </div>
-<figcaption>One solution read by (3) in two frames. From the ground the tip traces a circle at Ω<i>r</i>; from the hub the tip is fixed and the ground turns backwards. No solve separates the two drawings.</figcaption>
+<figcaption>One solution read by (1) in two frames. From the ground the tip traces a circle at Ω<i>r</i>; from the hub the tip is fixed and the ground turns backwards. No solve separates the two drawings.</figcaption>
 </figure>
-<p class="body"><b>5.</b> Checked on the records of the rigid run recorded in this page, 361 instants of one revolution: in its own frame every body's centre, and a point of it, has a velocity and an acceleration below 7.8 × 10<sup>−12</sup> of the 1.8 × 10<sup>4</sup> it has from the ground; from the ground the page returns the program's velocities and accelerations exactly; the tip of each rigid blade observed from the hub moves by less than 6.3 μm over the revolution, and from the ground at 218.24 m/s with an acceleration of 23 814 m/s², Ω<i>r</i> and Ω<sup>2</sup><i>r</i> at Ω = 109.12 rad/s and <i>r</i> = 2 m.</p>
+<p class="body"><b>5. Transformation consistency check</b> (a check of the post-processing transformation, not a validation of the solver). Checked on the records of the rigid run recorded in this page, 361 instants of one revolution: in its own frame every body's centre, and a point of it, has a velocity and an acceleration below 7.8 × 10<sup>−12</sup> of the 1.8 × 10<sup>4</sup> it has from the ground; from the ground the page returns the program's velocities and accelerations exactly; the tip of each rigid blade observed from the hub moves by less than 6.3 μm over the revolution, and from the ground at 218.24 m/s with an acceleration of 23 814 m/s², Ω<i>r</i> and Ω<sup>2</sup><i>r</i> at Ω = 109.12 rad/s and <i>r</i> = 2 m.</p>
 </details>
 
 </section>
@@ -1001,7 +1051,7 @@ header.bar .state { margin: 0; flex-wrap: nowrap; white-space: nowrap; font-size
 <h2 class="section-title">Guide</h2>
 <div class="guide-grid">
 <article data-gsec="Getting started" class="gcard"><h3>Using this page</h3><ol>
-<li>The bar at the top switches between the sections. Each has its own address, so the browser's back button and a shared link return to it. At its right, the bar says whether the setup is ready and whether a run is going.</li>
+<li>The bar at the top switches between the sections. Each has its own address, so the browser's back button and a shared link return to it. At its right, the bar shows three separate states: whether the setup is valid, whether the Rotorcraft connector is available, and the status of the latest run.</li>
 <li><b>Set up</b>: the fields come in groups, such as the blades, the drivers and scenarios, and the march. Pick a group with the round buttons, or step through them with Previous and Next. A red number counts the problems in a group, and a reason appears under any value that is refused. Reset Setup puts every field back at the program's default.</li>
 <li><b>Run</b> shows the file the service writes from the setup, and any problem that holds the run back. Press Run; Stop ends a run early.</li>
 <li><b>Results</b>: choose a run, a report and the frame to observe from, then a time with the slider or Play. Scene, Fields, Motion, Functions and design, March and Monitors each show one view. In the scene, drag to turn, scroll or pinch to zoom, and drag with the right button or two fingers to move.</li>
@@ -1081,10 +1131,18 @@ header.bar .state { margin: 0; flex-wrap: nowrap; white-space: nowrap; font-size
 The bodies are read from <code>rotor_bodies.txt</code> (<code>:612–617</code>), the blades are stated at <code>:643–657</code> and the joints at <code>:659–708</code>.</p>
 <dl class="meta">
 <div><dt>Program</dt><dd><code>physics/rotorcraft-dynamics/rotorcraft_dynamics.f90</code>, which declares the entries of its setup, reads <code>setup.txt</code> and records its results as it computes</dd></div>
-<div><dt>Program run</dt><dd id="hdr-installed">the declaration recorded in this page, of the program of commit <code>6d26928</code>; the program installed on the machine where the connector reaches it</dd></div>
+<div><dt>Program run</dt><dd id="hdr-installed">the declaration recorded in this page, of the program of commit <code>338b228</code>; the program installed on the machine where the connector reaches it</dd></div>
 <div><dt>Results</dt><dd>the records of the service's runs, each by the program installed when it ran, or of the three runs recorded in this page by the program of commit <code>3531cc9</code>; Proposals state what became of each proposal</dd></div>
 </dl>
-<p class="intro">The program declares each entry of its setup once: its name, its group, its kind, its default, its bounds or choices, the choice of another entry under which alone it applies, and its meaning. The panel below is drawn from that declaration. The service checks each value against the same declaration and writes <code>setup.txt</code>, one <code>name = value</code> a line, from the checked values alone. An entry that does not apply under the choices made is not sent, and the program takes its default. Run sends the setup alone.</p>
+<p class="intro">The program declares each entry of its setup once: its name, its group, its kind, its default, its bounds or choices, the choice of another entry under which alone it applies, and its meaning. The panel below is drawn from that declaration. The service checks each value against the same declaration and writes <code>setup.txt</code>, one <code>name = value</code> a line, from the checked values alone. An entry that does not apply under the choices made is not sent; <code>setup.txt</code> still lists it, at its declared default, and by its declared condition it has no effect. Run sends the setup alone.</p>
+<details class="tech"><summary>Open questions for the program and the service</summary>
+<ol class="list">
+<li><b>Thickness's lower bound.</b> Its meaning says each thickness is above zero, but a declaration of points has no open bound, so the program declares [0, ∞). Setup warns at 0; whether the service or the program accepts it is not verified. An open bound for points in the telemetry declaration would settle it.</li>
+<li><b>The reduced solve matrix.</b> The program records the rows and nonzeros of each block's time-discrete Jacobian, before the tying rows are eliminated, but not the dimension or pattern of the matrix the linear solver factors.</li>
+<li><b>Entries that do not apply.</b> The service writes every entry, defaults included; the program reads them and does not use them under those choices. Leaving them out of <code>setup.txt</code> would need the service to evaluate each entry's condition, as this page does.</li>
+<li><b>Versions.</b> A run of the service is labelled by the time its executable was installed, not by a commit; the declaration, the recorded runs and the geometry's sources come from three commits, each named where it is used.</li>
+<li><b>Evidence not yet produced.</b> No refinement study of the rotor and no energy balance with flexible blades are recorded; derivatives are compared by two methods only in runs with study = sensitivity, and not yet against finite differences.</li>
+</ol></details>
 </article>
 </div>
 </section>
@@ -1868,10 +1926,13 @@ function num(v, p) {
   if (v === 0) return '0';
   p = p || 4;
   const a = Math.abs(v);
-  if (a >= 1e-2 && a < 1e7) return (+v.toPrecision(p)).toLocaleString('en-IN', {maximumSignificantDigits: p});
-  const e = Math.floor(Math.log10(a));
-  const m = v / Math.pow(10, e);
-  return (+m.toPrecision(Math.min(p, 3))) + '×10' + sup(e);
+  // fixed below 10^4, where every locale groups the digits alike; scientific above, its mantissa to the precision asked,
+  // and below 10^-2, its mantissa to three digits at most
+  if (a >= 1e-2 && a < 1e4) return (+v.toPrecision(p)).toLocaleString('en-IN', {maximumSignificantDigits: p});
+  let e = Math.floor(Math.log10(a));
+  let m = +(v / Math.pow(10, e)).toPrecision(a < 1 ? Math.min(p, 3) : p);
+  if (Math.abs(m) >= 10) { m = +(m / 10).toPrecision(p); e += 1; }
+  return m + '×10' + sup(e);
 }
 function node(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
@@ -2541,6 +2602,7 @@ tabs.forEach((t, i) => {
   });
 });
 function refreshOverview() {
+  if (!document.getElementById('pic-setup')) return;
   const sch = document.querySelector('#decl-panel .sch-holder svg'), file = document.getElementById('setup-file'), fr = document.querySelector('.rv-law svg.fr');
   document.getElementById('pic-setup').innerHTML = sch ? '<div class="sch">' + sch.outerHTML + '</div>' : '<span class="hint">The setup is drawn here.</span>';
   document.getElementById('pic-run').innerHTML = '<pre class="mini">' + ((file && file.textContent) || '').split('\n').slice(0, 9).join('\n').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) + '\n…</pre>';
@@ -2770,7 +2832,7 @@ const results = (function () {
   // Newton solve, and, with lagrangian, each manifold's statement (formula(R) or formula(L)): its unknowns
   // in the order the manifold declares them, and the unknowns each row reads.
   const KINDS = [
-    ['q', 'coordinates: displacement', 'the place of each body\'s centre, u'],
+    ['q', 'coordinates: displacement', 'the position of each body\'s centre, u'],
     ['e', 'coordinates: Euler parameters', 'the rotation of each body, η and ε'],
     ['v', 'velocities', 'v, the rates of the coordinates'],
     ['w', 'accelerations', 'w, the rates of the velocities'],
@@ -2797,15 +2859,36 @@ const results = (function () {
     'dense direct': 'The rows that remain, solved by a direct factorization (LU) of the jacobian.',
     gmres: 'The rows that remain, solved by GMRES, an iterative method, preconditioned by a Gauss–Seidel sweep.',
   };
-  const struct = { level: 'statement', manifold: 0, hidden: new Set() };
+  const struct = { level: 'statement', manifold: 0, hidden: new Set(), example: false };
   function structureOf() {
     const run = runs[st.run];
     const s = run && run.found && run.found.structure;
-    return s && (s.tree || s.statements) ? { s, recorded: false } : { s: RECORDED_STRUCTURE, recorded: true };
+    if (s && (s.tree || s.statements)) return { s, recorded: false };
+    return struct.example ? { s: RECORDED_STRUCTURE, recorded: true } : { s: null, recorded: false };
+  }
+  // the three matrices a reader may confuse: the statement's incidence, the time-discrete block Jacobian, the reduced solve
+  function stagesTable(s, st0, recorded) {
+    const p = recorded ? null : patternOf();
+    const b = (s && s.blocks) || { rows: [], nonzeros: [] };
+    const rr = b.rows || [], nz = b.nonzeros || [];
+    const range = v => v.length ? (Math.min(...v) === Math.max(...v) ? group(v[0]) : group(Math.min(...v)) + '–' + group(Math.max(...v))) : null;
+    const row = (stage, dims, rows, cols, note) => '<tr><td><b>' + stage + '</b></td><td class="n">' + dims + '</td><td>' + rows + '</td><td>' + cols + '</td><td>' + note + '</td></tr>';
+    return '<div class="scroll"><table class="t st-stages"><caption>Three different matrices</caption><thead><tr><th>Stage</th><th class="n">Size</th><th>Rows</th><th>Columns</th><th>Remark</th></tr></thead><tbody>' +
+      row('1. Local residual incidence', st0 ? group(st0.rows.length) + ' × ' + group(st0.unknowns.length) : '—', 'lines of the statement (formula of R or L) at one point of a manifold', 'unknowns of that manifold: coordinates, rates, reactions and multipliers', 'An incidence pattern (which unknowns each line reads). Rectangular; it does not by itself fix the shape of the Newton system.') +
+      row('2. Time-discrete block Jacobian', p ? group(p.column_unknowns.length) + ' × ' + group(p.column_unknowns.length) : range(rr) ? range(rr) + ' rows' : '—', 'equations of one block of the time integration (its instants or stages, including tying rows)', p ? 'unknowns of the block, as recorded in the pattern' : 'not recorded per block (rows and nonzeros only' + (range(nz) ? ', ' + range(nz) + ' nonzeros' : '') + ')', 'The matrix of each Newton step before elimination.') +
+      row('3. Reduced solve matrix', 'not recorded', 'rows that remain after the tying rows are eliminated', 'the corresponding unknowns', 'The matrix the LU or GMRES actually solves. The program does not yet record its size.') +
+      '</tbody></table></div>';
   }
   function structureView() {
     const host = byId('rv-structure');
     const { s, recorded } = structureOf();
+    if (!s) {
+      host.innerHTML = '<p class="body"><b>Structure unavailable for this run.</b> The selected run carries no record of its solver structure. Runs started from this page with Output → <code>lagrangian</code> = yes (statement) and <code>jacobian_pattern</code> = yes (Jacobian) carry their own.</p>' +
+        '<p><button type="button" class="btn quiet" id="st-example">Show an example structure (from a different run)</button></p>' + (patternOf() ? '<p class="hint">This run does record a Jacobian pattern: <button type="button" class="btn quiet" id="st-own-jac">Show its Jacobian</button></p><div id="st-detail"></div>' : '');
+      byId('st-example').addEventListener('click', () => { struct.example = true; structureView(); });
+      const oj = byId('st-own-jac'); if (oj) oj.addEventListener('click', () => jacobianDetail(byId('st-detail')));
+      return;
+    }
     const sts = s.statements || [];
     const blocks = s.blocks || { family: [] };
     const nb = blocks.family.length;
@@ -2822,10 +2905,11 @@ const results = (function () {
       ['jacobian', 'The Jacobian', patternOf() ? 'along the fields and along block ' + patternOf().block : 'set jacobian_pattern to yes'],
     ];
     (s.tree || []).forEach((t, i) => levels.push(['tree-' + i, t.text.replace(/^[\(\[]|[\)\]].*$/g, ''), t.text.replace(/^[\(\[][^\)\]]*[\)\]]\s*/, ''), t.depth, t.kind]));
-    let h = '<p class="hint">' + (recorded ? '<b>Recorded structure.</b> This run carries none, so the structure shown is that of a run of the installed program recorded in this page (rigid blades, the custom manoeuvre, two intervals of 12 and 24 steps a revolution). Runs started from this page carry their own; set Output → lagrangian to yes for the statement and its pattern.'
-      : 'The structure of this run, as the library wrote it.') + ' Pick a level on the left; the panel on the right shows it.</p>';
+    let h = (recorded ? '<div class="st-banner"><b>Example structure, not from the selected run.</b> Recorded from a separate run (rigid blades, the custom manoeuvre, two intervals of 12 and 24 steps a revolution; program version not recorded). <button type="button" class="btn quiet" id="st-back">Back to the selected run</button></div>'
+      : '<p class="hint">The structure of this run, as the library wrote it.</p>') + stagesTable(s, st0, recorded) + '<p class="hint">Pick a level on the left; the panel on the right shows it.</p>';
     h += '<div class="st-grid"><ol class="st-ladder">' + levels.map(([key, title, sub, depth, kind]) => '<li style="--d:' + (depth || 0) + '" class="' + (key.startsWith('tree-') ? 'st-tree st-' + kind : '') + '"><button type="button" data-level="' + key + '" aria-pressed="' + (struct.level === key) + '"><b>' + esc(title) + '</b><span>' + esc(sub || '') + '</span></button></li>').join('') + '</ol><div class="st-detail" id="st-detail"></div></div>';
     host.innerHTML = h;
+    const back = byId('st-back'); if (back) back.addEventListener('click', () => { struct.example = false; structureView(); });
     host.querySelectorAll('[data-level]').forEach(b => b.addEventListener('click', () => { struct.level = b.dataset.level; structureView(); }));
     detail(s, sts, st0, blocks, levels);
   }
@@ -2851,7 +2935,7 @@ const results = (function () {
       const nz = st0.rows.reduce((t, r) => t + r.length, 0);
       const counts = {};
       st0.unknowns.forEach(u => { const k = kindOf(u); counts[k] = (counts[k] || 0) + 1; });
-      let h = '<p class="body">Each row of ' + (st0.kind === 'lagrangian' ? 'the Lagrangian\'s stationarity' : 'the residual') + ' is a line, each unknown a column, a mark where the row reads the unknown: the pattern of the jacobian at one point of the manifold. ' + group(st0.rows.length) + ' rows, ' + group(st0.unknowns.length) + ' unknowns, ' + group(nz) + ' marks (' + (100 * nz / (st0.rows.length * st0.unknowns.length)).toFixed(2) + '%). The columns are in the order the manifold declares its unknowns, body by body, then the joints; this is the one ordering the program states today.</p>';
+      let h = '<p class="body">Each row of ' + (st0.kind === 'lagrangian' ? 'the Lagrangian\'s stationarity' : 'the residual') + ' is a line, each unknown a column, a mark where the row reads the unknown: the incidence of the statement at one point of the manifold (stage 1 above, not the Newton matrix). ' + group(st0.rows.length) + ' rows, ' + group(st0.unknowns.length) + ' unknowns, ' + group(nz) + ' marks (' + (100 * nz / (st0.rows.length * st0.unknowns.length)).toFixed(2) + '%). The columns are in the order the manifold declares its unknowns, body by body, then the joints; this is the one ordering the program states today.</p>';
       h += '<div class="st-legend">' + KINDS.filter(([k]) => counts[k]).map(([k, name, why]) => '<label title="' + esc(why) + '"><input type="checkbox" data-kind="' + k + '"' + (struct.hidden.has(k) ? '' : ' checked') + '><span class="st-sw" style="background:var(--k-' + k + ')"></span>' + esc(name) + ' <span class="hint">' + counts[k] + '</span></label>').join('') + '</div>';
       h += '<div class="st-spy"><canvas id="st-canvas" role="img" aria-label="The pattern of the statement: rows down, unknowns across, coloured by kind"></canvas><div class="st-tip" id="st-tip" hidden></div></div><p class="hint" id="st-at">Point at a mark to read its row and its unknown.</p>';
       out.innerHTML = h;
@@ -3202,7 +3286,7 @@ const results = (function () {
       const o = K.observe(F, p), res = resolutionAt(F, p, o, i, f);
       const row = (k, v, u, m) => '<tr><td>' + k + '</td>' + v.map(x => '<td class="n">' + num(Math.abs(x) < m ? 0 : x, 5) + '</td>').join('') + '<td>' + u + '</td></tr>';
       out.innerHTML = '<table class="t"><caption>' + esc(what) + ', from ' + esc(frameLabel(st.frame)) + '</caption><thead><tr><th></th><th class="n">x</th><th class="n">y</th><th class="n">z</th><th></th></tr></thead><tbody>' +
-        row('place y', o.y, 'm', res.y) + row('velocity ẏ', o.v, 'm/s', res.v) + row('acceleration ÿ', o.a, 'm/s²', res.a) + '</tbody></table>';
+        row('position y', o.y, 'm', res.y) + row('velocity ẏ', o.v, 'm/s', res.v) + row('acceleration ÿ', o.a, 'm/s²', res.a) + '</tbody></table>';
     }
     api.reframe = function () { if (!api.ready) return; camera0(); drawTrace(); api.update(); };
     const hasBodies = () => { const r = R(); return !!(r && Object.keys(r.bodies).length); };
@@ -3534,9 +3618,9 @@ const results = (function () {
     const B = isBody ? r.bodies[st.of.slice(5)] : null;
     const designs = Object.keys((Object.values(r.bodies)[0] || {}).along || {});
     const QTY = isJoint ? [['force', 'its force on its first body, in the frame\'s axes'], ['power', 'the rate of its work'], ['reactions', 'its reactions, the multipliers of its conditions']] :
-      [['position', 'place y'], ['velocity', 'velocity ẏ'], ['acceleration', 'acceleration ÿ']].concat(isBody ? [['turning', 'angular velocity relative to the frame'], ['turning_rate', 'its rate in the frame'],
+      [['position', 'position y'], ['velocity', 'velocity ẏ'], ['acceleration', 'acceleration ÿ']].concat(isBody ? [['turning', 'angular velocity relative to the frame'], ['turning_rate', 'its rate in the frame'],
         ['energy', 'kinetic and potential energy, in the ground frame']].concat(B && B.mult ? [['multiplier', 'the adjoint: the multiplier of its laws of motion']] : []) : [])
-        .concat(designs.map(dd => ['along:' + dd, 'the tangent of its place along ' + dd]));
+        .concat(designs.map(dd => ['along:' + dd, 'the tangent of its position along ' + dd]));
     if (!QTY.some(q => q[0] === st.qty)) st.qty = QTY[0][0];
     let h = '<div class="rv-mc"><label>Of <select id="rv-of">' + '<optgroup label="The centre of a body">' + bodies.map(b => opt('body:' + b, b.replace(/_/g, ' '))).join('') + '</optgroup>' +
       (marks.length ? '<optgroup label="A point of a body">' + marks.map(([i, m]) => opt('mark:' + i, m)).join('') + '</optgroup>' : '') +
@@ -3568,8 +3652,8 @@ const results = (function () {
       const k = { position: 'y', velocity: 'v', acceleration: 'a' }[st.qty];
       series = comps(i => K.observe(frameAt(st.frame, i), pointAt(i))[k], COMP.map(c => (k === 'y' ? 'y' : k === 'v' ? 'ẏ' : 'ÿ') + '_' + c));
       unit = { y: 'm', v: 'm/s', a: 'm/s²' }[k];
-      tt = { y: 'The place', v: 'The velocity', a: 'The acceleration' }[k] + ' of ' + who + ', from ' + fr;
-      cap = ground ? 'From the ground the frame changes nothing: these are the program\'s own ' + { y: 'places', v: 'velocities', a: 'accelerations' }[k] + '.' :
+      tt = { y: 'The position', v: 'The velocity', a: 'The acceleration' }[k] + ' of ' + who + ', from ' + fr;
+      cap = ground ? 'From the ground the frame changes nothing: these are the program\'s own ' + { y: 'positions', v: 'velocities', a: 'accelerations' }[k] + '.' :
         { y: 'y = R_Fᵀ (x − o_F).', v: 'ẏ = R_Fᵀ (ẋ − ȯ_F) − ω_F × y.', a: 'ÿ = R_Fᵀ (ẍ − ö_F) − 2 ω_F × ẏ − ω_F × (ω_F × y) − α_F × y: the frame\'s own acceleration, the Coriolis, centripetal and Euler terms.' }[k];
       // where every value lies within the resolution of the records, the band of that resolution
       let res = 0, inside = true;
@@ -3602,7 +3686,7 @@ const results = (function () {
         const Fh = frameBody ? K.bodyAlong(frameBody, dd, i, 0, frameX) : { o: [0, 0, 0], R: [[0, 0, 0], [0, 0, 0], [0, 0, 0]] };
         return xh && Fh ? K.observeAlong(F, Fh, p.x, xh.o) : [NaN, NaN, NaN];
       }, COMP.map(c => '∂y_' + c + '/∂' + dd));
-      unit = 'm per unit of ' + dd; tt = 'The tangent of the place of ' + who + ' along ' + dd + ', from ' + fr;
+      unit = 'm per unit of ' + dd; tt = 'The tangent of the position of ' + who + ' along ' + dd + ', from ' + fr;
       cap = 'y_h = R_Fᵀ (x_h − o_F,h) + (R_F,h)ᵀ (x − o_F), from the tangents of the bodies the program records: the derivative of each stored value along the design coordinate.';
     }
     byId('rv-mtitle').textContent = tt;
@@ -3634,6 +3718,7 @@ const results = (function () {
     } else {
       const mons = r.of('monitor');
       if (mons.length) parts.push(monitors(mons, fig, pickers)); else parts.push('<p class="body">This report has no monitors: the run was made with <code>monitors = no</code>.</p>');
+      parts.push(verification(r, mons));
     }
     box.innerHTML = parts.join('');
     plots.forEach(([id, spec]) => plot(id, spec));
@@ -3693,6 +3778,50 @@ const results = (function () {
       x.coordinates.map((c, i) => '<tr><td><code>' + esc(c) + '</code></td><td class="n">' + value(x.thickness[i]) + '</td></tr>').join('') + '</tbody></table></div>' +
       '<p class="body">The multiplier of each bound on ks, μ_ks: ' + (x.mu_ks || []).map(value).join(', ') + (x.mu_ks && x.mu_ks.every(v => v === 0) ? '; each is zero, so no bound on the stress is active at the design found.' : '.') + '</p>';
   }
+  // what kind of evidence each check is, and which checks have none yet
+  const MON_KIND = [
+    [/^shaft torque/, 'load', "Shaft torque (N m): the hub driver's rate of work divided by the hub's prescribed rate."],
+    [/^shaft power/, 'load', "Shaft power (W): the hub driver's rate of work."],
+    [/^shaft force/, 'load', "Shaft force x, y, z (N): the hub driver's force on the hub, in the ground's axes."],
+    [/^airframe force/, 'load', "Airframe force x, y, z (N): the force of every joint to the frame on the bodies, in the ground's axes."],
+    [/^drivers' power/, 'load', "Drivers' power (W): the rate of work of the four drivers, the hub's and the three push rods'."],
+    [/^pitch link/, 'load', "Pitch link at an azimuth (N): the pitch horn's force on the link, along the link's axis; tension positive."],
+    [/^servo/, 'load', "Servo at an azimuth (N): the driver's force on the push rod, along the shaft's axis."],
+    [/^virtual work on rates/, 'defect', "Virtual work on rates (W): the reactions' work per unit time on the part of the computed rate the conditions forbid, Σ λ·G(q_t − v); zero for an exact motion, of the integrator's order for a computed one. It is largest at the second instant, after the first step, which the march starts at a lower order: the program's note gives −8.28×10⁶, −4.15×10⁶, −2.08×10⁶, −1.04×10⁶ and −8.30×10⁵ W at 36, 72, 144, 288 and 360 steps a revolution (rigid blades, BDF(2)), halving as the step halves, a first-order start-up defect, not a failure."],
+    [/^virtual work on accelerations/, 'defect', "Virtual work on accelerations (W/s): the same on the part of the computed acceleration the conditions forbid, Σ λ·G(v_t − w); zero for an exact motion."],
+    [/^translation/, 'balance', "Translation x, y, z (N): the virtual work of a unit translation of every body, the momentum's rate less gravity less the frame's force; zero by the form of the equations, to the solve's tolerance, with every blade rigid. With a flexible blade it does not balance by construction: a beam's momentum is an integral over its span, which the monitor, evaluated at points, omits."],
+  ];
+  const monKind = n => (MON_KIND.find(([re]) => re.test(n)) || [null, '', ''])
+  function startupNote(m) {
+    const v = (m.values || []).map(Math.abs);
+    if (v.length < 4) return '';
+    let k = 0; v.forEach((x, i) => { if (x > v[k]) k = i; });
+    const rest = v.filter((_, i) => i !== k).sort((p, q) => p - q), med = rest[Math.floor(rest.length / 2)];
+    if (!(v[k] > 100 * med) || k > 3) return '';
+    return '<li><b>' + esc(m.name) + '</b>: its extreme value, ' + (Math.abs(m.values[k]) >= 1e4 ? (m.values[k] < 0 ? '−' : '') + (+(Math.abs(m.values[k]) / Math.pow(10, Math.floor(Math.log10(Math.abs(m.values[k]))))).toPrecision(3)) + '×10' + sup(Math.floor(Math.log10(Math.abs(m.values[k])))) : num(m.values[k], 3)) + ' ' + esc(m.unit) + ', is at instant ' + k + ' (the first step' + (k === 1 ? '' : 's') + '), where the default start takes lower-order steps from the initial data; afterwards its median magnitude is ' + num(med, 3) + ' ' + esc(m.unit) + '. This is consistent with a start-up transient of the initial data. It is not by itself evidence of a solver error, and its cause is not established here.</li>';
+  }
+  function verification(r, mons) {
+    const m = r.march || {}, sens = r.of('sensitivity');
+    const mx = v => Array.isArray(v) ? Math.max(0, ...v.filter(finite).map(Math.abs)) : (finite(v) ? Math.abs(v) : null);
+    const hub = mx(m.hub_defect), elw = mx(m.energy_less_work), w = mx(m.drivers_work);
+    const relS = sens.filter(x => finite(x.ks_expansion) && finite(x.ks_reverse) && x.ks_expansion).map(x => Math.abs(x.ks_expansion - x.ks_reverse) / Math.abs(x.ks_expansion));
+    const B = (k, t) => '<span class="vb vb-' + k + '">' + t + '</span>';
+    const sci = (v, p) => v === 0 ? '0' : (() => { const e = Math.floor(Math.log10(Math.abs(v))); return (+(v / Math.pow(10, e)).toPrecision(p || 3)) + '×10' + sup(e); })();
+    const rows = [
+      ['Constraint residual', "hub drive: max |ε₃ − sin(Ωt/2)|", hub !== null ? num(hub, 3) : '—', hub !== null ? B('done', 'recorded') : B('pend', 'not in this report')],
+      ['Balance check', "joint-pair forces and momentum balance, relative to the frame's largest force", finite(m.balance) ? num(m.balance, 3) : '—', finite(m.balance) ? B('done', 'recorded') : B('pend', 'rigid runs only')],
+      ['Balance check', 'translation x, y, z monitors (N)' + (/^rigid(,\s*rigid)*$/.test(String(m.models || '')) ? '' : '; with a flexible blade they do not balance by construction (see the definitions)'), mons.some(x => /^translation/.test(x.name)) ? num(Math.max(...mons.filter(x => /^translation/.test(x.name)).map(x => Math.max(Math.abs(x.least), Math.abs(x.greatest)))), 3) + ' N' : '—', mons.some(x => /^translation/.test(x.name)) ? B('done', 'recorded') : B('pend', 'not in this report')],
+      ['Energy / work', "max |E − E(0) − W| (J), against max |W|", elw !== null ? sci(elw) + ' J vs ' + sci(w) + ' J' : '—', elw !== null ? B('part', 'one step size only') : B('pend', 'no evidence')],
+      ['Transformation consistency', 'frame-of-observation checks (see the frames section below)', 'below 7.8×10⁻¹²', B('done', 'rigid recorded run')],
+      ['Discretization error', 'refinement in step size or mesh, observed order', '—', B('pend', 'pending')],
+      ['Sensitivity verification', 'ks: expansion vs reverse sweep, relative difference', relS.length ? num(Math.max(...relS), 2) : '—', relS.length ? B('part', 'two methods agree; finite differences pending') : B('pend', 'pending')],
+    ];
+    let h = '<h3>Verification status</h3><p class="body">Each check is listed by what it is evidence of. A small constraint residual or balance defect shows that the discrete equations are satisfied. It does not measure the discretization error, and it does not verify the derivatives.</p>';
+    h += '<div class="scroll"><table class="t ver"><thead><tr><th>Kind</th><th>Quantity</th><th class="n">This report</th><th>Status</th></tr></thead><tbody>' + rows.map(x => '<tr><td>' + x[0] + '</td><td>' + x[1] + '</td><td class="n">' + x[2] + '</td><td>' + x[3] + '</td></tr>').join('') + '</tbody></table></div>';
+    const notes = mons.map(startupNote).filter(Boolean);
+    if (mons.length) h += '<h3>Monitor definitions</h3><ul class="list">' + [...new Set(mons.map(x => monKind(x.name)[2]).filter(Boolean))].map(t => '<li>' + esc(t) + '</li>').join('') + notes.join('') + '<li>Least and greatest are taken over the instants of the report; "at" is the hub angle ψ at which each occurs.</li></ul>';
+    return h;
+  }
   function monitors(mons, fig, pickers) {
     const name = 'mon-' + (figures + 1), a = angles();
     const x = a ? azimuthAxis(a) : { label: 'instant', name: 'instant', fmt: v => String(v) };
@@ -3731,7 +3860,7 @@ const results = (function () {
   // ---------------- the runs ----------------
   function choose(k) {
     if (st.playing) pause();
-    st.run = k; st.report = 0; st.t = 0; st.scale = 0; st.blade = 0; st.of = '';
+    st.run = k; st.report = 0; st.t = 0; st.scale = 0; st.blade = 0; st.of = ''; if (typeof struct !== 'undefined') struct.example = false;
     fill();
     draw();
   }
@@ -3786,7 +3915,7 @@ const results = (function () {
   const byId = id => document.getElementById(id);
   const RECORDED_SCHEMA = JSON.parse(byId('rotor-schema').textContent);
   const RECORDED_RUNS = JSON.parse(byId('rotor-recorded').textContent);
-  const GROUPS = [['blades', 'The blades'], ['scenarios', 'The drivers and scenarios'], ['march', 'The march'],
+  const GROUPS = [['blades', 'The blades'], ['scenarios', 'The drivers and scenarios'], ['march', 'Time integration (the march)'],
     ['material', 'The material of the blades'], ['functions', 'The stress and its smooth maximum'], ['design', 'The design'],
     ['solver', 'The solver of each block'], ['output', 'The output']];
   // the march's intervals: the first named bare, the k-th with the suffix _k
@@ -3826,12 +3955,15 @@ const results = (function () {
   }
   // whether one blade at least is flexible, where the shape functions and the stress have a meaning
   const anyFlexible = () => Object.keys(setup).some(n => /^blade_\d+$/.test(n) && setup[n] && setup[n] !== 'rigid');
+  // the thickness is declared closed at 0 while its meaning asks for each value above zero: shown, not resolved here
+  const thicknessWarning = () => Array.isArray(setup.thickness) && setup.thickness.some(p => Array.isArray(p) && p[0] === 0)
+    ? item('warn', 'A thickness of 0 passes the declared bound [0, ∞) but contradicts the entry\'s meaning (each value above zero). Whether the service or the program accepts 0 has not been verified.') : '';
   function boundsText(e) {
     if (e.kind === 'choice') return e.choices.join(' | ');
     if (e.kind === 'text') return 'text';
     if (e.kind === 'points') {
       const c = e.low.map((lo, i) => '[' + boundText(lo) + ', ' + boundText(e.high[i]) + (e.high[i] === Number.MAX_VALUE ? ')' : ']')).join(' × ');
-      return e.least + ' to ' + e.most + ' points, each in ' + c;
+      return e.least + ' to ' + e.most + ' points, each in ' + c + (e.name === 'thickness' && e.low[0] === 0 && /above zero/.test(e.meaning || '') ? ' as declared; the meaning requires > 0 (unresolved)' : '');
     }
     const lo = 'low' in e ? (e.open_low ? '(' : '[') + boundText(e.low) : '(−∞';
     const hi = 'high' in e ? boundText(e.high) + (e.open_high ? ')' : ']') : '∞)';
@@ -4196,7 +4328,7 @@ const results = (function () {
     renderIntervals();
   }
   let shownGroups = [], activeGroup = (() => { try { return localStorage.getItem(KEY + '-group') || 'blades'; } catch (e) { return 'blades'; } })();
-  const GROUP_SHORT = { blades: 'Blades', scenarios: 'Drivers and scenarios', march: 'Time march', material: 'Material', functions: 'Stress', design: 'Design', solver: 'Solver', output: 'Output' };
+  const GROUP_SHORT = { blades: 'Blades', scenarios: 'Drivers and scenarios', march: 'Time integration', material: 'Material', functions: 'Stress', design: 'Design', solver: 'Solver', output: 'Output' };
   function showGroup(g) {
     if (!g) return;
     activeGroup = g;
@@ -4414,14 +4546,14 @@ const results = (function () {
     showGroup(shownGroups.includes(activeGroup) ? activeGroup : shownGroups[0]);
     if (!document.getElementById('panel-overview').hidden) document.dispatchEvent(new CustomEvent('overview-shown'));
     try { localStorage.setItem(STORE, JSON.stringify(setup)); } catch (e) { /* storage unavailable */ }
-    byId('setup-file').textContent = setupFile();
+    byId('setup-file').innerHTML = setupFile().split('\n').map(line => { const nm = line.split(' = ')[0], e = entryOf(nm); return e && !applies(e) ? '<span class="na" title="does not apply under the current choices; written at its declared default">' + esc(line) + '</span>' : esc(line); }).join('\n');
     const dgSpeed = byId('dg-speed');
     if (dgSpeed && finite(setup.speed)) dgSpeed.textContent = 'driver: ' + boundText(setup.speed) + ' rad/s about z';
     byId('run-state').innerHTML = list.length ? list.map(([, t]) => item('bad', t)).join('') :
-      item('good', 'The setup is ready. Press Run to send it; the service writes the file below from it.');
+      item('good', 'The setup is valid against the declaration.') + thicknessWarning();
     const st = byId('setup-state');
     st.innerHTML = '<b>Setup</b>: ' + (list.length ? '<span class="mark bad" aria-hidden="true">✗</span>' + list.length + (list.length === 1 ? ' problem' : ' problems')
-      : '<span class="mark good" aria-hidden="true">✓</span>ready to run');
+      : '<span class="mark good" aria-hidden="true">✓</span>valid');
     // Post-processing's reference run: four rigid blades of thickness 0.02 m, the collective scenario alone, one revolution of 360 steps by bdf(2)
     const pd = byId('post-diff');
     if (pd) {
@@ -4547,7 +4679,7 @@ const results = (function () {
   // the recorded runs, each a run of Results
   function recorded() {
     RECORDED_RUNS.forEach(r => results.add({ short: 'Recorded: ' + r.short, label: r.label, setup: r.setup, found: r.rotor, tail: r.tail,
-      note: '<b>A run recorded in this page</b> by the program of commit 3531cc9: ' + esc(r.label) + '. <details><summary>Its setup</summary><pre class="code">' + esc(r.setup) + '</pre></details>' }, false));
+      note: '<b>A run recorded in this page</b>: ' + esc(r.label) + '. <details><summary>Technical details: program version and setup</summary><p class="hint">Program of commit <code>3531cc9</code>.</p><pre class="code">' + esc(r.setup) + '</pre></details>' }, false));
   }
 
   // ---- the connector ----
@@ -4590,16 +4722,34 @@ const results = (function () {
       'The run\'s state reached this page through the same connector a moment before, so reconnecting is not the cure. The likeliest cause is the size of the results: each body and each joint is recorded at every instant, and the results of four rigid blades over a revolution of 360 steps weigh about 1.7 MB as the connector sends them. ' +
       'A run of fewer steps has smaller results, and the records of this run are whole on the service\'s machine, in runs/' + s.id + '/rotorcraft_dynamics.jsonl.';
   }
+  let conn = 'checking';
+  function connChip(state, text) {
+    conn = state;
+    const c = byId('conn-chip');
+    if (c) { c.innerHTML = '<b>Connector</b>: ' + text; c.classList.toggle('off', state !== 'available'); }
+    const pv = byId('prov-installed');
+    if (pv && state === 'available' && schema.installed) pv.textContent = 'installed ' + schema.installed;
+  }
   function sync() {
     const running = current && current.state === 'running';
-    button.disabled = !mcp || starting || running || problems().length > 0;
+    const np = problems().length;
+    button.disabled = !mcp || starting || running || np > 0;
     stopper.hidden = !(running && current.program === PROGRAM);
+    const why = [];
+    if (!mcp) why.push('the Rotorcraft connector is not reachable from this view. Open the page in claude.ai with a connector named Rotorcraft connected (Guide → Getting started)');
+    else if (conn === 'error') why.push('the connector answered with an error (see the note beside Run)');
+    if (starting) why.push('a run is being started');
+    if (running) why.push('run ' + current.id + ' is in progress; the service runs one at a time. Stop it, or wait');
+    if (np) why.push('the setup has ' + np + (np === 1 ? ' problem' : ' problems') + ', listed above; fix ' + (np === 1 ? 'it' : 'them') + ' in Setup');
+    const w = byId('run-why');
+    if (w) w.innerHTML = button.disabled && why.length ? '<b>Run is disabled</b>: ' + why.map(esc).join('; ') + '.' : '';
+    button.title = button.disabled && why.length ? 'Disabled: ' + why[0] : 'Start a run with the values of Setup';
   }
   function showStatus(s) {
     current = s;
     sync();
     const chip = byId('run-chip');
-    if (chip) chip.textContent = !s || s.state === 'none' || s.program !== PROGRAM ? '' : s.state === 'running' ? 'Run ' + s.id + ' is running' : 'Run ' + s.id + ': ' + s.state;
+    if (chip) { chip.innerHTML = '<b>Run</b>: ' + (!s || s.state === 'none' ? 'none yet' : s.program !== PROGRAM ? 'last run was of another program' : s.state === 'running' ? s.id + ' running' : s.id + ' ' + s.state); chip.classList.toggle('off', !s || s.state === 'none'); }
     if (!s || s.state === 'none') { bar.hidden = true; return; }
     if (s.program !== PROGRAM) {
       bar.hidden = true;
@@ -4644,11 +4794,13 @@ const results = (function () {
         }
         shown = s.id;
         const written = r.arguments ? Object.entries(r.arguments).map(([k, v]) => k + ' = ' + (Array.isArray(v) ? v.map(p => p.join(' ')).join(', ') : v)).join('\n') : '';
+        const disc = r.arguments && Array.isArray(r.arguments.intervals) ? r.arguments.intervals.map(v => v[0] + '(' + v[1] + '), ' + v[2] + ' rev × ' + v[3] + ' steps').join('; ') : '';
+        const prov = ' <span class="hint">Executable installed ' + esc(r.installed || s.installed || 'at a time not stated') + (disc ? '; time integration: ' + esc(disc) : '') + '.</span>';
         const intro = '<p class="body">Run <code>' + esc(r.id) + '</code> of the service: ' + group(r.instants) + ' instants a scenario, ' +
           (r.scenarios || []).map(esc).join(', ') + (r.optimizing ? ', with the design iteration' : '') + '. ' + esc(STATES[r.state] || '') + '</p>';
         const checked = written ? '<details><summary>Its setup, as the service checked it</summary><pre class="code">' + esc(written) + '</pre></details>' : '';
         report(r[PROGRAM] || {}, r.tail, intro + checked, { id: r.id, service: true, short: 'Run ' + r.id + ' of the service', label: 'run ' + r.id, found: r[PROGRAM] || {}, tail: r.tail,
-          note: '<b>Run <code>' + esc(r.id) + '</code> of the service</b>, read through the Rotorcraft connector: ' + group(r.instants) + ' instants a scenario. ' + checked });
+          note: '<b>Run <code>' + esc(r.id) + '</code> of the service</b>, read through the Rotorcraft connector: ' + group(r.instants) + ' instants a scenario.' + prov + ' ' + checked });
       }
     } catch (e) {
       runNote.textContent = failure(e);
@@ -4691,10 +4843,13 @@ const results = (function () {
     try { mcp = window.claude && typeof window.claude.use === 'function' ? await window.claude.use('mcp') : null; }
     catch (e) { mcp = null; }
     if (!mcp) {
-      runNote.textContent = 'This view cannot reach the ' + SERVER + ' connector. Open the page in claude.ai to run the program; Setup shows the recorded declaration, and Results the recorded runs.';
+      runNote.textContent = 'This view cannot reach the ' + SERVER + ' connector. Setup shows the recorded declaration, and Results the recorded runs.';
+      connChip('unavailable', 'offline');
+      const rc = byId('run-chip'); if (rc) rc.innerHTML = '<b>Run</b>: unknown';
       sync();
       return;
     }
+    connChip('checking', 'connecting…');
     sync();
     try {
       const d = await call('program_setup', { program: PROGRAM });
@@ -4703,8 +4858,11 @@ const results = (function () {
       build();
       byId('decl-source').textContent = 'the program installed on the machine, read through the service; installed ' + (d.installed || '');
       byId('hdr-installed').textContent = 'the program installed on the machine, its entries read through the service when this page opened; installed ' + (d.installed || 'at a time the service did not state');
+      connChip('available', 'available');
     } catch (e) {
       runNote.textContent = failure(e);
+      connChip('error', 'error');
+      sync();
       return;
     }
     runNote.textContent = 'Reading the service\'s last run…';

@@ -71,6 +71,7 @@
 
 module operation_residual_operator
 
+  use operation_execution, only : execution_workspace
   use util_precision                    , only : dp
   use operation_action                  , only : operation, contract, variation
   use operation_action                  , only : binding, bound_real_vector, bound_on
@@ -530,11 +531,13 @@ contains
 
     if (rule % num_multipliers() == 0) then
        laws = [rule]
+       call laws(1) % prepare_execution()
        return
     end if
     allocate(laws(rule % num_multipliers()))
     do j = 1, rule % num_multipliers()
        laws(j) = euler_lagrange(rule, j)
+       call laws(j) % prepare_execution()
     end do
 
   end function stationarities
@@ -674,6 +677,9 @@ contains
              error stop trim(message)
           end if
           this % rules(1:this % laws) = laws
+          do j = 1, this % laws
+             call this % rules(j) % prepare_execution()
+          end do
        else
           this % rules(1:this % laws) = stationarities(rule)
        end if
@@ -1979,6 +1985,7 @@ contains
 
     class(point_residual)   , intent(in)  :: this
     type(binding)           , intent(in)  :: inputs(:)
+    type(execution_workspace) :: workspace
     real(dp)                , intent(in)  :: x(:)
     real(dp), allocatable   , intent(out) :: governing(:,:)
 
@@ -1992,8 +1999,8 @@ contains
     allocate(governing(size(this % at), this % laws))
     do j = 1, this % laws
        do p = 1, size(this % at)
-          governing(p, j) = this % rules(j) % value_on(xs((p - 1) * deg + 1:p * deg), &
-               & nu((p - 1) * nd + 1:p * nd), this % point_positions(:, p))
+          call this % rules(j) % value_into(xs((p - 1) * deg + 1:p * deg), &
+               & nu((p - 1) * nd + 1:p * nd), governing(p,j), workspace, this % point_positions(:, p))
        end do
     end do
 
@@ -2011,6 +2018,7 @@ contains
 
     class(point_residual)   , intent(in)  :: this
     type(binding)           , intent(in)  :: inputs(:)
+    type(execution_workspace) :: workspace
     real(dp)                , intent(in)  :: x(:)
     real(dp), allocatable   , intent(out) :: governing(:,:)
 
@@ -2041,10 +2049,11 @@ contains
           k = j
           coordinates = this % rules(k) % num_position_coordinates()
           if (coordinates > 0) then
-             governing(s, j) = this % rules(k) % value_on(xs((s - 1) * width + 1:s * width), &
-                  & ns((s - 1) * nd + 1:s * nd), this % site_positions(1:coordinates, s))
+             call this % rules(k) % value_into(xs((s - 1) * width + 1:s * width), &
+                  & ns((s - 1) * nd + 1:s * nd), governing(s,j), workspace, this % site_positions(1:coordinates, s))
           else
-             governing(s, j) = this % rules(k) % value_on(xs((s - 1) * width + 1:s * width), ns((s - 1) * nd + 1:s * nd))
+             call this % rules(k) % value_into(xs((s - 1) * width + 1:s * width), ns((s - 1) * nd + 1:s * nd), &
+         & governing(s,j), workspace)
           end if
        end do
     end do
@@ -2381,6 +2390,7 @@ contains
     type(binding)           , intent(in)  :: inputs(:)
     integer                 , intent(in)  :: which
     integer , allocatable   , intent(out) :: rows(:), columns(:)
+    type(execution_workspace) :: workspace
     real(dp), allocatable   , intent(out) :: weights(:)
     logical                 , intent(out) :: jacobian_defined
 
@@ -2432,7 +2442,7 @@ contains
           if (is_fixed(this % at(p) + this % primary(j) + 1)) cycle
           if (.not. this % stated_at(p)) cycle
           call this % rules(j) % gradient_at(xs((p - 1) * deg + 1:p * deg), &
-               & nu((p - 1) * this % designs + 1:p * this % designs), value, g, this % point_positions(:, p))
+               & nu((p - 1) * this % designs + 1:p * this % designs), value, g, this % point_positions(:, p), workspace=workspace)
           call place(reads)
        end do
     end do
@@ -3787,6 +3797,7 @@ contains
   subroutine projected_triples(this, x, nu, is_fixed, r, c, w, num_triples)
 
     class(point_residual)   , intent(in)    :: this
+    type(execution_workspace) :: workspace
     real(dp)                , intent(in)    :: x(:), nu(:)
     logical                 , intent(in)    :: is_fixed(:)
     integer                 , intent(inout) :: r(:), c(:)
@@ -3889,7 +3900,7 @@ contains
               if (.not. tested_at(el, d, q, e)) cycle
               call this % rules(j) % read_components(reads)
               call this % rules(j) % gradient_at(xs((s - 1) * width + 1:s * width), &
-                   & ns((s - 1) * nd + 1:s * nd), value, g, this % site_positions(:, s))
+                   & ns((s - 1) * nd + 1:s * nd), value, g, this % site_positions(:, s), workspace=workspace)
               do i = 1, nodes
                  do k = 0, nk - 1
                     tau = el % test(d, k, i, q, e)

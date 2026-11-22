@@ -84,15 +84,13 @@
 ! multiplies, the same numbers without the vertices of the other
 ! laws.
 !
-! The partials. The rule is evaluated over derivative_terms by one
-! loop over the vertices, so the value and every mixed partial in the
-! directions requested come from one pass and are exact; nothing is
-! differentiated symbolically. A variation may name either argument,
-! so the partials in the state, in the design and the mixed partials
-! all come from one path and to any degree. A Newton block requires
-! the partials in the state as a row of numbers, which is one call per
-! degree with a direction that is one at that degree and zero
-! elsewhere.
+! The partials. Construction can differentiate expressions symbolically.
+! Numerical evaluation uses operation_execution: one forward pass for
+! values, a reverse pass for every component of a gradient, and the
+! derivative_terms algebra for contracted higher partials. Preparation
+! shares identical numerical vertices without rewriting the symbolic
+! tree. Cached plans are invalidated whenever the tuple domain changes;
+! each call or batch supplies its own reusable execution workspace.
 !
 ! What is rejected. A derivative of anything but the unknown, or of
 ! negative degree; a state whose extent is not the points times the
@@ -106,6 +104,28 @@
 
 module operation_expression
 
+  use operation_execution, only : execution_plan, execution_workspace, cpu_backend, cpu_values, cpu_gradient, cpu_terms
+  use operation_execution, only : EXEC_VERTEX_LEAF
+  use operation_execution, only : EXEC_VERTEX_CONSTANT
+  use operation_execution, only : EXEC_VERTEX_SUM
+  use operation_execution, only : EXEC_VERTEX_DIFFERENCE
+  use operation_execution, only : EXEC_VERTEX_PRODUCT
+  use operation_execution, only : EXEC_VERTEX_QUOTIENT
+  use operation_execution, only : EXEC_VERTEX_INTEGER_POWER
+  use operation_execution, only : EXEC_VERTEX_REAL_POWER
+  use operation_execution, only : EXEC_VERTEX_FUNCTION
+  use operation_execution, only : EXEC_VERTEX_DERIVATIVE
+  use operation_execution, only : EXEC_ARGUMENT_STATE
+  use operation_execution, only : EXEC_ARGUMENT_DESIGN
+  use operation_execution, only : EXEC_ARGUMENT_MULTIPLIER
+  use operation_execution, only : EXEC_ARGUMENT_COORDINATE
+  use operation_execution, only : EXEC_SINE
+  use operation_execution, only : EXEC_COSINE
+  use operation_execution, only : EXEC_EXPONENTIAL
+  use operation_execution, only : EXEC_LOGARITHM
+  use operation_execution, only : EXEC_SQUARE_ROOT
+  use operation_execution, only : EXEC_UNIT_STEP
+  use operation_execution, only : EXEC_POSITIVE_PART
   use util_precision       , only : dp
   use operation_action     , only : operation, variation, contract
   use operation_action     , only : binding, seeded_argument, emit_real, bound_real_vector
@@ -113,8 +133,7 @@ module operation_expression
   use view_directed        , only : directed_graph
   use field_calculus       , only : field
   use util_derivative_terms, only : derivative_terms, mixed_partial, max_subset_width
-  use util_derivative_terms, only : partial, extended_terms, product_terms, quotient_terms
-  use util_derivative_terms, only : integer_power_terms, function_terms, derivative_table
+  use util_derivative_terms, only : partial
 
   implicit none
 
@@ -130,18 +149,18 @@ module operation_expression
   public :: sin, cos, exp, log, sqrt, heaviside, max
 
   ! The vertex kinds
-  integer, parameter, public :: VERTEX_LEAF          = 1
-  integer, parameter, public :: VERTEX_CONSTANT      = 2
-  integer, parameter, public :: VERTEX_SUM           = 3
-  integer, parameter, public :: VERTEX_DIFFERENCE    = 4
-  integer, parameter, public :: VERTEX_PRODUCT       = 5
-  integer, parameter, public :: VERTEX_QUOTIENT      = 6
-  integer, parameter, public :: VERTEX_INTEGER_POWER = 7
-  integer, parameter, public :: VERTEX_REAL_POWER    = 8
-  integer, parameter, public :: VERTEX_FUNCTION      = 9
+  integer, parameter, public :: VERTEX_LEAF          = EXEC_VERTEX_LEAF
+  integer, parameter, public :: VERTEX_CONSTANT      = EXEC_VERTEX_CONSTANT
+  integer, parameter, public :: VERTEX_SUM           = EXEC_VERTEX_SUM
+  integer, parameter, public :: VERTEX_DIFFERENCE    = EXEC_VERTEX_DIFFERENCE
+  integer, parameter, public :: VERTEX_PRODUCT       = EXEC_VERTEX_PRODUCT
+  integer, parameter, public :: VERTEX_QUOTIENT      = EXEC_VERTEX_QUOTIENT
+  integer, parameter, public :: VERTEX_INTEGER_POWER = EXEC_VERTEX_INTEGER_POWER
+  integer, parameter, public :: VERTEX_REAL_POWER    = EXEC_VERTEX_REAL_POWER
+  integer, parameter, public :: VERTEX_FUNCTION      = EXEC_VERTEX_FUNCTION
   ! the derivative of the vertex read, of an order along a coordinate:
   ! an operator, replaced by jet components before the law is evaluated
-  integer, parameter, public :: VERTEX_DERIVATIVE    = 10
+  integer, parameter, public :: VERTEX_DERIVATIVE    = EXEC_VERTEX_DERIVATIVE
 
   ! The coordinate a derivative follows, named by its place among the
   ! coordinates the state is declared over. One is the first declared;
@@ -155,10 +174,10 @@ module operation_expression
   ! The arguments a leaf reads, in the operation's order; a multiplier
   ! is read from no argument, and a coordinate from the position of
   ! the point, and the position names each
-  integer, parameter, public :: ARGUMENT_STATE      = 1
-  integer, parameter, public :: ARGUMENT_DESIGN     = 2
-  integer, parameter, public :: ARGUMENT_MULTIPLIER = 3
-  integer, parameter, public :: ARGUMENT_COORDINATE = 4
+  integer, parameter, public :: ARGUMENT_STATE      = EXEC_ARGUMENT_STATE
+  integer, parameter, public :: ARGUMENT_DESIGN     = EXEC_ARGUMENT_DESIGN
+  integer, parameter, public :: ARGUMENT_MULTIPLIER = EXEC_ARGUMENT_MULTIPLIER
+  integer, parameter, public :: ARGUMENT_COORDINATE = EXEC_ARGUMENT_COORDINATE
 
   ! The elementary functions. The step H(a), one where a >= 0 and zero
   ! elsewhere, is of a function of the coordinates alone: its
@@ -169,13 +188,13 @@ module operation_expression
   ! second derivative zero, the measure at a = 0 omitted, as for a
   ! piecewise linear function. All but the step are tabulated with the
   ! jets (util_derivative_terms), which reads the same codes.
-  integer, parameter, public :: SINE        = 1
-  integer, parameter, public :: COSINE      = 2
-  integer, parameter, public :: EXPONENTIAL = 3
-  integer, parameter, public :: LOGARITHM   = 4
-  integer, parameter, public :: SQUARE_ROOT = 5
-  integer, parameter, public :: UNIT_STEP   = 6
-  integer, parameter, public :: POSITIVE_PART = 7
+  integer, parameter, public :: SINE        = EXEC_SINE
+  integer, parameter, public :: COSINE      = EXEC_COSINE
+  integer, parameter, public :: EXPONENTIAL = EXEC_EXPONENTIAL
+  integer, parameter, public :: LOGARITHM   = EXEC_LOGARITHM
+  integer, parameter, public :: SQUARE_ROOT = EXEC_SQUARE_ROOT
+  integer, parameter, public :: UNIT_STEP   = EXEC_UNIT_STEP
+  integer, parameter, public :: POSITIVE_PART = EXEC_POSITIVE_PART
 
   !-------------------------------------------------------------------!
   ! Type that models one vertex as a value, for a view: the kind, the
@@ -233,6 +252,8 @@ module operation_expression
      ! leaf reads, formed with the domain; -1 for any other vertex
      integer , allocatable, private :: leaf_component(:)
 
+     type(execution_plan), allocatable, private :: prepared
+
      ! The vertex table, one entry per vertex in evaluation order
      integer , allocatable, private :: kind(:)
      integer , allocatable, private :: first(:), second(:)    ! the vertices read; 0 if none
@@ -258,7 +279,9 @@ module operation_expression
      procedure :: value_at
      procedure :: gradient_at
      procedure :: value_on
-     procedure, private :: values_over
+     procedure :: prepare_execution
+     procedure :: execution
+     procedure :: value_into
 
      ! The queries of the leaves, the tuple and the domain
      procedure :: reads_state
@@ -1969,6 +1992,7 @@ contains
     integer, allocatable        :: offset(:)
     integer                     :: f, i
 
+    if (allocated(this % prepared)) deallocate(this % prepared)
     this % cross_set = cross_indices_of(this % degrees, this % cross_degree)
     allocate(offset(this % fields + 1))
     offset(1) = 0
@@ -2405,6 +2429,8 @@ contains
     type(derivative_terms)                       :: r
 
     integer :: n
+    type(cpu_backend) :: cpu
+    type(execution_workspace) :: workspace
 
     if (size(q) /= this % num_components()) then
        error stop 'operation_expression: the point does not store one component per law component'
@@ -2417,6 +2443,10 @@ contains
     ! a multiplier, read from no input, is zero, and the varied one
     ! has one more direction, the highest, whose partial is returned
     ! over the caller's
+    if (allocated(this % prepared)) then
+       call cpu % terms(this % prepared,q,nu,workspace,r,position)
+       return
+    end if
     n = nu(1) % num_directions()
     if (size(q) > 0) n = max(n, q(0) % num_directions())
     if (this % multipliers > 0 .and. this % varied > 0) n = n + 1
@@ -2437,15 +2467,15 @@ contains
     class(expression), intent(in) :: this
     real(dp)         , intent(in) :: position(:)
 
-    real(dp), allocatable :: q(:), v(:), dv(:)
+    real(dp), allocatable :: q(:)
+    type(execution_workspace) :: workspace
 
     if (this % reads_state()) then
        error stop 'operation_expression: value_at requires an expression of the coordinates alone, &
             &but the expression reads the state or a multiplier'
     end if
     allocate(q(0:this % num_components() - 1), source=0.0_dp)
-    call this % values_over(q, [0.0_dp], position, v, dv)
-    value_at = v(size(v))
+    call this % value_into(q, [0.0_dp], value_at, workspace, position)
 
   end function value_at
 
@@ -2459,97 +2489,42 @@ contains
   ! arithmetic of evaluated_over reads the same leaves.
   !===================================================================!
 
-  pure subroutine values_over(this, q, nu, position, v, dv)
+  subroutine prepare_execution(this)
+    class(expression), intent(inout) :: this
+    type(execution_plan) :: plan
+    if (allocated(this % prepared)) return
+    ! Build before allocating the cache: the execution reader checks that
+    ! cache, so it must not observe an allocated but unformed left side.
+    plan = this % execution()
+    allocate(this % prepared,source=plan)
+  end subroutine
 
-    class(expression)    , intent(in)           :: this
-    real(dp)             , intent(in)           :: q(0:)
-    real(dp)             , intent(in)           :: nu(:)
-    real(dp)             , intent(in), optional :: position(:)
-    real(dp), allocatable, intent(out)          :: v(:), dv(:)
-
-    integer  :: i, at, f, s, n
-    real(dp) :: d, table(0:1)
-
-    if (size(nu) < this % designs) then
-       error stop 'operation_expression: the point does not store one value per design the law reads'
+  function execution(this) result(plan)
+    class(expression), intent(in) :: this
+    type(execution_plan) :: plan
+    if (allocated(this % prepared)) then
+       plan = this % prepared
+    else
+       plan = execution_plan(this % kind,this % first,this % second,this % position,this % field,this % order, &
+            this % coefficient,this % leaf_component,this % varied,this % designs,this % num_components())
     end if
-    allocate(v(this % num_vertices()), dv(this % num_vertices()))
-    dv = 0.0_dp
+  end function
 
-    do i = 1, this % num_vertices()
-       f = this % first(i)
-       s = this % second(i)
-       select case (this % kind(i))
-       case (VERTEX_LEAF)
-          if (this % position(i) == ARGUMENT_DESIGN) then
-             v(i) = nu(this % field(i))
-          else if (this % position(i) == ARGUMENT_COORDINATE) then
-             if (.not. present(position)) then
-                error stop 'operation_expression: the expression reads a coordinate, but no position was given'
-             end if
-             if (this % field(i) > size(position)) then
-                error stop 'operation_expression: the expression reads a coordinate the position does not have'
-             end if
-             v(i) = position(this % field(i))
-          else if (this % position(i) == ARGUMENT_MULTIPLIER) then
-             v(i) = 0.0_dp
-             if (this % field(i) == this % varied) dv(i) = 1.0_dp
-          else
-             at = this % leaf_at(i)
-             if (at > ubound(q, 1)) then
-                error stop 'operation_expression: the state does not store the component read, &
-                     &beyond the end of the stored tuple'
-             end if
-             v(i) = q(at)
-          end if
-       case (VERTEX_CONSTANT)
-          v(i) = this % coefficient(i)
-       case (VERTEX_SUM)
-          v(i)  = v(f) + v(s)
-          dv(i) = dv(f) + dv(s)
-       case (VERTEX_DIFFERENCE)
-          v(i)  = v(f) - v(s)
-          dv(i) = dv(f) - dv(s)
-       case (VERTEX_PRODUCT)
-          v(i)  = v(f) * v(s)
-          dv(i) = dv(f) * v(s) + v(f) * dv(s)
-       case (VERTEX_QUOTIENT)
-          v(i)  = v(f) / v(s)
-          dv(i) = (dv(f) - v(i) * dv(s)) / v(s)
-       case (VERTEX_INTEGER_POWER)
-          n = nint(this % coefficient(i))
-          v(i) = v(f) ** n
-          d = 0.0_dp
-          if (n /= 0) d = n * v(f) ** (n - 1)
-          dv(i) = d * dv(f)
-       case (VERTEX_REAL_POWER)
-          v(i)  = v(f) ** this % coefficient(i)
-          dv(i) = this % coefficient(i) * v(f) ** (this % coefficient(i) - 1.0_dp) * dv(f)
-       case (VERTEX_FUNCTION)
-          select case (this % order(i))
-          case (SINE, COSINE, EXPONENTIAL, LOGARITHM, SQUARE_ROOT, POSITIVE_PART)
-             table = derivative_table(this % order(i), v(f), 1)
-             v(i)  = table(0)
-             dv(i) = table(1) * dv(f)
-          case (UNIT_STEP)
-             if (dv(f) /= 0.0_dp) error stop 'operation_expression: a step is differentiated along a direction &
-                  &its argument reads, where its derivative is a measure'
-             v(i)  = merge(1.0_dp, 0.0_dp, v(f) >= 0.0_dp)
-             dv(i) = 0.0_dp
-          case default
-             error stop 'operation_expression: this vertex names a function that is not one of &
-                  &those defined'
-          end select
-       case (VERTEX_DERIVATIVE)
-          error stop 'operation_expression: a law with a derivative operator is evaluated only in its &
-               &jet form; jet_form replaces the operator by the jet components it denotes'
-       case default
-          error stop 'operation_expression: this vertex names a kind that is not one of those &
-               &defined'
-       end select
-    end do
-
-  end subroutine values_over
+  pure subroutine value_into(this, q, nu, value, workspace, position)
+    class(expression), intent(in) :: this
+    real(dp), intent(in) :: q(0:), nu(:)
+    real(dp), intent(out) :: value
+    type(execution_workspace), intent(inout) :: workspace
+    real(dp), intent(in), optional :: position(:)
+    type(cpu_backend) :: cpu
+    if (size(nu) < this % designs) error stop 'operation_expression: missing design values'
+    if (allocated(this % prepared)) then
+       call cpu % evaluate(this % prepared,q,nu,workspace,value,position)
+    else
+       call cpu_values(this % kind, this % first, this % second, this % position, this % field, this % order, &
+         & this % coefficient, this % leaf_component, this % varied, this % root(),q,nu,workspace,value,position)
+    end if
+  end subroutine value_into
 
   !===================================================================!
   ! Returns the rule's value on the real values of the state and the
@@ -2563,14 +2538,9 @@ contains
     real(dp)         , intent(in)           :: nu(:)
     real(dp)         , intent(in), optional :: position(:)
 
-    real(dp), allocatable :: v(:), dv(:)
+    type(execution_workspace) :: workspace
 
-    call this % values_over(q, nu, position, v, dv)
-    if (this % varied > 0) then
-       value = dv(size(v))
-    else
-       value = v(size(v))
-    end if
+    call this % value_into(q, nu, value, workspace, position)
 
   end function value_on
 
@@ -2598,7 +2568,7 @@ contains
   ! one direction per pass.
   !===================================================================!
 
-  pure subroutine gradient_at(this, q, nu, value, g, position, g_design, g_position)
+  pure subroutine gradient_at(this, q, nu, value, g, position, g_design, g_position, workspace)
 
     class(expression), intent(in)            :: this
     real(dp)         , intent(in)            :: q(0:)
@@ -2608,104 +2578,27 @@ contains
     real(dp)         , intent(in), optional  :: position(:)
     real(dp)         , intent(out), optional :: g_design(:), g_position(:)
 
-    real(dp), allocatable :: v(:), dv(:), a(:), da(:)
-    integer               :: i, f, s, at, n
-    real(dp)              :: d, dd, c, dc, table(0:2)
-
-    call this % values_over(q, nu, position, v, dv)
-    if (this % varied > 0) then
-       value = dv(size(v))
+    type(execution_workspace), intent(inout), optional :: workspace
+    type(execution_workspace) :: local
+    type(cpu_backend) :: cpu
+    if (size(nu) < this % designs) error stop 'operation_expression: missing design values'
+    if (present(workspace)) then
+       call evaluated(workspace,value,g,g_design,g_position)
     else
-       value = v(size(v))
+       call evaluated(local,value,g,g_design,g_position)
     end if
-
-    allocate(a(size(v)), da(size(v)), source=0.0_dp)
-    a(size(v)) = 1.0_dp
-    g = 0.0_dp
-    if (present(g_design)) g_design = 0.0_dp
-    if (present(g_position)) g_position = 0.0_dp
-
-    do i = this % num_vertices(), 1, -1
-       if (a(i) == 0.0_dp .and. da(i) == 0.0_dp) cycle
-       f = this % first(i)
-       s = this % second(i)
-       select case (this % kind(i))
-       case (VERTEX_LEAF)
-          if (this % position(i) == ARGUMENT_STATE) then
-             at = this % leaf_at(i)
-             if (this % varied > 0) then
-                g(at) = g(at) + da(i)
-             else
-                g(at) = g(at) + a(i)
-             end if
-          else if (this % position(i) == ARGUMENT_DESIGN .and. present(g_design)) then
-             ! the gradient in the design, by the same reverse pass
-             if (this % varied > 0) then
-                g_design(this % field(i)) = g_design(this % field(i)) + da(i)
-             else
-                g_design(this % field(i)) = g_design(this % field(i)) + a(i)
-             end if
-          else if (this % position(i) == ARGUMENT_COORDINATE .and. present(g_position)) then
-             ! the gradient in the coordinates, by the same reverse pass
-             if (this % varied > 0) then
-                g_position(this % field(i)) = g_position(this % field(i)) + da(i)
-             else
-                g_position(this % field(i)) = g_position(this % field(i)) + a(i)
-             end if
-          end if
-       case (VERTEX_CONSTANT)
-          continue
-       case (VERTEX_SUM)
-          a(f)  = a(f)  + a(i)
-          a(s)  = a(s)  + a(i)
-          da(f) = da(f) + da(i)
-          da(s) = da(s) + da(i)
-       case (VERTEX_DIFFERENCE)
-          a(f)  = a(f)  + a(i)
-          a(s)  = a(s)  - a(i)
-          da(f) = da(f) + da(i)
-          da(s) = da(s) - da(i)
-       case (VERTEX_PRODUCT)
-          a(f)  = a(f)  + a(i) * v(s)
-          da(f) = da(f) + da(i) * v(s) + a(i) * dv(s)
-          a(s)  = a(s)  + a(i) * v(f)
-          da(s) = da(s) + da(i) * v(f) + a(i) * dv(f)
-       case (VERTEX_QUOTIENT)
-          ! d(root)/d(first) = a / second, d(root)/d(second) = -a v / second
-          c  = 1.0_dp / v(s)
-          dc = -dv(s) * c * c
-          a(f)  = a(f)  + a(i) * c
-          da(f) = da(f) + da(i) * c + a(i) * dc
-          a(s)  = a(s)  - a(i) * v(i) * c
-          da(s) = da(s) - (da(i) * v(i) * c + a(i) * dv(i) * c + a(i) * v(i) * dc)
-       case (VERTEX_INTEGER_POWER)
-          n = nint(this % coefficient(i))
-          d  = 0.0_dp
-          dd = 0.0_dp
-          if (n /= 0) d = n * v(f) ** (n - 1)
-          if (n /= 0 .and. n /= 1) dd = n * (n - 1) * v(f) ** (n - 2) * dv(f)
-          a(f)  = a(f)  + a(i) * d
-          da(f) = da(f) + da(i) * d + a(i) * dd
-       case (VERTEX_REAL_POWER)
-          d  = this % coefficient(i) * v(f) ** (this % coefficient(i) - 1.0_dp)
-          dd = this % coefficient(i) * (this % coefficient(i) - 1.0_dp) * v(f) ** (this % coefficient(i) - 2.0_dp) * dv(f)
-          a(f)  = a(f)  + a(i) * d
-          da(f) = da(f) + da(i) * d + a(i) * dd
-       case (VERTEX_FUNCTION)
-          ! the first two derivatives of the function, from the table
-          ! the jets compose; the step, of the coordinates alone, has none
-          d  = 0.0_dp
-          dd = 0.0_dp
-          if (this % order(i) /= UNIT_STEP) then
-             table = derivative_table(this % order(i), v(f), 2)
-             d     = table(1)
-             dd    = table(2) * dv(f)
-          end if
-          a(f)  = a(f)  + a(i) * d
-          da(f) = da(f) + da(i) * d + a(i) * dd
-       end select
-    end do
-
+  contains
+    pure subroutine evaluated(work,value,g,g_design,g_position)
+      type(execution_workspace), intent(inout) :: work
+      real(dp), intent(out) :: value, g(0:)
+      real(dp), intent(out), optional :: g_design(:), g_position(:)
+      if (allocated(this % prepared)) then
+         call cpu % gradient(this % prepared,q,nu,work,value,g,position,g_design,g_position)
+      else
+         call cpu_gradient(this % kind, this % first, this % second, this % position, this % field, this % order, &
+         & this % coefficient, this % leaf_component, this % varied, this % root(),q,nu,work,value,g,position,g_design,g_position)
+      end if
+    end subroutine
   end subroutine gradient_at
 
   !===================================================================!
@@ -2808,82 +2701,9 @@ contains
     real(dp)              , intent(in), optional :: position(:)
     type(derivative_terms)                       :: r
 
-    real(dp), allocatable :: v(:,:)
-    integer               :: i, at, f, s
-
-    allocate(v(0:2**n - 1, this % num_vertices()))
-
-    do i = 1, this % num_vertices()
-       f = this % first(i)
-       s = this % second(i)
-       select case (this % kind(i))
-       case (VERTEX_LEAF)
-          select case (this % position(i))
-          case (ARGUMENT_DESIGN)
-             call extended_terms(nu(this % field(i)), v(:, i))
-          case (ARGUMENT_COORDINATE)
-             ! a coordinate is read from the position of the point,
-             ! which an evaluation without a position does not have
-             if (.not. present(position)) then
-                error stop 'operation_expression: the expression reads a coordinate, but no position was given'
-             end if
-             if (this % field(i) > size(position)) then
-                error stop 'operation_expression: the expression reads a coordinate the position does not have'
-             end if
-             v(:, i) = 0.0_dp
-             v(0, i) = position(this % field(i))
-          case (ARGUMENT_MULTIPLIER)
-             v(:, i) = 0.0_dp
-             if (this % field(i) == this % varied) v(2**(n - 1), i) = 1.0_dp
-          case default
-             ! the tuple lists every field's components together, the
-             ! components along time first, then along space
-             at = this % leaf_at(i)
-             if (at > ubound(q, 1)) then
-                error stop 'operation_expression: the state does not store the component read, &
-                     &beyond the end of the stored tuple'
-             end if
-             call extended_terms(q(at), v(:, i))
-          end select
-       case (VERTEX_CONSTANT)
-          v(:, i) = 0.0_dp
-          v(0, i) = this % coefficient(i)
-       case (VERTEX_SUM)
-          v(:, i) = v(:, f) + v(:, s)
-       case (VERTEX_DIFFERENCE)
-          v(:, i) = v(:, f) - v(:, s)
-       case (VERTEX_PRODUCT)
-          call product_terms(v(:, f), v(:, s), v(:, i))
-       case (VERTEX_QUOTIENT)
-          call quotient_terms(v(:, f), v(:, s), v(:, i))
-       case (VERTEX_INTEGER_POWER)
-          call integer_power_terms(v(:, f), nint(this % coefficient(i)), v(:, i))
-       case (VERTEX_REAL_POWER)
-          call function_terms(v(:, f), 0, v(:, i), exponent=this % coefficient(i))
-       case (VERTEX_FUNCTION)
-          select case (this % order(i))
-          case (SINE, COSINE, EXPONENTIAL, LOGARITHM, SQUARE_ROOT, POSITIVE_PART)
-             call function_terms(v(:, f), this % order(i), v(:, i))
-          case (UNIT_STEP)
-             if (any(v(1:, f) /= 0.0_dp)) error stop 'operation_expression: a step is differentiated along a &
-                  &direction its argument reads, where its derivative is a measure'
-             v(:, i) = 0.0_dp
-             v(0, i) = merge(1.0_dp, 0.0_dp, v(0, f) >= 0.0_dp)
-          case default
-             error stop 'operation_expression: this vertex names a function that is not one of &
-                  &those defined'
-          end select
-       case (VERTEX_DERIVATIVE)
-          error stop 'operation_expression: a law with a derivative operator is evaluated only in its &
-               &jet form; jet_form replaces the operator by the jet components it denotes'
-       case default
-          error stop 'operation_expression: this vertex names a kind that is not one of those &
-               &defined'
-       end select
-    end do
-
-    r = derivative_terms(v(:, this % num_vertices()))
-
+    type(execution_workspace) :: workspace
+    call cpu_terms(this % kind, this % first, this % second, this % position, this % field, this % order, &
+         & this % coefficient, this % leaf_component, this % varied, this % root(),q,nu,n,workspace,r,position)
   end function evaluated_over
 
   !===================================================================!

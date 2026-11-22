@@ -1,4 +1,5 @@
 program graph_execution
+  use prepared_execution_propositions, only : check_prepared_execution
   use util_precision, only : dp
   use operation_action, only : operation
   use operation_driver, only : driver, pairing, rule_graph, data_graph
@@ -25,6 +26,7 @@ program graph_execution
   call check_placed()
   call check_positions()
   call check_empty()
+  call check_prepared_execution(num_failures)
   if (num_failures /= 0) error stop 'graph execution checks failed'
   print *, 'All graph execution checks passed.'
 

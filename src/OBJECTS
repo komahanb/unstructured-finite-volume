@@ -33,6 +33,7 @@ view_directed_connectivity.o \
 view_directed_product.o \
 field_stored.o \
 operation_action.o \
+operation_execution.o \
 operation_expression.o \
 view_expression.o \
 operation_expansion.o \

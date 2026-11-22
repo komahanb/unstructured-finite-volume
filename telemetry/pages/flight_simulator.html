@@ -148,6 +148,12 @@ dl.gloss dd { margin: 0 0 4px; color: var(--ink-2); text-align: justify; hyphens
 .fig-ctl input[type=range] { flex: 1 1 160px; min-width: 0; }
 .fig-ctl .readout { font-size: 12.5px; }
 .guide .card { min-width: 0; }
+.part { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--rule); }
+.guide .span { grid-column: 1 / -1; }
+table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
+.card ul, .card ol { padding-left: 20px; }
+.card li { margin: 4px 0; }
+.eqn .no { white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 </style>
 
@@ -357,6 +363,77 @@ dl.gloss dd { margin: 0 0 4px; color: var(--ink-2); text-align: justify; hyphens
       <dl class="gloss">
         <dt>Elevator, ailerons, rudder</dt><dd>The controls of pitch, roll and yaw. Here each changes the lift coefficient of its surface by aτδ, on opposite sides for the ailerons.</dd>
       </dl>
+    </div>
+  </div>
+  <div class="part">
+    <h1>The equations, as the program solves them</h1>
+    <p class="lede">The flight is one rigid body, written as differential equations of the first order and algebraic laws: 36 unknowns at each instant and 36 equations to match. They are read from <code>mechanism % body</code> and <code>mechanism % virtual_work</code> in <code>multibody_dynamics.f90</code>, and from the laws of <code>flight_dynamics.f90</code>.</p>
+  </div>
+  <div class="guide">
+    <div class="card">
+      <h2>The unknowns</h2>
+      <div class="scroll"><table class="t left">
+        <thead><tr><th>Symbol</th><th>Count</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><span class="m" data-tex="q=(u,\eta,\varepsilon)">q = (u, η, ε)</span></td><td>7</td><td>the displacement of the centre of mass, and the Euler parameters of the rotation</td></tr>
+          <tr><td><span class="m" data-tex="v=(v_u,v_\eta,v_\varepsilon)">v</span></td><td>7</td><td>the rates of <span class="m" data-tex="q">q</span></td></tr>
+          <tr><td><span class="m" data-tex="a">a</span></td><td>7</td><td>the rates of <span class="m" data-tex="v">v</span></td></tr>
+          <tr><td><span class="m" data-tex="\lambda,\ \mu,\ \nu">λ, μ, ν</span></td><td>3</td><td>the reactions that keep <span class="m" data-tex="\eta^2+|\varepsilon|^2=1">η² + |ε|² = 1</span></td></tr>
+          <tr><td><span class="m" data-tex="V,\ \Omega">V, Ω</span></td><td>3 + 3</td><td>the airspeed and the turning rate, in the body's axes</td></tr>
+          <tr><td><span class="m" data-tex="F,\ M">F, M</span></td><td>3 + 3</td><td>the force and the moment of the air and the engine, in the body's axes</td></tr>
+        </tbody>
+      </table></div>
+      <figure class="fig">
+        <svg id="fig-incidence" role="img" aria-label="Which group of laws reads which group of unknowns"></svg>
+        <figcaption><b>Figure 10.</b> Which law reads which unknown. A row is a group of laws and a column a group of unknowns, each with its count. A filled cell means the laws of the row read the unknowns of the column, and a dark cell marks the unknowns the row determines. The rows and the columns both add up to 36. The diagonal is dark except at the norm (dashed): its rows read only <span class="m" data-tex="q,v,a">q, v, a</span>, and the reactions <span class="m" data-tex="\lambda,\mu,\nu">λ, μ, ν</span> are fixed through the rows that read them, as a pressure is fixed by the divergence it keeps at zero. Newton's method solves the whole square together at each instant.</figcaption>
+      </figure>
+    </div>
+    <div class="card">
+      <h2>The differential equations</h2>
+      <p>The states are <span class="m" data-tex="q">q</span> and <span class="m" data-tex="v">v</span>, fourteen in all. For each <span class="m" data-tex="k=1,\dots,7">k = 1, …, 7</span>:</p>
+      <div class="eqn"><div class="eq" data-tex="W_k\,(\dot q_k-v_k)+G_k\,\mu=0,"></div><span class="no">(8) kinematics</span></div>
+      <div class="eqn"><div class="eq" data-tex="W_k\,(\dot v_k-a_k)+G_k\,\nu=0,"></div><span class="no">(9) rates</span></div>
+      <div class="eqn"><div class="eq" data-tex="\frac{\partial L}{\partial q_k}-\frac{d}{dt}\frac{\partial L}{\partial v_k}+\lambda\,G_k+Q_k=0."></div><span class="no">(10) motion</span></div>
+      <p>The motion rows are the Euler–Lagrange equations with the virtual work of (6). Their terms:</p>
+      <ul>
+        <li><b>The Lagrangian</b> <span class="m" data-tex="L=T-V">L = T − V</span>, with <span class="m" data-tex="T=\tfrac12 m\,|v_u|^2+\tfrac12\,\omega^{\mathsf T}J\,\omega">T</span> and <span class="m" data-tex="V=-m\,g\cdot u">V = −m g·u</span>.</li>
+        <li><b>The angular velocity</b> in the body's axes, <span class="m" data-tex="\omega=2\,(\eta\,v_\varepsilon-v_\eta\,\varepsilon-\varepsilon\times v_\varepsilon)">ω = 2(η v_ε − v_η ε − ε × v_ε)</span>.</li>
+        <li><b>The norm's gradient</b> <span class="m" data-tex="G=\partial c/\partial q">G = ∂c/∂q</span>, where <span class="m" data-tex="c=\eta^2+|\varepsilon|^2-1">c = η² + |ε|² − 1</span>.</li>
+        <li><b>The weights</b> <span class="m" data-tex="W_k">W_k</span>: the mass <span class="m" data-tex="m">m</span> for the three rows of the displacement, and <span class="m" data-tex="4\,\mathrm{tr}(J)/3">4 tr(J)/3</span> for the four of the Euler parameters. They only scale the rows, so that each multiplier pairs with its row as work.</li>
+        <li><b>The generalized force of the load:</b> <span class="m" data-tex="Q_{1:3}=R\,F">Q_{1:3} = R F</span>, the force turned into the ground's axes, the columns of <span class="m" data-tex="R">R</span> being the body's axes; and <span class="m" data-tex="Q_{4:7}=M\cdot\partial\omega/\partial v_k=2\,E^{\mathsf T}M">Q_{4:7} = 2 Eᵀ M</span>.</li>
+      </ul>
+      <p>The rate <span class="m" data-tex="\tfrac{d}{dt}\,\partial L/\partial v_k">d/dt ∂L/∂v_k</span> is expanded in the accelerations <span class="m" data-tex="a">a</span>, so the motion rows are algebraic in <span class="m" data-tex="a">a</span>.</p>
+    </div>
+    <div class="card">
+      <h2>The algebraic laws</h2>
+      <p>Fifteen rows. First the norm of the Euler parameters, at three levels, which removes the index of the constraint:</p>
+      <div class="eqn"><div class="eq" data-tex="c=0,\qquad \dot c=G\cdot v=0,\qquad \ddot c=0."></div><span class="no">(11) norm</span></div>
+      <p>Then the airspeed and the turning rate in the body's axes, <span class="m" data-tex="i=1,2,3">i = 1, 2, 3</span>:</p>
+      <div class="eqn"><div class="eq" data-tex="V_i-(R\,e_i)\cdot v_u=0,\qquad \Omega_i-\omega_i(\eta,\varepsilon,v)=0."></div><span class="no">(12) airspeed, turning</span></div>
+      <p>Then the load, the force and its moment about the centre of mass:</p>
+      <div class="eqn"><div class="eq" data-tex="F-\Bigl[-\tfrac12\,\rho\,C_DA\,|V|\,V+T\,e_x+\sum_{\text{strips}} dF\bigl(V,\Omega,\delta(t)\bigr)\Bigr]=0,"></div><span class="no">(13) force</span></div>
+      <div class="eqn"><div class="eq" data-tex="M-\Bigl[(x_e-c_m)\times T\,e_x+\sum_{\text{strips}} r\times dF\Bigr]=0."></div><span class="no">(14) moment</span></div>
+      <p>Here <span class="m" data-tex="dF">dF</span> is the strip load (5), and the controls are the pulses</p>
+      <div class="eqn"><div class="eq" data-tex="\delta(t)=A\,\sin^2\!\Bigl(\frac{\pi\,(t-t_0)}{\ell}\Bigr)\quad\text{on }[t_0,\,t_0+\ell],\ \text{zero elsewhere}."></div><span class="no">(15)</span></div>
+    </div>
+    <div class="card">
+      <h2>The initial data and the classical form</h2>
+      <p>Sixteen conditions at <span class="m" data-tex="t=0">t = 0</span>:</p>
+      <div class="eqn"><div class="eq" data-tex="u=0,\quad \eta=1,\quad \varepsilon=0,\qquad v_u=(V_0,0,0),\quad v_\eta=0,\quad v_\varepsilon=0,\qquad \mu=\nu=0,"></div><span class="no">(16)</span></div>
+      <p>so that the aircraft starts level at the reference attitude, with <span class="m" data-tex="\omega_0=0">ω₀ = 0</span>.</p>
+      <p>The program never writes the classical form: it writes the rows of the Lagrangian above. They are equivalent to the thirteen Newton–Euler equations that most textbooks give:</p>
+      <div class="eqn"><div class="eq" data-tex="\dot u=v_u,\qquad m\,\dot v_u=m\,g+R\,F,"></div><span class="no">translation (6)</span></div>
+      <div class="eqn"><div class="eq" data-tex="J\,\dot\Omega+\Omega\times J\,\Omega=M,"></div><span class="no">rotation (3)</span></div>
+      <div class="eqn"><div class="eq" data-tex="\dot\eta=-\tfrac12\,\varepsilon\cdot\Omega,\qquad \dot\varepsilon=\tfrac12\,(\eta\,\Omega+\varepsilon\times\Omega)."></div><span class="no">attitude (4)</span></div>
+      <p>The rotation rows are Euler's equations in the body's axes.</p>
+    </div>
+    <div class="card span">
+      <h2>Three remarks that connect the pieces</h2>
+      <ol>
+        <li><b>Potential against virtual work.</b> Gravity has a potential, so it enters through <span class="m" data-tex="L">L</span>. Lift, drag and thrust have none, so they enter only through <span class="m" data-tex="Q">Q</span>. That one difference is why the library needed <code>mechanism % virtual_work</code>, and it is why the energy is not conserved but balanced by the load's work (7).</li>
+        <li><b>Unknowns, not formulas.</b> <span class="m" data-tex="V">V</span>, <span class="m" data-tex="\Omega">Ω</span>, <span class="m" data-tex="F">F</span> and <span class="m" data-tex="M">M</span> are unknowns with laws of their own, not substituted formulas. Substituting them made the expression tree copy the body's rotation into every strip: 5.6 GB and 25 s for ten steps. As unknowns, the same physics takes 0.44 s with the same digits.</li>
+        <li><b>Euler parameters, not Euler angles.</b> The rotation has no singularity at 90 degrees of pitch. The price is one constraint, <span class="m" data-tex="c=0">c = 0</span>, held at three levels (11) with its three reactions <span class="m" data-tex="\lambda,\mu,\nu">λ, μ, ν</span>.</li>
+      </ol>
     </div>
   </div>
 </section>
@@ -1278,7 +1355,34 @@ function figPhugoid() {
     : `fewer than two tops of the height: fly longer to see a period;  Lanchester’s π√2·V/g = ${lanchester.toFixed(1)} s`;
 }
 
-function drawGuide() { figBasis(); figCircle(); figGauss(); figSection(); figStrips(); figForces(); figFlow(); figMargin(); figPhugoid(); }
+// Figure 10: which group of laws reads which group of unknowns
+function figIncidence() {
+  if (!byId('fig-incidence')) return;
+  const cols = [['q', 7], ['v', 7], ['a', 7], ['λ μ ν', 3], ['V', 3], ['Ω', 3], ['F', 3], ['M', 3]];
+  // each row: its name, its count, the columns it reads, and the column it is solved for
+  const rows = [['kinematics (8)', 7, [0, 1, 3], 0], ['rates (9)', 7, [0, 1, 2, 3], 1], ['motion (10)', 7, [0, 1, 2, 3, 6, 7], 2],
+    ['norm (11)', 3, [0, 1, 2], 3], ['airspeed (12)', 3, [0, 1, 4], 4], ['turning (12)', 3, [0, 1, 5], 5],
+    ['force (13)', 3, [4, 5, 6], 6], ['moment (14)', 3, [4, 5, 7], 7]];
+  const x0 = 118, y0 = 40, unit = 9.2, ink = css('--ink'), muted = css('--muted'), line = css('--line');
+  const xs = [], ys = []; let x = x0, y = y0;
+  cols.forEach(c => { xs.push(x); x += c[1] * unit; });
+  rows.forEach(r => { ys.push(y); y += r[1] * unit; });
+  let h = '';
+  rows.forEach((r, i) => r[2].forEach(j => {
+    const own = j === r[3];
+    h += `<rect x="${xs[j] + 1}" y="${ys[i] + 1}" width="${cols[j][1] * unit - 2}" height="${r[1] * unit - 2}" fill="${line}" fill-opacity="${own ? 0.85 : 0.22}"/>`;
+  }));
+  rows.forEach((r, i) => { if (!r[2].includes(r[3])) h += `<rect x="${xs[r[3]] + 2}" y="${ys[i] + 2}" width="${cols[r[3]][1] * unit - 4}" height="${r[1] * unit - 4}" fill="none" stroke="${line}" stroke-width="1.4" stroke-dasharray="3 2"/>`; });
+  h += `<rect x="${x0}" y="${y0}" width="${x - x0}" height="${y - y0}" fill="none" stroke="${css('--rule')}"/>`;
+  xs.forEach((cx, j) => { if (j) h += `<line x1="${cx}" y1="${y0}" x2="${cx}" y2="${y}" stroke="${css('--rule')}"/>`;
+    h += label(cx + cols[j][1] * unit / 2, y0 - 20, cols[j][0], ink, { anchor: 'middle', italic: j !== 3, size: 12 }) +
+      label(cx + cols[j][1] * unit / 2, y0 - 7, String(cols[j][1]), muted, { anchor: 'middle', size: 10 }); });
+  ys.forEach((ry, i) => { if (i) h += `<line x1="${x0}" y1="${ry}" x2="${x}" y2="${ry}" stroke="${css('--rule')}"/>`;
+    h += label(x0 - 6, ry + rows[i][1] * unit / 2 + 4, `${rows[i][0]} · ${rows[i][1]}`, ink, { anchor: 'end', size: 11 }); });
+  h += label(x0, y + 18, 'columns: the unknowns, 36 · rows: the laws, 36', muted, { size: 11 });
+  setFigure('fig-incidence', x + 10, y + 26, h);
+}
+function drawGuide() { figBasis(); figCircle(); figGauss(); figSection(); figStrips(); figForces(); figFlow(); figMargin(); figPhugoid(); figIncidence(); }
 byId('fig-basis-u').addEventListener('input', figBasis);
 byId('fig-circle-w').addEventListener('input', figCircle);
 byId('fig-circle-exact').addEventListener('click', () => { byId('fig-circle-w').value = Math.SQRT1_2; figCircle(); });

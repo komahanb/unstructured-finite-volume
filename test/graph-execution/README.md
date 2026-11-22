@@ -192,7 +192,8 @@ Each model describes one invocation with fixed input values; it does not
 permit carrying a numerical value into a changed input epoch. Selected
 outputs retain their own domain restrictions.
 
-`gamma%optimum()` obtains a certified compute-once schedule. With nonnegative instruction costs, each demanded ancestor
+`shared_execution` obtains a certified compute-once schedule during
+preparation. With nonnegative instruction costs, each demanded ancestor
 must be computed at least once. If the audited compute-once schedule fits
 storage, it attains that lower bound and is optimal for this fixed graph.
 This closed form uses no time expansion and requires no external solver.
@@ -324,7 +325,7 @@ are fixed, not optimized by the accumulation cut.
 The backend returns LLVM target-normalised reciprocal-throughput estimates
 through `instruction_costs`. These include the emitted loads/stores before
 LLVM's region optimisation. They are neither measured cycles nor seconds.
-Callers may pass valid estimates to the forward execution cost model;
+The solver passes valid estimates to the forward execution cost model;
 compilation time is measured separately and is never added to those estimates
 in incompatible units. `llvm_evaluations()` and `llvm_fallbacks()` count
 successful native calls and fallback requests over the current process.
@@ -334,3 +335,20 @@ of one monotone handle. `close` (also called by `prepare`) invalidates every
 copy of that handle; those copies safely fall back. An in-flight call retains
 its program until it completes. Call `close` explicitly to release code;
 remaining programs are released on process exit. No numeric input is cached.
+
+`UFVM_EXECUTION` is read once when shared laws are prepared:
+
+| Value | Execution |
+| --- | --- |
+| `cpu` (default) | existing CPU values and reverse derivatives |
+| `linearized` | shared edge partials and interpreted reverse accumulation |
+| `cut` | graph-derived minimum-cut mixed forward/reverse accumulation |
+| `llvm` | compiled original forward plan and existing CPU reverse derivatives |
+
+These are explicit comparison controls. Preparation and native compilation
+occur outside the time-block loop for the shared point laws, including
+point manifolds without elements; blocks and restrictions copy immutable
+prepared data. Copy/allocation overhead is included in full-run timings.
+No alternative becomes the default merely because its operation count is
+smaller. Hardware-calibrated accumulation costs and optimized compiler-region
+boundaries remain separate work.

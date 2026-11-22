@@ -41,6 +41,10 @@ program execution_refusal
      print *, schedule % live_after(-1)
   case('stale_after_scalar', 'other_plan_same_size', 'unevaluated_output')
      call shared_refusal(trim(case_name))
+  case('derivative_other_plan','derivative_unselected','cost_instruction_mismatch','cost_size','cost_unit','partition_mismatch')
+     call derivative_refusal(trim(case_name))
+  case('short_direction','native_mask_size')
+     call derivative_refusal(trim(case_name))
   case default
      error stop 'unknown refusal case'
   end select
@@ -80,5 +84,60 @@ contains
        call backend % gradient_of_output(evaluated, 2, workspace, value, state_gradient)
     end select
   end subroutine shared_refusal
+
+  subroutine derivative_refusal(name)
+    use operation_execution_derivative, only : execution_linearization, linearization_workspace
+    use operation_execution_llvm, only : llvm_backend
+    use operation_execution_accumulation, only : accumulation_partition
+    use operation_execution_lagrangian, only : execution_lagrangian, execution_costs, execution_schedule, cpu_schedule
+    character(*), intent(in) :: name
+    type(expression) :: law, alternative
+    type(execution_plan) :: plan, other
+    type(execution_linearization) :: lin, different
+    type(llvm_backend) :: native
+    type(execution_workspace) :: native_work
+    type(linearization_workspace) :: work
+    type(accumulation_partition) :: first_partition, other_partition
+    type(execution_lagrangian) :: gamma
+    type(execution_costs) :: costs
+    type(execution_schedule) :: order
+    real(dp) :: q(0:1), z(1), outputs(1), value, g(0:1)
+    law=unknown(1)+unknown(2);alternative=unknown(1)*unknown(2)
+    plan=law%execution();other=alternative%execution()
+    q=[0.5_dp,2.0_dp];z=1
+    select case(name)
+    case('native_mask_size')
+       call native%evaluate_outputs(plan,q,z,native_work,outputs,selected=[.true.,.false.])
+    case('short_direction')
+       lin=execution_linearization(plan)
+       call lin%evaluate(work,q,z,outputs)
+       call lin%forward_action(work,[1.0_dp],outputs)
+    case('derivative_other_plan')
+       lin=execution_linearization(plan);different=execution_linearization(plan)
+       call lin%evaluate(work,q,z,outputs)
+       call different%gradient(work,1,value,g)
+    case('partition_mismatch')
+       lin=execution_linearization(plan)
+       first_partition=accumulation_partition(lin%extended_plan())
+       other_partition=accumulation_partition(lin%extended_plan())
+       call lin%evaluate(work,q,z,outputs,partition=first_partition)
+       call lin%partition_gradient(work,other_partition,1,value,g)
+    case('derivative_unselected')
+       lin=execution_linearization(plan)
+       call lin%evaluate(work,q,z,outputs,selected=[.false.])
+       call lin%gradient(work,1,value,g)
+    case('cost_instruction_mismatch')
+       gamma=execution_lagrangian(plan,costs);order=cpu_schedule(gamma)
+       call gamma%execute(other,order,q,z,outputs)
+    case('cost_size')
+       allocate(costs%per_vertex(plan%num_vertices()-1),source=1.0_dp)
+       costs%per_vertex_unit=costs%cost_unit
+       gamma=execution_lagrangian(plan,costs)
+    case('cost_unit')
+       allocate(costs%per_vertex(plan%num_vertices()),source=1.0_dp)
+       costs%per_vertex_unit='second'
+       gamma=execution_lagrangian(plan,costs)
+    end select
+  end subroutine
 
 end program execution_refusal

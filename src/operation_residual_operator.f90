@@ -72,6 +72,9 @@
 module operation_residual_operator
 
   use operation_execution, only : execution_workspace, execution_plan, cpu_backend
+  use operation_execution_derivative, only : execution_linearization, linearization_workspace
+  use operation_execution_llvm, only : llvm_backend
+  use operation_execution_accumulation, only : accumulation_partition
   use util_precision                   , only : dp
   use operation_action                  , only : operation, contract, variation
   use operation_action                  , only : binding, bound_real_vector, bound_on
@@ -202,6 +205,11 @@ module operation_residual_operator
      ! The rules as the outputs of one plan on the point's tuple, output
      ! j rule j, their identical arithmetic evaluated once per point
      type(execution_plan)       , allocatable , private :: rule_execution
+     ! Prepared with the laws, outside the time-block loop. Each evaluation
+     ! owns its values; immutable derivative and compiler data may be copied.
+     type(execution_linearization), allocatable, private :: rule_linearization
+     type(llvm_backend), allocatable, private :: rule_backend
+     type(accumulation_partition), allocatable, private :: rule_partition
      ! The points, a graph on them (the block of a march, or the points
      ! a part is cut to), and the unknowns, a graph without edges
      type(stored_directed_graph)                        :: points
@@ -554,11 +562,15 @@ contains
   !      [c_1, c_2]   -->   one plan, outputs c_1 and c_2
   !===================================================================!
 
-  function shared_execution(laws) result(plan)
+  function shared_execution(laws, linearization, backend, partition) result(plan)
 
     use operation_execution_lagrangian, only : execution_costs, execution_lagrangian, execution_schedule
-    use operation_execution_lagrangian, only : execution_audit, cpu_schedule, EXEC_RETAIN_ALL
+    use operation_execution_lagrangian, only : execution_audit, execution_optimum, EXEC_RETAIN_ALL, EXEC_STATUS_OPTIMAL
     type(expression), intent(in) :: laws(:)
+    type(execution_linearization), allocatable, intent(out), optional :: linearization
+    type(llvm_backend), allocatable, intent(out), optional :: backend
+    type(accumulation_partition), allocatable, intent(out), optional :: partition
+    type(execution_linearization), allocatable :: formed
     type(execution_plan)         :: plan
 
     type(execution_plan), allocatable :: plans(:)
@@ -566,6 +578,10 @@ contains
     type(execution_lagrangian) :: execution
     type(execution_schedule) :: schedule
     type(execution_audit) :: audit
+    type(execution_optimum) :: optimum
+    type(execution_costs) :: costs
+    character(len=32) :: mode
+    integer :: status
 
     allocate(plans(size(laws)))
     do j = 1, size(laws)
@@ -577,9 +593,51 @@ contains
     ! derivative kernels need. Execution costs are instruction counts
     ! until a caller supplies costs in hardware units.
     execution = execution_lagrangian(plan, execution_costs())
-    schedule = cpu_schedule(execution, retention=EXEC_RETAIN_ALL)
-    audit = execution % audit(schedule)
+    optimum = execution % optimum(retention=EXEC_RETAIN_ALL)
+    if (optimum % status /= EXEC_STATUS_OPTIMAL) &
+         error stop 'operation_residual_operator: no certified forward execution schedule'
+    schedule = optimum % schedule
+    audit = optimum % report
     if (.not. audit % feasible) error stop 'operation_residual_operator: invalid prepared execution schedule'
+    ! A process-level choice made only at preparation, for reproducible
+    ! CPU/linearized/native comparisons. It changes execution, never the law.
+    ! The reference CPU path remains the default until whole-run savings
+    ! justify a different default. LLVM falls back for an unsupported plan.
+    mode = 'cpu'
+    call get_environment_variable('UFVM_EXECUTION', mode, status=status)
+    if (status == 1 .or. len_trim(mode) == 0) mode = 'cpu'
+    if (status == -1) error stop 'operation_residual_operator: UFVM_EXECUTION is too long'
+    select case (trim(mode))
+    case ('cpu')
+    case ('linearized', 'cut', 'llvm')
+       if (trim(mode) /= 'llvm' .and. (present(linearization) .or. present(partition))) then
+          formed = execution_linearization(plan)
+          if (trim(mode) == 'cut' .and. present(partition)) &
+               partition = accumulation_partition(formed % extended_plan(), &
+               selected=[(formed % supported(j), j=1,plan % num_outputs())])
+          if (present(linearization)) call move_alloc(formed, linearization)
+       end if
+       if (trim(mode) == 'llvm' .and. present(backend)) then
+          allocate(backend)
+          call backend % prepare(plan)
+          if (backend % available()) then
+             ! LLVM estimates target-normalised work, not elapsed time.
+             ! Compile time is measured separately; it is not added to
+             ! an objective in incompatible units. Loads are included.
+             costs % per_vertex = backend % instruction_costs()
+             if (all(costs % per_vertex >= 0.0_dp)) then
+                costs % cost_unit = 'LLVM reciprocal throughput'
+                costs % per_vertex_unit = costs % cost_unit
+                execution = execution_lagrangian(plan, costs)
+                optimum = execution % optimum(retention=EXEC_RETAIN_ALL)
+                if (optimum % status /= EXEC_STATUS_OPTIMAL) &
+                     error stop 'operation_residual_operator: invalid target-cost execution schedule'
+             end if
+          end if
+       end if
+    case default
+       error stop 'operation_residual_operator: UFVM_EXECUTION must be cpu, linearized, cut, or llvm'
+    end select
 
   end function shared_execution
 
@@ -620,7 +678,7 @@ contains
 
   function create(primary_law, rule, at, unknowns, degrees, primary, fixed_rows, fixed, &
        & connected_law, fixed_rate, prescribed, positions, summed_rows, projected, tying, laws, graph, &
-       & stated, rule_execution) result(this)
+       & stated, rule_execution, rule_linearization, rule_backend, rule_partition) result(this)
 
     type(stencil)   , intent(in)           :: primary_law
     type(expression), intent(in), optional :: rule
@@ -638,6 +696,9 @@ contains
     type(stored_directed_graph), intent(in), optional :: graph
     logical         , intent(in), optional :: stated(:)
     type(execution_plan), intent(in), optional :: rule_execution
+    type(execution_linearization), intent(in), optional :: rule_linearization
+    type(llvm_backend), intent(in), optional :: rule_backend
+    type(accumulation_partition), intent(in), optional :: rule_partition
     type(residual_operator)                :: this
 
     type(continuous_domain) :: domain
@@ -736,8 +797,20 @@ contains
              error stop trim(message)
           end if
           this % rule_execution = rule_execution
+          if (present(rule_linearization)) then
+             if (.not. rule_execution % matches(rule_linearization % original_plan())) &
+                  error stop 'operation_residual_operator: the linearization must describe the rules'' plan'
+             this % rule_linearization = rule_linearization
+          end if
+          if (present(rule_backend)) this % rule_backend = rule_backend
+          if (present(rule_partition)) then
+             if (.not. present(rule_linearization)) &
+                  error stop 'operation_residual_operator: an accumulation partition requires its linearization'
+             this % rule_partition = rule_partition
+          end if
        else
-          this % rule_execution = shared_execution(this % rules)
+          this % rule_execution = shared_execution(this % rules, &
+               this % rule_linearization, this % rule_backend, this % rule_partition)
        end if
     else
        allocate(this % rules(0))
@@ -1338,13 +1411,17 @@ contains
             & connected_law=connected, fixed_rate=rate, prescribed=prescribed, positions=positions, &
             & projected=this % projected_part(point_place, owned_point), tying=tying, &
             & laws=this % rules(1:this % laws), graph=part % part_points, stated=owned_point, &
-            & rule_execution=this % rule_execution)
+            & rule_execution=this % rule_execution, &
+            & rule_linearization=this % rule_linearization, rule_backend=this % rule_backend, &
+            & rule_partition=this % rule_partition)
     else if (allocated(this % physics)) then
        sub = residual_operator(part_stencil(this % primary_law, part, summed), this % physics, at, &
             & size(part % whole_index), this % degrees, this % primary, fixed_rows, fixed, &
             & connected_law=connected, fixed_rate=rate, prescribed=prescribed, positions=positions, &
             & tying=tying, laws=this % rules(1:this % laws), graph=part % part_points, stated=owned_point, &
-            & rule_execution=this % rule_execution)
+            & rule_execution=this % rule_execution, &
+            & rule_linearization=this % rule_linearization, rule_backend=this % rule_backend, &
+            & rule_partition=this % rule_partition)
     else
        sub = residual_operator(part_stencil(this % primary_law, part, summed), at=at, &
             & unknowns=size(part % whole_index), degrees=this % degrees, primary=this % primary, &
@@ -2058,8 +2135,13 @@ contains
     nd  = this % designs
     allocate(governing(size(this % at), this % laws), values(this % laws))
     do p = 1, size(this % at)
-       call cpu % evaluate_outputs(this % rule_execution, xs((p - 1) * deg + 1:p * deg), &
-            & nu((p - 1) * nd + 1:p * nd), workspace, values, this % point_positions(:, p))
+       if (allocated(this % rule_backend)) then
+          call this % rule_backend % evaluate_outputs(this % rule_execution, xs((p - 1) * deg + 1:p * deg), &
+               & nu((p - 1) * nd + 1:p * nd), workspace, values, this % point_positions(:, p))
+       else
+          call cpu % evaluate_outputs(this % rule_execution, xs((p - 1) * deg + 1:p * deg), &
+               & nu((p - 1) * nd + 1:p * nd), workspace, values, this % point_positions(:, p))
+       end if
        governing(p, :) = values
     end do
 
@@ -2106,8 +2188,13 @@ contains
        end do
        if (.not. any(tested)) cycle
        values = 0.0_dp
-       call cpu % evaluate_outputs(this % rule_execution, xs((s - 1) * width + 1:s * width), &
-            & ns((s - 1) * nd + 1:s * nd), workspace, values, this % site_positions(:, s), selected=tested)
+       if (allocated(this % rule_backend)) then
+          call this % rule_backend % evaluate_outputs(this % rule_execution, xs((s - 1) * width + 1:s * width), &
+               & ns((s - 1) * nd + 1:s * nd), workspace, values, this % site_positions(:, s), selected=tested)
+       else
+          call cpu % evaluate_outputs(this % rule_execution, xs((s - 1) * width + 1:s * width), &
+               & ns((s - 1) * nd + 1:s * nd), workspace, values, this % site_positions(:, s), selected=tested)
+       end if
        governing(s, :) = values
     end do
     if (this % divided) then
@@ -2444,6 +2531,7 @@ contains
     integer                 , intent(in)  :: which
     integer , allocatable   , intent(out) :: rows(:), columns(:)
     type(execution_workspace) :: workspace
+    type(linearization_workspace) :: linear_work
     real(dp), allocatable   , intent(out) :: weights(:)
     logical                 , intent(out) :: jacobian_defined
 
@@ -2500,9 +2588,20 @@ contains
              active(j) = .not. is_fixed(this % at(p) + this % primary(j) + 1)
           end do
           if (.not. any(active)) cycle
-          call cpu % evaluate_outputs(this % rule_execution, xs((p - 1) * deg + 1:p * deg), &
-               & nu((p - 1) * this % designs + 1:p * this % designs), workspace, values, &
-               & this % point_positions(:, p), selected=active)
+          if (allocated(this % rule_linearization)) then
+             call this % rule_linearization % evaluate(linear_work, xs((p - 1) * deg + 1:p * deg), &
+                  & nu((p - 1) * this % designs + 1:p * this % designs), values, &
+                  & this % point_positions(:, p), selected=active, &
+                  & partition=this % rule_partition)
+          else if (allocated(this % rule_backend)) then
+             call this % rule_backend % evaluate_outputs(this % rule_execution, xs((p - 1) * deg + 1:p * deg), &
+                  & nu((p - 1) * this % designs + 1:p * this % designs), workspace, values, &
+                  & this % point_positions(:, p), selected=active)
+          else
+             call cpu % evaluate_outputs(this % rule_execution, xs((p - 1) * deg + 1:p * deg), &
+                  & nu((p - 1) * this % designs + 1:p * this % designs), workspace, values, &
+                  & this % point_positions(:, p), selected=active)
+          end if
           do j = 1, this % laws
              if (.not. active(j)) cycle
              ! the partials are written at the components the rule's
@@ -2510,7 +2609,13 @@ contains
              ! rule reads, are zeroed first and are the only ones read
              associate (read => reads(reads_start(j):reads_start(j + 1) - 1))
                g(read) = 0.0_dp
-               call cpu % gradient_of_output(this % rule_execution, j, workspace, value, g)
+               if (allocated(this % rule_partition)) then
+                  call this % rule_linearization % partition_gradient(linear_work, this % rule_partition, j, value, g)
+               else if (allocated(this % rule_linearization)) then
+                  call this % rule_linearization % gradient(linear_work, j, value, g)
+               else
+                  call cpu % gradient_of_output(this % rule_execution, j, workspace, value, g)
+               end if
                call place(read)
              end associate
           end do
@@ -3495,12 +3600,16 @@ contains
        sub = residual_operator(derived, this % physics, at, size(free), &
             & this % degrees, this % primary, fixed_rows(1:ncar), fixed(1:ncar), &
             & connected_law=secondary, fixed_rate=rate(1:ncar), positions=this % point_positions(:, points), &
-            & laws=this % rules(1:this % laws), rule_execution=this % rule_execution)
+            & laws=this % rules(1:this % laws), rule_execution=this % rule_execution, &
+            & rule_linearization=this % rule_linearization, rule_backend=this % rule_backend, &
+            & rule_partition=this % rule_partition)
     else
        sub = residual_operator(derived, this % physics, at, size(free), &
             & this % degrees, this % primary, fixed_rows(1:ncar), fixed(1:ncar), &
             & fixed_rate=rate(1:ncar), positions=this % point_positions(:, points), laws=this % rules(1:this % laws), &
-            & rule_execution=this % rule_execution)
+            & rule_execution=this % rule_execution, &
+            & rule_linearization=this % rule_linearization, rule_backend=this % rule_backend, &
+            & rule_partition=this % rule_partition)
     end if
     if (allocated(this % stated)) sub % stated = this % stated(points)
     ! the constrained residual's points store the components this
@@ -3900,6 +4009,7 @@ contains
 
     class(point_residual)   , intent(in)    :: this
     type(execution_workspace) :: workspace
+    type(linearization_workspace) :: linear_work
     real(dp)                , intent(in)    :: x(:), nu(:)
     logical                 , intent(in)    :: is_fixed(:)
     integer                 , intent(inout) :: r(:), c(:)
@@ -4006,8 +4116,17 @@ contains
               tested(j) = tested_at(el, pr % tested(2, j), q, e)
            end do
            if (.not. any(tested)) cycle
-           call cpu % evaluate_outputs(this % rule_execution, xs((s - 1) * width + 1:s * width), &
-                & ns((s - 1) * nd + 1:s * nd), workspace, values, this % site_positions(:, s), selected=tested)
+           if (allocated(this % rule_linearization)) then
+              call this % rule_linearization % evaluate(linear_work, xs((s - 1) * width + 1:s * width), &
+                   & ns((s - 1) * nd + 1:s * nd), values, this % site_positions(:, s), selected=tested, &
+                   & partition=this % rule_partition)
+           else if (allocated(this % rule_backend)) then
+              call this % rule_backend % evaluate_outputs(this % rule_execution, xs((s - 1) * width + 1:s * width), &
+                   & ns((s - 1) * nd + 1:s * nd), workspace, values, this % site_positions(:, s), selected=tested)
+           else
+              call cpu % evaluate_outputs(this % rule_execution, xs((s - 1) * width + 1:s * width), &
+                   & ns((s - 1) * nd + 1:s * nd), workspace, values, this % site_positions(:, s), selected=tested)
+           end if
            do j = 1, this % laws
               if (.not. tested(j)) cycle
               f  = pr % tested(1, j)
@@ -4017,7 +4136,13 @@ contains
               ! sparse partials: only the components the rule reads are
               ! zeroed, written and read
               g(reads(r0:r1)) = 0.0_dp
-              call cpu % gradient_of_output(this % rule_execution, j, workspace, value, g)
+              if (allocated(this % rule_partition)) then
+                 call this % rule_linearization % partition_gradient(linear_work, this % rule_partition, j, value, g)
+              else if (allocated(this % rule_linearization)) then
+                 call this % rule_linearization % gradient(linear_work, j, value, g)
+              else
+                 call cpu % gradient_of_output(this % rule_execution, j, workspace, value, g)
+              end if
               do i = 1, nodes
                  do k = 0, nk - 1
                     tau = el % test(d, k, i, q, e)

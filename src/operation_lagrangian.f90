@@ -102,6 +102,9 @@ module operation_lagrangian
   use operation_residual_operator       , only : residual_operator, projection, stationarities, chain_block, lower_bounds
   use operation_residual_operator       , only : shared_execution
   use operation_execution               , only : execution_plan
+  use operation_execution_derivative    , only : execution_linearization
+  use operation_execution_llvm          , only : llvm_backend
+  use operation_execution_accumulation  , only : accumulation_partition
   use operation_residual_operator       , only : origin, HISTORY_MOMENTS, OWN_MOMENTS, EVERY_MOMENT
   use operation_residual_operator       , only : joined_rows, part_map
   use relation_correspondence           , only : many_to_one, one_to_one, identity
@@ -469,6 +472,9 @@ module operation_lagrangian
      ! the laws as one plan on the tuple of a point, their common
      ! arithmetic shared, formed with them for every block
      type(execution_plan)           , allocatable :: rule_execution
+     type(execution_linearization)  , allocatable :: rule_linearization
+     type(llvm_backend)             , allocatable :: rule_backend
+     type(accumulation_partition)   , allocatable :: rule_partition
      ! each block after the first starts from the solution at the last
      ! instant before it (minimize, continued)
      logical                                      :: continued = .false.
@@ -1499,7 +1505,8 @@ contains
     else
        image % rule_laws = stationarities(image % rule)
     end if
-    image % rule_execution = shared_execution(image % rule_laws)
+    image % rule_execution = shared_execution(image % rule_laws, &
+         image % rule_linearization, image % rule_backend, image % rule_partition)
     image % representation = pack(term, representation .and. [(term(k) % paired, k = 1, size(term))])
 
     allocate(image % condition(num_conditions))
@@ -9988,17 +9995,23 @@ contains
              blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
                   & fixed, prescribed=gauge, positions=point_positions, summed_rows=summed, projected=projected, &
                   & tying=tying, laws=laws, graph=block_graph % stored_directed_graph, &
-                  & rule_execution=this % rule_execution)
+                  & rule_execution=this % rule_execution, &
+                  & rule_linearization=this % rule_linearization, rule_backend=this % rule_backend, &
+                  & rule_partition=this % rule_partition)
           else
              blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
                   & fixed, prescribed=gauge, positions=point_positions, summed_rows=summed, projected=projected, &
                   & laws=laws, graph=block_graph % stored_directed_graph, &
-                  & rule_execution=this % rule_execution)
+                  & rule_execution=this % rule_execution, &
+                  & rule_linearization=this % rule_linearization, rule_backend=this % rule_backend, &
+                  & rule_partition=this % rule_partition)
           end if
        else
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
                & fixed, positions=point_positions, projected=projected, laws=laws, graph=block_graph % stored_directed_graph, &
-                  & rule_execution=this % rule_execution)
+                  & rule_execution=this % rule_execution, &
+                  & rule_linearization=this % rule_linearization, rule_backend=this % rule_backend, &
+                  & rule_partition=this % rule_partition)
        end if
     else
        rule = this % rule
@@ -10025,11 +10038,15 @@ contains
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, primary, fixed_rows, fixed, &
                & prescribed=gauge, positions=point_positions, summed_rows=gauge_rows(1:size(gauge_rows):ncells), &
                & tying=tying, laws=laws, graph=block_graph % stored_directed_graph, &
-                  & rule_execution=this % rule_execution)
+                  & rule_execution=this % rule_execution, &
+                  & rule_linearization=this % rule_linearization, rule_backend=this % rule_backend, &
+                  & rule_partition=this % rule_partition)
        else
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, primary, fixed_rows, fixed, &
                & positions=point_positions, tying=tying, laws=laws, graph=block_graph % stored_directed_graph, &
-                  & rule_execution=this % rule_execution)
+                  & rule_execution=this % rule_execution, &
+                  & rule_linearization=this % rule_linearization, rule_backend=this % rule_backend, &
+                  & rule_partition=this % rule_partition)
        end if
     end if
     ! the rows of the reactions of a gauge, at the first point of every
@@ -12168,7 +12185,14 @@ contains
        primary(f) = this % rule % offset_of_field(f)
     end do
     relations = stencil([integer ::], [integer ::], [real(dp) ::], spread(0.0_dp, 1, stride), 'no relation')
-    blk % rows = residual_operator(relations, this % rule, [0], stride, stride, primary, [integer ::], [real(dp) ::])
+    if (.not. allocated(this % elements)) then
+       blk % rows = residual_operator(relations, this % rule, [0], stride, stride, primary, [integer ::], [real(dp) ::], &
+            laws=this % rule_laws, rule_execution=this % rule_execution, rule_linearization=this % rule_linearization, &
+            rule_backend=this % rule_backend, rule_partition=this % rule_partition)
+    else
+       ! The cached laws of an element discretization describe its flux.
+       blk % rows = residual_operator(relations, this % rule, [0], stride, stride, primary, [integer ::], [real(dp) ::])
+    end if
     blk % q    = tuple(:, 1, 1)
     blk % instant_moment = [1]
     blk % implicit_moment = [.false.]

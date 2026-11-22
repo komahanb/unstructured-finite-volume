@@ -9,6 +9,14 @@ make -C "$here" clean >/dev/null
 make -C "$here" >/dev/null
 "$here/run"
 declare -A reason=(
+    [partition_mismatch]='the workspace was not evaluated with this partition'
+    [derivative_other_plan]='workspace was not last evaluated with this linearization'
+    [derivative_unselected]='the output was not evaluated'
+    [short_direction]='the direction is shorter than the tuple'
+    [native_mask_size]='output selection size differs'
+    [cost_instruction_mismatch]='the plan is not the graph of this Lagrangian'
+    [cost_size]='per-vertex costs are given for every vertex'
+    [cost_unit]='per-vertex costs name their unit'
     [unpaired_advance]='advance was called before this driver was paired with its data'
     [unpaired_advance_with]='advance_with was called before this driver was paired with its data'
     [unpaired_set]='driver_set_rule was called before this driver was paired with its data'

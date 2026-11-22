@@ -147,3 +147,65 @@ directory. The propositions check:
 The refusal cases in `run.sh` also check that a gradient is refused
 after a scalar call on the same workspace, for a different plan of the
 same size, and for an output that was not selected.
+
+## Execution Lagrangian
+
+`operation_execution_lagrangian` states computation and storage decisions on
+an existing `execution_plan`. It uses the expression evaluator and derivative
+kernels already used by the physical residuals. Hardware costs are inputs;
+the default objective counts instructions and does not predict seconds.
+
+For item `v` at execution event `k`, `c` computes, `h` denotes residence before
+the event, and `d` discards after the event. The laws are
+
+```
+h(v,k+1) - h(v,k) - c(v,k) + d(v,k) = 0
+c(v,k) - h(a,k) <= 0                 for each operand a of v
+c(v,k) + h(v,k) - 1 <= 0
+d(v,k) - h(v,k) <= 0
+sum_v c(v,k) - 1 <= 0
+reserved + sum_v m(v)*h(v,k) + sum_v (m(v)+scratch(v))*c(v,k) - M <= 0
+```
+
+Initial availability, reserved capacity before any event, final output demand
+and every box bound are also laws.
+Computation, residence and discard are binary for executable schedules.
+The smooth evaluation and KKT interfaces describe their continuous
+relaxation. Equality multipliers are unrestricted; inequality multipliers
+are nonnegative and complementary to their inequalities. A stationary
+relaxation is not a certificate of a globally optimal integer schedule.
+
+The objective adds preparation, computation, operand reads and output writes
+in one caller-declared cost unit. When capacity is unspecified, the model
+derives the nonbinding bound `reserved + sum(m) + max(scratch)` from
+`h+c <= 1` and serial execution; this also keeps derivatives finite.
+Retaining a value has no artificial running
+charge: the memory constraint and its multiplier express its cost. A
+zero-size output-write token denotes completion of a write into reserved
+output storage, whose memory must be supplied in `reserved`. This is logical
+live memory; unused backend workspace and allocator capacity are not inferred
+from the plan, and the reported peak is not process RSS.
+
+The same vertex evaluated under different varied-multiplier contexts denotes
+different numerical values. Those values cannot be reused across contexts.
+Each model describes one invocation with fixed input values; it does not
+permit carrying a numerical value into a changed input epoch. Selected
+outputs retain their own domain restrictions.
+
+`shared_execution` verifies a reference compute-once schedule during
+preparation. It retains the forward values used by the existing reverse
+kernels. This milestone leaves numerical execution order unchanged. The
+streamed audit is used for full graphs; time-expanded primal and dual arrays
+are intended for bounded stationarity and optimality checks. No integer
+optimizer or LLVM installation is required by the production solver.
+
+The execution propositions run with the existing graph-execution suite:
+
+```
+bash test/graph-execution/run.sh
+```
+
+Full-run performance must include physics construction, plan preparation,
+model construction, schedule verification, the march and output. Report
+paired uninstrumented runs separately from instrumented phase measurements.
+A smaller operation count is not itself a runtime speedup.

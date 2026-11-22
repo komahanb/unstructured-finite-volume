@@ -556,17 +556,30 @@ contains
 
   function shared_execution(laws) result(plan)
 
+    use operation_execution_lagrangian, only : execution_costs, execution_lagrangian, execution_schedule
+    use operation_execution_lagrangian, only : execution_audit, cpu_schedule, EXEC_RETAIN_ALL
     type(expression), intent(in) :: laws(:)
     type(execution_plan)         :: plan
 
     type(execution_plan), allocatable :: plans(:)
     integer                           :: j
+    type(execution_lagrangian) :: execution
+    type(execution_schedule) :: schedule
+    type(execution_audit) :: audit
 
     allocate(plans(size(laws)))
     do j = 1, size(laws)
        plans(j) = laws(j) % execution()
     end do
     plan = execution_plan(plans)
+    ! A new input epoch starts with no computed values. Verify the
+    ! schedule once here, retaining the forward values the reverse
+    ! derivative kernels need. Execution costs are instruction counts
+    ! until a caller supplies costs in hardware units.
+    execution = execution_lagrangian(plan, execution_costs())
+    schedule = cpu_schedule(execution, retention=EXEC_RETAIN_ALL)
+    audit = execution % audit(schedule)
+    if (.not. audit % feasible) error stop 'operation_residual_operator: invalid prepared execution schedule'
 
   end function shared_execution
 

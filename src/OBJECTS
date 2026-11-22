@@ -35,6 +35,7 @@ field_stored.o \
 operation_action.o \
 operation_execution.o \
 operation_expression.o \
+operation_execution_lagrangian.o \
 view_expression.o \
 operation_expansion.o \
 operation_field.o \

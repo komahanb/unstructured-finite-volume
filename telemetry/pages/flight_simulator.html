@@ -65,6 +65,8 @@ main { max-width: 1280px; margin: 0 auto; padding-block: 18px 40px; padding-left
 .sheet-head label { font-size: 13px; color: var(--ink-2); display: inline-flex; gap: 6px; align-items: center; }
 .drawing { position: relative; aspect-ratio: 16 / 10; max-width: 100%; touch-action: none; background: var(--surface); }
 .drawing svg, .drawing canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* a hidden layer must not draw or take the pointer: this outranks the display above */
+.drawing svg[hidden], .drawing canvas[hidden] { display: none; }
 .drawing .label { position: absolute; left: 12px; top: 10px; font-family: var(--display); font-size: 13px; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; pointer-events: none; }
 .drawing .hint { position: absolute; right: 12px; bottom: 8px; font-size: 12px; color: var(--muted); pointer-events: none; }
 .sel { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 8px; align-items: end; padding: 10px 12px; border-top: 1px solid var(--rule); font-size: 13px; }
@@ -763,7 +765,8 @@ document.querySelectorAll('[data-part]').forEach(b => b.addEventListener('click'
 document.querySelectorAll('[data-proj]').forEach(b => b.addEventListener('click', () => {
   proj = b.dataset.proj;
   document.querySelectorAll('[data-proj]').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
-  const p3 = proj === 'persp'; svg.hidden = p3; persp.hidden = !p3;
+  // an svg element has no hidden property, only the attribute
+  const p3 = proj === 'persp'; svg.toggleAttribute('hidden', p3); persp.hidden = !p3;
   byId('draw-label').textContent = p3 ? '3D view · drag to turn' : PROJ[proj].label;
   byId('draw-hint').textContent = p3 ? 'Edit in the plan, side or front view' : (part === 'fuselage' ? 'Drag a section’s centre, or its square to change the radius' : 'Drag an orange control point');
   draw();

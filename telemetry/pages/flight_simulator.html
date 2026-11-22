@@ -170,7 +170,7 @@ dl.gloss dd { margin: 0 0 4px; color: var(--ink-2); text-align: justify; hyphens
         <div class="seg" role="group" aria-label="Projection">
           <button aria-pressed="true" data-proj="top">Plan</button><button aria-pressed="false" data-proj="side">Side</button><button aria-pressed="false" data-proj="front">Front</button><button aria-pressed="false" data-proj="persp">3D</button>
         </div>
-        <label><input type="checkbox" id="mirror" checked> Mirror across the centreline</label>
+        <label><input type="checkbox" id="mirror" checked> Mirror across the centreline (wing, tailplane)</label>
       </div>
       <div class="drawing" id="drawing">
         <svg id="svg" aria-label="Three-view drawing of the aircraft with its control points"></svg>
@@ -502,7 +502,8 @@ function controlPoints(name) {
 }
 function draw() {
   if (proj === 'persp') { drawPersp(); return; }
-  fitFrame();
+  // the scale holds while a point is dragged, so that the point stays under the pointer
+  if (!drag || !frame) fitFrame();
   const ink = css('--ink'), line = css('--line'), net = css('--net'), muted = css('--muted'), grid = css('--grid'), bad = css('--bad'), good = css('--good');
   const parts = [];
   // grid of one metre
@@ -599,10 +600,11 @@ svg.addEventListener('pointermove', e => {
   } else {
     const q = rows[i];
     q[0] += d.x || 0; q[1] += d.y || 0; q[2] += d.z || 0;
-    if (byId('mirror').checked) {
+    // the fin's stations run up its height, so it has no mirror partner
+    if (byId('mirror').checked && part !== 'fin') {
       const st = rows.length / 2, s = Math.floor(i / 2), c = i % 2, j = 2 * (st - 1 - s) + c;
       if (j !== i) { rows[j][0] = q[0]; rows[j][1] = -q[1]; rows[j][2] = q[2]; }
-      else if (part !== 'fin') q[1] = drag.start[i][1];
+      else q[1] = drag.start[i][1];
     }
   }
   values[part] = rows; update(false);
@@ -630,7 +632,7 @@ function selFields() {
     if (c === 3 && v <= 0) return;
     if (part === 'fuselage' && c === 2 && v < 0) return;
     rows2[selected][c] = v;
-    if (part !== 'fuselage' && byId('mirror').checked && c < 3) {
+    if (part !== 'fuselage' && part !== 'fin' && byId('mirror').checked && c < 3) {
       const st = rows2.length / 2, s = Math.floor(selected / 2), cc = selected % 2, j = 2 * (st - 1 - s) + cc;
       if (j !== selected) rows2[j][c] = c === 1 ? -v : v;
     }
@@ -889,9 +891,12 @@ async function poll(id) {
     current = s;
     if (s.program && s.program !== PROGRAM) { current = null; chip('chip-run', '', 'Run', 'none for this page'); syncRun(); return; }
     if (s.state === 'running') {
-      const done = s.blocks_done || 0, all = s.blocks_expected || values.steps;
-      const bar = byId('run-bar'); bar.hidden = false; bar.value = all ? Math.min(1, done / all) : 0;
-      byId('run-note').textContent = `Running: ${done} of ${all || '?'} instants marched, ${Math.round(s.elapsed_s)} s.`;
+      // the flight prints no blocks, so the service counts none: the time is shown instead
+      const done = s.blocks_done || 0, all = s.blocks_expected;
+      const bar = byId('run-bar'); bar.hidden = !(all && done);
+      if (all && done) bar.value = Math.min(1, done / all);
+      byId('run-note').textContent = all && done ? `Running: ${done} of ${all} instants marched, ${Math.round(s.elapsed_s)} s.`
+        : `Running for ${Math.round(s.elapsed_s)} s. The default flight of 1200 steps takes about 20 s on the machine; the time grows with the steps.`;
       chip('chip-run', 'run', 'Run', 'going');
       syncRun(); timer = setTimeout(() => poll(s.id), 2000); return;
     }

@@ -379,6 +379,7 @@ module multibody_dynamics
      procedure :: defect
      procedure :: lagrangian
      procedure :: action
+     procedure :: virtual_work
      procedure :: rate_of
      procedure :: estimate
      procedure :: initial_data
@@ -1330,6 +1331,64 @@ contains
     if (.not. begun) error stop 'multibody_dynamics: a term of the action reads a coordinate or a velocity of a body'
 
   end function action
+
+  !===================================================================!
+  ! THE VIRTUAL WORK OF A LOAD on a body, a force F at its centre in
+  ! the ground's axes and a moment M about its centre in the body's
+  ! axes, fields of time that may read the body's coordinates and
+  ! velocities: the thrust of an engine, the lift and the drag of the
+  ! air. No potential gives such a load, so it is no term of the
+  ! action; by the principle of Lagrange and d'Alembert its work on a
+  ! virtual motion is added to the action's variation. Its power on the
+  ! motion, the load held fixed, is
+  !
+  !      P  =  F . v_u  +  M . omega,
+  !
+  ! linear in the velocities, and its generalized force in the k-th
+  ! coordinate is Q_k = dP/dv_k at fixed F and M: F in the
+  ! displacement, 2 E^T M in the Euler parameters, omega = 2 E v_q.
+  ! The row Q_k is paired with the body's multiplier of motion, so that
+  ! its law becomes dL/dq - D(dL/dv) + Q + G^T lambda = 0, and
+  !
+  !      L  =  this % lagrangian() + this % virtual_work(omega, b, F, M).
+  !
+  ! The load's power joins the mechanism's power, so that the energy
+  ! changes by the work of the drivers and of the loads, and its force
+  ! joins the frame's, every force from outside the bodies, so that the
+  ! momentum's rate is still the frame's force.
+  !===================================================================!
+
+  function virtual_work(this, omega, b, force, moment) result(L)
+
+    class(mechanism)         , intent(inout) :: this
+    type(continuous_manifold), intent(in)    :: omega
+    type(rigid_body)         , intent(in)    :: b
+    type(continuous_field)   , intent(in)    :: force(3), moment(3)
+    type(continuous_lagrangian) :: L
+
+    type(continuous_field) :: w(3), rows(7)
+    integer :: i, k
+
+    ! the force in the rows of the displacement
+    rows(1:3) = force
+
+    ! the moment in the rows of the Euler parameters, M . d(omega)/dv_k
+    w = b % angular_velocity()
+    do k = 4, 7
+       rows(k) = moment(1) * w(1) % partial(b % velocity(k))
+       do i = 2, 3
+          rows(k) = rows(k) + moment(i) * w(i) % partial(b % velocity(k))
+       end do
+    end do
+    L = this % body_lagrangians(b % number) % motion * continuous_residual(omega, rows)
+
+    ! its power on the motion, and its force among those from outside
+    do i = 1, 3
+       this % power    = this % power + force(i) * b % velocity(i) + moment(i) * w(i)
+       this % frame(i) = this % frame(i) + force(i)
+    end do
+
+  end function virtual_work
 
   !===================================================================!
   ! THE RATE OF A FIELD along the motion the laws state: its partial in

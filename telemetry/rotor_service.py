@@ -16,7 +16,8 @@ One run goes at a time, and a run is stopped at the time limit.
 
 The tools:
     program_setup(program)            a declaring program's entries: name, group, kind, default, bounds
-                                      or choices, meaning; program is rotor, airfoil, cantilever or stem
+                                      or choices, meaning; program is rotor, flight, airfoil, cantilever
+                                      or stem
     start_program_run(program, setup) check a declaring program's setup and start a run; its id
     airfoil_setup()                   program_setup('airfoil')
     start_airfoil_run(setup)          start_program_run('airfoil', setup)
@@ -525,6 +526,11 @@ def van_der_pol_instants(values):
     return n
 
 
+def flight_instants(values):
+    """The instants of a flight: one more than its steps."""
+    return 1 + values['steps']
+
+
 def rotor_scenarios(values):
     """The scenarios a run of the rotor marches, in the program's order."""
     return [name for name in SCENARIOS if values.get(name) == 'yes']
@@ -721,6 +727,8 @@ PROGRAMS = {
     'van_der_pol': Declared('van_der_pol', 'van_der_pol_studies', {}, lambda values, entries: False,
                             declared_results, instants=van_der_pol_instants,
                             scenarios=lambda values: [values['study']]),
+    'flight': Declared('flight', 'flight_dynamics', {}, lambda values, entries: False, declared_results,
+                       instants=flight_instants),
     'rotor': Declared('rotor', 'rotorcraft_dynamics', {'span_points': Limits.span_points}, rotor_designs,
                       rotor_results, instants=rotor_instants, scenarios=rotor_scenarios,
                       staged=(os.path.join(INSTALLED, 'rotor_bodies.txt'),),

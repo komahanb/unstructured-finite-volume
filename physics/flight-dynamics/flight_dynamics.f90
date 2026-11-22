@@ -1,0 +1,385 @@
+!=====================================================================!
+! THE FLIGHT OF A RIGID AIRCRAFT whose geometry is NURBS.
+!
+! The aircraft (fixed_wing_aircraft) is a wing, a tailplane and a fin,
+! each a sheet of control points, and a fuselage, a tube of NURBS
+! circles; its mass, its centre of mass and its inertia are integrals
+! over them, with the point masses of its engine, its pilot and its
+! fuel. It is one rigid body of a mechanism (multibody_dynamics): its
+! coordinates are the displacement of its centre of mass and the Euler
+! parameters of its rotation.
+!
+! ITS LAGRANGIAN is the body's, its kinetic energy less its potential
+! energy in gravity, with the virtual work of the load of the air and
+! of the engine (mechanism % virtual_work),
+!
+!      L = L_body + W_load,   W_load = F . delta u + M . delta theta,
+!
+! the lift and the drag of every strip of the lifting surfaces and of
+! the fuselage, and the thrust, which no potential gives. The engine's
+! thrust supplies the energy the drag takes:
+!
+!      E(t) - E(0) = int_0^t (F . v + M . omega) dt.
+!
+! The controls are the deflections of the elevator, of the ailerons
+! and of the rudder, each a pulse of an amplitude, a start and a
+! length, sin^2 in its time, and the thrust, constant.
+!
+! The aircraft starts at the reference configuration, its axes the
+! ground's - x forward, y to port, z up - flying along x at the speed
+! stated.
+!
+! THE MINIMIZER M_h: each instant a block, solved by Newton's method;
+! the tying rows eliminated, the rest by a dense LU.
+!
+! Its records (flight_dynamics.jsonl): the aircraft, its mass
+! properties and each lifting surface's area, span and lift slope; each
+! instant, the place of the centre of mass, the Euler parameters, the
+! speed, the angle of attack, the energy and the power of the load;
+! then the energy's balance.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+program flight_dynamics
+
+  use util_precision        , only : dp
+  use telemetry_link        , only : command, downlink
+  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
+  use operation_field       , only : continuous_field, discrete_field, sin, heaviside, sqrt, &
+       &                             operator(+), operator(-), operator(*), operator(/)
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+)
+  use operation_family      , only : dirk, bdf, chain
+  use operation_spline      , only : knot_vector, spline_patch
+  use multibody_dynamics    , only : rigid_body, mechanism
+  use fixed_wing_aircraft   , only : lifting_surface, aircraft, body_load, &
+       &                             CONTROL_ELEVATOR, CONTROL_AILERON, CONTROL_RUDDER
+  use operation_newton      , only : newton
+  use operation_elimination , only : elimination
+  use operation_dense_direct, only : dense_direct
+  use operation_minimization, only : discrete_minimizer
+
+  implicit none
+
+  real(dp), parameter :: pi = acos(-1.0_dp)
+
+  type(command)               :: setup
+  type(downlink)              :: link
+  type(aircraft)              :: plane
+  type(continuous_manifold)   :: omega, domega
+  type(discrete_manifold)     :: omega_h
+  type(continuous_field)      :: t, controls(4), speed, alpha
+  type(continuous_field)      :: airspeed(3), turning(3), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
+  type(discrete_field)        :: estimate, solution, f_h
+  type(continuous_residual)   :: residual
+  type(continuous_lagrangian) :: L
+  type(discrete_minimizer)    :: M_h
+  type(mechanism)             :: flight
+  type(rigid_body)            :: b
+  type(body_load)             :: q
+  real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:)
+  real(dp) :: duration, work, scale
+  integer  :: n, k, i
+  character(len=*), parameter :: coordinates(4) = [character(len=8) :: 'x', 'y', 'z', 'weight']
+  character(len=1), parameter :: digit(3) = ['1', '2', '3']
+  real(dp), parameter :: unit(3, 3) = reshape([1, 0, 0, 0, 1, 0, 0, 0, 1], [3, 3])
+
+  ! the setup: the geometry, the masses, the air, the controls and the
+  ! march
+  call setup % declare('wing', 'geometry', &
+       & '0 -5 0.15 1, -1.0 -5 0.115 1, 0 -2.5 0.075 1, -1.3 -2.5 0.0295 1, 0 0 0 1, -1.6 0 -0.056 1, &
+       &0 2.5 0.075 1, -1.3 2.5 0.0295 1, 0 5 0.15 1, -1.0 5 0.115 1', &
+       & 'the control points of the wing, a row each: its place x y z in m and its weight. They go along the span &
+       &from one tip to the other, at each station the leading edge first and the trailing edge second', &
+       & columns=coordinates, choices=[character(len=1) :: '', '', '', ''], &
+       & low=[-huge(1.0_dp), -huge(1.0_dp), -huge(1.0_dp), 0.0_dp], high=[(huge(1.0_dp), k = 1, 4)], &
+       & least=4, most=40, whole=[(.false., k = 1, 4)])
+  call setup % declare('tailplane', 'geometry', &
+       & '-4.6 -1.7 0.25 1, -5.3 -1.7 0.262 1, -4.6 0 0.25 1, -5.5 0 0.266 1, -4.6 1.7 0.25 1, -5.3 1.7 0.262 1', &
+       & 'the control points of the tailplane, as those of the wing', &
+       & columns=coordinates, choices=[character(len=1) :: '', '', '', ''], &
+       & low=[-huge(1.0_dp), -huge(1.0_dp), -huge(1.0_dp), 0.0_dp], high=[(huge(1.0_dp), k = 1, 4)], &
+       & least=4, most=40, whole=[(.false., k = 1, 4)])
+  call setup % declare('fin', 'geometry', '-4.4 0 0.3 1, -5.6 0 0.3 1, -5.0 0 1.6 1, -5.7 0 1.6 1', &
+       & 'the control points of the fin, from its root to its tip, at each station the leading edge first', &
+       & columns=coordinates, choices=[character(len=1) :: '', '', '', ''], &
+       & low=[-huge(1.0_dp), -huge(1.0_dp), -huge(1.0_dp), 0.0_dp], high=[(huge(1.0_dp), k = 1, 4)], &
+       & least=4, most=40, whole=[(.false., k = 1, 4)])
+  call setup % declare('fuselage', 'geometry', &
+       & '1.9 0 0.05, 1.6 0 0.45, 0.5 0 0.6, -1.5 0 0.55, -3.5 0.1 0.3, -5.4 0.25 0.08', &
+       & 'the sections of the fuselage from its nose to its tail, a row each: the place x and the height z of its &
+       &centre and its radius, in m; each section is a NURBS circle', &
+       & columns=[character(len=8) :: 'x', 'z', 'radius'], choices=[character(len=1) :: '', '', ''], &
+       & low=[-huge(1.0_dp), -huge(1.0_dp), 0.0_dp], high=[(huge(1.0_dp), k = 1, 3)], &
+       & least=3, most=40, whole=[(.false., k = 1, 3)])
+  call setup % declare('wing_density', 'masses', 9.0_dp, 'the areal density of the wing''s skin, in kg/m^2', &
+       & low=0.0_dp)
+  call setup % declare('tail_density', 'masses', 6.0_dp, 'the areal density of the tailplane''s and the fin''s &
+       &skins, in kg/m^2', low=0.0_dp)
+  call setup % declare('fuselage_density', 'masses', 7.0_dp, 'the areal density of the fuselage''s skin, in &
+       &kg/m^2', low=0.0_dp)
+  call setup % declare('masses', 'masses', '170 1.3 0 0, 90 -0.3 0 0.1, 80 -0.4 0 -0.1', &
+       & 'the point masses, a row each: the mass in kg and its place x y z in m; the first is the engine, which thrusts along x at its place, then the pilot and the fuel', &
+       & columns=[character(len=8) :: 'mass', 'x', 'y', 'z'], choices=[character(len=1) :: '', '', '', ''], &
+       & low=[0.0_dp, -huge(1.0_dp), -huge(1.0_dp), -huge(1.0_dp)], high=[(huge(1.0_dp), k = 1, 4)], &
+       & least=1, most=20, whole=[(.false., k = 1, 4)])
+  call setup % declare('air_density', 'air', 1.225_dp, 'the density of the air, in kg/m^3', low=0.0_dp)
+  call setup % declare('section_slope', 'air', 2.0_dp * pi, 'the lift slope of a section, per radian', low=0.0_dp, &
+       & open_low=.true.)
+  call setup % declare('zero_lift_angle', 'air', 0.035_dp, 'the zero-lift angle of the wing''s sections, in &
+       &radians; positive for a cambered section, which lifts at zero angle of attack')
+  call setup % declare('profile_drag', 'air', 0.01_dp, 'the profile drag coefficient of a section', low=0.0_dp)
+  call setup % declare('fuselage_drag', 'air', 0.25_dp, 'the drag area C_D A of the fuselage, in m^2', low=0.0_dp)
+  call setup % declare('speed', 'flight', 50.0_dp, 'the speed at the start, in m/s, along x', low=0.0_dp, &
+       & open_low=.true.)
+  call setup % declare('thrust', 'flight', 800.0_dp, 'the thrust of the engine, in N, along x at the first point &
+       &mass', low=0.0_dp)
+  call setup % declare('elevator', 'flight', reshape([0.0_dp, 1.0_dp, 1.0_dp], [3, 1]), 'the elevator''s pulse: &
+       &its amplitude in radians, its start and its length in s', &
+       & low=[-0.5_dp, 0.0_dp, 0.0_dp], high=[0.5_dp, huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
+  call setup % declare('aileron', 'flight', reshape([0.0_dp, 1.0_dp, 1.0_dp], [3, 1]), 'the ailerons'' pulse, as &
+       &the elevator''s', low=[-0.5_dp, 0.0_dp, 0.0_dp], high=[0.5_dp, huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
+  call setup % declare('rudder', 'flight', reshape([0.0_dp, 1.0_dp, 1.0_dp], [3, 1]), 'the rudder''s pulse, as &
+       &the elevator''s', low=[-0.5_dp, 0.0_dp, 0.0_dp], high=[0.5_dp, huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
+  call setup % declare('duration', 'march', 60.0_dp, 'the time flown, in s', low=0.0_dp, open_low=.true.)
+  call setup % declare('steps', 'march', 1200, 'the steps of the march, by bdf(2) after a first dirk(2) and &
+       &bdf(1)', low=2)
+  call setup % receive('flight_dynamics')
+
+  ! the aircraft: its lifting surfaces and its fuselage from their
+  ! control points, its point masses and its engine
+  allocate(plane % surfaces(3))
+  plane % surfaces(1) = surface_of('wing', setup % points('wing'), setup % number('wing_density'))
+  plane % surfaces(1) % zero_lift_angle = setup % number('zero_lift_angle')
+  plane % surfaces(1) % control = CONTROL_AILERON
+  plane % surfaces(1) % effectiveness = 0.15_dp
+  plane % surfaces(2) = surface_of('tailplane', setup % points('tailplane'), setup % number('tail_density'))
+  plane % surfaces(2) % control = CONTROL_ELEVATOR
+  plane % surfaces(2) % effectiveness = 0.5_dp
+  plane % surfaces(3) = surface_of('fin', setup % points('fin'), setup % number('tail_density'))
+  plane % surfaces(3) % control = CONTROL_RUDDER
+  plane % surfaces(3) % effectiveness = 0.5_dp
+  do k = 1, 3
+     plane % surfaces(k) % section_slope = setup % number('section_slope')
+     plane % surfaces(k) % profile_drag  = setup % number('profile_drag')
+  end do
+  plane % body % tube          = tube_of(setup % points('fuselage'))
+  plane % body % areal_density = setup % number('fuselage_density')
+  plane % body % drag_area     = setup % number('fuselage_drag')
+  rows = setup % points('masses')
+  plane % masses = rows(1, :)
+  plane % places = rows(2:4, :)
+  plane % engine_place = rows(2:4, 1)
+
+  ! the domain, the instants and the controls
+  duration = setup % number('duration')
+  n        = setup % whole('steps') + 1
+  omega    = continuous_manifold(time=interval(0.0_dp, duration))
+  domega   = omega % boundary(omega % coordinate('t'), 0.0_dp)
+  omega_h  = omega % discretize(time=points(n))
+  t        = omega % coordinate('t')
+  controls(CONTROL_ELEVATOR) = pulse(setup % points('elevator'))
+  controls(CONTROL_AILERON)  = pulse(setup % points('aileron'))
+  controls(CONTROL_RUDDER)   = pulse(setup % points('rudder'))
+  controls(4)                = 0.0_dp * t + setup % number('thrust')
+
+  ! the aircraft as one body flying along x, and its Lagrangian with
+  ! the virtual work of its load
+  flight = mechanism(t)
+  call flight % body(omega, b, 'aircraft', plane % centre(), plane % mass(), plane % inertia(), &
+       & velocity=[setup % number('speed'), 0.0_dp, 0.0_dp])
+
+  ! the airspeed and the rate of turning in the body's axes, and the
+  ! load in them, unknowns of time with laws of their own: the airspeed
+  ! is C v, the rate of turning the body's angular velocity, and the
+  ! load that of the aircraft at them
+  do i = 1, 3
+     airspeed(i) = omega % unknown('airspeed_' // digit(i), [t])
+     turning(i)  = omega % unknown('turning_' // digit(i), [t])
+     force(i)    = omega % unknown('force_' // digit(i), [t])
+     moment(i)   = omega % unknown('moment_' // digit(i), [t])
+     axes(:, i)  = b % direction(unit(:, i))
+  end do
+  w = b % angular_velocity()
+  q = plane % load(plane % centre(), airspeed, turning, setup % number('air_density'), controls)
+  do i = 1, 3
+     laws(i)     = airspeed(i) - (axes(1, i) * b % velocity(1) + axes(2, i) * b % velocity(2) &
+          &                       + axes(3, i) * b % velocity(3))
+     laws(3 + i) = turning(i) - w(i)
+     laws(6 + i) = force(i) - q % force(i)
+     laws(9 + i) = moment(i) - q % moment(i)
+  end do
+
+  ! the body's Lagrangian with the virtual work of the load, its force
+  ! turned to the ground's axes by C^T; the laws of the load; the
+  ! initial data
+  do i = 1, 3
+     turned(i) = axes(i, 1) * force(1) + axes(i, 2) * force(2) + axes(i, 3) * force(3)
+  end do
+  L = flight % lagrangian() + flight % virtual_work(omega, b, turned, moment)
+  residual = continuous_residual(L) + continuous_residual(omega, laws) + continuous_residual(domega, flight % initial)
+
+  ! the aircraft's records
+  call link % open('flight_dynamics.jsonl')
+  call setup % send(link)
+  call link % begin('aircraft')
+  call link % put('mass', plane % mass())
+  call link % put('centre', plane % centre())
+  call link % put('inertia', reshape(plane % inertia(), [9]))
+  call link % put('surfaces', [character(len=12) :: (plane % surfaces(k) % name, k = 1, 3)])
+  call link % put('areas', [(plane % surfaces(k) % area(), k = 1, 3)])
+  call link % put('spans', [(plane % surfaces(k) % span(), k = 1, 3)])
+  call link % put('lift_slopes', [(plane % surfaces(k) % lift_slope(), k = 1, 3)])
+  call link % send()
+  print '(a, f9.2, a, 3f8.3, a)', 'the aircraft: ', plane % mass(), ' kg, centre of mass', plane % centre(), ' m'
+  print '(a, 3f9.3)', 'wing, tailplane, fin areas (m^2):', [(plane % surfaces(k) % area(), k = 1, 3)]
+  print '(a, 3f9.3)', 'spans (m):                       ', [(plane % surfaces(k) % span(), k = 1, 3)]
+  print '(a, 3f9.3)', 'lift slopes (per radian):        ', [(plane % surfaces(k) % lift_slope(), k = 1, 3)]
+
+  ! the march
+  associate (R_h => residual % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, n)], &
+       &                                                    from=[(k, k = 1, n)])))
+    ! the estimate: the body continuing its initial motion, the airspeed
+    ! the initial speed along x, the rest zero, in the order declared
+    speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12)])
+    estimate = speed % discretize(omega_h)
+    M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.))
+    call R_h % minimize(estimate, solution, continued=.true., by=M_h)
+  end associate
+
+  ! the place, the attitude, the speed, the angle of attack, the energy
+  ! and the power at every instant
+  times = [((k - 1) * duration / (n - 1), k = 1, n)]
+  allocate(e(n), p(n))
+  allocate(x(n, 10))
+  do i = 1, 3
+     f_h = b % u(i) % at(solution)
+     call f_h % values(e)
+     x(:, i) = e + b % centre(i)
+  end do
+  f_h = b % eta % at(solution)
+  call f_h % values(e)
+  x(:, 4) = e
+  do i = 1, 3
+     f_h = b % eps(i) % at(solution)
+     call f_h % values(e)
+     x(:, 4 + i) = e
+  end do
+  speed = sqrt(b % velocity(1) * b % velocity(1) + b % velocity(2) * b % velocity(2) &
+       &       + b % velocity(3) * b % velocity(3))
+  f_h = speed % at(solution)
+  call f_h % values(e)
+  x(:, 8) = e
+  alpha = (-1.0_dp) * airspeed(3) / sqrt(airspeed(1) * airspeed(1) + airspeed(2) * airspeed(2) &
+       &                                + airspeed(3) * airspeed(3))
+  f_h = alpha % at(solution)
+  call f_h % values(e)
+  x(:, 9) = e
+  f_h = flight % energy % at(solution)
+  call f_h % values(e)
+  f_h = flight % power % at(solution)
+  call f_h % values(p)
+  do k = 1, n
+     call link % begin('instant')
+     call link % put('t', times(k))
+     call link % put('place', x(k, 1:3))
+     call link % put('euler', x(k, 4:7))
+     call link % put('speed', x(k, 8))
+     call link % put('alpha', x(k, 9))
+     call link % put('energy', e(k))
+     call link % put('power', p(k))
+     call link % send()
+  end do
+
+  ! the energy's balance: its change against the work of the load
+  allocate(sampled(n, 1))
+  sampled(1, 1) = 0.0_dp
+  do k = 2, n
+     sampled(k, 1) = sampled(k - 1, 1) + (p(k) + p(k - 1)) / 2.0_dp * (times(k) - times(k - 1))
+  end do
+  work  = sampled(n, 1)
+  scale = maxval(abs(sampled(:, 1)))
+  call link % begin('balance')
+  call link % put('energy_change', e(n) - e(1))
+  call link % put('work', work)
+  call link % put('largest_difference', maxval(abs(e - e(1) - sampled(:, 1))))
+  call link % send()
+  call link % close()
+
+  print '(a)', '      t        x         z      speed    alpha(deg)'
+  do k = 1, n, max(1, (n - 1) / 20)
+     print '(f8.2, 2f10.2, f9.3, f10.3)', times(k), x(k, 1), x(k, 3), x(k, 8), x(k, 9) * 180.0_dp / pi
+  end do
+  print '(a, 2es14.6, a, es10.2)', 'energy change and work of the load (J):', e(n) - e(1), work, &
+       & '   largest difference', maxval(abs(e - e(1) - sampled(:, 1)))
+
+contains
+
+  ! a lifting surface from its control points, a row each of x y z
+  ! weight, two a station along the span, leading edge first: the
+  ! sheet of degree min(2, stations - 1) along the span on uniform open
+  ! knots, and 1 along the chord
+  function surface_of(name, rows, density) result(f)
+    character(len=*), intent(in) :: name
+    real(dp)        , intent(in) :: rows(:,:)
+    real(dp)        , intent(in) :: density
+    type(lifting_surface) :: f
+    type(knot_vector) :: axes(2)
+    integer :: stations
+    if (mod(size(rows, 2), 2) /= 0) error stop 'flight_dynamics: a lifting surface has two control points a station'
+    stations = size(rows, 2) / 2
+    axes(1) = knot_vector(min(2, stations - 1), open_knots(stations, min(2, stations - 1)))
+    axes(2) = knot_vector(1, [0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp])
+    f % name          = name
+    f % sheet         = spline_patch(axes, rows(1:3, :), rows(4, :))
+    f % areal_density = density
+  end function surface_of
+
+  ! the fuselage from its sections, a row each of x, z and the radius:
+  ! a tube of degree min(2, sections - 1) along its length, each section
+  ! a NURBS circle of nine control points, closed around
+  function tube_of(rows) result(tube)
+    real(dp), intent(in) :: rows(:,:)
+    type(spline_patch) :: tube
+    type(knot_vector) :: axes(2)
+    real(dp), parameter :: c(2, 9) = reshape([1, 0, 1, 1, 0, 1, -1, 1, -1, 0, -1, -1, 0, -1, 1, -1, 1, 0], [2, 9])
+    real(dp) :: point(3, 9 * size(rows, 2)), weight(9 * size(rows, 2))
+    integer :: sections, j, m
+    sections = size(rows, 2)
+    axes(1) = knot_vector(min(2, sections - 1), open_knots(sections, min(2, sections - 1)))
+    axes(2) = knot_vector(2, [0.0_dp, 0.0_dp, 0.0_dp, 0.25_dp, 0.25_dp, 0.5_dp, 0.5_dp, 0.75_dp, 0.75_dp, &
+         &                    1.0_dp, 1.0_dp, 1.0_dp])
+    do j = 1, sections
+       do m = 1, 9
+          point(:, 9 * (j - 1) + m) = [rows(1, j), rows(3, j) * c(1, m), rows(2, j) + rows(3, j) * c(2, m)]
+          weight(9 * (j - 1) + m) = merge(1.0_dp, sqrt(0.5_dp), mod(m, 2) == 1)
+       end do
+    end do
+    tube = spline_patch(axes, point, weight, closed=[.false., .true.])
+  end function tube_of
+
+  ! the uniform open knots of n functions of degree p
+  pure function open_knots(n, p) result(knots)
+    integer, intent(in) :: n, p
+    real(dp) :: knots(n + p + 1)
+    integer :: k
+    knots(1:p + 1) = 0.0_dp
+    do k = 1, n - p - 1
+       knots(p + 1 + k) = real(k, dp) / (n - p)
+    end do
+    knots(n + 1:) = 1.0_dp
+  end function open_knots
+
+  ! a pulse of an amplitude, a start and a length, sin^2 in its time
+  function pulse(given) result(f)
+    real(dp), intent(in) :: given(:,:)
+    type(continuous_field) :: f
+    if (given(1, 1) == 0.0_dp .or. given(3, 1) <= 0.0_dp) then
+       f = 0.0_dp * t
+       return
+    end if
+    f = given(1, 1) * sin((pi / given(3, 1)) * (t - given(2, 1))) * sin((pi / given(3, 1)) * (t - given(2, 1))) &
+         & * (heaviside(t - given(2, 1)) - heaviside(t - (given(2, 1) + given(3, 1))))
+  end function pulse
+
+end program flight_dynamics

@@ -34,6 +34,7 @@ view_directed_product.o \
 field_stored.o \
 operation_action.o \
 operation_execution.o \
+operation_execution_llvm.o \
 util_maximum_flow.o \
 operation_execution_accumulation.o \
 operation_execution_derivative.o \

@@ -4,6 +4,7 @@ program graph_execution
   use execution_derivative_propositions, only : check_execution_derivative
   use execution_optimisation_propositions, only : check_execution_optimisation
   use execution_accumulation_propositions, only : check_execution_accumulation
+  use execution_llvm_propositions, only : check_execution_llvm
   use util_precision, only : dp
   use operation_action, only : operation
   use operation_driver, only : driver, pairing, rule_graph, data_graph
@@ -34,6 +35,7 @@ program graph_execution
   call check_execution_lagrangian(num_failures)
   call check_execution_derivative(num_failures)
   call check_execution_optimisation(num_failures)
+  call check_execution_llvm(num_failures)
   call check_execution_accumulation(num_failures)
   if (num_failures /= 0) error stop 'graph execution checks failed'
   print *, 'All graph execution checks passed.'

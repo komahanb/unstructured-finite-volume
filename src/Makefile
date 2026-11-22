@@ -28,7 +28,7 @@ include OBJECTS
 
 BUILD   := ../build/$(notdir $(LIBDIR))$(if $(filter yes,$(OPENMP)),_openmp)$(if $(filter yes,$(DEBUG)),_debug)
 SOURCES := $(objects:.o=.f90)
-NATIVE_OBJS := $(BUILD)/util_linear_program_glpk.o
+NATIVE_OBJS := $(BUILD)/util_linear_program_glpk.o $(BUILD)/util_llvm_native.o
 OBJS    := $(addprefix $(BUILD)/,$(objects)) $(NATIVE_OBJS)
 FLAGS   := $(BUILD)/flags.stamp
 
@@ -72,10 +72,13 @@ $(BUILD)/%.o: %.f90 $(FLAGS)
 # does not recompile the mathematics or change its module interfaces.
 $(BUILD)/native.stamp: FORCE
 	@mkdir -p $(BUILD)
-	@echo '$(CC) $(GLPK_INCLUDE)' | cmp -s - $@ || echo '$(CC) $(GLPK_INCLUDE)' > $@
+	@echo '$(CC) $(CXX) $(LLVM_CPPFLAGS) $(GLPK_INCLUDE)' | cmp -s - $@ || echo '$(CC) $(CXX) $(LLVM_CPPFLAGS) $(GLPK_INCLUDE)' > $@
 
 $(BUILD)/util_linear_program_glpk.o: util_linear_program.c $(BUILD)/native.stamp
 	$(CC) -O2 -fPIC -pthread $(if $(GLPK_INCLUDE),-I$(GLPK_INCLUDE)) -c $< -o $@
+
+$(BUILD)/util_llvm_native.o: util_llvm.cpp $(BUILD)/native.stamp
+	$(CXX) -std=c++17 -O2 -fPIC -pthread $(LLVM_CPPFLAGS) -c $< -o $@
 
 # A module file is written by its object's compile, and only when the
 # interface changed; its time is what the users compare against

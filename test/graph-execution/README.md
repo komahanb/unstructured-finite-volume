@@ -298,3 +298,39 @@ call lin%partition_gradient(work, partition, output, value, state_gradient)
 The partitioned interface currently returns state derivatives. Design and
 coordinate derivatives remain available from `lin%gradient`. A different
 partition or input epoch cannot reuse stale numeric tangents.
+
+## Optional LLVM backend and solver selection
+
+The default build needs neither LLVM nor GLPK development packages. Optional
+builds use the official library headers, without redeclaring their layouts:
+
+```sh
+make -C src -j4 install LLVM_CONFIG=/path/to/llvm-config GLPK_INCLUDE=/path/to/include
+make -C physics/rotorcraft-dynamics -j4 rotorcraft_dynamics LLVM_CONFIG=/path/to/llvm-config GLPK_INCLUDE=/path/to/include
+```
+
+LLVM 15 is the supported version; another major version receives a build
+diagnostic. GLPK 5 is loaded at runtime; absent headers
+produce an unavailable stub and absent runtime produces an unavailable
+result. Tests still exercise the closed-form certificates and CPU fallback.
+
+`llvm_backend%prepare(plan)` compiles supported ordinary vertices with strict
+floating-point operations and libm calls. It preserves input identities and
+exact selection masks. Other plans, masks, unsupported instructions and
+precisions use the CPU path. Higher Taylor terms use the existing kernels.
+Compilation boundaries currently come from output incidence; these boundaries
+are fixed, not optimized by the accumulation cut.
+
+The backend returns LLVM target-normalised reciprocal-throughput estimates
+through `instruction_costs`. These include the emitted loads/stores before
+LLVM's region optimisation. They are neither measured cycles nor seconds.
+Callers may pass valid estimates to the forward execution cost model;
+compilation time is measured separately and is never added to those estimates
+in incompatible units. `llvm_evaluations()` and `llvm_fallbacks()` count
+successful native calls and fallback requests over the current process.
+
+Native programs belong to the C++ runtime. Backend copies are checked views
+of one monotone handle. `close` (also called by `prepare`) invalidates every
+copy of that handle; those copies safely fall back. An in-flight call retains
+its program until it completes. Call `close` explicitly to release code;
+remaining programs are released on process exit. No numeric input is cached.

@@ -226,7 +226,22 @@ ifeq ($(MACHINE),crayxk6)
   F90FLAGS += -DMPI
 endif
 
-# Optional sparse LP/MILP runtime. The CPU execution certificate needs no
-# GLPK development headers. GLPK_INCLUDE may name their directory.
+# Optional execution libraries. The reference CPU build needs neither
+# LLVM nor GLPK. LLVM_CONFIG names an installed llvm-config; GLPK_INCLUDE
+# may name a non-system directory containing the official glpk.h.
+LLVM_CONFIG ?=
 GLPK_INCLUDE ?=
+CXX ?= c++
 LDFLAGS += -Wl,--push-state,--no-as-needed -ldl -pthread -Wl,--pop-state
+ifneq ($(strip $(LLVM_CONFIG)),)
+  LLVM_MAJOR := $(firstword $(subst ., ,$(shell $(LLVM_CONFIG) --version)))
+  ifneq ($(LLVM_MAJOR),15)
+    $(error The optional execution backend requires LLVM 15; LLVM_CONFIG reports '$(LLVM_MAJOR)')
+  endif
+  LLVM_CPPFLAGS := $(shell $(LLVM_CONFIG) --cppflags) -DUFVM_LLVM
+  LLVM_LIBS := $(shell $(LLVM_CONFIG) --link-shared --ldflags --libs core orcjit native passes analysis --system-libs)
+  LLVM_LIBS += $(shell $(CXX) -print-file-name=libstdc++.so)
+  # Several program Makefiles append libufvm.a after LDFLAGS. Keep the
+  # optional shared libraries available for those later archive references.
+  LDFLAGS += -Wl,--push-state,--no-as-needed $(LLVM_LIBS) -Wl,--pop-state
+endif

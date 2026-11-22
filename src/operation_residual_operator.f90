@@ -71,8 +71,8 @@
 
 module operation_residual_operator
 
-  use operation_execution, only : execution_workspace
-  use util_precision                    , only : dp
+  use operation_execution, only : execution_workspace, execution_plan, cpu_backend
+  use util_precision                   , only : dp
   use operation_action                  , only : operation, contract, variation
   use operation_action                  , only : binding, bound_real_vector, bound_on
   use view_directed                     , only : directed_graph
@@ -95,7 +95,7 @@ module operation_residual_operator
   implicit none
 
   private
-  public :: residual_operator, projection, stationarities, chain_block, lower_bounds
+  public :: residual_operator, projection, stationarities, shared_execution, chain_block, lower_bounds
   public :: origin, HISTORY_MOMENTS, OWN_MOMENTS, EVERY_MOMENT
   public :: part_map, joined_rows
 
@@ -199,6 +199,9 @@ module operation_residual_operator
      type(stencil)              , allocatable , private :: connected_law
      type(expression)           , allocatable , private :: physics
      type(expression)           , allocatable           :: rules(:)
+     ! The rules as the outputs of one plan on the point's tuple, output
+     ! j rule j, their identical arithmetic evaluated once per point
+     type(execution_plan)       , allocatable , private :: rule_execution
      ! The points, a graph on them (the block of a march, or the points
      ! a part is cut to), and the unknowns, a graph without edges
      type(stored_directed_graph)                        :: points
@@ -345,6 +348,7 @@ module operation_residual_operator
      procedure          :: formed_at_sites
      procedure, private :: tested_into
      procedure, private :: projected_count
+     procedure, private :: rule_reads
      procedure, private :: projected_columns
      procedure, private :: projected_triples
      procedure, private :: instance_owned
@@ -543,6 +547,30 @@ contains
   end function stationarities
 
   !===================================================================!
+  ! Returns the laws as the outputs of one plan, output j law j: laws
+  ! that read one tuple, the stationarities of one rule, share the
+  ! arithmetic they have in common, each law's value unchanged
+  !
+  !      [c_1, c_2]   -->   one plan, outputs c_1 and c_2
+  !===================================================================!
+
+  function shared_execution(laws) result(plan)
+
+    type(expression), intent(in) :: laws(:)
+    type(execution_plan)         :: plan
+
+    type(execution_plan), allocatable :: plans(:)
+    integer                           :: j
+
+    allocate(plans(size(laws)))
+    do j = 1, size(laws)
+       plans(j) = laws(j) % execution()
+    end do
+    plan = execution_plan(plans)
+
+  end function shared_execution
+
+  !===================================================================!
   ! Creates the residual from the two stencils, the physics, and the
   ! points the physics reads. A residual without a rule is the linear
   ! map of its stencils alone, the frozen linearization.
@@ -563,7 +591,9 @@ contains
   !      projected         the projection of the law on the cells
   !      tying             the tying rows
   !      laws              the rule's stationarities, formed elsewhere
-  !      graph             the points as a graph, one vertex per point:
+  !      rule_execution    the laws as one plan (shared_execution),
+  !                        formed elsewhere with them; absent, formed here
+  !      graph            the points as a graph, one vertex per point:
   !                        the block of a march is the product of its
   !                        moments and its cells; without one the points
   !                        alone, no edges
@@ -577,7 +607,7 @@ contains
 
   function create(primary_law, rule, at, unknowns, degrees, primary, fixed_rows, fixed, &
        & connected_law, fixed_rate, prescribed, positions, summed_rows, projected, tying, laws, graph, &
-       & stated) result(this)
+       & stated, rule_execution) result(this)
 
     type(stencil)   , intent(in)           :: primary_law
     type(expression), intent(in), optional :: rule
@@ -594,6 +624,7 @@ contains
     type(expression), intent(in), optional :: laws(:)
     type(stored_directed_graph), intent(in), optional :: graph
     logical         , intent(in), optional :: stated(:)
+    type(execution_plan), intent(in), optional :: rule_execution
     type(residual_operator)                :: this
 
     type(continuous_domain) :: domain
@@ -682,6 +713,18 @@ contains
           end do
        else
           this % rules(1:this % laws) = stationarities(rule)
+       end if
+       ! the plan given with the laws is theirs; without one, the laws
+       ! are composed here
+       if (present(rule_execution)) then
+          if (rule_execution % num_outputs() /= this % laws) then
+             write(message,'(a,i0,a,i0)') 'operation_lagrangian: the rules'' plan has one output per law; &
+                  &outputs = ', rule_execution % num_outputs(), ', laws = ', this % laws
+             error stop trim(message)
+          end if
+          this % rule_execution = rule_execution
+       else
+          this % rule_execution = shared_execution(this % rules)
        end if
     else
        allocate(this % rules(0))
@@ -1281,12 +1324,14 @@ contains
             & size(part % whole_index), this % degrees, this % primary, fixed_rows, fixed, &
             & connected_law=connected, fixed_rate=rate, prescribed=prescribed, positions=positions, &
             & projected=this % projected_part(point_place, owned_point), tying=tying, &
-            & laws=this % rules(1:this % laws), graph=part % part_points, stated=owned_point)
+            & laws=this % rules(1:this % laws), graph=part % part_points, stated=owned_point, &
+            & rule_execution=this % rule_execution)
     else if (allocated(this % physics)) then
        sub = residual_operator(part_stencil(this % primary_law, part, summed), this % physics, at, &
             & size(part % whole_index), this % degrees, this % primary, fixed_rows, fixed, &
             & connected_law=connected, fixed_rate=rate, prescribed=prescribed, positions=positions, &
-            & tying=tying, laws=this % rules(1:this % laws), graph=part % part_points, stated=owned_point)
+            & tying=tying, laws=this % rules(1:this % laws), graph=part % part_points, stated=owned_point, &
+            & rule_execution=this % rule_execution)
     else
        sub = residual_operator(part_stencil(this % primary_law, part, summed), at=at, &
             & unknowns=size(part % whole_index), degrees=this % degrees, primary=this % primary, &
@@ -1978,7 +2023,8 @@ contains
 
   !===================================================================!
   ! Returns every rule's value at every point, on the real values of
-  ! its tuple, every component the point stores
+  ! its tuple, every component the point stores: every rule at a point
+  ! by one evaluation of the rules' plan on that point's tuple alone
   !===================================================================!
 
   subroutine governed_at_points(this, inputs, x, governing)
@@ -1989,19 +2035,19 @@ contains
     real(dp)                , intent(in)  :: x(:)
     real(dp), allocatable   , intent(out) :: governing(:,:)
 
-    real(dp), allocatable :: nu(:), xs(:)
-    integer               :: j, p, deg, nd
+    real(dp), allocatable :: nu(:), xs(:), values(:)
+    integer               :: p, deg, nd
+    type(cpu_backend)     :: cpu
 
     call bound_real_vector(inputs, this % argument(2), nu)
     xs  = this % gathered(x)
     deg = this % stride()
     nd  = this % designs
-    allocate(governing(size(this % at), this % laws))
-    do j = 1, this % laws
-       do p = 1, size(this % at)
-          call this % rules(j) % value_into(xs((p - 1) * deg + 1:p * deg), &
-               & nu((p - 1) * nd + 1:p * nd), governing(p,j), workspace, this % point_positions(:, p))
-       end do
+    allocate(governing(size(this % at), this % laws), values(this % laws))
+    do p = 1, size(this % at)
+       call cpu % evaluate_outputs(this % rule_execution, xs((p - 1) * deg + 1:p * deg), &
+            & nu((p - 1) * nd + 1:p * nd), workspace, values, this % point_positions(:, p))
+       governing(p, :) = values
     end do
 
   end subroutine governed_at_points
@@ -2022,8 +2068,10 @@ contains
     real(dp)                , intent(in)  :: x(:)
     real(dp), allocatable   , intent(out) :: governing(:,:)
 
-    real(dp), allocatable :: design_values(:), xs(:), ns(:), sums(:)
-    integer               :: j, s, width, nd, nsites, coordinates, k
+    real(dp), allocatable :: design_values(:), xs(:), ns(:), sums(:), values(:)
+    logical , allocatable :: tested(:)
+    integer               :: j, s, width, nd, nsites
+    type(cpu_backend)     :: cpu
 
     call bound_real_vector(inputs, this % argument(2), design_values)
     xs     = this % formed_at_sites(x)
@@ -2031,31 +2079,23 @@ contains
     width  = size(this % projected % formed, 2)
     nd     = this % designs
     nsites = this % sites % num_vertices()
-    allocate(governing(nsites, this % laws))
-    do j = 1, this % laws
-       do s = 1, nsites
-          ! no rule is evaluated where its test functions vanish, nor at
-          ! the sites of another image's instance
-          if (.not. this % instance_owned(this % sites % member(FIRST_FACTOR, s))) then
-             governing(s, j) = 0.0_dp
-             cycle
-          end if
-          if (.not. tested_at(this % projected % elements, this % projected % tested(2, j), &
+    allocate(governing(nsites, this % laws), source=0.0_dp)
+    allocate(values(this % laws), tested(this % laws))
+    do s = 1, nsites
+       ! no rule is evaluated where its test functions vanish, nor at the
+       ! sites of another image's instance: the rules tested at the site
+       ! are evaluated together, and no other's arithmetic
+       if (.not. this % instance_owned(this % sites % member(FIRST_FACTOR, s))) cycle
+       do j = 1, this % laws
+          tested(j) = tested_at(this % projected % elements, this % projected % tested(2, j), &
                & this % sites % member(SECOND_FACTOR, s), &
-               & this % projected % element_cell(this % sites % member(FIRST_FACTOR, s)))) then
-             governing(s, j) = 0.0_dp
-             cycle
-          end if
-          k = j
-          coordinates = this % rules(k) % num_position_coordinates()
-          if (coordinates > 0) then
-             call this % rules(k) % value_into(xs((s - 1) * width + 1:s * width), &
-                  & ns((s - 1) * nd + 1:s * nd), governing(s,j), workspace, this % site_positions(1:coordinates, s))
-          else
-             call this % rules(k) % value_into(xs((s - 1) * width + 1:s * width), ns((s - 1) * nd + 1:s * nd), &
-         & governing(s,j), workspace)
-          end if
+               & this % projected % element_cell(this % sites % member(FIRST_FACTOR, s)))
        end do
+       if (.not. any(tested)) cycle
+       values = 0.0_dp
+       call cpu % evaluate_outputs(this % rule_execution, xs((s - 1) * width + 1:s * width), &
+            & ns((s - 1) * nd + 1:s * nd), workspace, values, this % site_positions(:, s), selected=tested)
+       governing(s, :) = values
     end do
     if (this % divided) then
        sums = [governing]
@@ -2395,11 +2435,12 @@ contains
     logical                 , intent(out) :: jacobian_defined
 
     type(stored_field)    :: state
-    real(dp), allocatable :: x(:), w(:), column(:), xs(:), nu(:), g(:)
-    integer , allocatable :: r(:), c(:), reads(:)
-    logical , allocatable :: is_fixed(:)
+    real(dp), allocatable :: x(:), w(:), column(:), xs(:), nu(:), g(:), values(:)
+    integer , allocatable :: r(:), c(:), reads(:), reads_start(:)
+    logical , allocatable :: is_fixed(:), active(:)
     integer               :: e, d, p, npts, n, num_triples, count, j, k, deg
     real(dp)              :: value
+    type(cpu_backend)     :: cpu
 
     jacobian_defined = which == 1
     if (.not. jacobian_defined) return
@@ -2429,23 +2470,39 @@ contains
     num_triples = 0
     call stencil_triples(this % primary_law, is_fixed, r, c, w, num_triples)
     if (allocated(this % connected_law)) call stencil_triples(this % connected_law, is_fixed, r, c, w, num_triples)
-    ! each rule's partials in the components it reads, by one reverse
-    ! pass per point: a component no leaf of the rule names has a zero
-    ! column; projected, by one pass per site, through the basis
+    ! each rule's local partials in the tuple q of its point, placed in
+    ! the assembled Jacobian of the residual in the unknowns: one forward
+    ! pass of the rules' plan per point and one reverse pass per rule
+    ! over that rule's ancestry; a component no leaf of the rule names
+    ! has a zero column; projected, by one pass per site, through the
+    ! basis
     if (allocated(this % projected)) then
        call this % projected_triples(x, nu, is_fixed, r, c, w, num_triples)
-    end if
-    do j = 1, this % laws
-       if (allocated(this % projected)) exit
-       call this % rules(j) % read_components(reads)
+    else if (this % laws > 0) then
+       call this % rule_reads(reads_start, reads)
+       allocate(active(this % laws), values(this % laws))
        do p = 1, npts
-          if (is_fixed(this % at(p) + this % primary(j) + 1)) cycle
           if (.not. this % stated_at(p)) cycle
-          call this % rules(j) % gradient_at(xs((p - 1) * deg + 1:p * deg), &
-               & nu((p - 1) * this % designs + 1:p * this % designs), value, g, this % point_positions(:, p), workspace=workspace)
-          call place(reads)
+          do j = 1, this % laws
+             active(j) = .not. is_fixed(this % at(p) + this % primary(j) + 1)
+          end do
+          if (.not. any(active)) cycle
+          call cpu % evaluate_outputs(this % rule_execution, xs((p - 1) * deg + 1:p * deg), &
+               & nu((p - 1) * this % designs + 1:p * this % designs), workspace, values, &
+               & this % point_positions(:, p), selected=active)
+          do j = 1, this % laws
+             if (.not. active(j)) cycle
+             ! the partials are written at the components the rule's
+             ! ancestry reads; the columns placed, every component the
+             ! rule reads, are zeroed first and are the only ones read
+             associate (read => reads(reads_start(j):reads_start(j + 1) - 1))
+               g(read) = 0.0_dp
+               call cpu % gradient_of_output(this % rule_execution, j, workspace, value, g)
+               call place(read)
+             end associate
+          end do
        end do
-    end do
+    end if
     do e = 1, size(this % fixed_rows)
        num_triples    = num_triples + 1
        r(num_triples) = this % fixed_rows(e)
@@ -3425,11 +3482,12 @@ contains
        sub = residual_operator(derived, this % physics, at, size(free), &
             & this % degrees, this % primary, fixed_rows(1:ncar), fixed(1:ncar), &
             & connected_law=secondary, fixed_rate=rate(1:ncar), positions=this % point_positions(:, points), &
-            & laws=this % rules(1:this % laws))
+            & laws=this % rules(1:this % laws), rule_execution=this % rule_execution)
     else
        sub = residual_operator(derived, this % physics, at, size(free), &
             & this % degrees, this % primary, fixed_rows(1:ncar), fixed(1:ncar), &
-            & fixed_rate=rate(1:ncar), positions=this % point_positions(:, points), laws=this % rules(1:this % laws))
+            & fixed_rate=rate(1:ncar), positions=this % point_positions(:, points), laws=this % rules(1:this % laws), &
+            & rule_execution=this % rule_execution)
     end if
     if (allocated(this % stated)) sub % stated = this % stated(points)
     ! the constrained residual's points store the components this
@@ -3794,6 +3852,37 @@ contains
   ! before their rows are placed.
   !===================================================================!
 
+  !===================================================================!
+  ! Returns the components each rule reads, those of rule j at
+  ! reads(start(j):start(j + 1) - 1): the columns its row receives
+  !===================================================================!
+
+  subroutine rule_reads(this, start, reads)
+
+    class(point_residual)   , intent(in)  :: this
+    integer , allocatable   , intent(out) :: start(:), reads(:)
+
+    integer , allocatable :: own(:), grown(:)
+    integer               :: j, total
+
+    allocate(start(this % laws + 1), reads(16))
+    start(1) = 1
+    total    = 0
+    do j = 1, this % laws
+       call this % rules(j) % read_components(own)
+       if (total + size(own) > size(reads)) then
+          allocate(grown(2 * (total + size(own))))
+          grown(1:total) = reads(1:total)
+          call move_alloc(grown, reads)
+       end if
+       reads(total + 1:total + size(own)) = own
+       total        = total + size(own)
+       start(j + 1) = total + 1
+    end do
+    reads = reads(1:total)
+
+  end subroutine rule_reads
+
   subroutine projected_triples(this, x, nu, is_fixed, r, c, w, num_triples)
 
     class(point_residual)   , intent(in)    :: this
@@ -3804,15 +3893,20 @@ contains
     real(dp)                , intent(inout) :: w(:)
     integer                 , intent(inout) :: num_triples
 
-    real(dp), allocatable :: xs(:), ns(:), g(:), local(:), matrices(:,:), sums(:)
-    integer , allocatable :: reads(:), offsets(:), place(:), slot(:,:), columns_of(:), first(:), column(:), base(:)
+    real(dp), allocatable :: xs(:), ns(:), g(:), local(:), matrices(:,:), sums(:), values(:)
+    integer , allocatable :: reads(:), reads_start(:), offsets(:), place(:), slot(:,:), columns_of(:), first(:)
+    integer , allocatable :: column(:), base(:)
+    logical , allocatable :: tested(:)
     integer               :: width, nd, nq, nodes, nk, nf, no, f, n, i, p, k, row, o, i2
     integer               :: at_row
+    type(cpu_backend)     :: cpu
 
     width   = size(this % projected % formed, 2)
     nd      = this % designs
     xs      = this % formed_at_sites(x)
     ns      = this % site_point % copy(nu)
+    call this % rule_reads(reads_start, reads)
+    allocate(values(this % laws), tested(this % laws))
     call this % projected_columns(offsets, slot, columns_of, first, column)
     no      = size(offsets)
     allocate(place(0:maxval([offsets, 0])), source=0)
@@ -3878,7 +3972,8 @@ contains
     !-----------------------------------------------------------------!
     ! Returns the matrix of instance n: the partials of every rule at
     ! its sites, through the basis, times the test functions, in its
-    ! block
+    ! block; at a site, the rules tested there by one forward pass of
+    ! the rules' plan and one reverse pass each
     !-----------------------------------------------------------------!
 
     subroutine instance_matrix(n, local)
@@ -3886,7 +3981,7 @@ contains
       integer , intent(in)  :: n
       real(dp), intent(out) :: local(:)
 
-      integer  :: e, q, s, j, f, d, i, k, m, comp, dd, i2, k2, offset, o, at_row
+      integer  :: e, q, s, j, f, d, i, k, m, comp, dd, i2, k2, offset, o, at_row, r0, r1
       real(dp) :: value, tau
 
       associate (pr => this % projected, el => this % projected % elements)
@@ -3895,18 +3990,27 @@ contains
         do q = 1, nq
            s = this % sites % vertex_of(n, q)
            do j = 1, this % laws
-              f = pr % tested(1, j)
-              d = pr % tested(2, j)
-              if (.not. tested_at(el, d, q, e)) cycle
-              call this % rules(j) % read_components(reads)
-              call this % rules(j) % gradient_at(xs((s - 1) * width + 1:s * width), &
-                   & ns((s - 1) * nd + 1:s * nd), value, g, this % site_positions(:, s), workspace=workspace)
+              tested(j) = tested_at(el, pr % tested(2, j), q, e)
+           end do
+           if (.not. any(tested)) cycle
+           call cpu % evaluate_outputs(this % rule_execution, xs((s - 1) * width + 1:s * width), &
+                & ns((s - 1) * nd + 1:s * nd), workspace, values, this % site_positions(:, s), selected=tested)
+           do j = 1, this % laws
+              if (.not. tested(j)) cycle
+              f  = pr % tested(1, j)
+              d  = pr % tested(2, j)
+              r0 = reads_start(j)
+              r1 = reads_start(j + 1) - 1
+              ! sparse partials: only the components the rule reads are
+              ! zeroed, written and read
+              g(reads(r0:r1)) = 0.0_dp
+              call cpu % gradient_of_output(this % rule_execution, j, workspace, value, g)
               do i = 1, nodes
                  do k = 0, nk - 1
                     tau = el % test(d, k, i, q, e)
                     if (tau == 0.0_dp) cycle
                     at_row = base(f) + ((i - 1) * nk + k) * nodes * columns_of(f)
-                    do m = 1, size(reads)
+                    do m = r0, r1
                        comp = reads(m)
                        dd   = pr % formed(0, comp + 1)
                        do i2 = 1, nodes

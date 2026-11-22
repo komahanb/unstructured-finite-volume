@@ -2517,6 +2517,8 @@ contains
     type(execution_workspace), intent(inout) :: workspace
     real(dp), intent(in), optional :: position(:)
     type(cpu_backend) :: cpu
+    ! nu, this module's established name for the design at the point, is
+    ! the design z of operation_execution
     if (size(nu) < this % designs) error stop 'operation_expression: missing design values'
     if (allocated(this % prepared)) then
        call cpu % evaluate(this % prepared,q,nu,workspace,value,position)

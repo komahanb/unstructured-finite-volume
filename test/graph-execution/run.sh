@@ -17,6 +17,9 @@ declare -A reason=(
     [outside_clear]='vertex must be one the pairing stores'
     [outside_position]='must be a completed count of the stored order'
     [outside_live]='must be a completed count of the stored order'
+    [stale_after_scalar]='were not last evaluated with this workspace and plan'
+    [other_plan_same_size]='were not last evaluated with this workspace and plan'
+    [unevaluated_output]='the output was not evaluated'
 )
 refusal_output="$(mktemp)"
 trap 'rm -f "$refusal_output"' EXIT

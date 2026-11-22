@@ -4,6 +4,8 @@ program execution_refusal
   use view_read_write, only : bipartite_digraph
   use view_directed_stored, only : stored_directed_graph
   use linear_rules, only : linear_rule, placed_rule
+  use operation_expression, only : expression, unknown, operator(+), operator(*)
+  use operation_execution, only : execution_plan, execution_workspace, execution_backend, cpu_backend
   implicit none
   type(driver) :: schedule
   type(stored_directed_graph) :: domain
@@ -37,8 +39,46 @@ program execution_refusal
   case('outside_live')
      call schedule % pair_with(rules % pair(values))
      print *, schedule % live_after(-1)
+  case('stale_after_scalar', 'other_plan_same_size', 'unevaluated_output')
+     call shared_refusal(trim(case_name))
   case default
      error stop 'unknown refusal case'
   end select
   print *, 'Invalid execution was admitted.'
+
+contains
+
+  ! A gradient of an output is taken only at the evaluation the
+  ! workspace last recorded for that same plan, and of an output that
+  ! evaluation selected.
+  subroutine shared_refusal(name)
+    character(len=*), intent(in) :: name
+    type(expression) :: first_state, second_state, laws(2)
+    type(execution_plan) :: parts(2), evaluated, other
+    type(execution_workspace) :: workspace
+    class(execution_backend), allocatable :: backend
+    real(dp) :: q(0:1), z(1), output_values(2), value, state_gradient(0:1)
+    allocate(cpu_backend :: backend)
+    first_state = unknown(1); second_state = unknown(2)
+    laws(1) = first_state*second_state + first_state
+    laws(2) = laws(1)*laws(1)
+    parts(1) = laws(1) % execution(); parts(2) = laws(2) % execution()
+    evaluated = execution_plan(parts)
+    q = [0.5_dp, 2.0_dp]; z = [1.0_dp]
+    select case(name)
+    case('stale_after_scalar')
+       call backend % evaluate_outputs(evaluated, q, z, workspace, output_values)
+       call backend % evaluate(parts(1), q, z, workspace, value)
+       call backend % gradient_of_output(evaluated, 2, workspace, value, state_gradient)
+    case('other_plan_same_size')
+       ! the same laws composed again: the same size, another plan
+       other = execution_plan(parts)
+       call backend % evaluate_outputs(evaluated, q, z, workspace, output_values)
+       call backend % gradient_of_output(other, 2, workspace, value, state_gradient)
+    case('unevaluated_output')
+       call backend % evaluate_outputs(evaluated, q, z, workspace, output_values, selected=[.true., .false.])
+       call backend % gradient_of_output(evaluated, 2, workspace, value, state_gradient)
+    end select
+  end subroutine shared_refusal
+
 end program execution_refusal

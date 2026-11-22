@@ -1,38 +1,149 @@
 # Prepared numerical execution
 
-`operation_execution` separates an immutable numerical plan from its
-backend and from mutable workspace. The CPU backend uses the value,
-reverse-gradient and derivative-term kernels extracted from
-`operation_expression`. Other backends can extend `execution_backend`
-and inspect a plan through `vertices()`, `output()`,
-`varied_multiplier()` and its input dimensions. Device runtimes may be
-impure; the CPU implementation remains pure.
+## Nomenclature
 
-An expression's `execution()` returns a prepared plan. Its
-`prepare_execution()` caches that plan without changing argument
-identities or the symbolic tree. Existing `value_on`, `gradient_at`,
-`at_instant`, `apply` and `partial_action` remain available. A caller
-evaluating several rules can use `value_into` and the optional
-`workspace` argument of `gradient_at` to reuse storage.
+| Symbol | Meaning in this code |
+| --- | --- |
+| `q` | state: the tuple of components a point stores, `q(0:)` |
+| `x` | space coordinates |
+| `t` | time |
+| `z` | design values at a point, `z(1:designs)` |
+| `y` | stochastic variables, when present in the declared domain |
+| `R` | residual; `R_j(q, z, position)` is local residual (output) `j` of one point |
+| `G` | functional |
 
-Preparation shares identical ordered instructions within each rule.
-Constants are compared by their bit patterns, including signed zero.
-The plan records resolved component indices and the multiplier output
-selector. Changing the expression's domain discards its cached plan.
-No changing input values are cached. Each concurrent evaluation needs
-its own workspace.
+`position` is the coordinate tuple of a point. It can hold space, time and
+stochastic coordinates, in the order the law's domain names them, so it keeps
+that name; it is not written `x`.
 
-`stationarities` prepares the rules where the discretization already
-caches them. Time blocks and restrictions copy these prepared rules;
-they do not repeat structural matching. Residual and Jacobian batches
-reuse one workspace. Existing support masks, gathers, projection,
-stencils and sparse assembly continue to determine which rows and
-columns receive each result. Sharing across separate rules is not yet
-implemented.
+The gradient of an output is its local partial `dR_j/dq` in the tuple of
+one point. The Newton Jacobian `J = dR/dQ` of a discretization, in all
+its unknowns `Q`, is assembled from these local partials by
+`residual_operator`. Sharing work between local residuals does not
+change that assembly.
 
-Build the library, then run `make && ./run` in this directory. The
-propositions check analytic polynomial values and derivatives through
-fourth order, reverse accumulation through shared operands, forward and
-transpose solves, mixed state/design derivatives, elementary functions,
-multiplier stationarity, workspace reuse, domain invalidation and the
-existing operation/linearization interfaces.
+Three kinds of weight are kept apart:
+
+- the reverse weights `d(output)/d(vertex)` in `execution_workspace`
+  belong to one evaluation of one plan;
+- the multipliers of a Lagrangian rule pair with its stated constraints.
+  Their interpretation depends on that rule; they are not automatically
+  physical reaction forces or system adjoints. An output may be the
+  partial of the rule in one such multiplier (its varied multiplier),
+  with these formal multiplier leaves evaluated at zero;
+- the adjoints of a discretized system are formed by solvers, not here.
+
+The older expression interfaces (`value_on`, `value_into`,
+`gradient_at`, `at_instant`) keep their existing argument name `nu` for
+the design. That `nu` is the design `z` of `operation_execution`.
+
+## Plans, backends and workspaces
+
+`operation_execution` keeps three things apart: an immutable numerical
+plan, the backend that runs it, and mutable workspace. The CPU backend
+uses the forward, reverse and derivative-term kernels extracted from
+`operation_expression`. Scalar evaluation and evaluation of several
+outputs go through the same three sweeps. Other backends can extend
+`execution_backend` and inspect a plan through `vertices()`,
+`num_outputs()`, `output(i)`, `varied_multiplier(i)` and its input
+dimensions. Device runtimes may be impure; the CPU implementation is
+pure.
+
+An expression's `execution()` returns a prepared plan with one output.
+Its `prepare_execution()` caches that plan without changing argument
+identities or the symbolic tree. Changing the expression's domain throws
+away its cached plan.
+
+## Several outputs on one tuple
+
+`execution_plan(plans)` composes plans over the same tuple `(q, z,
+position)`. Identical ordered vertices are interned once. Constants are
+compared by their bit patterns, so signed zero is kept, and nothing is
+reassociated or commuted. Outputs stay in the order given. They may be
+duplicates, constants, inputs, or vertices inside another output's
+ancestry. Each output keeps its varied multiplier. The caller decides
+what the tuple means. Composition refuses plans with different component
+counts and takes the largest design count. A plan with one output is the
+scalar case. `output()` and `varied_multiplier()` default to output 1.
+The scalar `evaluate`, `gradient` and `terms` methods give output 1.
+
+Preparation computes each distinct output vertex's ancestry once, in an
+evaluation order. Execution then works only on those ancestries:
+
+- `evaluate_outputs(plan, q, z, workspace, output_values, position,
+  selected)` computes the selected outputs. Outputs without a varied
+  multiplier share one forward pass. Outputs that vary multiplier `k`
+  share one pass that also carries the partials in `lambda_k`. When
+  every output is selected and none is varied, a precomputed union is
+  used. An output that is not selected keeps its entry, and no vertex
+  outside the selected ancestries is evaluated. So a law that is masked
+  out (for example `log` outside its support) is never evaluated on the
+  new inputs.
+- `gradient_of_output(plan, o, workspace, value, state_gradient,
+  design_gradient, position_gradient)` runs one reverse pass over output
+  `o`'s ancestry only. It uses the inputs recorded by the last
+  `evaluate_outputs` on that workspace with that plan; a copy of a plan
+  counts as the same plan, through its `token_identity` token. It
+  refuses a different plan (including another plan of the same size), a
+  workspace whose forward storage a later scalar call has overwritten,
+  and an output that was not selected. The write is sparse:
+  `state_gradient(c)` is overwritten for each state component `c` the
+  ancestry reads, and every other entry is left as it was. A caller that
+  reads the whole array must set it to zero first. `residual_operator`
+  zeroes and reads exactly the components each rule reads. The design
+  and position partials are written whole.
+- `terms_of_outputs(plan, q, z, workspace, results, position,
+  selected)` returns `util_derivative_terms` results for each selected
+  output. Outputs are grouped by varied multiplier in the same way.
+
+All three methods are deferred on `execution_backend` and implemented by
+`cpu_backend`.
+
+## Workspace
+
+A workspace belongs to one execution context and records its last
+evaluation; each concurrent caller needs its own. It grows to the
+largest plan and derivative direction count it has served, and it can
+be reused for smaller plans.
+
+## Cache lifetime in the residual
+
+`stationarities` prepares the rules. `shared_execution(laws)` composes
+them into one plan with output `j` = law `j`. The discretization forms
+both once, next to `rule_laws` (`rule_execution`), and passes them to
+the constructor of each time block. Parts and restrictions copy the
+plan without re-interning it. A constructor called without a plan
+composes one from its laws.
+
+Point residual values, point Jacobian rows, projected site values and
+projected element matrices evaluate every active rule at a point or
+site with one forward pass, followed by one reverse pass per active
+rule. Fixed rows and points where the rules are not stated are left out
+of the Jacobian selection. Test functions that vanish at a site are
+left out of the projected selection. Gathers, support masks, fixed and
+prescribed rows, projection, tying, stencils and sparse assembly
+determine rows and columns exactly as before. Sharing never merges
+equations.
+
+## Running the checks
+
+Build the library, then run `./run.sh` (or `make && ./run`) in this
+directory. The propositions check:
+
+- analytic polynomial values and derivatives up to fourth order;
+- reverse accumulation through shared operands;
+- forward and transpose solves;
+- elementary functions and multiplier stationarity;
+- workspace reuse, domain invalidation and the existing
+  operation/linearization interfaces;
+- for several outputs on one tuple: analytic values and local partials
+  in `q`, `z` and the position, Jacobian actions, duality and solves,
+  Hessian contractions and mixed third and fourth derivatives against
+  the scalar plans, changed inputs, stationarities in two multipliers
+  beside a plain value output, selection masks and domains, an all-true
+  selection, scalar-call interleaving, workspace reuse, signed zeros
+  and changed tuple layouts.
+
+The refusal cases in `run.sh` also check that a gradient is refused
+after a scalar call on the same workspace, for a different plan of the
+same size, and for an output that was not selected.

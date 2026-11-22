@@ -100,6 +100,8 @@ module operation_lagrangian
   use operation_minimization            , only : minimand, march_state, block_facts, discrete_minimizer, minimizer_of
   use operation_minimization            , only : system_solution, rows_evaluated
   use operation_residual_operator       , only : residual_operator, projection, stationarities, chain_block, lower_bounds
+  use operation_residual_operator       , only : shared_execution
+  use operation_execution               , only : execution_plan
   use operation_residual_operator       , only : origin, HISTORY_MOMENTS, OWN_MOMENTS, EVERY_MOMENT
   use operation_residual_operator       , only : joined_rows, part_map
   use relation_correspondence           , only : many_to_one, one_to_one, identity
@@ -464,6 +466,9 @@ module operation_lagrangian
      ! Lagrangian in its multipliers, formed once for every block: of
      ! the rule, or projected, of the flux
      type(expression)               , allocatable :: rule_laws(:)
+     ! the laws as one plan on the tuple of a point, their common
+     ! arithmetic shared, formed with them for every block
+     type(execution_plan)           , allocatable :: rule_execution
      ! each block after the first starts from the solution at the last
      ! instant before it (minimize, continued)
      logical                                      :: continued = .false.
@@ -1494,6 +1499,7 @@ contains
     else
        image % rule_laws = stationarities(image % rule)
     end if
+    image % rule_execution = shared_execution(image % rule_laws)
     image % representation = pack(term, representation .and. [(term(k) % paired, k = 1, size(term))])
 
     allocate(image % condition(num_conditions))
@@ -9981,15 +9987,18 @@ contains
           if (factor > 0) then
              blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
                   & fixed, prescribed=gauge, positions=point_positions, summed_rows=summed, projected=projected, &
-                  & tying=tying, laws=laws, graph=block_graph % stored_directed_graph)
+                  & tying=tying, laws=laws, graph=block_graph % stored_directed_graph, &
+                  & rule_execution=this % rule_execution)
           else
              blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
                   & fixed, prescribed=gauge, positions=point_positions, summed_rows=summed, projected=projected, &
-                  & laws=laws, graph=block_graph % stored_directed_graph)
+                  & laws=laws, graph=block_graph % stored_directed_graph, &
+                  & rule_execution=this % rule_execution)
           end if
        else
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, rule_primary, fixed_rows, &
-               & fixed, positions=point_positions, projected=projected, laws=laws, graph=block_graph % stored_directed_graph)
+               & fixed, positions=point_positions, projected=projected, laws=laws, graph=block_graph % stored_directed_graph, &
+                  & rule_execution=this % rule_execution)
        end if
     else
        rule = this % rule
@@ -10015,10 +10024,12 @@ contains
           ! cell of the moment
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, primary, fixed_rows, fixed, &
                & prescribed=gauge, positions=point_positions, summed_rows=gauge_rows(1:size(gauge_rows):ncells), &
-               & tying=tying, laws=laws, graph=block_graph % stored_directed_graph)
+               & tying=tying, laws=laws, graph=block_graph % stored_directed_graph, &
+                  & rule_execution=this % rule_execution)
        else
           blk % rows = residual_operator(relations, rule, at, unknowns, stride, primary, fixed_rows, fixed, &
-               & positions=point_positions, tying=tying, laws=laws, graph=block_graph % stored_directed_graph)
+               & positions=point_positions, tying=tying, laws=laws, graph=block_graph % stored_directed_graph, &
+                  & rule_execution=this % rule_execution)
        end if
     end if
     ! the rows of the reactions of a gauge, at the first point of every

@@ -225,3 +225,8 @@ ifeq ($(MACHINE),crayxk6)
   F90 = ftn
   F90FLAGS += -DMPI
 endif
+
+# Optional sparse LP/MILP runtime. The CPU execution certificate needs no
+# GLPK development headers. GLPK_INCLUDE may name their directory.
+GLPK_INCLUDE ?=
+LDFLAGS += -Wl,--push-state,--no-as-needed -ldl -pthread -Wl,--pop-state

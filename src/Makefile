@@ -28,7 +28,8 @@ include OBJECTS
 
 BUILD   := ../build/$(notdir $(LIBDIR))$(if $(filter yes,$(OPENMP)),_openmp)$(if $(filter yes,$(DEBUG)),_debug)
 SOURCES := $(objects:.o=.f90)
-OBJS    := $(addprefix $(BUILD)/,$(objects))
+NATIVE_OBJS := $(BUILD)/util_linear_program_glpk.o
+OBJS    := $(addprefix $(BUILD)/,$(objects)) $(NATIVE_OBJS)
 FLAGS   := $(BUILD)/flags.stamp
 
 .DEFAULT_GOAL := default
@@ -56,7 +57,7 @@ $(BUILD)/libufvm.a: $(OBJS)
 	@echo "----------- static library: $@ -----------"
 
 $(BUILD)/libufvm.so: $(OBJS)
-	@$(F90) $(F90FLAGS) -shared -o $@ $(OBJS)
+	@$(F90) $(F90FLAGS) -shared -o $@ $(OBJS) $(LDFLAGS)
 	@echo "----------- shared library: $@ -----------"
 
 # The compiler and its flags, rewritten only when they change
@@ -66,6 +67,15 @@ $(FLAGS): FORCE
 
 $(BUILD)/%.o: %.f90 $(FLAGS)
 	$(F90) $(F90FLAGS) -J $(BUILD) -c $< -o $@
+
+# Native bridge options have their own stamp, so enabling a backend
+# does not recompile the mathematics or change its module interfaces.
+$(BUILD)/native.stamp: FORCE
+	@mkdir -p $(BUILD)
+	@echo '$(CC) $(GLPK_INCLUDE)' | cmp -s - $@ || echo '$(CC) $(GLPK_INCLUDE)' > $@
+
+$(BUILD)/util_linear_program_glpk.o: util_linear_program.c $(BUILD)/native.stamp
+	$(CC) -O2 -fPIC -pthread $(if $(GLPK_INCLUDE),-I$(GLPK_INCLUDE)) -c $< -o $@
 
 # A module file is written by its object's compile, and only when the
 # interface changed; its time is what the users compare against

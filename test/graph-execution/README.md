@@ -192,12 +192,29 @@ Each model describes one invocation with fixed input values; it does not
 permit carrying a numerical value into a changed input epoch. Selected
 outputs retain their own domain restrictions.
 
-`shared_execution` verifies a reference compute-once schedule during
-preparation. It retains the forward values used by the existing reverse
-kernels. This milestone leaves numerical execution order unchanged. The
-streamed audit is used for full graphs; time-expanded primal and dual arrays
-are intended for bounded stationarity and optimality checks. No integer
-optimizer or LLVM installation is required by the production solver.
+`gamma%optimum()` obtains a certified compute-once schedule. With nonnegative instruction costs, each demanded ancestor
+must be computed at least once. If the audited compute-once schedule fits
+storage, it attains that lower bound and is optimal for this fixed graph.
+This closed form uses no time expansion and requires no external solver.
+The reference CPU sweep computes the same demanded items once, retaining
+its forward values for reverse differentiation.
+
+For bounded problems that need recomputation, `gamma%optimum()` obtains a
+sparse LP/MILP from the existing local expression densities, solves its
+relaxation and integer program, and audits the returned schedule. It reports
+status, incumbent, lower bound, gap, and relaxation multipliers separately.
+`EXEC_RETAIN_ALL` tightens the final residence bounds for every intermediate;
+its solver multipliers certify that tightened program. `gamma%kkt` directly
+checks the original residual-retention formulation. Unsupported size, absent
+solver and exhausted time do not establish infeasibility.
+
+`gamma%execute(plan, schedule, q, z, values, position, report)` executes
+exactly the audited computes and discards using `cpu_values`. It preserves
+separate varied-multiplier contexts and output-write tokens. This reference
+executor allocates full workspaces per context: the logical memory law does
+not bound allocated storage or RSS. `execution_costs%per_vertex` accepts
+backend estimates in an explicitly declared unit; preparation remains a
+separate term in that same unit.
 
 The execution propositions run with the existing graph-execution suite:
 

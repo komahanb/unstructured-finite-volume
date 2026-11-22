@@ -47,7 +47,7 @@ module operation_execution
   implicit none
   private
   public :: execution_plan, execution_vertex, execution_workspace, execution_backend, cpu_backend
-  public :: cpu_values, cpu_gradient, cpu_terms
+  public :: cpu_values, cpu_gradient, cpu_terms, evaluate_vertices, compiled_values
   integer, parameter, public :: EXEC_VERTEX_LEAF = 1
   integer, parameter, public :: EXEC_VERTEX_CONSTANT = 2
   integer, parameter, public :: EXEC_VERTEX_SUM = 3
@@ -94,6 +94,10 @@ module operation_execution
    contains
      procedure :: num_vertices
      procedure :: vertices
+     procedure :: ancestry_vertices
+     procedure :: live_vertices
+     procedure :: matches => plan_matches
+     procedure :: identity_token
      procedure :: num_outputs
      procedure :: output
      procedure :: varied_multiplier
@@ -127,12 +131,15 @@ module operation_execution
      integer :: dual_selector = 0, dual_ancestry = 0
    contains
      procedure :: reserve
+     procedure :: vertex_value
+     procedure :: matches => workspace_matches
   end type
 
   ! Impure backend contracts permit future device runtimes. The concrete
   ! CPU methods are pure, so the existing pure expression APIs remain so.
   type, abstract :: execution_backend
    contains
+     procedure :: evaluate_vertices => backend_vertices
      procedure(value_interface), deferred :: evaluate
      procedure(gradient_interface), deferred :: gradient
      procedure(terms_interface), deferred :: terms
@@ -154,9 +161,17 @@ module operation_execution
   interface execution_plan
      module procedure prepare
      module procedure composed
+     module procedure prepared_vertices
   end interface
 
   abstract interface
+     subroutine native_interface(code, q, z, position, vertices, outputs, succeeded)
+       import :: dp, int64
+       integer(int64), intent(in) :: code
+       real(dp), intent(in) :: q(0:), z(:), position(:)
+       real(dp), intent(inout) :: vertices(:), outputs(:)
+       logical, intent(out) :: succeeded
+     end subroutine
      subroutine value_interface(this, plan, q, z, workspace, value, position)
        import :: execution_backend, execution_plan, execution_workspace, dp
        class(execution_backend), intent(in) :: this
@@ -228,6 +243,16 @@ contains
     type(execution_plan) :: this
     this = interned(kind, first, second, argument, field, order, coefficient, component, [size(kind)], [varied], &
          designs, components)
+  end function
+
+  ! A lowered graph, with several demanded outputs, uses the same
+  ! ordered interning as expressions and composed plans.
+  function prepared_vertices(nodes, outputs, selectors, designs, components) result(this)
+    type(execution_vertex), intent(in) :: nodes(:)
+    integer, intent(in) :: outputs(:), selectors(:), designs, components
+    type(execution_plan) :: this
+    this = interned(nodes % kind, nodes % first, nodes % second, nodes % argument, nodes % field, nodes % order, &
+         nodes % coefficient, nodes % component, outputs, selectors, designs, components)
   end function
 
   ! The outputs of several plans over one input tuple, in order, their
@@ -439,6 +464,46 @@ contains
        nodes(i) = execution_vertex(this % kind(i),this % first(i),this % second(i), &
             this % argument(i),this % field(i),this % order(i),this % component(i),this % coefficient(i))
     end do
+  end function
+
+  ! Ordered ancestry and its union are views of the prepared incidence.
+  function ancestry_vertices(this, output) result(indices)
+    class(execution_plan), intent(in) :: this
+    integer, intent(in) :: output
+    integer, allocatable :: indices(:)
+    integer :: k
+    k = this % ancestry_of(this % selected_output(output))
+    indices = this % ancestry(this % start(k):this % start(k + 1) - 1)
+  end function
+
+  function live_vertices(this) result(indices)
+    class(execution_plan), intent(in) :: this
+    integer, allocatable :: indices(:)
+    indices = this % live
+  end function
+
+  pure function identity_token(this) result(identity)
+    class(execution_plan), intent(in) :: this
+    type(token) :: identity
+    identity = this % identity
+  end function
+
+  pure logical function plan_matches(this, other)
+    class(execution_plan), intent(in) :: this
+    type(execution_plan), intent(in) :: other
+    plan_matches = this % identity % matches(other % identity)
+  end function
+
+  pure logical function workspace_matches(this, plan)
+    class(execution_workspace), intent(in) :: this
+    type(execution_plan), intent(in) :: plan
+    workspace_matches = this % frozen_plan % matches(plan % identity)
+  end function
+
+  pure real(dp) function vertex_value(this, index)
+    class(execution_workspace), intent(in) :: this
+    integer, intent(in) :: index
+    vertex_value = this % vertex_values(index)
   end function
 
   pure integer function num_outputs(this)
@@ -840,6 +905,79 @@ contains
 
   ! The value at root, and with a varied multiplier its partial in it,
   ! from one forward sweep over schedule in its order, or every vertex.
+  subroutine backend_vertices(this, plan, q, z, workspace, schedule, position)
+    class(execution_backend), intent(in) :: this
+    type(execution_plan), intent(in) :: plan
+    real(dp), intent(in) :: q(0:), z(:)
+    class(execution_workspace), intent(inout) :: workspace
+    integer, intent(in) :: schedule(:)
+    real(dp), intent(in), optional :: position(:)
+    call evaluate_vertices(plan, q, z, workspace, schedule, position)
+  end subroutine
+
+  ! A native kernel writes the same workspace as the reference sweep.
+  ! The caller certifies its plan, selected outputs and ordered schedule.
+  ! Failed compilation or an expired native handle leaves CPU fallback
+  ! to the backend. No numerical value survives a changed input epoch.
+  subroutine compiled_values(plan, q, z, workspace, values, kernel, code, succeeded, position, selected, freeze)
+    type(execution_plan), intent(in) :: plan
+    real(dp), intent(in) :: q(0:), z(:)
+    class(execution_workspace), intent(inout) :: workspace
+    real(dp), intent(inout) :: values(:)
+    procedure(native_interface) :: kernel
+    integer(int64), intent(in) :: code
+    logical, intent(out) :: succeeded
+    real(dp), intent(in), optional :: position(:)
+    logical, intent(in), optional :: selected(:), freeze
+    logical, allocatable :: chosen(:)
+    logical :: frozen
+    integer :: i
+    call require_prepared(plan, size(z))
+    if (size(q) < plan % components .or. size(values) /= plan % num_outputs()) &
+         error stop 'operation_execution: native input or output dimensions differ from the plan'
+    do i = 1, plan % num_vertices()
+       if (plan % kind(i) /= EXEC_VERTEX_LEAF .or. plan % argument(i) /= EXEC_ARGUMENT_COORDINATE) cycle
+       if (.not. present(position)) then
+          succeeded = .false.; return
+       end if
+       if (plan % field(i) > size(position)) then
+          succeeded = .false.; return
+       end if
+    end do
+    call chosen_outputs(plan, selected, chosen)
+    call workspace % reserve(plan % num_vertices())
+    if (present(position)) then
+       call kernel(code, q, z, position, workspace % vertex_values, values, succeeded)
+    else
+       call kernel(code, q, z, [0.0_dp], workspace % vertex_values, values, succeeded)
+    end if
+    if (.not. succeeded) return
+    workspace % frozen_plan = token()
+    frozen = .true.
+    if (present(freeze)) frozen = freeze
+    if (.not. frozen) return
+    workspace % frozen_plan = plan % identity
+    workspace % frozen_q = q; workspace % frozen_z = z
+    workspace % frozen_positioned = present(position)
+    if (present(position)) workspace % frozen_position = position
+    workspace % frozen_output = chosen
+    workspace % dual_selector = 0; workspace % dual_ancestry = 0
+  end subroutine
+
+  ! Execute an explicitly demanded, dependency-ordered subset. This
+  ! also serves lowered derivative plans whose partials are not roots.
+  pure subroutine evaluate_vertices(plan, q, z, workspace, schedule, position)
+    type(execution_plan), intent(in) :: plan
+    real(dp), intent(in) :: q(0:), z(:)
+    class(execution_workspace), intent(inout) :: workspace
+    integer, intent(in) :: schedule(:)
+    real(dp), intent(in), optional :: position(:)
+    call require_prepared(plan, size(z))
+    workspace % frozen_plan = token()
+    call forward_sweep(plan % kind, plan % first, plan % second, plan % argument, plan % field, plan % order, &
+         plan % coefficient, plan % component, 0, q, z, workspace, position, schedule)
+  end subroutine
+
   pure subroutine cpu_values(kind, first, second, argument, field, order, coefficient, component, varied, root, q, &
          & z, workspace, value, position, schedule)
 

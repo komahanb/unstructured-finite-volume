@@ -82,18 +82,69 @@
 ! in memory_unit. Memory counts logical values and caller-reserved
 ! storage. Unused CPU workspace planes, allocation capacity and other
 ! process storage are not inferred from a plan; this peak is not RSS.
+! An instruction is assigned costs by its kind, or by an optional per-vertex
+! cost in cost_unit (a backend's estimate for that vertex alone).
+!
+! Execution. execute replays an audited schedule numerically, event by
+! event as given: each compute of a value item (v, kappa) runs v's one
+! instruction by cpu_values in context kappa's own workspace, reading
+! operands that the replay itself checks resident (computed and not
+! since discarded), so a discarded or stale value is never read; a
+! recompute rewrites the same slot from the same inputs. A token writes
+! its output when computed; an output not emitted is read from its
+! root, resident after the last event. Contexts never share storage.
+! This reference executor allocates one workspace of every plan vertex
+! per context: its allocated storage is not the modelled peak, which is
+! logical, and nothing here bounds physical storage.
+!
+! The binary program. optimum returns a schedule of least G for the
+! model's K with a certificate, never by enumerating schedules:
+!
+!   counting     K < N: every item of Gamma lies in the ancestry of a
+!                demanded item, so each is computed at least once, one
+!                compute per event; no schedule exists for this K.
+!   closed form  every w_i >= 0: G >= C_prep + sum_i w_i for any
+!                feasible schedule, by the same argument. The
+!                compute-once schedule of cpu_schedule under the
+!                caller's retention, audited feasible, attains it: an
+!                integral optimum, with no time expansion, for a plan of
+!                any size. Negative costs void the bound.
+!   solver       otherwise the time expansion as a sparse linear program
+!                (sparse_program): its rows are the laws in dual_index
+!                order, its columns the primal unknowns, free, the box
+!                laws remaining rows, so the row multipliers of the
+!                relaxation optimum are all its KKT multipliers and
+!                kkt(primal, dual) certifies them independently. The
+!                coefficients are not restated: each application's
+!                density is differentiated by the reverse kernel at zero
+!                and at each unit primal direction (the laws are affine
+!                in the primal). Branch and bound then proves the integer
+!                optimum or, time limited, returns its incumbent and
+!                proved lower bound. A stationary point of the relaxation
+!                does not certify the integer schedule.
+!
+! EXEC_RETAIN_ALL demands every item resident after the last event, as
+! the reverse sweep reads every forward value: the solver tightens the
+! lower law of h(i,K+1) to h(i,K+1) >= 1 for each item not demanded, and
+! its multipliers are of that tightened program. EXEC_RETAIN_RESIDUAL
+! states the laws unchanged. A status distinguishes optimal, infeasible
+! for this K, time limited, no solver, and a model above the caller's
+! size limit or the solver's 32-bit indices, which proves nothing.
 !=====================================================================!
 module operation_execution_lagrangian
   use iso_fortran_env, only : int64
   use util_precision, only : dp
-  use operation_execution, only : execution_plan, execution_vertex, execution_workspace, cpu_backend
+  use operation_execution, only : execution_plan, execution_vertex, execution_workspace, cpu_backend, cpu_values
   use operation_execution, only : EXEC_VERTEX_LEAF, EXEC_VERTEX_CONSTANT, EXEC_VERTEX_SUM, EXEC_VERTEX_QUOTIENT
   use operation_execution, only : EXEC_VERTEX_DERIVATIVE, EXEC_ARGUMENT_MULTIPLIER
   use operation_expression, only : expression, unknown, design, operator(+), operator(-), operator(*)
   use util_derivative_terms, only : derivative_terms, coefficient
+  use util_linear_program, only : linear_program, linear_program_solution, LINEAR_PROGRAM_OPTIMAL
+  use util_linear_program, only : LINEAR_PROGRAM_INFEASIBLE, LINEAR_PROGRAM_TIME_LIMITED, LINEAR_PROGRAM_NO_INCUMBENT
+  use util_linear_program, only : LINEAR_PROGRAM_UNAVAILABLE, LINEAR_PROGRAM_INVALID
   implicit none
   private
-  public :: execution_costs, execution_lagrangian, execution_schedule, execution_audit, cpu_schedule
+  public :: execution_costs, execution_lagrangian, execution_schedule, execution_audit, execution_optimum, cpu_schedule
 
   ! the primal variables
   integer, parameter, public :: EXEC_COMPUTE = 1, EXEC_RESIDENT = 2, EXEC_DISCARD = 3
@@ -106,6 +157,15 @@ module operation_execution_lagrangian
        EXEC_DENSITY_BOUNDARY = 4, EXEC_DENSITY_FINAL = 5, EXEC_DENSITY_CAPACITY = 6
   ! the retention of cpu_schedule
   integer, parameter, public :: EXEC_RETAIN_ALL = 1, EXEC_RETAIN_RESIDUAL = 2
+  ! the status of optimum: INFEASIBLE is proved for the model's K;
+  ! TOO_LARGE exceeds the caller's size limit, UNSUPPORTED the solver's
+  ! 32-bit indices, INVALID a cost or capacity that is not finite
+  integer, parameter, public :: EXEC_STATUS_NOT_SOLVED = 0, EXEC_STATUS_OPTIMAL = 1, EXEC_STATUS_INFEASIBLE = 2, &
+       EXEC_STATUS_TIME_LIMITED = 3, EXEC_STATUS_NO_INCUMBENT = 4, EXEC_STATUS_UNAVAILABLE = 5, &
+       EXEC_STATUS_TOO_LARGE = 6, EXEC_STATUS_UNSUPPORTED = 7, EXEC_STATUS_FAILED = 8, EXEC_STATUS_INVALID = 9
+  ! what proves the status
+  integer, parameter, public :: EXEC_CERTIFICATE_NONE = 0, EXEC_CERTIFICATE_CLOSED_FORM = 1, &
+       EXEC_CERTIFICATE_COUNTING = 2, EXEC_CERTIFICATE_SOLVER = 3
 
   ! Hardware costs in declared units: cost_unit for G, memory_unit for M.
   ! The defaults count instructions and stored values; they are not
@@ -115,9 +175,25 @@ module operation_execution_lagrangian
      ! per compute, by instruction kind (EXEC_VERTEX_*), times
      ! varied_factor in a varied-multiplier pass
      real(dp) :: instruction(EXEC_VERTEX_DERIVATIVE) = 1.0_dp
+     ! Optional, per plan vertex v (one entry per vertex of the graph):
+     ! the compute cost of v, replacing instruction(kind(v)) for that
+     ! vertex alone, e.g. a backend's cost-model estimate of v's lowered
+     ! instructions. Its unit is named by per_vertex_unit, which must
+     ! equal cost_unit. It is still multiplied by varied_factor in a
+     ! varied pass and operand_read is still added per slot (zero it if
+     ! the estimate includes the loads). Negative entries are accepted as
+     ! by the generic model (they void the closed form); a non-finite
+     ! entry makes optimum INVALID, as a non-finite instruction cost does.
+     ! Such an estimate is a relative cost of each vertex compiled
+     ! alone: not seconds, and not exact for regions a compiler
+     ! optimises together. preparation remains separate.
+     real(dp), allocatable :: per_vertex(:)
+     character(len=32) :: per_vertex_unit = ''
      real(dp) :: varied_factor = 1.0_dp
      ! per operand slot read (a leaf reads its input) and per output token
      real(dp) :: operand_read = 0.0_dp, output_write = 0.0_dp
+     ! C_prep, in cost_unit, once per model (e.g. compilation), never
+     ! included into a vertex's cost
      real(dp) :: preparation = 0.0_dp
      ! one stored real (a varied pass stores two per item), the transient
      ! scratch of one compute by kind, the bound M, and M_r: the immutable
@@ -152,9 +228,25 @@ module operation_execution_lagrangian
      character(len=32) :: cost_unit = '', memory_unit = ''
   end type
 
+  ! The outcome of optimum: the schedule and its audit, G of the
+  ! schedule (huge if none), a proved lower bound on G of the binary
+  ! program for the model's K, G at the relaxation optimum (huge if not
+  ! solved), and from the solver the relaxation optimum with its
+  ! multipliers (L = G + dual . g) and the integer primal
+  type :: execution_optimum
+     integer :: status = EXEC_STATUS_NOT_SOLVED, certificate = EXEC_CERTIFICATE_NONE, retention = EXEC_RETAIN_ALL
+     real(dp) :: objective = huge(1.0_dp), lower_bound = -huge(1.0_dp), relaxation = huge(1.0_dp)
+     real(dp) :: gap = huge(1.0_dp)
+     type(execution_schedule) :: schedule
+     type(execution_audit) :: report
+     real(dp), allocatable :: primal(:), dual(:), integral(:)
+  end type
+
   type :: execution_lagrangian
      private
      integer :: items = 0, edges = 0, events = 0, demands = 0, plan_vertices = 0
+     ! Instruction semantics bind a cost model to the graph it describes.
+     type(execution_vertex), allocatable :: source_vertices(:)
      ! per item: its plan vertex (zero for a token), its context, its
      ! operands parent(edge_start(i):edge_start(i+1)-1), its rank among
      ! the demanded (zero if not), its cost w, memory m and scratch s;
@@ -174,7 +266,9 @@ module operation_execution_lagrangian
      procedure :: instruction, token, edge, item_vertex, item_context, demanded
      procedure :: primal_index, dual_index, density
      procedure :: objective, evaluate, taylor, kkt, primal_point, audit
-     procedure, private :: application, applications, inequalities, require_dense, stated
+     procedure :: optimum, sparse_program, execute
+     procedure, private :: application, applications, inequalities, require_dense, stated, require_plan
+     procedure, private :: num_triplets, integral_schedule
   end type
 
   interface execution_lagrangian
@@ -224,6 +318,13 @@ contains
          costs % word < 0.0_dp .or. costs % reserved < 0.0_dp .or. any(costs % scratch < 0.0_dp)) &
          error stop 'operation_execution_lagrangian: storage and scratch are finite nonnegative quantities'
     n = size(nodes); m = size(outputs)
+    this % source_vertices = nodes
+    if (allocated(costs % per_vertex)) then
+       if (size(costs % per_vertex) /= n) &
+            error stop 'operation_execution_lagrangian: per-vertex costs are given for every vertex of the graph'
+       if (len_trim(costs % per_vertex_unit) == 0 .or. costs % per_vertex_unit /= costs % cost_unit) &
+            error stop 'operation_execution_lagrangian: per-vertex costs name their unit, which is cost_unit'
+    end if
     if (size(selectors) /= m .or. any(outputs < 1) .or. any(outputs > n) .or. any(selectors < 0)) &
          error stop 'operation_execution_lagrangian: each output names a vertex and a varied multiplier, or zero'
     do v = 1, n
@@ -308,8 +409,13 @@ contains
        if (v == 0) then
           this % cost(i) = costs % output_write + costs % operand_read
        else
-          this % cost(i) = costs % instruction(nodes(v) % kind) * merge(1.0_dp, costs % varied_factor, &
-               this % context(i) == 0) + costs % operand_read * reads(nodes(v))
+          if (allocated(costs % per_vertex)) then
+             this % cost(i) = costs % per_vertex(v)
+          else
+             this % cost(i) = costs % instruction(nodes(v) % kind)
+          end if
+          this % cost(i) = this % cost(i) * merge(1.0_dp, costs % varied_factor, this % context(i) == 0) &
+               + costs % operand_read * reads(nodes(v))
           this % memory(i) = costs % word * merge(1.0_dp, 2.0_dp, this % context(i) == 0)
           this % scratch(i) = costs % scratch(nodes(v) % kind)
        end if
@@ -1062,5 +1168,392 @@ contains
     end if
     schedule = scheduled(n, [(k, k = 1, n)], order, last(discard_item), discard_item)
   end function
+
+  ! An upper bound of the coefficients of the time expansion, products of
+  ! each application's primal and dual slots: item 4 x 11, operand 2 x 1,
+  ! boundary 2 x 3, final 1 x 1
+  pure integer(int64) function num_triplets(this)
+    class(execution_lagrangian), intent(in) :: this
+    num_triplets = int(this % events, int64)*(44_int64*this % items + 2_int64*this % edges) &
+         + 6_int64*this % items + this % demands
+  end function
+
+  !===================================================================!
+  ! The time expansion as a sparse linear program in the primal unknowns
+  ! (primal_index order, free, integral), one row per law (dual_index
+  ! order): an equality g = 0 or an inequality g <= 0, g = A x + b, the
+  ! objective G = w . x + C_prep. Each application's density is
+  ! evaluated by the reverse kernel with every slot zero, giving b (its
+  ! dual partials), w (its primal partials) and its constant, then at each
+  ! unit primal slot, giving the column of A. A density not affine in the
+  ! primal is refused. retention EXEC_RETAIN_ALL tightens h(i,K+1) >= 1
+  ! for every item not demanded; absent or EXEC_RETAIN_RESIDUAL, the laws
+  ! are those of kkt. Bounded models: the time expansion is visited whole.
+  !===================================================================!
+  function sparse_program(this, retention) result(laws)
+    class(execution_lagrangian), intent(in) :: this
+    integer, intent(in), optional :: retention
+    type(linear_program) :: laws
+    type(cpu_backend) :: cpu
+    type(execution_workspace) :: workspace
+    integer, allocatable :: row(:), column(:)
+    real(dp), allocatable :: entry(:), constant(:), objective(:), lower(:), upper(:)
+    real(dp) :: local(0:14), base(0:14), partials(0:14), z(3), part, total
+    integer(int64) :: a, slots(15)
+    integer :: which, n, j, r, i, found, columns
+    if (this % num_primal() >= huge(1) .or. this % num_dual() >= huge(1) .or. this % num_triplets() >= huge(1)) &
+         error stop 'operation_execution_lagrangian: the time expansion exceeds 32-bit indices'
+    columns = int(this % num_primal())
+    allocate(row(this % num_triplets()), column(this % num_triplets()), entry(this % num_triplets()))
+    allocate(constant(this % num_dual()), objective(columns), source=0.0_dp)
+    total = this % preparation; found = 0
+    do a = 1, this % applications()
+       call this % application(a, which, slots, n, z)
+       local(:n - 1) = 0.0_dp
+       call cpu % gradient(this % plans(which), local(:n - 1), z, workspace, part, base(:n - 1))
+       total = total + part
+       do j = 1, n
+          if (slots(j) > 0) then
+             objective(slots(j)) = objective(slots(j)) + base(j - 1)
+          else
+             constant(-slots(j)) = constant(-slots(j)) + base(j - 1)
+          end if
+       end do
+       do j = 1, n
+          if (slots(j) < 0) cycle
+          local(:n - 1) = 0.0_dp; local(j - 1) = 1.0_dp
+          call cpu % gradient(this % plans(which), local(:n - 1), z, workspace, part, partials(:n - 1))
+          do r = 1, n
+             if (slots(r) > 0) then
+                if (partials(r - 1) /= base(r - 1)) &
+                     error stop 'operation_execution_lagrangian: a law is not affine in the schedule'
+             else if (partials(r - 1) /= base(r - 1)) then
+                found = found + 1
+                row(found) = int(-slots(r)); column(found) = int(slots(j))
+                entry(found) = partials(r - 1) - base(r - 1)
+             end if
+          end do
+       end do
+    end do
+    ! g = A x + b <= 0 or = 0: A x <= -b, or A x = -b
+    upper = -constant
+    lower = merge(-huge(1.0_dp), upper, this % inequalities())
+    if (present(retention)) then
+       if (retention == EXEC_RETAIN_ALL) then
+          do i = 1, this % items
+             if (this % rank(i) > 0) cycle
+             r = int(this % dual_index(EXEC_LAW_LOWER, i, this % events + 1, EXEC_RESIDENT))
+             upper(r) = upper(r) - 1.0_dp
+          end do
+       else if (retention /= EXEC_RETAIN_RESIDUAL) then
+          error stop 'operation_execution_lagrangian: retention is EXEC_RETAIN_ALL or EXEC_RETAIN_RESIDUAL'
+       end if
+    end if
+    laws = linear_program(int(this % num_dual()), columns, row(:found), column(:found), entry(:found), lower, &
+         upper, objective, total, integral=[(.true., j = 1, columns)])
+  end function
+
+  ! The schedule of an integral primal point: c(i,k) and d(i,k) above 1/2
+  function integral_schedule(this, primal) result(schedule)
+    class(execution_lagrangian), intent(in) :: this
+    real(dp), intent(in) :: primal(:)
+    type(execution_schedule) :: schedule
+    integer, allocatable :: compute_event(:), compute_item(:), discard_event(:), discard_item(:)
+    integer :: k, i, computes, discards
+    if (size(primal, kind=int64) /= this % num_primal()) &
+         error stop 'operation_execution_lagrangian: primal must be the point of the time expansion'
+    computes = 0; discards = 0
+    do k = 1, this % events
+       do i = 1, this % items
+          if (primal(this % primal_index(EXEC_COMPUTE, i, k)) > 0.5_dp) computes = computes + 1
+          if (primal(this % primal_index(EXEC_DISCARD, i, k)) > 0.5_dp) discards = discards + 1
+       end do
+    end do
+    allocate(compute_event(computes), compute_item(computes), discard_event(discards), discard_item(discards))
+    computes = 0; discards = 0
+    do k = 1, this % events
+       do i = 1, this % items
+          if (primal(this % primal_index(EXEC_COMPUTE, i, k)) > 0.5_dp) then
+             computes = computes + 1
+             compute_event(computes) = k; compute_item(computes) = i
+          end if
+          if (primal(this % primal_index(EXEC_DISCARD, i, k)) > 0.5_dp) then
+             discards = discards + 1
+             discard_event(discards) = k; discard_item(discards) = i
+          end if
+       end do
+    end do
+    schedule = scheduled(this % events, compute_event, compute_item, discard_event, discard_item)
+  end function
+
+  !===================================================================!
+  ! A schedule of least G for the model's K, with its certificate:
+  ! counting (K < N), the closed form (w >= 0 and the compute-once
+  ! schedule of the retention feasible; tried unless closed_form is
+  ! false), else the sparse program by the solver. retention is
+  ! EXEC_RETAIN_ALL by default. time_limit in seconds bounds each solve;
+  ! size_limit bounds the primal unknowns of a time expansion the caller
+  ! accepts. A solver schedule is audited; one the audit refuses, or
+  ! whose G differs from the solver's, is a failure.
+  !===================================================================!
+  function optimum(this, retention, time_limit, size_limit, closed_form) result(found)
+    use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+    class(execution_lagrangian), intent(in) :: this
+    integer, intent(in), optional :: retention
+    real(dp), intent(in), optional :: time_limit
+    integer(int64), intent(in), optional :: size_limit
+    logical, intent(in), optional :: closed_form
+    type(execution_optimum) :: found
+    type(execution_schedule) :: candidate
+    type(execution_audit) :: report
+    type(linear_program) :: laws
+    type(linear_program_solution) :: solution
+    logical :: attempted
+    if (present(retention)) found % retention = retention
+    if (found % retention /= EXEC_RETAIN_ALL .and. found % retention /= EXEC_RETAIN_RESIDUAL) &
+         error stop 'operation_execution_lagrangian: retention is EXEC_RETAIN_ALL or EXEC_RETAIN_RESIDUAL'
+    attempted = .true.
+    if (present(closed_form)) attempted = closed_form
+    if (.not. (all(ieee_is_finite(this % cost)) .and. ieee_is_finite(this % capacity) .and. &
+         ieee_is_finite(this % preparation))) then
+       found % status = EXEC_STATUS_INVALID
+       return
+    end if
+    if (this % events < this % items) then
+       call settled(EXEC_STATUS_INFEASIBLE, EXEC_CERTIFICATE_COUNTING)
+       return
+    end if
+    if (attempted .and. all(this % cost >= 0.0_dp)) then
+       candidate = cpu_schedule(this, found % retention)
+       report = this % audit(candidate)
+       if (report % feasible) then
+          found % schedule = candidate; found % report = report
+          found % objective = report % objective
+          found % lower_bound = this % preparation + sum(this % cost)
+          found % gap = max(0.0_dp, found % objective - found % lower_bound)
+          found % status = EXEC_STATUS_OPTIMAL; found % certificate = EXEC_CERTIFICATE_CLOSED_FORM
+          return
+       end if
+    end if
+    if (this % num_primal() >= huge(1) .or. this % num_dual() >= huge(1) .or. this % num_triplets() >= huge(1)) then
+       found % status = EXEC_STATUS_UNSUPPORTED
+       return
+    end if
+    if (present(size_limit)) then
+       if (this % num_primal() > size_limit) then
+          found % status = EXEC_STATUS_TOO_LARGE
+          return
+       end if
+    end if
+    laws = this % sparse_program(found % retention)
+    solution = laws % solve(time_limit)
+    select case (solution % relaxation_status)
+    case (LINEAR_PROGRAM_OPTIMAL)
+       found % relaxation = solution % relaxation_objective
+       found % lower_bound = solution % lower_bound
+       found % primal = solution % primal; found % dual = solution % dual
+    case (LINEAR_PROGRAM_INFEASIBLE)
+       call settled(EXEC_STATUS_INFEASIBLE, EXEC_CERTIFICATE_SOLVER)
+       return
+    case (LINEAR_PROGRAM_TIME_LIMITED)
+       found % status = EXEC_STATUS_NO_INCUMBENT
+       return
+    case (LINEAR_PROGRAM_UNAVAILABLE)
+       found % status = EXEC_STATUS_UNAVAILABLE
+       return
+    case (LINEAR_PROGRAM_INVALID)
+       found % status = EXEC_STATUS_INVALID
+       return
+    case default
+       found % status = EXEC_STATUS_FAILED
+       return
+    end select
+    select case (solution % integer_status)
+    case (LINEAR_PROGRAM_OPTIMAL, LINEAR_PROGRAM_TIME_LIMITED)
+       found % integral = solution % integer_primal
+       found % schedule = this % integral_schedule(solution % integer_primal)
+       found % report = this % audit(found % schedule)
+       found % objective = found % report % objective
+       found % gap = max(0.0_dp, found % objective - found % lower_bound)
+       if (.not. found % report % feasible .or. abs(found % objective - solution % integer_objective) > &
+            1.e-6_dp*max(1.0_dp, abs(found % objective))) then
+          found % status = EXEC_STATUS_FAILED
+       else if (solution % integer_status == LINEAR_PROGRAM_OPTIMAL) then
+          found % status = EXEC_STATUS_OPTIMAL; found % certificate = EXEC_CERTIFICATE_SOLVER
+       else
+          found % status = EXEC_STATUS_TIME_LIMITED
+       end if
+    case (LINEAR_PROGRAM_INFEASIBLE)
+       call settled(EXEC_STATUS_INFEASIBLE, EXEC_CERTIFICATE_SOLVER)
+    case (LINEAR_PROGRAM_NO_INCUMBENT)
+       found % status = EXEC_STATUS_NO_INCUMBENT
+    case default
+       found % status = EXEC_STATUS_FAILED
+    end select
+  contains
+    subroutine settled(status, certificate)
+      integer, intent(in) :: status, certificate
+      found % status = status; found % certificate = certificate
+      if (status == EXEC_STATUS_INFEASIBLE) found % lower_bound = huge(1.0_dp)
+    end subroutine
+  end function
+
+  !===================================================================!
+  ! The plan must be the graph of this Lagrangian: its vertex and output
+  ! counts, each selected output's root item at that output's vertex and
+  ! varied multiplier, and each value item's operand items at its
+  ! vertex's distinct operands, in its own context. Refused otherwise.
+  !===================================================================!
+  subroutine require_plan(this, plan, nodes)
+    class(execution_lagrangian), intent(in) :: this
+    type(execution_plan), intent(in) :: plan
+    type(execution_vertex), allocatable, intent(out) :: nodes(:)
+    integer :: o, i, v, e, p, operands
+    logical :: matched
+    matched = plan % num_vertices() == this % plan_vertices .and. plan % num_outputs() == size(this % root)
+    if (matched) then
+       nodes = plan % vertices()
+       do v = 1, size(nodes)
+          associate (a => nodes(v), b => this % source_vertices(v))
+            if (a % kind /= b % kind .or. a % first /= b % first .or. a % second /= b % second .or. &
+                 a % argument /= b % argument .or. a % field /= b % field .or. a % order /= b % order .or. &
+                 a % component /= b % component .or. &
+                 any(transfer(a % coefficient,[0_int64]) /= transfer(b % coefficient,[0_int64]))) matched = .false.
+          end associate
+       end do
+       do o = 1, size(this % root)
+          if (this % root(o) == 0) cycle
+          if (this % vertex(this % root(o)) /= plan % output(o) .or. &
+               this % context(this % root(o)) /= plan % varied_multiplier(o)) matched = .false.
+       end do
+       do i = 1, this % items
+          if (.not. matched) exit
+          v = this % vertex(i)
+          if (v == 0) cycle
+          operands = 0
+          if (nodes(v) % first > 0) operands = 1
+          if (nodes(v) % second > 0 .and. nodes(v) % second /= nodes(v) % first) operands = operands + 1
+          if (this % edge_start(i + 1) - this % edge_start(i) /= operands) matched = .false.
+          do e = this % edge_start(i), this % edge_start(i + 1) - 1
+             p = this % parent(e)
+             if (this % context(p) /= this % context(i) .or. &
+                  (this % vertex(p) /= nodes(v) % first .and. this % vertex(p) /= nodes(v) % second)) matched = .false.
+          end do
+       end do
+    end if
+    if (.not. matched) error stop 'operation_execution_lagrangian: the plan is not the graph of this Lagrangian'
+  end subroutine
+
+  !===================================================================!
+  ! The selected outputs of plan at (q, z, position) by schedule, as
+  ! given, never by another order: audited first and refused if
+  ! infeasible (values untouched; an error stop when no report is
+  ! requested), then replayed event by event. Each compute of a value
+  ! item (v, kappa) runs v's one instruction by cpu_values in context
+  ! kappa's own workspace, after checking each operand item resident
+  ! (computed, and not discarded since); the discards of an event follow
+  ! its compute, as in the audit. An emitted output is written when its
+  ! token is computed, from its resident root; another selected output
+  ! from its root, resident after the last event: the value, or in a
+  ! varied pass the partial in the varied multiplier, as evaluate_outputs
+  ! returns it. An output not selected keeps its entry. The numerical
+  ! formulas are those of cpu_values; nothing survives the call. Each
+  ! call allocates one workspace of every plan vertex per context: not
+  ! the modelled (logical) peak, and not bounded by it.
+  !===================================================================!
+  subroutine execute(this, plan, schedule, q, z, values, position, report)
+    use, intrinsic :: ieee_arithmetic, only : ieee_value, ieee_quiet_nan
+    class(execution_lagrangian), intent(in) :: this
+    type(execution_plan), intent(in) :: plan
+    type(execution_schedule), intent(in) :: schedule
+    real(dp), intent(in) :: q(0:), z(:)
+    real(dp), intent(inout) :: values(:)
+    real(dp), intent(in), optional :: position(:)
+    type(execution_audit), intent(out), optional :: report
+    type(execution_vertex), allocatable :: nodes(:)
+    type(execution_workspace), allocatable :: workspaces(:)
+    type(execution_audit) :: audited
+    integer, allocatable :: kinds(:), firsts(:), seconds(:), arguments(:), fields(:), orders(:), components(:)
+    integer, allocatable :: contexts(:), space(:), output_of(:)
+    real(dp), allocatable :: coefficients(:), resident_values(:), staged(:)
+    logical, allocatable :: resident(:)
+    real(dp) :: stale
+    integer :: k, t, i, e, v, o, c, executed
+
+    call this % require_plan(plan, nodes)
+    if (size(values) /= size(this % root)) error stop 'operation_execution_lagrangian: one value is returned per output'
+    if (size(q) < plan % num_components()) error stop 'operation_execution_lagrangian: missing state values'
+    if (size(z) < plan % num_designs()) error stop 'operation_execution_lagrangian: missing design values'
+    audited = this % audit(schedule)
+    if (present(report)) report = audited
+    if (.not. audited % feasible) then
+       if (present(report)) return
+       error stop 'operation_execution_lagrangian: the schedule is refused by its audit and is not executed'
+    end if
+
+    kinds = nodes % kind; firsts = nodes % first; seconds = nodes % second; arguments = nodes % argument
+    fields = nodes % field; orders = nodes % order; components = nodes % component
+    coefficients = nodes % coefficient
+    ! one workspace per context: contexts never share a slot
+    allocate(contexts(0), space(this % items), output_of(this % items), source=0)
+    do i = 1, this % items
+       space(i) = 0
+       do c = 1, size(contexts)
+          if (contexts(c) == this % context(i)) space(i) = c
+       end do
+       if (space(i) > 0) cycle
+       contexts = [contexts, this % context(i)]
+       space(i) = size(contexts)
+    end do
+    allocate(workspaces(size(contexts)))
+    do o = 1, size(this % token_of)
+       if (this % token_of(o) > 0) output_of(this % token_of(o)) = o
+    end do
+    ! resident_values(i): the output meaning of item i's last compute (its value, or
+    ! its partial in a varied pass), poisoned when discarded
+    stale = ieee_value(1.0_dp, ieee_quiet_nan)
+    allocate(resident_values(this % items), source=stale)
+    allocate(resident(this % items), source=.false.)
+    staged = values
+    executed = 0
+
+    do k = 1, schedule % events
+       do t = schedule % compute_start(k), schedule % compute_start(k + 1) - 1
+          i = schedule % computed(t)
+          do e = this % edge_start(i), this % edge_start(i + 1) - 1
+             if (.not. resident(this % parent(e))) &
+                  error stop 'operation_execution_lagrangian: a compute reads a value that is not resident'
+          end do
+          v = this % vertex(i)
+          if (v > 0) then
+             call cpu_values(kinds, firsts, seconds, arguments, fields, orders, coefficients, components, &
+                  this % context(i), v, q, z, workspaces(space(i)), resident_values(i), position, [v])
+          else
+             staged(output_of(i)) = resident_values(this % parent(this % edge_start(i)))
+          end if
+          executed = executed + 1
+       end do
+       do t = schedule % discard_start(k), schedule % discard_start(k + 1) - 1
+          i = schedule % discarded(t)
+          resident(i) = .false.
+          resident_values(i) = stale
+       end do
+       do t = schedule % compute_start(k), schedule % compute_start(k + 1) - 1
+          resident(schedule % computed(t)) = .true.
+       end do
+    end do
+
+    if (executed /= audited % computes) error stop 'operation_execution_lagrangian: the replay differs from its audit'
+    do o = 1, size(this % root)
+       if (this % root(o) == 0) cycle
+       if (this % token_of(o) > 0) then
+          if (.not. resident(this % token_of(o))) error stop 'operation_execution_lagrangian: an output was not written'
+       else
+          if (.not. resident(this % root(o))) error stop 'operation_execution_lagrangian: an output root is not resident'
+          staged(o) = resident_values(this % root(o))
+       end if
+    end do
+    values = staged
+  end subroutine
 
 end module operation_execution_lagrangian

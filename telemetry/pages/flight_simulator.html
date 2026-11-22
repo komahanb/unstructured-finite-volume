@@ -139,6 +139,15 @@ table.t td input { width: 64px; font: 13px var(--mono); padding: 2px 4px; border
 dl.gloss { margin: 0; display: grid; gap: 6px; }
 dl.gloss dt { font-weight: 600; }
 dl.gloss dd { margin: 0 0 4px; color: var(--ink-2); text-align: justify; hyphens: auto; }
+.fig { margin: 12px 0 8px; }
+.fig svg { width: 100%; height: auto; display: block; }
+.fig.narrow svg { max-width: 300px; margin: 0 auto; }
+.fig figcaption { font-size: 13px; color: var(--ink-2); margin-top: 6px; line-height: 1.5; }
+.fig figcaption b { color: var(--ink); font-family: var(--display); font-weight: 600; }
+.fig-ctl { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); margin-top: 6px; }
+.fig-ctl input[type=range] { flex: 1 1 160px; min-width: 0; }
+.fig-ctl .readout { font-size: 12.5px; }
+.guide .card { min-width: 0; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 </style>
 
@@ -247,35 +256,75 @@ dl.gloss dd { margin: 0 0 4px; color: var(--ink-2); text-align: justify; hyphens
 </section>
 
 <section class="view" id="view-guide" aria-labelledby="tab-guide" hidden>
-  <h1>How the simulator works</h1>
+  <div>
+    <h1>How the simulator works</h1>
+    <p class="lede">Each card states one step of the model, its equations and a figure. The figures marked <i>live</i> are drawn from the aircraft of Design and the run of Results, so a change there shows here.</p>
+  </div>
   <div class="guide">
     <div class="card">
       <h2>The geometry is NURBS</h2>
       <p>Each patch is a tensor product of rational B-splines. A point of a sheet at the parameters <span class="m" data-tex="(u,v)">(u, v)</span> is</p>
       <div class="eqn"><div class="eq" data-tex="x(u,v)=\frac{\sum_{i,j} N_i(u)\,M_j(v)\,w_{ij}\,P_{ij}}{\sum_{i,j} N_i(u)\,M_j(v)\,w_{ij}},"></div><span class="no">(1)</span></div>
-      <p>with <span class="m" data-tex="P_{ij}">P</span> the control points, <span class="m" data-tex="w_{ij}">w</span> their weights, and <span class="m" data-tex="N_i, M_j">N, M</span> the B-spline functions of uniform open knot vectors: of degree two along the span and one along the chord, so that every section is a straight chord. A fuselage section is a circle of nine control points with weights 1 and <span class="m" data-tex="\sqrt2/2">√2/2</span>; a circle is rational and no polynomial spline can draw it exactly. Twist, taper, sweep and dihedral are nothing but the places of control points.</p>
+      <p>with <span class="m" data-tex="P_{ij}">P</span> the control points, <span class="m" data-tex="w_{ij}">w</span> their weights, and <span class="m" data-tex="N_i, M_j">N, M</span> the B-spline functions of uniform open knot vectors: of degree two along the span and one along the chord, so that every section is a straight chord. The functions are never negative and sum to one, so a point of the surface is a weighted average of the control points; Figure 1 shows the weights along the wing's span.</p>
+      <figure class="fig">
+        <svg id="fig-basis" role="img" aria-label="The B-spline functions of the wing's span, and the wing in plan with each control point drawn by its weight"></svg>
+        <div class="fig-ctl"><label for="fig-basis-u">u</label><input type="range" id="fig-basis-u" min="0" max="1" step="0.005" value="0.3"><span class="readout" id="fig-basis-read"></span></div>
+        <figcaption><b>Figure 1 (live).</b> Above, the functions <span class="m" data-tex="N_i(u)">N_i(u)</span> of the wing's span, of degree two on the knots marked under the axis. Below, the wing in plan with the nose down the page. Each control point is drawn as large as its <span class="m" data-tex="N_i(u)">N_i(u)</span> at the chosen <span class="m" data-tex="u">u</span>, so the section from <span class="m" data-tex="x(u,0)">x(u,0)</span> to <span class="m" data-tex="x(u,1)">x(u,1)</span> lies nearest the points drawn largest. Move the slider.</figcaption>
+      </figure>
+      <p>A fuselage section is a circle of nine control points with weights 1 and <span class="m" data-tex="\sqrt2/2">√2/2</span>. A circle is rational: no polynomial spline, all of whose weights are equal, can draw it exactly (Figure 2). Twist, taper, sweep and dihedral are nothing but the places of control points.</p>
+      <figure class="fig narrow">
+        <svg id="fig-circle" role="img" aria-label="A NURBS circle of nine control points and the effect of the corner weight"></svg>
+        <div class="fig-ctl"><label for="fig-circle-w">corner weight w</label><input type="range" id="fig-circle-w" min="0.2" max="2" step="0.001" value="1"><button class="btn quiet" type="button" id="fig-circle-exact">w = √2/2</button></div>
+        <div class="fig-ctl"><span class="readout" id="fig-circle-read"></span></div>
+        <figcaption><b>Figure 2.</b> One section of the fuselage: nine control points on a square, the corners weighted <span class="m" data-tex="w">w</span>, the others 1. With <span class="m" data-tex="w=1">w = 1</span> the curve is a polynomial spline and misses the dashed circle. Only at <span class="m" data-tex="w=\sqrt2/2">w = √2/2</span> does it match the circle, to rounding. A smaller weight pulls the curve away from the corners, a larger one toward them.</figcaption>
+      </figure>
     </div>
     <div class="card">
       <h2>Mass, centre and inertia are integrals</h2>
       <p>Each skin has an areal density <span class="m" data-tex="\rho_A">ρ_A</span>. Gauss's rule on every cell of every patch gives</p>
       <div class="eqn"><div class="eq" data-tex="m=\sum\int\rho_A\,dA+\sum_k m_k,\qquad c=\frac1m\Bigl(\sum\int\rho_A\,x\,dA+\sum_k m_k x_k\Bigr),"></div><span class="no">(2)</span></div>
       <div class="eqn"><div class="eq" data-tex="J=\sum\int\rho_A\bigl(|r|^2 I-r\,r^{\mathsf T}\bigr)dA+\sum_k m_k\bigl(|r_k|^2 I-r_k r_k^{\mathsf T}\bigr),\qquad r=x-c,"></div><span class="no">(3)</span></div>
-      <p>with <span class="m" data-tex="dA=|x_u\times x_v|\,du\,dv">dA</span>. Moving a control point moves every one of these, which is why the centre of mass in the drawing moves as you drag.</p>
+      <p>with <span class="m" data-tex="dA=|x_u\times x_v|\,du\,dv">dA</span>. The integral is taken on the parameter square and carried to the surface by the map (1): Figure 3 shows the same Gauss points in both places. Moving a control point moves the points of the surface and their areas, which is why the centre of mass in the drawing moves as you drag.</p>
+      <figure class="fig">
+        <svg id="fig-gauss" role="img" aria-label="Gauss points on the wing's parameter square and on the wing"></svg>
+        <figcaption><b>Figure 3 (live).</b> Gauss's rule on the wing. Left, the parameter square: cells along the span <span class="m" data-tex="u">u</span> between its knots, one cell along the chord <span class="m" data-tex="v">v</span>, each with <span class="m" data-tex="4\times4">4 × 4</span> points drawn by their weights. Right, the same points carried by <span class="m" data-tex="x(u,v)">x(u, v)</span> onto the wing and drawn by their areas <span class="m" data-tex="dA">dA</span>. Summing <span class="m" data-tex="\rho_A\,dA">ρ_A dA</span>, <span class="m" data-tex="\rho_A\,x\,dA">ρ_A x dA</span> and the second moments over the points gives the skin's share of (2) and (3). The marked point is the centre of the wing's skin.</figcaption>
+      </figure>
+      <p>The point masses (engine, pilot, fuel) are added at their places. The inertia (3) is taken about the centre of mass, so that the rotation and the translation of the rigid body separate.</p>
     </div>
     <div class="card">
       <h2>The air's load, strip by strip</h2>
       <p>At each Gauss point <span class="m" data-tex="u">u</span> along the span, a strip has its quarter-chord point <span class="m" data-tex="x(u,\tfrac14)">x</span>, chord vector <span class="m" data-tex="c=x(u,1)-x(u,0)">c</span>, span tangent <span class="m" data-tex="s=x_u">s</span> and normal <span class="m" data-tex="n=s\times c/|s\times c|">n</span>. It moves at <span class="m" data-tex="v=V+\omega\times(x-c_m)">v</span>; <span class="m" data-tex="v_p">v_p</span> is the part normal to the span, and</p>
       <div class="eqn"><div class="eq" data-tex="\sin\alpha=-\frac{v_p\cdot n}{|v_p|},\qquad c_l=a\,(\sin\alpha+\alpha_0+\tau\delta),\qquad a=\frac{a_0}{1+a_0/(\pi A)},"></div><span class="no">(4)</span></div>
       <div class="eqn"><div class="eq" data-tex="dF=\tfrac{\rho}{2}\,c\,|v_p|\Bigl(c_l\,v_p\times\frac{s}{|s|}-\Bigl(c_{d0}+\frac{c_l^2}{\pi e A}\Bigr)v_p\Bigr)\,|s|\,du."></div><span class="no">(5)</span></div>
-      <p>The aspect ratio <span class="m" data-tex="A=b^2/S">A</span> of each surface comes from its own span and area. Because <span class="m" data-tex="v">v</span> includes <span class="m" data-tex="\omega\times r">ω × r</span>, the damping in roll, pitch and yaw comes out of the integral: no stability derivative is typed in anywhere.</p>
+      <p>Figure 4 shows one strip from its side: the angle of attack is the angle between the chord and the strip's own velocity, the lift is perpendicular to that velocity and the drag is along it.</p>
+      <figure class="fig">
+        <svg id="fig-section" role="img" aria-label="A strip seen from its side with its velocity, normal, lift and drag"></svg>
+        <div class="fig-ctl"><label for="fig-section-a">α (degrees)</label><input type="range" id="fig-section-a" min="-6" max="14" step="0.5" value="4"></div>
+        <div class="fig-ctl"><span class="readout" id="fig-section-read"></span></div>
+        <figcaption><b>Figure 4 (live).</b> A strip of the wing seen from its side, moving to the left at <span class="m" data-tex="v_p">v_p</span>, so that the air reaches it from the left. The angle of attack <span class="m" data-tex="\alpha">α</span> lies between <span class="m" data-tex="v_p">v_p</span> and the chord, and the normal <span class="m" data-tex="n">n</span> leans back with the chord. Lift is perpendicular to <span class="m" data-tex="v_p">v_p</span> and drag lies along <span class="m" data-tex="-v_p">−v_p</span>, drawn ten times longer. The coefficients are the wing's own (4). The model is linear in <span class="m" data-tex="\sin\alpha">sin α</span> and has no stall, so the lift keeps growing past the angles at which a real wing stalls.</figcaption>
+      </figure>
+      <p>The aspect ratio <span class="m" data-tex="A=b^2/S">A</span> of each surface comes from its own span and area. Because <span class="m" data-tex="v">v</span> includes <span class="m" data-tex="\omega\times r">ω × r</span>, the damping in roll, pitch and yaw comes out of the integral: no stability derivative is typed in anywhere. Summed along the span, the strips give the loading of Figure 5.</p>
+      <figure class="fig">
+        <svg id="fig-strips" role="img" aria-label="The strips of the wing and tailplane, and the lift per unit span"></svg>
+        <figcaption><b>Figure 5 (live).</b> Above, the strips of the wing and the tailplane at their Gauss points: each chord, from the leading to the trailing edge, and its quarter-chord point, where the strip's force acts. Below, the lift per unit span at the start of the flight, at the speed of Fly and level, with the elliptic loading of the same total lift (dashed). The elliptic loading has the least induced drag.</figcaption>
+      </figure>
     </div>
     <div class="card">
       <h2>The flight is a Lagrangian with virtual work</h2>
       <p>The aircraft is one rigid body: the displacement <span class="m" data-tex="u(t)">u</span> of its centre of mass and the Euler parameters <span class="m" data-tex="(\eta,\varepsilon)(t)">(η, ε)</span> of its rotation. Gravity has a potential; lift, drag and thrust have none, so they enter by the principle of Lagrange and d'Alembert:</p>
       <div class="eqn"><div class="eq" data-tex="\delta\!\int_0^T\!\bigl(T-V\bigr)\,dt+\int_0^T\!\bigl(F\cdot\delta u+M\cdot\delta\theta\bigr)\,dt=0,\qquad Q_k=F\cdot\frac{\partial v_u}{\partial v_k}+M\cdot\frac{\partial\omega}{\partial v_k}."></div><span class="no">(6)</span></div>
-      <p>The airspeed and turning rate in the body's axes and the load are unknowns of their own, each with its law, so that the load is evaluated once per instant. The engine supplies the energy the drag takes:</p>
+      <p>Figure 6 draws these loads at the start of a flight. They are not in balance there, and their sum and their moment about the centre of mass set the aircraft moving.</p>
+      <figure class="fig">
+        <svg id="fig-forces" role="img" aria-label="The loads on the aircraft at the start of the flight"></svg>
+        <div class="fig-ctl"><span class="readout" id="fig-forces-read"></span></div>
+        <figcaption><b>Figure 6 (live).</b> The loads in the aircraft's plane of symmetry at the start of the flight: the weight at the centre of mass, the thrust at the engine, each surface's strips added into one force at the centre of its lift, and the fuselage's drag. All arrows are to one scale. The axes <span class="m" data-tex="x_b, z_b">x_b, z_b</span> are the body's own; the program turns the load from them into the ground's axes before (6).</figcaption>
+      </figure>
+      <p>The airspeed and turning rate in the body's axes, and the load itself, are unknowns of their own, each with its law, so that the load is evaluated once per instant (Figure 7). The engine supplies the energy the drag takes:</p>
       <div class="eqn"><div class="eq" data-tex="E(t)-E(0)=\int_0^t\bigl(F\cdot v+M\cdot\omega\bigr)\,dt,"></div><span class="no">(7)</span></div>
-      <p>which Results checks at every recorded instant. The march is BDF(2) after a first DIRK(2) and BDF(1) step, each instant solved by Newton's method.</p>
+      <figure class="fig">
+        <svg id="fig-flow" role="img" aria-label="The unknowns and laws solved at each instant"></svg>
+        <figcaption><b>Figure 7.</b> What is solved at each instant. The rigid body's unknowns give the airspeed and the turning rate, each by its own law. These give the load by (5), and the load's generalized force enters the motion law by (6). Newton's method solves all of them together at every instant: BDF(2) after a first DIRK(2) step and a BDF(1) step. The energy balance (7) is checked afterwards, at every recorded instant.</figcaption>
+      </figure>
     </div>
     <div class="card">
       <h2>Using the page</h2>
@@ -284,15 +333,28 @@ dl.gloss dd { margin: 0 0 4px; color: var(--ink-2); text-align: justify; hyphens
         <li><b>Fly</b>: set the speed, the thrust and the pulses. Run checks every value against the program's declaration and starts the program on the machine.</li>
         <li><b>Results</b>: the latest run, or the run recorded in this page. Play the flight, drag the camera, and read the height, the speed, the angle of attack and the energy balance.</li>
       </ol>
-      <p class="small">The page reaches the machine through the Rotorcraft connector in claude.ai Settings → Connectors. Without it, Design and the recorded run still work.</p>
+      <p class="small">The page reaches the machine through the Rotorcraft connector in claude.ai Settings → Connectors. Without it, Design, the Guide and the recorded run still work.</p>
     </div>
     <div class="card">
       <h2>Terms</h2>
       <dl class="gloss">
-        <dt>Control point</dt><dd>A point that pulls the surface toward itself; the surface passes through the end points and near the others. Its weight sets how strongly it pulls.</dd>
+        <dt>Control point</dt><dd>A point that pulls the surface toward itself (Figure 1); the surface passes through the end points and near the others. Its weight sets how strongly it pulls (Figure 2).</dd>
         <dt>Neutral point</dt><dd>The point along x about which the aircraft's pitching moment does not change with the angle of attack. The centre of mass must lie ahead of it for the aircraft to be stable in pitch.</dd>
-        <dt>Static margin</dt><dd>The distance from the centre of mass back to the neutral point, divided by the wing's mean chord S/b. Positive is stable; 5 to 20 per cent is usual.</dd>
-        <dt>Phugoid</dt><dd>The slow exchange of speed for height of an aircraft disturbed from steady flight. Lanchester's estimate of its period is π√2·V/g.</dd>
+        <dt>Static margin</dt><dd>The distance from the centre of mass back to the neutral point, divided by the wing's mean chord S/b (Figure 8). Positive is stable; 5 to 20 per cent is usual.</dd>
+      </dl>
+      <figure class="fig">
+        <svg id="fig-margin" role="img" aria-label="The centre of mass, the neutral point and the static margin along the wing's root chord"></svg>
+        <figcaption><b>Figure 8 (live).</b> The centre of mass and the neutral point of the current design along x, nose to the left, over the wing's root chord.</figcaption>
+      </figure>
+      <dl class="gloss">
+        <dt>Phugoid</dt><dd>The slow exchange of speed for height of an aircraft disturbed from steady flight (Figure 9). Lanchester's estimate of its period is π√2·V/g, from energy alone, with the lift taken as proportional to the square of the speed.</dd>
+      </dl>
+      <figure class="fig">
+        <svg id="fig-phugoid" role="img" aria-label="Height and speed over the run shown in Results"></svg>
+        <div class="fig-ctl"><span class="readout" id="fig-phugoid-read"></span></div>
+        <figcaption><b>Figure 9 (live).</b> The height (solid) and the speed (dashed) of the run shown in Results, each on its own scale. The speed is lowest near the tops and highest near the bottoms: the aircraft trades one for the other.</figcaption>
+      </figure>
+      <dl class="gloss">
         <dt>Elevator, ailerons, rudder</dt><dd>The controls of pitch, roll and yaw. Here each changes the lift coefficient of its surface by aτδ, on opposite sides for the ailerons.</dd>
       </dl>
     </div>
@@ -424,13 +486,9 @@ function aircraftOf(v) {
   const tr = S[0][0] + S[1][1] + S[2][2], J = S.map((row, i) => row.map((s, j) => (i === j ? tr : 0) - s));
   return { surfaces, tube, mass: acc.m, cm, J, engine: v.masses[0].slice(1, 4) };
 }
-// the load in the body's axes, as fixed_wing_aircraft % load states it
-function load(ac, v, V, W, controls) {
-  const rho = v.air_density; let F = [0, 0, 0], M = [0, 0, 0];
-  const sp = norm(V);
-  F = add(F, mul(V, -rho / 2 * v.fuselage_drag * sp));
-  F = add(F, [controls[3], 0, 0]);
-  M = add(M, cross(sub(ac.engine, ac.cm), [controls[3], 0, 0]));
+// each strip's force in the body's axes, as fixed_wing_aircraft % load states it
+function stripForces(ac, v, V, W, controls) {
+  const rho = v.air_density, out = [];
   ac.surfaces.forEach(f => {
     const induced = 1 / (Math.PI * 0.8 * f.aspect);
     f.strips.forEach(q => {
@@ -443,9 +501,16 @@ function load(ac, v, V, W, controls) {
       const lifted = cross(vp, mul(s, 1 / norm(s)));
       const k = rho / 2 * c * q.w * norm(s) * spd;
       const dF = sub(mul(lifted, k * cl), mul(vp, k * (v.profile_drag + induced * cl * cl)));
-      F = add(F, dF); M = add(M, cross(r, dF));
+      out.push({ f, q, r, dF, width: q.w * norm(s) });
     });
   });
+  return out;
+}
+// the load: the fuselage's drag, the thrust at the engine and the strips
+function load(ac, v, V, W, controls) {
+  let F = add(mul(V, -v.air_density / 2 * v.fuselage_drag * norm(V)), [controls[3], 0, 0]);
+  let M = cross(sub(ac.engine, ac.cm), [controls[3], 0, 0]);
+  stripForces(ac, v, V, W, controls).forEach(e => { F = add(F, e.dF); M = add(M, cross(e.r, e.dF)); });
   return { F, M };
 }
 function stability(ac, v) {
@@ -686,6 +751,7 @@ function update(full) {
   const bad = validGeometry(), chip = byId('chip-geo');
   chip.innerHTML = bad.length ? '<span class="dot bad"></span><b>Geometry</b> ' + esc(bad[0]) : '<span class="dot ok"></span><b>Geometry</b> valid';
   if (full) renderFly();
+  if (!byId('view-guide').hidden) drawGuide();
   syncRun();
 }
 
@@ -753,6 +819,7 @@ function show(name) {
   VIEWS.forEach(v => { byId('view-' + v).hidden = v !== name; byId('tab-' + v).setAttribute('aria-selected', v === name ? 'true' : 'false'); });
   if (name === 'design') requestAnimationFrame(() => draw());
   if (name === 'results') requestAnimationFrame(() => { drawReplay(); drawCharts(); });
+  if (name === 'guide') requestAnimationFrame(drawGuide);
 }
 document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.view; }));
 window.addEventListener('hashchange', () => show(location.hash.slice(1)));
@@ -789,6 +856,7 @@ function useRun(r) {
   const b = run.balance;
   byId('source').innerHTML = esc(run.label) + (b ? ` · energy change <span class="num">${sig(b.energy_change, 7)}</span> J against the load's work <span class="num">${sig(b.work, 7)}</span> J, largest difference <span class="num">${sig(b.largest_difference, 3)}</span> J` : '');
   if (!byId('view-results').hidden) { drawReplay(); drawCharts(); }
+  if (!byId('view-guide').hidden) figPhugoid();
 }
 function rotate(e, q) { // C^T q of the Euler parameters e = (eta, eps)
   const eta = e[0], eps = [e[1], e[2], e[3]], s = cross(eps, q), r = cross(eps, s);
@@ -923,6 +991,298 @@ byId('run').addEventListener('click', async () => {
   catch (e) { byId('run-note').textContent = failure(e); syncRun(); }
 });
 byId('stop').addEventListener('click', async () => { try { await call('stop_run', current ? { id: current.id } : {}); } catch (e) { byId('run-note').textContent = failure(e); } poll(current && current.id); });
+
+// ---------------------------------------------------------------- the Guide's figures
+const FONT = 'IBM Plex Sans, Helvetica Neue, Arial, sans-serif';
+const SUBS = '₀₁₂₃₄₅₆₇₈₉', idx = n => String(n).split('').map(d => SUBS[d]).join('');
+const pt = q => q[0].toFixed(1) + ',' + q[1].toFixed(1);
+const pts = L => L.map(pt).join(' ');
+const sampled = (f, n) => { const L = []; for (let i = 0; i <= n; i++) L.push(f(i / n)); return L; };
+const palette = () => [css('--line'), css('--net'), css('--c2'), css('--c3'), css('--warn'), css('--good'), css('--bad')];
+function label(x, y, s, c, o = {}) {
+  return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" fill="${c}" font-size="${o.size || 12}" text-anchor="${o.anchor || 'start'}" font-family="${FONT}"` +
+    `${o.italic ? ' font-style="italic"' : ''}${o.weight ? ` font-weight="${o.weight}"` : ''}>${s}</text>`;
+}
+function arrow(a, b, c, w = 1.8, head = 8) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+  if (L < 1) return '';
+  const ux = dx / L, uy = dy / L, h = Math.min(head, L * 0.6), m = [b[0] - ux * h, b[1] - uy * h];
+  return `<line x1="${a[0].toFixed(1)}" y1="${a[1].toFixed(1)}" x2="${m[0].toFixed(1)}" y2="${m[1].toFixed(1)}" stroke="${c}" stroke-width="${w}"/>` +
+    `<path d="M${pt(b)} L${pt([m[0] - uy * h * .45, m[1] + ux * h * .45])} L${pt([m[0] + uy * h * .45, m[1] - ux * h * .45])} Z" fill="${c}"/>`;
+}
+function setFigure(id, w, h, inner) { const el = byId(id); if (!el) return; el.setAttribute('viewBox', `0 0 ${w} ${h}`); el.innerHTML = inner; }
+function centreMark(p, c, bg) {
+  return `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="7" fill="${bg}" stroke="${c}" stroke-width="1.4"/>` +
+    `<path d="M${pt(p)} h7 a7,7 0 0 1 -7,7 Z M${pt(p)} h-7 a7,7 0 0 1 7,-7 Z" fill="${c}"/>`;
+}
+// a plan view of rows, nose down the page and starboard on the left, so that u runs left to right
+function planMap(rows, x0, y0, w, h) {
+  const ys = rows.map(r => r[1]), xs = rows.map(r => r[0]);
+  const ymin = Math.min(...ys), ymax = Math.max(...ys), xmin = Math.min(...xs), xmax = Math.max(...xs);
+  const s = Math.min(w / Math.max(ymax - ymin, 1e-3), h / Math.max(xmax - xmin, 1e-3));
+  const ox = x0 + (w - (ymax - ymin) * s) / 2, oy = y0 + (h - (xmax - xmin) * s) / 2;
+  return { s, P: q => [ox + (q[1] - ymin) * s, oy + (q[0] - xmin) * s], bottom: oy + (xmax - xmin) * s };
+}
+function outline(sh, P) { return pts([...sampled(u => P(sh.at(u, 0)), 60), ...sampled(u => P(sh.at(1 - u, 1)), 60)]); }
+
+// Figure 1: the B-spline functions of the span and the pull of each control point
+function figBasis() {
+  if (!byId('fig-basis')) return;
+  const u = +byId('fig-basis-u').value, cols = palette(), ink = css('--ink'), muted = css('--muted');
+  const rows = values.wing, st = rows.length / 2, p = Math.min(2, st - 1), knots = openKnots(st, p), sh = AC.surfaces[0].sh;
+  const X0 = 40, X1 = 530, Yt = 24, Yb = 124, X = s => X0 + (X1 - X0) * s, Y = n => Yb - (Yb - Yt) * n;
+  let h = `<line x1="${X0}" y1="${Yb}" x2="${X1}" y2="${Yb}" stroke="${css('--rule')}"/><line x1="${X0}" y1="${Yt}" x2="${X1}" y2="${Yt}" stroke="${css('--grid')}" stroke-dasharray="3 3"/>`;
+  h += label(X0 - 6, Yt + 4, '1', muted, { anchor: 'end', size: 11 }) + label(X0 - 6, Yb + 4, '0', muted, { anchor: 'end', size: 11 });
+  distinct(knots).forEach(k => { h += `<line x1="${X(k)}" y1="${Yb}" x2="${X(k)}" y2="${Yb + 5}" stroke="${muted}"/>` + label(X(k), Yb + 17, sig(k, 2), muted, { anchor: 'middle', size: 11 }); });
+  h += label(X1 + 12, Yb + 4, 'u', muted, { italic: true });
+  const Nu = basis(knots, p, u);
+  for (let k = 0; k < st; k++) {
+    const L = sampled(s => [X(s), Y(basis(knots, p, s)[k])], 160), c = cols[k % cols.length];
+    let top = L[0]; L.forEach(q => { if (q[1] < top[1]) top = q; });
+    h += `<polyline fill="none" stroke="${c}" stroke-width="1.8" points="${pts(L)}"/>` + label(top[0], top[1] - 6, 'N' + idx(k + 1), c, { anchor: 'middle', italic: true });
+  }
+  h += `<line x1="${X(u)}" y1="${Yt - 8}" x2="${X(u)}" y2="${Yb}" stroke="${ink}" opacity=".55"/>`;
+  Nu.forEach((n, k) => { h += `<circle cx="${X(u)}" cy="${Y(n)}" r="3.5" fill="${cols[k % cols.length]}"/>`; });
+  // the wing in plan, each control point as large as its function at u
+  const m = planMap(rows, X0, 150, X1 - X0, 110), P = m.P;
+  h += `<polygon points="${outline(sh, P)}" fill="${css('--line-wash')}" stroke="${css('--line')}" stroke-width="1"/>`;
+  const le = [], te = []; for (let k = 0; k < st; k++) { le.push(rows[2 * k]); te.push(rows[2 * k + 1]); }
+  h += `<g fill="none" stroke="${css('--net')}" stroke-dasharray="4 3"><polyline points="${pts(le.map(P))}"/><polyline points="${pts(te.map(P))}"/></g>`;
+  for (let k = 0; k < st; k++) [le[k], te[k]].forEach(q => { const c = cols[k % cols.length], a = P(q);
+    h += `<circle cx="${a[0].toFixed(1)}" cy="${a[1].toFixed(1)}" r="${(2.5 + 11 * Nu[k]).toFixed(1)}" fill="${c}" fill-opacity=".3" stroke="${c}" stroke-width="1.4"/>`; });
+  const a = P(sh.at(u, 0)), b = P(sh.at(u, 1));
+  h += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${ink}" stroke-width="2.2"/><circle cx="${a[0]}" cy="${a[1]}" r="3" fill="${ink}"/><circle cx="${b[0]}" cy="${b[1]}" r="3" fill="${ink}"/>`;
+  h += label(a[0] + 6, a[1] + 15, 'x(u, 0)', ink, { italic: true }) + label(b[0] + 6, b[1] - 7, 'x(u, 1)', ink, { italic: true });
+  h += label(X0, m.bottom + 18, 'starboard', muted, { size: 11 }) + label(X1, m.bottom + 18, 'port · nose down the page', muted, { size: 11, anchor: 'end' });
+  setFigure('fig-basis', 570, m.bottom + 26, h);
+  byId('fig-basis-read').textContent = `u = ${u.toFixed(2)}:  ` + Nu.map((n, k) => `N${idx(k + 1)} = ${n.toFixed(2)}`).join(',  ') + `;  sum = ${Nu.reduce((x, y) => x + y, 0).toFixed(2)}`;
+}
+
+// Figure 2: the rational circle and the weight of its corners
+function figCircle() {
+  if (!byId('fig-circle')) return;
+  const w = +byId('fig-circle-w').value, K = [0, 0, 0, .25, .25, .5, .5, .75, .75, 1, 1, 1], R = 100, C = [150, 140];
+  const P = CIRCLE.map(c => [C[0] + R * c[0], C[1] - R * c[1]]), Wt = CIRCLE.map((c, i) => i % 2 ? w : 1);
+  const curve = sampled(s => { const N = basis(K, 2, s); let x = 0, y = 0, W = 0;
+    N.forEach((n, i) => { x += n * Wt[i] * P[i][0]; y += n * Wt[i] * P[i][1]; W += n * Wt[i]; }); return [x / W, y / W]; }, 400);
+  let err = 0; curve.forEach(q => { err = Math.max(err, Math.abs(Math.hypot(q[0] - C[0], q[1] - C[1]) / R - 1)); });
+  const net = css('--net'), muted = css('--muted');
+  let h = `<circle cx="${C[0]}" cy="${C[1]}" r="${R}" fill="none" stroke="${muted}" stroke-dasharray="4 4"/>`;
+  h += `<polyline points="${pts(P)}" fill="none" stroke="${net}" stroke-dasharray="3 3"/>`;
+  h += `<polyline points="${pts(curve)}" fill="none" stroke="${css('--line')}" stroke-width="2.2"/>`;
+  P.slice(0, 8).forEach((q, i) => { const corner = i % 2 === 1;
+    h += `<circle cx="${q[0]}" cy="${q[1]}" r="${corner ? 6 : 4.5}" fill="${corner ? net : css('--surface')}" stroke="${net}" stroke-width="1.6"/>`;
+    const o = [q[0] - C[0], q[1] - C[1]], L = Math.hypot(...o);
+    h += label(q[0] + 16 * o[0] / L, q[1] + 16 * o[1] / L + 4, corner ? 'w' : '1', corner ? net : muted, { anchor: 'middle', italic: corner, size: 12 }); });
+  setFigure('fig-circle', 300, 280, h);
+  const exact = Math.abs(w - Math.SQRT1_2) < 0.0006;
+  byId('fig-circle-read').textContent = `w = ${w.toFixed(3)}:  largest |r/R − 1| = ${err < 1e-12 ? '< 1e-12' : err.toExponential(1)}` + (exact ? ', the circle' : '');
+}
+
+// Figure 3: Gauss's rule on the parameter square and on the wing
+function figGauss() {
+  if (!byId('fig-gauss')) return;
+  const sh = AC.surfaces[0].sh, ku = distinct(sh.ku), kv = distinct(sh.kv), ink = css('--ink'), muted = css('--muted');
+  const fills = [css('--line'), css('--c3')];
+  const Q0 = [24, 44], QS = 180, Qp = (u, v) => [Q0[0] + QS * u, Q0[1] + QS * (1 - v)];
+  const m = planMap(values.wing, 268, 24, 316, 192), P = m.P;
+  const cells = [], all = [];
+  for (let a = 0; a < ku.length - 1; a++) for (let c = 0; c < kv.length - 1; c++) {
+    const Lu = ku[a + 1] - ku[a], Lv = kv[c + 1] - kv[c], pts4 = [];
+    G4.forEach(([gu, wu]) => G4.forEach(([gv, wv]) => {
+      const u = ku[a] + Lu * gu, v = kv[c] + Lv * gv, x = sh.at(u, v);
+      const weight = Lu * Lv * wu * wv, dA = norm(cross(sh.du(u, v), sh.dv(u, v))) * weight;
+      pts4.push({ u, v, x, weight, dA }); all.push({ x, dA });
+    }));
+    cells.push({ a, ua: ku[a], ub: ku[a + 1], va: kv[c], vb: kv[c + 1], pts: pts4 });
+  }
+  const wmax = Math.max(...cells.flatMap(c => c.pts.map(q => q.weight))), amax = Math.max(...all.map(q => q.dA));
+  let h = '';
+  cells.forEach(c => { const f = fills[c.a % 2], A = Qp(c.ua, c.va), B = Qp(c.ub, c.vb);
+    h += `<rect x="${A[0]}" y="${B[1]}" width="${B[0] - A[0]}" height="${A[1] - B[1]}" fill="${f}" fill-opacity=".12" stroke="${css('--rule')}"/>`;
+    const edge = [...sampled(t => P(sh.at(c.ua + (c.ub - c.ua) * t, c.va)), 20), ...sampled(t => P(sh.at(c.ub, c.va + (c.vb - c.va) * t)), 4),
+      ...sampled(t => P(sh.at(c.ub - (c.ub - c.ua) * t, c.vb)), 20), ...sampled(t => P(sh.at(c.ua, c.vb - (c.vb - c.va) * t)), 4)];
+    h += `<polygon points="${pts(edge)}" fill="${f}" fill-opacity=".12" stroke="${css('--rule')}"/>`;
+    c.pts.forEach(q => { const s = Qp(q.u, q.v), t = P(q.x);
+      h += `<circle cx="${s[0].toFixed(1)}" cy="${s[1].toFixed(1)}" r="${(1 + 3.5 * Math.sqrt(q.weight / wmax)).toFixed(2)}" fill="${f}"/>`;
+      h += `<circle cx="${t[0].toFixed(1)}" cy="${t[1].toFixed(1)}" r="${(1 + 3.5 * Math.sqrt(q.dA / amax)).toFixed(2)}" fill="${f}"/>`; }); });
+  let area = 0, mom = [0, 0, 0]; all.forEach(q => { area += q.dA; mom = add(mom, mul(q.x, q.dA)); });
+  h += centreMark(P(mul(mom, 1 / area)), ink, css('--surface'));
+  h += label(Q0[0] + QS / 2, Q0[1] + QS + 18, 'u along the span', muted, { anchor: 'middle', size: 11 });
+  h += label(Q0[0] - 8, Q0[1] + QS + 4, '0', muted, { anchor: 'end', size: 11 }) + label(Q0[0] - 8, Q0[1] + 4, '1', muted, { anchor: 'end', size: 11 });
+  h += label(Q0[0], Q0[1] - 8, 'v = 1, trailing edge', muted, { size: 11 }) + label(Q0[0], Q0[1] - 22, 'the parameter square', css('--ink-2'), { size: 12, weight: 600 });
+  h += label(Q0[0] + QS, Q0[1] + QS + 32, 'v = 0, leading edge (bottom)', muted, { size: 11, anchor: 'end' });
+  h += arrow([Q0[0] + QS + 14, Q0[1] + QS / 2], [262, Q0[1] + QS / 2], ink, 1.4) + label((Q0[0] + QS + 262) / 2, Q0[1] + QS / 2 - 8, 'x(u, v)', ink, { anchor: 'middle', italic: true });
+  h += label(584, m.bottom + 16, `the wing, nose down · skin area ${area.toFixed(2)} m²`, muted, { size: 11, anchor: 'end' });
+  setFigure('fig-gauss', 600, Math.max(264, m.bottom + 24), h);
+}
+
+// Figure 4: a strip seen from its side
+function figSection() {
+  if (!byId('fig-section')) return;
+  const deg = +byId('fig-section-a').value, al = deg * Math.PI / 180, f = AC.surfaces[0];
+  const cl = f.slope * (Math.sin(al) + values.zero_lift_angle), cd = values.profile_drag + cl * cl / (Math.PI * 0.8 * f.aspect);
+  const ink = css('--ink'), muted = css('--muted'), Q = [320, 168], c = 290;
+  const d = [-Math.cos(al), -Math.sin(al)], n = [Math.sin(al), -Math.cos(al)];
+  const LE = [Q[0] + d[0] * c / 4, Q[1] + d[1] * c / 4];
+  const at = (xc, side) => { const t = 0.12, yt = 5 * t * (0.2969 * Math.sqrt(xc) - 0.126 * xc - 0.3516 * xc * xc + 0.2843 * xc ** 3 - 0.1015 * xc ** 4);
+    return [LE[0] - d[0] * xc * c + side * n[0] * yt * c, LE[1] - d[1] * xc * c + side * n[1] * yt * c]; };
+  const xs = sampled(s => (1 - Math.cos(Math.PI * s)) / 2, 50);
+  let h = '';
+  [-40, 0, 40].forEach(dy => { h += `<g opacity=".7">${arrow([16, Q[1] + dy], [70, Q[1] + dy], muted, 1.2, 6)}</g>`; });
+  h += label(16, Q[1] - 54, 'air seen by the strip', muted, { size: 11 });
+  const LS = 120 / 1.4;
+  h += `<polygon points="${pts([...xs.map(x => at(x, 1)), ...xs.slice().reverse().map(x => at(x, -1))])}" fill="${css('--line-wash')}" stroke="${css('--line')}" stroke-width="1.4"/>`;
+  const far = c / 4 + 60;
+  h += `<line x1="${Q[0]}" y1="${Q[1]}" x2="${Q[0] + d[0] * far}" y2="${Q[1] + d[1] * far}" stroke="${muted}" stroke-dasharray="4 3"/>`;
+  const r = far - 14, a0 = Math.PI, a1 = Math.PI + al;
+  if (Math.abs(deg) > 0.2) h += `<path d="M${pt([Q[0] + r * Math.cos(a0), Q[1] + r * Math.sin(a0)])} A${r},${r} 0 0 ${al > 0 ? 1 : 0} ${pt([Q[0] + r * Math.cos(a1), Q[1] + r * Math.sin(a1)])}" fill="none" stroke="${ink}"/>`;
+  h += label(Q[0] - r - 12, Q[1] - (al > 0 ? 8 : -16), 'α', ink, { italic: true, size: 14, anchor: 'end' });
+  h += arrow(Q, [Q[0] - 150, Q[1]], css('--c3'), 2) + label(Q[0] - 150, Q[1] + 40, 'v_p, the strip’s velocity', css('--c3'), { size: 12 });
+  h += arrow(Q, [Q[0] + n[0] * 60, Q[1] + n[1] * 60], muted, 1.4) + label(Q[0] + n[0] * 60 + 8, Q[1] + n[1] * 60, 'n', muted, { italic: true, size: 13 });
+  const Ll = LS * cl, Dl = 10 * LS * cd;
+  h += arrow(Q, [Q[0], Q[1] - Ll], css('--line'), 2.4) + label(Q[0] - 8, Q[1] - Ll + (Ll > 0 ? 4 : 12), `lift, c_l = ${cl.toFixed(2)}`, css('--line'), { anchor: 'end', weight: 600 });
+  h += arrow(Q, [Q[0] + Dl, Q[1]], css('--net'), 2.4) + label(Q[0] + 30, Q[1] + 40, `drag ×10, c_d = ${cd.toFixed(3)}`, css('--net'), { weight: 600 });
+  h += `<circle cx="${Q[0]}" cy="${Q[1]}" r="3.5" fill="${ink}"/>` + label(Q[0] + 8, Q[1] - 10, 'x(u, ¼)', ink, { italic: true, size: 11 });
+  setFigure('fig-section', 580, 230, h);
+  byId('fig-section-read').textContent = `α = ${deg.toFixed(1)}°:  c_l = a (sin α + α₀) = ${cl.toFixed(3)},  c_d = c_d0 + c_l²/(πeA) = ${cd.toFixed(4)},  lift/drag = ${(cl / cd).toFixed(1)};  a = ${f.slope.toFixed(2)} /rad, A = ${f.aspect.toFixed(2)}`;
+}
+
+// Figure 5: the strips and the lift per unit span at the start
+function figStrips() {
+  if (!byId('fig-strips')) return;
+  const forces = stripForces(AC, values, [values.speed, 0, 0], [0, 0, 0], [0, 0, 0, values.thrust]);
+  const cols = [css('--line'), css('--c2')], muted = css('--muted'), ink = css('--ink');
+  const m = planMap([...values.wing, ...values.tailplane], 40, 14, 520, 150), P = m.P;
+  let h = '';
+  [0, 1].forEach(k => { h += `<polygon points="${outline(AC.surfaces[k].sh, P)}" fill="${css('--line-wash')}" stroke="${css('--rule')}"/>`; });
+  [0, 1].forEach(k => {
+    const mine = forces.filter(e => e.f === AC.surfaces[k]);
+    h += `<polyline points="${pts(mine.map(e => P(e.q.place)))}" fill="none" stroke="${cols[k]}" stroke-dasharray="3 3"/>`;
+    mine.forEach(e => { const a = P(sub(e.q.place, mul(e.q.chord, .25))), b = P(add(e.q.place, mul(e.q.chord, .75))), q = P(e.q.place);
+      h += `<line x1="${a[0].toFixed(1)}" y1="${a[1].toFixed(1)}" x2="${b[0].toFixed(1)}" y2="${b[1].toFixed(1)}" stroke="${cols[k]}" stroke-width="1.3"/><circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="2.6" fill="${cols[k]}"/>`; });
+  });
+  // the loading below
+  const Yb = m.bottom + 120, Hh = 90, ls = forces.filter(e => e.f !== AC.surfaces[2]).map(e => ({ e, l: e.dF[2] / e.width }));
+  const lmax = Math.max(...ls.map(x => Math.abs(x.l)), 1);
+  h += `<line x1="36" y1="${Yb}" x2="564" y2="${Yb}" stroke="${css('--rule')}"/>`;
+  ls.forEach(({ e, l }) => { const x = P(e.q.place)[0], k = e.f === AC.surfaces[0] ? 0 : 1, y = Yb - Hh * l / lmax;
+    h += `<line x1="${x.toFixed(1)}" y1="${Yb}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${cols[k]}" stroke-width="2"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" fill="${cols[k]}"/>`; });
+  const wing = forces.filter(e => e.f === AC.surfaces[0]), Lw = wing.reduce((s, e) => s + e.dF[2], 0), b = AC.surfaces[0].span, l0 = 4 * Lw / (Math.PI * b);
+  const ell = sampled(t => { const y = -b / 2 + b * t; return [P([0, y, 0])[0], Yb - Hh * l0 * Math.sqrt(Math.max(0, 1 - (2 * y / b) ** 2)) / lmax]; }, 80);
+  h += `<polyline points="${pts(ell)}" fill="none" stroke="${ink}" stroke-dasharray="5 4" opacity=".7"/>`;
+  h += label(36, Yb - Hh - 8, `lift per unit span, N/m (largest ${lmax.toFixed(0)})`, muted, { size: 11 });
+  const Lt = forces.filter(e => e.f === AC.surfaces[1]).reduce((s, e) => s + e.dF[2], 0);
+  h += `<rect x="372" y="${Yb - Hh - 20}" width="10" height="3" fill="${cols[0]}"/>` + label(386, Yb - Hh - 15, `wing ${Lw.toFixed(0)} N`, muted, { size: 11 });
+  h += `<rect x="460" y="${Yb - Hh - 20}" width="10" height="3" fill="${cols[1]}"/>` + label(474, Yb - Hh - 15, `tailplane ${Lt.toFixed(0)} N`, muted, { size: 11 });
+  h += label(564, Yb + 16, 'dashed: elliptic loading of the wing’s lift', muted, { size: 11, anchor: 'end' });
+  setFigure('fig-strips', 600, Yb + 24, h);
+}
+
+// Figure 6: the loads at the start, in the plane of symmetry
+function figForces() {
+  if (!byId('fig-forces')) return;
+  const v = values, ac = AC, V = [v.speed, 0, 0], ctl = [0, 0, 0, v.thrust], forces = stripForces(ac, v, V, [0, 0, 0], ctl), ld = load(ac, v, V, [0, 0, 0], ctl);
+  const ink = css('--ink'), muted = css('--muted'), wash = css('--line-wash');
+  const xs = [], zs = [];
+  v.fuselage.forEach(s => { xs.push(s[0]); zs.push(s[1] + s[2], s[1] - s[2]); });
+  ['wing', 'tailplane', 'fin'].forEach(n => v[n].forEach(r => { xs.push(r[0]); zs.push(r[2]); }));
+  const xmin = Math.min(...xs), xmax = Math.max(...xs), zmin = Math.min(...zs), zmax = Math.max(...zs);
+  const s = Math.min(500 / (xmax - xmin), 130 / (zmax - zmin)), zc = (zmin + zmax) / 2;
+  const P = q => [50 + (500 - (xmax - xmin) * s) / 2 + (xmax - q[0]) * s, 150 - (q[2] - zc) * s];
+  let h = `<polygon points="${pts([...sampled(u => P(ac.tube.at(u, .25)), 60), ...sampled(u => P(ac.tube.at(1 - u, .75)), 60)])}" fill="${wash}" stroke="${css('--rule')}"/>`;
+  const root = rows => { const st = rows.length / 2, k = Math.floor((st - 1) / 2); return [rows[2 * k], rows[2 * k + 1]]; };
+  [root(v.wing), root(v.tailplane)].forEach(([a, b]) => { h += `<line x1="${P(a)[0].toFixed(1)}" y1="${P(a)[1].toFixed(1)}" x2="${P(b)[0].toFixed(1)}" y2="${P(b)[1].toFixed(1)}" stroke="${muted}" stroke-width="3.5" stroke-linecap="round"/>`; });
+  const fin = v.fin; h += `<polygon points="${pts([fin[0], fin[2], fin[3], fin[1]].map(P))}" fill="${wash}" stroke="${css('--rule')}"/>`;
+  const weight = ac.mass * G, D = v.air_density / 2 * v.fuselage_drag * v.speed ** 2;
+  const parts = [0, 1].map(k => { const mine = forces.filter(e => e.f === ac.surfaces[k]); let F = [0, 0, 0], at = [0, 0, 0], wsum = 0;
+    mine.forEach(e => { F = add(F, e.dF); const w = Math.abs(e.dF[2]) + 1e-9; at = add(at, mul(e.q.place, w)); wsum += w; });
+    return { F, at: mul(at, 1 / wsum) }; });
+  const k = 95 / Math.max(weight, norm(parts[0].F), norm(parts[1].F), v.thrust, D);
+  const cm = P(ac.cm), screen = F => [-F[0] * k, -F[2] * k];
+  h += arrow(cm, [cm[0] - 34, cm[1]], muted, 1.1, 6) + label(cm[0] - 40, cm[1] + 4, 'x_b', muted, { anchor: 'end', size: 11, italic: true });
+  h += arrow(cm, [cm[0], cm[1] - 34], muted, 1.1, 6) + label(cm[0] + 5, cm[1] - 36, 'z_b', muted, { size: 11, italic: true });
+  h += arrow(cm, [cm[0], cm[1] + weight * k], ink, 2.2) + label(cm[0] + 6, cm[1] + weight * k, `weight ${weight.toFixed(0)} N`, ink, { size: 12, weight: 600 });
+  const cols = [css('--line'), css('--c2')], names = ['wing', 'tailplane'];
+  parts.forEach((pp, i) => { const a = P(pp.at), d = screen(pp.F), b = [a[0] + d[0], a[1] + d[1]];
+    h += arrow(a, b, cols[i], 2.2) + `<circle cx="${a[0].toFixed(1)}" cy="${a[1].toFixed(1)}" r="3" fill="${cols[i]}"/>` +
+      label(b[0] + (i ? -6 : 6), b[1] - 4, `${names[i]} ${norm(pp.F).toFixed(0)} N`, cols[i], { size: 12, weight: 600, anchor: i ? 'end' : 'start' }); });
+  const e = P(ac.engine); h += arrow(e, [e[0] - v.thrust * k, e[1]], css('--net'), 2.2) + label(e[0] - v.thrust * k, e[1] - 8, `thrust ${v.thrust.toFixed(0)} N`, css('--net'), { size: 12, weight: 600 });
+  h += arrow([cm[0] + 4, cm[1] + 14], [cm[0] + 4 + D * k, cm[1] + 14], muted, 1.8) + label(cm[0] + 8 + D * k, cm[1] + 18, `fuselage drag ${D.toFixed(0)} N`, muted, { size: 11 });
+  h += centreMark(cm, ink, css('--surface'));
+  setFigure('fig-forces', 600, 300, h);
+  const Fz = ld.F[2] - weight, My = ld.M[1];
+  byId('fig-forces-read').textContent = `sum along x_b ${ld.F[0].toFixed(0)} N,  along z_b ${Fz.toFixed(0)} N;  pitching moment about the centre of mass ${My.toFixed(0)} N m, nose ${My < 0 ? 'up' : 'down'}`;
+}
+
+// Figure 7: the unknowns and laws of one instant
+function figFlow() {
+  if (!byId('fig-flow')) return;
+  const ink = css('--ink'), muted = css('--muted'), bg = css('--surface');
+  const box = (x, y, w, hh, c, title, sub, dashed) => `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="7" fill="${bg}" stroke="${c}" stroke-width="1.6"${dashed ? ' stroke-dasharray="5 4"' : ''}/>` +
+    label(x + w / 2, y + 22, title, c, { anchor: 'middle', size: 13, weight: 600 }) + label(x + w / 2, y + 40, sub, muted, { anchor: 'middle', size: 11 });
+  const cu = css('--line'), cl = css('--c3'), cw = css('--net'), cm = css('--c2');
+  let h = '';
+  h += box(14, 64, 178, 54, cu, 'Rigid body', 'unknowns u, η, ε and their rates');
+  h += box(214, 14, 172, 54, cl, 'Airspeed V', 'law: V = Cᵀ u̇, body axes');
+  h += box(214, 114, 172, 54, cl, 'Turning rate ω', 'law: from η, ε and their rates');
+  h += box(408, 64, 178, 54, cl, 'Load F, M', 'law: the strips, (5)');
+  h += box(408, 196, 178, 54, cw, 'Generalized force Q', 'virtual work of the load, (6)');
+  h += box(214, 196, 172, 54, cm, 'Motion law', 'δ∫(T − V) dt + ∫ Q·δq dt = 0');
+  h += box(14, 196, 178, 54, muted, 'Energy balance (7)', 'checked after each run', true);
+  h += arrow([192, 80], [212, 48], ink, 1.3) + arrow([192, 102], [212, 136], ink, 1.3);
+  h += arrow([386, 48], [406, 80], ink, 1.3) + arrow([386, 136], [406, 102], ink, 1.3);
+  h += arrow([497, 118], [497, 194], ink, 1.3) + arrow([408, 223], [388, 223], ink, 1.3);
+  h += arrow([214, 206], [120, 120], ink, 1.3) + label(146, 176, 'λ, the multiplier', muted, { size: 11, anchor: 'end' });
+  h += `<g opacity=".7">${arrow([214, 232], [194, 232], muted, 1.1, 6)}</g>`;
+  h += label(300, 278, 'Newton’s method solves every box together, instant after instant', muted, { anchor: 'middle', size: 11.5 });
+  setFigure('fig-flow', 600, 290, h);
+}
+
+// Figure 8: the centre of mass, the neutral point and the margin
+function figMargin() {
+  if (!byId('fig-margin')) return;
+  const rows = values.wing, st = rows.length / 2, k = Math.floor((st - 1) / 2), le = rows[2 * k][0], te = rows[2 * k + 1][0];
+  const xs = [le, te, AC.cm[0], ST.xnp], hi = Math.max(...xs) + 0.25, lo = Math.min(...xs) - 0.25;
+  const X = x => 40 + 480 * (hi - x) / (hi - lo), ink = css('--ink'), muted = css('--muted'), good = css('--good'), bad = css('--bad');
+  const ok = ST.margin > 0, c = ok ? good : bad;
+  let h = `<rect x="${X(le)}" y="34" width="${X(te) - X(le)}" height="12" rx="6" fill="${css('--line-wash')}" stroke="${css('--line')}"/>` + label(X(le), 26, 'the wing’s root chord', muted, { size: 11 });
+  const g = X(AC.cm[0]), n = X(ST.xnp);
+  h += centreMark([g, 40], ink, css('--surface')) + label(g, 70, 'centre of mass', ink, { anchor: 'middle', size: 11 });
+  h += `<path d="M${n},31 L${n + 8},47 L${n - 8},47 Z" fill="none" stroke="${c}" stroke-width="1.8"/>` + label(n, 70, 'neutral point', c, { anchor: 'middle', size: 11 });
+  h += `<path d="M${g},84 v6 H${n} v-6" fill="none" stroke="${c}" stroke-width="1.4"/>`;
+  h += label((g + n) / 2, 108, `static margin = (x_cg − x_np) / (S/b) = ${fmt(AC.cm[0] - ST.xnp, 2)} m / ${fmt(ST.chord, 2)} m = ${(100 * ST.margin).toFixed(0)} %`, c, { anchor: 'middle', size: 12, weight: 600 });
+  h += arrow([520, 128], [470, 128], muted, 1.1, 6) + label(526, 132, 'nose', muted, { size: 11 });
+  setFigure('fig-margin', 580, 140, h);
+}
+
+// Figure 9: the phugoid of the run shown in Results
+function figPhugoid() {
+  if (!byId('fig-phugoid') || !run) return;
+  const I = run.I, T = I.t[I.t.length - 1], z = I.place.map(p => p[2]), sp = I.speed;
+  const X = t => 46 + 470 * t / T, range = a => { const lo = Math.min(...a), hi = Math.max(...a); return [lo, Math.max(hi, lo + 1e-6)]; };
+  const [zl, zh] = range(z), [sl, sh] = range(sp), Yz = y => 160 - 140 * (y - zl) / (zh - zl), Ys = y => 160 - 140 * (y - sl) / (sh - sl);
+  const muted = css('--muted');
+  let h = `<line x1="46" y1="160" x2="516" y2="160" stroke="${css('--rule')}"/>`;
+  h += `<polyline points="${pts(I.t.map((t, i) => [X(t), Yz(z[i])]))}" fill="none" stroke="${css('--line')}" stroke-width="2"/>`;
+  h += `<polyline points="${pts(I.t.map((t, i) => [X(t), Ys(sp[i])]))}" fill="none" stroke="${css('--c3')}" stroke-width="1.6" stroke-dasharray="5 4"/>`;
+  h += label(42, 24, zh.toFixed(0) + ' m', css('--line'), { anchor: 'end', size: 11 }) + label(42, 163, zl.toFixed(0) + ' m', css('--line'), { anchor: 'end', size: 11 });
+  h += label(520, 24, sh.toFixed(1) + ' m/s', css('--c3'), { size: 11 }) + label(520, 163, sl.toFixed(1) + ' m/s', css('--c3'), { size: 11 });
+  [0, T / 2, T].forEach(t => { h += label(X(t), 178, sig(t, 3) + ' s', muted, { anchor: 'middle', size: 11 }); });
+  const peaks = []; for (let i = 1; i < z.length - 1; i++) if (I.t[i] > 2 && z[i] > z[i - 1] && z[i] >= z[i + 1]) peaks.push(i);
+  peaks.forEach(i => { h += `<path d="M${X(I.t[i])},${Yz(z[i]) - 4} l-5,-8 h10 Z" fill="${css('--line')}"/>`; });
+  setFigure('fig-phugoid', 580, 186, h);
+  const mean = sp.reduce((a, b) => a + b, 0) / sp.length, lanchester = Math.PI * Math.SQRT2 * mean / G;
+  byId('fig-phugoid-read').textContent = peaks.length >= 2
+    ? `period between the height’s ${peaks.length} tops ≈ ${((I.t[peaks[peaks.length - 1]] - I.t[peaks[0]]) / (peaks.length - 1)).toFixed(1)} s;  Lanchester’s π√2·V/g = ${lanchester.toFixed(1)} s at the mean speed ${mean.toFixed(1)} m/s`
+    : `fewer than two tops of the height: fly longer to see a period;  Lanchester’s π√2·V/g = ${lanchester.toFixed(1)} s`;
+}
+
+function drawGuide() { figBasis(); figCircle(); figGauss(); figSection(); figStrips(); figForces(); figFlow(); figMargin(); figPhugoid(); }
+byId('fig-basis-u').addEventListener('input', figBasis);
+byId('fig-circle-w').addEventListener('input', figCircle);
+byId('fig-circle-exact').addEventListener('click', () => { byId('fig-circle-w').value = Math.SQRT1_2; figCircle(); });
+byId('fig-section-a').addEventListener('input', figSection);
 
 // ---------------------------------------------------------------- math and start
 function typeset(root) { if (!window.katex) return; root.querySelectorAll('[data-tex]').forEach(el => { try { katex.render(el.dataset.tex, el, { displayMode: el.classList.contains('eq'), throwOnError: false }); el.classList.add('tex'); } catch (e) { /* keep the fallback */ } }); }

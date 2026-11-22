@@ -34,9 +34,9 @@
 !
 ! Its records (flight_dynamics.jsonl): the aircraft, its mass
 ! properties and each lifting surface's area, span and lift slope; each
-! instant, the place of the centre of mass, the Euler parameters, the
-! speed, the angle of attack, the energy and the power of the load;
-! then the energy's balance.
+! instant, at most 601 at a stride, the place of the centre of mass,
+! the Euler parameters, the speed, the angle of attack, the energy and
+! the power of the load; then the energy's balance.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -82,6 +82,7 @@ program flight_dynamics
   integer  :: n, k, i
   character(len=*), parameter :: coordinates(4) = [character(len=8) :: 'x', 'y', 'z', 'weight']
   character(len=1), parameter :: digit(3) = ['1', '2', '3']
+  character(len=12) :: names(3)
   real(dp), parameter :: unit(3, 3) = reshape([1, 0, 0, 0, 1, 0, 0, 0, 1], [3, 3])
 
   ! the setup: the geometry, the masses, the air, the controls and the
@@ -226,7 +227,10 @@ program flight_dynamics
   call link % put('mass', plane % mass())
   call link % put('centre', plane % centre())
   call link % put('inertia', reshape(plane % inertia(), [9]))
-  call link % put('surfaces', [character(len=12) :: (plane % surfaces(k) % name, k = 1, 3)])
+  do k = 1, 3
+     names(k) = plane % surfaces(k) % name
+  end do
+  call link % put('surfaces', names)
   call link % put('areas', [(plane % surfaces(k) % area(), k = 1, 3)])
   call link % put('spans', [(plane % surfaces(k) % span(), k = 1, 3)])
   call link % put('lift_slopes', [(plane % surfaces(k) % lift_slope(), k = 1, 3)])
@@ -279,7 +283,9 @@ program flight_dynamics
   call f_h % values(e)
   f_h = flight % power % at(solution)
   call f_h % values(p)
+  ! at most 601 instants a run, at a stride, and the last
   do k = 1, n
+     if (mod(k - 1, max(1, (n - 1) / 600)) /= 0 .and. k /= n) cycle
      call link % begin('instant')
      call link % put('t', times(k))
      call link % put('place', x(k, 1:3))

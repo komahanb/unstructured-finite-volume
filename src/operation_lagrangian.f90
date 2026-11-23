@@ -543,7 +543,6 @@ module operation_lagrangian
      procedure, private :: elements_at_design
      procedure, private :: design_laws_at
      procedure, private :: functional_laws
-     procedure, private :: equal_laws
      procedure, private :: constrained_design
      procedure, private :: extrapolated
      procedure, private :: place_design_multipliers
@@ -4941,26 +4940,6 @@ contains
     end do
 
   end function functional_laws
-
-  !===================================================================!
-  ! Returns which of the laws on the design, in the order stated, are
-  ! equalities, on functionals of the state
-  !===================================================================!
-
-  function equal_laws(this) result(equal)
-
-    class(discretization)     , intent(in) :: this
-    logical, allocatable                   :: equal(:)
-
-    integer :: j, i
-
-    allocate(equal(0))
-    do j = 1, size(this % condition)
-       if (.not. this % condition(j) % constrains_design()) cycle
-       equal = [equal, (.not. this % condition(j) % inequality, i = 1, size(this % condition(j) % equation))]
-    end do
-
-  end function equal_laws
 
   !===================================================================!
   ! Returns whether a law constrains the design: an inequality, or an

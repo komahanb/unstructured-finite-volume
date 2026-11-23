@@ -55,6 +55,7 @@
 program flight_dynamics
 
   use util_precision        , only : dp
+  use util_verbosity        , only : set_verbosity
   use telemetry_link        , only : command, downlink
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
@@ -218,7 +219,10 @@ program flight_dynamics
     estimate = speed % discretize(omega_h)
     M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.), &
          &                   design_iterations=50)
+    ! the design iterates printed, and the conditions it stopped at
+    call set_verbosity(1)
     call L_h % minimize(estimate, solution, by=M_h, converged=converged)
+    call set_verbosity(0)
   end associate
   f_h = solution % fields(design_names)
   found = [(f_h % value(1, k), k = 1, 3)]

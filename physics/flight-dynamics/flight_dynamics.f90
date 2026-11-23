@@ -455,7 +455,10 @@ program flight_dynamics
         call link % put('mass', plane % mass())
         call link % put('centre', plane % centre())
         call link % put('inertia', reshape(plane % inertia(), [9]))
-        call link % put('surfaces', [character(len=12) :: (plane % surfaces(k) % name, k = 1, size(plane % surfaces))])
+        do k = 1, size(plane % surfaces)
+           names(k) = plane % surfaces(k) % name
+        end do
+        call link % put('surfaces', names(1:size(plane % surfaces)))
         call link % put('areas', [(plane % surfaces(k) % area(), k = 1, size(plane % surfaces))])
         call link % put('spans', [(plane % surfaces(k) % span(), k = 1, size(plane % surfaces))])
         call link % put('lift_slopes', [(plane % surfaces(k) % lift_slope(), k = 1, size(plane % surfaces))])
@@ -611,8 +614,9 @@ contains
     type(aircraft)  , intent(inout) :: plane
     character(len=*), intent(in)    :: part
     real(dp)        , intent(in)    :: from, to
-    integer :: k, axis
+    integer :: k, j, axis
     logical :: control_only, retained(size(plane % surfaces))
+    type(lifting_surface), allocatable :: next(:)
     axis = 2
     if (part == 'fin' .or. part == 'rudder') axis = 3
     control_only = part == 'aileron' .or. part == 'elevator' .or. part == 'rudder'
@@ -624,7 +628,17 @@ contains
        end associate
        retained(k) = plane % surfaces(k) % remains() > 1.0e-9_dp
     end do
-    plane % surfaces = pack(plane % surfaces, retained)
+    ! the surfaces retained, copied one by one: pack loses the length of
+    ! a deferred-length component
+    allocate(next(count(retained)))
+    j = 0
+    do k = 1, size(plane % surfaces)
+       if (.not. retained(k)) cycle
+       j = j + 1
+       next(j) = plane % surfaces(k)
+       next(j) % name = plane % surfaces(k) % name
+    end do
+    call move_alloc(next, plane % surfaces)
   end subroutine incident
 
   ! a x b

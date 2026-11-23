@@ -381,6 +381,7 @@ module multibody_dynamics
      procedure :: action
      procedure :: virtual_work
      procedure :: orient
+     procedure :: resume
      procedure :: rate_of
      procedure :: estimate
      procedure :: initial_data
@@ -1413,6 +1414,28 @@ contains
        this % initial(first + k) = b % eps(k) - eps(k)
     end do
   end subroutine orient
+
+  !===================================================================!
+  ! RESUME a body at the first instant of its manifold from a motion
+  ! stated in its coordinates: its displacement and Euler parameters,
+  ! and their velocities, in the order of its coordinates, in the place
+  ! of the reference configuration and the velocities of body. A march
+  ! in phases begins each phase so, where the phase before it ended.
+  !===================================================================!
+
+  subroutine resume(this, b, coordinates, velocities)
+    class(mechanism), intent(inout) :: this
+    type(rigid_body), intent(in)    :: b
+    real(dp)        , intent(in)    :: coordinates(7), velocities(7)
+    type(continuous_field) :: q(7)
+    integer :: first, k
+    first = this % velocity_row(b % number)
+    q = [b % u, b % eta, b % eps]
+    do k = 1, 7
+       this % initial(first - 8 + k) = q(k) - coordinates(k)
+       this % initial(first - 1 + k) = b % velocity(k) - velocities(k)
+    end do
+  end subroutine resume
 
   !===================================================================!
   ! THE RATE OF A FIELD along the motion the laws state: its partial in

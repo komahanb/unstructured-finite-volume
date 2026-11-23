@@ -59,6 +59,14 @@
 ! -rho/2 C_D A |V| V at the centre of mass. The thrust T(t) acts along
 ! the engine's axis at its place.
 !
+! A STRETCH OF A SURFACE MAY BE LOST, an interval of its span parameter
+! u that the surface no longer has: its strips and its skin are those of
+! the stretches retained, so that its mass, its area, its span and its lift
+! slope are those of what remains, the slope by the aspect ratio of the
+! remaining span and area, as strip theory reads it. A stretch may
+! instead lose its control: the surface remains, and the control no
+! longer deflects it there.
+!
 ! The load is in the body's axes, of the airspeed and the rate of
 ! turning in the body's axes, unknowns of their own with laws of their
 ! own: an expression here is a tree, every operand copied into its
@@ -93,7 +101,8 @@ module fixed_wing_aircraft
   ! sections' lift slope, zero-lift angle and profile drag; Oswald's
   ! factor; the control that deflects it and that control's
   ! effectiveness; the Gauss points of a strip along each cell of the
-  ! span
+  ! span; the stretches of the span lost, and those where the control
+  ! no longer deflects the surface, each an interval of u a column
   type :: lifting_surface
      character(len=:), allocatable :: name
      type(spline_patch) :: sheet
@@ -105,8 +114,12 @@ module fixed_wing_aircraft
      integer  :: control         = CONTROL_NONE
      real(dp) :: effectiveness   = 0.0_dp
      integer  :: stations        = 3
+     real(dp), allocatable :: lost(:,:), undeflected(:,:)
    contains
      procedure :: area
+     procedure :: parameter_at
+     procedure :: lose
+     procedure :: remains
      procedure :: span
      procedure :: lift_slope
      procedure, private, non_overridable :: strips
@@ -175,6 +188,42 @@ contains
 
   end subroutine skin_moments
 
+  ! the moments of the skin of a lifting surface that has lost stretches
+  ! of its span: Gauss's rule along u on each stretch retained within each
+  ! cell of the span, and along v, the area element |x_u x x_v|
+  subroutine retained_moments(f, zeroth, first, second)
+    class(lifting_surface), intent(in)    :: f
+    real(dp)              , intent(inout) :: zeroth, first(3), second(3,3)
+    type(quadrature_rule) :: rule
+    real(dp), allocatable :: knots(:), retained(:,:), jet(:,:), t(:,:)
+    integer , allocatable :: global(:)
+    real(dp) :: u, v, w, x(3)
+    integer  :: beta(3, 1), e, j, q, r, i
+    beta  = 0
+    rule  = quadrature_rule(CELL_SEGMENT, 4)
+    knots = distinct(f % sheet % axis(1) % knot)
+    do e = 1, size(knots) - 1
+       retained = retained_within(knots(e), knots(e + 1), f % lost)
+       do j = 1, size(retained, 2)
+          do q = 1, size(rule % weight)
+             u = retained(1, j) + (retained(2, j) - retained(1, j)) * rule % point(1, q)
+             do r = 1, size(rule % weight)
+                v = rule % point(1, r)
+                call f % sheet % jets_at([u, v], beta, jet, global, t)
+                x = f % sheet % position_at([u, v])
+                w = f % areal_density * (retained(2, j) - retained(1, j)) * rule % weight(q) * rule % weight(r) &
+                     & * norm2(cross(t(:, 1), t(:, 2)))
+                zeroth = zeroth + w
+                first  = first + w * x
+                do i = 1, 3
+                   second(:, i) = second(:, i) + w * x * x(i)
+                end do
+             end do
+          end do
+       end do
+    end do
+  end subroutine retained_moments
+
   ! the moments of every skin and point mass of the aircraft
   subroutine moments(this, zeroth, first, second)
     class(aircraft), intent(in)  :: this
@@ -184,7 +233,11 @@ contains
     first  = 0.0_dp
     second = 0.0_dp
     do k = 1, size(this % surfaces)
-       call skin_moments(this % surfaces(k) % sheet, this % surfaces(k) % areal_density, zeroth, first, second)
+       if (stretches(this % surfaces(k) % lost) > 0) then
+          call retained_moments(this % surfaces(k), zeroth, first, second)
+       else
+          call skin_moments(this % surfaces(k) % sheet, this % surfaces(k) % areal_density, zeroth, first, second)
+       end if
     end do
     call skin_moments(this % body % tube, this % body % areal_density, zeroth, first, second)
     do k = 1, size(this % masses)
@@ -234,37 +287,144 @@ contains
   ! span tangent dx/du and the weight of the strip along u
   !===================================================================!
 
-  subroutine strips(this, place, chord, tangent, weight)
+  subroutine strips(this, place, chord, tangent, weight, deflected)
 
     class(lifting_surface), intent(in) :: this
     real(dp), allocatable , intent(out) :: place(:,:), chord(:,:), tangent(:,:), weight(:)
+    logical , allocatable , intent(out), optional :: deflected(:)
 
     type(quadrature_rule) :: rule
-    real(dp), allocatable :: jet(:,:), t(:,:), knots(:)
+    real(dp), allocatable :: jet(:,:), t(:,:), knots(:), retained(:,:), us(:), lengths(:)
     integer , allocatable :: global(:)
     real(dp) :: u, length
-    integer :: beta(3, 1), e, q, n
+    integer :: beta(3, 1), e, q, n, j
 
     beta  = 0
     rule  = quadrature_rule(CELL_SEGMENT, this % stations)
     knots = distinct(this % sheet % axis(1) % knot)
-    n     = (size(knots) - 1) * this % stations
-    allocate(place(3, n), chord(3, n), tangent(3, n), weight(n))
-    n = 0
+    ! the strips' parameters: on each cell of the span, or on each stretch
+    ! retained within it
+    allocate(us(0), lengths(0))
     do e = 1, size(knots) - 1
-       length = knots(e + 1) - knots(e)
-       do q = 1, this % stations
-          n = n + 1
-          u = knots(e) + length * rule % point(1, q)
-          place(:, n) = this % sheet % position_at([u, 0.25_dp])
-          chord(:, n) = this % sheet % position_at([u, 1.0_dp]) - this % sheet % position_at([u, 0.0_dp])
-          call this % sheet % jets_at([u, 0.25_dp], beta, jet, global, t)
-          tangent(:, n) = t(:, 1)
-          weight(n) = length * rule % weight(q)
+       if (stretches(this % lost) > 0) then
+          retained = retained_within(knots(e), knots(e + 1), this % lost)
+       else
+          retained = reshape([knots(e), knots(e + 1)], [2, 1])
+       end if
+       do j = 1, size(retained, 2)
+          length = retained(2, j) - retained(1, j)
+          do q = 1, this % stations
+             us      = [us, retained(1, j) + length * rule % point(1, q)]
+             lengths = [lengths, length * rule % weight(q)]
+          end do
        end do
     end do
+    n = size(us)
+    allocate(place(3, n), chord(3, n), tangent(3, n), weight(n))
+    do n = 1, size(us)
+       u = us(n)
+       place(:, n) = this % sheet % position_at([u, 0.25_dp])
+       chord(:, n) = this % sheet % position_at([u, 1.0_dp]) - this % sheet % position_at([u, 0.0_dp])
+       call this % sheet % jets_at([u, 0.25_dp], beta, jet, global, t)
+       tangent(:, n) = t(:, 1)
+       weight(n) = lengths(n)
+    end do
+    if (present(deflected)) then
+       allocate(deflected(size(us)))
+       do n = 1, size(us)
+          deflected(n) = .true.
+          if (stretches(this % undeflected) == 0) cycle
+          do j = 1, size(this % undeflected, 2)
+             if (us(n) > this % undeflected(1, j) .and. us(n) < this % undeflected(2, j)) deflected(n) = .false.
+          end do
+       end do
+    end if
 
   end subroutine strips
+
+  ! the number of stretches of a list, none where it is not allocated
+  pure integer function stretches(list)
+    real(dp), allocatable, intent(in) :: list(:,:)
+    stretches = 0
+    if (allocated(list)) stretches = size(list, 2)
+  end function stretches
+
+  ! the stretches of the interval [a, b] outside every stretch lost, a
+  ! column each
+  pure function retained_within(a, b, lost) result(retained)
+    real(dp), intent(in) :: a, b, lost(:,:)
+    real(dp), allocatable :: retained(:,:), next(:,:)
+    integer :: j, i
+    retained = reshape([a, b], [2, 1])
+    do j = 1, size(lost, 2)
+       allocate(next(2, 0))
+       do i = 1, size(retained, 2)
+          if (lost(2, j) <= retained(1, i) .or. lost(1, j) >= retained(2, i)) then
+             next = reshape([next, retained(:, i)], [2, size(next, 2) + 1])
+             cycle
+          end if
+          if (lost(1, j) > retained(1, i)) next = reshape([next, retained(1, i), lost(1, j)], [2, size(next, 2) + 1])
+          if (lost(2, j) < retained(2, i)) next = reshape([next, lost(2, j), retained(2, i)], [2, size(next, 2) + 1])
+       end do
+       call move_alloc(next, retained)
+    end do
+  end function retained_within
+
+  ! the span parameter u at which the quarter-chord line reaches the
+  ! place at along its coordinate axis (2 for y, 3 for z), by bisection
+  ! along the span, on which that coordinate is monotone
+  real(dp) function parameter_at(this, axis, at) result(u)
+    class(lifting_surface), intent(in) :: this
+    integer , intent(in) :: axis
+    real(dp), intent(in) :: at
+    real(dp) :: a, b, xa(3), xm(3)
+    integer  :: k
+    a  = 0.0_dp
+    b  = 1.0_dp
+    xa = this % sheet % position_at([a, 0.25_dp])
+    do k = 1, 60
+       u  = (a + b) / 2.0_dp
+       xm = this % sheet % position_at([u, 0.25_dp])
+       if ((xm(axis) - at) * (xa(axis) - at) > 0.0_dp) then
+          a  = u
+          xa = xm
+       else
+          b = u
+       end if
+    end do
+  end function parameter_at
+
+  ! LOSE a stretch of the span between the places from and to along a
+  ! coordinate axis: the surface itself, or only its control's
+  ! deflection there
+  subroutine lose(this, axis, from, to, control_only)
+    class(lifting_surface), intent(inout) :: this
+    integer , intent(in) :: axis
+    real(dp), intent(in) :: from, to
+    logical , intent(in) :: control_only
+    real(dp) :: u(2)
+    u = [this % parameter_at(axis, from), this % parameter_at(axis, to)]
+    u = [minval(u), maxval(u)]
+    if (control_only) then
+       if (.not. allocated(this % undeflected)) allocate(this % undeflected(2, 0))
+       this % undeflected = reshape([this % undeflected, u], [2, size(this % undeflected, 2) + 1])
+    else
+       if (.not. allocated(this % lost)) allocate(this % lost(2, 0))
+       this % lost = reshape([this % lost, u], [2, size(this % lost, 2) + 1])
+    end if
+  end subroutine lose
+
+  ! the share of the span parameter the surface keeps
+  real(dp) function remains(this)
+    class(lifting_surface), intent(in) :: this
+    real(dp), allocatable :: retained(:,:)
+    if (stretches(this % lost) == 0) then
+       remains = 1.0_dp
+       return
+    end if
+    retained = retained_within(0.0_dp, 1.0_dp, this % lost)
+    remains = sum(retained(2, :) - retained(1, :))
+  end function remains
 
   ! the knots of a knot vector without repetition
   pure function distinct(knot) result(d)
@@ -327,6 +487,7 @@ contains
 
     type(continuous_field) :: v(3), along, vp(3), speed, normal, c_l, df(3), lifted(3), arm(3)
     real(dp), allocatable  :: place(:,:), chord(:,:), tangent(:,:), weight(:)
+    logical , allocatable  :: deflected(:)
     real(dp) :: r(3), s(3), n(3), c, a, induced, side
     integer  :: k, i, j
 
@@ -342,7 +503,7 @@ contains
     ! the strips of each lifting surface
     do k = 1, size(this % surfaces)
        associate (f => this % surfaces(k))
-         call f % strips(place, chord, tangent, weight)
+         call f % strips(place, chord, tangent, weight, deflected)
          a       = f % lift_slope()
          induced = 1.0_dp / (pi * f % oswald * f % span()**2 / f % area())
          do j = 1, size(weight)
@@ -370,7 +531,7 @@ contains
             ! angle and the control's deflection
             normal = n(1) * vp(1) + n(2) * vp(2) + n(3) * vp(3)
             c_l    = (-a) * normal / speed + a * f % zero_lift_angle
-            if (f % control /= CONTROL_NONE) then
+            if (f % control /= CONTROL_NONE .and. deflected(j)) then
                side = 1.0_dp
                if (f % control == CONTROL_AILERON) side = sign(1.0_dp, place(2, j))
                c_l = c_l + (a * f % effectiveness * side) * controls(f % control)

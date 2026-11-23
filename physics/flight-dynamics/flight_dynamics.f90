@@ -40,6 +40,35 @@
 ! thrust stated; pi_k is the price of the k-th law in thrust, pi_x
 ! nearly -m. The flight then starts from the trim.
 !
+! THE INCIDENTS: at a time stated, the aircraft loses a stretch of a
+! lifting surface, or a control loses a stretch of its surface. The
+! flight is then a march in phases, each an aircraft of its own on its
+! own interval of time. The aircraft and the part it loses were two
+! bodies welded together; at the incident the weld's law ends and the
+! part's Lagrangian, sharing no unknown with the aircraft's, leaves the
+! sum. Nothing is struck, so the aircraft's motion is continuous: each
+! phase resumes from the place, the attitude and the velocities of the
+! phase before it, its centre of mass where the body's point at the new
+! centre was,
+!
+!      u_+ = c_- + u_- + R (c_+ - c_-) - c_+,
+!      du_+/dt = du_-/dt + R (omega x (c_+ - c_-)),
+!
+! its Euler parameters and their rates unchanged, omega the angular
+! velocity in the body's axes. The energy of the aircraft and the part
+! together is conserved; the aircraft's energy falls by the part's, its
+! kinetic energy and its potential energy, which leave with it. The
+! energies are stated on the datum of the first phase,
+!
+!      E_k = T + V_k + m_k g . c_k - m_1 g . c_1,
+!
+! so that the fall at an incident is the energy departed, and
+!
+!      E(t) - E(0) = int_0^t (F . v + M . omega) dt - E_departed(t).
+!
+! Each phase begins its march again, by dirk(2) and bdf(1), since its
+! laws differ from those before it.
+!
 ! THE MINIMIZER M_h: each instant a block, solved by Newton's method;
 ! the tying rows eliminated, the rest by a dense LU.
 !
@@ -47,7 +76,9 @@
 ! properties and each lifting surface's area, span and lift slope; each
 ! instant, at most 601 at a stride, the place of the centre of mass,
 ! the Euler parameters, the speed, the angle of attack, the energy and
-! the power of the load; then the energy's balance.
+! the power of the load, and with incidents the work of the load and
+! the energy departed so far; each incident, the aircraft after it and
+! the energy departed; then the energy's balance.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -78,7 +109,7 @@ program flight_dynamics
 
   type(command)               :: setup
   type(downlink)              :: link
-  type(aircraft)              :: plane
+  type(aircraft)              :: plane, intact
   type(continuous_manifold)   :: omega, domega
   type(discrete_manifold)     :: omega_h
   type(continuous_field)      :: t, speed, alpha, airspeed(3), designs(3), objective, pitching(3), pi_trim, mu_bounds
@@ -88,7 +119,13 @@ program flight_dynamics
   type(discrete_minimizer)    :: M_h
   type(mechanism)             :: flight
   type(rigid_body)            :: b
-  real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:)
+  real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:), at(:), from(:), to(:)
+  real(dp), allocatable :: xs(:,:), es(:), ps(:), departed(:), ending(:), c_ended(:)
+  character(len=32), allocatable :: parts(:)
+  integer , allocatable :: bounds_at(:)
+  real(dp) :: resumed(7), resumed_rates(7), ended(7), rates_ended(7), w_b(3), d(3), datum(3), before, ta, tb
+  integer  :: phases, j, m
+  integer , allocatable :: order(:)
   real(dp) :: duration, work, scale, step, start(3), found(3), rates(3), trimmed(3)
   logical  :: converged
   character(len=*), parameter :: design_names(3) = [character(len=13) :: 'pitch', 'elevator_trim', 'thrust']
@@ -155,6 +192,15 @@ program flight_dynamics
        &the elevator''s', low=[-0.5_dp, 0.0_dp, 0.0_dp], high=[0.5_dp, huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
   call setup % declare('rudder', 'flight', reshape([0.0_dp, 1.0_dp, 1.0_dp], [3, 1]), 'the rudder''s pulse, as &
        &the elevator''s', low=[-0.5_dp, 0.0_dp, 0.0_dp], high=[0.5_dp, huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
+  call setup % declare('incidents', 'flight', 'none 0 0 0', 'the incidents of the flight in turn, a row each: &
+       &the part lost, a stretch of the wing, the tailplane or the fin, or a stretch of the ailerons'', the &
+       &elevator''s or the rudder''s surface that its control no longer deflects; the time of the loss, in s; and &
+       &the two places along the span between which the stretch lies, in m, y for the wing, the tailplane, the &
+       &ailerons and the elevator, z for the fin and the rudder. none: no incident', &
+       & columns=[character(len=8) :: 'part', 'time', 'from', 'to'], &
+       & choices=[character(len=48) :: 'none|wing|tailplane|fin|aileron|elevator|rudder', '', '', ''], &
+       & low=[0.0_dp, 0.0_dp, -huge(1.0_dp), -huge(1.0_dp)], high=[0.0_dp, huge(1.0_dp), huge(1.0_dp), huge(1.0_dp)], &
+       & least=1, most=3, whole=[(.false., k = 1, 4)])
   call setup % declare('duration', 'march', 60.0_dp, 'the time flown, in s', low=0.0_dp, open_low=.true.)
   call setup % declare('steps', 'march', 1200, 'the steps of the march, by bdf(2) after a first dirk(2) and &
        &bdf(1)', low=2)
@@ -244,87 +290,208 @@ program flight_dynamics
      deallocate(e)
   end do
   trimmed = found
+  intact  = plane
 
-  ! THE FLIGHT from the start trimmed: the domain, the instants, and the
-  ! aircraft's Lagrangian with the virtual work of its load
-  omega   = continuous_manifold(time=interval(0.0_dp, duration))
-  domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
-  omega_h = omega % discretize(time=points(n))
-  t       = omega % coordinate('t')
-  call state(omega, domega, 0.0_dp * t + trimmed(1), 0.0_dp * t + trimmed(2), 0.0_dp * t + trimmed(3), &
-       &     flight, b, airspeed, L)
-  residual = continuous_residual(L)
-
-  ! the aircraft's records
-  call link % open('flight_dynamics.jsonl')
-  call setup % send(link)
-  call link % begin('aircraft')
-  call link % put('mass', plane % mass())
-  call link % put('centre', plane % centre())
-  call link % put('inertia', reshape(plane % inertia(), [9]))
-  do k = 1, 3
-     names(k) = plane % surfaces(k) % name
+  ! THE INCIDENTS in the order of their times, each at the instant of the
+  ! march nearest its time, so that each phase has three instants at
+  ! least; bounds_at the first instant of each phase, and the last
+  parts = setup % words('incidents', 'part')
+  at    = setup % column('incidents', 'time')
+  from  = setup % column('incidents', 'from')
+  to    = setup % column('incidents', 'to')
+  bounds_at = [1]
+  allocate(order(0))
+  do i = 1, size(parts)
+     if (parts(i) == 'none') cycle
+     do k = 1, size(order)
+        if (at(order(k)) > at(i)) exit
+     end do
+     order = [order(1:k - 1), i, order(k:)]
   end do
-  call link % put('surfaces', names)
-  call link % put('areas', [(plane % surfaces(k) % area(), k = 1, 3)])
-  call link % put('spans', [(plane % surfaces(k) % span(), k = 1, 3)])
-  call link % put('lift_slopes', [(plane % surfaces(k) % lift_slope(), k = 1, 3)])
-  call link % send()
-  call link % begin('trim')
-  call link % put('pitch', trimmed(1))
-  call link % put('elevator', trimmed(2))
-  call link % put('thrust', trimmed(3))
-  call link % put('multipliers', rates)
-  call link % put('converged', merge(1, 0, converged))
-  call link % send()
-  print '(a, f9.2, a, 3f8.3, a)', 'the aircraft: ', plane % mass(), ' kg, centre of mass', plane % centre(), ' m'
-  print '(a, 3f9.3)', 'wing, tailplane, fin areas (m^2):', [(plane % surfaces(k) % area(), k = 1, 3)]
-  print '(a, 3f9.3)', 'spans (m):                       ', [(plane % surfaces(k) % span(), k = 1, 3)]
-  print '(a, 3f9.3)', 'lift slopes (per radian):        ', [(plane % surfaces(k) % lift_slope(), k = 1, 3)]
+  do k = 1, size(order)
+     i = nint(at(order(k)) / step) + 1
+     if (i < bounds_at(size(bounds_at)) + 2 .or. i > n - 2) then
+        print '(a, a, a, f10.4, a)', 'incident: the loss of the ', trim(parts(order(k))), ' at ', at(order(k)), &
+             & ' s lies too near another incident or an end of the march and is not flown'
+        order(k) = 0
+        cycle
+     end if
+     bounds_at = [bounds_at, i]
+  end do
+  order  = pack(order, order > 0)
+  bounds_at = [bounds_at, n]
+  phases = size(bounds_at) - 1
 
-  ! the march
-  associate (R_h => residual % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, n)], &
-       &                                                    from=[(k, k = 1, n)])))
-    ! the estimate: the body continuing its initial motion, the airspeed
-    ! the initial speed along x, the rest zero, in the order declared
-    speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12)])
-    estimate = speed % discretize(omega_h)
-    M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.))
-    call R_h % minimize(estimate, solution, continued=.true., by=M_h)
-  end associate
-
-  ! the place, the attitude, the speed, the angle of attack, the energy
-  ! and the power at every instant
+  ! THE FLIGHT from the start trimmed, a phase at a time: the domain, the
+  ! instants, and the aircraft's Lagrangian with the virtual work of its
+  ! load
   times = [((k - 1) * duration / (n - 1), k = 1, n)]
-  allocate(e(n), p(n))
+  allocate(e(n), p(n), departed(n), ending(phases), c_ended(3))
   allocate(x(n, 10))
-  do i = 1, 3
-     f_h = b % u(i) % at(solution)
-     call f_h % values(e)
-     x(:, i) = e + b % centre(i)
+  departed = 0.0_dp
+  do j = 1, phases
+     ta = (bounds_at(j) - 1) * step
+     tb = (bounds_at(j + 1) - 1) * step
+     if (j == 1) ta = 0.0_dp
+     if (j == phases) tb = duration
+     m = bounds_at(j + 1) - bounds_at(j) + 1
+
+     ! the incident that begins this phase: the aircraft loses its part,
+     ! and its motion resumes where the body's point at its new centre
+     ! of mass was
+     if (j > 1) then
+        c_ended = plane % centre()
+        call incident(plane, parts(order(j - 1)), from(order(j - 1)), to(order(j - 1)))
+        d   = plane % centre() - c_ended
+        w_b = 2.0_dp * (ended(4) * rates_ended(5:7) - rates_ended(4) * ended(5:7) &
+             &          - cross3(ended(5:7), rates_ended(5:7)))
+        resumed(1:3) = c_ended + ended(1:3) + rotated(ended(4), ended(5:7), d) - plane % centre()
+        resumed(4:7) = ended(4:7)
+        resumed_rates(1:3) = rates_ended(1:3) + rotated(ended(4), ended(5:7), cross3(w_b, d))
+        resumed_rates(4:7) = rates_ended(4:7)
+     end if
+
+     omega   = continuous_manifold(time=interval(ta, tb))
+     domega  = omega % boundary(omega % coordinate('t'), ta)
+     omega_h = omega % discretize(time=points(m))
+     t       = omega % coordinate('t')
+     if (j == 1) then
+        call state(omega, domega, 0.0_dp * t + trimmed(1), 0.0_dp * t + trimmed(2), 0.0_dp * t + trimmed(3), &
+             &     flight, b, airspeed, L)
+     else
+        call state(omega, domega, 0.0_dp * t + trimmed(1), 0.0_dp * t + trimmed(2), 0.0_dp * t + trimmed(3), &
+             &     flight, b, airspeed, L, resumed, resumed_rates)
+     end if
+     residual = continuous_residual(L)
+
+     ! the aircraft's records
+     if (j == 1) then
+        call link % open('flight_dynamics.jsonl')
+        call setup % send(link)
+        call link % begin('aircraft')
+        call link % put('mass', plane % mass())
+        call link % put('centre', plane % centre())
+        call link % put('inertia', reshape(plane % inertia(), [9]))
+        do k = 1, 3
+           names(k) = plane % surfaces(k) % name
+        end do
+        call link % put('surfaces', names)
+        call link % put('areas', [(plane % surfaces(k) % area(), k = 1, 3)])
+        call link % put('spans', [(plane % surfaces(k) % span(), k = 1, 3)])
+        call link % put('lift_slopes', [(plane % surfaces(k) % lift_slope(), k = 1, 3)])
+        call link % send()
+        call link % begin('trim')
+        call link % put('pitch', trimmed(1))
+        call link % put('elevator', trimmed(2))
+        call link % put('thrust', trimmed(3))
+        call link % put('multipliers', rates)
+        call link % put('converged', merge(1, 0, converged))
+        call link % send()
+        print '(a, f9.2, a, 3f8.3, a)', 'the aircraft: ', plane % mass(), ' kg, centre of mass', plane % centre(), ' m'
+        print '(a, 3f9.3)', 'wing, tailplane, fin areas (m^2):', [(plane % surfaces(k) % area(), k = 1, 3)]
+        print '(a, 3f9.3)', 'spans (m):                       ', [(plane % surfaces(k) % span(), k = 1, 3)]
+        print '(a, 3f9.3)', 'lift slopes (per radian):        ', [(plane % surfaces(k) % lift_slope(), k = 1, 3)]
+        datum = plane % mass() * plane % centre()
+     end if
+
+     ! the march
+     associate (R_h => residual % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, m)], &
+          &                                                    from=[(k, k = 1, m)])))
+       ! the estimate: the body continuing its initial motion, the airspeed
+       ! the initial speed along x, the rest zero, in the order declared
+       speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12)])
+       estimate = speed % discretize(omega_h)
+       M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.))
+       call R_h % minimize(estimate, solution, continued=.true., by=M_h)
+     end associate
+
+     ! the place, the attitude, the speed, the angle of attack, the energy
+     ! and the power at every instant of the phase
+     allocate(es(m), ps(m), xs(m, 10))
+     do i = 1, 3
+        f_h = b % u(i) % at(solution)
+        call f_h % values(es)
+        xs(:, i) = es + b % centre(i)
+     end do
+     f_h = b % eta % at(solution)
+     call f_h % values(es)
+     xs(:, 4) = es
+     do i = 1, 3
+        f_h = b % eps(i) % at(solution)
+        call f_h % values(es)
+        xs(:, 4 + i) = es
+     end do
+     speed = sqrt(b % velocity(1) * b % velocity(1) + b % velocity(2) * b % velocity(2) &
+          &       + b % velocity(3) * b % velocity(3))
+     f_h = speed % at(solution)
+     call f_h % values(es)
+     xs(:, 8) = es
+     alpha = (-1.0_dp) * airspeed(3) / sqrt(airspeed(1) * airspeed(1) + airspeed(2) * airspeed(2) &
+          &                                + airspeed(3) * airspeed(3))
+     f_h = alpha % at(solution)
+     call f_h % values(es)
+     xs(:, 9) = es
+     ! the motion the phase ends with, from which the next resumes
+     do i = 1, 7
+        f_h = b % velocity(i) % at(solution)
+        call f_h % values(ps)
+        rates_ended(i) = ps(m)
+     end do
+     ended(1:3) = xs(m, 1:3) - b % centre
+     ended(4:7) = xs(m, 4:7)
+     f_h = flight % energy % at(solution)
+     call f_h % values(es)
+     f_h = flight % power % at(solution)
+     call f_h % values(ps)
+     ! the energy on the datum of the first phase
+     if (j > 1) then
+        es = es + dot_product(-flight % gravity, plane % mass() * plane % centre() - datum)
+        departed(bounds_at(j):) = departed(bounds_at(j)) + (before - es(1))
+        call link % begin('incident')
+        call link % put('part', trim(parts(order(j - 1))))
+        call link % put('time', ta)
+        call link % put('from', from(order(j - 1)))
+        call link % put('to', to(order(j - 1)))
+        call link % put('mass', plane % mass())
+        call link % put('centre', plane % centre())
+        call link % put('inertia', reshape(plane % inertia(), [9]))
+        call link % put('surfaces', [character(len=12) :: (plane % surfaces(k) % name, k = 1, size(plane % surfaces))])
+        call link % put('areas', [(plane % surfaces(k) % area(), k = 1, size(plane % surfaces))])
+        call link % put('spans', [(plane % surfaces(k) % span(), k = 1, size(plane % surfaces))])
+        call link % put('lift_slopes', [(plane % surfaces(k) % lift_slope(), k = 1, size(plane % surfaces))])
+        call link % put('energy_before', before)
+        call link % put('energy_after', es(1))
+        call link % put('departed', before - es(1))
+        call link % send()
+        print '(a, a, a, f9.3, a, f9.2, a, es14.6, a)', 'incident: the ', trim(parts(order(j - 1))), ' at ', ta, &
+             & ' s; the aircraft now ', plane % mass(), ' kg; the energy departed ', before - es(1), ' J'
+     end if
+     before = es(m)
+     ending(j) = ps(m)
+
+     ! the phase's instants in the flight's, each but its last where a
+     ! phase follows, whose first instant is the same time
+     do i = 1, m
+        if (i == m .and. j < phases) exit
+        k = bounds_at(j) + i - 1
+        x(k, :) = xs(i, :)
+        e(k) = es(i)
+        p(k) = ps(i)
+     end do
+     deallocate(es, ps, xs)
   end do
-  f_h = b % eta % at(solution)
-  call f_h % values(e)
-  x(:, 4) = e
-  do i = 1, 3
-     f_h = b % eps(i) % at(solution)
-     call f_h % values(e)
-     x(:, 4 + i) = e
+
+  ! the work of the load, the trapezoids of its power, in each phase
+  allocate(sampled(n, 1))
+  sampled(1, 1) = 0.0_dp
+  do k = 2, n
+     sampled(k, 1) = sampled(k - 1, 1) + (p(k) + p(k - 1)) / 2.0_dp * (times(k) - times(k - 1))
+     do j = 2, phases
+        if (k == bounds_at(j)) sampled(k, 1) = sampled(k - 1, 1) + (ending(j - 1) + p(k - 1)) / 2.0_dp &
+             &                                                     * (times(k) - times(k - 1))
+     end do
   end do
-  speed = sqrt(b % velocity(1) * b % velocity(1) + b % velocity(2) * b % velocity(2) &
-       &       + b % velocity(3) * b % velocity(3))
-  f_h = speed % at(solution)
-  call f_h % values(e)
-  x(:, 8) = e
-  alpha = (-1.0_dp) * airspeed(3) / sqrt(airspeed(1) * airspeed(1) + airspeed(2) * airspeed(2) &
-       &                                + airspeed(3) * airspeed(3))
-  f_h = alpha % at(solution)
-  call f_h % values(e)
-  x(:, 9) = e
-  f_h = flight % energy % at(solution)
-  call f_h % values(e)
-  f_h = flight % power % at(solution)
-  call f_h % values(p)
+
   ! at most 601 instants a run, at a stride, and the last
   do k = 1, n
      if (mod(k - 1, max(1, (n - 1) / 600)) /= 0 .and. k /= n) cycle
@@ -336,21 +503,22 @@ program flight_dynamics
      call link % put('alpha', x(k, 9))
      call link % put('energy', e(k))
      call link % put('power', p(k))
+     if (phases > 1) then
+        call link % put('work', sampled(k, 1))
+        call link % put('departed', departed(k))
+     end if
      call link % send()
   end do
 
-  ! the energy's balance: its change against the work of the load
-  allocate(sampled(n, 1))
-  sampled(1, 1) = 0.0_dp
-  do k = 2, n
-     sampled(k, 1) = sampled(k - 1, 1) + (p(k) + p(k - 1)) / 2.0_dp * (times(k) - times(k - 1))
-  end do
+  ! the energy's balance: its change against the work of the load and
+  ! the energy departed
   work  = sampled(n, 1)
   scale = maxval(abs(sampled(:, 1)))
   call link % begin('balance')
   call link % put('energy_change', e(n) - e(1))
   call link % put('work', work)
-  call link % put('largest_difference', maxval(abs(e - e(1) - sampled(:, 1))))
+  call link % put('largest_difference', maxval(abs(e - e(1) - sampled(:, 1) + departed)))
+  if (phases > 1) call link % put('departed', departed(n))
   call link % send()
   call link % close()
 
@@ -359,19 +527,20 @@ program flight_dynamics
      print '(f8.2, 2f10.2, f9.3, f10.3)', times(k), x(k, 1), x(k, 3), x(k, 8), x(k, 9) * 180.0_dp / pi
   end do
   print '(a, 2es14.6, a, es10.2)', 'energy change and work of the load (J):', e(n) - e(1), work, &
-       & '   largest difference', maxval(abs(e - e(1) - sampled(:, 1)))
+       & '   largest difference', maxval(abs(e - e(1) - sampled(:, 1) + departed))
+  if (phases > 1) print '(a, es14.6)', 'energy departed with the parts lost (J):', departed(n)
 
 contains
 
   ! THE STATEMENT of the flight on a manifold: the aircraft one body
   ! flying along x at the speed stated, oriented at the start by its
-  ! pitch, the elevator's pulse less the trim's constant deflection and
+  ! pitch, or resumed from a motion stated, the elevator's pulse less the trim's constant deflection and
   ! the thrust, each a field; the airspeed and the rate of turning in
   ! the body's axes and the load in them, unknowns of time with laws of
   ! their own; and its Lagrangian, the body's with the virtual work of
   ! the load, the laws of the load and the initial data, each paired
   ! with its multiplier.
-  subroutine state(omega, domega, pitch, trim, thrust, flight, b, airspeed, L)
+  subroutine state(omega, domega, pitch, trim, thrust, flight, b, airspeed, L, resumed, resumed_rates)
     type(continuous_manifold)  , intent(inout) :: omega
     type(continuous_manifold)  , intent(in)    :: domega
     type(continuous_field)     , intent(in)    :: pitch, trim, thrust
@@ -379,6 +548,7 @@ contains
     type(rigid_body)           , intent(out)   :: b
     type(continuous_field)     , intent(out)   :: airspeed(3)
     type(continuous_lagrangian), intent(out)   :: L
+    real(dp)                   , intent(in), optional :: resumed(7), resumed_rates(7)
     type(continuous_field) :: t, controls(4), turning(3), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
     type(continuous_residual) :: load_laws, start_laws
     type(continuous_field)    :: lambda_load, lambda_start
@@ -397,6 +567,9 @@ contains
     call flight % body(omega, b, 'aircraft', plane % centre(), plane % mass(), plane % inertia(), &
          & velocity=[setup % number('speed'), 0.0_dp, 0.0_dp])
     call flight % orient(b, cos(0.5_dp * pitch), [0.0_dp * pitch, (-1.0_dp) * sin(0.5_dp * pitch), 0.0_dp * pitch])
+    ! or, after an incident, resumed from the motion the phase before it
+    ! ended with
+    if (present(resumed)) call flight % resume(b, resumed, resumed_rates)
 
     ! the airspeed is C v, the rate of turning the body's angular
     ! velocity, and the load that of the aircraft at them
@@ -428,6 +601,46 @@ contains
     L = flight % lagrangian() + flight % virtual_work(omega, b, turned, moment) &
          & + lambda_load * load_laws + lambda_start * start_laws
   end subroutine state
+
+  ! THE INCIDENT that befalls the aircraft: it loses the stretch of a
+  ! lifting surface between two places along its span, y for the wing
+  ! and the tailplane and z for the fin, or a control loses that stretch
+  ! of the surface it deflects. A surface that keeps nothing leaves the
+  ! aircraft.
+  subroutine incident(plane, part, from, to)
+    type(aircraft)  , intent(inout) :: plane
+    character(len=*), intent(in)    :: part
+    real(dp)        , intent(in)    :: from, to
+    integer :: k, axis
+    logical :: control_only, retained(size(plane % surfaces))
+    axis = 2
+    if (part == 'fin' .or. part == 'rudder') axis = 3
+    control_only = part == 'aileron' .or. part == 'elevator' .or. part == 'rudder'
+    do k = 1, size(plane % surfaces)
+       associate (f => plane % surfaces(k))
+         if (part == f % name .or. (part == 'aileron' .and. f % control == CONTROL_AILERON) &
+              & .or. (part == 'elevator' .and. f % control == CONTROL_ELEVATOR) &
+              & .or. (part == 'rudder' .and. f % control == CONTROL_RUDDER)) call f % lose(axis, from, to, control_only)
+       end associate
+       retained(k) = plane % surfaces(k) % remains() > 1.0e-9_dp
+    end do
+    plane % surfaces = pack(plane % surfaces, retained)
+  end subroutine incident
+
+  ! a x b
+  pure function cross3(a, b) result(c)
+    real(dp), intent(in) :: a(3), b(3)
+    real(dp) :: c(3)
+    c = [a(2) * b(3) - a(3) * b(2), a(3) * b(1) - a(1) * b(3), a(1) * b(2) - a(2) * b(1)]
+  end function cross3
+
+  ! R v, the vector v of the body's axes in the ground's, the rotation
+  ! of the Euler parameters eta and eps
+  pure function rotated(eta, eps, v) result(w)
+    real(dp), intent(in) :: eta, eps(3), v(3)
+    real(dp) :: w(3)
+    w = v + 2.0_dp * (eta * cross3(eps, v) + cross3(eps, cross3(eps, v)))
+  end function rotated
 
   ! a lifting surface from its control points, a row each of x y z
   ! weight, two a station along the span, leading edge first: the

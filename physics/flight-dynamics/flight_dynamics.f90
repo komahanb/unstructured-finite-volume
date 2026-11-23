@@ -67,7 +67,8 @@
 !      E(t) - E(0) = int_0^t (F . v + M . omega) dt - E_departed(t).
 !
 ! Each phase begins its march again, by dirk(2) and bdf(1), since its
-! laws differ from those before it.
+! laws differ from those before it; a phase of one step is dirk(2)'s
+! alone.
 !
 ! THE MINIMIZER M_h: each instant a block, solved by Newton's method;
 ! the tying rows eliminated, the rest by a dense LU.
@@ -124,7 +125,7 @@ program flight_dynamics
   character(len=32), allocatable :: parts(:)
   integer , allocatable :: bounds_at(:)
   real(dp) :: resumed(7), resumed_rates(7), ended(7), rates_ended(7), w_b(3), d(3), datum(3), before, ta, tb
-  integer  :: phases, j, m
+  integer  :: phases, j, m, mh, r
   integer , allocatable :: order(:)
   real(dp) :: duration, work, scale, step, start(3), found(3), rates(3), trimmed(3)
   logical  :: converged
@@ -293,8 +294,12 @@ program flight_dynamics
   intact  = plane
 
   ! THE INCIDENTS in the order of their times, each at the instant of the
-  ! march nearest its time, so that each phase has three instants at
-  ! least; bounds_at the first instant of each phase, and the last
+  ! march nearest its time, within the second instant and the last but
+  ! one, so that every phase spans one step at least; an incident whose
+  ! instant another has taken goes to the next. Its record gives the
+  ! time of its instant. An incident that cannot be placed so stops the
+  ! program: none is left out of the flight unannounced. bounds_at the
+  ! first instant of each phase, and the last
   parts = setup % words('incidents', 'part')
   at    = setup % column('incidents', 'time')
   from  = setup % column('incidents', 'from')
@@ -309,16 +314,18 @@ program flight_dynamics
      order = [order(1:k - 1), i, order(k:)]
   end do
   do k = 1, size(order)
-     i = nint(at(order(k)) / step) + 1
-     if (i < bounds_at(size(bounds_at)) + 2 .or. i > n - 2) then
-        print '(a, a, a, f10.4, a)', 'incident: the loss of the ', trim(parts(order(k))), ' at ', at(order(k)), &
-             & ' s lies too near another incident or an end of the march and is not flown'
-        order(k) = 0
-        cycle
+     i = max(min(max(nint(at(order(k)) / step) + 1, 2), n - 1), bounds_at(size(bounds_at)) + 1)
+     if (at(order(k)) >= duration .or. i > n - 1) then
+        print '(a, a, a, f10.4, a, i0, a)', 'incident: the loss of the ', trim(parts(order(k))), ' at ', at(order(k)), &
+             & ' s finds no instant of the march between the start and the end that another incident has not taken (', &
+             & n - 1, ' steps)'
+        error stop 'an incident finds no free instant: give it a time inside the flight, or more steps'
      end if
+     if (abs((i - 1) * step - at(order(k))) > 0.5_dp * step + 1.0e-9_dp * duration) &
+          & print '(a, a, a, f10.4, a, f10.4, a)', 'incident: the loss of the ', trim(parts(order(k))), ' at ', &
+          & at(order(k)), ' s is flown at ', (i - 1) * step, ' s, the nearest instant free for it'
      bounds_at = [bounds_at, i]
   end do
-  order  = pack(order, order > 0)
   bounds_at = [bounds_at, n]
   phases = size(bounds_at) - 1
 
@@ -335,6 +342,10 @@ program flight_dynamics
      if (j == 1) ta = 0.0_dp
      if (j == phases) tb = duration
      m = bounds_at(j + 1) - bounds_at(j) + 1
+     ! the phase's own instants: those of the flight it spans, and for a
+     ! phase of one step its middle too, so that every phase begins by
+     ! dirk(2), bdf(1) and bdf(2) on three instants at least
+     mh = max(m, 3)
 
      ! the incident that begins this phase: the aircraft loses its part,
      ! and its motion resumes where the body's point at its new centre
@@ -353,7 +364,7 @@ program flight_dynamics
 
      omega   = continuous_manifold(time=interval(ta, tb))
      domega  = omega % boundary(omega % coordinate('t'), ta)
-     omega_h = omega % discretize(time=points(m))
+     omega_h = omega % discretize(time=points(mh))
      t       = omega % coordinate('t')
      if (j == 1) then
         call state(omega, domega, 0.0_dp * t + trimmed(1), 0.0_dp * t + trimmed(2), 0.0_dp * t + trimmed(3), &
@@ -395,8 +406,8 @@ program flight_dynamics
      end if
 
      ! the march
-     associate (R_h => residual % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, m)], &
-          &                                                    from=[(k, k = 1, m)])))
+     associate (R_h => residual % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, mh)], &
+          &                                                    from=[(k, k = 1, mh)])))
        ! the estimate: the body continuing its initial motion, the airspeed
        ! the initial speed along x, the rest zero, in the order declared
        speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12)])
@@ -407,7 +418,7 @@ program flight_dynamics
 
      ! the place, the attitude, the speed, the angle of attack, the energy
      ! and the power at every instant of the phase
-     allocate(es(m), ps(m), xs(m, 10))
+     allocate(es(mh), ps(mh), xs(mh, 10))
      do i = 1, 3
         f_h = b % u(i) % at(solution)
         call f_h % values(es)
@@ -435,10 +446,10 @@ program flight_dynamics
      do i = 1, 7
         f_h = b % velocity(i) % at(solution)
         call f_h % values(ps)
-        rates_ended(i) = ps(m)
+        rates_ended(i) = ps(mh)
      end do
-     ended(1:3) = xs(m, 1:3) - b % centre
-     ended(4:7) = xs(m, 4:7)
+     ended(1:3) = xs(mh, 1:3) - b % centre
+     ended(4:7) = xs(mh, 4:7)
      f_h = flight % energy % at(solution)
      call f_h % values(es)
      f_h = flight % power % at(solution)
@@ -469,17 +480,19 @@ program flight_dynamics
         print '(a, a, a, f9.3, a, f9.2, a, es14.6, a)', 'incident: the ', trim(parts(order(j - 1))), ' at ', ta, &
              & ' s; the aircraft now ', plane % mass(), ' kg; the energy departed ', before - es(1), ' J'
      end if
-     before = es(m)
-     ending(j) = ps(m)
+     before = es(mh)
+     ending(j) = ps(mh)
 
      ! the phase's instants in the flight's, each but its last where a
-     ! phase follows, whose first instant is the same time
+     ! phase follows, whose first instant is the same time; of a phase of
+     ! one step, its ends, not its middle
      do i = 1, m
         if (i == m .and. j < phases) exit
         k = bounds_at(j) + i - 1
-        x(k, :) = xs(i, :)
-        e(k) = es(i)
-        p(k) = ps(i)
+        r = 1 + (i - 1) * (mh - 1) / (m - 1)
+        x(k, :) = xs(r, :)
+        e(k) = es(r)
+        p(k) = ps(r)
      end do
      deallocate(es, ps, xs)
   end do

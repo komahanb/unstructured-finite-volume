@@ -147,6 +147,10 @@ module operation_lagrangian
      logical                                :: inequality = .false.
      type(chain)              , allocatable :: time
 
+   contains
+
+     procedure :: constrains_design
+
   end type stated_term
 
   ! The actions of a scheduled reverse sweep
@@ -537,8 +541,10 @@ module operation_lagrangian
      procedure, private :: lagrangian_differential
      procedure, private :: zero_at_design
      procedure, private :: elements_at_design
-     procedure, private :: inequalities_at
-     procedure, private :: functional_inequalities
+     procedure, private :: design_laws_at
+     procedure, private :: functional_laws
+     procedure, private :: equal_laws
+     procedure, private :: constrained_design
      procedure, private :: extrapolated
      procedure, private :: place_design_multipliers
      procedure, private :: pinned_coordinates
@@ -1562,15 +1568,23 @@ contains
        end if
        ! an inequality on the design factor is a function of the design
        ! coordinates alone, or a functional of the state over the whole
-       ! manifold, an integral or a smooth maximum
-       if (image % condition(j) % inequality) then
+       ! manifold, an integral or a smooth maximum; an equality on the
+       ! design that reads the state is a functional of the state over the
+       ! whole manifold in each of its equations, of no union
+       if (image % condition(j) % constrains_design()) then
           do i = 1, size(image % condition(j) % equation)
              associate (equation => image % condition(j) % equation(i))
                form = equation % graph(1)
+               if (.not. image % condition(j) % inequality .and. (.not. equation % is_integral() .or. &
+                    & equation % declaration % declared())) then
+                  error stop 'operation_lagrangian: an equality on the design reads the state through functionals &
+                       &over the whole manifold in each of its equations, none a piece of a union, or pins design &
+                       &coordinates in each'
+               end if
                if (equation % is_integral()) then
                   if (equation % integrated_part /= WHOLE .or. &
                        & .not. equation % integrated_over % matches(image % manifold % identity)) then
-                     error stop 'operation_lagrangian: an inequality on a functional of the state is over the whole &
+                     error stop 'operation_lagrangian: a law on a functional of the state is over the whole &
                           &manifold'
                   end if
                else if (form % reads_state()) then
@@ -1851,7 +1865,7 @@ contains
       case (SPACE_FACTOR)
          t % manifold = part % space()
       case (DESIGN_FACTOR)
-         on_part = first .or. .not. term % inequality
+         on_part = first .or. .not. (term % inequality .or. term % equation(1) % is_integral())
          if (on_part) t % manifold = part % design()
       case default
          error stop 'operation_lagrangian: a partition restricts laws on a manifold, its faces and its factors'
@@ -2490,7 +2504,7 @@ contains
        call this % placement_iteration(estimate, solution, checkpoint, snapshots, by=by)
        return
     end if
-    if (.not. this % free_design() .and. .not. any(this % condition % inequality)) then
+    if (.not. this % free_design() .and. .not. this % constrained_design()) then
        call this % zero_at_design(estimate, solution, checkpoint, snapshots, by=by)
        return
     end if
@@ -2604,7 +2618,7 @@ contains
              pin = part % pinned_coordinates()
              pinned(pin) = .true.
           end if
-          designed = designed .or. any(part % condition % inequality)
+          designed = designed .or. part % constrained_design()
        end select
     end do
     if (allocated(pinned)) designed = designed .or. .not. all(pinned)
@@ -4227,6 +4241,25 @@ contains
   end function refusal
 
   !===================================================================!
+  ! Returns whether a condition constrains the design iteration: an
+  ! inequality, or an equality on the design factor whose equations are
+  ! functionals of the state, whose multiplier the iteration finds as
+  ! it finds an inequality's, of either sign. An equality on the design
+  ! that reads no state is a pin.
+  !===================================================================!
+
+  pure logical function constrains_design(this)
+
+    class(stated_term), intent(in) :: this
+
+    constrains_design = this % inequality
+    if (constrains_design .or. .not. allocated(this % equation)) return
+    if (size(this % equation) == 0) return
+    constrains_design = this % manifold % is_design_factor() .and. this % equation(1) % is_integral()
+
+  end function constrains_design
+
+  !===================================================================!
   ! Returns each penalty of the merit, at least twice its multiplier
   !===================================================================!
 
@@ -4302,9 +4335,10 @@ contains
     real(dp), allocatable :: ck(:), ak(:,:), functional_kappa(:,:,:), quasi_hessian(:,:), penalty(:)
     real(dp), allocatable :: own(:,:), lambda(:), mu_design(:), cq(:), aq(:,:), shared_a(:,:), rho(:)
     integer , allocatable :: active(:), first(:), pin(:), pins(:), entered(:), group(:)
-    logical , allocatable :: of_state(:)
+    logical , allocatable :: of_state(:), equal(:)
     real(dp)              :: tolerance, stationarity, objective, accepted_objective, shift, reach, predicted, decrease
     real(dp)              :: reduction, limit, theta, relative, objective_tolerance, complementarity, least_mu
+    real(dp)              :: law_tolerance
     integer               :: n, j, k, i, p, iteration, quartering, most
     logical               :: with_accepted, refused, quasi, solvable, met
     character(len=700)    :: message
@@ -4397,7 +4431,7 @@ contains
     allocate(of_state(0), first(size(members) + 1))
     first(1) = 1
     do i = 1, size(members)
-       of_state = [of_state, members(i) % one % functional_inequalities()]
+       of_state = [of_state, members(i) % one % functional_laws()]
        first(i + 1) = size(of_state) + 1
     end do
     call grouped()
@@ -4427,9 +4461,9 @@ contains
           do i = entered(k), entered(k + 1) - 1
              p = i - entered(k) + 1
              if (quasi) then
-                call members(i) % one % inequalities_at(solutions(i), ck, ak, -functional_kappa(:, :, p))
+                call members(i) % one % design_laws_at(solutions(i), ck, ak, -functional_kappa(:, :, p))
              else
-                call members(i) % one % inequalities_at(solutions(i), ck, ak)
+                call members(i) % one % design_laws_at(solutions(i), ck, ak)
              end if
              cq = [cq, ck]
              aq = reshape([transpose(aq), transpose(ak)], [size(cq), n], order=[2, 1])
@@ -4467,14 +4501,16 @@ contains
        end do
        a(:, pin) = 0.0_dp
        if (all(pins > 0) .and. size(c) > 0) then
-          if (maxval(c) > 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))) then
-             error stop 'operation_lagrangian: every design coordinate is pinned and an inequality on the design is &
+          if (maxval(violation(c)) > 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))) then
+             error stop 'operation_lagrangian: every design coordinate is pinned and a law on the design is &
                   &not met: no free coordinate can meet it'
           end if
        end if
        if (iteration == 1) then
           tolerance           = relative * max(1.0_dp, norm2(gradient))
           objective_tolerance = relative * max(1.0_dp, abs(objective))
+          law_tolerance       = 1.0e-12_dp
+          if (any(equal)) law_tolerance = relative * max(1.0_dp, maxval(abs(c), mask=equal))
        end if
        complementarity = 0.0_dp
        least_mu        = 0.0_dp
@@ -4500,9 +4536,9 @@ contains
        ! taken again from there, shorter
        refused = .false.
        if (with_accepted) then
-          decrease = accepted_objective + dot_product(penalty, max(accepted_c, 0.0_dp)) &
-               & - (objective + dot_product(penalty, max(c, 0.0_dp)))
-          refused  = refusal(decrease, predicted, abs(accepted_objective) + dot_product(penalty, max(accepted_c, 0.0_dp)))
+          decrease = accepted_objective + dot_product(penalty, violation(accepted_c)) &
+               & - (objective + dot_product(penalty, violation(c)))
+          refused  = refusal(decrease, predicted, abs(accepted_objective) + dot_product(penalty, violation(accepted_c)))
           if (refused) then
              if (verbosity >= 1) print '(a, es12.4, a, es12.4)', 'refused: the merit decreased by ', decrease, &
                   & ' where the model predicted ', predicted
@@ -4556,8 +4592,8 @@ contains
        ! times, and then only not to grow, which the null step meets
        theta = reduction
        do quartering = 0, 4
-          call quadratic_step(shifted(hessian, shift), gradient, c - (1.0_dp - theta) * max(c, 0.0_dp), a, step, &
-               & mu, solvable)
+          call quadratic_step(shifted(hessian, shift), gradient, c - (1.0_dp - theta) * merge(c, max(c, 0.0_dp), equal), &
+               & a, step, mu, solvable, equal)
           if (solvable) exit
           theta = merge(0.0_dp, theta / 4.0_dp, quartering == 3)
        end do
@@ -4571,22 +4607,24 @@ contains
           print trim(message), 'design iteration ', iteration, '  |dJ/ds + A^T mu| = ', stationarity, &
                & '  shift = ', shift, '  s = ', members(1) % one % points % expansion % at, '  mu = ', mu
        end if
-       met = stationarity < tolerance .and. maxval(c) <= 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
+       met = stationarity < tolerance
+       if (any(.not. equal)) met = met .and. maxval(c, mask=.not. equal) <= 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
+       if (any(equal))       met = met .and. maxval(abs(c), mask=equal) <= law_tolerance
        if (.not. refused .and. (met .or. iteration >= most)) then
           ! the multipliers of the design returned, not of the step:
           ! dJ/ds + A^T mu = 0 by least squares on the active inequalities
           mu_design = mu
-          active = pack([(j, j = 1, size(c))], mu > 0.0_dp)
+          active = pack([(j, j = 1, size(c))], mu > 0.0_dp .or. equal)
           if (size(active) > 0) mu_design(active) = linear_solution(matmul(a(active, :), transpose(a(active, :))), &
                & -matmul(a(active, :), gradient))
           ! the sign and the complementarity of the multipliers returned
-          if (size(c) > 0) then
-             least_mu        = minval(mu_design * norm2(a, dim=2))
-             complementarity = maxval(abs(mu_design * c))
+          if (any(.not. equal)) then
+             least_mu        = minval(mu_design * norm2(a, dim=2), mask=.not. equal)
+             complementarity = maxval(abs(mu_design * c), mask=.not. equal)
           end if
           met = met .and. least_mu > -tolerance .and. complementarity < objective_tolerance
           if (met .or. iteration >= most) then
-             call stop_note(stationarity, max(0.0_dp, maxval(c)))
+             call stop_note(stationarity, maxval(violation(c)))
              mu = mu_design
              call place_multipliers()
              return
@@ -4594,9 +4632,9 @@ contains
        end if
        ! each penalty at least twice its multiplier, and the decrease of
        ! the merit the model predicts for the step
-       penalty   = merit_penalty(penalty, mu)
+       penalty   = merit_penalty(penalty, abs(mu))
        predicted = -(dot_product(gradient, step) + dot_product(step, matmul(hessian, step)) / 2.0_dp) &
-            & + dot_product(penalty, max(c, 0.0_dp) - max(c + matmul(a, step), 0.0_dp))
+            & + dot_product(penalty, violation(c) - violation(c + matmul(a, step)))
        ! the weight of each functional in the next reverse sweep, its
        ! inequality's multiplier
        weight = merge(mu(group), 0.0_dp, of_state)
@@ -4607,6 +4645,20 @@ contains
     end do
 
   contains
+
+    !-----------------------------------------------------------------!
+    ! Returns the violation of each law on the design at its values:
+    ! an inequality's positive part, an equality's magnitude
+    !-----------------------------------------------------------------!
+
+    function violation(value) result(v)
+
+      real(dp), intent(in) :: value(:)
+      real(dp)             :: v(size(value))
+
+      v = merge(abs(value), max(value, 0.0_dp), equal)
+
+    end function violation
 
     !-----------------------------------------------------------------!
     ! States the stop with the conditions reached, at verbosity 1. Met:
@@ -4623,7 +4675,7 @@ contains
       write(line, '(2(a, es10.3))') '|dJ/ds + A^T mu| is ', reached, ' against the tolerance ', tolerance
       conditions = trim(line)
       if (size(c) > 0) then
-         write(line, '(4(a, es10.3))') ', the largest inequality ', largest, ', the least mu_k |A_k| ', least_mu, &
+         write(line, '(4(a, es10.3))') ', the largest violation ', largest, ', the least mu_k |A_k| ', least_mu, &
               & ', the largest |mu_k c_k| ', complementarity, ' against the tolerance of J ', objective_tolerance
          conditions = conditions // trim(line)
       end if
@@ -4781,12 +4833,12 @@ contains
       integer    , allocatable :: iterate_of(:)
       integer                  :: q, g, e, m
 
-      allocate(group(size(of_state)), rho(0), declared(0), iterate_of(0))
+      allocate(group(size(of_state)), rho(0), declared(0), iterate_of(0), equal(0))
       q = 0
       do i = 1, size(members)
          associate (one => members(i) % one)
            do j = 1, size(one % condition)
-              if (.not. one % condition(j) % inequality) cycle
+              if (.not. one % condition(j) % constrains_design()) cycle
               do e = 1, size(one % condition(j) % equation)
                  q = q + 1
                  associate (piece => one % condition(j) % equation(e))
@@ -4800,6 +4852,7 @@ contains
                       declared   = [declared, piece % declaration]
                       iterate_of = [iterate_of, members(i) % iterate]
                       rho        = [rho, 0.0_dp]
+                      equal      = [equal, .not. one % condition(j) % inequality]
                       g          = size(declared)
                       if (piece % declaration % declared()) rho(g) = piece % weight
                    else if (iterate_of(g) /= members(i) % iterate) then
@@ -4826,7 +4879,7 @@ contains
   ! own reverse sweep.
   !===================================================================!
 
-  subroutine inequalities_at(this, solution, c, a, gradients)
+  subroutine design_laws_at(this, solution, c, a, gradients)
 
     class(discretization)     , intent(in)           :: this
     type(discrete_field)      , intent(in)           :: solution
@@ -4840,12 +4893,12 @@ contains
 
     m = 0
     do j = 1, size(this % condition)
-       if (this % condition(j) % inequality) m = m + size(this % condition(j) % equation)
+       if (this % condition(j) % constrains_design()) m = m + size(this % condition(j) % equation)
     end do
     allocate(c(m), a(m, this % points % expansion % num_designs()))
     m = 0
     do j = 1, size(this % condition)
-       if (.not. this % condition(j) % inequality) cycle
+       if (.not. this % condition(j) % constrains_design()) cycle
        do i = 1, size(this % condition(j) % equation)
           m = m + 1
           if (this % condition(j) % equation(i) % is_integral()) then
@@ -4866,14 +4919,14 @@ contains
        end do
     end do
 
-  end subroutine inequalities_at
+  end subroutine design_laws_at
 
   !===================================================================!
   ! Returns which of the inequalities, in the order stated, are on
   ! functionals of the state
   !===================================================================!
 
-  function functional_inequalities(this) result(of_state)
+  function functional_laws(this) result(of_state)
 
     class(discretization)     , intent(in) :: this
     logical, allocatable                   :: of_state(:)
@@ -4882,12 +4935,50 @@ contains
 
     allocate(of_state(0))
     do j = 1, size(this % condition)
-       if (.not. this % condition(j) % inequality) cycle
+       if (.not. this % condition(j) % constrains_design()) cycle
        of_state = [of_state, (this % condition(j) % equation(i) % is_integral(), &
             & i = 1, size(this % condition(j) % equation))]
     end do
 
-  end function functional_inequalities
+  end function functional_laws
+
+  !===================================================================!
+  ! Returns which of the laws on the design, in the order stated, are
+  ! equalities, on functionals of the state
+  !===================================================================!
+
+  function equal_laws(this) result(equal)
+
+    class(discretization)     , intent(in) :: this
+    logical, allocatable                   :: equal(:)
+
+    integer :: j, i
+
+    allocate(equal(0))
+    do j = 1, size(this % condition)
+       if (.not. this % condition(j) % constrains_design()) cycle
+       equal = [equal, (.not. this % condition(j) % inequality, i = 1, size(this % condition(j) % equation))]
+    end do
+
+  end function equal_laws
+
+  !===================================================================!
+  ! Returns whether a law constrains the design: an inequality, or an
+  ! equality on functionals of the state
+  !===================================================================!
+
+  logical function constrained_design(this)
+
+    class(discretization)     , intent(in) :: this
+
+    integer :: j
+
+    constrained_design = .false.
+    do j = 1, size(this % condition)
+       constrained_design = constrained_design .or. this % condition(j) % constrains_design()
+    end do
+
+  end function constrained_design
 
   !===================================================================!
   ! Writes the multipliers of the conditions on the design into the
@@ -4913,7 +5004,7 @@ contains
        if (.not. this % condition(j) % manifold % is_design_factor()) cycle
        first = 1
        do i = 1, size(this % condition(j) % equation)
-          if (this % condition(j) % inequality) then
+          if (this % condition(j) % constrains_design()) then
              m = m + 1
              multiplier = mu(m)
           else
@@ -4936,11 +5027,12 @@ contains
   end subroutine place_design_multipliers
 
   !===================================================================!
-  ! Returns the step of the design under its inequalities: the
-  ! minimizer of g . d + d . H d / 2 over the steps with c + A d <= 0,
-  ! H positive definite, and the multiplier of each inequality,
-  ! nonnegative and zero where it is not active; solvable false where
-  ! no step meets the inequalities.
+  ! Returns the step of the design under its laws: the minimizer of
+  ! g . d + d . H d / 2 over the steps with c + A d <= 0, and c + A d = 0
+  ! where equal, H positive definite, and the multiplier of each law,
+  ! an inequality's nonnegative and zero where it is not active, an
+  ! equality's of either sign; solvable false where no step meets the
+  ! laws. The equalities are active from the start and never leave.
   !
   ! By the dual method of Goldfarb and Idnani: from the minimizer
   ! without inequalities, d = -H^-1 g, the most violated inequality p
@@ -4991,11 +5083,12 @@ contains
   ! maxima violated, made its system singular.
   !===================================================================!
 
-  subroutine quadratic_step(hessian, gradient, c, a, step, mu, solvable)
+  subroutine quadratic_step(hessian, gradient, c, a, step, mu, solvable, equal)
 
     real(dp)             , intent(in)  :: hessian(:,:), gradient(:), c(:), a(:,:)
     real(dp), allocatable, intent(out) :: step(:), mu(:)
     logical              , intent(out) :: solvable
+    logical              , intent(in)  :: equal(:)
 
     real(dp), allocatable :: u(:), r(:), z(:)
     integer , allocatable :: set(:)
@@ -5005,7 +5098,7 @@ contains
 
     tolerance = 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
     allocate(mu(size(c)), source=0.0_dp)
-    active   = .false.
+    active   = equal
     solvable = .true.
     do iteration = 1, 10 * (size(c) + size(gradient) + 1)
        set = pack([(j, j = 1, size(c))], active)
@@ -5023,7 +5116,7 @@ contains
           t1      = huge(1.0_dp)
           leaving = 0
           do j = 1, size(set)
-             if (r(j) > 0.0_dp) then
+             if (r(j) > 0.0_dp .and. .not. equal(set(j))) then
                 if (u(j) / r(j) < t1) then
                    t1      = u(j) / r(j)
                    leaving = j
@@ -5053,7 +5146,7 @@ contains
           error stop 'operation_lagrangian: the dual method on the inequalities of the design does not settle'
        end if
     end if
-    mu(set) = max(u, 0.0_dp)
+    mu(set) = merge(u, max(u, 0.0_dp), equal(set))
 
   contains
 
@@ -5241,7 +5334,8 @@ contains
 
     allocate(pin(0))
     do j = 1, size(this % condition)
-       if (this % condition(j) % inequality .or. .not. this % condition(j) % manifold % is_design_factor()) cycle
+       if (this % condition(j) % constrains_design() .or. .not. this % condition(j) % manifold % is_design_factor()) &
+            & cycle
        do i = 1, size(this % condition(j) % equation)
           call design_condition(this % condition(j) % equation(i), this % points % expansion % values(), given, slope)
           pin = [pin, maxloc(abs(slope), dim=1)]
@@ -5488,7 +5582,7 @@ contains
          integer                   :: m
          alone = this
          if (allocated(alone % objective)) deallocate(alone % objective)
-         of_state = this % functional_inequalities()
+         of_state = this % functional_laws()
          allocate(functional_kappa(size(this % points % expansion % values()), size(of_state)), source=0.0_dp)
          do m = 1, size(of_state)
             if (.not. of_state(m)) cycle
@@ -5577,13 +5671,13 @@ contains
     class is (discretization)
        do p = 1, size(parts)
           if (allocated(parts(p) % objective)) deallocate(parts(p) % objective)
-          of_state = parts(p) % functional_inequalities()
+          of_state = parts(p) % functional_laws()
           parts(p) % functional_weight = [(0.0_dp, m = 1, size(of_state))]
           counted = max(counted, size(of_state))
        end do
        allocate(functional_kappa(size(kappa, 1), counted, size(parts)), source=0.0_dp)
        do p = 1, size(parts)
-          of_state = parts(p) % functional_inequalities()
+          of_state = parts(p) % functional_laws()
           do m = 1, size(of_state)
              if (.not. of_state(m)) cycle
              parts(p) % functional_weight(m) = 1.0_dp
@@ -7203,7 +7297,7 @@ contains
             end if
             m = 0
             do j = 1, size(one % condition)
-               if (.not. one % condition(j) % inequality) cycle
+               if (.not. one % condition(j) % constrains_design()) cycle
                do i = 1, size(one % condition(j) % equation)
                   m = m + 1
                   if (.not. one % condition(j) % equation(i) % declaration % declared()) cycle
@@ -7708,10 +7802,10 @@ contains
        associate (term => this % condition(j))
          do f = 1, size(term % equation)
             if (term % manifold % is_design_factor()) then
-               if (.not. term % inequality) p = p + 1
+               if (.not. term % constrains_design()) p = p + 1
                if (.not. term % paired) cycle
                at = 0.0_dp
-               if (.not. term % inequality) then
+               if (.not. term % constrains_design()) then
                   do k = 1, ninst
                      do c = 1, ncells
                         at(k, c, :) = design_multiplier(pin(p), :)
@@ -9114,7 +9208,7 @@ contains
     if (.not. allocated(this % functional_weight)) return
     m = 0
     do j = 1, size(this % condition)
-       if (.not. this % condition(j) % inequality) cycle
+       if (.not. this % condition(j) % constrains_design()) cycle
        do i = 1, size(this % condition(j) % equation)
           m = m + 1
           if (this % functional_weight(m) == 0.0_dp) cycle

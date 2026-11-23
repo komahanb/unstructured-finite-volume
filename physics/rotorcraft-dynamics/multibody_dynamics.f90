@@ -380,6 +380,7 @@ module multibody_dynamics
      procedure :: lagrangian
      procedure :: action
      procedure :: virtual_work
+     procedure :: orient
      procedure :: rate_of
      procedure :: estimate
      procedure :: initial_data
@@ -1389,6 +1390,29 @@ contains
     end do
 
   end function virtual_work
+
+  !===================================================================!
+  ! ORIENT a body at the start: its Euler parameters at t = 0 the
+  ! fields eta and eps in the place of the reference configuration's
+  ! eta = 1 and eps = 0, so that the start may read a design, a pitch
+  ! of the start or any attitude. The body's rows of the initial data
+  ! are, in turn, its displacement, eta, eps, its velocities and its
+  ! norm's mu and nu, velocity_row the first of its velocities; the
+  ! fields keep the norm, eta^2 + eps . eps = 1, which the norm's laws
+  ! state at the start too.
+  !===================================================================!
+
+  subroutine orient(this, b, eta, eps)
+    class(mechanism)      , intent(inout) :: this
+    type(rigid_body)      , intent(in)    :: b
+    type(continuous_field), intent(in)    :: eta, eps(3)
+    integer :: first, k
+    first = this % velocity_row(b % number) - 4
+    this % initial(first) = b % eta - eta
+    do k = 1, 3
+       this % initial(first + k) = b % eps(k) - eps(k)
+    end do
+  end subroutine orient
 
   !===================================================================!
   ! THE RATE OF A FIELD along the motion the laws state: its partial in

@@ -25,9 +25,20 @@
 ! and of the rudder, each a pulse of an amplitude, a start and a
 ! length, sin^2 in its time, and the thrust, constant.
 !
-! The aircraft starts at the reference configuration, its axes the
-! ground's - x forward, y to port, z up - flying along x at the speed
-! stated.
+! THE TRIM: the aircraft starts flying along x at the speed stated,
+! the ground's axes x forward, y to port, z up, pitched by theta_0
+! about y, the elevator deflected by delta_0 beside its pulse, the
+! engine at the thrust T. These three are the design s of a Lagrangian
+! on the first two steps of the flight, its objective the thrust and
+! its laws that nothing accelerates at the start:
+!
+!      L_trim = T + pi . c(s) + mu . b(s) + L + W_load,
+!      c = (mean a_x, mean a_z, mean d Omega_y / dt) = 0,
+!      b = (delta_0 - 1/2, -1/2 - delta_0, -T) <= 0,
+!
+! found by the design iteration from theta_0 = delta_0 = 0 and the
+! thrust stated; pi_k is the price of the k-th law in thrust, pi_x
+! nearly -m. The flight then starts from the trim.
 !
 ! THE MINIMIZER M_h: each instant a block, solved by Newton's method;
 ! the tying rows eliminated, the rest by a dense LU.
@@ -45,10 +56,11 @@ program flight_dynamics
 
   use util_precision        , only : dp
   use telemetry_link        , only : command, downlink
-  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
-  use operation_field       , only : continuous_field, discrete_field, sin, heaviside, sqrt, &
+  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
+  use operation_expansion   , only : expansion
+  use operation_field       , only : continuous_field, discrete_field, sin, cos, heaviside, sqrt, integral, &
        &                             operator(+), operator(-), operator(*), operator(/)
-  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+)
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
   use operation_family      , only : dirk, bdf, chain
   use operation_spline      , only : knot_vector, spline_patch
   use multibody_dynamics    , only : rigid_body, mechanism
@@ -68,17 +80,17 @@ program flight_dynamics
   type(aircraft)              :: plane
   type(continuous_manifold)   :: omega, domega
   type(discrete_manifold)     :: omega_h
-  type(continuous_field)      :: t, controls(4), speed, alpha
-  type(continuous_field)      :: airspeed(3), turning(3), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
+  type(continuous_field)      :: t, speed, alpha, airspeed(3), designs(3), objective, pitching(3), pi_trim, mu_bounds
   type(discrete_field)        :: estimate, solution, f_h
-  type(continuous_residual)   :: residual
+  type(continuous_residual)   :: residual, trimming, bounds
   type(continuous_lagrangian) :: L
   type(discrete_minimizer)    :: M_h
   type(mechanism)             :: flight
   type(rigid_body)            :: b
-  type(body_load)             :: q
   real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:)
-  real(dp) :: duration, work, scale
+  real(dp) :: duration, work, scale, step, start(3), found(3), rates(3), trimmed(3)
+  logical  :: converged
+  character(len=*), parameter :: design_names(3) = [character(len=13) :: 'pitch', 'elevator_trim', 'thrust']
   integer  :: n, k, i
   character(len=*), parameter :: coordinates(4) = [character(len=8) :: 'x', 'y', 'z', 'weight']
   character(len=1), parameter :: digit(3) = ['1', '2', '3']
@@ -134,7 +146,7 @@ program flight_dynamics
   call setup % declare('speed', 'flight', 50.0_dp, 'the speed at the start, in m/s, along x', low=0.0_dp, &
        & open_low=.true.)
   call setup % declare('thrust', 'flight', 800.0_dp, 'the thrust of the engine, in N, along x at the first point &
-       &mass', low=0.0_dp)
+       &mass, at which the trim begins its search; the flight is at the thrust of the trim', low=0.0_dp)
   call setup % declare('elevator', 'flight', reshape([0.0_dp, 1.0_dp, 1.0_dp], [3, 1]), 'the elevator''s pulse: &
        &its amplitude in radians, its start and its length in s', &
        & low=[-0.5_dp, 0.0_dp, 0.0_dp], high=[0.5_dp, huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
@@ -172,53 +184,72 @@ program flight_dynamics
   plane % places = rows(2:4, :)
   plane % engine_place = rows(2:4, 1)
 
-  ! the domain, the instants and the controls
+  ! THE TRIM: the start from which the aircraft flies level at the
+  ! speed stated, nothing accelerating. Its design is the pitch of the
+  ! start, a constant deflection of the elevator and the thrust, each a
+  ! coordinate of the design of a manifold of two steps of the flight;
+  ! its objective the thrust, J = T. Its laws: nothing accelerates at
+  ! the start, the centre neither along x nor along z, the body not in
+  ! pitch, each the mean of the acceleration over the two steps; and the
+  ! elevator within its travel, the thrust not negative.
   duration = setup % number('duration')
   n        = setup % whole('steps') + 1
-  omega    = continuous_manifold(time=interval(0.0_dp, duration))
+  step     = duration / (n - 1)
+  start    = [0.0_dp, 0.0_dp, setup % number('thrust')]
+  omega    = continuous_manifold(time=interval(0.0_dp, 2.0_dp * step), &
+       &                         design=[(parameter(trim(design_names(k)), start(k)), k = 1, 3)])
   domega   = omega % boundary(omega % coordinate('t'), 0.0_dp)
-  omega_h  = omega % discretize(time=points(n))
+  omega_h  = omega % discretize(time=points(3), design=expansion(order=0))
   t        = omega % coordinate('t')
-  controls(CONTROL_ELEVATOR) = pulse(setup % points('elevator'))
-  controls(CONTROL_AILERON)  = pulse(setup % points('aileron'))
-  controls(CONTROL_RUDDER)   = pulse(setup % points('rudder'))
-  controls(4)                = 0.0_dp * t + setup % number('thrust')
-
-  ! the aircraft as one body flying along x, and its Lagrangian with
-  ! the virtual work of its load
-  flight = mechanism(t)
-  call flight % body(omega, b, 'aircraft', plane % centre(), plane % mass(), plane % inertia(), &
-       & velocity=[setup % number('speed'), 0.0_dp, 0.0_dp])
-
-  ! the airspeed and the rate of turning in the body's axes, and the
-  ! load in them, unknowns of time with laws of their own: the airspeed
-  ! is C v, the rate of turning the body's angular velocity, and the
-  ! load that of the aircraft at them
+  designs  = [(omega % coordinate(trim(design_names(k))), k = 1, 3)]
+  call state(omega, domega, designs(1), designs(2), designs(3), flight, b, airspeed, L)
+  objective = integral(designs(3) / (2.0_dp * step), over=omega)
+  pitching  = b % angular_acceleration()
+  trimming  = continuous_residual(omega % design(), [integral(b % acceleration(1) / (2.0_dp * step), over=omega), &
+       &                                             integral(b % acceleration(3) / (2.0_dp * step), over=omega), &
+       &                                             integral(pitching(2) / (2.0_dp * step), over=omega)])
+  bounds    = continuous_residual(omega % design(), [designs(2) - 0.5_dp, -0.5_dp - designs(2), -1.0_dp * designs(3)], &
+       &                          inequality=.true.)
+  pi_trim   = trimming % multiplier('pi_trim')
+  mu_bounds = bounds % multiplier('mu_bounds')
+  L         = objective + L + pi_trim * trimming + mu_bounds * bounds
+  associate (L_h => L % discretize(omega_h, time=chain([dirk(2), bdf(1), bdf(2)], from=[1, 2, 3])))
+    speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12)])
+    estimate = speed % discretize(omega_h)
+    M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.), &
+         &                   design_iterations=50)
+    call L_h % minimize(estimate, solution, by=M_h, converged=converged)
+  end associate
+  f_h = solution % fields(design_names)
+  found = [(f_h % value(1, k), k = 1, 3)]
+  f_h = solution % fields(['pi_trim'])
+  rates = [(f_h % value(1, k), k = 1, 3)]
+  print '(a, 3es16.8)', 'trim: pitch, elevator, thrust', found
+  print '(a, 3es16.8)', 'trim: the laws'' multipliers  ', rates
   do i = 1, 3
-     airspeed(i) = omega % unknown('airspeed_' // digit(i), [t])
-     turning(i)  = omega % unknown('turning_' // digit(i), [t])
-     force(i)    = omega % unknown('force_' // digit(i), [t])
-     moment(i)   = omega % unknown('moment_' // digit(i), [t])
-     axes(:, i)  = b % direction(unit(:, i))
+     if (i == 1) speed = b % acceleration(1)
+     if (i == 2) speed = b % acceleration(3)
+     if (i == 3) then
+        designs = b % angular_acceleration()
+        speed = designs(2)
+     end if
+     f_h = speed % at(solution)
+     allocate(e(3))
+     call f_h % values(e)
+     print '(a, i0, a, 3es12.4)', 'trim: acceleration ', i, ' at the instants', e
+     deallocate(e)
   end do
-  w = b % angular_velocity()
-  q = plane % load(plane % centre(), airspeed, turning, setup % number('air_density'), controls)
-  do i = 1, 3
-     laws(i)     = airspeed(i) - (axes(1, i) * b % velocity(1) + axes(2, i) * b % velocity(2) &
-          &                       + axes(3, i) * b % velocity(3))
-     laws(3 + i) = turning(i) - w(i)
-     laws(6 + i) = force(i) - q % force(i)
-     laws(9 + i) = moment(i) - q % moment(i)
-  end do
+  trimmed = found
 
-  ! the body's Lagrangian with the virtual work of the load, its force
-  ! turned to the ground's axes by C^T; the laws of the load; the
-  ! initial data
-  do i = 1, 3
-     turned(i) = axes(i, 1) * force(1) + axes(i, 2) * force(2) + axes(i, 3) * force(3)
-  end do
-  L = flight % lagrangian() + flight % virtual_work(omega, b, turned, moment)
-  residual = continuous_residual(L) + continuous_residual(omega, laws) + continuous_residual(domega, flight % initial)
+  ! THE FLIGHT from the start trimmed: the domain, the instants, and the
+  ! aircraft's Lagrangian with the virtual work of its load
+  omega   = continuous_manifold(time=interval(0.0_dp, duration))
+  domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
+  omega_h = omega % discretize(time=points(n))
+  t       = omega % coordinate('t')
+  call state(omega, domega, 0.0_dp * t + trimmed(1), 0.0_dp * t + trimmed(2), 0.0_dp * t + trimmed(3), &
+       &     flight, b, airspeed, L)
+  residual = continuous_residual(L)
 
   ! the aircraft's records
   call link % open('flight_dynamics.jsonl')
@@ -234,6 +265,13 @@ program flight_dynamics
   call link % put('areas', [(plane % surfaces(k) % area(), k = 1, 3)])
   call link % put('spans', [(plane % surfaces(k) % span(), k = 1, 3)])
   call link % put('lift_slopes', [(plane % surfaces(k) % lift_slope(), k = 1, 3)])
+  call link % send()
+  call link % begin('trim')
+  call link % put('pitch', trimmed(1))
+  call link % put('elevator', trimmed(2))
+  call link % put('thrust', trimmed(3))
+  call link % put('multipliers', rates)
+  call link % put('converged', merge(1, 0, converged))
   call link % send()
   print '(a, f9.2, a, 3f8.3, a)', 'the aircraft: ', plane % mass(), ' kg, centre of mass', plane % centre(), ' m'
   print '(a, 3f9.3)', 'wing, tailplane, fin areas (m^2):', [(plane % surfaces(k) % area(), k = 1, 3)]
@@ -321,6 +359,72 @@ program flight_dynamics
 
 contains
 
+  ! THE STATEMENT of the flight on a manifold: the aircraft one body
+  ! flying along x at the speed stated, oriented at the start by its
+  ! pitch, the elevator's pulse less the trim's constant deflection and
+  ! the thrust, each a field; the airspeed and the rate of turning in
+  ! the body's axes and the load in them, unknowns of time with laws of
+  ! their own; and its Lagrangian, the body's with the virtual work of
+  ! the load, the laws of the load and the initial data, each paired
+  ! with its multiplier.
+  subroutine state(omega, domega, pitch, trim, thrust, flight, b, airspeed, L)
+    type(continuous_manifold)  , intent(inout) :: omega
+    type(continuous_manifold)  , intent(in)    :: domega
+    type(continuous_field)     , intent(in)    :: pitch, trim, thrust
+    type(mechanism)            , intent(out)   :: flight
+    type(rigid_body)           , intent(out)   :: b
+    type(continuous_field)     , intent(out)   :: airspeed(3)
+    type(continuous_lagrangian), intent(out)   :: L
+    type(continuous_field) :: t, controls(4), turning(3), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
+    type(continuous_residual) :: load_laws, start_laws
+    type(continuous_field)    :: lambda_load, lambda_start
+    type(body_load) :: q
+    integer :: i
+
+    t = omega % coordinate('t')
+    controls(CONTROL_ELEVATOR) = pulse(t, setup % points('elevator')) + trim
+    controls(CONTROL_AILERON)  = pulse(t, setup % points('aileron'))
+    controls(CONTROL_RUDDER)   = pulse(t, setup % points('rudder'))
+    controls(4)                = thrust
+
+    ! the body, pitched at the start about its y axis, nose up for a
+    ! positive pitch: a turn of -pitch about y, which carries x to z
+    flight = mechanism(t)
+    call flight % body(omega, b, 'aircraft', plane % centre(), plane % mass(), plane % inertia(), &
+         & velocity=[setup % number('speed'), 0.0_dp, 0.0_dp])
+    call flight % orient(b, cos(0.5_dp * pitch), [0.0_dp * pitch, (-1.0_dp) * sin(0.5_dp * pitch), 0.0_dp * pitch])
+
+    ! the airspeed is C v, the rate of turning the body's angular
+    ! velocity, and the load that of the aircraft at them
+    do i = 1, 3
+       airspeed(i) = omega % unknown('airspeed_' // digit(i), [t])
+       turning(i)  = omega % unknown('turning_' // digit(i), [t])
+       force(i)    = omega % unknown('force_' // digit(i), [t])
+       moment(i)   = omega % unknown('moment_' // digit(i), [t])
+       axes(:, i)  = b % direction(unit(:, i))
+    end do
+    w = b % angular_velocity()
+    q = plane % load(plane % centre(), airspeed, turning, setup % number('air_density'), controls)
+    do i = 1, 3
+       laws(i)     = airspeed(i) - (axes(1, i) * b % velocity(1) + axes(2, i) * b % velocity(2) &
+            &                       + axes(3, i) * b % velocity(3))
+       laws(3 + i) = turning(i) - w(i)
+       laws(6 + i) = force(i) - q % force(i)
+       laws(9 + i) = moment(i) - q % moment(i)
+    end do
+
+    ! the load's force turned to the ground's axes by C^T
+    do i = 1, 3
+       turned(i) = axes(i, 1) * force(1) + axes(i, 2) * force(2) + axes(i, 3) * force(3)
+    end do
+    load_laws  = continuous_residual(omega, laws)
+    start_laws = continuous_residual(domega, flight % initial)
+    lambda_load  = load_laws % multiplier('lambda_load')
+    lambda_start = start_laws % multiplier('lambda_start')
+    L = flight % lagrangian() + flight % virtual_work(omega, b, turned, moment) &
+         & + lambda_load * load_laws + lambda_start * start_laws
+  end subroutine state
+
   ! a lifting surface from its control points, a row each of x y z
   ! weight, two a station along the span, leading edge first: the
   ! sheet of degree min(2, stations - 1) along the span on uniform open
@@ -377,7 +481,8 @@ contains
   end function open_knots
 
   ! a pulse of an amplitude, a start and a length, sin^2 in its time
-  function pulse(given) result(f)
+  function pulse(t, given) result(f)
+    type(continuous_field), intent(in) :: t
     real(dp), intent(in) :: given(:,:)
     type(continuous_field) :: f
     if (given(1, 1) == 0.0_dp .or. given(3, 1) <= 0.0_dp) then

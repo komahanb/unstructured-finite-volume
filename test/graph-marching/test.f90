@@ -57,6 +57,7 @@ program test_graph_marching
   call check_adjoint_pairing_invariance(num_failures)
   call check_tangent_adjoint_equivalence(num_failures)
   call check_delegated_result(num_failures)
+  call check_chain_at_every_count(num_failures)
 
   write(*, '(a)') ' ============================================='
   if (num_failures == 0) then
@@ -67,6 +68,23 @@ program test_graph_marching
   end if
 
 contains
+
+  ! A chain stated once by its start and the family that follows, at
+  ! every count of instants: the start cut short below its length, the
+  ! family repeated above it. No implied-do, so none can be empty.
+  subroutine check_chain_at_every_count(num_failures)
+    use operation_family, only : chain, dirk, bdf
+    integer, intent(inout) :: num_failures
+    type(chain) :: start
+    start = chain([dirk(2), bdf(1), bdf(2)], from=[1, 2, 3])
+    call report(start % extension(1) == chain([dirk(2)], from=[1]), &
+         & 'a chain at one instant is its first block', num_failures)
+    call report(start % extension(2) == chain([dirk(2), bdf(1)], from=[1, 2]), &
+         & 'a chain at fewer instants than its start is its start cut short', num_failures)
+    call report(start % extension(3) == start, 'a chain at its own count is itself', num_failures)
+    call report(start % extension(5) == chain([dirk(2), bdf(1), bdf(2), bdf(2), bdf(2)], from=[1, 2, 3, 4, 5]), &
+         & 'a chain at more instants repeats the family that follows its start', num_failures)
+  end subroutine check_chain_at_every_count
 
   subroutine check_delegated_result(num_failures)
     integer, intent(inout) :: num_failures

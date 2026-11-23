@@ -1087,12 +1087,20 @@ contains
   !===================================================================!
   ! Returns the chain at another count of instants: a chain of one
   ! block per instant, whose blocks from the m-th to the last are of
-  ! one family, extends to n instants, n >= m, one block per instant,
-  ! the blocks from the m-th of that family. Invalid input: a chain of
-  ! another form, which is written for its count, or n below m.
+  ! one family, extends to n instants, one block per instant, the
+  ! blocks from the m-th of that family; below m it is the first n
+  ! blocks, the start cut short. A chain is so stated once, by its
+  ! start and the family that follows, for every count of instants,
+  ! without an implied-do that may be empty: gfortran 15.2 reads and
+  ! frees an element never constructed in an array constructor of a
+  ! type with an allocatable component whose last item is an implied-do
+  ! over an empty range, as [dirk(2), bdf(1), (bdf(2), k = 3, 2)].
+  ! Invalid input: a chain of another form, which is written for its
+  ! count, or n below one.
   !
-  !      given       bdf(1)  bdf(2)  bdf(2)                 m = 2
-  !      n = 5       bdf(1)  bdf(2)  bdf(2)  bdf(2)  bdf(2)
+  !      given       dirk(2) bdf(1)  bdf(2)                 m = 3
+  !      n = 5       dirk(2) bdf(1)  bdf(2)  bdf(2)  bdf(2)
+  !      n = 2       dirk(2) bdf(1)
   !===================================================================!
 
   function chain_extension(this, n) result(extended)
@@ -1113,10 +1121,14 @@ contains
        if (.not. this % scheme(m - 1) == this % scheme(nb)) exit
        m = m - 1
     end do
-    if (n < m) then
-       write(message,'(a,i0,a,i0)') 'operation_family: the chain states its first ', m - 1, &
-            & ' blocks, more than the count of instants; count = ', n
+    if (n < 1) then
+       write(message,'(a,i0)') 'operation_family: a chain extends to one instant at least; count = ', n
        error stop trim(message)
+    end if
+    if (n < m) then
+       extended % scheme = this % scheme(1:n)
+       extended % from = [(k, k = 1, n)]
+       return
     end if
     allocate(extended % scheme(n))
     extended % scheme(1:m - 1) = this % scheme(1:m - 1)

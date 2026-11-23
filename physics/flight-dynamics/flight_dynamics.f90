@@ -68,7 +68,7 @@
 !
 ! Each phase begins its march again, by dirk(2) and bdf(1), since its
 ! laws differ from those before it; a phase of one step is dirk(2)'s
-! alone.
+! and bdf(1)'s, on its two instants.
 !
 ! THE MINIMIZER M_h: each instant a block, solved by Newton's method;
 ! the tying rows eliminated, the rest by a dense LU.
@@ -118,6 +118,7 @@ program flight_dynamics
   type(continuous_residual)   :: residual, trimming, bounds
   type(continuous_lagrangian) :: L
   type(discrete_minimizer)    :: M_h
+  type(chain)                 :: families
   type(mechanism)             :: flight
   type(rigid_body)            :: b
   real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:), at(:), from(:), to(:)
@@ -125,7 +126,7 @@ program flight_dynamics
   character(len=32), allocatable :: parts(:)
   integer , allocatable :: bounds_at(:)
   real(dp) :: resumed(7), resumed_rates(7), ended(7), rates_ended(7), w_b(3), d(3), datum(3), before, ta, tb
-  integer  :: phases, j, m, mh, r
+  integer  :: phases, j, m
   integer , allocatable :: order(:)
   real(dp) :: duration, work, scale, step, start(3), found(3), rates(3), trimmed(3)
   logical  :: converged
@@ -336,16 +337,13 @@ program flight_dynamics
   allocate(e(n), p(n), departed(n), ending(phases), c_ended(3))
   allocate(x(n, 10))
   departed = 0.0_dp
+  families = chain([dirk(2), bdf(1), bdf(2)], from=[1, 2, 3])
   do j = 1, phases
      ta = (bounds_at(j) - 1) * step
      tb = (bounds_at(j + 1) - 1) * step
      if (j == 1) ta = 0.0_dp
      if (j == phases) tb = duration
      m = bounds_at(j + 1) - bounds_at(j) + 1
-     ! the phase's own instants: those of the flight it spans, and for a
-     ! phase of one step its middle too, so that every phase begins by
-     ! dirk(2), bdf(1) and bdf(2) on three instants at least
-     mh = max(m, 3)
 
      ! the incident that begins this phase: the aircraft loses its part,
      ! and its motion resumes where the body's point at its new centre
@@ -364,7 +362,7 @@ program flight_dynamics
 
      omega   = continuous_manifold(time=interval(ta, tb))
      domega  = omega % boundary(omega % coordinate('t'), ta)
-     omega_h = omega % discretize(time=points(mh))
+     omega_h = omega % discretize(time=points(m))
      t       = omega % coordinate('t')
      if (j == 1) then
         call state(omega, domega, 0.0_dp * t + trimmed(1), 0.0_dp * t + trimmed(2), 0.0_dp * t + trimmed(3), &
@@ -406,8 +404,9 @@ program flight_dynamics
      end if
 
      ! the march
-     associate (R_h => residual % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, mh)], &
-          &                                                    from=[(k, k = 1, mh)])))
+     ! the families of the phase: dirk(2), bdf(1), then bdf(2), stated
+     ! once and fitted to its instants, cut short for a phase of one step
+     associate (R_h => residual % discretize(omega_h, time=families % extension(m)))
        ! the estimate: the body continuing its initial motion, the airspeed
        ! the initial speed along x, the rest zero, in the order declared
        speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12)])
@@ -418,7 +417,7 @@ program flight_dynamics
 
      ! the place, the attitude, the speed, the angle of attack, the energy
      ! and the power at every instant of the phase
-     allocate(es(mh), ps(mh), xs(mh, 10))
+     allocate(es(m), ps(m), xs(m, 10))
      do i = 1, 3
         f_h = b % u(i) % at(solution)
         call f_h % values(es)
@@ -446,10 +445,10 @@ program flight_dynamics
      do i = 1, 7
         f_h = b % velocity(i) % at(solution)
         call f_h % values(ps)
-        rates_ended(i) = ps(mh)
+        rates_ended(i) = ps(m)
      end do
-     ended(1:3) = xs(mh, 1:3) - b % centre
-     ended(4:7) = xs(mh, 4:7)
+     ended(1:3) = xs(m, 1:3) - b % centre
+     ended(4:7) = xs(m, 4:7)
      f_h = flight % energy % at(solution)
      call f_h % values(es)
      f_h = flight % power % at(solution)
@@ -480,19 +479,17 @@ program flight_dynamics
         print '(a, a, a, f9.3, a, f9.2, a, es14.6, a)', 'incident: the ', trim(parts(order(j - 1))), ' at ', ta, &
              & ' s; the aircraft now ', plane % mass(), ' kg; the energy departed ', before - es(1), ' J'
      end if
-     before = es(mh)
-     ending(j) = ps(mh)
+     before = es(m)
+     ending(j) = ps(m)
 
      ! the phase's instants in the flight's, each but its last where a
-     ! phase follows, whose first instant is the same time; of a phase of
-     ! one step, its ends, not its middle
+     ! phase follows, whose first instant is the same time
      do i = 1, m
         if (i == m .and. j < phases) exit
         k = bounds_at(j) + i - 1
-        r = 1 + (i - 1) * (mh - 1) / (m - 1)
-        x(k, :) = xs(r, :)
-        e(k) = es(r)
-        p(k) = ps(r)
+        x(k, :) = xs(i, :)
+        e(k) = es(i)
+        p(k) = ps(i)
      end do
      deallocate(es, ps, xs)
   end do

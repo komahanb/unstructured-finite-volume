@@ -1,3 +1,4 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <title>Flight Simulator</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -155,6 +156,64 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
 .card li { margin: 4px 0; }
 .eqn .no { white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+/* provenance, validation and the Guide's navigation */
+.badge { display: inline-block; font: 600 10.5px var(--display); letter-spacing: .05em; text-transform: uppercase; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--rule); color: var(--ink-2); vertical-align: 2px; white-space: nowrap; }
+.badge.preview { border-color: var(--net); color: var(--net); }
+.badge.solver { border-color: var(--line); color: var(--line); }
+.margin-bar { margin-bottom: 20px; }
+.margin-bar span { white-space: nowrap; }
+.margin-bar span:last-child { transform: translateX(-100%); }
+.prov { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 14px; display: grid; gap: 10px; font-size: 13.5px; min-width: 0; }
+.prov-pick { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: end; }
+.prov-pick label { display: grid; gap: 2px; font-size: 12.5px; color: var(--ink-2); min-width: 0; }
+.prov-pick select, .prov-pick input { font: 13px var(--mono); padding: 5px 7px; border: 1px solid var(--rule); border-radius: 4px; background: var(--bg); color: var(--ink); min-width: 0; max-width: 100%; box-sizing: border-box; }
+.prov-pick input { width: 25ch; }
+.banner { padding: 8px 10px; border-radius: 6px; background: var(--line-wash); border-left: 3px solid var(--line); }
+.banner.stale { background: color-mix(in srgb, var(--warn) 16%, transparent); border-left-color: var(--warn); }
+.banner.same { background: color-mix(in srgb, var(--good) 12%, transparent); border-left-color: var(--good); }
+.banner p { margin: 0; text-align: left; hyphens: manual; }
+.banner .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
+dl.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; }
+dl.facts dt { color: var(--ink-2); }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 620px) { dl.facts { grid-template-columns: minmax(0, 1fr); gap: 0; } dl.facts dd { margin-bottom: 6px; } }
+details.more { border-top: 1px solid var(--rule); padding-top: 8px; }
+details.more summary { cursor: pointer; font-weight: 600; font-family: var(--display); }
+details.more .scroll { margin-top: 6px; }
+details.more p { text-align: left; hyphens: manual; margin: 6px 0 0; }
+table.t.left td code { overflow-wrap: anywhere; font-size: 12px; }
+.sel input[aria-invalid="true"], table.t td input[aria-invalid="true"] { border-color: var(--bad); outline: 1px solid var(--bad); }
+.sel .whys { grid-column: 1 / -1; }
+.why { font-size: 12px; color: var(--bad); }
+.why:empty { display: none; }
+.chart-note { grid-column: 1 / -1; font-size: 13px; color: var(--ink-2); background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 12px; }
+.chart-note p { margin: 4px 0; text-align: left; hyphens: manual; }
+.chart h3 .small { font-family: var(--prose); font-weight: 400; }
+.linkish { border: 0; background: none; padding: 0; color: var(--line); cursor: pointer; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+.part, .guide .card { scroll-margin-top: 112px; }
+/* the Guide's parts as subtabs, and the contents of the open part beside them */
+.guide-tabs { display: flex; gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); margin-top: 18px; scroll-margin-top: 84px; }
+.guide-tabs button { border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--ink-2); padding: 8px 14px; cursor: pointer; font-family: var(--display); font-weight: 600; font-size: 15px; text-align: left; }
+.guide-tabs button[aria-selected="true"] { color: var(--line); border-bottom-color: var(--line); }
+.guide-tabs button span { color: var(--muted); font-weight: 500; margin-right: 4px; }
+.guide-layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 18px; align-items: start; margin-top: 18px; }
+.gtoc { position: sticky; top: calc(70px + env(safe-area-inset-top, 0px)); max-height: calc(100vh - 90px); overflow: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 10px 12px 14px; font-size: 13.5px; }
+.gtoc h2 { font: 600 12px var(--display); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+.gtoc ol { list-style: none; margin: 0; padding: 0; }
+.gtoc > ol > li { margin: 2px 0 6px; }
+.gtoc button { display: block; width: 100%; border: 0; background: none; cursor: pointer; font: inherit; text-align: left; color: var(--ink-2); padding: 3px 8px; border-radius: 4px; }
+.gtoc button:hover { background: var(--line-wash); }
+.gtoc .part-link { font-family: var(--display); font-weight: 600; color: var(--ink); padding-left: 0; }
+.gtoc .part-link[aria-current="true"] { color: var(--line); }
+.gtoc ol ol { margin: 4px 0 8px; border-left: 2px solid var(--rule); }
+.gtoc ol ol button { margin-left: -2px; border-left: 2px solid transparent; border-radius: 0 4px 4px 0; }
+.gtoc ol ol button[aria-current="true"] { color: var(--line); border-left-color: var(--line); font-weight: 600; }
+.gtoc .figs { display: block; color: var(--muted); font-size: 12px; }
+.gpart > .part { margin-top: 0; padding-top: 0; border-top: 0; }
+@media (max-width: 920px) { .guide-layout { grid-template-columns: minmax(0, 1fr); } .gtoc { position: static; max-height: none; } }
+.part .eyebrow { font: 600 12px var(--display); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.part-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.guide .card h2 .badge, .card h3 .badge { margin-left: 4px; }
 </style>
 
 <header class="bar"><div class="in">
@@ -166,9 +225,10 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
     <button role="tab" id="tab-guide" aria-selected="false" data-view="guide">Guide</button>
   </nav>
   <div class="chips" aria-live="polite">
-    <span class="chip" id="chip-geo"><span class="dot ok"></span><b>Geometry</b> valid</span>
+    <span class="chip" id="chip-geo"><span class="dot ok"></span><b>Draft</b> valid</span>
     <span class="chip" id="chip-conn"><span class="dot"></span><b>Connector</b> checking…</span>
-    <span class="chip" id="chip-run"><span class="dot"></span><b>Run</b> none</span>
+    <span class="chip" id="chip-run"><span class="dot"></span><b>Machine</b> not asked yet</span>
+    <span class="chip" id="chip-res"><span class="dot"></span><b>Result</b> none</span>
   </div>
 </div></header>
 
@@ -176,7 +236,7 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
 <section class="view" id="view-design" aria-labelledby="tab-design">
   <div>
     <h1>Shape the aircraft, then fly it</h1>
-    <p class="lede">The aircraft is a set of NURBS patches: a wing, a tailplane and a fin, each a sheet of control points, and a fuselage of exact circular sections. Drag a control point and the surfaces, the mass, the centre of mass and the stability follow at once; the program reads the same control points and flies the aircraft as one rigid body.</p>
+    <p class="lede">The aircraft is a set of NURBS patches: a wing, a tailplane and a fin, each a sheet of control points, and a fuselage of exact circular sections. Drag a control point and the surfaces, the mass, the centre of mass and the static margin follow at once, as previews computed in this page; the program reads the same control points and flies the aircraft as one rigid body.</p>
   </div>
   <div class="design">
     <div class="sheet">
@@ -199,7 +259,7 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
     </div>
     <aside class="ledger">
       <div class="card">
-        <h3>Mass and balance</h3>
+        <h3>Mass and balance <span class="badge preview">browser preview</span></h3>
         <dl class="kv" id="kv-mass"></dl>
       </div>
       <div class="card">
@@ -207,15 +267,21 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
         <div class="scroll"><table class="t" id="tb-surf"></table></div>
       </div>
       <div class="card">
-        <h3>Stability at the start</h3>
+        <h3>Longitudinal static stability <span class="badge preview">browser preview</span></h3>
         <dl class="kv" id="kv-stab"></dl>
         <div class="margin-bar" id="margin-bar" aria-hidden="true"><i></i></div>
         <div class="verdict" id="verdict"></div>
-        <p class="small" style="margin:6px 0 0">Estimated by the program's own strip model at the speed of Fly, angle of attack ±0.01 rad. The neutral point is where the pitching moment does not change with the angle of attack.</p>
+        <p class="small" id="stab-how" style="margin:6px 0 0"></p>
+      </div>
+      <div class="card">
+        <h3>The start and its trim <span class="badge preview">browser preview</span></h3>
+        <dl class="kv" id="kv-load"></dl>
+        <p class="small" style="margin:6px 0 0">The program starts each flight from its trim: the pitch, the elevator's constant deflection and the thrust at which nothing accelerates (Guide, Part III). The trim above is the page's own, by the same three laws and its copy of the strip model; the rows below it are the loads of level flight at the thrust stated, which the trim removes. Body axes: x forward, y to port, z up. A positive pitching moment M<sub>y</sub> turns the nose down.</p>
       </div>
       <div class="card">
         <h3>Point masses</h3>
         <div class="scroll"><table class="t" id="tb-mass"></table></div>
+        <div class="why" id="why-masses" role="alert"></div>
         <p class="small" style="margin:6px 0 0">The first is the engine: its thrust acts along x at its place.</p>
       </div>
     </aside>
@@ -225,7 +291,7 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
 <section class="view" id="view-fly" aria-labelledby="tab-fly" hidden>
   <div>
     <h1>The flight</h1>
-    <p class="lede">The aircraft starts trimmed. Before the flight, the program finds the pitch, a constant elevator deflection and the thrust at which nothing accelerates, by an optimization (Guide, equations (17)–(19)). The thrust stated here is where that search begins. Each control then moves once, as a smooth pulse about the trim. Run sends the geometry of Design and these values to the machine through the Rotorcraft connector.</p>
+    <p class="lede">The aircraft starts trimmed. Before the flight, the program finds the pitch, a constant elevator deflection and the thrust at which nothing accelerates, by an optimization (Guide, Part III); the thrust stated here is where that search begins. Each control then moves once, as a smooth pulse about the trim. Design and these values together are the draft. Run sends the draft to the machine through the Rotorcraft connector.</p>
   </div>
   <div class="fly">
     <div class="card"><h3>Start and air</h3><div id="g-flight"></div><div id="g-air"></div></div>
@@ -233,7 +299,7 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
     <div class="card"><h3>March and skins</h3><div id="g-march"></div><div id="g-masses"></div></div>
   </div>
   <div class="runbar">
-    <button class="btn" id="run" disabled>Run</button>
+    <button class="btn" id="run" disabled>Run the draft</button>
     <button class="btn quiet" id="stop" hidden>Stop</button>
     <progress id="run-bar" max="1" value="0" hidden></progress>
     <p class="note" id="run-note">Looking for the Rotorcraft connector…</p>
@@ -241,14 +307,30 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
 </section>
 
 <section class="view" id="view-results" aria-labelledby="tab-results" hidden>
-  <div class="source" id="source"></div>
+  <div>
+    <h1>Results</h1>
+    <p class="lede">One result is shown at a time, together with the setup saved with it. The draft of Design and Fly is a separate thing: changing the draft never changes a result, and a result is never redrawn with the draft's geometry.</p>
+  </div>
+  <div class="prov" id="source">
+    <div class="prov-pick">
+      <label for="pick">Result shown<select id="pick"></select></label>
+      <label for="pick-id">Retrieve a flight run by its ID<input id="pick-id" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="20261122-171457-e2396e"></label>
+      <button class="btn quiet" id="pick-go" type="button">Retrieve</button>
+    </div>
+    <div class="small" id="pick-note" role="status" aria-live="polite"></div>
+    <div id="prov-banner"></div>
+    <dl class="facts" id="prov-facts"></dl>
+    <details class="more" id="prov-diff"></details>
+    <details class="more" id="prov-setup"></details>
+    <details class="more" id="prov-check"></details>
+  </div>
   <div class="results">
     <div class="sheet">
       <div class="sheet-head">
         <div class="seg" role="group" aria-label="Camera">
           <button aria-pressed="true" data-cam="chase">Chase</button><button aria-pressed="false" data-cam="side">From the side</button>
         </div>
-        <span class="small">Drag to turn the camera.</span>
+        <span class="small">Drag to turn the camera. The aircraft drawn is that of the result's saved setup.</span>
       </div>
       <div class="drawing"><canvas id="replay" aria-label="The aircraft in flight"></canvas><span class="label" id="replay-label">t = 0 s</span></div>
       <div class="player">
@@ -264,28 +346,61 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
 <section class="view" id="view-guide" aria-labelledby="tab-guide" hidden>
   <div>
     <h1>How the simulator works</h1>
-    <p class="lede">Each card states one step of the model, its equations and a figure. The figures marked <i>live</i> are drawn from the aircraft of Design and the run of Results, so a change there shows here.</p>
+    <p class="lede">The Guide has three parts, each a tab below: the geometry and the mass, the aerodynamics and the flight, and the equations as the program solves them. The panel on the left lists the sections of the open part. Its figures are of three kinds and each is marked. A <span class="badge preview">browser preview</span> is computed in this page from the current draft of Design and Fly, by the page's own copy of the model. A <span class="badge solver">solver result</span> is drawn from the result selected in Results, which the program computed on the machine. An <span class="badge">illustration</span> depends on neither.</p>
   </div>
   <div class="guide">
-    <div class="card">
+    
+    <div class="card span" id="guide-scope">
+      <h2>What the model covers, and what it leaves out</h2>
+      <ul>
+        <li><b>One rigid body.</b> The aircraft has six degrees of freedom and nothing else: no part flexes, the control surfaces are not bodies of their own, and the point masses stay where they are placed, so no fuel is burnt.</li>
+        <li><b>Quasi-steady strips.</b> The load of each strip of a lifting surface follows from its velocity at that instant alone, by (4) and (5). There is no unsteady aerodynamics: no lag of the lift and no apparent mass.</li>
+        <li><b>No stall.</b> The lift coefficient is linear in <span class="m" data-tex="\sin\alpha">sin α</span> without limit, the profile drag coefficient is constant, and the induced drag takes a fixed efficiency <span class="m" data-tex="e=0.8">e = 0.8</span>.</li>
+        <li><b>No interaction between the surfaces.</b> The finite span enters only through each surface's own aspect ratio, in the lift slope of (4) and in the induced drag of (5). The wing's downwash and wake at the tail are not solved; each strip of the tail sees the rigid body's velocity and nothing of the wing. The fuselage contributes a drag area, and no lift or moment.</li>
+        <li><b>A plain engine and plain air.</b> The thrust is constant and acts along the body's x at the engine. The air is still and of one density, and gravity is uniform at 9.81 m/s²; there is no ground.</li>
+        <li><b>Prescribed controls.</b> Each control moves once, as the pulse (15), and adds <span class="m" data-tex="a\,\tau\,\delta">aτδ</span> to the lift coefficient of its surface, with <span class="m" data-tex="\tau=0.15">τ = 0.15</span> for the ailerons and <span class="m" data-tex="\tau=0.5">τ = 0.5</span> for the elevator and the rudder.</li>
+        <li><b>A trimmed start, of three designs.</b> The flight starts from its trim: the pitch of the start, a constant deflection of the elevator and the thrust, found so that nothing accelerates (17)–(19). The speed is stated, not found, and the angle of attack is not bounded. Results of the program before the trim started level at the thrust stated, out of balance.</li>
+      </ul>
+      <p class="small">These statements describe the model as the page's copy of it and the laws (13) and (14) state it: the load reads only the airspeed, the turning rate and the controls. For every result shown, Results compares the page's copy with the program's own record of the aircraft, and with its trim, or for a result without one, the power at the first instant.</p>
+    </div>
+  </div>
+
+  <div class="guide-tabs" role="tablist" aria-label="Parts of the Guide">
+    <button role="tab" type="button" id="gtab-geometry" aria-selected="true" aria-controls="gpanel-geometry" tabindex="0" data-gpart="guide-geometry"><span>I ·</span> Geometry and mass</button>
+    <button role="tab" type="button" id="gtab-aerodynamics" aria-selected="false" aria-controls="gpanel-aerodynamics" tabindex="-1" data-gpart="guide-aerodynamics"><span>II ·</span> Aerodynamics and flight</button>
+    <button role="tab" type="button" id="gtab-equations" aria-selected="false" aria-controls="gpanel-equations" tabindex="-1" data-gpart="guide-equations"><span>III ·</span> Equations and implementation</button>
+  </div>
+  <div class="guide-layout">
+    <nav class="gtoc" id="guide-contents" aria-label="Contents of the open part of the Guide"></nav>
+    <div class="gparts">
+    <div class="gpart" id="gpanel-geometry" role="tabpanel" aria-labelledby="gtab-geometry">
+  <div class="part" id="guide-geometry">
+    <div class="part-head"><div><div class="eyebrow">Part I</div><h1>Geometry and mass</h1></div></div>
+    <p class="lede">The control points of Design are the whole description of the aircraft's shape. The mass, its centre and the inertia follow from them by integration.</p>
+  </div>
+  <div class="guide">
+    <div class="card" id="guide-nurbs">
       <h2>The geometry is NURBS</h2>
       <p>Each patch is a tensor product of rational B-splines. A point of a sheet at the parameters <span class="m" data-tex="(u,v)">(u, v)</span> is</p>
       <div class="eqn"><div class="eq" data-tex="x(u,v)=\frac{\sum_{i,j} N_i(u)\,M_j(v)\,w_{ij}\,P_{ij}}{\sum_{i,j} N_i(u)\,M_j(v)\,w_{ij}},"></div><span class="no">(1)</span></div>
-      <p>with <span class="m" data-tex="P_{ij}">P</span> the control points, <span class="m" data-tex="w_{ij}">w</span> their weights, and <span class="m" data-tex="N_i, M_j">N, M</span> the B-spline functions of uniform open knot vectors: of degree two along the span and one along the chord, so that every section is a straight chord. The functions are never negative and sum to one, so a point of the surface is a weighted average of the control points; Figure 1 shows the weights along the wing's span.</p>
+      <p>with <span class="m" data-tex="P_{ij}">P</span> the control points, <span class="m" data-tex="w_{ij}">w</span> their weights, and <span class="m" data-tex="N_i, M_j">N, M</span> the B-spline functions of uniform open knot vectors. Along the span a surface of <span class="m" data-tex="n">n</span> stations has the degree <span class="m" data-tex="\min(2,\,n-1)">min(2, n − 1)</span>: two for the wing and the tailplane, and one for the fin, whose two stations leave room for a straight line only. Along the chord the degree is one, so that every section is a straight chord. The functions are never negative and sum to one, so a point of the surface is a weighted average of the control points; Figure 1 shows the weights along the wing's span.</p>
       <figure class="fig">
         <svg id="fig-basis" role="img" aria-label="The B-spline functions of the wing's span, and the wing in plan with each control point drawn by its weight"></svg>
         <div class="fig-ctl"><label for="fig-basis-u">u</label><input type="range" id="fig-basis-u" min="0" max="1" step="0.005" value="0.3"><span class="readout" id="fig-basis-read"></span></div>
-        <figcaption><b>Figure 1 (live).</b> Above, the functions <span class="m" data-tex="N_i(u)">N_i(u)</span> of the wing's span, of degree two on the knots marked under the axis. Below, the wing in plan with the nose down the page. Each control point is drawn as large as its <span class="m" data-tex="N_i(u)">N_i(u)</span> at the chosen <span class="m" data-tex="u">u</span>, so the section from <span class="m" data-tex="x(u,0)">x(u,0)</span> to <span class="m" data-tex="x(u,1)">x(u,1)</span> lies nearest the points drawn largest. Move the slider.</figcaption>
+        <figcaption><b>Figure 1</b> <span class="badge preview">browser preview</span> Above, the functions <span class="m" data-tex="N_i(u)">N_i(u)</span> of the wing's span, of degree <span id="fig-basis-deg">two</span> on the knots marked under the axis. Below, the wing in plan with the nose down the page. Each control point is drawn as large as its <span class="m" data-tex="N_i(u)">N_i(u)</span> at the chosen <span class="m" data-tex="u">u</span>, so the section from <span class="m" data-tex="x(u,0)">x(u,0)</span> to <span class="m" data-tex="x(u,1)">x(u,1)</span> lies nearest the points drawn largest. Move the slider.</figcaption>
       </figure>
-      <p>A fuselage section is a circle of nine control points with weights 1 and <span class="m" data-tex="\sqrt2/2">√2/2</span>. A circle is rational: no polynomial spline, all of whose weights are equal, can draw it exactly (Figure 2). Twist, taper, sweep and dihedral are nothing but the places of control points.</p>
+      <p>The fuselage has the degree <span class="m" data-tex="\min(2,\,n-1)">min(2, n − 1)</span> along its <span class="m" data-tex="n">n</span> sections and two around each. A section is a circle of nine control points with weights 1 and <span class="m" data-tex="\sqrt2/2">√2/2</span>. A circle is rational: no polynomial spline, all of whose weights are equal, can draw it exactly (Figure 2). Twist, taper, sweep and dihedral are nothing but the places of control points.</p>
       <figure class="fig narrow">
         <svg id="fig-circle" role="img" aria-label="A NURBS circle of nine control points and the effect of the corner weight"></svg>
         <div class="fig-ctl"><label for="fig-circle-w">corner weight w</label><input type="range" id="fig-circle-w" min="0.2" max="2" step="0.001" value="1"><button class="btn quiet" type="button" id="fig-circle-exact">w = √2/2</button></div>
         <div class="fig-ctl"><span class="readout" id="fig-circle-read"></span></div>
-        <figcaption><b>Figure 2.</b> One section of the fuselage: nine control points on a square, the corners weighted <span class="m" data-tex="w">w</span>, the others 1. With <span class="m" data-tex="w=1">w = 1</span> the curve is a polynomial spline and misses the dashed circle. Only at <span class="m" data-tex="w=\sqrt2/2">w = √2/2</span> does it match the circle, to rounding. A smaller weight pulls the curve away from the corners, a larger one toward them.</figcaption>
+        <figcaption><b>Figure 2</b> <span class="badge">illustration</span> One section of the fuselage: nine control points on a square, the corners weighted <span class="m" data-tex="w">w</span>, the others 1. With <span class="m" data-tex="w=1">w = 1</span> the curve is a polynomial spline and misses the dashed circle. Only at <span class="m" data-tex="w=\sqrt2/2">w = √2/2</span> does it lie on the circle, to the rounding of floating-point arithmetic. The slider moves in steps of 0.001 and cannot reach that weight, so its nearest stop, 0.707, still misses the circle by a few parts in 100 000; the button sets the weight itself, to every digit. A smaller weight pulls the curve away from the corners, a larger one toward them.</figcaption>
       </figure>
+      <dl class="gloss">
+        <dt>Control point</dt><dd>A point that pulls the surface toward itself (Figure 1); the surface passes through the end points and near the others. Its weight sets how strongly it pulls (Figure 2).</dd>
+      </dl>
     </div>
-    <div class="card">
+    <div class="card" id="guide-mass">
       <h2>Mass, centre and inertia are integrals</h2>
       <p>Each skin has an areal density <span class="m" data-tex="\rho_A">ρ_A</span>. Gauss's rule on every cell of every patch gives</p>
       <div class="eqn"><div class="eq" data-tex="m=\sum\int\rho_A\,dA+\sum_k m_k,\qquad c=\frac1m\Bigl(\sum\int\rho_A\,x\,dA+\sum_k m_k x_k\Bigr),"></div><span class="no">(2)</span></div>
@@ -293,84 +408,96 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
       <p>with <span class="m" data-tex="dA=|x_u\times x_v|\,du\,dv">dA</span>. The integral is taken on the parameter square and carried to the surface by the map (1): Figure 3 shows the same Gauss points in both places. Moving a control point moves the points of the surface and their areas, which is why the centre of mass in the drawing moves as you drag.</p>
       <figure class="fig">
         <svg id="fig-gauss" role="img" aria-label="Gauss points on the wing's parameter square and on the wing"></svg>
-        <figcaption><b>Figure 3 (live).</b> Gauss's rule on the wing. Left, the parameter square: cells along the span <span class="m" data-tex="u">u</span> between its knots, one cell along the chord <span class="m" data-tex="v">v</span>, each with <span class="m" data-tex="4\times4">4 × 4</span> points drawn by their weights. Right, the same points carried by <span class="m" data-tex="x(u,v)">x(u, v)</span> onto the wing and drawn by their areas <span class="m" data-tex="dA">dA</span>. Summing <span class="m" data-tex="\rho_A\,dA">ρ_A dA</span>, <span class="m" data-tex="\rho_A\,x\,dA">ρ_A x dA</span> and the second moments over the points gives the skin's share of (2) and (3). The marked point is the centre of the wing's skin.</figcaption>
+        <figcaption><b>Figure 3</b> <span class="badge preview">browser preview</span> Gauss's rule on the wing. Left, the parameter square: cells along the span <span class="m" data-tex="u">u</span> between its knots, one cell along the chord <span class="m" data-tex="v">v</span>, each with <span class="m" data-tex="4\times4">4 × 4</span> points drawn by their weights. Right, the same points carried by <span class="m" data-tex="x(u,v)">x(u, v)</span> onto the wing and drawn by their areas <span class="m" data-tex="dA">dA</span>. Summing <span class="m" data-tex="\rho_A\,dA">ρ_A dA</span>, <span class="m" data-tex="\rho_A\,x\,dA">ρ_A x dA</span> and the second moments over the points gives the skin's share of (2) and (3). The marked point is the centre of the wing's skin.</figcaption>
       </figure>
       <p>The point masses (engine, pilot, fuel) are added at their places. The inertia (3) is taken about the centre of mass, so that the rotation and the translation of the rigid body separate.</p>
     </div>
-    <div class="card">
+  </div>
+
+    </div>
+    <div class="gpart" id="gpanel-aerodynamics" role="tabpanel" aria-labelledby="gtab-aerodynamics" hidden>
+  <div class="part" id="guide-aerodynamics">
+    <div class="part-head"><div><div class="eyebrow">Part II</div><h1>Aerodynamics and flight</h1></div></div>
+    <p class="lede">The air's load on the lifting surfaces, the motion it drives, and what the Design view and a run can and cannot say about stability.</p>
+  </div>
+  <div class="guide">
+    <div class="card" id="guide-strips">
       <h2>The air's load, strip by strip</h2>
       <p>At each Gauss point <span class="m" data-tex="u">u</span> along the span, a strip has its quarter-chord point <span class="m" data-tex="x(u,\tfrac14)">x</span>, chord vector <span class="m" data-tex="c=x(u,1)-x(u,0)">c</span>, span tangent <span class="m" data-tex="s=x_u">s</span> and normal <span class="m" data-tex="n=s\times c/|s\times c|">n</span>. It moves at <span class="m" data-tex="v=V+\omega\times(x-c_m)">v</span>; <span class="m" data-tex="v_p">v_p</span> is the part normal to the span, and</p>
-      <div class="eqn"><div class="eq" data-tex="\sin\alpha=-\frac{v_p\cdot n}{|v_p|},\qquad c_l=a\,(\sin\alpha+\alpha_0+\tau\delta),\qquad a=\frac{a_0}{1+a_0/(\pi A)},"></div><span class="no">(4)</span></div>
+      <div class="eqn"><div class="eq" data-tex="\sin\alpha=-\frac{v_p\cdot n}{|v_p|},\qquad c_l=a\,(\sin\alpha+\kappa_0+\tau\delta),\qquad a=\frac{a_0}{1+a_0/(\pi A)},"></div><span class="no">(4)</span></div>
       <div class="eqn"><div class="eq" data-tex="dF=\tfrac{\rho}{2}\,c\,|v_p|\Bigl(c_l\,v_p\times\frac{s}{|s|}-\Bigl(c_{d0}+\frac{c_l^2}{\pi e A}\Bigr)v_p\Bigr)\,|s|\,du."></div><span class="no">(5)</span></div>
+      <p>Here <span class="m" data-tex="\alpha">α</span> is the angle of attack of the strip, and <span class="m" data-tex="\kappa_0">κ₀</span> is the wing's lift offset: a number added to <span class="m" data-tex="\sin\alpha">sin α</span>, positive for a cambered section, and zero for the tailplane and the fin. It is the entry the program calls <code>zero_lift_angle</code>, but it is not that angle. With the control neutral the lift of a wing strip vanishes at <span class="m" data-tex="\alpha=-\arcsin\kappa_0">α = −asin κ₀</span>, which is −2.01° for the default 0.035. The program's name is kept in the connector and the value is sent unchanged; only the page's label and symbol differ.</p>
       <p>Figure 4 shows one strip from its side: the angle of attack is the angle between the chord and the strip's own velocity, the lift is perpendicular to that velocity and the drag is along it.</p>
       <figure class="fig">
         <svg id="fig-section" role="img" aria-label="A strip seen from its side with its velocity, normal, lift and drag"></svg>
         <div class="fig-ctl"><label for="fig-section-a">α (degrees)</label><input type="range" id="fig-section-a" min="-6" max="14" step="0.5" value="4"></div>
         <div class="fig-ctl"><span class="readout" id="fig-section-read"></span></div>
-        <figcaption><b>Figure 4 (live).</b> A strip of the wing seen from its side, moving to the left at <span class="m" data-tex="v_p">v_p</span>, so that the air reaches it from the left. The angle of attack <span class="m" data-tex="\alpha">α</span> lies between <span class="m" data-tex="v_p">v_p</span> and the chord, and the normal <span class="m" data-tex="n">n</span> leans back with the chord. Lift is perpendicular to <span class="m" data-tex="v_p">v_p</span> and drag lies along <span class="m" data-tex="-v_p">−v_p</span>, drawn ten times longer. The coefficients are the wing's own (4). The model is linear in <span class="m" data-tex="\sin\alpha">sin α</span> and has no stall, so the lift keeps growing past the angles at which a real wing stalls.</figcaption>
+        <figcaption><b>Figure 4</b> <span class="badge preview">browser preview</span> A strip of the wing seen from its side, moving to the left at <span class="m" data-tex="v_p">v_p</span>, so that the air reaches it from the left. The angle of attack <span class="m" data-tex="\alpha">α</span> lies between <span class="m" data-tex="v_p">v_p</span> and the chord, and the normal <span class="m" data-tex="n">n</span> leans back with the chord. Lift is perpendicular to <span class="m" data-tex="v_p">v_p</span> and drag lies along <span class="m" data-tex="-v_p">−v_p</span>, drawn ten times longer. The coefficients are the wing's own (4), with the draft's <span class="m" data-tex="\kappa_0">κ₀</span>. The model is linear in <span class="m" data-tex="\sin\alpha">sin α</span> and has no stall, so the lift keeps growing past the angles at which a real wing stalls.</figcaption>
       </figure>
-      <p>The aspect ratio <span class="m" data-tex="A=b^2/S">A</span> of each surface comes from its own span and area. Because <span class="m" data-tex="v">v</span> includes <span class="m" data-tex="\omega\times r">ω × r</span>, the damping in roll, pitch and yaw comes out of the integral: no stability derivative is typed in anywhere. Summed along the span, the strips give the loading of Figure 5.</p>
+      <p>The aspect ratio <span class="m" data-tex="A=b^2/S">A</span> of each surface comes from its own span and area. Because <span class="m" data-tex="v">v</span> includes <span class="m" data-tex="\omega\times r">ω × r</span>, the loads that depend on the turning rate come out of the same integral: no stability derivative is typed in anywhere. Whether a motion dies away is then a property of a run, not an input. Summed along the span, the strips give the loading of Figure 5.</p>
       <figure class="fig">
         <svg id="fig-strips" role="img" aria-label="The strips of the wing and tailplane, and the lift per unit span"></svg>
-        <figcaption><b>Figure 5 (live).</b> Above, the strips of the wing and the tailplane at their Gauss points: each chord, from the leading to the trailing edge, and its quarter-chord point, where the strip's force acts. Below, the lift per unit span at the start of the flight, at the speed of Fly and level, with the elliptic loading of the same total lift (dashed). The elliptic loading has the least induced drag.</figcaption>
-      </figure>
-    </div>
-    <div class="card">
-      <h2>The flight is a Lagrangian with virtual work</h2>
-      <p>The aircraft is one rigid body: the displacement <span class="m" data-tex="u(t)">u</span> of its centre of mass and the Euler parameters <span class="m" data-tex="(\eta,\varepsilon)(t)">(η, ε)</span> of its rotation. Gravity has a potential; lift, drag and thrust have none, so they enter by the principle of Lagrange and d'Alembert:</p>
-      <div class="eqn"><div class="eq" data-tex="\delta\!\int_0^T\!\bigl(T-V\bigr)\,dt+\int_0^T\!\bigl(F\cdot\delta u+M\cdot\delta\theta\bigr)\,dt=0,\qquad Q_k=F\cdot\frac{\partial v_u}{\partial v_k}+M\cdot\frac{\partial\omega}{\partial v_k}."></div><span class="no">(6)</span></div>
-      <p>Figure 6 draws these loads at the start of a flight. They are not in balance there, and their sum and their moment about the centre of mass set the aircraft moving.</p>
-      <figure class="fig">
-        <svg id="fig-forces" role="img" aria-label="The loads on the aircraft at the start of the flight"></svg>
-        <div class="fig-ctl"><span class="readout" id="fig-forces-read"></span></div>
-        <figcaption><b>Figure 6 (live).</b> The loads in the aircraft's plane of symmetry at the trimmed start of the flight, by the page's own trim (17)–(19): the weight at the centre of mass, the thrust at the engine, each surface's strips added into one force at the centre of its lift, and the fuselage's drag. All arrows are to one scale. The axes <span class="m" data-tex="x_b, z_b">x_b, z_b</span> are the body's own; the program turns the load from them into the ground's axes before (6).</figcaption>
-      </figure>
-      <p>The airspeed and turning rate in the body's axes, and the load itself, are unknowns of their own, each with its law, so that the load is evaluated once per instant (Figure 7). The engine supplies the energy the drag takes:</p>
-      <div class="eqn"><div class="eq" data-tex="E(t)-E(0)=\int_0^t\bigl(F\cdot v+M\cdot\omega\bigr)\,dt,"></div><span class="no">(7)</span></div>
-      <figure class="fig">
-        <svg id="fig-flow" role="img" aria-label="The unknowns and laws solved at each instant"></svg>
-        <figcaption><b>Figure 7.</b> What is solved at each instant. The rigid body's unknowns give the airspeed and the turning rate, each by its own law. These give the load by (5), and the load's generalized force enters the motion law by (6). Newton's method solves all of them together at every instant: BDF(2) after a first DIRK(2) step and a BDF(1) step. The energy balance (7) is checked afterwards, at every recorded instant.</figcaption>
-      </figure>
-    </div>
-    <div class="card">
-      <h2>Using the page</h2>
-      <ol>
-        <li><b>Design</b>: pick a patch and a projection. Drag an orange control point; with Mirror on, its partner on the other side follows. Type exact values in the fields under the drawing. The ledger on the right updates as you drag.</li>
-        <li><b>Fly</b>: set the speed, the thrust and the pulses. Run checks every value against the program's declaration and starts the program on the machine.</li>
-        <li><b>Results</b>: the latest run, or the run recorded in this page. Play the flight, drag the camera, and read the height, the speed, the angle of attack and the energy balance.</li>
-      </ol>
-      <p class="small">The page reaches the machine through the Rotorcraft connector in claude.ai Settings → Connectors. Without it, Design, the Guide and the recorded run still work.</p>
-    </div>
-    <div class="card">
-      <h2>Terms</h2>
-      <dl class="gloss">
-        <dt>Control point</dt><dd>A point that pulls the surface toward itself (Figure 1); the surface passes through the end points and near the others. Its weight sets how strongly it pulls (Figure 2).</dd>
-        <dt>Neutral point</dt><dd>The point along x about which the aircraft's pitching moment does not change with the angle of attack. The centre of mass must lie ahead of it for the aircraft to be stable in pitch.</dd>
-        <dt>Static margin</dt><dd>The distance from the centre of mass back to the neutral point, divided by the wing's mean chord S/b (Figure 8). Positive is stable; 5 to 20 per cent is usual.</dd>
-      </dl>
-      <figure class="fig">
-        <svg id="fig-margin" role="img" aria-label="The centre of mass, the neutral point and the static margin along the wing's root chord"></svg>
-        <figcaption><b>Figure 8 (live).</b> The centre of mass and the neutral point of the current design along x, nose to the left, over the wing's root chord.</figcaption>
-      </figure>
-      <dl class="gloss">
-        <dt>Phugoid</dt><dd>The slow exchange of speed for height of an aircraft disturbed from steady flight (Figure 9). Lanchester's estimate of its period is π√2·V/g, from energy alone, with the lift taken as proportional to the square of the speed.</dd>
-      </dl>
-      <figure class="fig">
-        <svg id="fig-phugoid" role="img" aria-label="Height and speed over the run shown in Results"></svg>
-        <div class="fig-ctl"><span class="readout" id="fig-phugoid-read"></span></div>
-        <figcaption><b>Figure 9 (live).</b> The height (solid) and the speed (dashed) of the run shown in Results, each on its own scale. The speed is lowest near the tops and highest near the bottoms: the aircraft trades one for the other.</figcaption>
+        <figcaption><b>Figure 5</b> <span class="badge preview">browser preview</span> Above, the strips of the wing and the tailplane at their Gauss points: each chord, from the leading to the trailing edge, and its quarter-chord point, where the strip's force acts. Below, the lift per unit span at the trimmed start of the flight, by the page's own trim, with the elliptic loading of the same total lift (dashed). For a planar wing of a given span and lift, lifting-line theory gives the elliptic loading the least induced drag. It is drawn for reference only: the strips are independent, and the model solves no circulation along the span.</figcaption>
       </figure>
       <dl class="gloss">
         <dt>Elevator, ailerons, rudder</dt><dd>The controls of pitch, roll and yaw. Here each changes the lift coefficient of its surface by aτδ, on opposite sides for the ailerons.</dd>
       </dl>
     </div>
+    <div class="card" id="guide-flight">
+      <h2>The flight is a Lagrangian with virtual work</h2>
+      <p>The aircraft is one rigid body: the displacement <span class="m" data-tex="u(t)">u</span> of its centre of mass and the Euler parameters <span class="m" data-tex="(\eta,\varepsilon)(t)">(η, ε)</span> of its rotation. Gravity has a potential; lift, drag and thrust have none, so they enter by the principle of Lagrange and d'Alembert:</p>
+      <div class="eqn"><div class="eq" data-tex="\delta\!\int_0^T\!\bigl(T-V\bigr)\,dt+\int_0^T\!\bigl(F\cdot\delta u+M\cdot\delta\theta\bigr)\,dt=0,\qquad Q_k=F\cdot\frac{\partial v_u}{\partial v_k}+M\cdot\frac{\partial\omega}{\partial v_k}."></div><span class="no">(6)</span></div>
+      <p>Figure 6 draws these loads at the trimmed start of a flight. They balance there: their sum and their moment about the centre of mass vanish, which is what the trim (17)–(19) asks. The page finds the trim of its own copy of the model by the same three laws.</p>
+      <figure class="fig">
+        <svg id="fig-forces" role="img" aria-label="The loads on the aircraft at the start of the flight"></svg>
+        <div class="fig-ctl"><span class="readout" id="fig-forces-read"></span></div>
+        <figcaption><b>Figure 6</b> <span class="badge preview">browser preview</span> The loads in the aircraft's plane of symmetry at the trimmed start of the flight, by the page's own trim (17)–(19): the weight at the centre of mass, the thrust at the engine, each surface's strips added into one force at the centre of its lift, and the fuselage's drag. All arrows are to one scale. The axes <span class="m" data-tex="x_b, z_b">x_b, z_b</span> are the body's own, x forward and z up, with y to port; a positive pitching moment about y turns the nose down. The program turns the load from them into the ground's axes before (6).</figcaption>
+      </figure>
+      <p>The airspeed and turning rate in the body's axes, and the load itself, are unknowns of their own, each with its law. The load's expression is therefore written once, as the laws (13) and (14), and the motion rows read it through <span class="m" data-tex="F">F</span> and <span class="m" data-tex="M">M</span> instead of repeating it (Figure 7). Written once is not evaluated once: at every instant Newton's method evaluates all the residuals, and their linearization, at each of its iterations, and a DIRK step does so at each of its stages.</p>
+      <p>The work of the load changes the energy <span class="m" data-tex="E=T+V">E = T + V</span> of the body:</p>
+      <div class="eqn"><div class="eq" data-tex="E(t)-E(0)=\int_0^t\bigl(F\cdot v+M\cdot\omega\bigr)\,dt,"></div><span class="no">(7)</span></div>
+      <p>where the load is the air's and the engine's together. The program does not solve for (7). After the march it evaluates both sides and reports how far apart they are; Results plots them and their difference.</p>
+      <figure class="fig">
+        <svg id="fig-flow" role="img" aria-label="The unknowns and laws solved at each instant"></svg>
+        <figcaption><b>Figure 7</b> <span class="badge">illustration</span> What is solved at each instant. The rigid body's unknowns give the airspeed and the turning rate, each by its own law. These give the load by (5), and the load's generalized force enters the motion law by (6). Newton's method iterates on all of them together at every instant: BDF(2) after a first DIRK(2) step and a BDF(1) step. The energy balance (7) stands apart: it is reported after the march.</figcaption>
+      </figure>
+    </div>
+    <div class="card" id="guide-static">
+      <h2>Longitudinal static stability</h2>
+      <p>The Design view reports one measure of stability, and it is a static one. In the axes of the page, x forward, y to port and z up, a positive pitching moment <span class="m" data-tex="M_y">M_y</span> about the centre of mass turns the nose down. At one operating point, the speed of Fly with no turning rate and the controls neutral, the page changes the angle of attack by ±0.01 rad and takes the central differences of the normal force <span class="m" data-tex="F_z">F_z</span> and of <span class="m" data-tex="M_y">M_y</span>:</p>
+      <div class="eqn"><div class="eq" data-tex="x_{np}=x_{cm}-\frac{\partial M_y/\partial\alpha}{\partial F_z/\partial\alpha},\qquad \text{static margin}=\frac{x_{cm}-x_{np}}{S/b}."></div></div>
+      <dl class="gloss">
+        <dt>Neutral point</dt><dd>The point along x about which the aircraft's pitching moment does not change with the angle of attack.</dd>
+        <dt>Static margin</dt><dd>The distance from the neutral point forward to the centre of mass, divided by the wing's mean chord S/b (Figure 8). It is positive when the centre of mass lies ahead of the neutral point. Then, with the normal force growing with the angle of attack, <span class="m" data-tex="\partial M_y/\partial\alpha>0">∂M_y/∂α &gt; 0</span> in these axes: a nose-down moment that grows with the angle of attack. This is the condition written <span class="m" data-tex="C_{m\alpha}<0">C_mα &lt; 0</span> in the usual convention, where y points to starboard.</dd>
+        <dt>Static and dynamic stability</dt><dd>A positive static margin states the initial tendency after a small change of the angle of attack, at that operating point. It does not state that the motion which follows dies away. That is dynamic stability, a property of the response in time, and an aircraft of positive static stability can still have an oscillation that grows. The FAA's <i>Pilot's Handbook of Aeronautical Knowledge</i> (FAA-H-8083-25, on the aerodynamics of flight) draws the same distinction. The page therefore concludes nothing about damping from the margin: fly the draft and read the run.</dd>
+      </dl>
+      <figure class="fig">
+        <svg id="fig-margin" role="img" aria-label="The centre of mass, the neutral point and the static margin along the wing's root chord"></svg>
+        <figcaption><b>Figure 8</b> <span class="badge preview">browser preview</span> The centre of mass and the neutral point of the current draft along x, nose to the left, over the wing's root chord.</figcaption>
+      </figure>
+    </div>
+    <div class="card" id="guide-run">
+      <h2>Reading a run</h2>
+      <p>What the aircraft does after the first instant is known only from a run. Figure 9 draws the height and the speed of the result selected in Results; the same result is replayed and plotted there with its saved setup.</p>
+      <dl class="gloss">
+        <dt>Phugoid</dt><dd>The slow exchange of speed for height of an aircraft disturbed from steady flight. Lanchester's estimate of its period is π√2·V/g, from energy alone, with the lift taken as proportional to the square of the speed. It is quoted under the figure for comparison, not as a property of this model.</dd>
+      </dl>
+      <figure class="fig">
+        <svg id="fig-phugoid" role="img" aria-label="Height and speed over the result shown in Results"></svg>
+        <div class="fig-ctl"><span class="readout" id="fig-phugoid-read"></span></div>
+        <figcaption><b>Figure 9</b> <span class="badge solver">solver result</span> The height (solid) and the speed (dashed) of the result selected in Results, each on its own scale. The marks are the tops of the height that the page finds after t = 2 s, and the period quoted is the mean spacing of those tops.</figcaption>
+      </figure>
+    </div>
   </div>
-  <div class="part">
-    <h1>The equations, as the program solves them</h1>
+
+    </div>
+    <div class="gpart" id="gpanel-equations" role="tabpanel" aria-labelledby="gtab-equations" hidden>
+  <div class="part" id="guide-equations">
+    <div class="part-head"><div><div class="eyebrow">Part III</div><h1>Equations and implementation</h1></div></div>
     <p class="lede">The flight is one rigid body, written as differential equations of the first order and algebraic laws: 36 unknowns at each instant and 36 equations to match. They are read from <code>mechanism % body</code> and <code>mechanism % virtual_work</code> in <code>multibody_dynamics.f90</code>, and from the laws of <code>flight_dynamics.f90</code>.</p>
   </div>
   <div class="guide">
-    <div class="card">
+    <div class="card" id="guide-unknowns">
       <h2>The unknowns</h2>
       <div class="scroll"><table class="t left">
         <thead><tr><th>Symbol</th><th>Count</th><th>Meaning</th></tr></thead>
@@ -385,10 +512,10 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
       </table></div>
       <figure class="fig">
         <svg id="fig-incidence" role="img" aria-label="Which group of laws reads which group of unknowns"></svg>
-        <figcaption><b>Figure 10.</b> Which law reads which unknown. A row is a group of laws and a column a group of unknowns, each with its count. A filled cell means the laws of the row read the unknowns of the column, and a dark cell marks the unknowns the row determines. The rows and the columns both add up to 36. The diagonal is dark except at the norm (dashed): its rows read only <span class="m" data-tex="q,v,a">q, v, a</span>, and the reactions <span class="m" data-tex="\lambda,\mu,\nu">λ, μ, ν</span> are fixed through the rows that read them, as a pressure is fixed by the divergence it keeps at zero. Newton's method solves the whole square together at each instant.</figcaption>
+        <figcaption><b>Figure 10</b> <span class="badge">illustration</span> Which law reads which unknown. A row is a group of laws and a column a group of unknowns, each with its count. A filled cell means the laws of the row read the unknowns of the column, and a dark cell marks the unknowns the row determines. The rows and the columns both add up to 36. The diagonal is dark except at the norm (dashed): its rows read only <span class="m" data-tex="q,v,a">q, v, a</span>, and the reactions <span class="m" data-tex="\lambda,\mu,\nu">λ, μ, ν</span> are fixed through the rows that read them, as a pressure is fixed by the divergence it keeps at zero. Newton's method solves the whole square together at each instant.</figcaption>
       </figure>
     </div>
-    <div class="card">
+    <div class="card" id="guide-differential">
       <h2>The differential equations</h2>
       <p>The states are <span class="m" data-tex="q">q</span> and <span class="m" data-tex="v">v</span>, fourteen in all. For each <span class="m" data-tex="k=1,\dots,7">k = 1, …, 7</span>:</p>
       <div class="eqn"><div class="eq" data-tex="W_k\,(\dot q_k-v_k)+G_k\,\mu=0,"></div><span class="no">(8) kinematics</span></div>
@@ -404,7 +531,7 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
       </ul>
       <p>The rate <span class="m" data-tex="\tfrac{d}{dt}\,\partial L/\partial v_k">d/dt ∂L/∂v_k</span> is expanded in the accelerations <span class="m" data-tex="a">a</span>, so the motion rows are algebraic in <span class="m" data-tex="a">a</span>.</p>
     </div>
-    <div class="card">
+    <div class="card" id="guide-algebraic">
       <h2>The algebraic laws</h2>
       <p>Fifteen rows. First the norm of the Euler parameters, at three levels, which removes the index of the constraint:</p>
       <div class="eqn"><div class="eq" data-tex="c=0,\qquad \dot c=G\cdot v=0,\qquad \ddot c=0."></div><span class="no">(11) norm</span></div>
@@ -416,7 +543,7 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
       <p>Here <span class="m" data-tex="dF">dF</span> is the strip load (5), and the controls are the pulses</p>
       <div class="eqn"><div class="eq" data-tex="\delta(t)=A\,\sin^2\!\Bigl(\frac{\pi\,(t-t_0)}{\ell}\Bigr)\quad\text{on }[t_0,\,t_0+\ell],\ \text{zero elsewhere}."></div><span class="no">(15)</span></div>
     </div>
-    <div class="card">
+    <div class="card" id="guide-initial">
       <h2>The initial data and the classical form</h2>
       <p>Sixteen conditions at <span class="m" data-tex="t=0">t = 0</span>:</p>
       <div class="eqn"><div class="eq" data-tex="u=0,\quad \eta=\cos\tfrac{\theta_0}{2},\quad \varepsilon=\bigl(0,-\sin\tfrac{\theta_0}{2},0\bigr),\qquad v_u=(V_0,0,0),\quad v_\eta=0,\quad v_\varepsilon=0,\qquad \mu=\nu=0,"></div><span class="no">(16)</span></div>
@@ -427,7 +554,7 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
       <div class="eqn"><div class="eq" data-tex="\dot\eta=-\tfrac12\,\varepsilon\cdot\Omega,\qquad \dot\varepsilon=\tfrac12\,(\eta\,\Omega+\varepsilon\times\Omega)."></div><span class="no">attitude (4)</span></div>
       <p>The rotation rows are Euler's equations in the body's axes.</p>
     </div>
-    <div class="card span">
+    <div class="card span" id="guide-trim">
       <h2>The trim, as an optimization</h2>
       <p>The flight starts from the state in which nothing accelerates. The program does not guess it. It finds it by the same machinery as any design: a Lagrangian with an objective and laws, made stationary by the design iteration. The design is three numbers, <span class="m" data-tex="s=(\theta_0,\ \delta_0,\ T)">s = (θ₀, δ₀, T)</span>: the pitch of the start (16), a constant elevator deflection added to the pulse (15), and the thrust. The Lagrangian lives on the first two steps of the flight, an interval of length <span class="m" data-tex="\Delta">Δ</span>:</p>
       <div class="eqn"><div class="eq" data-tex="\mathcal L_{\text{trim}}(s)=T+\pi\cdot c(s)+\mu\cdot b(s)+\int_0^{\Delta}\!\bigl(L+W_{\text{load}}\bigr)\,dt+\lambda\cdot(\text{laws (8) to (16)}),"></div><span class="no">(17)</span></div>
@@ -446,16 +573,46 @@ table.t.left th, table.t.left td { text-align: left; vertical-align: top; }
           <tr><td>4</td><td>−0.515089</td><td>2.873118</td><td>732.2830</td><td>2.5 × 10⁻¹⁴</td></tr>
         </tbody>
       </table></div>
-      <p>The violation squares at every iterate. That is Newton's method: with three laws in three designs, each step solves the linearized laws exactly. The multipliers are <span class="m" data-tex="\pi=(-612.9,\ -26.7,\ 9.94)">π = (−612.9, −26.7, 9.94)</span>, and <span class="m" data-tex="-\pi_k">−π_k</span> is the rate at which the thrust grows when the k-th law asks for one unit of its acceleration instead of zero. The first is close to <span class="m" data-tex="-m=-611.5\ \mathrm{kg}">−m = −611.5 kg</span>, as it should be: one more newton of thrust buys <span class="m" data-tex="1/m">1/m</span> of forward acceleration, and the rest is the thrust's share in the lift and the moment through the engine's offset. The page solves the same three laws with its own model, by Newton's method, and shows the result under Design and in Figure 6. Flown for 60 s from the trim, the program holds the height and the speed, and the energy changes by 4 × 10⁻⁶ J.</p>
+      <p>The violation squares at every iterate. That is Newton's method: with three laws in three designs, each step solves the linearized laws exactly. The multipliers are <span class="m" data-tex="\pi=(-612.9,\ -26.7,\ 9.94)">π = (−612.9, −26.7, 9.94)</span>, and <span class="m" data-tex="-\pi_k">−π_k</span> is the rate at which the thrust grows when the k-th law asks for one unit of its acceleration instead of zero. The first is close to <span class="m" data-tex="-m=-611.5\ \mathrm{kg}">−m = −611.5 kg</span>, as it should be: one more newton of thrust buys <span class="m" data-tex="1/m">1/m</span> of forward acceleration, and the rest is the thrust's share in the lift and the moment through the engine's offset. The bounds are not active, so <span class="m" data-tex="\mu=0">μ = 0</span>. The page solves the same three laws with its own copy of the model, by Newton's method, and shows the result in Design's card of the start and in Figure 6. Flown for 60 s from the trim, the program holds the height and the speed, and the energy changes by 4 × 10⁻⁶ J.</p>
       <p>Two honest remarks. First, three laws in three designs leave a single feasible point, so the objective <span class="m" data-tex="T">T</span> selects nothing yet. It starts to choose once a fourth design is free, the speed or the angle of climb: then the trim is the cheapest of many steady flights. Second, the angle of attack is not bounded. At this trim it is −0.515°, far from the stall.</p>
     </div>
-    <div class="card span">
+    <div class="card span" id="guide-remarks">
       <h2>Three remarks that connect the pieces</h2>
       <ol>
-        <li><b>Potential against virtual work.</b> Gravity has a potential, so it enters through <span class="m" data-tex="L">L</span>. Lift, drag and thrust have none, so they enter only through <span class="m" data-tex="Q">Q</span>. That one difference is why the library needed <code>mechanism % virtual_work</code>, and it is why the energy is not conserved but balanced by the load's work (7).</li>
+        <li><b>Potential against virtual work.</b> Gravity has a potential, so it enters through <span class="m" data-tex="L">L</span>. Lift, drag and thrust have none, so they enter only through <span class="m" data-tex="Q">Q</span>. That one difference is why the library needed <code>mechanism % virtual_work</code>, and it is why the energy is not conserved but changed by the load's work (7).</li>
         <li><b>Unknowns, not formulas.</b> <span class="m" data-tex="V">V</span>, <span class="m" data-tex="\Omega">Ω</span>, <span class="m" data-tex="F">F</span> and <span class="m" data-tex="M">M</span> are unknowns with laws of their own, not substituted formulas. Substituting them made the expression tree copy the body's rotation into every strip: 5.6 GB and 25 s for ten steps. As unknowns, the same physics takes 0.44 s with the same digits.</li>
         <li><b>Euler parameters, not Euler angles.</b> The rotation has no singularity at 90 degrees of pitch. The price is one constraint, <span class="m" data-tex="c=0">c = 0</span>, held at three levels (11) with its three reactions <span class="m" data-tex="\lambda,\mu,\nu">λ, μ, ν</span>.</li>
       </ol>
+    </div>
+    <div class="card" id="guide-records">
+      <h2>What the program records</h2>
+      <p>A result is the program's records, as the Rotorcraft connector returns them. Results shows nothing else as a solver result.</p>
+      <div class="scroll"><table class="t left">
+        <thead><tr><th>Record</th><th>Holds</th></tr></thead>
+        <tbody>
+          <tr><td><code>setup</code></td><td>every entry of the setup as the program received it</td></tr>
+          <tr><td><code>aircraft</code></td><td>the mass, the centre of mass, the inertia, and each surface's area, span and lift slope</td></tr>
+          <tr><td><code>instant</code></td><td>at each recorded instant: <code>t</code>; <code>place</code>, the centre of mass in the ground's axes; <code>euler</code>, the Euler parameters; <code>speed</code>, |V|; <code>alpha</code>, which is −V<sub>z</sub>/|V| in the body's axes and has no unit; <code>energy</code>, E; <code>power</code>, F·v + M·ω</td></tr>
+          <tr><td><code>balance</code></td><td>the energy change, the work of the load and the largest difference between them during the march</td></tr>
+        </tbody>
+      </table></div>
+      <p>Two quantities are not in the records, and the page does not make them up.</p>
+      <ul>
+        <li><b>The aircraft's angle of attack.</b> With x forward, y to port and z up it is <span class="m" data-tex="\alpha=\operatorname{atan2}(-V_z,\,V_x)">α = atan2(−V_z, V_x)</span>. The record <code>alpha</code> is <span class="m" data-tex="-V_z/|V|">−V_z/|V|</span>: the sine of that angle only when the sideslip <span class="m" data-tex="V_y">V_y</span> is zero, and never the angle itself. Since <span class="m" data-tex="V_x">V_x</span> and <span class="m" data-tex="V_y">V_y</span> are not recorded, Results plots the recorded quantity under its own name and converts nothing. Should the program record the airspeed in the body's axes, as three numbers named <code>airspeed_body</code> at each instant, the page plots the angle of attack and reports the sideslip angle from it.</li>
+        <li><b>The work of the load at each instant.</b> The program records the power at each instant and the work at the end only. Results rebuilds the curve of the work from the recorded power by the trapezoid rule, and says how its end compares with the program's own figure. Where a result is recorded at a stride of the solver's steps, the two differ, and the page says so. Should the program record a series named <code>work</code>, the page plots that instead.</li>
+      </ul>
+    </div>
+    <div class="card" id="guide-using">
+      <h2>Using the page</h2>
+      <ol>
+        <li><b>Design</b>: pick a patch and a projection. Drag an orange control point; with Mirror on, its partner on the other side follows. Type exact values in the fields under the drawing. The ledger on the right is a browser preview and updates as you drag.</li>
+        <li><b>Fly</b>: set the speed, the thrust and the pulses. Design and Fly together are the draft. Run is offered once every value of the draft passes the program's declaration; it sends the draft to the machine.</li>
+        <li><b>Results</b>: one result with the setup saved with it, either the one recorded in this page or a flight run retrieved from the machine by its ID. The page says where the draft differs from that setup, and remembers the result you chose when the page is opened again in this browser.</li>
+      </ol>
+      <p class="small">The page reaches the machine through the Rotorcraft connector in claude.ai Settings → Connectors. Without it, Design, the Guide and the recorded result still work. A run of another application on the machine is neither shown nor stopped by this page.</p>
+    </div>
+  </div>
+    </div>
     </div>
   </div>
 </section>
@@ -475,6 +632,26 @@ const G = 9.81;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = (v, d = 3) => (Math.abs(v) < 1e-12 ? 0 : v).toFixed(d);
 const sig = (v, p = 4) => { if (!isFinite(v)) return '—'; if (v === 0) return '0'; const a = Math.abs(v); return a >= 1e5 || a < 1e-3 ? v.toExponential(p - 1) : (+v.toPrecision(p)).toString(); };
+
+// ---------------------------------------------------------------- the embedded setup, parsing and this browser's memory
+const clone = o => JSON.parse(JSON.stringify(o));
+const deepFreeze = o => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.values(o).forEach(deepFreeze); Object.freeze(o); } return o; };
+// the declaration embedded in the page never changes, whatever the connector declares later
+const EMBEDDED_DECL = deepFreeze(JSON.parse(byId('declaration').textContent));
+const EMBEDDED_SETUP = deepFreeze(Object.fromEntries(EMBEDDED_DECL.entries.map(e => [e.name, clone(e.default)])));
+// the text of a field as a number: empty text is no number, and so is text with anything after the number
+const num = t => { t = String(t == null ? '' : t).trim(); return t === '' ? NaN : Number(t); };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const SUP = { '-': '⁻', '+': '', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+const pow10 = v => { if (!isFinite(v)) return '—'; if (v === 0) return '0'; const [m, e] = v.toExponential(1).split('e'); return m + ' × 10' + String(+e).split('').map(c => SUP[c]).join(''); };
+// a number in plain digits to p significant ones, with a true minus sign
+const plain = (v, p = 7) => !isFinite(v) ? '—' : v === 0 ? '0' : (Math.abs(v) >= 1e-4 && Math.abs(v) < 1e15 ? String(+v.toPrecision(p)) : v.toExponential(Math.max(0, p - 1))).replace('-', '−');
+const signed = (v, d = 0) => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d);
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem('flight-simulator:' + k)); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem('flight-simulator:' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+};
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{5,79}$/;
 
 // ---------------------------------------------------------------- values
 const entryOf = name => DECL.entries.find(e => e.name === name);
@@ -571,9 +748,9 @@ function skin(pt, rho, acc) {
 function aircraftOf(v) {
   const a0 = v.section_slope;
   const surfaces = [
-    { name: 'wing', sh: sheetOf(v.wing), rho: v.wing_density, control: 2, tau: 0.15, alpha0: v.zero_lift_angle },
-    { name: 'tailplane', sh: sheetOf(v.tailplane), rho: v.tail_density, control: 1, tau: 0.5, alpha0: 0 },
-    { name: 'fin', sh: sheetOf(v.fin), rho: v.tail_density, control: 3, tau: 0.5, alpha0: 0 },
+    { name: 'wing', sh: sheetOf(v.wing), rho: v.wing_density, control: 2, tau: 0.15, kappa0: v.zero_lift_angle },
+    { name: 'tailplane', sh: sheetOf(v.tailplane), rho: v.tail_density, control: 1, tau: 0.5, kappa0: 0 },
+    { name: 'fin', sh: sheetOf(v.fin), rho: v.tail_density, control: 3, tau: 0.5, kappa0: 0 },
   ];
   surfaces.forEach(f => Object.assign(f, surfaceProps(f.sh, a0)));
   const tube = tubeOf(v.fuselage);
@@ -594,7 +771,7 @@ function stripForces(ac, v, V, W, controls) {
       const r = sub(q.place, ac.cm), s = q.s, c = norm(q.chord);
       let n = cross(s, q.chord); n = mul(n, 1 / norm(n));
       const vel = add(V, cross(W, r)), vp = sub(vel, mul(s, dot(s, vel) / dot(s, s))), spd = norm(vp);
-      let cl = -f.slope * dot(n, vp) / spd + f.slope * f.alpha0;
+      let cl = -f.slope * dot(n, vp) / spd + f.slope * f.kappa0;
       const side = f.control === 2 ? Math.sign(q.place[1]) || 1 : 1;
       cl += f.slope * f.tau * side * (controls[f.control - 1] || 0);
       const lifted = cross(vp, mul(s, 1 / norm(s)));
@@ -612,39 +789,43 @@ function load(ac, v, V, W, controls) {
   stripForces(ac, v, V, W, controls).forEach(e => { F = add(F, e.dF); M = add(M, cross(e.r, e.dF)); });
   return { F, M };
 }
-// the trim of the page's model: the pitch th, the elevator de and the thrust T
-// of steady level flight at the speed stated, by Newton's method on the three
-// laws the program states, the forces along x and z and the pitching moment
-let trimMemo = { key: null, value: null };
+// the trim of the page's model, as the program states it: the pitch th of the
+// start, the elevator's constant deflection de and the thrust T of level flight at
+// the speed stated, the forces along the ground's x and z and the pitching moment
+// zero, by Newton's method from (0, 0, the thrust stated)
+let trimMemo = { key: null, ac: null, value: null };
 function trimOf(ac, v) {
   const key = JSON.stringify(v);
   if (trimMemo.key === key && trimMemo.ac === ac) return trimMemo.value;
   const V0 = v.speed, W = ac.mass * G;
-  const laws = s => { const [th, de, T] = s, ld = load(ac, v, [V0 * Math.cos(th), 0, -V0 * Math.sin(th)], [0, 0, 0], [de, 0, 0, T]);
+  const laws = q => { const [th, de, T] = q, ld = load(ac, v, [V0 * Math.cos(th), 0, -V0 * Math.sin(th)], [0, 0, 0], [de, 0, 0, T]);
     return [ld.F[0] * Math.cos(th) - ld.F[2] * Math.sin(th), ld.F[0] * Math.sin(th) + ld.F[2] * Math.cos(th) - W, ld.M[1]]; };
-  const det = M => M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
-  let s = [0, 0, v.thrust], f = laws(s), k = 0;
-  for (; k < 20 && Math.hypot(...f) > 1e-8 * W; k++) {
+  const det3 = M => M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+  let q = [0, 0, v.thrust], f = laws(q);
+  for (let k = 0; k < 20 && Math.hypot(...f) > 1e-8 * W; k++) {
     const h = [1e-6, 1e-6, 1e-3], J = [[], [], []];
-    for (let j = 0; j < 3; j++) { const t = s.slice(); t[j] += h[j]; const g = laws(t); for (let i = 0; i < 3; i++) J[i][j] = (g[i] - f[i]) / h[j]; }
-    const D = det(J);
+    for (let j = 0; j < 3; j++) { const t = q.slice(); t[j] += h[j]; const g = laws(t); for (let i = 0; i < 3; i++) J[i][j] = (g[i] - f[i]) / h[j]; }
+    const D = det3(J);
     if (!(Math.abs(D) > 0)) break;
-    s = s.map((x, j) => x + det(J.map((row, i) => row.map((y, c) => c === j ? -f[i] : y))) / D);
-    f = laws(s);
+    q = q.map((x, j) => x + det3(J.map((row, i) => row.map((y, c) => c === j ? -f[i] : y))) / D);
+    f = laws(q);
   }
-  const value = { pitch: s[0], elevator: s[1], thrust: s[2], residual: Math.hypot(...f) / W, met: Math.hypot(...f) <= 1e-8 * W,
-    airspeed: [V0 * Math.cos(s[0]), 0, -V0 * Math.sin(s[0])], controls: [s[1], 0, 0, s[2]] };
+  const met = Math.hypot(...f) <= 1e-8 * W && isFinite(q[0] + q[1] + q[2]);
+  const value = { pitch: q[0], elevator: q[1], thrust: q[2], sums: f, met,
+    airspeed: [V0 * Math.cos(q[0]), 0, -V0 * Math.sin(q[0])], controls: [q[1], 0, 0, q[2]] };
   trimMemo = { key, ac, value };
   return value;
 }
 function stability(ac, v) {
-  // the rates of the lift and the pitching moment in the angle of attack, about the trim
-  const V0 = v.speed, d = 0.01, tr = trimOf(ac, v), a0 = tr.met ? tr.pitch : 0;
-  const at = a => load(ac, v, [V0 * Math.cos(a), 0, -V0 * Math.sin(a)], [0, 0, 0], tr.met ? tr.controls : [0, 0, 0, v.thrust]);
-  const p = at(a0 + d), m = at(a0 - d);
-  const dL = (p.F[2] - m.F[2]) / (2 * d), dM = (p.M[1] - m.M[1]) / (2 * d);
-  const xnp = ac.cm[0] - dM / dL, chord = ac.surfaces[0].area / ac.surfaces[0].span;
-  return { xnp, chord, margin: (ac.cm[0] - xnp) / chord };
+  const V0 = v.speed, d = 0.01, at = a => load(ac, v, [V0 * Math.cos(a), 0, -V0 * Math.sin(a)], [0, 0, 0], [0, 0, 0, v.thrust]);
+  const p = at(d), m = at(-d), z = at(0);
+  // dN and dM: how the normal force F_z and the pitching moment M_y about the centre of mass change with the angle of attack
+  const dN = (p.F[2] - m.F[2]) / (2 * d), dM = (p.M[1] - m.M[1]) / (2 * d);
+  const xnp = ac.cm[0] - dM / dN, chord = ac.surfaces[0].area / ac.surfaces[0].span, W = ac.mass * G;
+  // the angular acceleration of the first instant, J^-1 M, the turning rate being zero there
+  const J = ac.J, det = dot(J[0], cross(J[1], J[2])), col = k => J.map(row => row[k]);
+  const wdot = [dot(z.M, cross(col(1), col(2))) / det, dot(col(0), cross(z.M, col(2))) / det, dot(col(0), cross(col(1), z.M)) / det];
+  return { xnp, chord, margin: (ac.cm[0] - xnp) / chord, dN, dM, lw: z.F[2] / W, Fx: z.F[0], Fz: z.F[2] - W, pitch: z.M[1], ax: z.F[0] / ac.mass, az: (z.F[2] - W) / ac.mass, qdot: wdot[1], thrust: v.thrust };
 }
 
 // ---------------------------------------------------------------- the Design view
@@ -742,7 +923,7 @@ function draw() {
     parts.push(`<g><circle cx="${cg[0]}" cy="${cg[1]}" r="9" fill="${css('--surface')}" stroke="${ink}" stroke-width="1.5"/><path d="M${cg[0]},${cg[1]} L${cg[0] + 9},${cg[1]} A9,9 0 0 1 ${cg[0]},${cg[1] + 9} Z M${cg[0]},${cg[1]} L${cg[0] - 9},${cg[1]} A9,9 0 0 1 ${cg[0]},${cg[1] - 9} Z" fill="${ink}"/>` +
       `<text x="${cg[0] + 12}" y="${cg[1] - 10}" fill="${ink}" font-size="12" font-family="var(--display)">centre of mass</text></g>`);
     const ok = ST.margin > 0;
-    parts.push(`<g><path d="M${np[0]},${np[1] - 9} L${np[0] + 8},${np[1] + 6} L${np[0] - 8},${np[1] + 6} Z" fill="none" stroke="${ok ? good : bad}" stroke-width="1.8"/>` +
+    if (isFinite(np[0])) parts.push(`<g><path d="M${np[0]},${np[1] - 9} L${np[0] + 8},${np[1] + 6} L${np[0] - 8},${np[1] + 6} Z" fill="none" stroke="${ok ? good : bad}" stroke-width="1.8"/>` +
       `<text x="${np[0] + 12}" y="${np[1] + 18}" fill="${ok ? good : bad}" font-size="12" font-family="var(--display)">neutral point</text></g>`);
   }
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -800,6 +981,7 @@ svg.addEventListener('pointermove', e => {
       else q[1] = drag.start[i][1];
     }
   }
+  rows.forEach((row, r) => row.forEach((x, c) => { if (x !== drag.start[r][c]) delete raw[cellKey(part, r, c)]; }));
   values[part] = rows; update(false);
 });
 const endDrag = () => { if (drag) { drag = null; update(true); } };
@@ -809,87 +991,32 @@ persp.addEventListener('pointerdown', e => { pdrag = { x: e.clientX, y: e.client
 persp.addEventListener('pointermove', e => { if (!pdrag) return; cam.yaw = pdrag.yaw + (e.clientX - pdrag.x) * 0.01; cam.pitch = Math.max(-1.4, Math.min(1.4, pdrag.pitch + (e.clientY - pdrag.y) * 0.01)); drawPersp(); });
 persp.addEventListener('pointerup', () => { pdrag = null; });
 
-// ---------------------------------------------------------------- the selected point's fields
-function selFields() {
-  const box = byId('sel'), rows = values[part];
-  if (selected >= rows.length) selected = 0;
-  const q = rows[selected];
-  let who, cols;
-  if (part === 'fuselage') { who = `Section <b>${selected + 1}</b> of ${rows.length}, a NURBS circle`; cols = [['x', 0], ['z', 1], ['radius', 2]]; }
-  else { const st = rows.length / 2; who = `Station <b>${Math.floor(selected / 2) + 1}</b> of ${st}, ${selected % 2 ? 'trailing' : 'leading'} edge`; cols = [['x', 0], ['y', 1], ['z', 2], ['weight', 3]]; }
-  box.innerHTML = `<div class="who">${who} · values in m</div>` + cols.map(([n, c]) => `<label>${n}<input id="sel-${n}" type="number" step="0.01" value="${(+q[c]).toFixed(3)}" data-c="${c}"></label>`).join('') +
-    `<button class="btn quiet" id="reset-geo" type="button">Reset geometry</button>`;
-  box.querySelectorAll('input').forEach(inp => inp.addEventListener('change', () => {
-    const v = parseFloat(inp.value); if (!isFinite(v)) return;
-    const c = +inp.dataset.c; const rows2 = JSON.parse(JSON.stringify(values[part]));
-    if (c === 3 && v <= 0) return;
-    if (part === 'fuselage' && c === 2 && v < 0) return;
-    rows2[selected][c] = v;
-    if (part !== 'fuselage' && part !== 'fin' && byId('mirror').checked && c < 3) {
-      const st = rows2.length / 2, s = Math.floor(selected / 2), cc = selected % 2, j = 2 * (st - 1 - s) + cc;
-      if (j !== selected) rows2[j][c] = c === 1 ? -v : v;
-    }
-    values[part] = rows2; update(true);
-  }));
-  byId('reset-geo').addEventListener('click', () => { ['wing', 'tailplane', 'fin', 'fuselage'].forEach(n => { values[n] = JSON.parse(JSON.stringify(entryOf(n).default)); }); update(true); });
+// ---------------------------------------------------------------- the draft's text and its validation
+// The draft is `values`, which holds only values that pass, and `raw`, which holds the text of every field whose text
+// does not pass. A field is drawn from `raw` first, so a rebuilt panel shows what was typed and why it is refused.
+const raw = {};
+const PARTNAME = { wing: 'Wing', tailplane: 'Tailplane', fin: 'Fin', fuselage: 'Fuselage' };
+const SHEETS = ['wing', 'tailplane', 'fin'];
+const PULSES = ['elevator', 'aileron', 'rudder'];
+const MASSNAME = i => ['Engine', 'Pilot', 'Fuel'][i] || 'Mass ' + (i + 1);
+const cellKey = (name, i, c) => 'x:' + name + ':' + i + ':' + c;
+const geoCols = name => name === 'fuselage' ? ['x', 'z', 'radius'] : ['x', 'y', 'z', 'weight'];
+function cellLabel(name, i, c) {
+  if (name === 'fuselage') return `Fuselage section ${i + 1}, ${geoCols(name)[c]}`;
+  if (SHEETS.includes(name)) return `${PARTNAME[name]} station ${Math.floor(i / 2) + 1} ${i % 2 ? 'trailing' : 'leading'} edge, ${geoCols(name)[c]}`;
+  if (name === 'masses') return `${MASSNAME(i)}, ${['mass', 'x', 'y', 'z'][c]}`;
+  if (PULSES.includes(name)) return `${LABELS[name]}, ${['amplitude', 'start', 'length'][c]}`;
+  return `${name} row ${i + 1}, column ${c + 1}`;
 }
-
-// ---------------------------------------------------------------- the ledger
-function ledger() {
-  const ac = AC, st = ST;
-  byId('kv-mass').innerHTML = [
-    ['Mass', sig(ac.mass, 5) + ' kg'], ['Centre of mass x', fmt(ac.cm[0]) + ' m'], ['Centre of mass z', fmt(ac.cm[2]) + ' m'],
-    ['Inertia Ixx, Iyy, Izz', ac.J[0][0].toFixed(0) + ', ' + ac.J[1][1].toFixed(0) + ', ' + ac.J[2][2].toFixed(0) + ' kg m²'],
-  ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
-  byId('tb-surf').innerHTML = '<thead><tr><th style="text-align:left">Surface</th><th>Area m²</th><th>Span m</th><th>A</th><th>a /rad</th></tr></thead><tbody>' +
-    ac.surfaces.map(f => `<tr><td style="text-align:left">${f.name}</td><td>${fmt(f.area)}</td><td>${fmt(f.span)}</td><td>${f.aspect.toFixed(2)}</td><td>${f.slope.toFixed(2)}</td></tr>`).join('') + '</tbody>';
-  byId('kv-stab').innerHTML = [
-    ['Neutral point x', fmt(st.xnp) + ' m'], ['Mean chord S/b', fmt(st.chord) + ' m'], ['Static margin', (100 * st.margin).toFixed(1) + ' %'],
-    ...(() => { const tr = trimOf(ac, values); return tr.met ? [['Trim: pitch of the start', (tr.pitch * 180 / Math.PI).toFixed(3) + '°'],
-      ['Trim: elevator', (tr.elevator * 180 / Math.PI).toFixed(3) + '°'], ['Trim: thrust', tr.thrust.toFixed(1) + ' N']]
-      : [['Trim', 'none found: no level flight at this speed']]; })(),
-  ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
-  const bar = byId('margin-bar'), pos = Math.max(0, Math.min(1, (st.margin + 0.2) / 0.8));
-  bar.querySelector('i').style.left = (100 * pos) + '%';
-  bar.innerHTML = '<i style="left:' + (100 * pos) + '%"></i><span style="left:0%">−20 %</span><span style="left:25%">0</span><span style="left:50%">20 %</span><span style="left:75%">40 %</span><span style="left:100%">60 %</span>';
-  const v = byId('verdict');
-  if (st.margin <= 0) { v.className = 'verdict bad'; v.textContent = 'Unstable in pitch: the centre of mass is behind the neutral point. Move mass forward or the tailplane aft, or enlarge it.'; }
-  else if (st.margin < 0.05) { v.className = 'verdict'; v.textContent = 'Stable, but only just: a small disturbance in pitch decays slowly.'; }
-  else { v.className = 'verdict good'; v.textContent = `Stable in pitch${st.margin > 0.3 ? ', strongly: the tail is large for this mass, so the aircraft resists pitching and needs much elevator to manoeuvre' : ''}. ${st.lw > 1.05 ? 'At this speed the wing lifts more than the weight, so the aircraft will climb and slow at first.' : st.lw < 0.95 ? 'At this speed the wing lifts less than the weight, so the aircraft will sink and speed up at first.' : 'At this speed the lift nearly equals the weight.'}`; }
-  // the point masses
-  const t = byId('tb-mass');
-  t.innerHTML = '<thead><tr><th style="text-align:left">Mass</th><th>kg</th><th>x</th><th>y</th><th>z</th></tr></thead><tbody>' +
-    values.masses.map((r, i) => `<tr><td style="text-align:left">${['engine', 'pilot', 'fuel'][i] || 'mass ' + (i + 1)}</td>` + r.map((x, c) => `<td><input type="number" step="${c ? 0.05 : 5}" value="${x}" data-r="${i}" data-c="${c}" aria-label="${['mass', 'x', 'y', 'z'][c]} of mass ${i + 1}"></td>`).join('') + '</tr>').join('') + '</tbody>';
-  t.querySelectorAll('input').forEach(inp => inp.addEventListener('change', () => { const x = parseFloat(inp.value); if (!isFinite(x) || (+inp.dataset.c === 0 && x < 0)) return; values.masses[+inp.dataset.r][+inp.dataset.c] = x; update(true); }));
+// a coordinate of a row of points, against the declaration and against what the page's own model needs
+function checkCell(name, c, v) {
+  if (!isFinite(v)) return 'a number';
+  if (SHEETS.includes(name) && c === 3 && !(v > 0)) return 'above 0';
+  const e = entryOf(name), lo = e && e.low ? e.low[c] : -Infinity, hi = e && e.high ? e.high[c] : Infinity;
+  if (v < lo) return 'at least ' + lo;
+  if (v > hi) return 'at most ' + hi;
+  return '';
 }
-
-function validGeometry() {
-  const bad = [];
-  ['wing', 'tailplane', 'fin'].forEach(n => { if (values[n].some(r => !(r[3] > 0))) bad.push(n + ' has a weight at or below zero'); });
-  if (values.fuselage.some(r => r[2] < 0)) bad.push('a fuselage radius is negative');
-  AC.surfaces.forEach(f => { if (!(f.area > 0) || !isFinite(f.slope)) bad.push(f.name + ' has no area'); });
-  return bad;
-}
-function update(full) {
-  AC = aircraftOf(values); ST = stability(AC, values);
-  draw();
-  if (full !== false || !drag) { selFields(); }
-  ledger();
-  const bad = validGeometry(), chip = byId('chip-geo');
-  chip.innerHTML = bad.length ? '<span class="dot bad"></span><b>Geometry</b> ' + esc(bad[0]) : '<span class="dot ok"></span><b>Geometry</b> valid';
-  if (full) renderFly();
-  if (!byId('view-guide').hidden) drawGuide();
-  syncRun();
-}
-
-// ---------------------------------------------------------------- the Fly view
-const LABELS = {
-  speed: 'Speed at the start', thrust: 'Thrust at the start of the trim\'s search', air_density: 'Air density', section_slope: 'Section lift slope', zero_lift_angle: 'Wing zero-lift angle',
-  profile_drag: 'Section profile drag', fuselage_drag: 'Fuselage drag area', elevator: 'Elevator pulse', aileron: 'Aileron pulse', rudder: 'Rudder pulse',
-  duration: 'Time flown', steps: 'Steps', wing_density: 'Wing skin', tail_density: 'Tail skins', fuselage_density: 'Fuselage skin',
-};
-const UNITS = { speed: 'm/s', thrust: 'N', air_density: 'kg/m³', section_slope: '/rad', zero_lift_angle: 'rad', fuselage_drag: 'm²', duration: 's', wing_density: 'kg/m²', tail_density: 'kg/m²', fuselage_density: 'kg/m²' };
-const problems = {};
 function checkScalar(e, v) {
   if (!isFinite(v)) return 'a number';
   if (e.kind === 'integer' && !Number.isInteger(v)) return 'a whole number';
@@ -897,15 +1024,144 @@ function checkScalar(e, v) {
   if (e.high !== undefined && (e.open_high ? v >= e.high : v > e.high)) return (e.open_high ? 'below ' : 'at most ') + e.high;
   return '';
 }
-function scalarField(name) {
-  const e = entryOf(name); const id = 'f-' + name;
-  return `<div class="field"><label for="${id}">${LABELS[name] || name}${UNITS[name] ? ' (' + UNITS[name] + ')' : ''}<span class="tag">${name}</span></label><input id="${id}" type="number" step="any" value="${values[name]}" data-name="${name}"><span class="why" id="why-${name}"></span><span class="means">${esc(e.meaning)}</span></div>`;
+// what a key of `raw` stands for: its label and its check
+function keyInfo(key) {
+  const p = key.split(':');
+  if (p[0] === 's') return { label: LABELS[p[1]] || p[1], check: v => checkScalar(entryOf(p[1]), v) };
+  return { label: cellLabel(p[1], +p[2], +p[3]), check: v => checkCell(p[1], +p[3], v) };
 }
+function clearRaw(prefix) { Object.keys(raw).forEach(k => { if (k.startsWith(prefix)) delete raw[k]; }); }
+// everything that stops a run: the text refused, the values held against the declaration as it now stands, and the geometry
+function problems() {
+  const out = [];
+  Object.keys(raw).forEach(key => { const d = keyInfo(key); out.push({ key, label: d.label, why: d.check(num(raw[key])) || 'entered again' }); });
+  DECL.entries.forEach(e => {
+    const v = values[e.name];
+    if (e.kind === 'real' || e.kind === 'integer') { const key = 's:' + e.name, why = raw[key] === undefined ? checkScalar(e, v) : ''; if (why) out.push({ key, label: LABELS[e.name] || e.name, why }); }
+    else if (e.kind === 'points' && Array.isArray(v)) v.forEach((row, i) => row.forEach((x, c) => { const key = cellKey(e.name, i, c); if (raw[key] !== undefined) return; const why = checkCell(e.name, c, x); if (why) out.push({ key, label: cellLabel(e.name, i, c), why }); }));
+  });
+  if (AC) AC.surfaces.forEach(f => { if (!(f.area > 0) || !isFinite(f.slope)) out.push({ key: 'a:' + f.name, label: PARTNAME[f.name], why: 'a surface of some area' }); });
+  return out;
+}
+const sayProblem = p => `${p.label}: must be ${p.why}.`;
+// text that a newer declaration now accepts becomes a value
+function reconcileRaw() {
+  Object.keys(raw).forEach(key => { const v = num(raw[key]); if (keyInfo(key).check(v)) return; const p = key.split(':'); if (p[0] === 's') values[p[1]] = v; else values[p[1]][+p[2]][+p[3]] = v; delete raw[key]; });
+}
+
+// ---------------------------------------------------------------- the selected point's fields
+function selFields() {
+  const box = byId('sel'), rows = values[part];
+  if (selected >= rows.length) selected = 0;
+  const q = rows[selected], cols = geoCols(part);
+  const who = part === 'fuselage' ? `Section <b>${selected + 1}</b> of ${rows.length}, a NURBS circle`
+    : `Station <b>${Math.floor(selected / 2) + 1}</b> of ${rows.length / 2}, ${selected % 2 ? 'trailing' : 'leading'} edge`;
+  const whys = problems().filter(p => p.key.startsWith('x:' + part + ':') || p.key === 'a:' + part).map(sayProblem);
+  box.innerHTML = `<div class="who">${who} · values in m</div>` + cols.map((n, c) => {
+    const key = cellKey(part, selected, c), bad = raw[key] !== undefined, text = bad ? raw[key] : (+q[c]).toFixed(3);
+    return `<label>${n}<input id="sel-${n}" type="number" step="0.01" value="${esc(text)}" data-c="${c}" aria-invalid="${bad}" aria-describedby="sel-why"></label>`; }).join('') +
+    `<button class="btn quiet" id="reset-geo" type="button">Reset geometry</button><div class="whys why" id="sel-why" role="alert">${esc(whys.join(' '))}</div>`;
+  box.querySelectorAll('input').forEach(inp => inp.addEventListener('change', () => {
+    const c = +inp.dataset.c, key = cellKey(part, selected, c), v = num(inp.value), why = checkCell(part, c, v);
+    if (why) raw[key] = inp.value;
+    else {
+      delete raw[key];
+      const rows2 = clone(values[part]); rows2[selected][c] = v;
+      if (part !== 'fuselage' && part !== 'fin' && byId('mirror').checked && c < 3) {
+        const st = rows2.length / 2, s = Math.floor(selected / 2), cc = selected % 2, j = 2 * (st - 1 - s) + cc;
+        if (j !== selected) { rows2[j][c] = c === 1 ? -v : v; delete raw[cellKey(part, j, c)]; }
+      }
+      values[part] = rows2;
+    }
+    update(true);
+  }));
+  byId('reset-geo').addEventListener('click', () => { ['wing', 'tailplane', 'fin', 'fuselage'].forEach(n => { values[n] = clone(entryOf(n).default); clearRaw('x:' + n + ':'); }); update(true); });
+}
+
+// ---------------------------------------------------------------- the ledger
+const kvRows = rows => rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+function ledger() {
+  const ac = AC, st = ST, v = values;
+  byId('kv-mass').innerHTML = kvRows([
+    ['Mass', sig(ac.mass, 5) + ' kg'], ['Centre of mass x', fmt(ac.cm[0]) + ' m'], ['Centre of mass z', fmt(ac.cm[2]) + ' m'],
+    ['Inertia Ixx, Iyy, Izz', ac.J[0][0].toFixed(0) + ', ' + ac.J[1][1].toFixed(0) + ', ' + ac.J[2][2].toFixed(0) + ' kg m²'],
+  ]);
+  byId('tb-surf').innerHTML = '<thead><tr><th style="text-align:left">Surface</th><th>Area m²</th><th>Span m</th><th>A</th><th>a /rad</th></tr></thead><tbody>' +
+    ac.surfaces.map(f => `<tr><td style="text-align:left">${f.name}</td><td>${fmt(f.area)}</td><td>${fmt(f.span)}</td><td>${f.aspect.toFixed(2)}</td><td>${f.slope.toFixed(2)}</td></tr>`).join('') + '</tbody>';
+  const defined = isFinite(st.margin) && st.dN > 0;
+  byId('kv-stab').innerHTML = kvRows([
+    ['Neutral point x', defined ? fmt(st.xnp) + ' m' : '—'], ['Mean chord S/b', fmt(st.chord) + ' m'],
+    ['Static margin (x<sub>cm</sub> − x<sub>np</sub>) / (S/b)', defined ? (100 * st.margin).toFixed(1) + ' %' : '—'],
+    ['∂M<sub>y</sub>/∂α', isFinite(st.dM) ? signed(st.dM, 0) + ' N m/rad' : '—'], ['∂F<sub>z</sub>/∂α', isFinite(st.dN) ? signed(st.dN, 0) + ' N/rad' : '—'],
+  ]);
+  const bar = byId('margin-bar'), pos = defined ? Math.max(0, Math.min(1, (st.margin + 0.2) / 0.8)) : 0.25;
+  bar.innerHTML = '<i style="left:' + (100 * pos) + '%"></i><span style="left:0%">−20 %</span><span style="left:25%">0</span><span style="left:50%">20 %</span><span style="left:75%">40 %</span><span style="left:100%">60 %</span>';
+  const vd = byId('verdict'), tail = ' This is a static statement at one operating point. It says nothing of damping or of the response in time: fly the draft and read the run.';
+  if (!defined) { vd.className = 'verdict'; vd.textContent = 'The normal force does not grow with the angle of attack at this operating point, so the neutral point and the margin are not defined here.'; }
+  else if (st.margin > 0) { vd.className = 'verdict good'; vd.textContent = 'Positive longitudinal static margin: the centre of mass is ahead of the neutral point, and the pitching moment opposes a small change of the angle of attack.' + tail; }
+  else if (st.margin < 0) { vd.className = 'verdict bad'; vd.textContent = 'Negative longitudinal static margin: the centre of mass is behind the neutral point, and the pitching moment adds to a small change of the angle of attack. Mass moved forward, or a tailplane moved aft or enlarged, moves the margin toward positive.' + tail; }
+  else { vd.className = 'verdict'; vd.textContent = 'Zero longitudinal static margin: the centre of mass is at the neutral point.' + tail; }
+  byId('stab-how').textContent = `Operating point: ${sig(v.speed)} m/s along the body's x, no turning rate, controls neutral, thrust ${sig(v.thrust)} N. Central differences over α = ±0.01 rad of the normal force F_z and of the pitching moment M_y about the centre of mass, by the page's copy of the strip model. With y to port, ∂M_y/∂α > 0 is the restoring sense.`;
+  const nose = m => Math.abs(m) < 5e-7 ? '' : m < 0 ? ', nose up' : ', nose down';
+  const tr = trimOf(ac, v), deg = 180 / Math.PI;
+  byId('kv-load').innerHTML = kvRows([
+    ...(tr.met ? [['Trim: pitch of the start θ<sub>0</sub>', signed(tr.pitch * deg, 3) + '°'], ['Trim: elevator δ<sub>0</sub>', signed(tr.elevator * deg, 3) + '°'],
+      ['Trim: thrust T', tr.thrust.toFixed(1) + ' N']] : [['Trim', 'none found at this speed']]),
+    ['<i>Before the trim, level at the thrust stated:</i>', ''],
+    ['Normal force / weight, F<sub>z</sub>/W', st.lw.toFixed(3)],
+    ['Net force along x (thrust − drag)', signed(st.Fx, 0) + ' N'],
+    ['Net force along z (F<sub>z</sub> − W)', signed(st.Fz, 0) + ' N'],
+    ['Pitching moment M<sub>y</sub> about the centre of mass', signed(st.pitch, 0) + ' N m' + nose(st.pitch)],
+    ['Accelerations along x, z', signed(st.ax, 3) + ', ' + signed(st.az, 3) + ' m/s²'],
+    ['Pitch acceleration (J⁻¹M)<sub>y</sub>', signed(st.qdot, 3) + ' rad/s²' + nose(st.qdot)],
+  ]);
+  // the point masses
+  const t = byId('tb-mass');
+  t.innerHTML = '<thead><tr><th style="text-align:left">Mass</th><th>kg</th><th>x</th><th>y</th><th>z</th></tr></thead><tbody>' +
+    values.masses.map((r, i) => `<tr><td style="text-align:left">${MASSNAME(i).toLowerCase()}</td>` + r.map((x, c) => { const key = cellKey('masses', i, c), bad = raw[key] !== undefined;
+      return `<td><input type="number" step="${c ? 0.05 : 5}" value="${esc(bad ? raw[key] : x)}" data-r="${i}" data-c="${c}" aria-invalid="${bad}" aria-describedby="why-masses" aria-label="${['mass', 'x', 'y', 'z'][c]} of mass ${i + 1}"></td>`; }).join('') + '</tr>').join('') + '</tbody>';
+  byId('why-masses').textContent = problems().filter(p => p.key.startsWith('x:masses:')).map(sayProblem).join(' ');
+  t.querySelectorAll('input').forEach(inp => inp.addEventListener('change', () => {
+    const r = +inp.dataset.r, c = +inp.dataset.c, key = cellKey('masses', r, c), x = num(inp.value), why = checkCell('masses', c, x);
+    if (why) raw[key] = inp.value; else { delete raw[key]; values.masses[r][c] = x; }
+    update(true);
+  }));
+}
+
+function update(full) {
+  AC = aircraftOf(values); ST = stability(AC, values);
+  draw();
+  if (full !== false || !drag) { selFields(); }
+  ledger();
+  if (full) renderFly();
+  if (!byId('view-guide').hidden) drawGuide();
+  syncRun();
+}
+
+// ---------------------------------------------------------------- the Fly view
+const LABELS = {
+  speed: 'Speed at the start', thrust: 'Thrust at the start of the trim\'s search', air_density: 'Air density', section_slope: 'Section lift slope', zero_lift_angle: 'Wing lift offset κ₀',
+  profile_drag: 'Section profile drag', fuselage_drag: 'Fuselage drag area', elevator: 'Elevator pulse', aileron: 'Aileron pulse', rudder: 'Rudder pulse',
+  duration: 'Time flown', steps: 'Steps', wing_density: 'Wing skin', tail_density: 'Tail skins', fuselage_density: 'Fuselage skin',
+  wing: 'Wing', tailplane: 'Tailplane', fin: 'Fin', fuselage: 'Fuselage', masses: 'Point masses',
+};
+const UNITS = { speed: 'm/s', thrust: 'N', air_density: 'kg/m³', section_slope: '/rad', zero_lift_angle: 'no unit', fuselage_drag: 'm²', duration: 's', wing_density: 'kg/m²', tail_density: 'kg/m²', fuselage_density: 'kg/m²' };
+// where the program's own words would mislead, the page's words stand in their place; the key and the value are the program's
+const MEANS = { zero_lift_angle: 'added to sin α in the lift coefficient of the wing’s strips, c_l = a (sin α + κ₀ + τδ); positive for a cambered section. The program’s key is zero_lift_angle and the value is sent to it unchanged, but it is not the zero-lift angle itself.' };
+const AERO = ['speed', 'thrust', 'air_density', 'zero_lift_angle', 'section_slope', 'profile_drag', 'fuselage_drag', 'wing_density', 'tail_density', 'fuselage_density'];
+function scalarField(name) {
+  const e = entryOf(name), id = 'f-' + name, key = 's:' + name, bad = raw[key] !== undefined, text = bad ? raw[key] : String(values[name]);
+  const why = bad ? checkScalar(e, num(text)) : checkScalar(e, values[name]);
+  const extra = name === 'zero_lift_angle' ? '<span class="means" id="derived-kappa"></span>' : name === 'steps' ? '<span class="means" id="derived-step"></span>' : '';
+  return `<div class="field"><label for="${id}">${LABELS[name] || name}${UNITS[name] ? ' (' + UNITS[name] + ')' : ''}<span class="tag">${name}</span></label><input id="${id}" type="number" step="any" value="${esc(text)}" data-name="${name}" aria-invalid="${why ? 'true' : 'false'}" aria-describedby="why-${name}"><span class="why" id="why-${name}" role="alert">${why ? 'Must be ' + esc(why) + '.' : ''}</span><span class="means">${esc(MEANS[name] || e.meaning)}</span>${extra}</div>`;
+}
+function pulseWhy(name) { return problems().filter(p => p.key.startsWith('x:' + name + ':')).map(sayProblem).join(' '); }
 function pulseField(name) {
   const p = values[name][0];
   return `<div class="field pulse"><label>${LABELS[name]}<span class="tag">${name}</span></label><div class="trio">` +
-    ['amplitude (rad)', 'start (s)', 'length (s)'].map((l, c) => `<input type="number" step="any" value="${p[c]}" data-pulse="${name}" data-c="${c}" aria-label="${LABELS[name]} ${l}" title="${l}">`).join('') +
-    `</div><span class="means">amplitude in rad · start · length in s</span><svg id="pv-${name}" viewBox="0 0 300 54" preserveAspectRatio="none"></svg><span class="why" id="why-${name}"></span></div>`;
+    ['amplitude (rad)', 'start (s)', 'length (s)'].map((l, c) => { const key = cellKey(name, 0, c), bad = raw[key] !== undefined;
+      return `<input type="number" step="any" value="${esc(bad ? raw[key] : p[c])}" data-pulse="${name}" data-c="${c}" aria-invalid="${bad}" aria-describedby="why-${name}" aria-label="${LABELS[name]} ${l}" title="${l}">`; }).join('') +
+    `</div><span class="means">amplitude in rad · start · length in s</span><svg id="pv-${name}" viewBox="0 0 300 54" preserveAspectRatio="none"></svg><span class="why" id="why-${name}" role="alert">${esc(pulseWhy(name))}</span></div>`;
 }
 function drawPulse(name) {
   const p = values[name][0], T = values.duration, el = byId('pv-' + name); if (!el) return;
@@ -913,43 +1169,106 @@ function drawPulse(name) {
   const A = Math.max(0.05, Math.abs(p[0]));
   el.innerHTML = `<line x1="0" y1="27" x2="300" y2="27" stroke="${css('--grid')}"/><polyline fill="none" stroke="${css('--net')}" stroke-width="1.6" points="${pts.map(([t, d]) => (300 * t / T).toFixed(1) + ',' + (27 - 22 * d / A).toFixed(1)).join(' ')}"/>`;
 }
+// what follows from the values of Fly, said under their fields
+function derived() {
+  const k = byId('derived-kappa'), s = byId('derived-step');
+  if (k) { const x = values.zero_lift_angle; k.textContent = Math.abs(x) <= 1 ? `With the control neutral the wing’s lift vanishes at α = −asin κ₀ = ${plain(-Math.asin(x) * 180 / Math.PI, 3)}° (${plain(-Math.asin(x), 4)} rad).` : 'With |κ₀| above 1 the wing’s lift vanishes at no angle of attack.'; }
+  if (s) s.textContent = `Step Δt = time flown / steps = ${plain(values.duration / values.steps, 4)} s; ${values.steps + 1} instants.`;
+}
 function renderFly() {
   byId('g-flight').innerHTML = ['speed', 'thrust'].map(scalarField).join('');
   byId('g-air').innerHTML = ['air_density', 'zero_lift_angle', 'section_slope', 'profile_drag', 'fuselage_drag'].map(scalarField).join('');
-  byId('g-controls').innerHTML = ['elevator', 'aileron', 'rudder'].map(pulseField).join('');
+  byId('g-controls').innerHTML = PULSES.map(pulseField).join('');
   byId('g-march').innerHTML = ['duration', 'steps'].map(scalarField).join('');
   byId('g-masses').innerHTML = ['wing_density', 'tail_density', 'fuselage_density'].map(scalarField).join('');
-  ['elevator', 'aileron', 'rudder'].forEach(drawPulse);
-  document.querySelectorAll('#view-fly input[data-name]').forEach(inp => {
-    const check = () => { const name = inp.dataset.name, v = parseFloat(inp.value), why = checkScalar(entryOf(name), v);
-      byId('why-' + name).textContent = why ? 'Must be ' + why + '.' : ''; inp.setAttribute('aria-invalid', why ? 'true' : 'false');
-      if (why) problems[name] = why; else { delete problems[name]; values[name] = v; }
-      if (name === 'duration') ['elevator', 'aileron', 'rudder'].forEach(drawPulse);
-      if (!why && ['speed', 'thrust', 'air_density', 'zero_lift_angle', 'section_slope', 'profile_drag', 'fuselage_drag', 'wing_density', 'tail_density', 'fuselage_density'].includes(name)) { AC = aircraftOf(values); ST = stability(AC, values); ledger(); }
-      syncRun(); };
-    inp.addEventListener('input', check);
-  });
+  PULSES.forEach(drawPulse); derived();
+  document.querySelectorAll('#view-fly input[data-name]').forEach(inp => inp.addEventListener('input', () => {
+    const name = inp.dataset.name, key = 's:' + name, v = num(inp.value), why = checkScalar(entryOf(name), v);
+    if (why) raw[key] = inp.value; else { delete raw[key]; values[name] = v; }
+    byId('why-' + name).textContent = why ? 'Must be ' + why + '.' : ''; inp.setAttribute('aria-invalid', why ? 'true' : 'false');
+    if (name === 'duration') PULSES.forEach(drawPulse);
+    if (!why && AERO.includes(name)) { AC = aircraftOf(values); ST = stability(AC, values); ledger(); }
+    derived(); syncRun();
+  }));
   document.querySelectorAll('#view-fly input[data-pulse]').forEach(inp => inp.addEventListener('input', () => {
-    const name = inp.dataset.pulse, c = +inp.dataset.c, v = parseFloat(inp.value), e = entryOf(name);
-    const ok = isFinite(v) && v >= e.low[c] && v <= e.high[c];
-    inp.setAttribute('aria-invalid', ok ? 'false' : 'true');
-    byId('why-' + name).textContent = ok ? '' : `Must be from ${e.low[c]} to ${e.high[c] > 1e300 ? '∞' : e.high[c]}.`;
-    if (ok) { values[name][0][c] = v; delete problems[name + c]; drawPulse(name); } else problems[name + c] = 'bad';
+    const name = inp.dataset.pulse, c = +inp.dataset.c, key = cellKey(name, 0, c), v = num(inp.value), why = checkCell(name, c, v);
+    if (why) raw[key] = inp.value; else { delete raw[key]; values[name][0][c] = v; drawPulse(name); }
+    inp.setAttribute('aria-invalid', why ? 'true' : 'false');
+    byId('why-' + name).textContent = pulseWhy(name);
     syncRun();
   }));
 }
 
 // ---------------------------------------------------------------- views and routes
 const VIEWS = ['design', 'fly', 'results', 'guide'];
-function show(name) {
+// the address names a view, or a place in the Guide as guide-…
+function route() { const h = location.hash.slice(1); show(h.startsWith('guide-') ? 'guide' : h, h.startsWith('guide-') ? h : null); }
+// the Guide's parts: the panel of a part, the part holding a place of the Guide, and
+// the part open, with the contents of its sections beside it
+const GUIDE_PARTS = ['guide-geometry', 'guide-aerodynamics', 'guide-equations'];
+const panelOf = part => byId('gpanel-' + part.slice(6));
+let guidePart = GUIDE_PARTS[0];
+function partOf(place) {
+  if (GUIDE_PARTS.includes(place)) return place;
+  const el = place && byId(place), panel = el && el.closest('.gpart');
+  return panel ? 'guide-' + panel.id.slice(7) : null;
+}
+function openGuidePart(part) {
+  guidePart = part;
+  GUIDE_PARTS.forEach(p => { const on = p === part, tab = document.querySelector(`[data-gpart="${p}"]`);
+    panelOf(p).hidden = !on; tab.setAttribute('aria-selected', on ? 'true' : 'false'); tab.tabIndex = on ? 0 : -1; });
+  const plainText = el => { const c = el.cloneNode(true); c.querySelectorAll('.badge').forEach(b => b.remove()); return c.textContent.trim(); };
+  byId('guide-contents').innerHTML = '<h2>Contents</h2><ol>' + GUIDE_PARTS.map(p => {
+    const tab = document.querySelector(`[data-gpart="${p}"]`), open = p === part;
+    const sections = open ? '<ol>' + [...panelOf(p).querySelectorAll('.guide > .card[id]')].map(card => {
+      const figs = [...card.querySelectorAll('figcaption > b')].map(b => (b.textContent.match(/Figure (\d+)/) || [])[1]).filter(Boolean);
+      return `<li><button type="button" data-goto="${card.id}">${esc(plainText(card.querySelector('h2')))}${figs.length ? `<span class="figs">Figure${figs.length > 1 ? 's' : ''} ${figs.join(', ')}</span>` : ''}</button></li>`;
+    }).join('') + '</ol>' : '';
+    return `<li><button type="button" class="part-link" data-goto="${p}" aria-current="${open}">${esc(plainText(tab))}</button>${sections}</li>`;
+  }).join('') + '</ol>';
+  markGuidePlace();
+}
+// the section read now: the last of the open part whose top has passed under the bar
+function markGuidePlace() {
+  if (byId('view-guide').hidden) return;
+  const cards = [...panelOf(guidePart).querySelectorAll('.guide > .card[id]')];
+  let at = cards[0];
+  cards.forEach(c => { if (c.getBoundingClientRect().top < 130) at = c; });
+  byId('guide-contents').querySelectorAll('ol ol button').forEach(b => b.setAttribute('aria-current', at && b.dataset.goto === at.id ? 'true' : 'false'));
+}
+let placeFrame = 0;
+window.addEventListener('scroll', () => { if (!placeFrame) placeFrame = requestAnimationFrame(() => { placeFrame = 0; markGuidePlace(); }); }, { passive: true });
+document.querySelectorAll('[data-gpart]').forEach((b, k, all) => {
+  b.addEventListener('click', () => { location.hash = b.dataset.gpart; });
+  b.addEventListener('keydown', e => {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (!step) return;
+    e.preventDefault(); const next = all[(k + step + all.length) % all.length]; next.focus(); location.hash = next.dataset.gpart;
+  });
+});
+function show(name, place) {
   if (!VIEWS.includes(name)) name = 'design';
   VIEWS.forEach(v => { byId('view-' + v).hidden = v !== name; byId('tab-' + v).setAttribute('aria-selected', v === name ? 'true' : 'false'); });
   if (name === 'design') requestAnimationFrame(() => draw());
   if (name === 'results') requestAnimationFrame(() => { drawReplay(); drawCharts(); });
-  if (name === 'guide') requestAnimationFrame(drawGuide);
+  if (name === 'guide') {
+    const part = partOf(place);
+    openGuidePart(part || guidePart);
+    requestAnimationFrame(() => {
+      drawGuide();
+      // a part opens at its tabs; a section scrolls to its card
+      const el = !place ? null : part === place ? document.querySelector('.guide-tabs') : byId(place);
+      if (el) el.scrollIntoView({ block: 'start' });
+      markGuidePlace();
+    });
+  }
 }
 document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.view; }));
-window.addEventListener('hashchange', () => show(location.hash.slice(1)));
+window.addEventListener('hashchange', route);
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-goto]'); if (!b) return;
+  const id = b.dataset.goto, el = byId(id);
+  if (location.hash.slice(1) === id) { if (el) el.scrollIntoView({ block: 'start' }); } else location.hash = id;
+});
 document.querySelectorAll('[data-part]').forEach(b => b.addEventListener('click', () => {
   part = b.dataset.part; selected = 0;
   document.querySelectorAll('[data-part]').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
@@ -967,25 +1286,181 @@ document.querySelectorAll('[data-proj]').forEach(b => b.addEventListener('click'
 }));
 window.addEventListener('resize', () => { if (!byId('view-design').hidden) draw(); if (!byId('view-results').hidden) { drawReplay(); drawCharts(); } });
 
-// ---------------------------------------------------------------- Results
+// ---------------------------------------------------------------- Results: a result and the setup saved with it
 let run = null, frameAt = 0, playing = null, camMode = 'chase', rcam = { yaw: -2.4, pitch: 0.3 };
-function runFromRecords(rec, label, setup) {
-  const ins = rec.instant;
-  const I = Array.isArray(ins) ? { t: ins.map(r => r.t), place: ins.map(r => r.place), euler: ins.map(r => r.euler), speed: ins.map(r => r.speed), alpha: ins.map(r => r.alpha), energy: ins.map(r => r.energy), power: ins.map(r => r.power) } : ins;
-  const geo = Object.assign({}, values, setup || {});
-  const ac = aircraftOf(geo);
-  const work = [0]; for (let k = 1; k < I.t.length; k++) work.push(work[k - 1] + (I.power[k] + I.power[k - 1]) / 2 * (I.t[k] - I.t[k - 1]));
-  return { I, ac, lines: aircraftLines(ac), label, balance: rec.balance ? (Array.isArray(rec.balance) ? rec.balance[0] : rec.balance) : null, aircraft: rec.aircraft ? (Array.isArray(rec.aircraft) ? rec.aircraft[0] : rec.aircraft) : null, trim: rec.trim ? (Array.isArray(rec.trim) ? rec.trim[0] : rec.trim) : null, work };
+// the fewest significant digits that reproduce every value of a series
+function digitsOf(a) { for (let p = 4; p <= 15; p++) if (a.every(v => v === 0 || Number(v.toPrecision(p)) === v)) return p; return 17; }
+const first = x => Array.isArray(x) ? x[0] : x;
+// A result is built once, from the program's records and the setup saved with them, and is not changed afterwards.
+// The draft takes no part in it: where the records hold no setup, the page's embedded default setup is paired with them and said to be.
+function buildRun(rec, meta) {
+  const ins = rec.instant, I = {};
+  if (Array.isArray(ins)) Object.keys(ins[0] || {}).forEach(k => { I[k] = ins.map(r => r[k]); }); else Object.assign(I, ins);
+  const n = I.t.length, given = meta.setup || {};
+  // the entries of a setup: those of the embedded declaration, and any the program has declared since that the records hold
+  const names = EMBEDDED_DECL.entries.map(e => e.name).concat(DECL.entries.map(e => e.name).filter(k => EMBEDDED_SETUP[k] === undefined && given[k] !== undefined));
+  const unrecorded = names.filter(k => given[k] === undefined);
+  const setup = {}; names.forEach(k => { setup[k] = clone(given[k] === undefined ? EMBEDDED_SETUP[k] : given[k]); });
+  deepFreeze(setup);
+  const ac = aircraftOf(setup);
+  // the work of the load: the program's own series where it records one, else rebuilt here from the recorded power
+  const fromSolver = Array.isArray(I.work) && I.work.length === n && I.work.every(isFinite);
+  const trap = [0]; let gross = 0;
+  for (let k = 1; k < n; k++) { const dt = I.t[k] - I.t[k - 1]; trap.push(trap[k - 1] + (I.power[k] + I.power[k - 1]) / 2 * dt); gross += (Math.abs(I.power[k]) + Math.abs(I.power[k - 1])) / 2 * dt; }
+  const work = fromSolver ? I.work.map(w => w - I.work[0]) : trap;
+  const dE = I.energy.map(e => e - I.energy[0]), residual = dE.map((e, k) => e - work[k]);
+  let worst = 0, worstAt = 0; residual.forEach((r, k) => { if (Math.abs(r) > worst) { worst = Math.abs(r); worstAt = I.t[k]; } });
+  const sampleStep = n > 1 ? (I.t[n - 1] - I.t[0]) / (n - 1) : null;
+  const solverStep = unrecorded.includes('duration') || unrecorded.includes('steps') ? (meta.kind === 'recorded' ? setup.duration / setup.steps : null) : setup.duration / setup.steps;
+  const stride = meta.stride > 0 ? meta.stride : (solverStep && sampleStep ? Math.round(sampleStep / solverStep) : null);
+  // the aircraft's incidence: the angle where the body's airspeed is recorded, else the program's legacy quantity under its own name
+  const vec = Array.isArray(I.airspeed_body) && I.airspeed_body.length === n && I.airspeed_body.every(a => Array.isArray(a) && a.length === 3 && a.every(isFinite));
+  const incidence = vec ? { kind: 'angle', alpha: I.airspeed_body.map(a => Math.atan2(-a[2], a[0])), beta: I.airspeed_body.map(a => Math.asin(a[1] / (norm(a) || 1))) } : { kind: 'legacy', fraction: I.alpha };
+  const eMax = Math.max(...I.energy.map(Math.abs)), digits = digitsOf(I.energy);
+  return Object.freeze({
+    kind: meta.kind, id: meta.id || null, label: meta.kind === 'recorded' ? 'the result recorded in this page' : 'run ' + meta.id,
+    setup, unrecorded, setupSource: meta.setupSource, setupProgram: meta.setupProgram || null, sent: meta.sent || null, status: meta.status || null, retrievedAt: meta.retrievedAt || null, commit: meta.commit || null,
+    I, ac, lines: aircraftLines(ac), balance: rec.balance ? first(rec.balance) : null, aircraft: rec.aircraft ? first(rec.aircraft) : null, trim: rec.trim ? first(rec.trim) : null,
+    work, workSource: fromSolver ? 'solver' : 'rebuilt', dE, residual, worst, worstAt, gross, sampleStep, solverStep, stride, incidence,
+    digits, quantum: digits < 12 && eMax > 0 ? Math.pow(10, Math.floor(Math.log10(eMax)) - digits + 1) : 0,
+  });
+}
+// the controls' angles at an instant, by (15)
+function pulseAt(p, t) { return t >= p[1] && t <= p[1] + p[2] && p[2] > 0 ? p[0] * Math.sin(Math.PI * (t - p[1]) / p[2]) ** 2 : 0; }
+// the page's copy of the model against the program's records of this result, both for the result's own setup
+function crossCheck(r) {
+  const s = r.setup, ac = r.ac, a = r.aircraft, rows = [], rel = (x, y) => Math.abs(x - y) / Math.max(Math.abs(x), Math.abs(y), 1e-300);
+  if (a) {
+    if (isFinite(a.mass)) rows.push(['Mass, kg', a.mass, ac.mass]);
+    if (Array.isArray(a.centre)) { rows.push(['Centre of mass x, m', a.centre[0], ac.cm[0]]); rows.push(['Centre of mass z, m', a.centre[2], ac.cm[2]]); }
+    ac.surfaces.forEach((f, i) => {
+      if (Array.isArray(a.areas) && isFinite(a.areas[i])) rows.push([`Area of the ${f.name}, m²`, a.areas[i], f.area]);
+      if (Array.isArray(a.spans) && isFinite(a.spans[i])) rows.push([`Span of the ${f.name}, m`, a.spans[i], f.span]);
+      if (Array.isArray(a.lift_slopes) && isFinite(a.lift_slopes[i])) rows.push([`Lift slope of the ${f.name}, /rad`, a.lift_slopes[i], f.slope]);
+    });
+  }
+  if (r.trim) {
+    // the trim balances the load, so its power at t = 0 is zero to rounding and compares nothing: the trim itself does
+    const ours = trimOf(ac, s);
+    if (ours.met) {
+      rows.push(['Trim: pitch of the start, rad', r.trim.pitch, ours.pitch]);
+      rows.push(['Trim: elevator, rad', r.trim.elevator, ours.elevator]);
+      rows.push(['Trim: thrust, N', r.trim.thrust, ours.thrust]);
+    }
+  } else {
+    const ld = load(ac, s, [s.speed, 0, 0], [0, 0, 0], [pulseAt(s.elevator[0], 0), pulseAt(s.aileron[0], 0), pulseAt(s.rudder[0], 0), s.thrust]);
+    if (isFinite(r.I.power[0])) rows.push(['Power of the load at t = 0, W', r.I.power[0], ld.F[0] * s.speed]);
+  }
+  return rows.map(([name, theirs, ours]) => ({ name, theirs, ours, rel: rel(theirs, ours) }));
+}
+// where the draft differs from the setup of a result
+function draftDiff(r) {
+  const out = [];
+  DECL.entries.forEach(e => {
+    const name = e.name, a = r.setup[name], b = values[name], label = LABELS[name] || name, unit = UNITS[name] && UNITS[name] !== 'no unit' ? ' ' + UNITS[name] : '';
+    if (a === undefined) { out.push({ name, label, short: `${label}: not in the result's setup`, a: 'not recorded', b: JSON.stringify(b) }); return; }
+    if (same(a, b)) return;
+    if (e.kind === 'points') {
+      const rowsDiff = []; let big = 0;
+      for (let i = 0; i < Math.max(a.length, b.length); i++) { if (!same(a[i], b[i])) { rowsDiff.push(i); if (a[i] && b[i]) a[i].forEach((x, c) => { big = Math.max(big, Math.abs(x - b[i][c])); }); } }
+      out.push({ name, label, short: `${label}: ${rowsDiff.length} of ${Math.max(a.length, b.length)} rows differ, by at most ${plain(big, 3)}`,
+        a: rowsDiff.slice(0, 8).map(i => `row ${i + 1}: ${JSON.stringify(a[i])}`).join('; ') + (rowsDiff.length > 8 ? '; …' : ''),
+        b: rowsDiff.slice(0, 8).map(i => `row ${i + 1}: ${JSON.stringify(b[i])}`).join('; ') + (rowsDiff.length > 8 ? '; …' : '') });
+    } else out.push({ name, label, short: `${label} ${plain(a, 6)} → ${plain(b, 6)}${unit}`, a: plain(a, 10) + unit, b: plain(b, 10) + unit });
+  });
+  return out;
+}
+let pickNoteText = '', picking = false, confirmLoad = false;
+function pickNote(t) { pickNoteText = t; byId('pick-note').textContent = t; }
+function knownRuns() { const k = store.get('runs'); return Array.isArray(k) ? k.filter(r => r && typeof r.id === 'string' && RUN_ID.test(r.id)) : []; }
+function rememberRun(id, started) { const k = knownRuns().filter(r => r.id !== id); k.unshift({ id, started: !!started || knownRuns().some(r => r.id === id && r.started) }); store.set('runs', k.slice(0, 12)); }
+function renderPick() {
+  const sel = byId('pick'), ids = knownRuns().map(r => r.id);
+  const latest = machine && machine.program === PROGRAM && machine.state === 'finished' && RUN_ID.test(String(machine.id)) ? machine.id : null;
+  if (latest && !ids.includes(latest)) ids.unshift(latest);
+  if (run && run.kind === 'run' && !ids.includes(run.id)) ids.unshift(run.id);
+  sel.innerHTML = '<option value="recorded">Recorded in this page · default aircraft, 60 s</option>' +
+    ids.map(id => `<option value="${esc(id)}"${mcp ? '' : ' disabled'}>Run ${esc(id)}${id === latest ? ' · latest flight run on the machine' : ''}</option>`).join('');
+  sel.value = run && run.kind === 'run' ? run.id : 'recorded';
+  sel.disabled = picking; byId('pick-id').disabled = byId('pick-go').disabled = picking || !mcp;
+}
+const fact = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+const numTag = (v, p = 7) => `<span class="num">${plain(v, p)}</span>`;
+function renderProvenance() {
+  if (!run) return;
+  const r = run, s = r.setup, st = r.status, diff = draftDiff(r), ps = problems(), live = r.kind === 'run';
+  // the chip and the banner: does this result describe the draft?
+  const name = live ? 'run …' + r.id.slice(-6) : 'recorded in the page';
+  byId('chip-res').innerHTML = `<span class="dot ${diff.length ? 'run' : 'ok'}"></span><b>Result</b> ${esc(name)} · ${diff.length ? 'draft differs' : 'draft equals its setup'}`;
+  const banner = byId('prov-banner');
+  if (diff.length) {
+    banner.className = 'banner stale';
+    banner.innerHTML = `<p><b>This result does not describe the current draft.</b> ${diff.length} of ${DECL.entries.length} entries of the setup differ: ${esc(diff.slice(0, 4).map(d => d.short).join('; '))}${diff.length > 4 ? '; and ' + (diff.length - 4) + ' more' : ''}. The replay and the plots below are of the result's own saved setup. To see the draft's flight, run it from Fly.${ps.length ? ' The draft also has ' + ps.length + ' value' + (ps.length > 1 ? 's' : '') + ' to fix.' : ''}</p>` +
+      `<div class="acts">${confirmLoad ? '<span>Replace the whole draft of Design and Fly with this result’s setup?</span> <button class="btn" type="button" id="load-yes">Replace the draft</button> <button class="btn quiet" type="button" id="load-no">Keep the draft</button>' : '<button class="btn quiet" type="button" id="load-setup">Load this result’s setup into the draft…</button>'}</div>`;
+  } else {
+    confirmLoad = false; banner.className = 'banner same';
+    banner.innerHTML = `<p><b>The draft equals this result's saved setup</b> in all ${DECL.entries.length} entries.${ps.length ? ' The draft has ' + ps.length + ' field' + (ps.length > 1 ? 's' : '') + ' with text that is not accepted, shown in red in Design or Fly.' : ''}</p>`;
+  }
+  const b1 = byId('load-setup'), b2 = byId('load-yes'), b3 = byId('load-no');
+  if (b1) b1.addEventListener('click', () => { confirmLoad = true; renderProvenance(); });
+  if (b3) b3.addEventListener('click', () => { confirmLoad = false; renderProvenance(); });
+  if (b2) b2.addEventListener('click', () => { confirmLoad = false; DECL.entries.forEach(e => { if (s[e.name] !== undefined) values[e.name] = clone(s[e.name]); }); clearRaw(''); update(true); });
+  // the facts of the result
+  const pulse = n => { const p = s[n][0]; return p[0] === 0 ? `${n} none` : `${n} ${plain(p[0], 4)} rad from ${plain(p[1], 4)} s for ${plain(p[2], 4)} s`; };
+  const stepsMeaning = (EMBEDDED_DECL.entries.find(e => e.name === 'steps') || {}).meaning || '';
+  const scheme = stepsMeaning.includes(' by ') ? stepsMeaning.slice(stepsMeaning.indexOf(' by ') + 4) : '';
+  const facts = [];
+  facts.push(fact('Source', live ? `<span class="badge solver">solver run</span> retrieved from the machine through the Rotorcraft connector${r.retrievedAt ? ' at ' + esc(r.retrievedAt.toLocaleTimeString()) : ''}`
+    : '<span class="badge">recorded in the page</span> a set of records embedded in this page’s file; nothing was retrieved from the machine for it'));
+  facts.push(fact('Run ID', live ? `<span class="num">${esc(r.id)}</span>` : 'none: the embedded records carry no run ID'));
+  facts.push(fact('Program', live ? `the service names the run’s application <span class="num">${esc(st.program)}</span>${r.setupProgram ? ' and its setup record names the program <span class="num">' + esc(r.setupProgram) + '</span>; both were checked before the run was shown' : '; this was checked before the run was shown'}`
+    : `<span class="num">${esc(EMBEDDED_DECL.program)}</span>, as the embedded declaration names it`));
+  facts.push(fact('Executable', live ? (st.installed ? `installed ${esc(st.installed)}, as the service reports with this run’s status` : 'the service reports no installation time for this run') +
+      (INSTALLED && st.installed && INSTALLED !== st.installed ? `; the program installed now is of ${esc(INSTALLED)}` : '') + '. The service gives no commit or build identity.'
+    : `commit <span class="num">${esc(r.commit)}</span> of the program, as noted when the records were embedded; no installation time was recorded`));
+  facts.push(fact('Saved setup', (r.setupSource === 'program' ? 'the program’s own <code>setup</code> record, written with its results' : r.setupSource === 'service' ? 'the arguments the service kept for the run; the program wrote no setup record'
+      : 'none in the records. The page’s embedded default setup is paired with them: the default aircraft at 50 m/s with 800 N of thrust for 60 s. The cross-check below compares that pairing with the records') +
+    (r.sent ? (names => names.length ? `. It differs from what this page sent in: ${esc(names.join(', '))}` : '. It equals what this page sent for the run')(EMBEDDED_DECL.entries.map(e => e.name).filter(k => r.sent[k] !== undefined && !same(r.sent[k], s[k]))) : '') +
+    (r.unrecorded.length && r.setupSource !== 'none' ? `. Not recorded, and shown at the embedded default: ${esc(r.unrecorded.join(', '))}` : '') + '.'));
+  const tr = r.trim, deg = 180 / Math.PI;
+  facts.push(fact('Trim', tr ? `<span class="badge solver">solver result</span> pitch of the start ${numTag(tr.pitch * deg, 7)}°, elevator ${numTag(tr.elevator * deg, 7)}°, thrust ${numTag(tr.thrust, 9)} N, ${tr.converged ? 'the design iteration stopped on the conditions of Karush, Kuhn and Tucker' : 'the design iteration ended short of its tolerance'}; multipliers of the laws ${(tr.multipliers || []).map(x => numTag(x, 5)).join(', ')}`
+    : 'none: this result is of the program before the trim, which started level at the thrust stated'));
+  facts.push(fact('Flight', `${numTag(s.speed)} m/s at the start, thrust ${tr ? numTag(tr.thrust, 7) + ' N by the trim, its search begun at ' + numTag(s.thrust) + ' N' : numTag(s.thrust) + ' N'}; ${esc(PULSES.map(pulse).join(', '))}`));
+  facts.push(fact('March', `${numTag(s.duration)} s in ${numTag(s.steps)} steps, Δt = ${numTag(s.duration / s.steps, 6)} s${scheme ? '; ' + esc(scheme) + ', as the program declares' : ''}`));
+  facts.push(fact('Samples shown', `${r.I.t.length} instants, one every ${numTag(r.sampleStep, 6)} s` + (r.stride === 1 ? ': every step of the solver' : r.stride > 1 ? `: every ${r.stride}${r.stride === 2 ? 'nd' : r.stride === 3 ? 'rd' : 'th'} step of the solver` : '') +
+    (r.digits < 12 ? `; the series are stored to ${r.digits} significant digits` : '') + (live && st.elapsed_s !== undefined ? `; the run took ${numTag(st.elapsed_s, 4)} s` : '')));
+  const b = r.balance;
+  facts.push(fact('Energy balance', b ? `as the program reports it over its own steps: energy change ${numTag(b.energy_change, 9)} J, work of the load ${numTag(b.work, 9)} J, apart by ${numTag(b.energy_change - b.work, 4)} J at the end; largest difference during the march ${numTag(b.largest_difference, 4)} J` : 'the records hold no balance'));
+  facts.push(fact('Angle of attack', r.incidence.kind === 'angle' ? 'from the recorded airspeed in the body’s axes, α = atan2(−V<sub>z</sub>, V<sub>x</sub>)'
+    : 'not recorded. The program’s record <code>alpha</code> is −V<sub>z</sub>/|V| in the body’s axes (x forward, y to port, z up): a number without unit, the sine of the angle only when the sideslip is zero. It is plotted under that name and is not converted to an angle'));
+  byId('prov-facts').innerHTML = facts.join('');
+  // the differences, the saved setup and the cross-check
+  byId('prov-diff').hidden = !diff.length;
+  byId('prov-diff').innerHTML = `<summary>Differences from the draft (${diff.length})</summary><div class="scroll"><table class="t left"><thead><tr><th>Entry</th><th>This result</th><th>The draft</th></tr></thead><tbody>` +
+    diff.map(d => `<tr><td>${esc(d.label)}<br><code>${esc(d.name)}</code></td><td><code>${esc(d.a)}</code></td><td><code>${esc(d.b)}</code></td></tr>`).join('') + '</tbody></table></div>';
+  byId('prov-setup').innerHTML = `<summary>The setup saved with this result (${EMBEDDED_DECL.entries.length} entries)</summary><div class="scroll"><table class="t left"><thead><tr><th>Entry</th><th>Value</th></tr></thead><tbody>` +
+    EMBEDDED_DECL.entries.map(e => `<tr><td>${esc(LABELS[e.name] || e.name)}<br><code>${esc(e.name)}</code></td><td><code>${esc(JSON.stringify(s[e.name]))}</code>${UNITS[e.name] && UNITS[e.name] !== 'no unit' ? ' ' + UNITS[e.name] : ''}${r.unrecorded.includes(e.name) ? ' <span class="badge">embedded default</span>' : ''}</td></tr>`).join('') + '</tbody></table></div>';
+  const cc = crossCheck(r), worst = cc.reduce((m, c) => Math.max(m, c.rel), 0);
+  byId('prov-check').innerHTML = `<summary>Cross-check of the page's copy of the model against these records (largest relative difference ${pow10(worst)})</summary><div class="scroll"><table class="t left"><thead><tr><th>Quantity</th><th>The program's record</th><th>The page's copy, from the saved setup</th><th>Relative difference</th></tr></thead><tbody>` +
+    cc.map(c => `<tr><td>${esc(c.name)}</td><td class="num">${plain(c.theirs, 12)}</td><td class="num">${plain(c.ours, 12)}</td><td class="num">${pow10(c.rel)}</td></tr>`).join('') +
+    `</tbody></table></div><p class="small">The left column is the program's; the middle one is computed in this page from the saved setup. Agreement shows that the page's previews and the program describe the same aircraft and the same load, through its trim or, for a result without one, at its first instant, of this setup${r.digits < 12 ? ', to the digits the records are stored with' : ''}. It shows nothing about later instants.</p>`;
 }
 function useRun(r) {
-  run = r; frameAt = 0;
+  run = r; frameAt = 0; confirmLoad = false;
+  if (playing) { cancelAnimationFrame(playing); playing = null; byId('play').textContent = 'Play'; }
   const s = byId('slider'); s.max = run.I.t.length - 1; s.value = 0;
-  const b = run.balance;
-  const tr = run.trim, deg = 180 / Math.PI;
-  byId('source').innerHTML = esc(run.label) + (tr ? ` · trimmed${tr.converged ? '' : ' (short of its tolerance)'}: pitch <span class="num">${(tr.pitch * deg).toFixed(4)}</span>°, elevator <span class="num">${(tr.elevator * deg).toFixed(4)}</span>°, thrust <span class="num">${tr.thrust.toFixed(2)}</span> N` : ' · a start not trimmed') + (b ? ` · energy change <span class="num">${sig(b.energy_change, 7)}</span> J against the load's work <span class="num">${sig(b.work, 7)}</span> J, largest difference <span class="num">${sig(b.largest_difference, 3)}</span> J` : '');
+  renderPick(); renderProvenance();
   if (!byId('view-results').hidden) { drawReplay(); drawCharts(); }
   if (!byId('view-guide').hidden) figPhugoid();
 }
+function selectRecorded(explicit) {
+  useRun(RECORDED_RUN);
+  if (explicit) { pickNote(store.set('selection', { kind: 'recorded' }) ? 'The result recorded in this page is shown, and will be shown when the page is opened again.' : 'The result recorded in this page is shown. This browser does not let the page remember the choice.'); }
+  syncRun();
+}
+byId('pick').addEventListener('change', e => { const v = e.target.value; if (v === 'recorded') selectRecorded(true); else adopt(v, { explicit: true }); });
+byId('pick-go').addEventListener('click', () => adopt(byId('pick-id').value, { explicit: true }));
+byId('pick-id').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); adopt(byId('pick-id').value, { explicit: true }); } });
 function rotate(e, q) { // C^T q of the Euler parameters e = (eta, eps)
   const eta = e[0], eps = [e[1], e[2], e[3]], s = cross(eps, q), r = cross(eps, s);
   return add(q, mul(add(mul(s, eta), r), 2));
@@ -1010,33 +1485,58 @@ function drawReplay() {
   const deg = 180 / Math.PI;
   const pitchAngle = Math.asin(Math.max(-1, Math.min(1, rotate(eu, [1, 0, 0])[2]))) * deg;
   byId('replay-label').textContent = `t = ${I.t[k].toFixed(2)} s`;
-  byId('readout').textContent = `height ${(pos[2]).toFixed(1)} m · speed ${I.speed[k].toFixed(2)} m/s · α ${(I.alpha[k] * deg).toFixed(2)}° · pitch ${pitchAngle.toFixed(2)}°`;
+  const inc = run.incidence.kind === 'angle' ? `α ${(run.incidence.alpha[k] * deg).toFixed(2)}° · sideslip ${(run.incidence.beta[k] * deg).toFixed(2)}°` : `−V_z/|V| ${(Math.abs(run.incidence.fraction[k]) < 5e-5 ? 0 : run.incidence.fraction[k]).toFixed(4).replace('-', '−')}`;
+  byId('readout').textContent = `height ${(pos[2]).toFixed(1)} m · speed ${I.speed[k].toFixed(2)} m/s · ${inc} · pitch ${pitchAngle.toFixed(2)}°`;
   document.querySelectorAll('.chart .now').forEach(l => { const T = I.t[I.t.length - 1], x = 40 + (W0 - 50) * I.t[k] / T; l.setAttribute('x1', x); l.setAttribute('x2', x); });
 }
 const W0 = 320;
-function chart(title, series, unit, legend) {
-  const I = run.I, T = I.t[I.t.length - 1];
+const pitchOf = e => Math.asin(Math.max(-1, Math.min(1, rotate(e, [1, 0, 0])[2])));
+function chart(title, series, unit, o = {}) {
+  const I = run.I, T = I.t[I.t.length - 1] || 1;
   let lo = Infinity, hi = -Infinity; series.forEach(s => s.y.forEach(v => { if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
-  if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+  if (!isFinite(lo)) { lo = -1; hi = 1; }
+  // a residual is drawn about zero on a scale of its own size, however small
+  if (o.zero) { const m = Math.max(Math.abs(lo), Math.abs(hi)) || 1; lo = -m; hi = m; }
+  else if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
   const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
   const X = t => 40 + (W0 - 50) * t / T, Y = v => 130 - 115 * (v - lo) / (hi - lo);
   const ticks = [lo + pad, (lo + hi) / 2, hi - pad];
   let h = `<svg viewBox="0 0 ${W0} 150" preserveAspectRatio="none" role="img" aria-label="${esc(title)}">`;
-  ticks.forEach(v => { h += `<line x1="40" x2="${W0 - 10}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css('--grid')}"/><text x="36" y="${Y(v) + 3}" text-anchor="end">${sig(v, 3)}</text>`; });
+  ticks.forEach((v, i) => { h += `<line x1="40" x2="${W0 - 10}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css(o.zero && i === 1 ? '--muted' : '--grid')}"/><text x="36" y="${Y(v) + 3}" text-anchor="end">${o.zero && i === 1 ? '0' : sig(v, 3)}</text>`; });
   [0, T / 2, T].forEach(t => { h += `<text x="${X(t)}" y="146" text-anchor="middle">${sig(t, 3)} s</text>`; });
   series.forEach(s => { h += `<polyline fill="none" stroke="${s.c}" stroke-width="${s.w || 1.6}" ${s.dash ? 'stroke-dasharray="4 3"' : ''} points="${I.t.map((t, i) => X(t).toFixed(1) + ',' + Y(s.y[i]).toFixed(1)).join(' ')}"/>`; });
   h += `<line class="now" x1="40" x2="40" y1="10" y2="132" stroke="${css('--ink')}" stroke-width="1" opacity=".5"/></svg>`;
-  const leg = legend ? `<div class="legend">${series.map(s => `<span><i style="background:${s.c}"></i>${esc(s.name)}</span>`).join('')}</div>` : '';
-  return `<div class="chart"><h3>${esc(title)} <span class="small">(${unit})</span></h3>${h}${leg}</div>`;
+  const leg = o.legend ? `<div class="legend">${series.map(s => `<span><i style="background:${s.c}"></i>${esc(s.name)}</span>`).join('')}</div>` : '';
+  return `<div class="chart"><h3>${esc(title)} <span class="small">(${esc(unit)})</span></h3>${h}${leg}</div>`;
+}
+// what the two energy plots are made of, and what they do not show
+function energyNote(r) {
+  const b = r.balance, end = r.work[r.work.length - 1], out = [];
+  const every = r.stride === 1 ? `at every step of the solver (Δt = ${sig(r.solverStep, 4)} s)` : r.stride > 1 ? `every ${sig(r.sampleStep, 4)} s, at every ${r.stride}${r.stride === 2 ? 'nd' : r.stride === 3 ? 'rd' : 'th'} step of the solver (Δt = ${sig(r.solverStep, 4)} s)` : `every ${sig(r.sampleStep, 4)} s; the solver's step is not in these records`;
+  if (r.workSource === 'solver') out.push('<b>Work of the load.</b> W(t) is the program’s own series of the work, recorded at each instant shown.');
+  else out.push(`<b>Work of the load.</b> The records hold the power at each instant and the work at the end only, so W(t) is rebuilt in this page from the recorded power by the trapezoid rule. This result is recorded ${every}.` +
+    (b && isFinite(b.work) ? ` The rebuilt curve ends at ${numTag(end, 9)} J and the program’s own work is ${numTag(b.work, 9)} J: ${numTag(Math.abs(end - b.work), 3)} J apart` +
+      (r.stride === 1 ? ', which is rounding where the two are the same sum.' : r.stride > 1 ? ', because the program sums over every step and the page over the instants recorded. The residual plotted is that of the rebuilt curve, not the program’s.' : '.') : ''));
+  out.push(`<b>Residual.</b> The largest |[E − E(0)] − W| plotted is ${numTag(r.worst, 3)} J at t = ${sig(r.worstAt, 3)} s` + (r.gross > 0 ? `, which is ${pow10(r.worst / r.gross)} of the gross work ∫|F·v + M·ω| dt = ${numTag(r.gross, 4)} J exchanged over the flight` : '') + '.' +
+    (b && isFinite(b.largest_difference) ? ` The program’s own largest difference, over every step, is ${numTag(b.largest_difference, 3)} J.` : ''));
+  if (r.quantum) out.push(`<b>Resolution.</b> The series of this result are stored to ${r.digits} significant digits, so the energy is resolved to about ${plain(r.quantum, 1)} J where it is largest, and the residual cannot be read more finely than that: its ragged part is this rounding.`);
+  out.push('<b>What this is not.</b> The residual compares two outputs of one run at one step. It shows whether they agree with each other. It does not measure how accurate the flight is; that needs the same flight at refined steps.');
+  return out.map(p => `<p>${p}</p>`).join('');
 }
 function drawCharts() {
   if (!run) return;
-  const I = run.I, deg = 180 / Math.PI, E0 = I.energy[0];
+  const I = run.I, deg = 180 / Math.PI;
+  const incidence = run.incidence.kind === 'angle'
+    ? chart('Angle of attack, atan2(−V_z, V_x)', [{ y: run.incidence.alpha.map(a => a * deg), c: css('--c2'), name: 'α' }], 'deg')
+    : chart('Normal airspeed fraction −V_z/|V|', [{ y: run.incidence.fraction, c: css('--c2'), name: '−V_z/|V|' }], 'no unit; the record “alpha”');
   byId('charts').innerHTML =
     chart('Height', [{ y: I.place.map(p => p[2]), c: css('--line'), name: 'z' }], 'm') +
     chart('Speed', [{ y: I.speed, c: css('--c3'), name: 'speed' }], 'm/s') +
-    chart('Angle of attack', [{ y: I.alpha.map(a => a * deg), c: css('--c2'), name: 'α' }], 'deg') +
-    chart('Energy balance', [{ y: I.energy.map(e => e - E0), c: css('--line'), name: 'E(t) − E(0)' }, { y: run.work, c: css('--net'), name: '∫ (F·v + M·ω) dt', dash: true, w: 2 }], 'J', true);
+    incidence +
+    chart('Pitch attitude', [{ y: I.euler.map(e => pitchOf(e) * deg), c: css('--c2'), name: 'pitch' }], 'deg, from the Euler parameters') +
+    chart('Energy change and work of the load', [{ y: run.dE, c: css('--line'), name: 'E(t) − E(0)' }, { y: run.work, c: css('--net'), name: run.workSource === 'solver' ? 'W(t), the program’s' : 'W(t), rebuilt from the recorded power', dash: true, w: 2 }], 'J', { legend: true }) +
+    chart('Energy residual, [E − E(0)] − W', [{ y: run.residual, c: css('--ink-2'), name: 'residual' }], 'J', { zero: true }) +
+    `<div class="chart-note" id="energy-note">${energyNote(run)}</div>`;
   drawReplay();
 }
 byId('slider').addEventListener('input', e => { frameAt = +e.target.value; drawReplay(); });
@@ -1058,7 +1558,10 @@ rc.addEventListener('pointermove', e => { if (!rdrag) return; camMode = 'chase';
 rc.addEventListener('pointerup', () => { rdrag = null; });
 
 // ---------------------------------------------------------------- the connector
-let mcp = null, current = null, timer = null;
+// `machine` is the latest run the service reports, of whatever application. `mine` is the id of a flight run this page
+// started and follows; only that run is stopped from here, and only that run is shown without being asked for.
+let mcp = null, connState = 'checking', connError = '', machine = null, mine = null, timer = null, starting = false, lastEvent = '', INSTALLED = '';
+const sent = {};
 const call = (tool, input) => mcp.callTool(SERVER, tool, input, { cache: false }).then(r => r.payload);
 function chip(id, cls, name, text) { byId(id).innerHTML = `<span class="dot ${cls}"></span><b>${name}</b> ${esc(text)}`; }
 function failure(e) {
@@ -1070,55 +1573,112 @@ function failure(e) {
     server_not_found: 'The ' + SERVER + ' connector no longer exists. Add it again in claude.ai Settings → Connectors.',
     needs_reauth: 'Reconnect ' + SERVER + ' in claude.ai Settings → Connectors.',
     not_in_manifest: 'The ' + SERVER + ' connector is turned off for this page.',
-    approval_required: 'Running needs the approval of the ' + SERVER + ' connector. Press Run to be offered it.',
+    approval_required: 'This needs the approval of the ' + SERVER + ' connector. Try again to be offered it.',
     server_unavailable: 'The service does not respond. Start it, and its tunnel, on the machine.',
     tool_error: 'The service refused: ' + words.replace(/^Error executing tool \w+: /, ''),
   })[code] || 'The connector failed (' + (code || 'unknown') + (words ? ': ' + words.slice(0, 160) : '') + '). ' + reconnect;
 }
-function syncRun() {
-  const btn = byId('run'), running = current && current.state === 'running';
-  const blocked = validGeometry().length || Object.keys(problems).length;
-  btn.disabled = !mcp || running || !!blocked;
-  byId('stop').hidden = !running;
-  if (mcp && blocked && !running) byId('run-note').textContent = 'Fix the values marked in red' + (validGeometry().length ? ' and the geometry (' + validGeometry()[0] + ')' : '') + ' before running.';
+// the note of Fly's run bar, from the state as it stands
+function flyNote(ps) {
+  const going = machine && machine.state === 'running', flight = machine && machine.program === PROGRAM;
+  if (connState === 'checking') return 'Looking for the Rotorcraft connector…';
+  if (connState === 'none') return 'This view cannot reach the Rotorcraft connector. Design, the Guide and the recorded result still work.';
+  if (connState === 'error') return connError;
+  if (starting) return 'Sending the draft…';
+  if (going && flight && mine === machine.id) {
+    const done = machine.blocks_done || 0, all = machine.blocks_expected;
+    return all && done ? `Running ${machine.id}: ${done} of ${all} instants marched, ${Math.round(machine.elapsed_s)} s.`
+      : `Running ${machine.id} for ${Math.round(machine.elapsed_s)} s. The default flight of 1200 steps takes about 20 s on the machine; the time grows with the steps.`;
+  }
+  if (going && flight) return `A flight run, ${machine.id}, is going on the machine. This page did not start it, so it neither stops it nor shows it unasked. Run is offered again when it ends.`;
+  if (going) return `The machine is busy with a run of another application (${machine.program || 'unnamed'}). This page leaves it alone. Run is offered again when it ends.`;
+  if (ps.length) return 'Run is off until the draft passes. ' + ps.slice(0, 3).map(sayProblem).join(' ') + (ps.length > 3 ? ` And ${ps.length - 3} more, shown in red in Design and Fly.` : '');
+  const d = run ? draftDiff(run).length : 0;
+  const about = run ? ` Results shows ${run.label}; ` + (d ? `the draft differs from its setup in ${d} entr${d > 1 ? 'ies' : 'y'}, so that result is not the draft's.` : 'the draft equals its setup.') : '';
+  return (lastEvent || 'Ready. Run flies the current draft of Design and Fly' + (INSTALLED ? '; the program was installed ' + INSTALLED : '') + '.') + about;
 }
-function setupOf() { const s = {}; DECL.entries.forEach(e => { s[e.name] = values[e.name]; }); return s; }
-async function poll(id) {
+function syncRun() {
+  const ps = problems(), going = machine && machine.state === 'running', flight = machine && machine.program === PROGRAM, following = going && flight && mine === machine.id;
+  byId('chip-geo').innerHTML = ps.length ? `<span class="dot bad"></span><b>Draft</b> ${ps.length} value${ps.length > 1 ? 's' : ''} to fix: ${esc(ps[0].label)}` : '<span class="dot ok"></span><b>Draft</b> valid';
+  byId('run').disabled = !mcp || connState !== 'ok' || going || starting || ps.length > 0;
+  byId('stop').hidden = !following;
+  const bar = byId('run-bar'), done = following ? machine.blocks_done || 0 : 0, all = following ? machine.blocks_expected : 0;
+  bar.hidden = !(all && done); if (all && done) bar.value = Math.min(1, done / all);
+  byId('run-note').textContent = flyNote(ps);
+  if (connState === 'ok') {
+    if (!machine) chip('chip-run', '', 'Machine', 'no run yet');
+    else if (!flight) chip('chip-run', going ? 'run' : '', 'Machine', going ? 'busy with another application' : 'idle; its last run was another application’s');
+    else chip('chip-run', going ? 'run' : machine.state === 'finished' ? 'ok' : 'bad', 'Machine', going ? 'a flight run is going' : 'last flight run ' + machine.state);
+  } else chip('chip-run', '', 'Machine', connState === 'checking' ? 'not asked yet' : 'not reachable');
+  renderProvenance();
+}
+function setupOf() { const s = {}; DECL.entries.forEach(e => { s[e.name] = clone(values[e.name]); }); return s; }
+// ask the service for the run it has going or had last, or for the run of an id that this page follows
+async function watchMachine(id) {
   clearTimeout(timer);
+  let s;
+  try { s = await call('run_status', id ? { id } : {}); } catch (e) { lastEvent = failure(e); syncRun(); return; }
+  machine = s && s.state && s.state !== 'none' ? s : null;
+  const going = machine && machine.state === 'running', flight = machine && machine.program === PROGRAM;
+  // a flight run this page started before it was reloaded is followed again
+  if (going && flight && !mine && knownRuns().some(r => r.id === machine.id && r.started)) mine = machine.id;
+  if (going) { timer = setTimeout(() => watchMachine(flight && mine === machine.id ? machine.id : null), flight && mine === machine.id ? 2000 : 5000); }
+  else if (flight && mine === machine.id) {
+    mine = null;
+    if (machine.state === 'finished') { const ok = await adopt(machine.id, { explicit: true, quiet: true }); lastEvent = ok ? `Run ${machine.id} finished in ${Math.round(machine.elapsed_s)} s and is now the result shown.` : `Run ${machine.id} finished, but its results could not be shown: ${pickNoteText}`; }
+    else lastEvent = `Run ${machine.id} ${machine.state}. ${machine.last_line || ''}`;
+  }
+  renderPick(); syncRun();
+}
+// Show a flight run by its id. The run is asked for by that id and no other; it is shown only if the service says it is a
+// finished run of this page's application and its own setup record names this page's program.
+async function adopt(id, o = {}) {
+  id = String(id == null ? '' : id).trim();
+  const refuse = why => { pickNote(why); renderPick(); return false; };
+  if (!mcp) return refuse('Retrieving a run needs the Rotorcraft connector, which this view cannot reach.');
+  if (!RUN_ID.test(id)) return refuse('Type the ID of a flight run, as the service gave it: for example 20261122-171457-e2396e.');
+  picking = true; renderPick(); pickNote(`Asking the service for run ${id}…`);
   try {
-    const s = await call('run_status', id ? { id } : {});
-    current = s;
-    if (s.program && s.program !== PROGRAM) { current = null; chip('chip-run', '', 'Run', 'none for this page'); syncRun(); return; }
-    if (s.state === 'running') {
-      // the flight prints no blocks, so the service counts none: the time is shown instead
-      const done = s.blocks_done || 0, all = s.blocks_expected;
-      const bar = byId('run-bar'); bar.hidden = !(all && done);
-      if (all && done) bar.value = Math.min(1, done / all);
-      byId('run-note').textContent = all && done ? `Running: ${done} of ${all} instants marched, ${Math.round(s.elapsed_s)} s.`
-        : `Running for ${Math.round(s.elapsed_s)} s. The default flight of 1200 steps takes about 20 s on the machine; the time grows with the steps.`;
-      chip('chip-run', 'run', 'Run', 'going');
-      syncRun(); timer = setTimeout(() => poll(s.id), 2000); return;
-    }
-    byId('run-bar').hidden = true;
-    chip('chip-run', s.state === 'finished' ? 'ok' : 'bad', 'Run', s.state);
-    if (s.state === 'finished') {
-      const res = await call('run_results', { id: s.id, tail: 5 });
-      const rec = (res[PROGRAM] && res[PROGRAM].records) || {};
-      if (rec.instant && rec.instant.length) {
-        const setup = rec.setup && rec.setup[0];
-        useRun(runFromRecords(rec, `Run ${s.id} of the program installed ${s.installed || ''}`, setup));
-        byId('run-note').textContent = `The run finished in ${Math.round(s.elapsed_s)} s. Results shows it.`;
-      }
-    } else if (s.state !== 'none') byId('run-note').textContent = 'The last run ' + s.state + '. ' + (s.last_line || '');
-    syncRun();
-  } catch (e) { byId('run-note').textContent = failure(e); syncRun(); }
+    const s = await call('run_status', { id });
+    if (!s || s.id !== id) throw { refusal: `The service did not answer with run ${id}, so nothing was changed.` };
+    if (s.program !== PROGRAM) throw { refusal: `Run ${id} belongs to another application (${s.program || 'unnamed'}), not to the flight simulator. It is not shown here.` };
+    if (s.state === 'running') throw { refusal: `Run ${id} is still going. It can be shown once it has finished.` };
+    if (s.state !== 'finished') throw { refusal: `Run ${id} ${s.state}${s.last_line ? ': ' + s.last_line : ''}. Only a finished run has results to show.` };
+    const res = await call('run_results', { id, tail: 5 });
+    if (!res || res.id !== id || res.program !== PROGRAM) throw { refusal: `The results the service returned are not those of flight run ${id}, so nothing was changed.` };
+    const rec = res[PROGRAM] && res[PROGRAM].records;
+    if (!rec || !Array.isArray(rec.instant) || !rec.instant.length) throw { refusal: `Run ${id} has no recorded instants to show.` };
+    const own = rec.setup && first(rec.setup);
+    if (own && own.program && own.program !== EMBEDDED_DECL.program) throw { refusal: `The setup record of run ${id} names the program ${own.program}, not ${EMBEDDED_DECL.program}. It is not shown here.` };
+    const stride = [res[PROGRAM].stride, rec.stride, res.stride].map(first).find(x => Number.isInteger(x) && x > 0);
+    useRun(buildRun(rec, { kind: 'run', id, setup: own || s.arguments || null, setupSource: own ? 'program' : s.arguments ? 'service' : 'none', setupProgram: own && own.program,
+      status: { program: s.program, state: s.state, installed: s.installed, elapsed_s: s.elapsed_s, instants: s.instants }, stride, sent: sent[id], retrievedAt: new Date() }));
+    rememberRun(id);
+    const kept = o.explicit ? store.set('selection', { kind: 'run', id }) : true;
+    pickNote(`Run ${id} was retrieved and checked as a finished flight run` + (o.restored ? '; it is the result you chose before.' : o.explicit ? (kept ? ', and will be shown when the page is opened again.' : '. This browser does not let the page remember the choice.') : '.'));
+    return true;
+  } catch (e) {
+    pickNote((e && e.refusal ? e.refusal : `Run ${id} could not be retrieved. ` + failure(e)) + (o.restored ? ' It is the result you chose before; the result recorded in this page is shown in its place, and the choice is kept.' : ''));
+    return false;
+  } finally { picking = false; renderPick(); syncRun(); }
 }
 byId('run').addEventListener('click', async () => {
-  byId('run').disabled = true; byId('run-note').textContent = 'Sending the setup…';
-  try { const s = await call('start_program_run', { program: PROGRAM, setup: setupOf() }); current = s; chip('chip-run', 'run', 'Run', 'going'); poll(s.id); }
-  catch (e) { byId('run-note').textContent = failure(e); syncRun(); }
+  if (problems().length) { syncRun(); return; }
+  const setup = deepFreeze(setupOf());
+  starting = true; lastEvent = ''; syncRun();
+  try {
+    const s = await call('start_program_run', { program: PROGRAM, setup });
+    sent[s.id] = setup; mine = s.id; rememberRun(s.id, true); starting = false; chip('chip-run', 'run', 'Machine', 'a flight run is going');
+    watchMachine(s.id);
+  } catch (e) { starting = false; lastEvent = failure(e); syncRun(); }
 });
-byId('stop').addEventListener('click', async () => { try { await call('stop_run', current ? { id: current.id } : {}); } catch (e) { byId('run-note').textContent = failure(e); } poll(current && current.id); });
+// only a flight run that this page started is stopped from here
+byId('stop').addEventListener('click', async () => {
+  if (!(machine && machine.program === PROGRAM && mine === machine.id)) return;
+  const id = machine.id;
+  try { await call('stop_run', { id }); } catch (e) { lastEvent = failure(e); }
+  watchMachine(id);
+});
 
 // ---------------------------------------------------------------- the Guide's figures
 const FONT = 'IBM Plex Sans, Helvetica Neue, Arial, sans-serif';
@@ -1183,13 +1743,15 @@ function figBasis() {
   h += label(a[0] + 6, a[1] + 15, 'x(u, 0)', ink, { italic: true }) + label(b[0] + 6, b[1] - 7, 'x(u, 1)', ink, { italic: true });
   h += label(X0, m.bottom + 18, 'starboard', muted, { size: 11 }) + label(X1, m.bottom + 18, 'port · nose down the page', muted, { size: 11, anchor: 'end' });
   setFigure('fig-basis', 570, m.bottom + 26, h);
+  byId('fig-basis-deg').textContent = ['zero', 'one', 'two'][p] || String(p);
   byId('fig-basis-read').textContent = `u = ${u.toFixed(2)}:  ` + Nu.map((n, k) => `N${idx(k + 1)} = ${n.toFixed(2)}`).join(',  ') + `;  sum = ${Nu.reduce((x, y) => x + y, 0).toFixed(2)}`;
 }
 
 // Figure 2: the rational circle and the weight of its corners
+let circleWeight = 1;
 function figCircle() {
   if (!byId('fig-circle')) return;
-  const w = +byId('fig-circle-w').value, K = [0, 0, 0, .25, .25, .5, .5, .75, .75, 1, 1, 1], R = 100, C = [150, 140];
+  const w = circleWeight, K = [0, 0, 0, .25, .25, .5, .5, .75, .75, 1, 1, 1], R = 100, C = [150, 140];
   const P = CIRCLE.map(c => [C[0] + R * c[0], C[1] - R * c[1]]), Wt = CIRCLE.map((c, i) => i % 2 ? w : 1);
   const curve = sampled(s => { const N = basis(K, 2, s); let x = 0, y = 0, W = 0;
     N.forEach((n, i) => { x += n * Wt[i] * P[i][0]; y += n * Wt[i] * P[i][1]; W += n * Wt[i]; }); return [x / W, y / W]; }, 400);
@@ -1203,8 +1765,9 @@ function figCircle() {
     const o = [q[0] - C[0], q[1] - C[1]], L = Math.hypot(...o);
     h += label(q[0] + 16 * o[0] / L, q[1] + 16 * o[1] / L + 4, corner ? 'w' : '1', corner ? net : muted, { anchor: 'middle', italic: corner, size: 12 }); });
   setFigure('fig-circle', 300, 280, h);
-  const exact = Math.abs(w - Math.SQRT1_2) < 0.0006;
-  byId('fig-circle-read').textContent = `w = ${w.toFixed(3)}:  largest |r/R − 1| = ${err < 1e-12 ? '< 1e-12' : err.toExponential(1)}` + (exact ? ', the circle' : '');
+  const exact = w === Math.SQRT1_2;
+  byId('fig-circle-read').textContent = (exact ? `w = √2/2 = ${w} (the slider rests at its nearest stop, 0.707)` : `w = ${w.toFixed(3)}`) +
+    `:  largest |r/R − 1| at 401 points = ${err === 0 ? '0' : err.toExponential(1)}` + (exact ? ', the rounding of floating-point arithmetic' : '');
 }
 
 // Figure 3: Gauss's rule on the parameter square and on the wing
@@ -1273,7 +1836,8 @@ function figSection() {
   h += arrow(Q, [Q[0] + Dl, Q[1]], css('--net'), 2.4) + label(Q[0] + 30, Q[1] + 40, `drag ×10, c_d = ${cd.toFixed(3)}`, css('--net'), { weight: 600 });
   h += `<circle cx="${Q[0]}" cy="${Q[1]}" r="3.5" fill="${ink}"/>` + label(Q[0] + 8, Q[1] - 10, 'x(u, ¼)', ink, { italic: true, size: 11 });
   setFigure('fig-section', 580, 230, h);
-  byId('fig-section-read').textContent = `α = ${deg.toFixed(1)}°:  c_l = a (sin α + α₀) = ${cl.toFixed(3)},  c_d = c_d0 + c_l²/(πeA) = ${cd.toFixed(4)},  lift/drag = ${(cl / cd).toFixed(1)};  a = ${f.slope.toFixed(2)} /rad, A = ${f.aspect.toFixed(2)}`;
+  const k0 = values.zero_lift_angle, none = Math.abs(k0) <= 1 ? `no lift at α = −asin κ₀ = ${plain(-Math.asin(k0) * 180 / Math.PI, 3)}°` : 'no angle of no lift';
+  byId('fig-section-read').textContent = `α = ${deg.toFixed(1)}°:  c_l = a (sin α + κ₀) = ${cl.toFixed(3)} with κ₀ = ${sig(k0)} (${none}),  c_d = c_d0 + c_l²/(πeA) = ${cd.toFixed(4)},  lift/drag = ${(cl / cd).toFixed(1)};  a = ${f.slope.toFixed(2)} /rad, A = ${f.aspect.toFixed(2)}`;
 }
 
 // Figure 5: the strips and the lift per unit span at the start
@@ -1341,8 +1905,9 @@ function figForces() {
   setFigure('fig-forces', 600, 300, h);
   // the sums in the ground's axes, the load turned by the trim's pitch: zero at the trim
   const c = Math.cos(tr.pitch), sn = Math.sin(tr.pitch), Fx = ld.F[0] * c - ld.F[2] * sn, Fz = ld.F[0] * sn + ld.F[2] * c - weight, My = ld.M[1];
-  byId('fig-forces-read').textContent = tr.met ? `trimmed: pitch ${(tr.pitch * 180 / Math.PI).toFixed(3)}°, elevator ${(tr.elevator * 180 / Math.PI).toFixed(3)}°, thrust ${tr.thrust.toFixed(1)} N; sums along the ground's x ${Fx.toExponential(1)} N, z ${Fz.toExponential(1)} N, moment ${My.toExponential(1)} N m`
-    : `no trim found at this speed: sums along x ${Fx.toFixed(0)} N, z ${Fz.toFixed(0)} N, moment ${My.toFixed(0)} N m`;
+  byId('fig-forces-read').textContent = tr.met
+    ? `at the trimmed start, by the page's copy of the model: pitch ${(tr.pitch * 180 / Math.PI).toFixed(3)}°, elevator ${(tr.elevator * 180 / Math.PI).toFixed(3)}°, thrust ${tr.thrust.toFixed(1)} N; sums along the ground's x ${Fx.toExponential(1)} N, z ${Fz.toExponential(1)} N, moment ${My.toExponential(1)} N m`
+    : `no trim found at this speed; level at the thrust stated: sums along x ${Fx.toFixed(0)} N, z ${Fz.toFixed(0)} N, moment ${My.toFixed(0)} N m`;
 }
 
 // Figure 7: the unknowns and laws of one instant
@@ -1359,13 +1924,13 @@ function figFlow() {
   h += box(408, 64, 178, 54, cl, 'Load F, M', 'law: the strips, (5)');
   h += box(408, 196, 178, 54, cw, 'Generalized force Q', 'virtual work of the load, (6)');
   h += box(214, 196, 172, 54, cm, 'Motion law', 'δ∫(T − V) dt + ∫ Q·δq dt = 0');
-  h += box(14, 196, 178, 54, muted, 'Energy balance (7)', 'checked after each run', true);
+  h += box(14, 196, 178, 54, muted, 'Energy balance (7)', 'reported after the march', true);
   h += arrow([192, 80], [212, 48], ink, 1.3) + arrow([192, 102], [212, 136], ink, 1.3);
   h += arrow([386, 48], [406, 80], ink, 1.3) + arrow([386, 136], [406, 102], ink, 1.3);
   h += arrow([497, 118], [497, 194], ink, 1.3) + arrow([408, 223], [388, 223], ink, 1.3);
   h += arrow([214, 206], [120, 120], ink, 1.3) + label(146, 176, 'λ, the multiplier', muted, { size: 11, anchor: 'end' });
   h += `<g opacity=".7">${arrow([214, 232], [194, 232], muted, 1.1, 6)}</g>`;
-  h += label(300, 278, 'Newton’s method solves every box together, instant after instant', muted, { anchor: 'middle', size: 11.5 });
+  h += label(300, 278, 'Newton’s method iterates on every box together, at each instant', muted, { anchor: 'middle', size: 11.5 });
   setFigure('fig-flow', 600, 290, h);
 }
 
@@ -1403,9 +1968,9 @@ function figPhugoid() {
   peaks.forEach(i => { h += `<path d="M${X(I.t[i])},${Yz(z[i]) - 4} l-5,-8 h10 Z" fill="${css('--line')}"/>`; });
   setFigure('fig-phugoid', 580, 186, h);
   const mean = sp.reduce((a, b) => a + b, 0) / sp.length, lanchester = Math.PI * Math.SQRT2 * mean / G;
-  byId('fig-phugoid-read').textContent = peaks.length >= 2
+  byId('fig-phugoid-read').textContent = `Of ${run.label}: ` + (peaks.length >= 2
     ? `period between the height’s ${peaks.length} tops ≈ ${((I.t[peaks[peaks.length - 1]] - I.t[peaks[0]]) / (peaks.length - 1)).toFixed(1)} s;  Lanchester’s π√2·V/g = ${lanchester.toFixed(1)} s at the mean speed ${mean.toFixed(1)} m/s`
-    : `fewer than two tops of the height: fly longer to see a period;  Lanchester’s π√2·V/g = ${lanchester.toFixed(1)} s`;
+    : `fewer than two tops of the height: fly longer to see a period;  Lanchester’s π√2·V/g = ${lanchester.toFixed(1)} s`);
 }
 
 // Figure 10: which group of laws reads which group of unknowns
@@ -1437,28 +2002,42 @@ function figIncidence() {
 }
 function drawGuide() { figBasis(); figCircle(); figGauss(); figSection(); figStrips(); figForces(); figFlow(); figMargin(); figPhugoid(); figIncidence(); }
 byId('fig-basis-u').addEventListener('input', figBasis);
-byId('fig-circle-w').addEventListener('input', figCircle);
-byId('fig-circle-exact').addEventListener('click', () => { byId('fig-circle-w').value = Math.SQRT1_2; figCircle(); });
+byId('fig-circle-w').addEventListener('input', e => { circleWeight = +e.target.value; figCircle(); });
+byId('fig-circle-exact').addEventListener('click', () => { circleWeight = Math.SQRT1_2; byId('fig-circle-w').value = Math.SQRT1_2; figCircle(); });
 byId('fig-section-a').addEventListener('input', figSection);
 
 // ---------------------------------------------------------------- math and start
 function typeset(root) { if (!window.katex) return; root.querySelectorAll('[data-tex]').forEach(el => { try { katex.render(el.dataset.tex, el, { displayMode: el.classList.contains('eq'), throwOnError: false }); el.classList.add('tex'); } catch (e) { /* keep the fallback */ } }); }
 update(true);
-useRun(runFromRecords(RECORDED, 'The run recorded in this page: the default aircraft at 50 m/s with 800 N of thrust for 60 s, by the program of commit ' + RECORDED_COMMIT, null));
-show(location.hash.slice(1));
+// the records embedded in the page: they carry no setup, so the embedded default setup is paired with them
+const RECORDED_RUN = buildRun(RECORDED, { kind: 'recorded', setup: null, setupSource: 'none', commit: RECORDED_COMMIT });
+useRun(RECORDED_RUN); syncRun();
+route();
 window.addEventListener('load', () => typeset(document));
 (async () => {
+  const chosen = store.get('selection'), wanted = chosen && chosen.kind === 'run' && typeof chosen.id === 'string' && RUN_ID.test(chosen.id) ? chosen.id : null;
   try { mcp = window.claude && typeof window.claude.use === 'function' ? await window.claude.use('mcp') : null; } catch (e) { mcp = null; }
-  if (!mcp) { chip('chip-conn', '', 'Connector', 'unavailable'); byId('run-note').textContent = 'This view cannot reach the Rotorcraft connector. Design and the recorded run still work.'; syncRun(); return; }
+  if (!mcp) {
+    connState = 'none'; chip('chip-conn', '', 'Connector', 'unavailable');
+    if (wanted) pickNote(`The result you chose before, run ${wanted}, needs the Rotorcraft connector, which this view cannot reach. The result recorded in this page is shown in its place, and the choice is kept.`);
+    renderPick(); syncRun(); return;
+  }
   chip('chip-conn', 'run', 'Connector', 'connecting…');
   try {
     const d = await call('program_setup', { program: PROGRAM });
-    if (d && Array.isArray(d.entries)) { DECL = d; }
-    chip('chip-conn', 'ok', 'Connector', 'available');
-    byId('run-note').textContent = 'Ready. Run flies the aircraft of Design with these values' + (d.installed ? '; the program was installed ' + d.installed : '') + '.';
-  } catch (e) { chip('chip-conn', 'bad', 'Connector', 'error'); byId('run-note').textContent = failure(e); syncRun(); return; }
-  syncRun();
-  await poll(null);
+    if (d && Array.isArray(d.entries)) {
+      DECL = d; INSTALLED = d.installed || '';
+      // an entry the program has declared since the page was written takes its default; text now accepted becomes a value
+      DECL.entries.forEach(e => { if (values[e.name] === undefined) values[e.name] = clone(e.default); });
+      reconcileRaw();
+    }
+    connState = 'ok'; chip('chip-conn', 'ok', 'Connector', 'available');
+    update(true);
+  } catch (e) { connState = 'error'; connError = failure(e); chip('chip-conn', 'bad', 'Connector', 'error'); renderPick(); syncRun(); return; }
+  renderPick();
+  await watchMachine(null);
+  // the result chosen before is asked for by its own id; the machine's latest run is offered, never shown unasked
+  if (wanted && !(run && run.kind === 'run' && run.id === wanted)) await adopt(wanted, { restored: true });
 })();
 })();
 </script>

@@ -8,9 +8,11 @@
 
 vpath %.f90 ../rotorcraft-dynamics ../../telemetry
 
-MODULES  = multibody_dynamics.o fixed_wing_aircraft.o telemetry_link.o
+MODULES  = multibody_dynamics.o rigid_vehicle.o fixed_wing_aircraft.o telemetry_link.o
 PROGRAMS = flight_dynamics
 
 include ../../program.mk
 
 
+
+fixed_wing_aircraft.o: rigid_vehicle.o

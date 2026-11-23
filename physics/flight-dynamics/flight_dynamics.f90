@@ -97,8 +97,8 @@ program flight_dynamics
   use operation_family      , only : dirk, bdf, chain
   use operation_spline      , only : knot_vector, spline_patch
   use multibody_dynamics    , only : rigid_body, mechanism
-  use fixed_wing_aircraft   , only : lifting_surface, aircraft, body_load, &
-       &                             CONTROL_ELEVATOR, CONTROL_AILERON, CONTROL_RUDDER
+  use rigid_vehicle         , only : body_load
+  use fixed_wing_aircraft   , only : aircraft, lifting_surface, CONTROL_ELEVATOR, CONTROL_AILERON, CONTROL_RUDDER
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
@@ -225,7 +225,7 @@ program flight_dynamics
      plane % surfaces(k) % section_slope = setup % number('section_slope')
      plane % surfaces(k) % profile_drag  = setup % number('profile_drag')
   end do
-  plane % body % tube          = tube_of(setup % points('fuselage'))
+  plane % body % patch         = tube_of(setup % points('fuselage'))
   plane % body % areal_density = setup % number('fuselage_density')
   plane % body % drag_area     = setup % number('fuselage_drag')
   rows = setup % points('masses')
@@ -350,7 +350,7 @@ program flight_dynamics
      ! of mass was
      if (j > 1) then
         c_ended = plane % centre()
-        call incident(plane, parts(order(j - 1)), from(order(j - 1)), to(order(j - 1)))
+        call plane % lose(parts(order(j - 1)), from(order(j - 1)), to(order(j - 1)))
         d   = plane % centre() - c_ended
         w_b = 2.0_dp * (ended(4) * rates_ended(5:7) - rates_ended(4) * ended(5:7) &
              &          - cross3(ended(5:7), rates_ended(5:7)))
@@ -615,42 +615,6 @@ contains
          & + lambda_load * load_laws + lambda_start * start_laws
   end subroutine state
 
-  ! THE INCIDENT that befalls the aircraft: it loses the stretch of a
-  ! lifting surface between two places along its span, y for the wing
-  ! and the tailplane and z for the fin, or a control loses that stretch
-  ! of the surface it deflects. A surface that keeps nothing leaves the
-  ! aircraft.
-  subroutine incident(plane, part, from, to)
-    type(aircraft)  , intent(inout) :: plane
-    character(len=*), intent(in)    :: part
-    real(dp)        , intent(in)    :: from, to
-    integer :: k, j, axis
-    logical :: control_only, retained(size(plane % surfaces))
-    type(lifting_surface), allocatable :: next(:)
-    axis = 2
-    if (part == 'fin' .or. part == 'rudder') axis = 3
-    control_only = part == 'aileron' .or. part == 'elevator' .or. part == 'rudder'
-    do k = 1, size(plane % surfaces)
-       associate (f => plane % surfaces(k))
-         if (part == f % name .or. (part == 'aileron' .and. f % control == CONTROL_AILERON) &
-              & .or. (part == 'elevator' .and. f % control == CONTROL_ELEVATOR) &
-              & .or. (part == 'rudder' .and. f % control == CONTROL_RUDDER)) call f % lose(axis, from, to, control_only)
-       end associate
-       retained(k) = plane % surfaces(k) % remains() > 1.0e-9_dp
-    end do
-    ! the surfaces retained, copied one by one: pack loses the length of
-    ! a deferred-length component
-    allocate(next(count(retained)))
-    j = 0
-    do k = 1, size(plane % surfaces)
-       if (.not. retained(k)) cycle
-       j = j + 1
-       next(j) = plane % surfaces(k)
-       next(j) % name = plane % surfaces(k) % name
-    end do
-    call move_alloc(next, plane % surfaces)
-  end subroutine incident
-
   ! a x b
   pure function cross3(a, b) result(c)
     real(dp), intent(in) :: a(3), b(3)
@@ -682,7 +646,7 @@ contains
     axes(1) = knot_vector(min(2, stations - 1), open_knots(stations, min(2, stations - 1)))
     axes(2) = knot_vector(1, [0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp])
     f % name          = name
-    f % sheet         = spline_patch(axes, rows(1:3, :), rows(4, :))
+    f % patch         = spline_patch(axes, rows(1:3, :), rows(4, :))
     f % areal_density = density
   end function surface_of
 

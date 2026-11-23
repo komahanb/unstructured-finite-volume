@@ -610,10 +610,13 @@ contains
     this % body_lagrangians = [this % body_lagrangians, L]
     call this % record_owner(OWNER_BODY, b % number, omega)
 
-    ! the initial data: at rest in the reference configuration but for
-    ! the velocity of the centre and the rate of the rotation, stated
-    ! until the joints' conditions restate them; the norm's mu and nu
-    ! zero, as on every compatible motion
+    ! the initial data: at rest in the reference configuration but for a
+    ! rigid motion, velocity the velocity of the body's point at the
+    ! ground's origin and angular_velocity the rate of the rotation about
+    ! it, so that the centre starts at v + w x c, as bodies turning about
+    ! an axis through the origin do; stated until the joints' conditions
+    ! restate them; the norm's mu and nu zero, as on every compatible
+    ! motion
     start = v + cross_product(w, centre)
     this % velocity_row    = [this % velocity_row, size(this % initial) + 8]
     this % corrected       = [this % corrected, .false.]

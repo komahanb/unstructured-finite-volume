@@ -43,10 +43,24 @@
 ! angular momentum with the body and changes none of the whole's, and
 ! it is a body of its own on a joint, not a load.
 !
+! A REACTION WHEEL is a disc about an axis of the body's, at a place,
+! of a mass, an axial and a transverse moment of inertia, spun by its
+! motor. A wheel symmetric about its axis enters the bus's motion only
+! through its angular momentum about that axis, h = I_a (e . omega_w),
+! and its transverse moment: the angular momentum of the bus and the
+! wheel is (J_bus + J_wheel,transverse) omega + h e, and the motor's
+! torque is dh/dt. So its EQUIVALENT WHEEL, of the axial moment k I_a
+! and of the spin about its axis h / (k I_a), moves the bus exactly as
+! it does, k the wheel's scale: the march then follows a spin k times
+! slower, its steps those of the bus. Its spin relative to the bus is
+! h / I_a - e . omega_bus, and the energy of its spin h^2 / (2 I_a); in
+! the planet's gravity it is attracted as the wheel itself.
+!
 ! AN INCIDENT: the spacecraft loses the stretch of a solar panel
 ! between two places along its span, a panel that keeps nothing
-! leaving it; or a control fails, a torquer or the thruster, which then
-! acts no more.
+! leaving it; a control fails, a torquer or the thruster, which then
+! acts no more, or sticks on, at the amplitude of its pulse; or a
+! wheel's motor fails, the wheel then spinning free.
 !
 ! Gravity is no load here. It has a potential, and the program states
 ! it in the Lagrangian.
@@ -63,7 +77,7 @@ module orbiting_spacecraft
   implicit none
 
   private
-  public :: solar_panel, cylindrical_bus, spacecraft
+  public :: solar_panel, cylindrical_bus, reaction_wheel, spacecraft
   public :: CONTROL_TORQUE_X, CONTROL_TORQUE_Y, CONTROL_TORQUE_Z, CONTROL_THRUST
 
   ! the controls: the torques about the body's x, y and z, and the thrust
@@ -85,13 +99,29 @@ module orbiting_spacecraft
      real(dp) :: drag_area = 0.0_dp
   end type cylindrical_bus
 
+  ! a reaction wheel: its name, its axis and its place in the body's
+  ! axes, its mass, its axial and transverse moments of inertia, its
+  ! scale k, and whether its motor has failed
+  type :: reaction_wheel
+     character(len=:), allocatable :: name
+     real(dp) :: axis(3) = [1.0_dp, 0.0_dp, 0.0_dp], place(3) = 0.0_dp
+     real(dp) :: mass = 0.0_dp, axial = 0.0_dp, transverse = 0.0_dp, scale = 1.0_dp
+     logical  :: failed = .false.
+   contains
+     procedure :: inertia => wheel_inertia
+     procedure :: spread  => wheel_spread
+     procedure, private :: moments => wheel_moments
+  end type reaction_wheel
+
   ! the spacecraft, a vehicle: its solar panels and its bus, beside the
-  ! point masses and the engine of every vehicle; and which of its four
-  ! controls have failed
+  ! point masses and the engine of every vehicle; its reaction wheels,
+  ! bodies of their own on its joints; and which of its four controls
+  ! have failed and which stick on
   type, extends(vehicle) :: spacecraft
      type(solar_panel), allocatable :: panels(:)
      type(cylindrical_bus) :: bus
-     logical :: failed(4) = .false.
+     type(reaction_wheel), allocatable :: wheels(:)
+     logical :: failed(4) = .false., stuck(4) = .false.
    contains
      procedure :: add_skins => spacecraft_skins
      procedure :: load
@@ -191,10 +221,11 @@ contains
   ! THE INCIDENT that befalls the spacecraft: a solar panel, named,
   ! loses the stretch between two places along the coordinate on which
   ! its span runs furthest from root to tip, signed, a panel that keeps
-  ! nothing leaving the spacecraft; or a control, named torque_x,
-  ! torque_y, torque_z or thruster, fails, from and to unread. A stretch
-  ! that misses the panel's span stops the program, naming the span: no
-  ! loss is announced that removes nothing
+  ! nothing leaving the spacecraft; a control, named torque_x, torque_y,
+  ! torque_z or thruster, fails, or sticks on, named stuck_ before; or a
+  ! wheel's motor, named by the wheel, fails; from and to unread but for
+  ! a panel. A stretch that misses the panel's span stops the program,
+  ! naming the span: no loss is announced that removes nothing
   !===================================================================!
 
   subroutine spacecraft_loses(this, part, from, to)
@@ -210,9 +241,21 @@ contains
           this % failed(k) = .true.
           return
        end if
+       if (part == 'stuck_' // trim(control_names(k))) then
+          this % stuck(k) = .true.
+          return
+       end if
     end do
+    if (allocated(this % wheels)) then
+       do k = 1, size(this % wheels)
+          if (part == this % wheels(k) % name) then
+             this % wheels(k) % failed = .true.
+             return
+          end if
+       end do
+    end if
     if (.not. any([(part == this % panels(k) % name, k = 1, size(this % panels))])) &
-         & error stop 'orbiting_spacecraft: the part lost is a panel of the spacecraft, a torquer or the thruster'
+         & error stop 'orbiting_spacecraft: the part lost is a panel of the spacecraft, a control or a wheel'
     do k = 1, size(this % panels)
        associate (f => this % panels(k))
          if (part == f % name) then
@@ -242,6 +285,36 @@ contains
     end do
     call move_alloc(next, this % panels)
   end subroutine spacecraft_loses
+
+  ! the inertia of the wheel's equivalent, about its centre in the body's
+  ! axes: its transverse moment across its axis e and k times its axial
+  ! moment along it, I_t (I - e e^T) + k I_a e e^T
+  function wheel_inertia(this) result(j)
+    class(reaction_wheel), intent(in) :: this
+    real(dp) :: j(3,3)
+    j = this % moments(this % scale * this % axial)
+  end function wheel_inertia
+
+  ! the inertia of a wheel of the axial moment given about its axis e:
+  ! I_t (I - e e^T) + I_axial e e^T
+  function wheel_moments(this, axial) result(j)
+    class(reaction_wheel), intent(in) :: this
+    real(dp)             , intent(in) :: axial
+    real(dp) :: j(3,3), e(3)
+    integer  :: i
+    e = this % axis / norm2(this % axis)
+    do i = 1, 3
+       j(:, i) = (axial - this % transverse) * e * e(i)
+       j(i, i) = j(i, i) + this % transverse
+    end do
+  end function wheel_moments
+
+  ! the inertia of the wheel's spread, the wheel itself, of k one
+  function wheel_spread(this) result(j)
+    class(reaction_wheel), intent(in) :: this
+    real(dp) :: j(3,3)
+    j = this % moments(this % axial)
+  end function wheel_spread
 
   ! a x b
   pure function cross(a, b) result(c)

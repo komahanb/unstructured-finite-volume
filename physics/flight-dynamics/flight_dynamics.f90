@@ -541,7 +541,7 @@ contains
     call flight % orient(b, cos(0.5_dp * pitch), [0.0_dp * pitch, (-1.0_dp) * sin(0.5_dp * pitch), 0.0_dp * pitch])
     ! or, after an incident, resumed from the motion the phase before it
     ! ended with
-    if (present(resumed)) call flight % resume(b, resumed, resumed_rates)
+    if (present(resumed)) call flight % resume(b, resumed, resumed_rates, at=ta)
 
     ! the airspeed is C v, the rate of turning the body's angular
     ! velocity, and the load that of the aircraft at them

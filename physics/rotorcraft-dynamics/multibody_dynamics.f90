@@ -33,8 +33,11 @@
 !          - mu (tr J r^2 - 3 p.J p) / (2 r^5),
 !
 ! mu the planet's gravitational parameter, R its equatorial radius, J2
-! its second zonal harmonic, and p = C x the place of the centre in
-! the body's axes. The last term is the potential of the gravity
+! its second zonal harmonic, p = C x the place of the centre in the
+! body's axes, and J the inertia of the spread of its mass, its inertia
+! unless stated apart: an equivalent body, whose inertia of motion is
+! another's, as a reaction wheel of a larger axial moment and a lesser
+! spin, is attracted as the body it stands for. The last term is the potential of the gravity
 ! gradient: its derivatives in the Euler parameters are the torque by
 ! which a long body points along the vertical, stated nowhere apart.
 ! It is the second order of the expansion of - mu int dm / |x + s| in
@@ -262,6 +265,8 @@ module multibody_dynamics
      real(dp) :: centre(3)    = 0.0_dp
      real(dp) :: mass         = 0.0_dp
      real(dp) :: inertia(3,3) = 0.0_dp
+     ! the inertia of the spread of its mass in a planet's gravity
+     real(dp) :: spread(3,3)  = 0.0_dp
      type(continuous_field) :: u(3), eta, eps(3), velocity(7), acceleration(7), norm, norm_mu, norm_nu
    contains
      procedure :: position
@@ -370,6 +375,8 @@ module multibody_dynamics
      type(rigid_body), allocatable :: bodies(:)
      real(dp), allocatable :: stated_velocity(:,:)
      integer , allocatable :: velocity_row(:)
+     ! the first of each body's fields in the guess
+     integer , allocatable :: guess_row(:)
      logical , allocatable :: corrected(:)
      real(dp), allocatable :: estimated_velocity(:,:)
      real(dp), allocatable :: rate(:,:), explicit(:)
@@ -463,7 +470,8 @@ contains
     this % frame    = 0.0_dp * t
     allocate(this % initial(0), this % guess(0), this % drawn(0), this % surfaces(0))
     allocate(this % root(0), this % parts(0), this % drawn_parts(0), this % part_surfaces(0))
-    allocate(this % bodies(0), this % stated_velocity(6, 0), this % velocity_row(0), this % corrected(0), &
+    allocate(this % bodies(0), this % stated_velocity(6, 0), this % velocity_row(0), this % guess_row(0), &
+         & this % corrected(0), &
          & this % estimated_velocity(6, 0), this % rate(12, 0), this % explicit(0), this % rate_bodies(2, 0), &
          & this % joints(0))
     allocate(this % coordinate(0), this % velocity(0), this % acceleration(0), this % condition(0), &
@@ -549,14 +557,14 @@ contains
   ! work: nu Dc a power, the reaction's D^2 c a power per unit time.
   !===================================================================!
 
-  subroutine body(this, omega, b, name, centre, mass, inertia, velocity, angular_velocity)
+  subroutine body(this, omega, b, name, centre, mass, inertia, velocity, angular_velocity, spread)
 
     class(mechanism)         , intent(inout) :: this
     type(continuous_manifold), intent(inout) :: omega
     type(rigid_body)         , intent(out)   :: b
     character(len=*)         , intent(in)    :: name
     real(dp)                 , intent(in)    :: centre(3), mass, inertia(3,3)
-    real(dp)                 , intent(in), optional :: velocity(3), angular_velocity(3)
+    real(dp)                 , intent(in), optional :: velocity(3), angular_velocity(3), spread(3,3)
 
     type(continuous_field) :: zero, coordinates(7), guessed(21)
     type(continuous_field) :: density, c, rate, slope(7), kinematics(7), rates(7), motion(7)
@@ -578,6 +586,8 @@ contains
     b % centre  = centre
     b % mass    = mass
     b % inertia = inertia
+    b % spread  = inertia
+    if (present(spread)) b % spread = spread
     do k = 1, 3
        b % u(k) = this % time_unknown(omega, name // '_u' // digit(k))
     end do
@@ -672,6 +682,7 @@ contains
     this % estimated_velocity = reshape([this % estimated_velocity, v, w], [6, b % number])
     zero    = continuous_field(omega, [0.0_dp])
     guessed = continued_motion(omega, this % t, centre, v, w)
+    this % guess_row = [this % guess_row, size(this % guess) + 1]
     this % guess = [this % guess, guessed, zero, zero, zero]
     this % bodies = [this % bodies, b]
 
@@ -1462,17 +1473,22 @@ contains
   end subroutine orient
 
   !===================================================================!
-  ! RESUME a body at the first instant of its manifold from a motion
-  ! stated in its coordinates: its displacement and Euler parameters,
-  ! and their velocities, in the order of its coordinates, in the place
-  ! of the reference configuration and the velocities of body. A march
-  ! in phases begins each phase so, where the phase before it ended.
+  ! RESUME a body at the first instant of its manifold, the time at,
+  ! from a motion stated in its coordinates: its displacement and Euler
+  ! parameters, and their velocities, in the order of its coordinates,
+  ! in the place of the reference configuration and the velocities of
+  ! body. A march in phases begins each phase so, where the phase
+  ! before it ended. The body's guess is then that motion continued
+  ! from at: its centre at its velocity, its rotation at its angular
+  ! velocity omega in its axes, q(t) = q_0 (cos(phi/2), a sin(phi/2)),
+  ! phi = |omega| (t - at), a = omega / |omega|, in the product of
+  ! Euler parameters, whose rotation is the product of theirs.
   !===================================================================!
 
-  subroutine resume(this, b, coordinates, velocities)
+  subroutine resume(this, b, coordinates, velocities, at)
     class(mechanism), intent(inout) :: this
     type(rigid_body), intent(in)    :: b
-    real(dp)        , intent(in)    :: coordinates(7), velocities(7)
+    real(dp)        , intent(in)    :: coordinates(7), velocities(7), at
     type(continuous_field) :: q(7)
     integer :: first, k
     first = this % velocity_row(b % number)
@@ -1481,7 +1497,56 @@ contains
        this % initial(first - 8 + k) = q(k) - coordinates(k)
        this % initial(first - 1 + k) = b % velocity(k) - velocities(k)
     end do
+    first = this % guess_row(b % number)
+    this % guess(first:first + 20) = resumed_motion(this % t, at, coordinates, velocities)
   end subroutine resume
+
+  ! the motion of a body continued from the time at, from its
+  ! coordinates and their velocities there: the seven coordinates, then
+  ! their velocities, then their accelerations
+  function resumed_motion(t, at, coordinates, velocities) result(guessed)
+    type(continuous_field), intent(in) :: t
+    real(dp)              , intent(in) :: at, coordinates(7), velocities(7)
+    type(continuous_field) :: guessed(21)
+    type(continuous_field) :: c, s, dc, ds, ddc, dds
+    real(dp) :: w(3), speed, axis(3), eta, eps(3), turned(3)
+    integer  :: k
+    eta = coordinates(4)
+    eps = coordinates(5:7)
+    w = 2.0_dp * (eta * velocities(5:7) - velocities(4) * eps - cross_product(eps, velocities(5:7)))
+    speed = norm2(w)
+    do k = 1, 3
+       guessed(k)      = coordinates(k) + velocities(k) * (t - at)
+       guessed(7 + k)  = 0.0_dp * t + velocities(k)
+       guessed(14 + k) = 0.0_dp * t
+    end do
+    if (speed == 0.0_dp) then
+       do k = 4, 7
+          guessed(k)      = 0.0_dp * t + coordinates(k)
+          guessed(7 + k)  = 0.0_dp * t
+          guessed(14 + k) = 0.0_dp * t
+       end do
+       return
+    end if
+    ! the turn by phi about a, its cosine and sine of phi/2 and their
+    ! first and second rates
+    axis   = w / speed
+    turned = cross_product(eps, axis)
+    c   = cos((speed / 2.0_dp) * (t - at))
+    s   = sin((speed / 2.0_dp) * (t - at))
+    dc  = (-speed / 2.0_dp) * s
+    ds  = (speed / 2.0_dp) * c
+    ddc = (-speed**2 / 4.0_dp) * c
+    dds = (-speed**2 / 4.0_dp) * s
+    guessed(4)  = eta * c - dot_product(eps, axis) * s
+    guessed(11) = eta * dc - dot_product(eps, axis) * ds
+    guessed(18) = eta * ddc - dot_product(eps, axis) * dds
+    do k = 1, 3
+       guessed(4 + k)  = eps(k) * c + (eta * axis(k) + turned(k)) * s
+       guessed(11 + k) = eps(k) * dc + (eta * axis(k) + turned(k)) * ds
+       guessed(18 + k) = eps(k) * ddc + (eta * axis(k) + turned(k)) * dds
+    end do
+  end function resumed_motion
 
   !===================================================================!
   ! THE RATE OF A FIELD along the motion the laws state: its partial in
@@ -2067,7 +2132,8 @@ contains
   ! in a planet's gravity, of the body's centre x = r0 + u at r = |x|:
   ! - mu m / r + mu m J2 R^2 (3 x_3^2 - r^2) / (2 r^5), and the gravity
   ! gradient's - mu (tr J r^2 - 3 p.J p) / (2 r^5), p = C x the place in
-  ! the body's axes, absent for a body of no spread
+  ! the body's axes and J the inertia of its spread, absent for a body
+  ! of no spread
   function central_potential_energy(b, planet) result(energy)
     class(rigid_body)    , intent(in) :: b
     type(central_gravity), intent(in) :: planet
@@ -2084,7 +2150,7 @@ contains
     energy = (-mu * b % mass) * r / r2 &
          & + (mu * b % mass * planet % j2 * planet % equatorial_radius**2 / 2.0_dp) &
          &   * (3.0_dp * x(3) * x(3) - r2) / (r2 * r2 * r)
-    trace = b % inertia(1, 1) + b % inertia(2, 2) + b % inertia(3, 3)
+    trace = b % spread(1, 1) + b % spread(2, 2) + b % spread(3, 3)
     if (trace == 0.0_dp) return
     unit = reshape([1, 0, 0, 0, 1, 0, 0, 0, 1], [3, 3])
     do i = 1, 3
@@ -2094,7 +2160,7 @@ contains
     spread = trace * r2
     do i = 1, 3
        do j = 1, 3
-          if (b % inertia(i, j) /= 0.0_dp) spread = spread - (3.0_dp * b % inertia(i, j)) * p(i) * p(j)
+          if (b % spread(i, j) /= 0.0_dp) spread = spread - (3.0_dp * b % spread(i, j)) * p(i) * p(j)
        end do
     end do
     energy = energy + (-mu / 2.0_dp) * spread / (r2 * r2 * r)

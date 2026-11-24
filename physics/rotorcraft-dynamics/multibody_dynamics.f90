@@ -23,6 +23,24 @@
 ! less the potential energy - m g.u in the gravity g. The norm of the
 ! Euler parameters, eta^2 + eps.eps - 1 = 0, is a condition.
 !
+! IN A PLANET'S GRAVITY (central_gravity) in place of a uniform one,
+! the planet's centre the ground's origin and its pole along z, the
+! potential energy of a body whose centre is at x = r0 + u, r = |x|,
+! is that of its mass at its centre in the field of the oblate planet
+! and of its spread about that centre (MacCullagh),
+!
+!      V = - mu m / r + mu m J2 R^2 (3 x_3^2 - r^2) / (2 r^5)
+!          - mu (tr J r^2 - 3 p.J p) / (2 r^5),
+!
+! mu the planet's gravitational parameter, R its equatorial radius, J2
+! its second zonal harmonic, and p = C x the place of the centre in
+! the body's axes. The last term is the potential of the gravity
+! gradient: its derivatives in the Euler parameters are the torque by
+! which a long body points along the vertical, stated nowhere apart.
+! It is the second order of the expansion of - mu int dm / |x + s| in
+! the spread s of the mass; the coupling of J2 with the spread, of
+! the order J2 (R/r)^2 beside it, is left out.
+!
 ! A JOINT is a list of conditions on the coordinates of the bodies it
 ! joins, each stated at its three levels with three multipliers,
 ! unknowns of time (THE MECHANISM, below):
@@ -219,7 +237,7 @@ module multibody_dynamics
   use token_identity      , only : token
   use relation_binary     , only : ragged
   use operation_manifold  , only : continuous_manifold, discrete_manifold
-  use operation_field     , only : continuous_field, discrete_field, integral, sin, cos, &
+  use operation_field     , only : continuous_field, discrete_field, integral, sin, cos, sqrt, &
        &                           operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_expression, only : expression, jet_form
   use view_paraview_writer, only : paraview_writer, time_series
@@ -230,7 +248,7 @@ module multibody_dynamics
   implicit none
 
   private
-  public :: rigid_body, mechanism, body_table, surface, joint_conditions
+  public :: rigid_body, mechanism, body_table, surface, joint_conditions, central_gravity
   public :: rigid_body_lagrangian, elastic_body_lagrangian, joint_lagrangian
   public :: spherical, revolute, cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors
 
@@ -252,8 +270,20 @@ module multibody_dynamics
      procedure :: angular_velocity
      procedure :: angular_acceleration
      procedure :: kinetic_energy
-     procedure :: potential_energy
+     procedure, private :: uniform_potential_energy
+     procedure, private :: central_potential_energy
+     generic :: potential_energy => uniform_potential_energy, central_potential_energy
   end type rigid_body
+
+  ! the gravity of a planet about its centre, the ground's origin, its
+  ! pole along z: its gravitational parameter mu, in m^3/s^2, its
+  ! equatorial radius R, in m, and its second zonal harmonic J2; the
+  ! Earth's by default (EGM2008)
+  type :: central_gravity
+     real(dp) :: gravitational_parameter = 3.986004418e14_dp
+     real(dp) :: equatorial_radius       = 6378137.0_dp
+     real(dp) :: j2                      = 1.08262668e-3_dp
+  end type central_gravity
 
   ! an elastic part fixed to a body: the elastic body, its root and its
   ! axes - span, chord, thickness - in that body's reference axes, and
@@ -323,6 +353,8 @@ module multibody_dynamics
   type :: mechanism
      type(continuous_field) :: t
      real(dp) :: gravity(3) = [0.0_dp, 0.0_dp, -9.81_dp]
+     ! a planet's gravity, in place of the uniform gravity where stated
+     type(central_gravity), allocatable :: planet
      type(continuous_field) :: energy, power
      ! along each direction: the bodies' momentum's rate less gravity,
      ! the forces of the joints of two bodies, summed, and of the
@@ -387,6 +419,7 @@ module multibody_dynamics
      procedure :: initial_data
      procedure :: root_conditions
      procedure, private :: time_unknown
+     procedure, private :: potential_of
      procedure :: draw_with
      procedure :: draw_elastic_with
      procedure :: draw
@@ -412,14 +445,16 @@ module multibody_dynamics
 
 contains
 
-  function create_mechanism(t, gravity) result(this)
+  function create_mechanism(t, gravity, planet) result(this)
 
     type(continuous_field), intent(in) :: t
     real(dp)              , intent(in), optional :: gravity(3)
+    type(central_gravity) , intent(in), optional :: planet
     type(mechanism) :: this
 
     this % t = t
     if (present(gravity)) this % gravity = gravity
+    if (present(planet))  this % planet  = planet
     ! the power and the forces, zero before a body or a joint adds to
     ! them
     this % power    = 0.0_dp * t
@@ -567,18 +602,25 @@ contains
     this % condition    = [this % condition, normalized(b)]
     this % reaction     = [this % reaction, b % norm]
     if (allocated(this % energy % component)) then
-       this % energy = this % energy + b % kinetic_energy() + b % potential_energy(this % gravity)
+       this % energy = this % energy + b % kinetic_energy() + this % potential_of(b)
     else
-       this % energy = b % kinetic_energy() + b % potential_energy(this % gravity)
+       this % energy = b % kinetic_energy() + this % potential_of(b)
     end if
-    do k = 1, 3
-       this % momentum(k) = this % momentum(k) + b % mass * (b % acceleration(k) - this % gravity(k))
-    end do
+    if (allocated(this % planet)) then
+       c = this % potential_of(b)
+       do k = 1, 3
+          this % momentum(k) = this % momentum(k) + b % mass * b % acceleration(k) + c % partial(b % u(k))
+       end do
+    else
+       do k = 1, 3
+          this % momentum(k) = this % momentum(k) + b % mass * (b % acceleration(k) - this % gravity(k))
+       end do
+    end if
 
     ! its Lagrangian: the rows G of its norm, the norm's rate Dc, and
     ! the rows of its unknowns, each group paired with its multiplier
     weight  = [(mass, k = 1, 3), (4.0_dp * (inertia(1, 1) + inertia(2, 2) + inertia(3, 3)) / 3.0_dp, k = 1, 4)]
-    density = b % kinetic_energy() - b % potential_energy(this % gravity)
+    density = b % kinetic_energy() - this % potential_of(b)
     c       = normalized(b)
     form    = jet_form(c % component(1))
     begun   = .false.
@@ -1042,6 +1084,7 @@ contains
     ! manifold that forms the rates there: on the body's manifold, the
     ! body and the mechanism's own unknowns; on a manifold of its own,
     ! the pullbacks of the body's unknowns and the part's deformation
+    if (allocated(this % planet)) error stop 'multibody_dynamics: an elastic part in a planet''s gravity is not stated'
     pulled  = .not. b % u(1) % on % matches(omega % identity)
     carrier = b
     if (pulled) then
@@ -2014,12 +2057,61 @@ contains
   end function kinetic_energy
 
   ! - m g.u
-  function potential_energy(b, gravity) result(energy)
+  function uniform_potential_energy(b, gravity) result(energy)
     class(rigid_body), intent(in) :: b
     real(dp)         , intent(in) :: gravity(3)
     type(continuous_field) :: energy
     energy = combination(-b % mass * gravity, b % u)
-  end function potential_energy
+  end function uniform_potential_energy
+
+  ! in a planet's gravity, of the body's centre x = r0 + u at r = |x|:
+  ! - mu m / r + mu m J2 R^2 (3 x_3^2 - r^2) / (2 r^5), and the gravity
+  ! gradient's - mu (tr J r^2 - 3 p.J p) / (2 r^5), p = C x the place in
+  ! the body's axes, absent for a body of no spread
+  function central_potential_energy(b, planet) result(energy)
+    class(rigid_body)    , intent(in) :: b
+    type(central_gravity), intent(in) :: planet
+    type(continuous_field) :: energy
+    type(continuous_field) :: x(3), r2, r, p(3), axis(3), spread
+    real(dp) :: mu, unit(3, 3), trace
+    integer  :: i, j
+    mu = planet % gravitational_parameter
+    do i = 1, 3
+       x(i) = b % u(i) + b % centre(i)
+    end do
+    r2 = x(1) * x(1) + x(2) * x(2) + x(3) * x(3)
+    r  = sqrt(r2)
+    energy = (-mu * b % mass) * r / r2 &
+         & + (mu * b % mass * planet % j2 * planet % equatorial_radius**2 / 2.0_dp) &
+         &   * (3.0_dp * x(3) * x(3) - r2) / (r2 * r2 * r)
+    trace = b % inertia(1, 1) + b % inertia(2, 2) + b % inertia(3, 3)
+    if (trace == 0.0_dp) return
+    unit = reshape([1, 0, 0, 0, 1, 0, 0, 0, 1], [3, 3])
+    do i = 1, 3
+       axis = b % direction(unit(:, i))
+       p(i) = axis(1) * x(1) + axis(2) * x(2) + axis(3) * x(3)
+    end do
+    spread = trace * r2
+    do i = 1, 3
+       do j = 1, 3
+          if (b % inertia(i, j) /= 0.0_dp) spread = spread - (3.0_dp * b % inertia(i, j)) * p(i) * p(j)
+       end do
+    end do
+    energy = energy + (-mu / 2.0_dp) * spread / (r2 * r2 * r)
+  end function central_potential_energy
+
+  ! the potential energy of a body of the mechanism, in the planet's
+  ! gravity where one is stated, else in the uniform gravity
+  function potential_of(this, b) result(energy)
+    class(mechanism), intent(in) :: this
+    class(rigid_body), intent(in) :: b
+    type(continuous_field) :: energy
+    if (allocated(this % planet)) then
+       energy = b % potential_energy(this % planet)
+    else
+       energy = b % potential_energy(this % gravity)
+    end if
+  end function potential_of
 
   !===================================================================!
   ! THE JOINTS, each the list of its conditions and the rate of each

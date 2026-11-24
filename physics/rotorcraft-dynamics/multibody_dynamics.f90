@@ -420,7 +420,8 @@ module multibody_dynamics
      procedure :: action
      procedure :: virtual_work
      procedure :: orient
-     procedure :: resume
+     procedure, private :: resume_stated, resume_designed
+     generic :: resume => resume_stated, resume_designed
      procedure :: rate_of
      procedure :: estimate
      procedure :: initial_data
@@ -1485,7 +1486,7 @@ contains
   ! Euler parameters, whose rotation is the product of theirs.
   !===================================================================!
 
-  subroutine resume(this, b, coordinates, velocities, at)
+  subroutine resume_stated(this, b, coordinates, velocities, at)
     class(mechanism), intent(inout) :: this
     type(rigid_body), intent(in)    :: b
     real(dp)        , intent(in)    :: coordinates(7), velocities(7), at
@@ -1499,7 +1500,25 @@ contains
     end do
     first = this % guess_row(b % number)
     this % guess(first:first + 20) = resumed_motion(this % t, at, coordinates, velocities)
-  end subroutine resume
+  end subroutine resume_stated
+
+  ! a body resumed from a motion that a design states, its coordinates
+  ! and their velocities fields of the design, as orient states its
+  ! attitude: the initial data alone, the guess the motion resumed
+  ! before it
+  subroutine resume_designed(this, b, coordinates, velocities)
+    class(mechanism)      , intent(inout) :: this
+    type(rigid_body)      , intent(in)    :: b
+    type(continuous_field), intent(in)    :: coordinates(7), velocities(7)
+    type(continuous_field) :: q(7)
+    integer :: first, k
+    first = this % velocity_row(b % number)
+    q = [b % u, b % eta, b % eps]
+    do k = 1, 7
+       this % initial(first - 8 + k) = q(k) - coordinates(k)
+       this % initial(first - 1 + k) = b % velocity(k) - velocities(k)
+    end do
+  end subroutine resume_designed
 
   ! the motion of a body continued from the time at, from its
   ! coordinates and their velocities there: the seven coordinates, then

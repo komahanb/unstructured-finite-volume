@@ -53,13 +53,40 @@
 ! A STORM raises the air's density by a factor, from a start over a
 ! rise, sin^2 in its time, the factor remaining after the rise.
 !
-! THE START: the spacecraft at the altitude and the inclination stated,
-! at the speed of a circular orbit about a spherical Earth, at its
-! ascending node, its x along the track, its
-! z toward the Earth and its y against the orbit's normal; pointing at
-! the Earth, turning with the orbit at its mean motion n about y, or
-! holding its attitude among the stars; and turning besides at the body
-! rates stated. Its reference configuration is the intact spacecraft
+! THE START: the spacecraft on the orbit of the elements stated about a
+! spherical Earth - its perigee's altitude, its eccentricity e, its
+! inclination i, the right ascension of its ascending node, the
+! argument of its perigee and the true anomaly nu of the start - at
+!
+!      r = p / (1 + e cos nu),   v = sqrt(mu / p) (e sin nu r^ + (1 + e cos nu) t^),
+!
+! p = a (1 - e^2) its semi-latus rectum and t^ the direction along the
+! track normal to r^; with J2 the orbit departs from that ellipse, the
+! elements osculating at the start. Its attitude is turned from the
+! local vertical - x along the track, z toward the Earth, y against
+! the orbit's normal - by the yaw, the pitch and the roll, in turn
+! about z, y and x, those of the trim or none; pointing at the Earth,
+! turning with the local vertical at its rate sqrt(mu / p^3) (1 + e cos
+! nu)^2 about -y, or turning among the stars at no rate; and turning
+! besides at the body rates stated.
+!
+! THE TRIM, pointing at the Earth: the yaw, the pitch and the roll of
+! the start at which nothing accelerates, the torque-equilibrium
+! attitude, at which the gravity gradient, the air's moment and the
+! gyroscopic moments of the turning body and of its wheels' momenta
+! balance, so that the spacecraft turns with the local vertical and
+! its wheels gather no momentum. These three are the design s of a
+! Lagrangian on the first two steps of the flight, its objective the
+! drag D, the air's force against the airspeed, and its laws that the
+! bus's mean angular acceleration vanishes:
+!
+!      L_trim = D + pi . c(s) + L + W_load,
+!      c = mean d omega / dt = 0,
+!
+! found by the design iteration from the local vertical, the body
+! rates stated left out; pi_k is the price of the k-th law in drag.
+! Where the laws alone fix the attitude, as three laws fix three
+! angles, the objective chooses nothing and prices them. The flight then starts from the trim. Its reference configuration is the intact spacecraft
 ! with its centre of mass at the start's place, each phase's body
 ! centred at its own centre of mass in that placing.
 !
@@ -87,12 +114,13 @@
 ! Its records (satellite_dynamics.jsonl): the planet, its gravitational
 ! parameter, its equatorial radius, its J2, its rate of turning and its
 ! angle at the start, from which a page draws it; the spacecraft, its
-! mass properties and each panel's area and span; each instant, at most
-! 601 at a stride, the place and the velocity of the centre of mass in
-! the axes of the Earth's centre, the Euler parameters, the body's
-! rates of turning, the altitude, the speed, the energy and the power
-! of the load, the wheels' speeds, and with incidents the work of the load and the energy
-! departed so far; each incident, the spacecraft after it and the
+! mass properties and each panel's area and span; the trim, its yaw,
+! pitch and roll in radians, zero untrimmed; each instant, at most 601 at a
+! stride, the place and the velocity of the centre of mass in the axes
+! of the Earth's centre, the Euler parameters, the body's rates of
+! turning, the altitude, the speed, the energy and the power of the
+! load, the wheels' speeds, and with incidents the work of the load
+! and the energy departed so far; each incident, the spacecraft after it and the
 ! energy departed; then the energy's balance.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
@@ -102,8 +130,10 @@ program satellite_dynamics
 
   use util_precision        , only : dp
   use telemetry_link        , only : command, downlink
-  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
-  use operation_field       , only : continuous_field, discrete_field, sqrt, exp, sin, heaviside, &
+  use util_verbosity        , only : set_verbosity
+  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
+  use operation_expansion   , only : expansion
+  use operation_field       , only : continuous_field, discrete_field, sqrt, exp, sin, cos, heaviside, integral, &
        &                             operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
   use operation_family      , only : dirk, chain
@@ -140,8 +170,14 @@ program satellite_dynamics
   real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:)
   real(dp), allocatable :: xs(:,:), es(:), ps(:), departed(:), ending(:), defect(:), size_of(:)
   real(dp) :: resumed(7, 4), resumed_rates(7, 4), ended(7, 4), rates_ended(7, 4), c_ended(3), placing(3)
-  real(dp) :: places(2), radius, inclination, mean_motion, start(3), track(3), normal(3), axes(3,3), w(3)
-  real(dp) :: duration, step, work, before, ta, tb, speeds(3), arm(3), spun(3), scale
+  real(dp) :: places(2), radius, inclination, mean_motion, start(3), track(3), normal(3), axes(3,3)
+  real(dp) :: duration, step, work, before, ta, tb, speeds(3), scale
+  real(dp) :: eccentricity, semi_latus, node, anomaly, latitude, orbit_rate, outward(3), orbit_velocity(3)
+  real(dp) :: vertical(3,3), found(3) = 0.0_dp, prices(3)
+  type(continuous_field)      :: designs(3), pitching(3), objective, pi_trim
+  type(continuous_residual)   :: trimming
+  logical :: converged
+  character(len=*), parameter :: design_names(3) = [character(len=5) :: 'yaw', 'pitch', 'roll']
   integer  :: phases, j, m, n, k, i, bodies
   character(len=1), parameter :: digit(3) = ['1', '2', '3']
   character(len=12) :: names(2)
@@ -189,13 +225,24 @@ program satellite_dynamics
   call setup % declare('drag_coefficient', 'planet', 2.2_dp, 'the drag coefficient of a solar panel''s plate in &
        &the free-molecular flow', low=0.0_dp)
   call setup % declare('bus_drag', 'planet', 5.6_dp, 'the drag area C_D A of the bus, in m^2', low=0.0_dp)
-  call setup % declare('altitude', 'orbit', 400.0_dp, 'the altitude at the start, in km above the equatorial &
-       &radius, at the speed of a circular orbit about a spherical Earth; with J2 the orbit departs from that &
-       &circle', low=0.0_dp, open_low=.true.)
+  call setup % declare('altitude', 'orbit', 400.0_dp, 'the altitude of the orbit''s perigee, in km above the &
+       &equatorial radius, of an ellipse about a spherical Earth, a circle at no eccentricity; with J2 the orbit &
+       &departs from that ellipse', low=0.0_dp, open_low=.true.)
+  call setup % declare('eccentricity', 'orbit', 0.0_dp, 'the eccentricity of the orbit', low=0.0_dp, high=1.0_dp, &
+       & open_high=.true.)
   call setup % declare('inclination', 'orbit', 51.6_dp, 'the inclination of the orbit, in degrees', &
        & low=0.0_dp, high=180.0_dp)
+  call setup % declare('node', 'orbit', 0.0_dp, 'the right ascension of the ascending node, in degrees from &
+       &the x of the Earth''s axes at the start', low=-360.0_dp, high=360.0_dp)
+  call setup % declare('perigee', 'orbit', 0.0_dp, 'the argument of the perigee, in degrees from the ascending &
+       &node', low=-360.0_dp, high=360.0_dp)
+  call setup % declare('anomaly', 'orbit', 0.0_dp, 'the true anomaly at the start, in degrees from the perigee', &
+       & low=-360.0_dp, high=360.0_dp)
   call setup % declare('pointing', 'orbit', 'nadir', [character(len=8) :: 'nadir', 'inertial'], 'nadir: the &
        &spacecraft turns with its orbit, its z toward the Earth; inertial: it holds its attitude among the stars')
+  call setup % declare('trim', 'orbit', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the start at the &
+       &torque-equilibrium attitude, the yaw, pitch and roll from the local vertical at which nothing &
+       &accelerates; no: along the local vertical', applies='pointing=nadir')
   call setup % declare('rates', 'orbit', reshape([0.0_dp, 0.0_dp, 0.0_dp], [3, 1]), 'the body''s rates of &
        &turning at the start about its x, y and z, in rad/s, beside its pointing''s', &
        & low=[(-huge(1.0_dp), k = 1, 3)], high=[(huge(1.0_dp), k = 1, 3)], least=1, most=1)
@@ -298,45 +345,83 @@ program satellite_dynamics
   end if
   bodies = 1 + size(craft % wheels)
 
-  ! the planet, and the start at its ascending node at the speed of a
-  ! circular orbit about a spherical Earth,
-  ! the body's axes x along the track, y against the normal and z toward
-  ! the Earth, turning with the orbit or not, and at the rates stated
+  ! the planet, and the orbit of the elements stated: the start's place
+  ! and velocity, the local vertical's axes and their rate of turning
   planet = central_gravity()
   if (setup % word('oblateness') == 'no') planet % j2 = 0.0_dp
-  radius      = planet % equatorial_radius + 1000.0_dp * setup % number('altitude')
-  inclination = setup % number('inclination') * pi / 180.0_dp
-  mean_motion = sqrt(planet % gravitational_parameter / radius**3)
-  start  = [radius, 0.0_dp, 0.0_dp]
-  track  = [0.0_dp, cos(inclination), sin(inclination)]
-  normal = [0.0_dp, -sin(inclination), cos(inclination)]
-  axes(:, 1) = track
-  axes(:, 2) = -normal
-  axes(:, 3) = [-1.0_dp, 0.0_dp, 0.0_dp]
-  rows = setup % points('rates')
-  w = rows(:, 1)
-  if (setup % word('pointing') == 'nadir') w(2) = w(2) - mean_motion
-  resumed(1:3, 1) = 0.0_dp
-  resumed(4:7, 1) = parameters_of(axes)
-  resumed_rates(1:3, 1) = sqrt(planet % gravitational_parameter / radius) * track
-  resumed_rates(4:7, 1) = parameter_rates(resumed(4:7, 1), w)
+  radius       = (planet % equatorial_radius + 1000.0_dp * setup % number('altitude')) &
+       &         / (1.0_dp - setup % number('eccentricity'))
+  eccentricity = setup % number('eccentricity')
+  semi_latus   = radius * (1.0_dp - eccentricity * eccentricity)
+  inclination  = setup % number('inclination') * pi / 180.0_dp
+  node         = setup % number('node') * pi / 180.0_dp
+  anomaly      = setup % number('anomaly') * pi / 180.0_dp
+  latitude     = setup % number('perigee') * pi / 180.0_dp + anomaly
+  mean_motion  = sqrt(planet % gravitational_parameter / radius**3)
+  orbit_rate   = sqrt(planet % gravitational_parameter / semi_latus**3) * (1.0_dp + eccentricity * cos(anomaly))**2
+  track  = [cos(node), sin(node), 0.0_dp]
+  normal = [-cos(inclination) * sin(node), cos(inclination) * cos(node), sin(inclination)]
+  outward = cos(latitude) * track + sin(latitude) * normal
+  track   = -sin(latitude) * [cos(node), sin(node), 0.0_dp] + cos(latitude) * normal
+  normal  = [sin(inclination) * sin(node), -sin(inclination) * cos(node), cos(inclination)]
+  start   = semi_latus / (1.0_dp + eccentricity * cos(anomaly)) * outward
+  orbit_velocity = sqrt(planet % gravitational_parameter / semi_latus) &
+       &           * (eccentricity * sin(anomaly) * outward + (1.0_dp + eccentricity * cos(anomaly)) * track)
+  vertical(:, 1) = track
+  vertical(:, 2) = -normal
+  vertical(:, 3) = -outward
   placing = start - craft % centre()
+  call start_at([0.0_dp, 0.0_dp, 0.0_dp])
+  families = chain([dirk(2), dirk(4)], from=[1, 2])
 
-  ! each wheel turned and moving with the bus, spinning about its axis
-  ! at the speed of its equivalent, h / (k I_a) - e . omega, h its
-  ! angular momentum about its axis at the speed stated
-  axes = rotation_of(resumed(4:7, 1))
-  do k = 1, size(craft % wheels)
-     associate (wheel => craft % wheels(k))
-       arm  = wheel % place - craft % centre()
-       spun = w + (dot_product(wheel % axis, w) + speeds(k)) / wheel % scale * wheel % axis &
-            &   - dot_product(wheel % axis, w) * wheel % axis
-       resumed(1:3, 1 + k) = resumed(1:3, 1) + matmul(axes, arm) - arm
-       resumed(4:7, 1 + k) = resumed(4:7, 1)
-       resumed_rates(1:3, 1 + k) = resumed_rates(1:3, 1) + matmul(axes, cross(w, arm))
-       resumed_rates(4:7, 1 + k) = parameter_rates(resumed(4:7, 1), spun)
+  ! THE TRIM, pointing at the Earth: the yaw, the pitch and the roll of
+  ! the start at which nothing accelerates, each a coordinate of the
+  ! design of a manifold of two steps of the flight; its objective the
+  ! drag, the air's force against the airspeed, its laws that the bus's
+  ! mean angular acceleration vanishes
+  if (setup % word('pointing') == 'nadir' .and. setup % word('trim') == 'yes') then
+     omega   = continuous_manifold(time=interval(0.0_dp, 2.0_dp * step), &
+          &                        design=[(parameter(trim(design_names(k)), 0.0_dp), k = 1, 3)])
+     domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
+     omega_h = omega % discretize(time=points(3), design=expansion(order=0))
+     t       = omega % coordinate('t')
+     designs = [(omega % coordinate(trim(design_names(k))), k = 1, 3)]
+     ta      = 0.0_dp
+     call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, L, load_unknowns, load_stated, &
+          &     angles=designs)
+     pitching  = b % angular_acceleration()
+     objective = integral((-1.0_dp / (2.0_dp * step)) * (load_unknowns(1) * airspeed(1) + load_unknowns(2) &
+          &                * airspeed(2) + load_unknowns(3) * airspeed(3)) &
+          &                / sqrt(airspeed(1) * airspeed(1) + airspeed(2) * airspeed(2) + airspeed(3) * airspeed(3)), &
+          &                over=omega)
+     trimming  = continuous_residual(omega % design(), [(integral(pitching(k) / (2.0_dp * step), over=omega), &
+          &                                              k = 1, 3)])
+     pi_trim   = trimming % multiplier('pi_trim')
+     L         = objective + L + pi_trim * trimming
+     associate (L_h => L % discretize(omega_h, time=families % extension(3)))
+       estimate = motion_estimate(omega, t)
+       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
+            &                   design_iterations=50)
+       call set_verbosity(1)
+       call L_h % minimize(estimate, solution, by=M_h, converged=converged)
+       call set_verbosity(0)
      end associate
-  end do
+     if (.not. converged) error stop 'satellite_dynamics: the trim found no torque-equilibrium attitude'
+     f_h = solution % fields(design_names)
+     found = [(f_h % value(1, k), k = 1, 3)]
+     f_h = solution % fields(['pi_trim'])
+     prices = [(f_h % value(1, k), k = 1, 3)]
+     print '(a, 3es16.8)', 'trim: yaw, pitch, roll (deg)  ', found * 180.0_dp / pi
+     print '(a, 3es16.8)', 'trim: the laws'' multipliers  ', prices
+     allocate(es(3))
+     do k = 1, 3
+        f_h = pitching(k) % at(solution)
+        call f_h % values(es)
+        print '(a, i0, a, 3es12.4)', 'trim: angular acceleration ', k, ' at the instants', es
+     end do
+     deallocate(es)
+     call start_at(found)
+  end if
 
   ! the incidents in the order of their times, each at the instant of the
   ! march nearest its time
@@ -349,7 +434,6 @@ program satellite_dynamics
   times = [((k - 1) * duration / (n - 1), k = 1, n)]
   allocate(e(n), p(n), departed(n), ending(phases), x(n, 18), source=0.0_dp)
   departed = 0.0_dp
-  families = chain([dirk(2), dirk(4)], from=[1, 2])
   do j = 1, phases
      ta = (schedule % first_instant(j) - 1) * step
      tb = (schedule % first_instant(j + 1) - 1) * step
@@ -394,9 +478,15 @@ program satellite_dynamics
         call link % begin('spacecraft')
         call put_spacecraft()
         call link % send()
+        call link % begin('trim')
+        call link % put('yaw', found(1))
+        call link % put('pitch', found(2))
+        call link % put('roll', found(3))
+        call link % send()
         print '(a, f9.2, a, 3f8.3, a)', 'the spacecraft: ', craft % mass(), ' kg, centre of mass', craft % centre(), ' m'
         axes = craft % inertia()
         print '(a, 3f12.3)', 'moments of inertia about x, y, z (kg m^2):', (axes(k, k), k = 1, 3)
+        print '(a, 3f12.3)', 'products of inertia xy, xz, yz (kg m^2):  ', axes(1, 2), axes(1, 3), axes(2, 3)
         print '(a, 2f9.3)', 'left and right panel areas (m^2):', [(craft % panels(k) % area(), k = 1, 2)]
         if (size(craft % wheels) > 0) print '(a, i0, a, f7.2, a, es10.3)', 'the reaction wheels: ', &
              & size(craft % wheels), ' of ', craft % wheels(1) % mass, ' kg beside the bus, each the equivalent &
@@ -610,7 +700,7 @@ contains
   ! its multiplier. The load's unknowns and the load they equal are
   ! returned, to check their laws on the solution, and the motors'
   ! torques, for their power.
-  subroutine state(omega, domega, flight, b, wheels, airspeed, turning, motors, L, unknowns, stated)
+  subroutine state(omega, domega, flight, b, wheels, airspeed, turning, motors, L, unknowns, stated, angles)
     type(continuous_manifold)  , intent(inout) :: omega
     type(continuous_manifold)  , intent(in)    :: domega
     type(mechanism)            , intent(out)   :: flight
@@ -618,6 +708,8 @@ contains
     type(continuous_field)     , intent(out)   :: airspeed(3), turning(3), motors(3)
     type(continuous_lagrangian), intent(out)   :: L
     type(continuous_field)     , intent(out)   :: unknowns(6), stated(6)
+    type(continuous_field)     , intent(in), optional :: angles(3)
+    type(continuous_field) :: coordinates(7, 4), velocities(7, 4)
     type(continuous_field) :: t, controls(4), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
     type(continuous_field) :: place(3), relative(3), sigma, zero(3), torque(3), against(3), storm
     type(continuous_residual) :: load_laws, start_laws
@@ -655,6 +747,15 @@ contains
     do k = 1, size(craft % wheels)
        call flight % resume(wheels(k), resumed(:, 1 + k), resumed_rates(:, 1 + k), at=ta)
     end do
+    ! or, for the trim, every body from the start the angles state, the
+    ! guess the start along the local vertical
+    if (present(angles)) then
+       call designed_start(angles, t, coordinates, velocities)
+       call flight % resume(b, coordinates(:, 1), velocities(:, 1))
+       do k = 1, size(craft % wheels)
+          call flight % resume(wheels(k), coordinates(:, 1 + k), velocities(:, 1 + k))
+       end do
+    end if
 
     ! the airspeed is C (v - w_E z x x), the rate of turning the body's
     ! angular velocity, and the load that of the spacecraft at them, in
@@ -727,6 +828,171 @@ contains
        end associate
     end do
   end subroutine state
+
+  ! THE START at the attitude turned from the local vertical by the
+  ! angles, the yaw, the pitch and the roll, in turn about z, y and x:
+  ! the bus at the start's place and velocity, its axes those of the
+  ! local vertical turned, A = V Z(yaw) Y(pitch) X(roll), turning with
+  ! the local vertical at its rate about -y, A^T V (0, -rate, 0) in its
+  ! axes, or not, and at the rates stated besides; each wheel turned and
+  ! moving with the bus, spinning about its axis e at the speed of its
+  ! equivalent, h / (k I_a) - e . omega, h its angular momentum about
+  ! its axis at the speed stated
+  subroutine start_at(angles)
+    real(dp), intent(in) :: angles(3)
+    real(dp) :: turn(3,3), axes(3,3), w(3), spun(3), arm(3)
+    real(dp), allocatable :: rows(:,:)
+    integer :: k
+    turn = matmul(matmul(about(3, angles(1)), about(2, angles(2))), about(1, angles(3)))
+    axes = matmul(vertical, turn)
+    rows = setup % points('rates')
+    w = rows(:, 1)
+    if (setup % word('pointing') == 'nadir') w = matmul(transpose(turn), [0.0_dp, -orbit_rate, 0.0_dp]) + w
+    resumed(1:3, 1) = 0.0_dp
+    resumed(4:7, 1) = parameters_of(axes)
+    resumed_rates(1:3, 1) = orbit_velocity
+    resumed_rates(4:7, 1) = parameter_rates(resumed(4:7, 1), w)
+    axes = rotation_of(resumed(4:7, 1))
+    do k = 1, size(craft % wheels)
+       associate (wheel => craft % wheels(k))
+         arm  = wheel % place - craft % centre()
+         spun = w + (dot_product(wheel % axis, w) + speeds(k)) / wheel % scale * wheel % axis &
+              &   - dot_product(wheel % axis, w) * wheel % axis
+         resumed(1:3, 1 + k) = resumed(1:3, 1) + matmul(axes, arm) - arm
+         resumed(4:7, 1 + k) = resumed(4:7, 1)
+         resumed_rates(1:3, 1 + k) = resumed_rates(1:3, 1) + matmul(axes, cross(w, arm))
+         resumed_rates(4:7, 1 + k) = parameter_rates(resumed(4:7, 1), spun)
+       end associate
+    end do
+  end subroutine start_at
+
+  ! the turn by an angle about the body's axis numbered, its columns the
+  ! axes turned
+  function about(axis, angle) result(r)
+    integer , intent(in) :: axis
+    real(dp), intent(in) :: angle
+    real(dp) :: r(3,3)
+    integer  :: i, j
+    i = mod(axis, 3) + 1
+    j = mod(axis + 1, 3) + 1
+    r = unit
+    r(i, i) = cos(angle)
+    r(j, i) = sin(angle)
+    r(i, j) = -sin(angle)
+    r(j, j) = cos(angle)
+  end function about
+
+  ! the start of start_at as fields of the angles of a design, the
+  ! rates stated left out: the turn's Euler parameters the product
+  ! q_Z(yaw) q_Y(pitch) q_X(roll), each (cos(a/2), sin(a/2) e), the
+  ! bus's those of the local vertical times the turn's, its angular
+  ! velocity the local vertical's turned back, and each wheel's motion
+  ! with it; the coordinates and their velocities of every body
+  subroutine designed_start(angles, t, coordinates, velocities)
+    type(continuous_field), intent(in)  :: angles(3), t
+    type(continuous_field), intent(out) :: coordinates(7, 4), velocities(7, 4)
+    type(continuous_field) :: turn(4), q(4), w(3), spun(3), along, zero
+    real(dp) :: arm(3), axis(3)
+    integer  :: i, k
+    zero = 0.0_dp * t
+    turn = composed(composed(half_turn(angles(1), 3), half_turn(angles(2), 2)), half_turn(angles(3), 1))
+    q    = composed([(zero + resumed_vertical(i), i = 1, 4)], turn)
+    w    = turned([turn(1), (-1.0_dp) * turn(2), (-1.0_dp) * turn(3), (-1.0_dp) * turn(4)], &
+         &        [zero, zero - orbit_rate, zero])
+    do i = 1, 3
+       coordinates(i, 1) = zero
+       velocities(i, 1)  = zero + orbit_velocity(i)
+    end do
+    coordinates(4:7, 1) = q
+    velocities(4:7, 1)  = rates_of_parameters(q, w)
+    do k = 1, size(craft % wheels)
+       associate (wheel => craft % wheels(k))
+         arm  = wheel % place - craft % centre()
+         axis = wheel % axis
+         along = axis(1) * w(1) + axis(2) * w(2) + axis(3) * w(3)
+         do i = 1, 3
+            spun(i) = w(i) + axis(i) * ((1.0_dp / wheel % scale - 1.0_dp) * along + speeds(k) / wheel % scale)
+         end do
+         coordinates(1:3, 1 + k) = turned(q, [(zero + arm(i), i = 1, 3)])
+         velocities(1:3, 1 + k)  = turned(q, cross_fields(w, [(zero + arm(i), i = 1, 3)]))
+         do i = 1, 3
+            coordinates(i, 1 + k) = coordinates(i, 1 + k) - arm(i)
+            velocities(i, 1 + k)  = velocities(i, 1 + k) + orbit_velocity(i)
+         end do
+         coordinates(4:7, 1 + k) = q
+         velocities(4:7, 1 + k)  = rates_of_parameters(q, spun)
+       end associate
+    end do
+  end subroutine designed_start
+
+  ! the Euler parameters of the local vertical
+  function resumed_vertical(i) result(value)
+    integer, intent(in) :: i
+    real(dp) :: value, q(4)
+    q = parameters_of(vertical)
+    value = q(i)
+  end function resumed_vertical
+
+  ! the Euler parameters of the turn by an angle, a field, about the
+  ! body's axis numbered
+  function half_turn(angle, axis) result(q)
+    type(continuous_field), intent(in) :: angle
+    integer               , intent(in) :: axis
+    type(continuous_field) :: q(4)
+    integer :: i
+    q(1) = cos(0.5_dp * angle)
+    do i = 1, 3
+       q(1 + i) = 0.0_dp * angle
+    end do
+    q(1 + axis) = sin(0.5_dp * angle)
+  end function half_turn
+
+  ! the product of two Euler parameters, whose rotation is the product
+  ! of theirs: (a_0 b_0 - a . b, a_0 b + b_0 a + a x b)
+  function composed(a, b) result(c)
+    type(continuous_field), intent(in) :: a(4), b(4)
+    type(continuous_field) :: c(4), across(3)
+    integer :: i
+    across = cross_fields(a(2:4), b(2:4))
+    c(1) = a(1) * b(1) - a(2) * b(2) - a(3) * b(3) - a(4) * b(4)
+    do i = 1, 3
+       c(1 + i) = a(1) * b(1 + i) + b(1) * a(1 + i) + across(i)
+    end do
+  end function composed
+
+  ! a vector turned by Euler parameters q: v + 2 eta eps x v + 2 eps x (eps x v)
+  function turned(q, v) result(r)
+    type(continuous_field), intent(in) :: q(4), v(3)
+    type(continuous_field) :: r(3), once(3), twice(3)
+    integer :: i
+    once  = cross_fields(q(2:4), v)
+    twice = cross_fields(q(2:4), once)
+    do i = 1, 3
+       r(i) = v(i) + 2.0_dp * (q(1) * once(i) + twice(i))
+    end do
+  end function turned
+
+  ! the rates of Euler parameters q at the angular velocity w in the
+  ! body's axes: eta' = -eps . w / 2, eps' = (eta w + eps x w) / 2
+  function rates_of_parameters(q, w) result(r)
+    type(continuous_field), intent(in) :: q(4), w(3)
+    type(continuous_field) :: r(4), across(3)
+    integer :: i
+    across = cross_fields(q(2:4), w)
+    r(1) = (-0.5_dp) * (q(2) * w(1) + q(3) * w(2) + q(4) * w(3))
+    do i = 1, 3
+       r(1 + i) = 0.5_dp * (q(1) * w(i) + across(i))
+    end do
+  end function rates_of_parameters
+
+  ! a x b, of fields
+  function cross_fields(a, b) result(c)
+    type(continuous_field), intent(in) :: a(3), b(3)
+    type(continuous_field) :: c(3)
+    c(1) = a(2) * b(3) - a(3) * b(2)
+    c(2) = a(3) * b(1) - a(1) * b(3)
+    c(3) = a(1) * b(2) - a(2) * b(1)
+  end function cross_fields
 
   ! a control stuck on at the amplitude of its pulse changes nothing
   ! where that amplitude is zero: the program stops, naming it, so that

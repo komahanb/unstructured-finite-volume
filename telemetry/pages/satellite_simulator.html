@@ -691,7 +691,9 @@ dl.facts dd.warn { color: var(--warn); }
     </div>
     <div class="card" id="guide-march">
       <h2>The march, in phases</h2>
-      <p>Each step is solved by DIRK(4), the first instant by DIRK(2), which takes no step and bears the initial data. Each instant is a block solved by Newton’s method, the tying rows eliminated and the rest by a dense factorization. An event begins a new phase: a spacecraft of its own on its own interval, its motion continued from the motion the phase before ended with. The march has no control of its step: a block that does not converge stops the program, and the page shows the program’s own message.</p>
+      <p>Each step is solved by DIRK(4), the first instant by DIRK(2), which takes no step and bears the initial data. Each instant is a block solved by Newton’s method, the tying rows eliminated and the rest by a dense factorization. An event begins a new phase: a spacecraft of its own on its own interval, its motion continued from the motion the phase before ended with.</p>
+      <p>The step is controlled by phase. Where a block’s Newton iteration does not converge, the phase is marched again from its start with each step divided into 2, then 4, then 8. The instants of the flight remain among the finer ones, so the events and the records keep their times. Only the discretization changes: the scale of the equivalent wheels and the trim remain those of the step stated. A phase that converges at none of the four stops the program, and the page shows the program’s own message. Results states every phase that was refined.</p>
+      <p>A refined phase equals the same phase flown directly at the finer step with the same scale of the wheels, at every instant to the last digit. What the control does not reach is a block made ill conditioned by that scale itself. Untrimmed at 210 km for a day at 60 s, the bus tumbles, and with the scale of 7.5e5 that the default limit of 6000 rpm sets, no step down to an eighth converges. A limit of 1 rpm, a scale of 126, flies the same day at 60 s unrefined, its wheels below 0.25 rpm. Where the wheels turn far slower than their limit, a lower wheel_limit is therefore the remedy.</p>
     </div>
     <div class="card" id="guide-records">
       <h2>What the program records</h2>
@@ -2269,12 +2271,13 @@ function buildRun(rec, meta) {
   const el = I.place.map((x, k) => elementsOf(x, I.velocity[k], mu)), att = I.place.map((x, k) => attitudeOf(x, I.velocity[k], I.euler[k]));
   const derived = { a: el.map(q => q.a), e: el.map(q => q.e), i: el.map(q => q.i), node: unwrap(el.map(q => q.node)), offNadir: att.map(q => q.offNadir), yaw: unwrap(att.map(q => q.yaw)) };
   const eMax = Math.max(...I.energy.map(Math.abs)), digits = digitsOf(I.energy);
+  const refinements = (rec.refinement ? (Array.isArray(rec.refinement) ? rec.refinement : [rec.refinement]) : []).filter(x => x && x.factor > 1);
   const notes = Array.isArray(meta.notes) ? meta.notes : [], kkt = notes.find(x => /Karush, Kuhn and Tucker/.test(x)) || null;
   return Object.freeze({
     kind: meta.kind, id: meta.id || null, embedded: meta.embedded || null, label: meta.embedded ? 'the flight of ' + recordedTitle(meta.embedded) + ' recorded in this page' : 'run ' + meta.id,
     setup, unrecorded, setupSource: meta.setupSource, setupProgram: meta.setupProgram || null, sent: meta.sent || null, status: meta.status || null, retrievedAt: meta.retrievedAt || null,
     I, sc, lines: phases[0].lines, phases, incidents, departed: dep, balance: rec.balance ? first(rec.balance) : null, spacecraft: intact, trim: rec.trim && setup.pointing !== 'inertial' && setup.trim !== 'no' ? first(rec.trim) : null, planet, mu,
-    work, workSource: fromSolver ? 'solver' : 'rebuilt', dE, residual, worst, worstAt, gross, sampleStep, solverStep, stride, derived, notes, kkt,
+    refinements, work, workSource: fromSolver ? 'solver' : 'rebuilt', dE, residual, worst, worstAt, gross, sampleStep, solverStep, stride, derived, notes, kkt,
     digits, quantum: digits < 12 && eMax > 0 ? Math.pow(10, Math.floor(Math.log10(eMax)) - digits + 1) : 0,
   });
 }
@@ -2334,6 +2337,8 @@ const factGroup = t => `<dt class="grp">${t}</dt>`;
 const numTag = (v, p = 7) => `<span class="num">${plain(v, p)}</span>`;
 // the scale of each equivalent wheel, as the program chooses it
 const wheelScale = s => Math.max(1, s.wheel_limit * Math.PI / 30 * (s.duration / s.steps) / 0.05);
+// the phases the program marched again on finer instants, where a block did not converge at the step stated
+const refinedWords = r => !r.refinements || !r.refinements.length ? '' : ' ' + r.refinements.map(x => `The phase from ${plain(x.from, 5)} s to ${plain(x.to, 5)} s did not converge at the step stated and was marched at ${x.factor === 2 ? 'half' : 'a ' + (x.factor === 4 ? 'quarter' : 'eighth')} of it, ${plain((r.setup.duration / r.setup.steps) / x.factor, 4)} s; its records are its instants at the step stated.`).join(' ');
 function renderProvenance() {
   if (!run) return;
   const r = run, s = r.setup, st = r.status, diff = draftDiff(r), ps = problems(), live = r.kind === 'run' && !r.embedded, deg = 180 / Math.PI;
@@ -2376,7 +2381,7 @@ function renderProvenance() {
   const w = s.rates[0];
   facts.push(fact('Start and controls', `Pointing ${esc(s.pointing)}` + (w.some(x => x !== 0) ? `, with rates of ${w.map(x => plain(x, 4)).join(', ')} rad/s about x, y and z beside it. ` : '. ') + esc(pulses) +
     (s.reaction_wheels === 'yes' ? ` Three reaction wheels, starting at ${s.wheels.map(q => plain(q[3], 5)).join(', ')} rpm; each is its equivalent wheel of scale ${plain(wheelScale(s), 4)}.` : ' No reaction wheels.')));
-  facts.push(fact('March', `${numTag(s.duration)} s in ${numTag(s.steps)} steps of ${tx('$\\Delta t$')} = ${numTag(s.duration / s.steps, 6)} s.` + (scheme ? ` The program integrates by ${esc(scheme.replace(/\b(bdf|dirk)\(/g, x => x.toUpperCase()))}.` : '')));
+  facts.push(fact('March', `${numTag(s.duration)} s in ${numTag(s.steps)} steps of ${tx('$\\Delta t$')} = ${numTag(s.duration / s.steps, 6)} s.` + (scheme ? ` The program integrates by ${esc(scheme.replace(/\b(bdf|dirk)\(/g, x => x.toUpperCase()))}.` : '') + refinedWords(r)));
   facts.push(factGroup('Numerics'));
   facts.push(fact('Samples shown', `${r.I.t.length} instants, one every ${numTag(r.sampleStep, 6)} s` + (r.stride === 1 ? ', at every solver step' : r.stride > 1 ? `, at every ${r.stride}th solver step` : '') + '.' +
     (r.digits < 12 ? ` The series are stored to ${r.digits} significant digits, the place, the velocity and the energy to more.` : '') + (st && st.elapsed_s !== undefined && st.elapsed_s !== null ? ` The run took ${numTag(st.elapsed_s, 4)} s.` : '')));
@@ -2418,7 +2423,7 @@ function diagnostics(r) {
   out.push({ key: 'events', name: 'Inputs and steps', st: tim.length ? 'warn' : pres.length ? 'pass' : 'na', text: tim.length ? tim.map(x => cap(x.short)).join('. ') + '.' : pres.length ? 'Every prescribed pulse spans at least eight steps, and every event the setup schedules is in the record at its time: ' + pres.map(p => p.words).join('; ') + '.' : 'Nothing is prescribed: no control acts and nothing fails.' });
   if (r.trim) out.push({ key: 'trim', name: 'Trim solver', st: r.kkt ? 'pass' : 'warn', text: r.kkt ? 'The design iteration met the conditions of Karush, Kuhn and Tucker of its own problem, three designs (yaw, pitch, roll) and three laws, with the drag as its objective. Global uniqueness is not established: another initial guess could find another root.' : 'No statement of convergence was recorded.' });
   else out.push({ key: 'trim', name: 'Trim solver', st: 'na', text: 'No trim was solved.' });
-  out.push({ key: 'temporal', name: 'Time-step convergence', st: 'na', text: `Not assessed: one run at one step (${plain(s.duration / s.steps, 4)} s) cannot show it. It needs the same setup flown at a smaller step and the results compared.` });
+  out.push({ key: 'temporal', name: 'Time-step convergence', st: r.refinements.length ? 'warn' : 'na', text: (r.refinements.length ? refinedWords(r).trim() + ' ' : '') + `Convergence in the step is not assessed: one run at one step (${plain(s.duration / s.steps, 4)} s) cannot show it. It needs the same setup flown at a smaller step and the results compared.` });
   const bl = r.balance, tol = Math.max(0.01 * r.gross, 1e-6 * Math.abs(I.energy[0]), 10 * (r.quantum || 0));
   out.push({ key: 'balance', name: 'Physical balance', st: bl ? (r.worst > tol ? 'warn' : 'pass') : 'na', text: bl ? `${tx('$\\Delta E$')} = ${numTag(bl.energy_change, 7)} J; work of the load ${tx('$W$')} = ${numTag(bl.work, 7)} J` + (bl.departed ? `; energy of the parts that left ${tx('$D$')} = ${numTag(bl.departed, 7)} J` : '') + `. The program’s largest difference during the march is ${numTag(bl.largest_difference, 3)} J, of an orbit whose energy is ${energyUnit(I.energy[0])}. From the recorded series the page finds at most ${numTag(r.worst, 3)} J, at ${numTag(r.worstAt, 5)} s. The balance checks the march’s consistency with its own load; it does not check the load.` : 'No balance record.' });
   return out;
@@ -2633,7 +2638,7 @@ function flyNote(ps) {
   if (going && flight && mine === machine.id) {
     const done = machine.blocks_done || 0, all = machine.blocks_expected;
     return all && done ? `Running ${machine.id}: ${done} of ${all} instants marched, ${Math.round(machine.elapsed_s)} s.`
-      : `Running ${machine.id} for ${Math.round(machine.elapsed_s)} s. The default orbit of 200 steps took about 17 s on the machine when the recorded flights were flown; the time grows with the number of steps, and the trim adds its own iterations before the march.`;
+      : `Running ${machine.id} for ${Math.round(machine.elapsed_s)} s. The default orbit of 200 steps took about 17 s on the machine when the recorded flights were flown; the time grows with the number of steps, and the trim adds its own iterations before the march. A phase whose block does not converge is marched again at a half, a quarter and an eighth of the step, so such a run may take up to fifteen times as long before it finishes or stops.`;
   }
   if (going && flight) return `A satellite run, ${machine.id}, is going on the machine. This page did not start it, so it neither stops it nor shows it unasked. Run is offered again when it ends.`;
   if (going) return `The machine is busy with a run of another application (${machine.program || 'unnamed'}). This page leaves it alone. Run is offered again when it ends.`;
@@ -2981,7 +2986,8 @@ const CAPABILITIES = Object.freeze([
   ['Trim at the torque-equilibrium attitude', 'available', 'the program; shown, not solved, by the page'],
   ['Solar radiation pressure, the Moon and the Sun, magnetic torques from a field model', 'not available', 'model assumptions'],
   ['Thermal deformation, flexible panels, fuel slosh', 'not available', 'a rigid spacecraft, by design'],
-  ['Step control of the march', 'not available', 'a block that does not converge stops the program, whose message the page shows'],
+  ['Step control of the march, by phase', 'available', 'the program; a phase whose block does not converge is marched again at a half, a quarter or an eighth of the step. It does not rescue a block that the scale of the equivalent wheels makes ill conditioned; a lower wheel_limit does'],
+  ['Step control within a phase, by the error of the step', 'not available', 'the step is divided only where a block does not converge, never to meet a tolerance of accuracy'],
   ['Design sensitivities dF/dx for the user', 'not available', 'the program uses adjoints inside its trim; none is offered here'],
   ['Uncertainty quantification over y', 'not available', 'no sampling or projection'],
 ]);

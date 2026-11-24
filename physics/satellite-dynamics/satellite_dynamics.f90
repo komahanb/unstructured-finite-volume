@@ -111,6 +111,25 @@
 ! load's largest value, since the drag of the air is small beside the
 ! rows of the motion that the tolerance is relative to.
 !
+! THE STEP'S CONTROL: a block whose Newton iteration does not converge
+! ends its phase's march, and the phase is marched again from its start
+! on r times as many instants, r = 2, 4 and 8, each step divided into r;
+! its instants are then those of the flight's and r - 1 between each
+! two, so that the instants of the incidents and of the records are
+! the same. Only the discretization changes: the scale of the
+! equivalent wheels and the trim remain those of the step stated, and
+! the work of the load is the trapezoids of its power at the instants
+! of the flight. A phase that converges at the step stated is marched
+! once, as before; one that converges at none of the four stops the
+! program. A refined phase equals the phase flown directly at the finer
+! step with the same scale of the wheels, at every instant to the last
+! digit (untrimmed at 210 km, 7800 s at 60 s against 30 s). What the
+! control does not reach is a block made ill conditioned by the scale
+! itself: untrimmed at 210 km for a day at 60 s the bus tumbles, and
+! with the scale of 7.5e5 that a limit of 6000 rpm sets no step to an
+! eighth converges, whereas a limit of 1 rpm (a scale of 126) flies the
+! day at 60 s unrefined, its wheels below 0.25 rpm.
+!
 ! Its records (satellite_dynamics.jsonl): the planet, its gravitational
 ! parameter, its equatorial radius, its J2, its rate of turning and its
 ! angle at the start, from which a page draws it; the spacecraft, its
@@ -121,7 +140,8 @@
 ! turning, the altitude, the speed, the energy and the power of the
 ! load, the wheels' speeds, and with incidents the work of the load
 ! and the energy departed so far; each incident, the spacecraft after it and the
-! energy departed; then the energy's balance.
+! energy departed; each phase marched on finer instants, its refinement:
+! the phase, its start and end in s and r; then the energy's balance.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -178,7 +198,7 @@ program satellite_dynamics
   type(continuous_residual)   :: trimming
   logical :: converged
   character(len=*), parameter :: design_names(3) = [character(len=5) :: 'yaw', 'pitch', 'roll']
-  integer  :: phases, j, m, n, k, i, bodies
+  integer  :: phases, j, m, n, k, i, bodies, refine, mf
   character(len=1), parameter :: digit(3) = ['1', '2', '3']
   character(len=12) :: names(2)
   real(dp), parameter :: unit(3, 3) = reshape([1, 0, 0, 0, 1, 0, 0, 0, 1], [3, 3])
@@ -462,7 +482,6 @@ program satellite_dynamics
 
      omega   = continuous_manifold(time=interval(ta, tb))
      domega  = omega % boundary(omega % coordinate('t'), ta)
-     omega_h = omega % discretize(time=points(m))
      t       = omega % coordinate('t')
      call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, L, load_unknowns, load_stated)
      parts = [b, wheel_bodies(1:bodies - 1)]
@@ -499,15 +518,45 @@ program satellite_dynamics
              & 2.0_dp * pi / mean_motion, ' s'
      end if
 
-     ! the march: dirk(2) on the first instant, then dirk(4)
-     associate (R_h => residual % discretize(omega_h, time=families % extension(m)))
-       estimate = motion_estimate(omega, t)
-       M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.))
-       call R_h % minimize(estimate, solution, continued=.true., by=M_h)
-     end associate
+     ! the march: dirk(2) on the first instant, then dirk(4), on the
+     ! phase's instants, or, where a block does not converge, on r times
+     ! as many (the step's control)
+     refine = 1
+     do
+        mf = refine * (m - 1) + 1
+        omega_h = omega % discretize(time=points(mf))
+        associate (R_h => residual % discretize(omega_h, time=families % extension(mf)))
+          estimate = motion_estimate(omega, t)
+          M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.))
+          call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)
+        end associate
+        if (converged) exit
+        if (refine == 8) then
+           print '(a, i0, a, f10.2, a, f10.2, a, es10.3, a)', 'phase ', j, ' from ', ta, ' to ', tb, &
+                & ' s: a block of the march did not converge at the step ', step / refine, ' s, an eighth of the stated'
+           if (size(craft % wheels) > 0) print '(a, es10.3, a)', 'the equivalent wheels are of the scale ', &
+                & craft % wheels(1) % scale, ', which wheel_limit sets: where the wheels turn far slower than &
+                &their limit, a lower wheel_limit makes the blocks better conditioned'
+           error stop 'satellite_dynamics: a block of the march did not converge at the step stated nor at a half, &
+                &a quarter or an eighth of it; where the wheels turn far slower than wheel_limit, a lower &
+                &wheel_limit makes the equivalent wheels smaller and the blocks better conditioned'
+        end if
+        refine = 2 * refine
+        print '(a, i0, a, f10.2, a, f10.2, a, i0, a, es10.3, a)', 'phase ', j, ' from ', ta, ' to ', tb, &
+             & ' s: a block did not converge; the phase is marched again on ', refine, ' steps a step, of ', &
+             & step / refine, ' s'
+     end do
+     if (refine > 1) then
+        call link % begin('refinement')
+        call link % put('phase', j)
+        call link % put('from', ta)
+        call link % put('to', tb)
+        call link % put('factor', refine)
+        call link % send()
+     end if
 
      ! the laws of the load: their largest defect against the load
-     allocate(defect(m), size_of(m))
+     allocate(defect(mf), size_of(mf))
      size_of = 0.0_dp
      work = 0.0_dp
      do i = 1, 6
@@ -537,7 +586,7 @@ program satellite_dynamics
 
      ! the place, the velocity, the attitude, the rates, the altitude, the
      ! speed, the energy and the power at every instant of the phase
-     allocate(es(m), ps(m), xs(m, 18), source=0.0_dp)
+     allocate(es(mf), ps(mf), xs(mf, 18), source=0.0_dp)
      do i = 1, 3
         f_h = b % u(i) % at(solution)
         call f_h % values(es)
@@ -557,7 +606,7 @@ program satellite_dynamics
         call f_h % values(es)
         xs(:, 10 + i) = es
      end do
-     do k = 1, m
+     do k = 1, mf
         xs(k, 14) = norm2(xs(k, 1:3)) - planet % equatorial_radius
         xs(k, 15) = norm2(xs(k, 4:6))
      end do
@@ -585,20 +634,20 @@ program satellite_dynamics
           do i = 1, 7
              f_h = body % velocity(i) % at(solution)
              call f_h % values(ps)
-             rates_ended(i, k) = ps(m)
+             rates_ended(i, k) = ps(mf)
           end do
           do i = 1, 3
              f_h = body % u(i) % at(solution)
              call f_h % values(ps)
-             ended(i, k) = ps(m)
+             ended(i, k) = ps(mf)
           end do
           f_h = body % eta % at(solution)
           call f_h % values(ps)
-          ended(4, k) = ps(m)
+          ended(4, k) = ps(mf)
           do i = 1, 3
              f_h = body % eps(i) % at(solution)
              call f_h % values(ps)
-             ended(4 + i, k) = ps(m)
+             ended(4 + i, k) = ps(mf)
           end do
         end associate
      end do
@@ -621,17 +670,18 @@ program satellite_dynamics
         print '(a, a, a, f10.2, a, f9.2, a, es14.6, a)', 'incident: the ', schedule % part(j), ' at ', ta, &
              & ' s; the spacecraft now ', craft % mass(), ' kg; the energy departed ', before - es(1), ' J'
      end if
-     before = es(m)
-     ending(j) = ps(m)
+     before = es(mf)
+     ending(j) = ps(mf)
 
      ! the phase's instants in the flight's, each but its last where a
-     ! phase follows, whose first instant is the same time
+     ! phase follows, whose first instant is the same time; on finer
+     ! instants, every r-th
      do i = 1, m
         if (i == m .and. j < phases) exit
         k = schedule % first_instant(j) + i - 1
-        x(k, :) = xs(i, :)
-        e(k) = es(i)
-        p(k) = ps(i)
+        x(k, :) = xs((i - 1) * refine + 1, :)
+        e(k) = es((i - 1) * refine + 1)
+        p(k) = ps((i - 1) * refine + 1)
      end do
      deallocate(es, ps, xs)
   end do

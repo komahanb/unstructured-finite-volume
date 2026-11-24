@@ -2338,7 +2338,7 @@ const numTag = (v, p = 7) => `<span class="num">${plain(v, p)}</span>`;
 // the scale of each equivalent wheel, as the program chooses it
 const wheelScale = s => Math.max(1, s.wheel_limit * Math.PI / 30 * (s.duration / s.steps) / 0.05);
 // the phases the program marched again on finer instants, where a block did not converge at the step stated
-const refinedWords = r => !r.refinements || !r.refinements.length ? '' : ' ' + r.refinements.map(x => `The phase from ${plain(x.from, 5)} s to ${plain(x.to, 5)} s did not converge at the step stated and was marched at ${x.factor === 2 ? 'half' : 'a ' + (x.factor === 4 ? 'quarter' : 'eighth')} of it, ${plain((r.setup.duration / r.setup.steps) / x.factor, 4)} s; its records are its instants at the step stated.`).join(' ');
+const refinedWords = r => !r.refinements || !r.refinements.length ? '' : ' ' + r.refinements.map(x => `The phase from ${plain(x.from, 5)} s to ${plain(x.to, 5)} s did not converge at the step stated and was marched at ${x.factor === 2 ? 'half' : x.factor === 4 ? 'a quarter' : 'an eighth'} the step, ${plain((r.setup.duration / r.setup.steps) / x.factor, 4)} s; its records are its instants at the step stated, and the work of the load is integrated at the step stated, so part of the balance’s residual is that coarser quadrature.`).join(' ');
 function renderProvenance() {
   if (!run) return;
   const r = run, s = r.setup, st = r.status, diff = draftDiff(r), ps = problems(), live = r.kind === 'run' && !r.embedded, deg = 180 / Math.PI;

@@ -1,7 +1,8 @@
 """The rotorcraft, airfoil, cantilever and stem programs as a claude.ai connector.
 
-The service runs fixed executables, one run at a time: four programs that declare their own setup
-(telemetry_link), rotorcraft_dynamics, pitching_plunging_airfoil, cantilever_topology and flower_stem.
+The service runs fixed executables, one run at a time: programs that declare their own setup
+(telemetry_link), rotorcraft_dynamics, pitching_plunging_airfoil, cantilever_topology, flower_stem,
+van_der_pol_studies, flight_dynamics and satellite_dynamics.
 A program's setup is read from its --describe, again whenever its executable changes; the service
 checks the page's values against its entries, and writes setup.txt from the checked values alone. The
 page's text never reaches a program: an entry of text takes its default or the service's own text.
@@ -16,8 +17,8 @@ One run goes at a time, and a run is stopped at the time limit.
 
 The tools:
     program_setup(program)            a declaring program's entries: name, group, kind, default, bounds
-                                      or choices, meaning; program is rotor, flight, airfoil, cantilever
-                                      or stem
+                                      or choices, meaning; program is rotor, flight, satellite,
+                                      airfoil, cantilever, stem or van_der_pol
     start_program_run(program, setup) check a declaring program's setup and start a run; its id
     airfoil_setup()                   program_setup('airfoil')
     start_airfoil_run(setup)          start_program_run('airfoil', setup)
@@ -527,7 +528,7 @@ def van_der_pol_instants(values):
 
 
 def flight_instants(values):
-    """The instants of a flight: one more than its steps."""
+    """The instants of a flight, of an aircraft or of a spacecraft: one more than its steps."""
     return 1 + values['steps']
 
 
@@ -729,6 +730,8 @@ PROGRAMS = {
                             scenarios=lambda values: [values['study']]),
     'flight': Declared('flight', 'flight_dynamics', {}, lambda values, entries: False, declared_results,
                        instants=flight_instants),
+    'satellite': Declared('satellite', 'satellite_dynamics', {}, lambda values, entries: False, declared_results,
+                          instants=flight_instants),
     'rotor': Declared('rotor', 'rotorcraft_dynamics', {'span_points': Limits.span_points}, rotor_designs,
                       rotor_results, instants=rotor_instants, scenarios=rotor_scenarios,
                       staged=(os.path.join(INSTALLED, 'rotor_bodies.txt'),),
@@ -1027,9 +1030,10 @@ def server(args, runs, secret):
                                           openWorldHint=False))
     def program_setup(program: str) -> dict[str, Any]:
         """The entries of a program's setup, as the program declares them. program is rotor (the rotor of
-        a rotorcraft), airfoil (the pitching and plunging airfoil), cantilever (the material of a
-        cantilever), stem (the stem of a flower) or van_der_pol (the studies of the van der Pol oscillator
-        in the paper on graph time integrators). For each entry, its name, its group, its kind (real,
+        a rotorcraft), flight (the flight of a rigid aircraft), satellite (the flight of a rigid spacecraft
+        in orbit), airfoil (the pitching and plunging airfoil), cantilever (the material of a cantilever),
+        stem (the stem of a flower) or van_der_pol (the studies of the van der Pol oscillator in the paper
+        on graph time integrators). For each entry, its name, its group, its kind (real,
         integer, choice, points, text), its default, its bounds (low, high, open_low, open_high, step) or
         its choices, the choice of another entry under which alone it applies, and its meaning. An entry
         of points also has its dimension, the bounds low and high of each coordinate, and the least and
@@ -1107,6 +1111,21 @@ def server(args, runs, secret):
         first, then a radius to each span from it, and the saving of volume. With analysis = margin the
         stem of one radius (radius in m; 0: r_s, at which the head alone buckles at safety times its
         weight) reports its margin and the rate of the margin along each span's radius.
+
+        flight: the flight of a rigid aircraft whose skins are NURBS, trimmed level at the speed stated
+        (its pitch, a constant deflection of the elevator and the thrust the design of a Lagrangian on the
+        first two steps, its laws that nothing accelerates), then flown through the controls' pulses and
+        its incidents, a stretch of a lifting surface or of a control lost, in phases.
+
+        satellite: the flight of a rigid spacecraft in orbit whose skins are NURBS, the mirror of flight:
+        a bus, two solar panels, point masses (a thruster, a payload, a gravity-gradient boom's tip) and
+        three reaction wheels, bodies on revolute joints to the bus, each the equivalent wheel of a larger
+        axial moment and a slower spin; in the Earth's gravity (point mass, J2, gravity gradient) and an
+        exponential atmosphere turning with it, with a storm on its density. It starts from the orbital
+        elements stated, trimmed at the torque-equilibrium attitude where it points at the Earth (yaw,
+        pitch and roll the design, its laws that nothing accelerates, its objective the drag), and flies
+        through the torquers' pulses, the burn, the wheels' motors' pulses and its incidents: a stretch of
+        a solar panel lost, a control failed or stuck on, a wheel's motor failed, in phases.
 
         van_der_pol: the studies of Sections IV and V of Boopathy's paper on graph time integrators, of
         q_tt - nu (1 - q^2) q_t + q = 0, q(0) = q_0, q_t(0) = q_t_0, and F = integral over [0, T] of
@@ -1202,6 +1221,14 @@ def server(args, runs, secret):
         with analysis = design, uniform (radius, volume, lambda_b, mu_b, ended), response (volume, saving,
         lambda_b, mu_b, ended) and span, a record for each span (k, foot, radius, stress, mu); with margin,
         margin (radius, lambda_b) and span (k, foot, rate, the rate of the margin along the span's radius).
+        Of the flight and the satellite, under the program's name, every record by its kind in the order
+        written (records), and the log's lines. The satellite's: planet (gravitational_parameter,
+        equatorial_radius, j2, rate, angle); spacecraft (mass, centre, inertia, panels, areas, spans); trim (yaw,
+        pitch, roll in radians); instant, at most 601 at a stride (t, place, velocity in the axes of the
+        Earth's centre, euler, rates, altitude, speed, energy, power, wheel_speeds in rpm, and with
+        incidents work and departed); incident (part, time, from, to, the spacecraft after it, energy_before,
+        energy_after, departed); balance (energy_change, work, largest_difference, and with incidents
+        departed). Its setup's record first, as every declaring program's.
         Of the rotor, under rotor, every record by its kind in the order written (records), each but setup
         with its scenario and, where two designs are compared, design (initial or optimized): march, one a
         report, the models, the hub's angle at each instant in degrees (angle), energy and hub_defect, with

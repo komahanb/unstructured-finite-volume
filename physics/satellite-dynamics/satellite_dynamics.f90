@@ -186,19 +186,19 @@ program satellite_dynamics
 
   ! the setup: the geometry, the masses, the planet and its air, the
   ! orbit, the controls and the march
-  call setup % declare('left_panel', 'geometry', '0.8 0.9 0 1, -0.8 0.9 0 1, 0.8 6 0 1, -0.8 6 0 1', &
+  call setup % declare('left_panel', 'geometry', '0.7 1.1 0 1, -0.7 1.1 0 1, 0.7 6 0 1, -0.7 6 0 1', &
        & 'the control points of the left solar panel, a row each: its place x y z in m and its weight. They go &
        &along the span from its root at the bus to its tip, at each station the leading edge first and the &
        &trailing edge second', &
        & columns=coordinates, choices=[character(len=1) :: '', '', '', ''], &
        & low=[-huge(1.0_dp), -huge(1.0_dp), -huge(1.0_dp), 0.0_dp], high=[(huge(1.0_dp), k = 1, 4)], &
        & least=4, most=40, whole=[(.false., k = 1, 4)])
-  call setup % declare('right_panel', 'geometry', '0.8 -0.9 0 1, -0.8 -0.9 0 1, 0.8 -6 0 1, -0.8 -6 0 1', &
+  call setup % declare('right_panel', 'geometry', '0.7 -1.1 0 1, -0.7 -1.1 0 1, 0.7 -6 0 1, -0.7 -6 0 1', &
        & 'the control points of the right solar panel, as those of the left', &
        & columns=coordinates, choices=[character(len=1) :: '', '', '', ''], &
        & low=[-huge(1.0_dp), -huge(1.0_dp), -huge(1.0_dp), 0.0_dp], high=[(huge(1.0_dp), k = 1, 4)], &
        & least=4, most=40, whole=[(.false., k = 1, 4)])
-  call setup % declare('bus', 'geometry', '1.5 0 0.9, -1.5 0 0.9', &
+  call setup % declare('bus', 'geometry', '0.8 0 1.1, -0.8 0 1.1', &
        & 'the sections of the bus from its front to its back, a row each: the place x and the height z of its &
        &centre and its radius, in m; each section is a NURBS circle', &
        & columns=[character(len=8) :: 'x', 'z', 'radius'], choices=[character(len=1) :: '', '', ''], &
@@ -208,9 +208,13 @@ program satellite_dynamics
        &and the equipment within it, in kg/m^2', low=0.0_dp)
   call setup % declare('panel_density', 'masses', 2.5_dp, 'the areal density of the solar panels, in kg/m^2', &
        & low=0.0_dp)
-  call setup % declare('masses', 'masses', '150 -1.3 0 0, 60 0.6 0 0.4', &
+  call setup % declare('masses', 'masses', '150 -0.8 0.00265 -0.06688, 60 0 0 0.8, 15 0 0 -5.3', &
        & 'the point masses, a row each: the mass in kg and its place x y z in m; the first is the thruster, &
-       &which thrusts along x at its place, then the payload', &
+       &which thrusts along x at its place, by default on the line through the centre of mass of the bus and &
+       &its wheels so that a burn turns nothing, then the payload, then the tip mass of a gravity-gradient boom &
+       &toward the zenith, its mast without mass or drag. The default spacecraft is so stable in the gravity &
+       &gradient, pointing at the Earth: I_x > I_z steadies its pitch, and the boom raises I_y near I_z, so &
+       &that its roll and yaw lie in the region of DeBra and Delp', &
        & columns=[character(len=8) :: 'mass', 'x', 'y', 'z'], choices=[character(len=1) :: '', '', '', ''], &
        & low=[0.0_dp, -huge(1.0_dp), -huge(1.0_dp), -huge(1.0_dp)], high=[(huge(1.0_dp), k = 1, 4)], &
        & least=1, most=20, whole=[(.false., k = 1, 4)])
@@ -224,7 +228,7 @@ program satellite_dynamics
        &e, in km', low=0.0_dp, open_low=.true.)
   call setup % declare('drag_coefficient', 'planet', 2.2_dp, 'the drag coefficient of a solar panel''s plate in &
        &the free-molecular flow', low=0.0_dp)
-  call setup % declare('bus_drag', 'planet', 5.6_dp, 'the drag area C_D A of the bus, in m^2', low=0.0_dp)
+  call setup % declare('bus_drag', 'planet', 8.36_dp, 'the drag area C_D A of the bus, in m^2', low=0.0_dp)
   call setup % declare('altitude', 'orbit', 400.0_dp, 'the altitude of the orbit''s perigee, in km above the &
        &equatorial radius, of an ellipse about a spherical Earth, a circle at no eccentricity; with J2 the orbit &
        &departs from that ellipse', low=0.0_dp, open_low=.true.)

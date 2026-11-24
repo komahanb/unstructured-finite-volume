@@ -2450,6 +2450,11 @@ contains
   ! from the estimate, which then gives the first block alone, its
   ! derivatives along time those of the estimate: the march of a
   ! motion the estimate does not follow.
+  !
+  ! Without a design to find, converged present, a block whose Newton
+  ! iteration does not converge ends the march with converged false
+  ! (zero_at_design), so that a caller may march the same statement
+  ! again on finer instants.
   !===================================================================!
 
   recursive subroutine minimize_field(this, estimate, solution, checkpoint, snapshots, continued, by, converged)
@@ -2504,7 +2509,7 @@ contains
        return
     end if
     if (.not. this % free_design() .and. .not. this % constrained_design()) then
-       call this % zero_at_design(estimate, solution, checkpoint, snapshots, by=by)
+       call this % zero_at_design(estimate, solution, checkpoint, snapshots, converged=converged, by=by)
        return
     end if
     if (.not. (allocated(this % objective) .and. this % with_adjoint)) then

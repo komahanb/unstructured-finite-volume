@@ -95,9 +95,8 @@ program flight_dynamics
        &                             operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
   use operation_family      , only : dirk, bdf, chain
-  use operation_spline      , only : knot_vector, spline_patch
   use multibody_dynamics    , only : rigid_body, mechanism
-  use rigid_vehicle         , only : body_load
+  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule
   use fixed_wing_aircraft   , only : aircraft, lifting_surface, CONTROL_ELEVATOR, CONTROL_AILERON, CONTROL_RUDDER
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
@@ -121,13 +120,11 @@ program flight_dynamics
   type(chain)                 :: families
   type(mechanism)             :: flight
   type(rigid_body)            :: b
-  real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:), at(:), from(:), to(:)
+  type(incident_schedule)     :: schedule
+  real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:)
   real(dp), allocatable :: xs(:,:), es(:), ps(:), departed(:), ending(:), c_ended(:)
-  character(len=32), allocatable :: parts(:)
-  integer , allocatable :: bounds_at(:)
-  real(dp) :: resumed(7), resumed_rates(7), ended(7), rates_ended(7), w_b(3), d(3), datum(3), before, ta, tb
+  real(dp) :: resumed(7), resumed_rates(7), ended(7), rates_ended(7), datum(3), before, ta, tb, places(2)
   integer  :: phases, j, m
-  integer , allocatable :: order(:)
   real(dp) :: duration, work, scale, step, start(3), found(3), rates(3), trimmed(3)
   logical  :: converged
   character(len=*), parameter :: design_names(3) = [character(len=13) :: 'pitch', 'elevator_trim', 'thrust']
@@ -225,7 +222,7 @@ program flight_dynamics
      plane % surfaces(k) % section_slope = setup % number('section_slope')
      plane % surfaces(k) % profile_drag  = setup % number('profile_drag')
   end do
-  plane % body % patch         = tube_of(setup % points('fuselage'))
+  call plane % body % form_tube(through=setup % points('fuselage'))
   plane % body % areal_density = setup % number('fuselage_density')
   plane % body % drag_area     = setup % number('fuselage_drag')
   rows = setup % points('masses')
@@ -295,40 +292,10 @@ program flight_dynamics
   intact  = plane
 
   ! THE INCIDENTS in the order of their times, each at the instant of the
-  ! march nearest its time, within the second instant and the last but
-  ! one, so that every phase spans one step at least; an incident whose
-  ! instant another has taken goes to the next. Its record gives the
-  ! time of its instant. An incident that cannot be placed so stops the
-  ! program: none is left out of the flight unannounced. bounds_at the
-  ! first instant of each phase, and the last
-  parts = setup % words('incidents', 'part')
-  at    = setup % column('incidents', 'time')
-  from  = setup % column('incidents', 'from')
-  to    = setup % column('incidents', 'to')
-  bounds_at = [1]
-  allocate(order(0))
-  do i = 1, size(parts)
-     if (parts(i) == 'none') cycle
-     do k = 1, size(order)
-        if (at(order(k)) > at(i)) exit
-     end do
-     order = [order(1:k - 1), i, order(k:)]
-  end do
-  do k = 1, size(order)
-     i = max(min(max(nint(at(order(k)) / step) + 1, 2), n - 1), bounds_at(size(bounds_at)) + 1)
-     if (at(order(k)) >= duration .or. i > n - 1) then
-        print '(a, a, a, f10.4, a, i0, a)', 'incident: the loss of the ', trim(parts(order(k))), ' at ', at(order(k)), &
-             & ' s finds no instant of the march between the start and the end that another incident has not taken (', &
-             & n - 1, ' steps)'
-        error stop 'an incident finds no free instant: give it a time inside the flight, or more steps'
-     end if
-     if (abs((i - 1) * step - at(order(k))) > 0.5_dp * step + 1.0e-9_dp * duration) &
-          & print '(a, a, a, f10.4, a, f10.4, a)', 'incident: the loss of the ', trim(parts(order(k))), ' at ', &
-          & at(order(k)), ' s is flown at ', (i - 1) * step, ' s, the nearest instant free for it'
-     bounds_at = [bounds_at, i]
-  end do
-  bounds_at = [bounds_at, n]
-  phases = size(bounds_at) - 1
+  ! march nearest its time (incident_schedule)
+  schedule = incident_schedule(setup % words('incidents', 'part'), setup % column('incidents', 'time'), &
+       & setup % column('incidents', 'from'), setup % column('incidents', 'to'), duration, n)
+  phases = schedule % phases()
 
   ! THE FLIGHT from the start trimmed, a phase at a time: the domain, the
   ! instants, and the aircraft's Lagrangian with the virtual work of its
@@ -339,25 +306,20 @@ program flight_dynamics
   departed = 0.0_dp
   families = chain([dirk(2), bdf(1), bdf(2)], from=[1, 2, 3])
   do j = 1, phases
-     ta = (bounds_at(j) - 1) * step
-     tb = (bounds_at(j + 1) - 1) * step
+     ta = (schedule % first_instant(j) - 1) * step
+     tb = (schedule % first_instant(j + 1) - 1) * step
      if (j == 1) ta = 0.0_dp
      if (j == phases) tb = duration
-     m = bounds_at(j + 1) - bounds_at(j) + 1
+     m = schedule % first_instant(j + 1) - schedule % first_instant(j) + 1
 
      ! the incident that begins this phase: the aircraft loses its part,
      ! and its motion resumes where the body's point at its new centre
      ! of mass was
      if (j > 1) then
         c_ended = plane % centre()
-        call plane % lose(parts(order(j - 1)), from(order(j - 1)), to(order(j - 1)))
-        d   = plane % centre() - c_ended
-        w_b = 2.0_dp * (ended(4) * rates_ended(5:7) - rates_ended(4) * ended(5:7) &
-             &          - cross3(ended(5:7), rates_ended(5:7)))
-        resumed(1:3) = c_ended + ended(1:3) + rotated(ended(4), ended(5:7), d) - plane % centre()
-        resumed(4:7) = ended(4:7)
-        resumed_rates(1:3) = rates_ended(1:3) + rotated(ended(4), ended(5:7), cross3(w_b, d))
-        resumed_rates(4:7) = rates_ended(4:7)
+        places = schedule % stretch(j)
+        call plane % lose(schedule % part(j), places(1), places(2))
+        call plane % continue_motion(ended, rates_ended, from=c_ended, coordinates=resumed, velocities=resumed_rates)
      end if
 
      omega   = continuous_manifold(time=interval(ta, tb))
@@ -456,12 +418,12 @@ program flight_dynamics
      ! the energy on the datum of the first phase
      if (j > 1) then
         es = es + dot_product(-flight % gravity, plane % mass() * plane % centre() - datum)
-        departed(bounds_at(j):) = departed(bounds_at(j)) + (before - es(1))
+        departed(schedule % first_instant(j):) = departed(schedule % first_instant(j)) + (before - es(1))
         call link % begin('incident')
-        call link % put('part', trim(parts(order(j - 1))))
+        call link % put('part', schedule % part(j))
         call link % put('time', ta)
-        call link % put('from', from(order(j - 1)))
-        call link % put('to', to(order(j - 1)))
+        call link % put('from', places(1))
+        call link % put('to', places(2))
         call link % put('mass', plane % mass())
         call link % put('centre', plane % centre())
         call link % put('inertia', reshape(plane % inertia(), [9]))
@@ -476,7 +438,7 @@ program flight_dynamics
         call link % put('energy_after', es(1))
         call link % put('departed', before - es(1))
         call link % send()
-        print '(a, a, a, f9.3, a, f9.2, a, es14.6, a)', 'incident: the ', trim(parts(order(j - 1))), ' at ', ta, &
+        print '(a, a, a, f9.3, a, f9.2, a, es14.6, a)', 'incident: the ', schedule % part(j), ' at ', ta, &
              & ' s; the aircraft now ', plane % mass(), ' kg; the energy departed ', before - es(1), ' J'
      end if
      before = es(m)
@@ -486,7 +448,7 @@ program flight_dynamics
      ! phase follows, whose first instant is the same time
      do i = 1, m
         if (i == m .and. j < phases) exit
-        k = bounds_at(j) + i - 1
+        k = schedule % first_instant(j) + i - 1
         x(k, :) = xs(i, :)
         e(k) = es(i)
         p(k) = ps(i)
@@ -496,14 +458,7 @@ program flight_dynamics
 
   ! the work of the load, the trapezoids of its power, in each phase
   allocate(sampled(n, 1))
-  sampled(1, 1) = 0.0_dp
-  do k = 2, n
-     sampled(k, 1) = sampled(k - 1, 1) + (p(k) + p(k - 1)) / 2.0_dp * (times(k) - times(k - 1))
-     do j = 2, phases
-        if (k == bounds_at(j)) sampled(k, 1) = sampled(k - 1, 1) + (ending(j - 1) + p(k - 1)) / 2.0_dp &
-             &                                                     * (times(k) - times(k - 1))
-     end do
-  end do
+  sampled(:, 1) = schedule % work(times, p, ending)
 
   ! at most 601 instants a run, at a stride, and the last
   do k = 1, n
@@ -566,12 +521,16 @@ contains
     type(continuous_residual) :: load_laws, start_laws
     type(continuous_field)    :: lambda_load, lambda_start
     type(body_load) :: q
+    type(control_pulse) :: elevator, aileron, rudder
     integer :: i
 
     t = omega % coordinate('t')
-    controls(CONTROL_ELEVATOR) = pulse(t, setup % points('elevator')) + trim
-    controls(CONTROL_AILERON)  = pulse(t, setup % points('aileron'))
-    controls(CONTROL_RUDDER)   = pulse(t, setup % points('rudder'))
+    elevator = control_pulse(setup % points('elevator'))
+    aileron  = control_pulse(setup % points('aileron'))
+    rudder   = control_pulse(setup % points('rudder'))
+    controls(CONTROL_ELEVATOR) = elevator % value(at=t) + trim
+    controls(CONTROL_AILERON)  = aileron % value(at=t)
+    controls(CONTROL_RUDDER)   = rudder % value(at=t)
     controls(4)                = thrust
 
     ! the body, pitched at the start about its y axis, nose up for a
@@ -615,87 +574,17 @@ contains
          & + lambda_load * load_laws + lambda_start * start_laws
   end subroutine state
 
-  ! a x b
-  pure function cross3(a, b) result(c)
-    real(dp), intent(in) :: a(3), b(3)
-    real(dp) :: c(3)
-    c = [a(2) * b(3) - a(3) * b(2), a(3) * b(1) - a(1) * b(3), a(1) * b(2) - a(2) * b(1)]
-  end function cross3
-
-  ! R v, the vector v of the body's axes in the ground's, the rotation
-  ! of the Euler parameters eta and eps
-  pure function rotated(eta, eps, v) result(w)
-    real(dp), intent(in) :: eta, eps(3), v(3)
-    real(dp) :: w(3)
-    w = v + 2.0_dp * (eta * cross3(eps, v) + cross3(eps, cross3(eps, v)))
-  end function rotated
-
-  ! a lifting surface from its control points, a row each of x y z
-  ! weight, two a station along the span, leading edge first: the
-  ! sheet of degree min(2, stations - 1) along the span on uniform open
-  ! knots, and 1 along the chord
+  ! a lifting surface of a name and an areal density, formed through its
+  ! control points, a row each of x y z weight, two a station along the
+  ! span, leading edge first
   function surface_of(name, rows, density) result(f)
     character(len=*), intent(in) :: name
     real(dp)        , intent(in) :: rows(:,:)
     real(dp)        , intent(in) :: density
     type(lifting_surface) :: f
-    type(knot_vector) :: axes(2)
-    integer :: stations
-    if (mod(size(rows, 2), 2) /= 0) error stop 'flight_dynamics: a lifting surface has two control points a station'
-    stations = size(rows, 2) / 2
-    axes(1) = knot_vector(min(2, stations - 1), open_knots(stations, min(2, stations - 1)))
-    axes(2) = knot_vector(1, [0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp])
-    f % name          = name
-    f % patch         = spline_patch(axes, rows(1:3, :), rows(4, :))
+    f % name = name
+    call f % form_sheet(through=rows)
     f % areal_density = density
   end function surface_of
-
-  ! the fuselage from its sections, a row each of x, z and the radius:
-  ! a tube of degree min(2, sections - 1) along its length, each section
-  ! a NURBS circle of nine control points, closed around
-  function tube_of(rows) result(tube)
-    real(dp), intent(in) :: rows(:,:)
-    type(spline_patch) :: tube
-    type(knot_vector) :: axes(2)
-    real(dp), parameter :: c(2, 9) = reshape([1, 0, 1, 1, 0, 1, -1, 1, -1, 0, -1, -1, 0, -1, 1, -1, 1, 0], [2, 9])
-    real(dp) :: point(3, 9 * size(rows, 2)), weight(9 * size(rows, 2))
-    integer :: sections, j, m
-    sections = size(rows, 2)
-    axes(1) = knot_vector(min(2, sections - 1), open_knots(sections, min(2, sections - 1)))
-    axes(2) = knot_vector(2, [0.0_dp, 0.0_dp, 0.0_dp, 0.25_dp, 0.25_dp, 0.5_dp, 0.5_dp, 0.75_dp, 0.75_dp, &
-         &                    1.0_dp, 1.0_dp, 1.0_dp])
-    do j = 1, sections
-       do m = 1, 9
-          point(:, 9 * (j - 1) + m) = [rows(1, j), rows(3, j) * c(1, m), rows(2, j) + rows(3, j) * c(2, m)]
-          weight(9 * (j - 1) + m) = merge(1.0_dp, sqrt(0.5_dp), mod(m, 2) == 1)
-       end do
-    end do
-    tube = spline_patch(axes, point, weight, closed=[.false., .true.])
-  end function tube_of
-
-  ! the uniform open knots of n functions of degree p
-  pure function open_knots(n, p) result(knots)
-    integer, intent(in) :: n, p
-    real(dp) :: knots(n + p + 1)
-    integer :: k
-    knots(1:p + 1) = 0.0_dp
-    do k = 1, n - p - 1
-       knots(p + 1 + k) = real(k, dp) / (n - p)
-    end do
-    knots(n + 1:) = 1.0_dp
-  end function open_knots
-
-  ! a pulse of an amplitude, a start and a length, sin^2 in its time
-  function pulse(t, given) result(f)
-    type(continuous_field), intent(in) :: t
-    real(dp), intent(in) :: given(:,:)
-    type(continuous_field) :: f
-    if (given(1, 1) == 0.0_dp .or. given(3, 1) <= 0.0_dp) then
-       f = 0.0_dp * t
-       return
-    end if
-    f = given(1, 1) * sin((pi / given(3, 1)) * (t - given(2, 1))) * sin((pi / given(3, 1)) * (t - given(2, 1))) &
-         & * (heaviside(t - given(2, 1)) - heaviside(t - (given(2, 1) + given(3, 1))))
-  end function pulse
 
 end program flight_dynamics

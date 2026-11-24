@@ -54,6 +54,30 @@
 !     point at a stated chord parameter, its chord vector, its span
 !     tangent dx/du and its weight along u.
 !
+! THE SHAPES of the skins from their control points: a sheet FORMED
+! through rows of control points, two a station along its span, the
+! leading edge first; a skin FORMED AS A TUBE through its sections,
+! each a NURBS circle of a centre and a radius.
+!
+! A CONTROL PULSE of an amplitude, a start and a length, sin^2 in its
+! time, the deflection of a surface or the torque of a torquer.
+!
+! THE FLIGHT IN PHASES (incident_schedule): the incidents of a flight
+! in the order of their times, each at the instant of the march nearest
+! its time, so that every phase spans one step at least. At an incident
+! the vehicle loses a part; its motion CONTINUES from the motion the
+! phase before it ended with, its centre of mass where the body's point
+! at the new centre was,
+!
+!      u_+ = c_- + u_- + R (c_+ - c_-) - c_+,
+!      du_+/dt = du_-/dt + R (omega x (c_+ - c_-)),
+!
+! its Euler parameters and their rates unchanged, omega the angular
+! velocity in the body's axes; a body of a mechanism whose centre does
+! not move, as a wheel's, continues as it ended. The work of the load
+! over the flight is the sum of the trapezoids of its power, each phase
+! from the power it began with.
+!
 ! The load is a body_load, its force and its moment fields of the
 ! unknowns of the flight. The program states the airspeed and the
 ! rate of turning as unknowns with laws of their own, so that the load
@@ -65,14 +89,16 @@
 module rigid_vehicle
 
   use util_precision             , only : dp
-  use operation_field            , only : continuous_field, operator(+), operator(-), operator(*)
-  use operation_spline           , only : spline_patch
+  use operation_field            , only : continuous_field, sin, heaviside, operator(+), operator(-), operator(*)
+  use operation_spline           , only : knot_vector, spline_patch
   use operation_reference_element, only : quadrature_rule, CELL_SEGMENT, CELL_QUADRANGLE
 
   implicit none
 
   private
-  public :: vehicle, body_load, skin, sheet
+  public :: vehicle, body_load, skin, sheet, control_pulse, incident_schedule
+
+  real(dp), parameter :: pi = acos(-1.0_dp)
 
   ! a load on a body: its force at the centre of mass and its moment
   ! about the centre of mass, both in the body's axes
@@ -86,6 +112,7 @@ module rigid_vehicle
      real(dp) :: areal_density = 0.0_dp
    contains
      procedure :: add_moments => skin_moments
+     procedure :: form_tube
   end type skin
 
   ! a sheet, a skin of u along its span and v across it: the Gauss
@@ -96,6 +123,7 @@ module rigid_vehicle
      real(dp), allocatable :: lost(:,:)
    contains
      procedure :: add_moments => sheet_moments
+     procedure :: form_sheet
      procedure :: parameter_at
      procedure :: lose_stretch
      procedure :: remains
@@ -120,7 +148,40 @@ module rigid_vehicle
      procedure, non_overridable :: velocity_at
      procedure, non_overridable :: moment_of
      procedure, non_overridable :: thrust_moment
+     procedure, non_overridable :: continue_motion
   end type vehicle
+
+  ! a pulse of a control: its amplitude, its start and its length, in
+  ! the control's units and in s
+  type :: control_pulse
+     real(dp) :: amplitude = 0.0_dp, start = 0.0_dp, length = 0.0_dp
+   contains
+     procedure :: value => pulse_value
+  end type control_pulse
+
+  interface control_pulse
+     module procedure pulse_of
+  end interface control_pulse
+
+  ! the incidents of a flight marched in phases: the part each loses,
+  ! its time and the places from and to of its stretch, as stated; their
+  ! order in time; and the first instant of each phase, and the last
+  ! instant of the march
+  type :: incident_schedule
+     character(len=32), allocatable :: parts(:)
+     real(dp), allocatable :: times(:), from(:), to(:)
+     integer , allocatable :: order(:), bounds(:)
+   contains
+     procedure :: phases
+     procedure :: first_instant
+     procedure :: part
+     procedure :: stretch
+     procedure :: work
+  end type incident_schedule
+
+  interface incident_schedule
+     module procedure schedule_of
+  end interface incident_schedule
 
   abstract interface
 
@@ -402,6 +463,201 @@ contains
     c = [a(2) * b(3) - a(3) * b(2), a(3) * b(1) - a(1) * b(3), a(1) * b(2) - a(2) * b(1)]
   end function cross
 
+  ! R v, the vector v of the body's axes in the ground's, the rotation
+  ! of the Euler parameters eta and eps
+  pure function rotated(eta, eps, v) result(w)
+    real(dp), intent(in) :: eta, eps(3), v(3)
+    real(dp) :: w(3)
+    w = v + 2.0_dp * (eta * cross(eps, v) + cross(eps, cross(eps, v)))
+  end function rotated
+
+  ! the uniform open knots of n functions of degree p
+  pure function open_knots(n, p) result(knots)
+    integer, intent(in) :: n, p
+    real(dp) :: knots(n + p + 1)
+    integer :: k
+    knots(1:p + 1) = 0.0_dp
+    do k = 1, n - p - 1
+       knots(p + 1 + k) = real(k, dp) / (n - p)
+    end do
+    knots(n + 1:) = 1.0_dp
+  end function open_knots
+
+  !===================================================================!
+  ! THE SHAPES of the skins from their control points.
+  !===================================================================!
+
+  ! the sheet formed through its control points, a row each of x y z
+  ! weight, two a station along the span, leading edge first: of degree
+  ! min(2, stations - 1) along the span on uniform open knots, and 1
+  ! along the chord
+  subroutine form_sheet(this, through)
+    class(sheet), intent(inout) :: this
+    real(dp)    , intent(in)    :: through(:,:)
+    type(knot_vector) :: axes(2)
+    integer :: stations
+    if (mod(size(through, 2), 2) /= 0) error stop 'rigid_vehicle: a sheet has two control points a station'
+    stations = size(through, 2) / 2
+    axes(1) = knot_vector(min(2, stations - 1), open_knots(stations, min(2, stations - 1)))
+    axes(2) = knot_vector(1, [0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp])
+    this % patch = spline_patch(axes, through(1:3, :), through(4, :))
+  end subroutine form_sheet
+
+  ! the skin formed as a tube through its sections, a row each of x, z
+  ! and the radius: of degree min(2, sections - 1) along its length,
+  ! each section a NURBS circle of nine control points, closed around
+  subroutine form_tube(this, through)
+    class(skin), intent(inout) :: this
+    real(dp)   , intent(in)    :: through(:,:)
+    type(knot_vector) :: axes(2)
+    real(dp), parameter :: c(2, 9) = reshape([1, 0, 1, 1, 0, 1, -1, 1, -1, 0, -1, -1, 0, -1, 1, -1, 1, 0], [2, 9])
+    real(dp) :: point(3, 9 * size(through, 2)), weight(9 * size(through, 2))
+    integer :: sections, j, m
+    sections = size(through, 2)
+    axes(1) = knot_vector(min(2, sections - 1), open_knots(sections, min(2, sections - 1)))
+    axes(2) = knot_vector(2, [0.0_dp, 0.0_dp, 0.0_dp, 0.25_dp, 0.25_dp, 0.5_dp, 0.5_dp, 0.75_dp, 0.75_dp, &
+         &                    1.0_dp, 1.0_dp, 1.0_dp])
+    do j = 1, sections
+       do m = 1, 9
+          point(:, 9 * (j - 1) + m) = [through(1, j), through(3, j) * c(1, m), through(2, j) + through(3, j) * c(2, m)]
+          weight(9 * (j - 1) + m) = merge(1.0_dp, sqrt(0.5_dp), mod(m, 2) == 1)
+       end do
+    end do
+    this % patch = spline_patch(axes, point, weight, closed=[.false., .true.])
+  end subroutine form_tube
+
+  !===================================================================!
+  ! A CONTROL PULSE.
+  !===================================================================!
+
+  ! the pulse of a row as a setup states it: its amplitude, its start
+  ! and its length
+  function pulse_of(row) result(this)
+    real(dp), intent(in) :: row(:,:)
+    type(control_pulse) :: this
+    this % amplitude = row(1, 1)
+    this % start     = row(2, 1)
+    this % length    = row(3, 1)
+  end function pulse_of
+
+  ! the pulse at the time t, a field: zero where its amplitude is zero
+  ! or its length is not positive
+  function pulse_value(this, at) result(f)
+    class(control_pulse)  , intent(in) :: this
+    type(continuous_field), intent(in) :: at
+    type(continuous_field) :: f
+    if (this % amplitude == 0.0_dp .or. this % length <= 0.0_dp) then
+       f = 0.0_dp * at
+       return
+    end if
+    f = this % amplitude * sin((pi / this % length) * (at - this % start)) &
+         & * sin((pi / this % length) * (at - this % start)) &
+         & * (heaviside(at - this % start) - heaviside(at - (this % start + this % length)))
+  end function pulse_value
+
+  !===================================================================!
+  ! THE FLIGHT IN PHASES.
+  !===================================================================!
+
+  ! the schedule of the incidents stated - the part each loses, the
+  ! time of each and the places from and to of its stretch, the part
+  ! none an incident absent - over a march of the duration at its
+  ! instants. Each incident in the order of their times goes to the
+  ! instant of the march nearest its time, within the second instant
+  ! and the last but one, so that every phase spans one step at least;
+  ! an incident whose instant another has taken goes to the next. An
+  ! incident flown at another time than its own is announced, and one
+  ! that cannot be placed stops the program: none is left out of the
+  ! flight unannounced.
+  function schedule_of(parts, times, from, to, duration, instants) result(this)
+    character(len=*), intent(in) :: parts(:)
+    real(dp)        , intent(in) :: times(:), from(:), to(:), duration
+    integer         , intent(in) :: instants
+    type(incident_schedule) :: this
+    real(dp) :: step
+    integer  :: i, k, n
+    n    = instants
+    step = duration / (n - 1)
+    this % parts = parts
+    this % times = times
+    this % from  = from
+    this % to    = to
+    this % bounds = [1]
+    allocate(this % order(0))
+    do i = 1, size(parts)
+       if (parts(i) == 'none') cycle
+       do k = 1, size(this % order)
+          if (times(this % order(k)) > times(i)) exit
+       end do
+       this % order = [this % order(1:k - 1), i, this % order(k:)]
+    end do
+    do k = 1, size(this % order)
+       associate (at => times(this % order(k)), lost => parts(this % order(k)))
+         i = max(min(max(nint(at / step) + 1, 2), n - 1), this % bounds(size(this % bounds)) + 1)
+         if (at >= duration .or. i > n - 1) then
+            print '(a, a, a, f10.4, a, i0, a)', 'incident: the loss of the ', trim(lost), ' at ', at, &
+                 & ' s finds no instant of the march between the start and the end that another incident has not &
+                 &taken (', n - 1, ' steps)'
+            error stop 'an incident finds no free instant: give it a time inside the flight, or more steps'
+         end if
+         if (abs((i - 1) * step - at) > 0.5_dp * step + 1.0e-9_dp * duration) &
+              & print '(a, a, a, f10.4, a, f10.4, a)', 'incident: the loss of the ', trim(lost), ' at ', &
+              & at, ' s is flown at ', (i - 1) * step, ' s, the nearest instant free for it'
+       end associate
+       this % bounds = [this % bounds, i]
+    end do
+    this % bounds = [this % bounds, n]
+  end function schedule_of
+
+  ! the count of the phases of the flight
+  integer function phases(this)
+    class(incident_schedule), intent(in) :: this
+    phases = size(this % bounds) - 1
+  end function phases
+
+  ! the first instant of the j-th phase; of the phase after the last,
+  ! the last instant of the march
+  integer function first_instant(this, j)
+    class(incident_schedule), intent(in) :: this
+    integer                 , intent(in) :: j
+    first_instant = this % bounds(j)
+  end function first_instant
+
+  ! the part lost at the incident that begins the j-th phase
+  function part(this, j) result(name)
+    class(incident_schedule), intent(in) :: this
+    integer                 , intent(in) :: j
+    character(len=:), allocatable :: name
+    name = trim(this % parts(this % order(j - 1)))
+  end function part
+
+  ! the places from and to of the stretch lost at the incident that
+  ! begins the j-th phase
+  function stretch(this, j) result(places)
+    class(incident_schedule), intent(in) :: this
+    integer                 , intent(in) :: j
+    real(dp) :: places(2)
+    places = [this % from(this % order(j - 1)), this % to(this % order(j - 1))]
+  end function stretch
+
+  ! the work of the load at each instant of the march, from its power
+  ! at the instants: the trapezoids of the power, each phase's first
+  ! from the power the phase before it ended at, ending(j)
+  function work(this, times, power, ending) result(w)
+    class(incident_schedule), intent(in) :: this
+    real(dp)                , intent(in) :: times(:), power(:), ending(:)
+    real(dp) :: w(size(times))
+    integer  :: k, j
+    w(1) = 0.0_dp
+    do k = 2, size(times)
+       w(k) = w(k - 1) + (power(k) + power(k - 1)) / 2.0_dp * (times(k) - times(k - 1))
+       do j = 2, this % phases()
+          if (k == this % bounds(j)) w(k) = w(k - 1) + (ending(j - 1) + power(k - 1)) / 2.0_dp &
+               &                                      * (times(k) - times(k - 1))
+       end do
+    end do
+  end function work
+
   ! the moments of every skin and point mass of the vehicle, the skins
   ! first
   subroutine moments(this, zeroth, first, second)
@@ -498,5 +754,26 @@ contains
        c(i) = x(i) * thrust
     end do
   end function thrust_moment
+
+  ! the motion of the vehicle's body continued after it lost a part,
+  ! from the coordinates and the velocities the phase before ended with
+  ! and the centre of mass from which it moved: the displacement and
+  ! its rate of the body's point at the new centre, the Euler
+  ! parameters and their rates unchanged. Each phase's body is centred
+  ! at the vehicle's centre of mass in one placing of its reference
+  ! configuration, at the origin or at a place of its orbit, which the
+  ! displacement does not read
+  subroutine continue_motion(this, ended, rates, from, coordinates, velocities)
+    class(vehicle), intent(in)  :: this
+    real(dp)      , intent(in)  :: ended(7), rates(7), from(3)
+    real(dp)      , intent(out) :: coordinates(7), velocities(7)
+    real(dp) :: d(3), w(3)
+    d = this % centre() - from
+    w = 2.0_dp * (ended(4) * rates(5:7) - rates(4) * ended(5:7) - cross(ended(5:7), rates(5:7)))
+    coordinates(1:3) = from + ended(1:3) + rotated(ended(4), ended(5:7), d) - this % centre()
+    coordinates(4:7) = ended(4:7)
+    velocities(1:3)  = rates(1:3) + rotated(ended(4), ended(5:7), cross(w, d))
+    velocities(4:7)  = rates(4:7)
+  end subroutine continue_motion
 
 end module rigid_vehicle

@@ -190,9 +190,11 @@ contains
   !===================================================================!
   ! THE INCIDENT that befalls the spacecraft: a solar panel, named,
   ! loses the stretch between two places along the coordinate on which
-  ! its span runs furthest from root to tip, a panel that keeps nothing
-  ! leaving the spacecraft; or a control, named torque_x, torque_y,
-  ! torque_z or thruster, fails, from and to unread
+  ! its span runs furthest from root to tip, signed, a panel that keeps
+  ! nothing leaving the spacecraft; or a control, named torque_x,
+  ! torque_y, torque_z or thruster, fails, from and to unread. A stretch
+  ! that misses the panel's span stops the program, naming the span: no
+  ! loss is announced that removes nothing
   !===================================================================!
 
   subroutine spacecraft_loses(this, part, from, to)
@@ -202,7 +204,7 @@ contains
     integer :: k, j, axis
     logical :: retained(size(this % panels))
     type(solar_panel), allocatable :: next(:)
-    real(dp) :: root(3), tip(3)
+    real(dp) :: root(3), tip(3), before
     do k = 1, 4
        if (part == trim(control_names(k))) then
           this % failed(k) = .true.
@@ -217,7 +219,13 @@ contains
             root = f % patch % position_at([0.0_dp, 0.25_dp])
             tip  = f % patch % position_at([1.0_dp, 0.25_dp])
             axis = maxloc(abs(tip - root), dim=1)
+            before = f % remains()
             call f % lose_stretch(axis, from, to)
+            if (f % remains() == before) then
+               print '(a, a, a, 2f10.4, a, a, a, 2f10.4)', 'incident: the stretch of the ', part, ' from ', from, to, &
+                    & ' misses its span, along ', 'xyz'(axis:axis), ' from ', root(axis), tip(axis)
+               error stop 'orbiting_spacecraft: a panel''s stretch lost misses its span: give the places along it, signed'
+            end if
          end if
        end associate
        retained(k) = this % panels(k) % remains() > 1.0e-9_dp

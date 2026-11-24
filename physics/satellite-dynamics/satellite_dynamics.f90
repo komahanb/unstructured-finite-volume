@@ -1,0 +1,635 @@
+!=====================================================================!
+! THE FLIGHT OF A RIGID SPACECRAFT IN ORBIT whose geometry is NURBS,
+! the mirror of flight_dynamics.
+!
+! The spacecraft (orbiting_spacecraft) is a bus, a tube of NURBS
+! circles along its x axis, and two solar panels, sheets of control
+! points along its y axis; its mass, its centre of mass and its inertia
+! are integrals over them, with its point masses, the first its
+! thruster, which thrusts along x at its place. It is one rigid body of
+! a mechanism (multibody_dynamics) in the Earth's gravity
+! (central_gravity): its coordinates are the displacement of its centre
+! of mass and the Euler parameters of its rotation, in the axes of the
+! Earth's centre - x toward the orbit's ascending node at the start, z
+! along the pole - which do not turn with the Earth.
+!
+! ITS LAGRANGIAN is the body's, its kinetic energy less its potential
+! energy in the planet's gravity - its mass's, J2's and the gravity
+! gradient's, so that the torque that points a long body at the Earth
+! is stated nowhere apart - with the virtual work of the load of the
+! air and of the controls (mechanism % virtual_work),
+!
+!      L = L_body + W_load,   W_load = F . delta u + M . delta theta:
+!
+! the drag of the thin air on the bus and on every strip of the
+! panels, in an atmosphere that turns with the Earth, of the density
+! rho_0 sigma, sigma = exp(-(h - h_0) / H) at the height h above the
+! equatorial radius; the torques of the torquers; and the thrust of the
+! burn. The energy changes by the work of the load:
+!
+!      E(t) - E(0) = int_0^t (F . v + M . omega) dt.
+!
+! The controls are the torques about the body's x, y and z, each a
+! pulse of an amplitude, a start and a length, sin^2 in its time, and
+! the burn, a pulse of the thrust.
+!
+! THE START: the spacecraft at the altitude and the inclination stated,
+! at the speed of a circular orbit about a spherical Earth, at its
+! ascending node, its x along the track, its
+! z toward the Earth and its y against the orbit's normal; pointing at
+! the Earth, turning with the orbit at its mean motion n about y, or
+! holding its attitude among the stars; and turning besides at the body
+! rates stated. Its reference configuration is the intact spacecraft
+! with its centre of mass at the start's place, each phase's body
+! centred at its own centre of mass in that placing.
+!
+! THE INCIDENTS: at a time stated, the spacecraft loses a stretch of a
+! solar panel, or a control fails. The flight is then a march in phases
+! (incident_schedule), each a spacecraft of its own on its own interval
+! of time, its motion continued from the motion the phase before ended
+! with. The planet's potential has no datum, so the energy of every
+! phase is on one scale, and its fall at an incident is the energy the
+! part takes away:
+!
+!      E(t) - E(0) = int_0^t (F . v + M . omega) dt - E_departed(t).
+!
+! THE MARCH: each step by dirk(4), the first instant by dirk(2), which
+! takes no step and bears the initial data, each phase beginning again;
+! each instant a block solved by Newton's method, the tying rows
+! eliminated and the rest by a dense LU. The laws of the load are
+! checked at the end of each phase, their largest defect against the
+! load's largest value, since the drag of the air is small beside the
+! rows of the motion that the tolerance is relative to.
+!
+! Its records (satellite_dynamics.jsonl): the planet, its gravitational
+! parameter, its equatorial radius, its J2, its rate of turning and its
+! angle at the start, from which a page draws it; the spacecraft, its
+! mass properties and each panel's area and span; each instant, at most
+! 601 at a stride, the place and the velocity of the centre of mass in
+! the axes of the Earth's centre, the Euler parameters, the body's
+! rates of turning, the altitude, the speed, the energy and the power
+! of the load, and with incidents the work of the load and the energy
+! departed so far; each incident, the spacecraft after it and the
+! energy departed; then the energy's balance.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+program satellite_dynamics
+
+  use util_precision        , only : dp
+  use telemetry_link        , only : command, downlink
+  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
+  use operation_field       , only : continuous_field, discrete_field, sqrt, exp, &
+       &                             operator(+), operator(-), operator(*), operator(/)
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
+  use operation_family      , only : dirk, chain
+  use multibody_dynamics    , only : rigid_body, mechanism, central_gravity
+  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule
+  use orbiting_spacecraft   , only : spacecraft, solar_panel, CONTROL_TORQUE_X, CONTROL_TORQUE_Y, CONTROL_TORQUE_Z, &
+       &                             CONTROL_THRUST
+  use operation_newton      , only : newton
+  use operation_elimination , only : elimination
+  use operation_dense_direct, only : dense_direct
+  use operation_minimization, only : discrete_minimizer
+
+  implicit none
+
+  real(dp), parameter :: pi = acos(-1.0_dp), earth_rate = 7.2921159e-5_dp
+
+  type(command)               :: setup
+  type(downlink)              :: link
+  type(spacecraft)            :: craft
+  type(central_gravity)       :: planet
+  type(continuous_manifold)   :: omega, domega
+  type(discrete_manifold)     :: omega_h
+  type(continuous_field)      :: t, f, airspeed(3), turning(3), load_unknowns(6), load_stated(6)
+  type(discrete_field)        :: estimate, solution, f_h
+  type(continuous_residual)   :: residual
+  type(continuous_lagrangian) :: L
+  type(discrete_minimizer)    :: M_h
+  type(chain)                 :: families
+  type(mechanism)             :: flight
+  type(rigid_body)            :: b
+  type(incident_schedule)     :: schedule
+  real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:)
+  real(dp), allocatable :: xs(:,:), es(:), ps(:), departed(:), ending(:), defect(:), size_of(:)
+  real(dp) :: resumed(7), resumed_rates(7), ended(7), rates_ended(7), c_ended(3), placing(3), before, ta, tb
+  real(dp) :: places(2), radius, inclination, mean_motion, start(3), track(3), normal(3), axes(3,3), w(3)
+  real(dp) :: duration, step, work
+  integer  :: phases, j, m, n, k, i
+  character(len=1), parameter :: digit(3) = ['1', '2', '3']
+  character(len=12) :: names(2)
+  real(dp), parameter :: unit(3, 3) = reshape([1, 0, 0, 0, 1, 0, 0, 0, 1], [3, 3])
+  character(len=*), parameter :: coordinates(4) = [character(len=8) :: 'x', 'y', 'z', 'weight']
+
+  ! the setup: the geometry, the masses, the planet and its air, the
+  ! orbit, the controls and the march
+  call setup % declare('left_panel', 'geometry', '0.8 0.9 0 1, -0.8 0.9 0 1, 0.8 6 0 1, -0.8 6 0 1', &
+       & 'the control points of the left solar panel, a row each: its place x y z in m and its weight. They go &
+       &along the span from its root at the bus to its tip, at each station the leading edge first and the &
+       &trailing edge second', &
+       & columns=coordinates, choices=[character(len=1) :: '', '', '', ''], &
+       & low=[-huge(1.0_dp), -huge(1.0_dp), -huge(1.0_dp), 0.0_dp], high=[(huge(1.0_dp), k = 1, 4)], &
+       & least=4, most=40, whole=[(.false., k = 1, 4)])
+  call setup % declare('right_panel', 'geometry', '0.8 -0.9 0 1, -0.8 -0.9 0 1, 0.8 -6 0 1, -0.8 -6 0 1', &
+       & 'the control points of the right solar panel, as those of the left', &
+       & columns=coordinates, choices=[character(len=1) :: '', '', '', ''], &
+       & low=[-huge(1.0_dp), -huge(1.0_dp), -huge(1.0_dp), 0.0_dp], high=[(huge(1.0_dp), k = 1, 4)], &
+       & least=4, most=40, whole=[(.false., k = 1, 4)])
+  call setup % declare('bus', 'geometry', '1.5 0 0.9, -1.5 0 0.9', &
+       & 'the sections of the bus from its front to its back, a row each: the place x and the height z of its &
+       &centre and its radius, in m; each section is a NURBS circle', &
+       & columns=[character(len=8) :: 'x', 'z', 'radius'], choices=[character(len=1) :: '', '', ''], &
+       & low=[-huge(1.0_dp), -huge(1.0_dp), 0.0_dp], high=[(huge(1.0_dp), k = 1, 3)], &
+       & least=2, most=40, whole=[(.false., k = 1, 3)])
+  call setup % declare('bus_density', 'masses', 30.0_dp, 'the areal density of the bus''s skin, its structure &
+       &and the equipment within it, in kg/m^2', low=0.0_dp)
+  call setup % declare('panel_density', 'masses', 2.5_dp, 'the areal density of the solar panels, in kg/m^2', &
+       & low=0.0_dp)
+  call setup % declare('masses', 'masses', '150 -1.3 0 0, 60 0.6 0 0.4', &
+       & 'the point masses, a row each: the mass in kg and its place x y z in m; the first is the thruster, &
+       &which thrusts along x at its place, then the payload', &
+       & columns=[character(len=8) :: 'mass', 'x', 'y', 'z'], choices=[character(len=1) :: '', '', '', ''], &
+       & low=[0.0_dp, -huge(1.0_dp), -huge(1.0_dp), -huge(1.0_dp)], high=[(huge(1.0_dp), k = 1, 4)], &
+       & least=1, most=20, whole=[(.false., k = 1, 4)])
+  call setup % declare('oblateness', 'planet', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the Earth''s &
+       &J2, the flattening that turns an inclined orbit''s plane about the pole; no: a sphere')
+  call setup % declare('air_density', 'planet', 3.0e-12_dp, 'the density of the air at the reference height, &
+       &in kg/m^3', low=0.0_dp)
+  call setup % declare('reference_height', 'planet', 400.0_dp, 'the reference height of the air''s density, in &
+       &km above the equatorial radius', low=0.0_dp)
+  call setup % declare('scale_height', 'planet', 60.0_dp, 'the height over which the air''s density falls by &
+       &e, in km', low=0.0_dp, open_low=.true.)
+  call setup % declare('drag_coefficient', 'planet', 2.2_dp, 'the drag coefficient of a solar panel''s plate in &
+       &the free-molecular flow', low=0.0_dp)
+  call setup % declare('bus_drag', 'planet', 5.6_dp, 'the drag area C_D A of the bus, in m^2', low=0.0_dp)
+  call setup % declare('altitude', 'orbit', 400.0_dp, 'the altitude at the start, in km above the equatorial &
+       &radius, at the speed of a circular orbit about a spherical Earth; with J2 the orbit departs from that &
+       &circle', low=0.0_dp, open_low=.true.)
+  call setup % declare('inclination', 'orbit', 51.6_dp, 'the inclination of the orbit, in degrees', &
+       & low=0.0_dp, high=180.0_dp)
+  call setup % declare('pointing', 'orbit', 'nadir', [character(len=8) :: 'nadir', 'inertial'], 'nadir: the &
+       &spacecraft turns with its orbit, its z toward the Earth; inertial: it holds its attitude among the stars')
+  call setup % declare('rates', 'orbit', reshape([0.0_dp, 0.0_dp, 0.0_dp], [3, 1]), 'the body''s rates of &
+       &turning at the start about its x, y and z, in rad/s, beside its pointing''s', &
+       & low=[(-huge(1.0_dp), k = 1, 3)], high=[(huge(1.0_dp), k = 1, 3)], least=1, most=1)
+  call setup % declare('torque_x', 'controls', reshape([0.0_dp, 10.0_dp, 10.0_dp], [3, 1]), 'the pulse of the &
+       &torquers about x: its amplitude in N m, its start and its length in s', &
+       & low=[-huge(1.0_dp), 0.0_dp, 0.0_dp], high=[huge(1.0_dp), huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
+  call setup % declare('torque_y', 'controls', reshape([0.0_dp, 10.0_dp, 10.0_dp], [3, 1]), 'the pulse of the &
+       &torquers about y, as about x', &
+       & low=[-huge(1.0_dp), 0.0_dp, 0.0_dp], high=[huge(1.0_dp), huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
+  call setup % declare('torque_z', 'controls', reshape([0.0_dp, 10.0_dp, 10.0_dp], [3, 1]), 'the pulse of the &
+       &torquers about z, as about x', &
+       & low=[-huge(1.0_dp), 0.0_dp, 0.0_dp], high=[huge(1.0_dp), huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
+  call setup % declare('burn', 'controls', reshape([0.0_dp, 100.0_dp, 100.0_dp], [3, 1]), 'the burn of the &
+       &thruster: its thrust in N, its start and its length in s', &
+       & low=[0.0_dp, 0.0_dp, 0.0_dp], high=[huge(1.0_dp), huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
+  call setup % declare('incidents', 'flight', 'none 0 0 0', 'the incidents of the flight in turn, a row each: &
+       &the part lost, a stretch of the left or the right solar panel, or a control that fails, a torquer or the &
+       &thruster; the time of the loss, in s; and the two places along the panel''s span between which the &
+       &stretch lies, in m, signed coordinates, y for both panels and so negative along the right panel; unread &
+       &for a control. none: no incident', &
+       & columns=[character(len=8) :: 'part', 'time', 'from', 'to'], &
+       & choices=[character(len=80) :: 'none|left_panel|right_panel|torque_x|torque_y|torque_z|thruster', '', &
+       &          '', ''], &
+       & low=[0.0_dp, 0.0_dp, -huge(1.0_dp), -huge(1.0_dp)], high=[0.0_dp, huge(1.0_dp), huge(1.0_dp), huge(1.0_dp)], &
+       & least=1, most=3, whole=[(.false., k = 1, 4)])
+  call setup % declare('duration', 'march', 5554.0_dp, 'the time flown, in s; one orbit at 400 km is 5554 s', &
+       & low=0.0_dp, open_low=.true.)
+  call setup % declare('steps', 'march', 200, 'the steps of the march, by dirk(4)', low=2)
+  call setup % receive('satellite_dynamics')
+
+  ! the spacecraft: its panels and its bus from their control points,
+  ! its point masses and its thruster
+  allocate(craft % panels(2))
+  craft % panels(1) = panel_of('left_panel', setup % points('left_panel'))
+  craft % panels(2) = panel_of('right_panel', setup % points('right_panel'))
+  call craft % bus % form_tube(through=setup % points('bus'))
+  craft % bus % areal_density = setup % number('bus_density')
+  craft % bus % drag_area     = setup % number('bus_drag')
+  rows = setup % points('masses')
+  craft % masses = rows(1, :)
+  craft % places = rows(2:4, :)
+  craft % engine_place = rows(2:4, 1)
+
+  ! the planet, and the start at its ascending node at the speed of a
+  ! circular orbit about a spherical Earth,
+  ! the body's axes x along the track, y against the normal and z toward
+  ! the Earth, turning with the orbit or not, and at the rates stated
+  planet = central_gravity()
+  if (setup % word('oblateness') == 'no') planet % j2 = 0.0_dp
+  radius      = planet % equatorial_radius + 1000.0_dp * setup % number('altitude')
+  inclination = setup % number('inclination') * pi / 180.0_dp
+  mean_motion = sqrt(planet % gravitational_parameter / radius**3)
+  start  = [radius, 0.0_dp, 0.0_dp]
+  track  = [0.0_dp, cos(inclination), sin(inclination)]
+  normal = [0.0_dp, -sin(inclination), cos(inclination)]
+  axes(:, 1) = track
+  axes(:, 2) = -normal
+  axes(:, 3) = [-1.0_dp, 0.0_dp, 0.0_dp]
+  rows = setup % points('rates')
+  w = rows(:, 1)
+  if (setup % word('pointing') == 'nadir') w(2) = w(2) - mean_motion
+  resumed(1:3) = 0.0_dp
+  resumed(4:7) = parameters_of(axes)
+  resumed_rates(1:3) = sqrt(planet % gravitational_parameter / radius) * track
+  resumed_rates(4:7) = parameter_rates(resumed(4:7), w)
+  placing = start - craft % centre()
+
+  ! the incidents in the order of their times, each at the instant of the
+  ! march nearest its time
+  duration = setup % number('duration')
+  n        = setup % whole('steps') + 1
+  step     = duration / (n - 1)
+  schedule = incident_schedule(setup % words('incidents', 'part'), setup % column('incidents', 'time'), &
+       & setup % column('incidents', 'from'), setup % column('incidents', 'to'), duration, n)
+  phases = schedule % phases()
+
+  ! THE FLIGHT, a phase at a time: the domain, the instants, and the
+  ! spacecraft's Lagrangian with the virtual work of its load
+  times = [((k - 1) * duration / (n - 1), k = 1, n)]
+  allocate(e(n), p(n), departed(n), ending(phases), x(n, 18))
+  departed = 0.0_dp
+  families = chain([dirk(2), dirk(4)], from=[1, 2])
+  do j = 1, phases
+     ta = (schedule % first_instant(j) - 1) * step
+     tb = (schedule % first_instant(j + 1) - 1) * step
+     if (j == 1) ta = 0.0_dp
+     if (j == phases) tb = duration
+     m = schedule % first_instant(j + 1) - schedule % first_instant(j) + 1
+
+     ! the incident that begins this phase: the spacecraft loses its part,
+     ! and its motion continues where the body's point at its new centre
+     ! of mass was
+     if (j > 1) then
+        c_ended = craft % centre()
+        places  = schedule % stretch(j)
+        call craft % lose(schedule % part(j), places(1), places(2))
+        call craft % continue_motion(ended, rates_ended, from=c_ended, coordinates=resumed, velocities=resumed_rates)
+     end if
+
+     omega   = continuous_manifold(time=interval(ta, tb))
+     domega  = omega % boundary(omega % coordinate('t'), ta)
+     omega_h = omega % discretize(time=points(m))
+     t       = omega % coordinate('t')
+     call state(omega, domega, flight, b, airspeed, turning, L, load_unknowns, load_stated)
+     residual = continuous_residual(L)
+
+     ! the planet's and the spacecraft's records
+     if (j == 1) then
+        call link % open('satellite_dynamics.jsonl')
+        call setup % send(link)
+        call link % begin('planet')
+        call link % put('gravitational_parameter', planet % gravitational_parameter)
+        call link % put('equatorial_radius', planet % equatorial_radius)
+        call link % put('j2', planet % j2)
+        call link % put('rate', earth_rate)
+        call link % put('angle', 0.0_dp)
+        call link % send()
+        call link % begin('spacecraft')
+        call put_spacecraft()
+        call link % send()
+        print '(a, f9.2, a, 3f8.3, a)', 'the spacecraft: ', craft % mass(), ' kg, centre of mass', craft % centre(), ' m'
+        axes = craft % inertia()
+        print '(a, 3f12.3)', 'moments of inertia about x, y, z (kg m^2):', (axes(k, k), k = 1, 3)
+        print '(a, 2f9.3)', 'left and right panel areas (m^2):', [(craft % panels(k) % area(), k = 1, 2)]
+        print '(a, f10.3, a, f10.3, a)', 'the orbit: ', radius / 1000.0_dp, ' km from the centre, period ', &
+             & 2.0_dp * pi / mean_motion, ' s'
+     end if
+
+     ! the march: dirk(2) on the first instant, then dirk(4)
+     associate (R_h => residual % discretize(omega_h, time=families % extension(m)))
+       estimate = motion_estimate(omega, t, ta)
+       M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.))
+       call R_h % minimize(estimate, solution, continued=.true., by=M_h)
+     end associate
+
+     ! the laws of the load: their largest defect against the load
+     allocate(defect(m), size_of(m))
+     size_of = 0.0_dp
+     work = 0.0_dp
+     do i = 1, 6
+        f   = load_unknowns(i) - load_stated(i)
+        f_h = f % at(solution)
+        call f_h % values(defect)
+        work = max(work, maxval(abs(defect)))
+        f_h = load_stated(i) % at(solution)
+        call f_h % values(defect)
+        size_of = max(size_of, abs(defect))
+     end do
+     print '(a, i0, a, es10.2, a, es10.2)', 'phase ', j, ': the laws of the load, largest defect ', work, &
+          & ' against the load''s largest ', maxval(size_of)
+     deallocate(defect, size_of)
+
+     ! the place, the velocity, the attitude, the rates, the altitude, the
+     ! speed, the energy and the power at every instant of the phase
+     allocate(es(m), ps(m), xs(m, 18))
+     do i = 1, 3
+        f_h = b % u(i) % at(solution)
+        call f_h % values(es)
+        xs(:, i) = es + b % centre(i)
+        f_h = b % velocity(i) % at(solution)
+        call f_h % values(es)
+        xs(:, 3 + i) = es
+     end do
+     f_h = b % eta % at(solution)
+     call f_h % values(es)
+     xs(:, 7) = es
+     do i = 1, 3
+        f_h = b % eps(i) % at(solution)
+        call f_h % values(es)
+        xs(:, 7 + i) = es
+        f_h = turning(i) % at(solution)
+        call f_h % values(es)
+        xs(:, 10 + i) = es
+     end do
+     do k = 1, m
+        xs(k, 14) = norm2(xs(k, 1:3)) - planet % equatorial_radius
+        xs(k, 15) = norm2(xs(k, 4:6))
+     end do
+     ! the motion the phase ends with, from which the next continues
+     do i = 1, 7
+        f_h = b % velocity(i) % at(solution)
+        call f_h % values(ps)
+        rates_ended(i) = ps(m)
+     end do
+     ended(1:3) = xs(m, 1:3) - b % centre
+     ended(4:7) = xs(m, 7:10)
+     f_h = flight % energy % at(solution)
+     call f_h % values(es)
+     f_h = flight % power % at(solution)
+     call f_h % values(ps)
+     if (j > 1) then
+        departed(schedule % first_instant(j):) = departed(schedule % first_instant(j)) + (before - es(1))
+        call link % begin('incident')
+        call link % put('part', schedule % part(j))
+        call link % put('time', ta)
+        call link % put('from', places(1))
+        call link % put('to', places(2))
+        call put_spacecraft()
+        call link % put('energy_before', before)
+        call link % put('energy_after', es(1))
+        call link % put('departed', before - es(1))
+        call link % send()
+        print '(a, a, a, f10.2, a, f9.2, a, es14.6, a)', 'incident: the ', schedule % part(j), ' at ', ta, &
+             & ' s; the spacecraft now ', craft % mass(), ' kg; the energy departed ', before - es(1), ' J'
+     end if
+     before = es(m)
+     ending(j) = ps(m)
+
+     ! the phase's instants in the flight's, each but its last where a
+     ! phase follows, whose first instant is the same time
+     do i = 1, m
+        if (i == m .and. j < phases) exit
+        k = schedule % first_instant(j) + i - 1
+        x(k, :) = xs(i, :)
+        e(k) = es(i)
+        p(k) = ps(i)
+     end do
+     deallocate(es, ps, xs)
+  end do
+
+  ! the work of the load, the trapezoids of its power, in each phase
+  allocate(sampled(n, 1))
+  sampled(:, 1) = schedule % work(times, p, ending)
+
+  ! at most 601 instants a run, at a stride, and the last
+  do k = 1, n
+     if (mod(k - 1, max(1, (n - 1) / 600)) /= 0 .and. k /= n) cycle
+     call link % begin('instant')
+     call link % put('t', times(k))
+     call link % put('place', x(k, 1:3))
+     call link % put('velocity', x(k, 4:6))
+     call link % put('euler', x(k, 7:10))
+     call link % put('rates', x(k, 11:13))
+     call link % put('altitude', x(k, 14))
+     call link % put('speed', x(k, 15))
+     call link % put('energy', e(k))
+     call link % put('power', p(k))
+     if (phases > 1) then
+        call link % put('work', sampled(k, 1))
+        call link % put('departed', departed(k))
+     end if
+     call link % send()
+  end do
+
+  ! the energy's balance: its change against the work of the load and
+  ! the energy departed
+  work = sampled(n, 1)
+  call link % begin('balance')
+  call link % put('energy_change', e(n) - e(1))
+  call link % put('work', work)
+  call link % put('largest_difference', maxval(abs(e - e(1) - sampled(:, 1) + departed)))
+  if (phases > 1) call link % put('departed', departed(n))
+  call link % send()
+  call link % close()
+
+  print '(a)', '        t    altitude(km)    speed(m/s)    rates(deg/s)'
+  do k = 1, n, max(1, (n - 1) / 20)
+     print '(f10.1, f14.4, f14.4, 3f10.5)', times(k), x(k, 14) / 1000.0_dp, x(k, 15), x(k, 11:13) * 180.0_dp / pi
+  end do
+  print '(a, 2es14.6, a, es10.2)', 'energy change and work of the load (J):', e(n) - e(1), work, &
+       & '   largest difference', maxval(abs(e - e(1) - sampled(:, 1) + departed))
+  if (phases > 1) print '(a, es14.6)', 'energy departed with the parts lost (J):', departed(n)
+
+contains
+
+  ! THE STATEMENT of the flight on a manifold: the spacecraft one body
+  ! in the planet's gravity, its centre of mass in the placing of the
+  ! reference configuration, its motion continued from the coordinates
+  ! and velocities resumed; the torquers' pulses and the burn, each a
+  ! field; the airspeed - the velocity relative to the air that turns
+  ! with the Earth - and the rate of turning in the body's axes and the
+  ! load in them, unknowns of time with laws of their own; and its
+  ! Lagrangian, the body's with the virtual work of the load, the laws
+  ! of the load and the initial data, each paired with its multiplier.
+  ! The load's unknowns and the load they equal are returned, to check
+  ! their laws on the solution.
+  subroutine state(omega, domega, flight, b, airspeed, turning, L, unknowns, stated)
+    type(continuous_manifold)  , intent(inout) :: omega
+    type(continuous_manifold)  , intent(in)    :: domega
+    type(mechanism)            , intent(out)   :: flight
+    type(rigid_body)           , intent(out)   :: b
+    type(continuous_field)     , intent(out)   :: airspeed(3), turning(3)
+    type(continuous_lagrangian), intent(out)   :: L
+    type(continuous_field)     , intent(out)   :: unknowns(6), stated(6)
+    type(continuous_field) :: t, controls(4), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
+    type(continuous_field) :: place(3), relative(3), sigma
+    type(continuous_residual) :: load_laws, start_laws
+    type(continuous_field)    :: lambda_load, lambda_start
+    type(control_pulse) :: pulses(4)
+    type(body_load) :: q
+    integer :: i
+
+    t = omega % coordinate('t')
+    pulses(CONTROL_TORQUE_X) = control_pulse(setup % points('torque_x'))
+    pulses(CONTROL_TORQUE_Y) = control_pulse(setup % points('torque_y'))
+    pulses(CONTROL_TORQUE_Z) = control_pulse(setup % points('torque_z'))
+    pulses(CONTROL_THRUST)   = control_pulse(setup % points('burn'))
+    do i = 1, 4
+       controls(i) = pulses(i) % value(at=t)
+    end do
+
+    ! the body at its centre of mass in the placing, continued from the
+    ! motion resumed
+    flight = mechanism(t, planet=planet)
+    call flight % body(omega, b, 'spacecraft', placing + craft % centre(), craft % mass(), craft % inertia(), &
+         & velocity=resumed_rates(1:3))
+    call flight % resume(b, resumed, resumed_rates)
+
+    ! the airspeed is C (v - w_E z x x), the rate of turning the body's
+    ! angular velocity, and the load that of the spacecraft at them, in
+    ! the air of the density ratio at the centre's height
+    do i = 1, 3
+       airspeed(i) = omega % unknown('airspeed_' // digit(i), [t])
+       turning(i)  = omega % unknown('turning_' // digit(i), [t])
+       force(i)    = omega % unknown('force_' // digit(i), [t])
+       moment(i)   = omega % unknown('moment_' // digit(i), [t])
+       axes(:, i)  = b % direction(unit(:, i))
+       place(i)    = b % u(i) + b % centre(i)
+    end do
+    relative(1) = b % velocity(1) + earth_rate * place(2)
+    relative(2) = b % velocity(2) - earth_rate * place(1)
+    relative(3) = 1.0_dp * b % velocity(3)
+    sigma = exp((-1.0_dp / (1000.0_dp * setup % number('scale_height'))) &
+         &      * (sqrt(place(1) * place(1) + place(2) * place(2) + place(3) * place(3)) &
+         &         - (planet % equatorial_radius + 1000.0_dp * setup % number('reference_height'))))
+    w = b % angular_velocity()
+    q = craft % load(craft % centre(), airspeed, turning, setup % number('air_density'), controls, density_ratio=sigma)
+    do i = 1, 3
+       laws(i)     = airspeed(i) - (axes(1, i) * relative(1) + axes(2, i) * relative(2) + axes(3, i) * relative(3))
+       laws(3 + i) = turning(i) - w(i)
+       laws(6 + i) = force(i) - q % force(i)
+       laws(9 + i) = moment(i) - q % moment(i)
+       unknowns(i)     = force(i)
+       unknowns(3 + i) = moment(i)
+       stated(i)       = q % force(i)
+       stated(3 + i)   = q % moment(i)
+    end do
+
+    ! the load's force turned to the ground's axes by C^T
+    do i = 1, 3
+       turned(i) = axes(i, 1) * force(1) + axes(i, 2) * force(2) + axes(i, 3) * force(3)
+    end do
+    load_laws    = continuous_residual(omega, laws)
+    start_laws   = continuous_residual(domega, flight % initial)
+    lambda_load  = load_laws % multiplier('lambda_load')
+    lambda_start = start_laws % multiplier('lambda_start')
+    L = flight % lagrangian() + flight % virtual_work(omega, b, turned, moment) &
+         & + lambda_load * load_laws + lambda_start * start_laws
+  end subroutine state
+
+  ! the estimate of a phase from its first instant ta: the motion resumed
+  ! continued at its velocities, the multipliers of the norm zero, the
+  ! airspeed and the rate of turning of the start, the load zero, in the
+  ! order declared
+  function motion_estimate(omega, t, ta) result(guess)
+    type(continuous_manifold), intent(in) :: omega
+    type(continuous_field)   , intent(in) :: t
+    real(dp)                 , intent(in) :: ta
+    type(discrete_field) :: guess
+    type(continuous_field) :: fields(36), motion
+    real(dp) :: rotation(3,3), place(3), relative(3), speed(3), turn(3)
+    integer :: i
+    do i = 1, 7
+       fields(i)      = resumed(i) + resumed_rates(i) * (t - ta)
+       fields(7 + i)  = 0.0_dp * t + resumed_rates(i)
+       fields(14 + i) = 0.0_dp * t
+    end do
+    fields(22:24) = [(0.0_dp * t, i = 1, 3)]
+    rotation = rotation_of(resumed(4:7))
+    place    = placing + craft % centre() + resumed(1:3)
+    relative = resumed_rates(1:3) - earth_rate * [-place(2), place(1), 0.0_dp]
+    speed    = matmul(transpose(rotation), relative)
+    turn     = 2.0_dp * (resumed(4) * resumed_rates(5:7) - resumed_rates(4) * resumed(5:7) &
+         &                - cross(resumed(5:7), resumed_rates(5:7)))
+    do i = 1, 3
+       fields(24 + 4 * (i - 1) + 1) = 0.0_dp * t + speed(i)
+       fields(24 + 4 * (i - 1) + 2) = 0.0_dp * t + turn(i)
+       fields(24 + 4 * (i - 1) + 3) = 0.0_dp * t
+       fields(24 + 4 * (i - 1) + 4) = 0.0_dp * t
+    end do
+    motion = continuous_field(omega, fields)
+    guess  = motion % discretize(omega_h)
+  end function motion_estimate
+
+  ! the spacecraft's mass properties and its panels, in the record begun
+  subroutine put_spacecraft()
+    integer :: k
+    call link % put('mass', craft % mass())
+    call link % put('centre', craft % centre())
+    call link % put('inertia', reshape(craft % inertia(), [9]))
+    do k = 1, size(craft % panels)
+       names(k) = craft % panels(k) % name
+    end do
+    call link % put('panels', names(1:size(craft % panels)))
+    call link % put('areas', [(craft % panels(k) % area(), k = 1, size(craft % panels))])
+    call link % put('spans', [(craft % panels(k) % span(), k = 1, size(craft % panels))])
+  end subroutine put_spacecraft
+
+  ! a solar panel of a name, formed through its control points, of the
+  ! areal density and the drag coefficient stated
+  function panel_of(name, rows) result(f)
+    character(len=*), intent(in) :: name
+    real(dp)        , intent(in) :: rows(:,:)
+    type(solar_panel) :: f
+    f % name = name
+    call f % form_sheet(through=rows)
+    f % areal_density    = setup % number('panel_density')
+    f % drag_coefficient = setup % number('drag_coefficient')
+  end function panel_of
+
+  ! the Euler parameters (eta, eps) of the rotation whose columns are the
+  ! body's axes in the ground's, by the largest of the four squares
+  ! (Shepperd), eta not negative
+  function parameters_of(a) result(q)
+    real(dp), intent(in) :: a(3,3)
+    real(dp) :: q(4), s(4)
+    integer :: k
+    s = [1.0_dp + a(1,1) + a(2,2) + a(3,3), 1.0_dp + a(1,1) - a(2,2) - a(3,3), &
+         & 1.0_dp - a(1,1) + a(2,2) - a(3,3), 1.0_dp - a(1,1) - a(2,2) + a(3,3)]
+    k = maxloc(s, dim=1)
+    q(k) = 0.5_dp * sqrt(s(k))
+    select case (k)
+    case (1)
+       q(2:4) = [a(3,2) - a(2,3), a(1,3) - a(3,1), a(2,1) - a(1,2)] / (4.0_dp * q(1))
+    case (2)
+       q([1, 3, 4]) = [a(3,2) - a(2,3), a(1,2) + a(2,1), a(1,3) + a(3,1)] / (4.0_dp * q(2))
+    case (3)
+       q([1, 2, 4]) = [a(1,3) - a(3,1), a(1,2) + a(2,1), a(2,3) + a(3,2)] / (4.0_dp * q(3))
+    case (4)
+       q([1, 2, 3]) = [a(2,1) - a(1,2), a(1,3) + a(3,1), a(2,3) + a(3,2)] / (4.0_dp * q(4))
+    end select
+    if (q(1) < 0.0_dp) q = -q
+  end function parameters_of
+
+  ! the rates of the Euler parameters at the angular velocity w in the
+  ! body's axes: eta' = - eps . w / 2, eps' = (eta w + eps x w) / 2
+  function parameter_rates(q, w) result(r)
+    real(dp), intent(in) :: q(4), w(3)
+    real(dp) :: r(4)
+    r(1)   = -0.5_dp * dot_product(q(2:4), w)
+    r(2:4) = 0.5_dp * (q(1) * w + cross(q(2:4), w))
+  end function parameter_rates
+
+  ! the rotation of the Euler parameters, its columns the body's axes in
+  ! the ground's: I + 2 eta eps^x + 2 eps^x eps^x
+  function rotation_of(q) result(r)
+    real(dp), intent(in) :: q(4)
+    real(dp) :: r(3,3)
+    integer :: k
+    do k = 1, 3
+       r(:, k) = unit(:, k) + 2.0_dp * (q(1) * cross(q(2:4), unit(:, k)) + cross(q(2:4), cross(q(2:4), unit(:, k))))
+    end do
+  end function rotation_of
+
+  ! a x b
+  pure function cross(a, b) result(c)
+    real(dp), intent(in) :: a(3), b(3)
+    real(dp) :: c(3)
+    c = [a(2) * b(3) - a(3) * b(2), a(3) * b(1) - a(1) * b(3), a(1) * b(2) - a(2) * b(1)]
+  end function cross
+
+end program satellite_dynamics

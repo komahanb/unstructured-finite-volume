@@ -58,6 +58,7 @@ module operation_family
   public :: alexander_two_stage, alexander_three_stage, hairer_wanner_five_stage
   public :: slope_at_zero, integral_over_step
   public :: adams, bdf, dirk, chain, refinement
+  public :: START_BY_DIRK, START_BY_LOWER_ORDERS
   public :: enrichment
 
   ! The families by order: adams(p) and bdf(p) the multistep families of
@@ -73,6 +74,17 @@ module operation_family
   interface dirk
      module procedure dirk_of_order
   end interface dirk
+
+  ! The family named by its scheme, dirk, bdf or adams, of an order
+  interface family
+     module procedure family_of_scheme
+  end interface family
+
+  ! How a march's chain starts a family that reads instants behind its
+  ! step, before it has them: by the DIRK of its order (2 to 4), or by
+  ! the family's own lower orders, each the highest the instants admit
+  integer, parameter :: START_BY_DIRK         = 1
+  integer, parameter :: START_BY_LOWER_ORDERS = 2
 
   !-------------------------------------------------------------------!
   ! Type that models a chain of families over the instants: scheme(k)
@@ -103,6 +115,7 @@ module operation_family
 
   interface chain
      module procedure create_chain
+     module procedure create_march_chain
   end interface chain
 
   ! The family, or the chain of families, one order higher: the
@@ -1074,6 +1087,88 @@ contains
     this % from   = from
 
   end function create_chain
+
+  !===================================================================!
+  ! Creates the family of a scheme by its name, dirk, bdf or adams, and
+  ! its order. Invalid input: another name, which stops the program, or
+  ! an order its constructor refuses.
+  !===================================================================!
+
+  function family_of_scheme(scheme, order) result(this)
+
+    character(len=*), intent(in) :: scheme
+    integer         , intent(in) :: order
+    type(family)                 :: this
+
+    select case (trim(scheme))
+    case ('dirk')
+       this = dirk(order)
+    case ('bdf')
+       this = bdf(order)
+    case ('adams')
+       this = adams(order)
+    case default
+       error stop 'operation_family: a scheme is named dirk, bdf or adams; scheme = ' // trim(scheme)
+    end select
+
+  end function family_of_scheme
+
+  !===================================================================!
+  ! Creates the chain of a march by a family, stated for its first
+  ! instants and extended to any count by extension: dirk(2) on the
+  ! first instant, which takes no step and bears the initial data; then,
+  ! for a family that reads instants behind its step, a start on each
+  ! step until it has them, by the DIRK of its order (2 to 4) or by its
+  ! own lower orders, each the highest the instants behind it admit;
+  ! then the family. A one-step family follows the first instant at
+  ! once.
+  !
+  !      of bdf(2), START_BY_LOWER_ORDERS    dirk(2)  bdf(1)   bdf(2)
+  !      of bdf(2), START_BY_DIRK            dirk(2)  dirk(2)  bdf(2)
+  !      of dirk(4)                          dirk(2)  dirk(4)
+  !===================================================================!
+
+  function create_march_chain(of, start) result(this)
+
+    type(family), intent(in) :: of
+    integer     , intent(in) :: start
+    type(chain)              :: this
+
+    type(family), allocatable :: blocks(:)
+    type(family)              :: lower
+    integer                   :: depth, i, k, p
+
+    if (start /= START_BY_DIRK .and. start /= START_BY_LOWER_ORDERS) then
+       error stop 'operation_family: a march starts by START_BY_DIRK or START_BY_LOWER_ORDERS'
+    end if
+    if (of % geometry /= FAMILY_ADAMS .and. of % geometry /= FAMILY_BDF) then
+       this = chain([dirk(2), of], from=[1, 2])
+       return
+    end if
+    depth = of % history_depth(1)
+    allocate(blocks(depth + 1))
+    blocks(1) = dirk(2)
+    do i = 2, depth
+       if (start == START_BY_DIRK) then
+          blocks(i) = dirk(min(4, max(2, of % order)))
+          cycle
+       end if
+       ! the highest order of the family whose history the i - 1
+       ! instants behind the step admit
+       do p = of % order, 1, -1
+          if (of % geometry == FAMILY_BDF) then
+             lower = bdf(p)
+          else
+             lower = adams(p)
+          end if
+          if (lower % history_depth(1) <= i - 1) exit
+       end do
+       blocks(i) = lower
+    end do
+    blocks(depth + 1) = of
+    this = chain(blocks, from=[(k, k = 1, depth + 1)])
+
+  end function create_march_chain
 
   !===================================================================!
   ! Returns the number of blocks of the chain

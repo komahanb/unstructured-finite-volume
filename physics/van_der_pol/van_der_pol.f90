@@ -322,6 +322,27 @@
 ! -2.27e-7. Least work within a tolerance and least error at that
 ! work are thus two readings of the same design construction.
 !
+! (i) The sensitivity of (c) under a blend of families. Keep L of (b)
+! and (c), and march it by dirk(2) over the first three instants and
+! by the blend of bdf(2) and bdf(3) that cancels the leading term of
+! their dissipation to the end, one block per instant, its rows reading
+! three instants behind. The reverse sweep's -lambda_s and the state's
+! expansion give dJ/dnu by the adjoint and by the tangent; central
+! differences of J, the oscillator restated on the manifolds of nu_0
+! +- 1e-4 (a pin is the manifold's value of its coordinate, and is not
+! moved apart from it), check both against J itself. A blend is one family to the march, its rows the
+! weighed sum of its families' rows, so that both sweeps read it as
+! they read any multistep family. At 21 instants and order three:
+!
+!      J = 3.1022506602, dJ/dnu = -0.65099638365 by the adjoint,
+!      the tangent less the adjoint  1.9e-15, -1.2e-14, 2.0e-14
+!                                    at the orders 1, 2, 3,
+!      the adjoint less the central difference  -1.63e-9,
+!
+! the last the difference's own truncation, -(d^3J/dnu^3) delta^2/6 =
+! -1.64e-9; at 11 instants and order one the tangent less the adjoint
+! is 1.8e-15 and the adjoint less the difference -2.4e-9.
+!
 ! The program prints the Lagrangian of (b) and (c) before solving it:
 ! J and each law paired with its multiplier, each equation as a
 ! formula, then the whole as a tree. It then prints tree(M_bar),
@@ -349,7 +370,7 @@ program van_der_pol
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
        &                             operator(*), equidistribution
-  use operation_family      , only : family, dirk, bdf, adams, chain
+  use operation_family      , only : family, dirk, bdf, adams, chain, blend, DISSIPATION
   use view_residual         , only : formula, tree
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
@@ -373,7 +394,9 @@ program van_der_pol
        &                         J_bar, nu_bar
   real(dp), allocatable       :: eta(:)
   type(discrete_minimizer)    :: M_bar
-  integer                     :: k
+  integer                     :: k, side
+  real(dp), parameter         :: delta = 1.0e-4_dp
+  real(dp)                    :: J_moved(-1:1), dJ_adjoint
 
   num_instants = nint(argument(1, 11.0_dp))
   u_0          = argument(2, 2.0_dp)
@@ -585,7 +608,87 @@ program van_der_pol
   print '(a, i24)', 'instants                = ', solution % num_points()
   print '(a, es24.16)', 'J                       = ', J_bar % value(1, 1)
 
+  !===================================================================!
+  ! (i) SENSITIVITY UNDER A BLEND. Keep L of (b) and (c), and march it
+  ! by dirk(2) over three instants and the blend of bdf(2) and bdf(3)
+  ! cancelling the leading term of their dissipation to the end.
+  ! Compare dJ/dnu by the adjoint and by the tangent, and both with
+  ! central differences of J on the manifolds of nu_0 +- delta.
+  !===================================================================!
+
+  L     = J + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
+  L_bar = blended_image(L)
+  call L_bar % minimize(estimate, solution, by=M_bar)
+
+  J_bar        = J % at(solution)
+  lambda_s_bar = solution % fields(['lambda_s'])
+  dJ_adjoint   = -lambda_s_bar % value(1, 1)
+  print '(a)', '(i) sensitivity under a blend: L of (c), dirk(2) then bdf(2) and bdf(3) blended'
+  print '(a, es24.16)', 'J                       = ', J_bar % value(1, 1)
+  print '(a, es24.16)', '-lambda_s = dJ / dnu     = ', dJ_adjoint
+  if (order >= 1) print '(a)', 'k, d^k J / dnu^k by the expansion of the state, by that of the adjoint, their difference'
+  do k = 1, order
+     if (k > 1) lambda_s_bar = lambda_s_bar % derivative([nu])
+     print '(i3, 2es24.16, es12.2)', k, J_bar % value(1, 1 + k), -lambda_s_bar % value(1, 1), &
+          & J_bar % value(1, 1 + k) + lambda_s_bar % value(1, 1)
+  end do
+
+  ! The same statement on the manifolds of nu_0 +- delta.
+  do side = -1, 1, 2
+     J_moved(side) = energy_at(nu_0 + side * delta)
+  end do
+  print '(a, es24.16)', 'central difference       = ', (J_moved(1) - J_moved(-1)) / (2.0_dp * delta)
+  print '(a, es12.2)',  'adjoint less the difference  ', dJ_adjoint - (J_moved(1) - J_moved(-1)) / (2.0_dp * delta)
+
 contains
+
+  ! Represent L on manifold_bar by dirk(2) over three instants and the
+  ! blend of bdf(2) and bdf(3) cancelling the leading term of their
+  ! dissipation to the end, one block per instant.
+  function blended_image(L) result(L_bar)
+    type(continuous_lagrangian), intent(in) :: L
+    type(discrete_lagrangian) :: L_bar
+    type(family) :: blended
+    integer :: k
+    blended = blend(of=[bdf(2), bdf(3)], cancelling=DISSIPATION)
+    L_bar = L % discretize(manifold_bar, time=chain([(dirk(2), k = 1, 3), (blended, k = 4, num_instants)], &
+         &                                          from=[(k, k = 1, num_instants)]))
+  end function blended_image
+
+  ! J of L of (c), stated on the manifold of nu = value and marched by
+  ! the blend of blended_image, for the central differences of (i).
+  real(dp) function energy_at(value)
+    real(dp), intent(in) :: value
+    type(continuous_manifold)   :: moved
+    type(discrete_manifold)     :: moved_bar
+    type(continuous_field)      :: t_m, nu_m, u_m, J_m, rest_m
+    type(continuous_residual)   :: omega_m, ic_m, s_m
+    type(continuous_lagrangian) :: L_m
+    type(discrete_lagrangian)   :: L_m_bar
+    type(discrete_field)        :: guess, found, J_found
+    type(family)                :: blended
+    integer :: k
+    moved   = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', value))
+    t_m     = moved % coordinate('t')
+    nu_m    = moved % coordinate('nu')
+    u_m     = moved % unknown('u', [t_m, nu_m])
+    omega_m = continuous_residual(moved, [u_m % derivative([t_m, t_m]) - nu_m*(1.0_dp - u_m*u_m)*u_m % derivative([t_m]) &
+         &                                + u_m])
+    ic_m    = continuous_residual(moved % boundary(t_m, 0.0_dp), [u_m - u_0, u_m % derivative([t_m]) - u_t_0])
+    s_m     = continuous_residual(moved % design(), [nu_m - value])
+    J_m     = integral((u_m*u_m + u_m % derivative([t_m])**2)/2.0_dp, over=moved % time())
+    L_m     = J_m + omega_m % multiplier('lambda_omega', [t_m, nu_m])*omega_m + ic_m % multiplier('lambda_ic', [nu_m])*ic_m &
+         &        + s_m % multiplier('lambda_s')*s_m
+    moved_bar = moved % discretize(time=points(num_instants), design=expansion(order=order))
+    rest_m    = continuous_field(moved, [u_0])
+    guess     = rest_m % discretize(moved_bar)
+    blended   = blend(of=[bdf(2), bdf(3)], cancelling=DISSIPATION)
+    L_m_bar   = L_m % discretize(moved_bar, time=chain([(dirk(2), k = 1, 3), (blended, k = 4, num_instants)], &
+         &                                             from=[(k, k = 1, num_instants)]))
+    call L_m_bar % minimize(guess, found, by=M_bar)
+    J_found   = J_m % at(found)
+    energy_at = J_found % value(1, 1)
+  end function energy_at
 
   ! Represent L on manifold_bar without changing its statement.
   ! The chain dirk(2), bdf(2), adams(2) has one block per instant and

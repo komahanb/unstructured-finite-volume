@@ -1048,7 +1048,7 @@ contains
 
 !===================================================================!
   ! THE MARCH'S ENTRIES, declared on a program's command: scheme (dirk,
-  ! bdf, balanced, adams), start (dirk, lower_orders; for the multistep
+  ! bdf, bdf_blend, adams), start (dirk, lower_orders; for the multistep
   ! schemes) and order, by default dirk of order 4
   !===================================================================!
 
@@ -1056,18 +1056,18 @@ contains
     class(time_march), intent(in)    :: this
     class(command)   , intent(inout) :: setup
 
-    call setup % declare('scheme', 'march', 'dirk', [character(len=8) :: 'dirk', 'bdf', 'balanced', 'adams'], &
+    call setup % declare('scheme', 'march', 'dirk', [character(len=9) :: 'dirk', 'bdf', 'bdf_blend', 'adams'], &
          &'the family of each step: dirk, a diagonally implicit Runge-Kutta tableau; bdf, the backward &
-         &differences; balanced, bdf of the order and of the order above it weighed so that the energy the one &
-         &loses the other gains, near lossless on an oscillation; adams, Adams-Moulton. A multistep family is &
+         &differences; bdf_blend, bdf of the order and of the order above it blended by the weights that cancel &
+         &the leading term of their dissipation, near lossless on an oscillation; adams, Adams-Moulton. A multistep family is &
          &started as start states. Results labels the scheme by its power, &
          &the energy the march creates or destroys per second beside the power of the supply')
     call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'how a &
          &multistep scheme starts before it has the instants it reads: dirk, by the DIRK of its order (2 to 4); &
          &lower_orders, by its own lower orders, each the highest the instants admit', &
-         &applies='scheme=bdf|balanced|adams')
+         &applies='scheme=bdf|bdf_blend|adams')
     call setup % declare('order', 'march', 4, 'the order of accuracy of the scheme: 2 to 4 for dirk, 1 to 6 for &
-         &bdf, 2 for balanced, 1 or 2 for adams', low=1, high=6)
+         &bdf, 2 for bdf_blend, 1 or 2 for adams', low=1, high=6)
 
   end subroutine march_declare
 
@@ -1076,8 +1076,8 @@ contains
   ! instant, the start, then the family, stated for its first instants
   ! and extended to any count. Adams above order 2 is refused: its
   ! sigma has a root of modulus 1.72 at order 3 and 2.37 at order 4, so
-  ! the rounding of the algebraic laws grows that much a step. Balanced
-  ! is offered at order 2 alone: at order 4 it gains energy
+  ! the rounding of the algebraic laws grows that much a step. The
+  ! blend of bdf is offered at order 2 alone: at order 4 it gains energy
   !===================================================================!
 
   function march_families(this, setup) result(march)
@@ -1089,9 +1089,10 @@ contains
          &adams above order 2 is unstable on the algebraic laws (the joints, the norm, the load): its sigma has a &
          &root of modulus 1.72 at order 3 and 2.37 at order 4, so their rounding grows that much a step; its &
          &scheme''s power jumps and a block turns singular after some tens of steps. Choose adams 1 or 2, bdf or dirk'
-    if (trim(setup % word('scheme')) == 'balanced' .and. setup % whole('order') /= 2) error stop 'rigid_vehicle: &
-         &balanced is offered at order 2: at order 4 its blend gains energy on an oscillation, O((wh)^8) a step, &
-         &and is only A(61 degrees)-stable, so that it is not near lossless. Choose balanced 2, bdf or dirk'
+    if (trim(setup % word('scheme')) == 'bdf_blend' .and. setup % whole('order') /= 2) error stop 'rigid_vehicle: &
+         &bdf_blend is offered at order 2: at order 4 the blend of bdf(4) and bdf(5) gains energy on an oscillation, &
+         &O((wh)^8) a step, and is only A(61 degrees)-stable, so that it is not near lossless. Choose bdf_blend 2, &
+         &bdf or dirk'
     march = chain(of=family(setup % word('scheme'), setup % whole('order')), &
          &        start=merge(START_BY_DIRK, START_BY_LOWER_ORDERS, trim(setup % word('start')) == 'dirk'))
 

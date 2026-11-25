@@ -60,7 +60,48 @@
 ! each a NURBS circle of a centre and a radius.
 !
 ! A CONTROL PULSE of an amplitude, a start and a length, sin^2 in its
-! time, the deflection of a surface or the torque of a torquer.
+! time, the deflection of a surface or the torque of a torquer; and its
+! IMPULSE, its integral from before its start,
+!
+!      P(t) = A ((t - s)/2 - l/(4 pi) sin(2 pi (t - s)/l))   over it,
+!      P(t) = A l / 2                                        after it.
+!
+! THE FIDELITY of a vehicle's statement is an axis of its own,
+! orthogonal to the vehicle: every vehicle is stated whole at every
+! tier, and only the model of its bodies changes. Its first coordinate
+! is how many bodies the vehicle is (bodies):
+!
+!   - ONE_BODY (A): the vehicle one rigid body; a moving part, an
+!     elevator or a reaction wheel, is not seen to move. Its mass and
+!     its first and second moments are among the vehicle's, and what it
+!     exchanges with the vehicle - the elevator's air load, the wheel's
+!     angular momentum - is a load on the one body, known from its
+!     command;
+!
+!   - RIGID_PARTS (B): each moving part a rigid body of its own
+!     on a joint to the vehicle, its motion among the unknowns, so that
+!     what A took as a load is the joint's reaction.
+!
+! What B takes into its unknowns A takes as a load, so the
+! energy E less the work W of what remains outside the unknowns is the
+! same at both: E(t) - W(t) = E(0), each tier its own split of the
+! same balance. Whether a body deforms (C, flexible bodies) is
+! the axis's next coordinate, orthogonal to the first.
+!
+! The tiers are joined by the motion that locks every joint, P, which
+! moves each part rigidly with the vehicle: A's mass and moments are
+! B's parts locked together, P^T M_B P, the Galerkin operator of B on
+! the rigid motions, as a coarse grid's is P^T A P of the fine. So A's
+! inverse is a cheap approximation of B's, a coarse correction for B
+! in a cycle across tiers, as a lower tier is for every tier above.
+!
+! Measured on the spacecraft's reaction wheels (satellite_dynamics):
+! A's mass, centre and inertia equal B's bus and wheels locked, to
+! 1e-13 of 1361 kg m^2; flown at both tiers, the attitude agrees to
+! 2e-10 and the rates to 2e-12 rad/s, a wheel spun at 3000 rpm
+! stiffening the bus alike to 2e-8 rad/s, the work of the load to
+! 4.5e-8 J and E - W at every instant to 5e-5 J; and A flies the day
+! untrimmed at 210 km at 60 s, which B's equivalent wheels do not.
 !
 ! THE FLIGHT IN PHASES (incident_schedule): the incidents of a flight
 ! in the order of their times, each at the instant of the march nearest
@@ -90,15 +131,22 @@ module rigid_vehicle
 
   use util_precision             , only : dp
   use operation_field            , only : continuous_field, sin, heaviside, operator(+), operator(-), operator(*)
+  use operation_manifold         , only : continuous_manifold
+  use operation_lagrangian       , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
   use operation_spline           , only : knot_vector, spline_patch
   use operation_reference_element, only : quadrature_rule, CELL_SEGMENT, CELL_QUADRANGLE
 
   implicit none
 
   private
-  public :: vehicle, body_load, skin, sheet, control_pulse, incident_schedule
+  public :: vehicle, body_load, skin, sheet, control_pulse, incident_schedule, energy_supply
+  public :: ONE_BODY, RIGID_PARTS
 
   real(dp), parameter :: pi = acos(-1.0_dp)
+
+  ! the fidelity's first coordinate: the vehicle one rigid body, or its
+  ! moving parts rigid bodies of their own on joints
+  integer, parameter :: ONE_BODY = 1, RIGID_PARTS = 2
 
   ! a load on a body: its force at the centre of mass and its moment
   ! about the centre of mass, both in the body's axes
@@ -132,11 +180,12 @@ module rigid_vehicle
      procedure :: span
   end type sheet
 
-  ! a vehicle: its point masses and their places, a column each, and
-  ! its engine's place and axis
+  ! a vehicle: its point masses and their places, a column each, its
+  ! engine's place and axis, and how many bodies it is stated as
   type, abstract :: vehicle
      real(dp), allocatable :: masses(:), places(:,:)
      real(dp) :: engine_place(3) = 0.0_dp, engine_axis(3) = [1.0_dp, 0.0_dp, 0.0_dp]
+     integer  :: bodies = ONE_BODY
    contains
      procedure(skins_added), deferred :: add_skins
      procedure(load_of)    , deferred :: load
@@ -156,7 +205,9 @@ module rigid_vehicle
   type :: control_pulse
      real(dp) :: amplitude = 0.0_dp, start = 0.0_dp, length = 0.0_dp
    contains
-     procedure :: value => pulse_value
+     procedure :: value   => pulse_value
+     procedure :: impulse => pulse_impulse
+     procedure :: impulse_until
   end type control_pulse
 
   interface control_pulse
@@ -178,6 +229,33 @@ module rigid_vehicle
      procedure :: stretch
      procedure :: work
   end type incident_schedule
+
+  ! THE SUPPLY W of a vehicle's march: the work of everything outside
+  ! its unknowns' energy E, an unknown of the march by its own law,
+  !
+  !      W' = P on each phase,   W(t_a) = what was supplied before it,
+  !
+  ! P the power of that supply, so that the march integrates W as it
+  ! does E and the work-energy theorem of the solution,
+  !
+  !      E(t) - E(0) = W(t) - D(t),
+  !
+  ! D the energy of the parts lost, is judged on the solution itself
+  ! rather than on a quadrature after it. Its defect, the largest
+  ! |E(t) - E(0) - W(t) + D(t)|, is judged against the rounding of E.
+  ! The defect's rate is the power of the scheme, the energy the march
+  ! itself creates (positive) or destroys (negative) per unit time,
+  ! beside the power P of the supply: a scheme's consumption, as a
+  ! device's is labelled, by which a scheme and a step are chosen
+  type :: energy_supply
+     type(continuous_field) :: work
+     real(dp)               :: before = 0.0_dp
+   contains
+     procedure :: lagrangian => supply_lagrangian
+     procedure :: defect     => supply_defect
+     procedure :: rounding   => supply_rounding
+     procedure :: scheme_power
+  end type energy_supply
 
   interface incident_schedule
      module procedure schedule_of
@@ -555,6 +633,33 @@ contains
          & * (heaviside(at - this % start) - heaviside(at - (this % start + this % length)))
   end function pulse_value
 
+  ! the pulse's impulse at the time t, a field: its integral from
+  ! before its start
+  function pulse_impulse(this, at) result(f)
+    class(control_pulse)  , intent(in) :: this
+    type(continuous_field), intent(in) :: at
+    type(continuous_field) :: f
+    if (this % amplitude == 0.0_dp .or. this % length <= 0.0_dp) then
+       f = 0.0_dp * at
+       return
+    end if
+    f = this % amplitude * (0.5_dp * (at - this % start) - (this % length / (4.0_dp * pi)) &
+         &                  * sin((2.0_dp * pi / this % length) * (at - this % start))) &
+         & * (heaviside(at - this % start) - heaviside(at - (this % start + this % length))) &
+         & + (0.5_dp * this % amplitude * this % length) * heaviside(at - (this % start + this % length))
+  end function pulse_impulse
+
+  ! the pulse's impulse until the time given
+  pure real(dp) function impulse_until(this, time) result(p)
+    class(control_pulse), intent(in) :: this
+    real(dp)            , intent(in) :: time
+    real(dp) :: tau
+    p = 0.0_dp
+    if (this % amplitude == 0.0_dp .or. this % length <= 0.0_dp) return
+    tau = min(max(time - this % start, 0.0_dp), this % length)
+    p = this % amplitude * (0.5_dp * tau - this % length / (4.0_dp * pi) * sin(2.0_dp * pi * tau / this % length))
+  end function impulse_until
+
   !===================================================================!
   ! THE FLIGHT IN PHASES.
   !===================================================================!
@@ -775,5 +880,56 @@ contains
     velocities(1:3)  = rates(1:3) + rotated(ended(4), ended(5:7), cross(w, d))
     velocities(4:7)  = rates(4:7)
   end subroutine continue_motion
+
+  ! the supply's law and its start, each paired with its multiplier:
+  ! W, the unknown 'supplied' of time, with W' = P on omega and
+  ! W = before on domega, the phase's start
+  function supply_lagrangian(this, omega, domega, power) result(L)
+    class(energy_supply)     , intent(inout) :: this
+    type(continuous_manifold), intent(inout) :: omega
+    type(continuous_manifold), intent(in)    :: domega
+    type(continuous_field)   , intent(in)    :: power
+    type(continuous_lagrangian) :: L
+    type(continuous_residual)   :: law, start
+    type(continuous_field)      :: t
+    t = omega % coordinate('t')
+    this % work = omega % unknown('supplied', [t])
+    law   = continuous_residual(omega, [this % work % derivative([t]) - power])
+    start = continuous_residual(domega, [this % work - this % before])
+    L = law % multiplier('lambda_supply') * law + start % multiplier('lambda_supply_start') * start
+  end function supply_lagrangian
+
+  ! the work-energy theorem's defect at the instants: the largest
+  ! |E - E(0) - W + D|, the energy, the supply and the departed energy
+  ! there
+  real(dp) function supply_defect(this, energy, supplied, departed)
+    class(energy_supply), intent(in) :: this
+    real(dp)            , intent(in) :: energy(:), supplied(:), departed(:)
+    supply_defect = maxval(abs(energy - energy(1) - supplied + departed))
+  end function supply_defect
+
+  ! the energy's rounding, the scale the defect is judged against: 16
+  ! roundings of the largest energy, the defect of a sum of a few terms
+  ! of that size
+  real(dp) function supply_rounding(this, energy)
+    class(energy_supply), intent(in) :: this
+    real(dp)            , intent(in) :: energy(:)
+    supply_rounding = 16.0_dp * epsilon(1.0_dp) * maxval(abs(energy))
+  end function supply_rounding
+
+  ! the power of the scheme over the instants: its mean, the defect at
+  ! the end over the duration, and its largest, the defect's largest
+  ! change over a step of the instants per unit time
+  subroutine scheme_power(this, energy, supplied, departed, times, mean, largest)
+    class(energy_supply), intent(in)  :: this
+    real(dp)            , intent(in)  :: energy(:), supplied(:), departed(:), times(:)
+    real(dp)            , intent(out) :: mean, largest
+    real(dp) :: d(size(times))
+    integer  :: n
+    n = size(times)
+    d = energy - energy(1) - supplied + departed
+    mean = (d(n) - d(1)) / (times(n) - times(1))
+    largest = maxval(abs(d(2:) - d(:n - 1)) / (times(2:) - times(:n - 1)))
+  end subroutine scheme_power
 
 end module rigid_vehicle

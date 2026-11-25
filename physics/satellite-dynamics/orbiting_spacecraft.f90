@@ -72,7 +72,7 @@ module orbiting_spacecraft
 
   use util_precision , only : dp
   use operation_field, only : continuous_field, sqrt, operator(+), operator(-), operator(*), operator(/)
-  use rigid_vehicle  , only : vehicle, body_load, skin, sheet
+  use rigid_vehicle  , only : vehicle, body_load, skin, sheet, ONE_BODY
 
   implicit none
 
@@ -110,6 +110,7 @@ module orbiting_spacecraft
    contains
      procedure :: inertia => wheel_inertia
      procedure :: spread  => wheel_spread
+     procedure :: add_moments => wheel_add_moments
      procedure, private :: moments => wheel_moments
   end type reaction_wheel
 
@@ -140,6 +141,14 @@ contains
        call this % panels(k) % add_moments(zeroth, first, second)
     end do
     call this % bus % add_moments(zeroth, first, second)
+    ! one body (A): each wheel's mass at its place, and its second
+    ! moment about its centre less its axial moment, which its angular
+    ! momentum about its axis, a load, accounts for
+    if (this % bodies == ONE_BODY .and. allocated(this % wheels)) then
+       do k = 1, size(this % wheels)
+          call this % wheels(k) % add_moments(zeroth, first, second)
+       end do
+    end if
   end subroutine spacecraft_skins
 
   !===================================================================!
@@ -308,6 +317,23 @@ contains
        j(i, i) = j(i, i) + this % transverse
     end do
   end function wheel_moments
+
+  ! the wheel's moments added to the moments given, the vehicle's when it
+  ! is one body: its mass at its place, and the second moment of its
+  ! transverse inertia about its centre, I_t (I - e e^T), whose second
+  ! moment S = (tr J / 2) I - J is I_t e e^T
+  subroutine wheel_add_moments(this, zeroth, first, second)
+    class(reaction_wheel), intent(in)    :: this
+    real(dp)             , intent(inout) :: zeroth, first(3), second(3,3)
+    real(dp) :: e(3)
+    integer  :: i
+    e = this % axis / norm2(this % axis)
+    zeroth = zeroth + this % mass
+    first  = first + this % mass * this % place
+    do i = 1, 3
+       second(:, i) = second(:, i) + this % mass * this % place * this % place(i) + this % transverse * e * e(i)
+    end do
+  end subroutine wheel_add_moments
 
   ! the inertia of the wheel's spread, the wheel itself, of k one
   function wheel_spread(this) result(j)

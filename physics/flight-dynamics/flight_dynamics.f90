@@ -96,7 +96,7 @@ program flight_dynamics
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
   use operation_family      , only : dirk, bdf, chain
   use multibody_dynamics    , only : rigid_body, mechanism
-  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule
+  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply
   use fixed_wing_aircraft   , only : aircraft, lifting_surface, CONTROL_ELEVATOR, CONTROL_AILERON, CONTROL_RUDDER
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
@@ -122,9 +122,11 @@ program flight_dynamics
   type(rigid_body)            :: b
   type(incident_schedule)     :: schedule
   real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:)
-  real(dp), allocatable :: xs(:,:), es(:), ps(:), departed(:), ending(:), c_ended(:)
+  real(dp), allocatable :: xs(:,:), es(:), ps(:), departed(:), ending(:), c_ended(:), ws(:), ss(:)
   real(dp) :: resumed(7), resumed_rates(7), ended(7), rates_ended(7), datum(3), before, ta, tb, places(2)
   integer  :: phases, j, m
+  type(energy_supply)   :: supply
+  real(dp) :: scheme_mean, scheme_largest
   real(dp) :: duration, work, scale, step, start(3), found(3), rates(3), trimmed(3)
   logical  :: converged
   character(len=*), parameter :: design_names(3) = [character(len=13) :: 'pitch', 'elevator_trim', 'thrust']
@@ -260,7 +262,8 @@ program flight_dynamics
   mu_bounds = bounds % multiplier('mu_bounds')
   L         = objective + L + pi_trim * trimming + mu_bounds * bounds
   associate (L_h => L % discretize(omega_h, time=chain([dirk(2), bdf(1), bdf(2)], from=[1, 2, 3])))
-    speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12)])
+    speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12), &
+       &                       0.0_dp * t + supply % before])
     estimate = speed % discretize(omega_h)
     M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.), &
          &                   design_iterations=50)
@@ -301,7 +304,7 @@ program flight_dynamics
   ! instants, and the aircraft's Lagrangian with the virtual work of its
   ! load
   times = [((k - 1) * duration / (n - 1), k = 1, n)]
-  allocate(e(n), p(n), departed(n), ending(phases), c_ended(3))
+  allocate(e(n), p(n), departed(n), ending(phases), c_ended(3), ws(n))
   allocate(x(n, 10))
   departed = 0.0_dp
   families = chain([dirk(2), bdf(1), bdf(2)], from=[1, 2, 3])
@@ -371,7 +374,8 @@ program flight_dynamics
      associate (R_h => residual % discretize(omega_h, time=families % extension(m)))
        ! the estimate: the body continuing its initial motion, the airspeed
        ! the initial speed along x, the rest zero, in the order declared
-       speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12)])
+       speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12), &
+       &                       0.0_dp * t + supply % before])
        estimate = speed % discretize(omega_h)
        M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.))
        call R_h % minimize(estimate, solution, continued=.true., by=M_h)
@@ -415,6 +419,9 @@ program flight_dynamics
      call f_h % values(es)
      f_h = flight % power % at(solution)
      call f_h % values(ps)
+     allocate(ss(m))
+     f_h = supply % work % at(solution)
+     call f_h % values(ss)
      ! the energy on the datum of the first phase
      if (j > 1) then
         es = es + dot_product(-flight % gravity, plane % mass() * plane % centre() - datum)
@@ -452,8 +459,11 @@ program flight_dynamics
         x(k, :) = xs(i, :)
         e(k) = es(i)
         p(k) = ps(i)
+        ws(k) = ss(i)
      end do
-     deallocate(es, ps, xs)
+     ! the supply the next phase continues from
+     supply % before = ss(m)
+     deallocate(es, ps, xs, ss)
   end do
 
   ! the work of the load, the trapezoids of its power, in each phase
@@ -471,6 +481,8 @@ program flight_dynamics
      call link % put('alpha', x(k, 9))
      call link % put('energy', e(k))
      call link % put('power', p(k))
+     call link % put('supplied', ws(k))
+     call link % put('defect', e(k) - e(1) - ws(k) + departed(k))
      if (phases > 1) then
         call link % put('work', sampled(k, 1))
         call link % put('departed', departed(k))
@@ -486,6 +498,19 @@ program flight_dynamics
   call link % put('energy_change', e(n) - e(1))
   call link % put('work', work)
   call link % put('largest_difference', maxval(abs(e - e(1) - sampled(:, 1) + departed)))
+  ! the work-energy theorem of the solution: E(t) - E(0) = W(t) - D(t),
+  ! W the supply the march integrated, its largest defect, and the
+  ! scales it is judged against, the energy's rounding and the supply's
+  ! gross work
+  call link % put('supplied', ws(n))
+  call link % put('theorem_defect', supply % defect(e, ws, departed))
+  call link % put('energy_rounding', supply % rounding(e))
+  call link % put('gross_supply', sum(abs(p(2:) + p(:n - 1)) / 2.0_dp * (times(2:) - times(:n - 1))))
+  ! the scheme's label: its power, mean and largest, beside the supply's
+  call supply % scheme_power(e, ws, departed, times, scheme_mean, scheme_largest)
+  call link % put('scheme_power', scheme_mean)
+  call link % put('scheme_power_largest', scheme_largest)
+  call link % put('supply_power_largest', maxval(abs(p)))
   if (phases > 1) call link % put('departed', departed(n))
   call link % send()
   call link % close()
@@ -496,6 +521,10 @@ program flight_dynamics
   end do
   print '(a, 2es14.6, a, es10.2)', 'energy change and work of the load (J):', e(n) - e(1), work, &
        & '   largest difference', maxval(abs(e - e(1) - sampled(:, 1) + departed))
+  print '(a, es10.2, a, es10.2, a)', 'the work-energy theorem, E(t) - E(0) = W(t) - D(t), of the march''s own supply: &
+       &largest defect ', supply % defect(e, ws, departed), ' J, the energy''s rounding ', supply % rounding(e), ' J'
+  print '(a, es10.2, a, es10.2, a, es10.2, a)', 'the scheme''s power, dirk(2), bdf(1), bdf(2): mean ', scheme_mean, &
+       & ' W, largest ', scheme_largest, ' W; the supply''s largest ', maxval(abs(p)), ' W'
   if (phases > 1) print '(a, es14.6)', 'energy departed with the parts lost (J):', departed(n)
 
 contains
@@ -572,6 +601,8 @@ contains
     lambda_start = start_laws % multiplier('lambda_start')
     L = flight % lagrangian() + flight % virtual_work(omega, b, turned, moment) &
          & + lambda_load * load_laws + lambda_start * start_laws
+    ! the supply W, the work of the load, an unknown of the march
+    L = L + supply % lagrangian(omega, domega, flight % power)
   end subroutine state
 
   ! a lifting surface of a name and an areal density, formed through its

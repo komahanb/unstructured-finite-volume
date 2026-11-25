@@ -103,8 +103,11 @@
 !
 !      E(t) - E(0) = int_0^t (F . v + M . omega) dt - E_departed(t).
 !
-! THE MARCH: each step by dirk(4), the first instant by dirk(2), which
-! takes no step and bears the initial data, each phase beginning again;
+! THE MARCH: each step by the scheme of the order chosen (scheme,
+! order), dirk(4) by default, the first instant by dirk(2), which takes
+! no step and bears the initial data, a multistep family started by
+! the DIRK of its order (2 to 4) until it has the instants it reads,
+! each phase beginning again;
 ! each instant a block solved by Newton's method, the tying rows
 ! eliminated and the rest by a dense LU. The laws of the load are
 ! checked at the end of each phase, their largest defect against the
@@ -156,9 +159,9 @@ program satellite_dynamics
   use operation_field       , only : continuous_field, discrete_field, sqrt, exp, sin, cos, heaviside, integral, &
        &                             operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
-  use operation_family      , only : dirk, chain
+  use operation_family      , only : family, dirk, bdf, adams, chain
   use multibody_dynamics    , only : rigid_body, mechanism, central_gravity, revolute
-  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule
+  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply, ONE_BODY, RIGID_PARTS
   use orbiting_spacecraft   , only : spacecraft, solar_panel, reaction_wheel, CONTROL_TORQUE_X, CONTROL_TORQUE_Y, &
        &                             CONTROL_TORQUE_Z, CONTROL_THRUST
   use operation_newton      , only : newton
@@ -173,11 +176,12 @@ program satellite_dynamics
   type(command)               :: setup
   type(downlink)              :: link
   type(spacecraft)            :: craft
+  type(energy_supply)         :: supply
   type(central_gravity)       :: planet
   type(continuous_manifold)   :: omega, domega
   type(discrete_manifold)     :: omega_h
   type(continuous_field)      :: t, f, airspeed(3), turning(3), load_unknowns(6), load_stated(6), motors(3)
-  type(continuous_field)      :: energy, power, spin(3), axial(3), w_bus(3)
+  type(continuous_field)      :: energy, power, spin(3), axial(3), w_bus(3), momenta(3), supply_power
   type(discrete_field)        :: estimate, solution, f_h
   type(continuous_residual)   :: residual
   type(continuous_lagrangian) :: L
@@ -188,12 +192,12 @@ program satellite_dynamics
   type(rigid_body), allocatable :: parts(:)
   type(incident_schedule)     :: schedule
   real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:)
-  real(dp), allocatable :: xs(:,:), es(:), ps(:), departed(:), ending(:), defect(:), size_of(:)
+  real(dp), allocatable :: xs(:,:), es(:), ps(:), departed(:), ending(:), defect(:), size_of(:), ws(:), ss(:)
   real(dp) :: resumed(7, 4), resumed_rates(7, 4), ended(7, 4), rates_ended(7, 4), c_ended(3), placing(3)
   real(dp) :: places(2), radius, inclination, mean_motion, start(3), track(3), normal(3), axes(3,3)
-  real(dp) :: duration, step, work, before, ta, tb, speeds(3), scale
+  real(dp) :: duration, step, work, before, ta, tb, speeds(3), scale, initial_momenta(3) = 0.0_dp, scheme_mean, scheme_largest
   real(dp) :: eccentricity, semi_latus, node, anomaly, latitude, orbit_rate, outward(3), orbit_velocity(3)
-  real(dp) :: vertical(3,3), found(3) = 0.0_dp, prices(3)
+  real(dp) :: vertical(3,3), found(3) = 0.0_dp, prices(3), bus_rates(3)
   type(continuous_field)      :: designs(3), pitching(3), objective, pi_trim
   type(continuous_residual)   :: trimming
   logical :: converged
@@ -284,6 +288,11 @@ program satellite_dynamics
        & low=[0.0_dp, 0.0_dp, 0.0_dp], high=[huge(1.0_dp), huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
   call setup % declare('reaction_wheels', 'wheels', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: three &
        &reaction wheels along the body''s x, y and z, each a body on a revolute joint to the bus; no: none')
+  call setup % declare('bodies', 'wheels', 'parts', [character(len=5) :: 'one', 'parts'], 'the fidelity''s &
+       &first coordinate. one (A): the spacecraft one rigid body, each wheel''s mass and moments among its &
+       &own and each wheel''s angular momentum about its axis, known from its motor''s pulse, a load on it; &
+       &parts (B): each wheel a rigid body of its own on a revolute joint to the bus', &
+       & applies='reaction_wheels=yes')
   call setup % declare('wheels', 'wheels', '0.3 0 0 0, 0 0.3 0 0, 0 0 0.3 0', 'the wheels along x, y and z, a &
        &row each: the place x y z of its centre in m, and its speed relative to the bus at the start in rpm', &
        & columns=[character(len=8) :: 'x', 'y', 'z', 'rpm'], choices=[character(len=1) :: '', '', '', ''], &
@@ -324,7 +333,14 @@ program satellite_dynamics
        & least=1, most=3, whole=[(.false., k = 1, 4)])
   call setup % declare('duration', 'march', 5554.0_dp, 'the time flown, in s; one orbit at 400 km is 5554 s', &
        & low=0.0_dp, open_low=.true.)
-  call setup % declare('steps', 'march', 200, 'the steps of the march, by dirk(4)', low=2)
+  call setup % declare('steps', 'march', 200, 'the steps of the march', low=2)
+  call setup % declare('scheme', 'march', 'dirk', [character(len=5) :: 'dirk', 'bdf', 'adams'], 'the family &
+       &of each step: dirk, a diagonally implicit Runge-Kutta tableau; bdf, the backward differences; adams, &
+       &Adams-Moulton. A multistep family is started by the DIRK of its order, 2 to 4, until it has the &
+       &instants it reads. Results labels the scheme by its power, the energy the march creates or destroys &
+       &per second beside the power of the supply')
+  call setup % declare('order', 'march', 4, 'the order of accuracy of the scheme: 2 to 4 for dirk, 1 to 6 for &
+       &bdf, 1 or 2 for adams', low=1, high=6)
   call setup % receive('satellite_dynamics')
 
   ! the spacecraft: its panels and its bus from their control points,
@@ -368,6 +384,16 @@ program satellite_dynamics
      end do
   end if
   bodies = 1 + size(craft % wheels)
+  ! the fidelity: at one body (A) the wheels are among the
+  ! spacecraft's mass and moments, their angular momenta a load
+  craft % bodies = RIGID_PARTS
+  if (size(craft % wheels) > 0) then
+     if (setup % word('bodies') == 'one') then
+        craft % bodies = ONE_BODY
+        bodies = 1
+        craft % wheels % scale = 1.0_dp
+     end if
+  end if
 
   ! the planet, and the orbit of the elements stated: the start's place
   ! and velocity, the local vertical's axes and their rate of turning
@@ -396,7 +422,7 @@ program satellite_dynamics
   vertical(:, 3) = -outward
   placing = start - craft % centre()
   call start_at([0.0_dp, 0.0_dp, 0.0_dp])
-  families = chain([dirk(2), dirk(4)], from=[1, 2])
+  families = marched_chain(setup % word('scheme'), setup % whole('order'))
 
   ! THE TRIM, pointing at the Earth: the yaw, the pitch and the roll of
   ! the start at which nothing accelerates, each a coordinate of the
@@ -411,8 +437,8 @@ program satellite_dynamics
      t       = omega % coordinate('t')
      designs = [(omega % coordinate(trim(design_names(k))), k = 1, 3)]
      ta      = 0.0_dp
-     call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, L, load_unknowns, load_stated, &
-          &     angles=designs)
+     call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
+          &     load_unknowns, load_stated, angles=designs)
      pitching  = b % angular_acceleration()
      objective = integral((-1.0_dp / (2.0_dp * step)) * (load_unknowns(1) * airspeed(1) + load_unknowns(2) &
           &                * airspeed(2) + load_unknowns(3) * airspeed(3)) &
@@ -447,6 +473,17 @@ program satellite_dynamics
      call start_at(found)
   end if
 
+  ! one body: each wheel's angular momentum about its axis at the start,
+  ! h = I_a (s + e . omega), s its speed relative to the bus stated
+  if (craft % bodies == ONE_BODY) then
+     associate (q => resumed(4:7, 1), dq => resumed_rates(4:7, 1))
+       bus_rates = 2.0_dp * (q(1) * dq(2:4) - dq(1) * q(2:4) - cross(q(2:4), dq(2:4)))
+     end associate
+     do k = 1, size(craft % wheels)
+        initial_momenta(k) = craft % wheels(k) % axial * (speeds(k) + dot_product(craft % wheels(k) % axis, bus_rates))
+     end do
+  end if
+
   ! the incidents in the order of their times, each at the instant of the
   ! march nearest its time
   schedule = incident_schedule(setup % words('incidents', 'part'), setup % column('incidents', 'time'), &
@@ -456,7 +493,7 @@ program satellite_dynamics
   ! THE FLIGHT, a phase at a time: the domain, the instants, and the
   ! spacecraft's Lagrangian with the virtual work of its load
   times = [((k - 1) * duration / (n - 1), k = 1, n)]
-  allocate(e(n), p(n), departed(n), ending(phases), x(n, 18), source=0.0_dp)
+  allocate(e(n), p(n), departed(n), ending(phases), x(n, 18), ws(n), source=0.0_dp)
   departed = 0.0_dp
   do j = 1, phases
      ta = (schedule % first_instant(j) - 1) * step
@@ -483,7 +520,8 @@ program satellite_dynamics
      omega   = continuous_manifold(time=interval(ta, tb))
      domega  = omega % boundary(omega % coordinate('t'), ta)
      t       = omega % coordinate('t')
-     call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, L, load_unknowns, load_stated)
+     call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
+          &     load_unknowns, load_stated)
      parts = [b, wheel_bodies(1:bodies - 1)]
      residual = continuous_residual(L)
 
@@ -511,14 +549,17 @@ program satellite_dynamics
         print '(a, 3f12.3)', 'moments of inertia about x, y, z (kg m^2):', (axes(k, k), k = 1, 3)
         print '(a, 3f12.3)', 'products of inertia xy, xz, yz (kg m^2):  ', axes(1, 2), axes(1, 3), axes(2, 3)
         print '(a, 2f9.3)', 'left and right panel areas (m^2):', [(craft % panels(k) % area(), k = 1, 2)]
-        if (size(craft % wheels) > 0) print '(a, i0, a, f7.2, a, es10.3)', 'the reaction wheels: ', &
-             & size(craft % wheels), ' of ', craft % wheels(1) % mass, ' kg beside the bus, each the equivalent &
-             &wheel of the scale ', craft % wheels(1) % scale
+        if (size(craft % wheels) > 0 .and. craft % bodies == RIGID_PARTS) print '(a, i0, a, f7.2, a, es10.3)', &
+             & 'the reaction wheels: ', size(craft % wheels), ' of ', craft % wheels(1) % mass, ' kg beside the bus, &
+             &each the equivalent wheel of the scale ', craft % wheels(1) % scale
+        if (size(craft % wheels) > 0 .and. craft % bodies == ONE_BODY) print '(a, i0, a, f7.2, a)', &
+             & 'the reaction wheels: ', size(craft % wheels), ' of ', craft % wheels(1) % mass, ' kg among the &
+             &spacecraft''s mass and moments, their angular momenta a load (one body)'
         print '(a, f10.3, a, f10.3, a)', 'the orbit: ', radius / 1000.0_dp, ' km from the centre, period ', &
              & 2.0_dp * pi / mean_motion, ' s'
      end if
 
-     ! the march: dirk(2) on the first instant, then dirk(4), on the
+     ! the march: dirk(2) on the first instant, then the scheme, on the
      ! phase's instants, or, where a block does not converge, on r times
      ! as many (the step's control)
      refine = 1
@@ -534,7 +575,8 @@ program satellite_dynamics
         if (refine == 8) then
            print '(a, i0, a, f10.2, a, f10.2, a, es10.3, a)', 'phase ', j, ' from ', ta, ' to ', tb, &
                 & ' s: a block of the march did not converge at the step ', step / refine, ' s, an eighth of the stated'
-           if (size(craft % wheels) > 0) print '(a, es10.3, a)', 'the equivalent wheels are of the scale ', &
+           if (size(craft % wheels) > 0 .and. craft % bodies == RIGID_PARTS) print '(a, es10.3, a)', &
+                & 'the equivalent wheels are of the scale ', &
                 & craft % wheels(1) % scale, ', which wheel_limit sets: where the wheels turn far slower than &
                 &their limit, a lower wheel_limit makes the blocks better conditioned'
            error stop 'satellite_dynamics: a block of the march did not converge at the step stated nor at a half, &
@@ -613,9 +655,10 @@ program satellite_dynamics
      ! the wheels' speeds relative to the bus, and the energy and the
      ! power of the wheels themselves, from their angular momenta
      energy = 1.0_dp * flight % energy
-     power  = 1.0_dp * flight % power
+     power  = 1.0_dp * supply_power
      w_bus  = b % angular_velocity()
      do k = 1, size(craft % wheels)
+        if (craft % bodies == ONE_BODY) exit
         associate (wheel => craft % wheels(k))
           spin = wheel_bodies(k) % angular_velocity()
           axial(k) = wheel % axis(1) * spin(1) + wheel % axis(2) * spin(2) + wheel % axis(3) * spin(3)
@@ -625,7 +668,20 @@ program satellite_dynamics
           call f_h % values(es)
           xs(:, 15 + k) = es
           energy = energy + (wheel % scale * (wheel % scale - 1.0_dp) * wheel % axial / 2.0_dp) * axial(k) * axial(k)
-          power  = power + (wheel % scale - 1.0_dp) * motors(k) * axial(k)
+        end associate
+     end do
+     ! one body: each wheel's speed relative to the bus h / I_a - e .
+     ! omega, the energy of its spin h^2 / (2 I_a) and its rate, the
+     ! motor's torque times h / I_a
+     do k = 1, size(craft % wheels)
+        if (craft % bodies == RIGID_PARTS) exit
+        associate (wheel => craft % wheels(k))
+          f = (1.0_dp / wheel % axial) * momenta(k) - (wheel % axis(1) * w_bus(1) + wheel % axis(2) * w_bus(2) &
+               &                                       + wheel % axis(3) * w_bus(3))
+          f_h = f % at(solution)
+          call f_h % values(es)
+          xs(:, 15 + k) = es
+          energy = energy + (0.5_dp / wheel % axial) * momenta(k) * momenta(k)
         end associate
      end do
      ! the motion the phase ends with, from which the next continues
@@ -655,6 +711,9 @@ program satellite_dynamics
      call f_h % values(es)
      f_h = power % at(solution)
      call f_h % values(ps)
+     allocate(ss(mf))
+     f_h = supply % work % at(solution)
+     call f_h % values(ss)
      if (j > 1) then
         departed(schedule % first_instant(j):) = departed(schedule % first_instant(j)) + (before - es(1))
         call link % begin('incident')
@@ -672,6 +731,16 @@ program satellite_dynamics
      end if
      before = es(mf)
      ending(j) = ps(mf)
+     ! one body: each wheel's angular momentum at the phase's end, from
+     ! its motor's impulse over the phase unless the motor has failed
+     if (craft % bodies == ONE_BODY) then
+        do k = 1, size(craft % wheels)
+           if (craft % wheels(k) % failed) cycle
+           associate (pulse => control_pulse(setup % points('wheel_' // 'xyz'(k:k))))
+             initial_momenta(k) = initial_momenta(k) + pulse % impulse_until(tb) - pulse % impulse_until(ta)
+           end associate
+        end do
+     end if
 
      ! the phase's instants in the flight's, each but its last where a
      ! phase follows, whose first instant is the same time; on finer
@@ -682,8 +751,12 @@ program satellite_dynamics
         x(k, :) = xs((i - 1) * refine + 1, :)
         e(k) = es((i - 1) * refine + 1)
         p(k) = ps((i - 1) * refine + 1)
+        ws(k) = ss((i - 1) * refine + 1)
      end do
-     deallocate(es, ps, xs)
+     ! the supply the next phase continues from
+     supply % before = ss(mf)
+     if (j == phases) ws(n) = ss(mf)
+     deallocate(es, ps, xs, ss)
   end do
 
   ! the work of the load, the trapezoids of its power, in each phase
@@ -703,6 +776,8 @@ program satellite_dynamics
      call link % put('speed', x(k, 15))
      call link % put('energy', e(k))
      call link % put('power', p(k))
+     call link % put('supplied', ws(k))
+     call link % put('defect', e(k) - e(1) - ws(k) + departed(k))
      if (size(craft % wheels) > 0) call link % put('wheel_speeds', x(k, 16:18) * 30.0_dp / pi)
      if (phases > 1) then
         call link % put('work', sampled(k, 1))
@@ -718,6 +793,19 @@ program satellite_dynamics
   call link % put('energy_change', e(n) - e(1))
   call link % put('work', work)
   call link % put('largest_difference', maxval(abs(e - e(1) - sampled(:, 1) + departed)))
+  ! the work-energy theorem of the solution: E(t) - E(0) = W(t) - D(t),
+  ! W the supply the march integrated, its largest defect, and the
+  ! scales it is judged against, the energy's rounding and the supply's
+  ! gross work
+  call link % put('supplied', ws(n))
+  call link % put('theorem_defect', supply % defect(e, ws, departed))
+  call link % put('energy_rounding', supply % rounding(e))
+  call link % put('gross_supply', sum(abs(p(2:) + p(:n - 1)) / 2.0_dp * (times(2:) - times(:n - 1))))
+  ! the scheme's label: its power, mean and largest, beside the supply's
+  call supply % scheme_power(e, ws, departed, times, scheme_mean, scheme_largest)
+  call link % put('scheme_power', scheme_mean)
+  call link % put('scheme_power_largest', scheme_largest)
+  call link % put('supply_power_largest', maxval(abs(p)))
   if (phases > 1) call link % put('departed', departed(n))
   call link % send()
   call link % close()
@@ -729,6 +817,11 @@ program satellite_dynamics
   end do
   print '(a, 2es14.6, a, es10.2)', 'energy change and work of the load (J):', e(n) - e(1), work, &
        & '   largest difference', maxval(abs(e - e(1) - sampled(:, 1) + departed))
+  print '(a, es10.2, a, es10.2, a)', 'the work-energy theorem, E(t) - E(0) = W(t) - D(t), of the march''s own supply: &
+       &largest defect ', supply % defect(e, ws, departed), ' J, the energy''s rounding ', supply % rounding(e), ' J'
+  print '(a, a, i0, a, es10.2, a, es10.2, a, es10.2, a)', 'the scheme''s power, ', trim(setup % word('scheme')), &
+       & setup % whole('order'), ': mean ', scheme_mean, ' W, largest ', scheme_largest, &
+       & ' W; the supply''s largest ', maxval(abs(p)), ' W'
   if (phases > 1) print '(a, es14.6)', 'energy departed with the parts lost (J):', departed(n)
   if (size(craft % wheels) > 0) then
      if (maxval(abs(x(:, 16:18))) * 30.0_dp / pi > setup % number('wheel_limit')) &
@@ -737,6 +830,40 @@ program satellite_dynamics
   end if
 
 contains
+
+  ! The chain of a phase's march, stated for its first instants and
+  ! extended to its count: dirk(2) on the first instant, which takes no
+  ! step; a DIRK of the scheme's order on each step until the family has
+  ! the instants it reads; then the family
+  function marched_chain(scheme, order) result(march)
+    character(len=*), intent(in) :: scheme
+    integer         , intent(in) :: order
+    type(chain) :: march
+    type(family) :: f, start
+    type(family), allocatable :: blocks(:)
+    integer :: k, depth
+    select case (trim(scheme))
+    case ('bdf')
+       f = bdf(order)
+    case ('adams')
+       if (order > 2) error stop 'satellite_dynamics: adams above order 2 met a singular block in every flight &
+            &tried, idle and under load: choose adams 1 or 2, bdf or dirk'
+       f = adams(order)
+    case default
+       if (order < 2 .or. order > 4) error stop 'satellite_dynamics: a dirk scheme is of order 2, 3 or 4'
+       march = chain([dirk(2), dirk(order)], from=[1, 2])
+       return
+    end select
+    start = dirk(min(4, max(2, order)))
+    depth = f % history_depth(1)
+    allocate(blocks(depth + 1))
+    blocks(1) = dirk(2)
+    do k = 2, depth
+       blocks(k) = start
+    end do
+    blocks(depth + 1) = f
+    march = chain(blocks, from=[(k, k = 1, depth + 1)])
+  end function marched_chain
 
   ! THE STATEMENT of the flight on a manifold: the spacecraft's bus a
   ! body in the planet's gravity, its centre of mass in the placing of
@@ -754,23 +881,33 @@ contains
   ! its multiplier. The load's unknowns and the load they equal are
   ! returned, to check their laws on the solution, and the motors'
   ! torques, for their power.
-  subroutine state(omega, domega, flight, b, wheels, airspeed, turning, motors, L, unknowns, stated, angles)
+  !
+  ! One body (A): no wheel is a body. Each wheel's angular momentum
+  ! about its axis e, absolute, is h = h_0 + P(t) - P(t_a), P its motor's
+  ! impulse, since nothing else turns a symmetric wheel about its axis;
+  ! the bus, of the inertia less the wheels' axial moments, then bears
+  ! the moment -tau e - omega x h e in its axes, the motor's reaction and
+  ! the turning of h with it, which B's hinges bear as reactions.
+  ! The momenta are returned, for the wheels' speeds and their energy.
+  subroutine state(omega, domega, flight, b, wheels, airspeed, turning, motors, momenta, supply_power, L, &
+       &           unknowns, stated, angles)
     type(continuous_manifold)  , intent(inout) :: omega
     type(continuous_manifold)  , intent(in)    :: domega
     type(mechanism)            , intent(out)   :: flight
     type(rigid_body)           , intent(out)   :: b, wheels(3)
-    type(continuous_field)     , intent(out)   :: airspeed(3), turning(3), motors(3)
+    type(continuous_field)     , intent(out)   :: airspeed(3), turning(3), motors(3), momenta(3), supply_power
     type(continuous_lagrangian), intent(out)   :: L
     type(continuous_field)     , intent(out)   :: unknowns(6), stated(6)
     type(continuous_field)     , intent(in), optional :: angles(3)
     type(continuous_field) :: coordinates(7, 4), velocities(7, 4)
     type(continuous_field) :: t, controls(4), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
-    type(continuous_field) :: place(3), relative(3), sigma, zero(3), torque(3), against(3), storm
+    type(continuous_field) :: place(3), relative(3), sigma, zero(3), torque(3), against(3), storm, w_start(3), gyro(3)
     type(continuous_residual) :: load_laws, start_laws
-    type(continuous_field)    :: lambda_load, lambda_start
+    type(continuous_field)    :: lambda_load, lambda_start, spun(3)
     type(control_pulse) :: pulses(4), turns(3)
     type(body_load) :: q
     real(dp), allocatable :: rise(:,:)
+    real(dp) :: whole(3,3)
     integer :: i, k
 
     t = omega % coordinate('t')
@@ -786,10 +923,21 @@ contains
     ! the bus at its centre of mass in the placing, and each wheel at its
     ! centre on a revolute joint to the bus about its axis, every body
     ! continued from the motion resumed
+    ! one body: the planet's gravity reads the whole inertia, the wheels'
+    ! axial moments with it, which the bus's own leaves to their momenta
     flight = mechanism(t, planet=planet)
+    whole = craft % inertia()
+    if (craft % bodies == ONE_BODY) then
+       do k = 1, size(craft % wheels)
+          do i = 1, 3
+             whole(:, i) = whole(:, i) + craft % wheels(k) % axial * craft % wheels(k) % axis &
+                  &                     * craft % wheels(k) % axis(i)
+          end do
+       end do
+    end if
     call flight % body(omega, b, 'spacecraft', placing + craft % centre(), craft % mass(), craft % inertia(), &
-         & velocity=resumed_rates(1:3, 1))
-    do k = 1, size(craft % wheels)
+         & velocity=resumed_rates(1:3, 1), spread=whole)
+    do k = 1, bodies - 1
        associate (wheel => craft % wheels(k))
          call flight % body(omega, wheels(k), wheel % name, placing + wheel % place, wheel % mass, &
               & wheel % inertia(), velocity=resumed_rates(1:3, 1 + k), spread=wheel % spread())
@@ -798,15 +946,15 @@ contains
        end associate
     end do
     call flight % resume(b, resumed(:, 1), resumed_rates(:, 1), at=ta)
-    do k = 1, size(craft % wheels)
+    do k = 1, bodies - 1
        call flight % resume(wheels(k), resumed(:, 1 + k), resumed_rates(:, 1 + k), at=ta)
     end do
     ! or, for the trim, every body from the start the angles state, the
     ! guess the start along the local vertical
     if (present(angles)) then
-       call designed_start(angles, t, coordinates, velocities)
+       call designed_start(angles, t, coordinates, velocities, w_start)
        call flight % resume(b, coordinates(:, 1), velocities(:, 1))
-       do k = 1, size(craft % wheels)
+       do k = 1, bodies - 1
           call flight % resume(wheels(k), coordinates(:, 1 + k), velocities(:, 1 + k))
        end do
     end if
@@ -870,17 +1018,55 @@ contains
     turns(3) = control_pulse(setup % points('wheel_z'))
     zero = 0.0_dp * t
     motors = zero
+    momenta = zero
     do k = 1, size(craft % wheels)
        associate (wheel => craft % wheels(k))
          if (.not. wheel % failed) motors(k) = turns(k) % value(at=t)
+         if (craft % bodies == RIGID_PARTS) then
+            do i = 1, 3
+               torque(i)  = wheel % axis(i) * motors(k)
+               against(i) = (-wheel % axis(i)) * motors(k)
+            end do
+            L = L + flight % virtual_work(omega, wheels(k), zero, torque) &
+                 & + flight % virtual_work(omega, b, zero, against)
+            cycle
+         end if
+         ! one body: h = h_0 + P(t) - P(t_a), h_0 the momentum at the
+         ! phase's start, or for the trim the start's, I_a (s + e . omega)
+         momenta(k) = 0.0_dp * t + initial_momenta(k)
+         if (present(angles)) momenta(k) = wheel % axial * (speeds(k) + wheel % axis(1) * w_start(1) &
+              &                            + wheel % axis(2) * w_start(2) + wheel % axis(3) * w_start(3))
+         if (.not. wheel % failed) momenta(k) = momenta(k) + turns(k) % impulse(at=t) &
+              &                                   - turns(k) % impulse_until(ta)
          do i = 1, 3
-            torque(i)  = wheel % axis(i) * motors(k)
-            against(i) = (-wheel % axis(i)) * motors(k)
+            torque(i) = momenta(k) * wheel % axis(i)
          end do
-         L = L + flight % virtual_work(omega, wheels(k), zero, torque) &
-              & + flight % virtual_work(omega, b, zero, against)
+         gyro = cross_fields(w, torque)
+         do i = 1, 3
+            gyro(i) = (-wheel % axis(i)) * motors(k) - gyro(i)
+         end do
+         L = L + flight % virtual_work(omega, b, zero, gyro)
        end associate
     end do
+
+    ! THE SUPPLY's power, of everything outside the unknowns' energy -
+    ! the load and the motors, by virtual work - and of the wheels' spin
+    ! that the bodies' energy leaves out: at B the scaled part,
+    ! (k - 1) tau a, a the equivalent's spin; at A, tau h / I_a. Its
+    ! integral W is an unknown of the march (energy_supply)
+    supply_power = 1.0_dp * flight % power
+    do k = 1, size(craft % wheels)
+       associate (wheel => craft % wheels(k))
+         if (craft % bodies == RIGID_PARTS) then
+            spun = wheels(k) % angular_velocity()
+            supply_power = supply_power + (wheel % scale - 1.0_dp) * motors(k) &
+                 &          * (wheel % axis(1) * spun(1) + wheel % axis(2) * spun(2) + wheel % axis(3) * spun(3))
+         else
+            supply_power = supply_power + (1.0_dp / wheel % axial) * motors(k) * momenta(k)
+         end if
+       end associate
+    end do
+    L = L + supply % lagrangian(omega, domega, supply_power)
   end subroutine state
 
   ! THE START at the attitude turned from the local vertical by the
@@ -942,9 +1128,10 @@ contains
   ! bus's those of the local vertical times the turn's, its angular
   ! velocity the local vertical's turned back, and each wheel's motion
   ! with it; the coordinates and their velocities of every body
-  subroutine designed_start(angles, t, coordinates, velocities)
+  subroutine designed_start(angles, t, coordinates, velocities, rates)
     type(continuous_field), intent(in)  :: angles(3), t
     type(continuous_field), intent(out) :: coordinates(7, 4), velocities(7, 4)
+    type(continuous_field), intent(out), optional :: rates(3)
     type(continuous_field) :: turn(4), q(4), w(3), spun(3), along, zero
     real(dp) :: arm(3), axis(3)
     integer  :: i, k
@@ -959,6 +1146,7 @@ contains
     end do
     coordinates(4:7, 1) = q
     velocities(4:7, 1)  = rates_of_parameters(q, w)
+    if (present(rates)) rates = w
     do k = 1, size(craft % wheels)
        associate (wheel => craft % wheels(k))
          arm  = wheel % place - craft % centre()
@@ -1073,7 +1261,7 @@ contains
     type(continuous_manifold), intent(in) :: omega
     type(continuous_field)   , intent(in) :: t
     type(discrete_field) :: guess
-    type(continuous_field) :: fields(12), motion
+    type(continuous_field) :: fields(13), motion
     real(dp) :: rotation(3,3), place(3), relative(3), speed(3), turn(3)
     integer :: i
     rotation = rotation_of(resumed(4:7, 1))
@@ -1088,6 +1276,7 @@ contains
        fields(4 * (i - 1) + 3) = 0.0_dp * t
        fields(4 * (i - 1) + 4) = 0.0_dp * t
     end do
+    fields(13) = 0.0_dp * t + supply % before
     motion = continuous_field(omega, [flight % guess, fields])
     guess  = motion % discretize(omega_h)
   end function motion_estimate

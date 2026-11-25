@@ -6,7 +6,7 @@
 #=====================================================================#
 
 MODULES  =
-PROGRAMS = dirk_coefficients taylor_green_study van_der_pol_continuous_adjoint pairing_and_stationarity \
+PROGRAMS = dirk_coefficients taylor_green_study van_der_pol_continuous_adjoint pairing_and_stationarity march_estimates \
            van_der_pol_study van_der_pol_design_audit euler_bernoulli_beam_grid heat_conduction_study
 CLEAN_FILES = run *.vtu gmsh.log
 

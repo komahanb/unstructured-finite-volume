@@ -19,6 +19,12 @@
 #                        discrete multiplier, returned over the measure
 #                        of its row, the field lambda at order 2 on
 #                        graded instants
+#   march_estimates      the restart law: a solution given back with its
+#                        values at the nodes (node_value) is met by
+#                        every block within one Newton step under
+#                        dirk(2), dirk(3) and dirk(4); without them, or
+#                        from the rest, one step does not meet it; a
+#                        continued march refuses them, loudly
 #   van_der_pol_study    the Van der Pol case of the graph time
 #                        integrators paper: its Table 4 to degree four
 #                        at h = 0.02, and its three-window chain
@@ -69,6 +75,12 @@ echo "== van_der_pol_continuous_adjoint"
 ./van_der_pol_continuous_adjoint
 echo "== pairing_and_stationarity"
 ./pairing_and_stationarity
+echo "== march_estimates"
+./march_estimates
+if ./march_estimates continued > refusal.out 2>&1; then echo " FAIL : 'continued' accepted the values at the nodes"; exit 1; fi
+grep -q "a march that is not continued" refusal.out && echo " PASS : 'continued' with values at the nodes is refused, loudly" \
+    || { cat refusal.out; exit 1; }
+rm -f refusal.out
 echo "== van_der_pol_study"
 ./van_der_pol_study
 echo "== van_der_pol_design_audit"

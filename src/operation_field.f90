@@ -324,6 +324,13 @@ module operation_field
      integer                              :: along = 0
      type(expression)       , allocatable :: rule
      real(dp)               , allocatable :: node_jet(:,:,:)
+     ! the values of the fields at the nodes, in field order as value
+     ! is at the points: node_value(n, f) of field f at node n, the
+     ! nodes in the order a solution writes them, the points first, at
+     ! node_position(:, n). An estimate that gives them begins the
+     ! stages of a family that marches by stages from them, the stages'
+     ! other components as the march begins them
+     real(dp)               , allocatable :: node_value(:,:)
      ! the layout of the nodes' jets where it is not the rule's: under
      ! a projection on the cells, the flux's, with the derivatives
      ! along space its basis forms at the quadrature points
@@ -379,6 +386,7 @@ module operation_field
      procedure :: num_points     => discrete_num_points
      procedure :: num_components => discrete_num_components
      procedure :: instant        => discrete_instant
+     procedure :: node_values    => discrete_node_values
 
      procedure, private, non_overridable :: jet_expansion
      procedure, private, non_overridable :: stored_component
@@ -2719,6 +2727,36 @@ contains
   !===================================================================!
   ! Returns the instant of point p: its first coordinate, time on a
   ! manifold of time, at the points the field was solved on
+  !===================================================================!
+  ! Returns the values of the fields at the nodes of a solution, in
+  ! field order, the nodes in its order, the points first: the
+  ! node_value an estimate gives to begin the stages of a march from
+  ! them. Invalid input: a field without nodes.
+  !
+  !      values(n, f)    the value of field f at node n
+  !===================================================================!
+
+  function discrete_node_values(this) result(values)
+
+    class(discrete_field), intent(in) :: this
+    real(dp), allocatable             :: values(:,:)
+
+    integer :: f
+
+    if (.not. allocated(this % node_jet)) then
+       error stop 'operation_field: the values at the nodes are those of a solution, which stores its nodes'
+    end if
+    allocate(values(size(this % node_jet, 2), size(this % value, 2)))
+    do f = 1, size(this % value, 2)
+       if (allocated(this % node_rule)) then
+          values(:, f) = this % node_jet(this % node_rule % offset_of_field(f) + 1, :, 1)
+       else
+          values(:, f) = this % node_jet(this % rule % offset_of_field(f) + 1, :, 1)
+       end if
+    end do
+
+  end function discrete_node_values
+
   !===================================================================!
 
   pure real(dp) function discrete_instant(this, p)

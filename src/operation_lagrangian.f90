@@ -305,6 +305,10 @@ module operation_lagrangian
      character(len=32), allocatable :: names(:)
      integer          , allocatable :: slot(:), stage_node(:,:,:)
      integer                        :: nm = 0
+     ! whether the estimate gave the values at the stages, from which
+     ! the forward march begins them in place of the values of each
+     ! step's first instant
+     logical                        :: stages_given = .false.
      ! the Lagrangian's differential at the nodes
      real(dp)         , allocatable :: gradient(:,:,:), partial(:,:)
      ! in every column, the share of the objective and of each functional
@@ -5828,7 +5832,8 @@ contains
     call this % begun(estimates, state)
     select type (state)
     type is (chain_state)
-       call this % wavefront_expansion(state % rows_along, state % tuple, state % stages, by=by)
+       call this % wavefront_expansion(state % rows_along, state % tuple, state % stages, by=by, &
+            & given_stages=state % stages_given)
     end select
     call this % march_solution(state, solutions)
     if (.not. this % with_adjoint) return
@@ -6277,6 +6282,10 @@ contains
     type(chain_state), allocatable :: march
     integer                        :: stride, nf, ncells, ninst, ncol, top, b, k, c, f
     character(len=250)             :: message
+    integer , allocatable          :: step_end(:), weighed(:), stage_of(:)
+    real(dp), allocatable          :: measure(:), rate(:,:)
+    integer                        :: nn, l, first, last, depth
+    real(dp)                       :: h, t_stage
 
     if (allocated(this % parts)) then
        call this % joined_begun(estimates, state)
@@ -6318,6 +6327,52 @@ contains
        allocate(march % stages(stride, ncells, top, ninst, 0:ncol - 1), source=0.0_dp)
     else
        allocate(march % stages(stride, 1, 1, 1, 0:ncol - 1), source=0.0_dp)
+    end if
+    ! an estimate that gives the values at the nodes of the families'
+    ! stages, in the order a solution of this discretization writes
+    ! them (the points, then block by block each stage of each step at
+    ! every cell), begins the stages' values from them; their other
+    ! components the march begins as it does without them, at each
+    ! block (block_rows)
+    if (this % with_chain .and. allocated(estimates(1) % node_value)) then
+       if (this % continued) error stop 'operation_lagrangian: the values an estimate gives at its nodes begin &
+            &a march that is not continued; a continued march extrapolates its history in their place'
+       if (allocated(this % elements)) then
+          if (this % elements % num_coefficients() > 1) error stop 'operation_lagrangian: the values an &
+               &estimate gives at its nodes begin a march of laws at the points; a law projected on the cells &
+               &completes its estimate from the law (completed_estimate)'
+       end if
+       if (size(estimates(1) % node_value, 2) /= nf) error stop 'operation_lagrangian: the estimate gives &
+            &the values at its nodes of one field per unknown'
+       if (.not. allocated(estimates(1) % node_position)) error stop 'operation_lagrangian: the estimate &
+            &gives the position of each node it gives a value at'
+       if (size(estimates(1) % node_position, 2) /= size(estimates(1) % node_value, 1)) error stop &
+            & 'operation_lagrangian: the estimate gives the position of each node it gives a value at'
+       if (size(estimates(1) % node_value, 1) > ninst * ncells) then
+          nn = ninst * ncells
+          do b = 1, this % schemes % num_blocks()
+             if (.not. marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, nf) + 1)) cycle
+             call this % block_quadrature(b, step_end, weighed, stage_of, measure, rate)
+             do l = 1, size(measure)
+                h = this % points % step(step_end(l))
+                t_stage = this % points % instant(step_end(l) - 1) &
+                     &    + this % schemes % scheme(b) % stage_abscissa(stage_of(l)) * h
+                do c = 1, ncells
+                   nn = nn + 1
+                   if (nn > size(estimates(1) % node_value, 1)) error stop 'operation_lagrangian: the estimate &
+                        &gives fewer stage nodes than this discretization''s families have'
+                   if (abs(estimates(1) % node_position(1, nn) - t_stage) > 1.0e-9_dp * max(1.0_dp, abs(h))) &
+                        & error stop 'operation_lagrangian: the estimate''s stage nodes are not at this &
+                        &discretization''s stages'
+                   do f = 1, nf
+                      march % stages(this % rule % offset_of_field(f) + 1, c, stage_of(l), step_end(l), 0) = &
+                           & estimates(1) % node_value(nn, f)
+                   end do
+                end do
+             end do
+          end do
+          march % stages_given = .true.
+       end if
     end if
     march % rows_along = this % space_rows()
     call move_alloc(march, state)
@@ -6367,7 +6422,8 @@ contains
           end if
           if (.not. allocated(state % loads)) allocate(state % loads(this % schemes % num_blocks()))
           call this % block_rows(this % schemes % scheme(b), first, last, depth, state % rows_along, origin, &
-               & state % tuple(:, :, :, 0), state % stages(:, :, :, :, 0), reversed, blk, loads=state % loads(b))
+               & state % tuple(:, :, :, 0), state % stages(:, :, :, :, 0), reversed, blk, loads=state % loads(b), &
+               & given_stages=state % stages_given)
           if (met) blk % q = completed
           if (this % continued .and. depth > 0 .and. .not. reversed) then
              stride    = this % rule % num_components()
@@ -6742,6 +6798,10 @@ contains
     if (size(estimates) /= size(this % parts)) then
        error stop 'operation_lagrangian: a join reads one estimate on the manifold of each of its parts'
     end if
+    do p = 1, size(estimates)
+       if (allocated(estimates(p) % node_value)) error stop 'operation_lagrangian: a join begins its parts &
+            &from their estimates'' values at the points alone, not from values at their nodes'
+    end do
     allocate(march)
     allocate(march % part(size(this % parts)), march % block(size(this % parts)))
     do p = 1, size(this % parts)
@@ -8654,6 +8714,9 @@ contains
     logical               :: solves, reverses
     real(dp), allocatable :: sums(:)
 
+    if (allocated(estimate % node_value)) error stop 'operation_lagrangian: a march over checkpoints or &
+         &snapshots begins from the estimate''s values at the points alone, not from values at its nodes'
+
     stride = this % rule % num_components()
     nf     = this % manifold % num_unknowns
     ncells = this % points % num_cells()
@@ -9512,7 +9575,7 @@ contains
   !===================================================================!
 
   subroutine block_rows(this, scheme, first, last, depth, rows_along, lb, tuple, stages, solved_stages, blk, supplied, &
-       & num_supplied, loads)
+       & num_supplied, loads, given_stages)
 
     class(discretization)     , intent(in)  :: this
     type(family)              , intent(in)  :: scheme
@@ -9525,6 +9588,7 @@ contains
     logical                   , intent(in), optional :: supplied
     integer                   , intent(out), optional :: num_supplied
     type(block_loads)         , intent(inout), optional :: loads
+    logical                   , intent(in), optional :: given_stages
 
     integer , allocatable         :: at(:), instant_moment(:), primary(:), cross(:,:), stated(:,:)
     real(dp), allocatable         :: design_values(:)
@@ -10187,6 +10251,15 @@ contains
              do c = 1, ncells
                 p = block_graph % vertex_of(stage_moment(k, i), c)
                 blk % q(at(p) + 1:at(p) + stride) = tuple(:, c, first + k - 1)
+                ! the values the estimate gave at the stage
+                if (present(given_stages)) then
+                   if (given_stages) then
+                      do f = 1, nf
+                         blk % q(at(p) + this % rule % offset_of_field(f) + 1) = &
+                              & stages(this % rule % offset_of_field(f) + 1, c, i, first + k)
+                      end do
+                   end if
+                end if
              end do
           end do
        end do
@@ -10446,7 +10519,8 @@ contains
   ! solved as one system of rows
   !===================================================================!
 
-  subroutine solve_block(this, scheme, first, last, depth, rows_along, lb, tuple, stages, expand, converged, by)
+  subroutine solve_block(this, scheme, first, last, depth, rows_along, lb, tuple, stages, expand, converged, by, &
+       & given_stages)
     type(discrete_minimizer)  , intent(in), optional  :: by
 
     class(discretization)     , intent(in)            :: this
@@ -10457,6 +10531,7 @@ contains
     real(dp)                  , intent(inout)         :: tuple(:,:,lb % instant:,0:), stages(:,:,:,lb % stage:,0:)
     logical                   , intent(in), optional  :: expand
     logical                   , intent(out), optional :: converged
+    logical                   , intent(in), optional  :: given_stages
 
     type(chain_block)     :: blk
     real(dp), allocatable :: predicted(:,:), completed(:)
@@ -10479,7 +10554,7 @@ contains
             & stages(:, :, :, :, 0), completed, met, by=by)
     end if
     call this % block_rows(scheme, first, last, depth, rows_along, lb, tuple(:, :, :, 0), stages(:, :, :, :, 0), &
-         & .false., blk)
+         & .false., blk, given_stages=given_stages)
     if (met) blk % q = completed
     if (this % continued .and. depth > 0) then
        associate (stride => this % rule % num_components())
@@ -10727,12 +10802,13 @@ contains
   !      image 3              b1   b2         order 2
   !===================================================================!
 
-  subroutine wavefront_expansion(this, rows_along, tuple, stages, by)
+  subroutine wavefront_expansion(this, rows_along, tuple, stages, by, given_stages)
     type(discrete_minimizer)  , intent(in), optional :: by
 
     class(discretization)     , intent(in)           :: this
     type(stencil)             , intent(in)           :: rows_along(:,:)
     real(dp)                  , intent(inout)        :: tuple(:,:,:,0:), stages(:,:,:,:,0:)
+    logical                   , intent(in), optional :: given_stages
 
     real(dp), allocatable :: tuple_co(:,:,:,:)[:], stages_co(:,:,:,:,:)[:]
     type(chain_block)     :: blk
@@ -10756,7 +10832,8 @@ contains
          end if
          if (m == 0) then
             ! the state, published to the image of order one
-            call this % solve_block(scheme, first, last, depth, rows_along, origin, tuple, stages, expand=.false., by=by)
+            call this % solve_block(scheme, first, last, depth, rows_along, origin, tuple, stages, expand=.false., by=by, &
+                 & given_stages=given_stages)
          else
             sync images(me - 1)
             do o = 0, m - 1

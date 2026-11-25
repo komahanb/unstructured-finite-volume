@@ -159,9 +159,10 @@ program satellite_dynamics
   use operation_field       , only : continuous_field, discrete_field, sqrt, exp, sin, cos, heaviside, integral, &
        &                             operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
-  use operation_family      , only : family, chain, START_BY_DIRK, START_BY_LOWER_ORDERS
+  use operation_family      , only : chain
   use multibody_dynamics    , only : rigid_body, mechanism, central_gravity, revolute
-  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply, ONE_BODY, RIGID_PARTS
+  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply, time_march, &
+       & ONE_BODY, RIGID_PARTS
   use orbiting_spacecraft   , only : spacecraft, solar_panel, reaction_wheel, CONTROL_TORQUE_X, CONTROL_TORQUE_Y, &
        &                             CONTROL_TORQUE_Z, CONTROL_THRUST
   use operation_newton      , only : newton
@@ -177,6 +178,7 @@ program satellite_dynamics
   type(downlink)              :: link
   type(spacecraft)            :: craft
   type(energy_supply)         :: supply
+  type(time_march)            :: march
   type(central_gravity)       :: planet
   type(continuous_manifold)   :: omega, domega
   type(discrete_manifold)     :: omega_h
@@ -334,15 +336,7 @@ program satellite_dynamics
   call setup % declare('duration', 'march', 5554.0_dp, 'the time flown, in s; one orbit at 400 km is 5554 s', &
        & low=0.0_dp, open_low=.true.)
   call setup % declare('steps', 'march', 200, 'the steps of the march', low=2)
-  call setup % declare('scheme', 'march', 'dirk', [character(len=5) :: 'dirk', 'bdf', 'adams'], 'the family &
-       &of each step: dirk, a diagonally implicit Runge-Kutta tableau; bdf, the backward differences; adams, &
-       &Adams-Moulton. A multistep family is started as start states. Results labels the scheme by its power, the energy the march creates or destroys &
-       &per second beside the power of the supply')
-  call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'how a &
-       &multistep scheme starts before it has the instants it reads: dirk, by the DIRK of its order (2 to 4); &
-       &lower_orders, by its own lower orders, each the highest the instants admit', applies='scheme=bdf|adams')
-  call setup % declare('order', 'march', 4, 'the order of accuracy of the scheme: 2 to 4 for dirk, 1 to 6 for &
-       &bdf, 1 or 2 for adams', low=1, high=6)
+  call march % declare(setup)
   call setup % receive('satellite_dynamics')
 
   ! the spacecraft: its panels and its bus from their control points,
@@ -424,12 +418,7 @@ program satellite_dynamics
   vertical(:, 3) = -outward
   placing = start - craft % centre()
   call start_at([0.0_dp, 0.0_dp, 0.0_dp])
-  if (trim(setup % word('scheme')) == 'adams' .and. setup % whole('order') > 2) error stop 'satellite_dynamics: &
-       &adams above order 2 is unstable on the algebraic laws (the joints, the norm, the load): its sigma has a &
-       &root of modulus 1.72 at order 3 and 2.37 at order 4, so their rounding grows that much a step; its &
-       &scheme''s power jumps and a block turns singular after some tens of steps. Choose adams 1 or 2, bdf or dirk'
-  families = chain(of=family(setup % word('scheme'), setup % whole('order')), &
-       &           start=merge(START_BY_DIRK, START_BY_LOWER_ORDERS, trim(setup % word('start')) == 'dirk'))
+  families = march % families(setup)
 
   ! THE TRIM, pointing at the Earth: the yaw, the pitch and the roll of
   ! the start at which nothing accelerates, each a coordinate of the
@@ -826,8 +815,8 @@ program satellite_dynamics
        & '   largest difference', maxval(abs(e - e(1) - sampled(:, 1) + departed))
   print '(a, es10.2, a, es10.2, a)', 'the work-energy theorem, E(t) - E(0) = W(t) - D(t), of the march''s own supply: &
        &largest defect ', supply % defect(e, ws, departed), ' J, the energy''s rounding ', supply % rounding(e), ' J'
-  print '(a, a, i0, a, es10.2, a, es10.2, a, es10.2, a)', 'the scheme''s power, ', trim(setup % word('scheme')), &
-       & setup % whole('order'), ': mean ', scheme_mean, ' W, largest ', scheme_largest, &
+  print '(a, a, a, es10.2, a, es10.2, a, es10.2, a)', 'the scheme''s power, ', march % name(setup), &
+       & ': mean ', scheme_mean, ' W, largest ', scheme_largest, &
        & ' W; the supply''s largest ', maxval(abs(p)), ' W'
   if (phases > 1) print '(a, es14.6)', 'energy departed with the parts lost (J):', departed(n)
   if (size(craft % wheels) > 0) then

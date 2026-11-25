@@ -66,10 +66,10 @@
 !
 !      E(t) - E(0) = int_0^t (F . v + M . omega) dt - E_departed(t).
 !
-! Each phase begins its march again, by dirk(2) and the scheme's start
-! (by default bdf(1) before bdf(2), entries scheme, start and order),
-! since its laws differ from those before it; a phase of one step is
-! cut short to its two instants.
+! Each phase begins its march again, by dirk(2) and then the scheme
+! (entries scheme, start and order, by default dirk(4)), since its
+! laws differ from those before it; a phase of one step is cut short
+! to its two instants.
 !
 ! THE MINIMIZER M_h: each instant a block, solved by Newton's method;
 ! the tying rows eliminated, the rest by a dense LU.
@@ -95,9 +95,9 @@ program flight_dynamics
   use operation_field       , only : continuous_field, discrete_field, sin, cos, heaviside, sqrt, integral, &
        &                             operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
-  use operation_family      , only : family, chain, START_BY_DIRK, START_BY_LOWER_ORDERS
+  use operation_family      , only : chain
   use multibody_dynamics    , only : rigid_body, mechanism
-  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply
+  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply, time_march
   use fixed_wing_aircraft   , only : aircraft, lifting_surface, CONTROL_ELEVATOR, CONTROL_AILERON, CONTROL_RUDDER
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
@@ -127,6 +127,7 @@ program flight_dynamics
   real(dp) :: resumed(7), resumed_rates(7), ended(7), rates_ended(7), datum(3), before, ta, tb, places(2)
   integer  :: phases, j, m
   type(energy_supply)   :: supply
+  type(time_march)      :: march
   real(dp) :: scheme_mean, scheme_largest
   real(dp) :: duration, work, scale, step, start(3), found(3), rates(3), trimmed(3)
   logical  :: converged
@@ -205,25 +206,11 @@ program flight_dynamics
        & least=1, most=3, whole=[(.false., k = 1, 4)])
   call setup % declare('duration', 'march', 60.0_dp, 'the time flown, in s', low=0.0_dp, open_low=.true.)
   call setup % declare('steps', 'march', 1200, 'the steps of the march', low=2)
-  call setup % declare('scheme', 'march', 'bdf', [character(len=5) :: 'dirk', 'bdf', 'adams'], 'the family &
-       &of each step: dirk, a diagonally implicit Runge-Kutta tableau; bdf, the backward differences; adams, &
-       &Adams-Moulton. A multistep family is started as start states. Results labels the scheme by its power, &
-       &the energy the march creates or destroys per second beside the power of the supply')
-  call setup % declare('start', 'march', 'lower_orders', [character(len=12) :: 'dirk', 'lower_orders'], 'how a &
-       &multistep scheme starts before it has the instants it reads: dirk, by the DIRK of its order (2 to 4); &
-       &lower_orders, by its own lower orders, each the highest the instants admit', applies='scheme=bdf|adams')
-  call setup % declare('order', 'march', 2, 'the order of accuracy of the scheme: 2 to 4 for dirk, 1 to 6 for &
-       &bdf, 1 or 2 for adams', low=1, high=6)
+  call march % declare(setup)
   call setup % receive('flight_dynamics')
-  if (trim(setup % word('scheme')) == 'adams' .and. setup % whole('order') > 2) error stop 'flight_dynamics: &
-       &adams above order 2 is unstable on the algebraic laws (the norm, the load): its sigma has a root of &
-       &modulus 1.72 at order 3 and 2.37 at order 4, so their rounding grows that much a step. Choose adams 1 or &
-       &2, bdf or dirk'
   ! the march's chain: dirk(2) on the first instant, the start, then the
-  ! scheme; by default bdf(2) after bdf(1), stated once for the trim
-  ! and every phase
-  families = chain(of=family(setup % word('scheme'), setup % whole('order')), &
-       &           start=merge(START_BY_DIRK, START_BY_LOWER_ORDERS, trim(setup % word('start')) == 'dirk'))
+  ! scheme, by default dirk(4); stated once for the trim and every phase
+  families = march % families(setup)
 
   ! the aircraft: its lifting surfaces and its fuselage from their
   ! control points, its point masses and its engine
@@ -541,8 +528,8 @@ program flight_dynamics
        & '   largest difference', maxval(abs(e - e(1) - sampled(:, 1) + departed))
   print '(a, es10.2, a, es10.2, a)', 'the work-energy theorem, E(t) - E(0) = W(t) - D(t), of the march''s own supply: &
        &largest defect ', supply % defect(e, ws, departed), ' J, the energy''s rounding ', supply % rounding(e), ' J'
-  print '(a, a, i0, a, es10.2, a, es10.2, a, es10.2, a)', 'the scheme''s power, ', trim(setup % word('scheme')), &
-       & setup % whole('order'), ': mean ', scheme_mean, ' W, largest ', scheme_largest, &
+  print '(a, a, a, es10.2, a, es10.2, a, es10.2, a)', 'the scheme''s power, ', march % name(setup), &
+       & ': mean ', scheme_mean, ' W, largest ', scheme_largest, &
        & ' W; the supply''s largest ', maxval(abs(p)), ' W'
   if (phases > 1) print '(a, es14.6)', 'energy departed with the parts lost (J):', departed(n)
 

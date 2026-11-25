@@ -135,11 +135,13 @@ module rigid_vehicle
   use operation_lagrangian       , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
   use operation_spline           , only : knot_vector, spline_patch
   use operation_reference_element, only : quadrature_rule, CELL_SEGMENT, CELL_QUADRANGLE
+  use operation_family           , only : family, chain, START_BY_DIRK, START_BY_LOWER_ORDERS
+  use telemetry_link             , only : command
 
   implicit none
 
   private
-  public :: vehicle, body_load, skin, sheet, control_pulse, incident_schedule, energy_supply
+  public :: vehicle, body_load, skin, sheet, control_pulse, incident_schedule, energy_supply, time_march
   public :: ONE_BODY, RIGID_PARTS
 
   real(dp), parameter :: pi = acos(-1.0_dp)
@@ -256,6 +258,20 @@ module rigid_vehicle
      procedure :: rounding   => supply_rounding
      procedure :: scheme_power
   end type energy_supply
+
+  ! THE MARCH OF A VEHICLE: the family of each step, chosen by the
+  ! entries scheme, start and order that the march declares on a
+  ! program's command, and the chain it builds from them, dirk(2) on the
+  ! first instant, a multistep family's start, then the family. So the
+  ! entries a page offers and the march a program flies are one choice,
+  ! stated once for every vehicle. Its name is the scheme and its order,
+  ! dirk4, by which the scheme's power is labelled.
+  type :: time_march
+   contains
+     procedure :: declare  => march_declare
+     procedure :: families => march_families
+     procedure :: name     => march_name
+  end type time_march
 
   interface incident_schedule
      module procedure schedule_of
@@ -931,5 +947,65 @@ contains
     mean = (d(n) - d(1)) / (times(n) - times(1))
     largest = maxval(abs(d(2:) - d(:n - 1)) / (times(2:) - times(:n - 1)))
   end subroutine scheme_power
+
+!===================================================================!
+  ! THE MARCH'S ENTRIES, declared on a program's command: scheme (dirk,
+  ! bdf, adams), start (dirk, lower_orders; for bdf and adams) and order,
+  ! by default dirk of order 4
+  !===================================================================!
+
+  subroutine march_declare(this, setup)
+    class(time_march), intent(in)    :: this
+    class(command)   , intent(inout) :: setup
+
+    call setup % declare('scheme', 'march', 'dirk', [character(len=5) :: 'dirk', 'bdf', 'adams'], 'the family &
+         &of each step: dirk, a diagonally implicit Runge-Kutta tableau; bdf, the backward differences; adams, &
+         &Adams-Moulton. A multistep family is started as start states. Results labels the scheme by its power, &
+         &the energy the march creates or destroys per second beside the power of the supply')
+    call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'how a &
+         &multistep scheme starts before it has the instants it reads: dirk, by the DIRK of its order (2 to 4); &
+         &lower_orders, by its own lower orders, each the highest the instants admit', applies='scheme=bdf|adams')
+    call setup % declare('order', 'march', 4, 'the order of accuracy of the scheme: 2 to 4 for dirk, 1 to 6 for &
+         &bdf, 1 or 2 for adams', low=1, high=6)
+
+  end subroutine march_declare
+
+  !===================================================================!
+  ! THE MARCH'S CHAIN from the entries received: dirk(2) on the first
+  ! instant, the start, then the family, stated for its first instants
+  ! and extended to any count. Adams above order 2 is refused: its
+  ! sigma has a root of modulus 1.72 at order 3 and 2.37 at order 4, so
+  ! the rounding of the algebraic laws grows that much a step
+  !===================================================================!
+
+  function march_families(this, setup) result(march)
+    class(time_march), intent(in) :: this
+    class(command)   , intent(in) :: setup
+    type(chain)                   :: march
+
+    if (trim(setup % word('scheme')) == 'adams' .and. setup % whole('order') > 2) error stop 'rigid_vehicle: &
+         &adams above order 2 is unstable on the algebraic laws (the joints, the norm, the load): its sigma has a &
+         &root of modulus 1.72 at order 3 and 2.37 at order 4, so their rounding grows that much a step; its &
+         &scheme''s power jumps and a block turns singular after some tens of steps. Choose adams 1 or 2, bdf or dirk'
+    march = chain(of=family(setup % word('scheme'), setup % whole('order')), &
+         &        start=merge(START_BY_DIRK, START_BY_LOWER_ORDERS, trim(setup % word('start')) == 'dirk'))
+
+  end function march_families
+
+  !===================================================================!
+  ! THE MARCH'S NAME, its scheme and its order, as dirk4
+  !===================================================================!
+
+  function march_name(this, setup) result(name)
+    class(time_march), intent(in)  :: this
+    class(command)   , intent(in)  :: setup
+    character(len=:) , allocatable :: name
+
+    character(len=12) :: order
+
+    write(order, '(i0)') setup % whole('order')
+    name = trim(setup % word('scheme')) // trim(order)
+
+  end function march_name
 
 end module rigid_vehicle

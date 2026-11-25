@@ -10,9 +10,10 @@
 
 vpath %.f90 ../flight-dynamics ../rotorcraft-dynamics ../../telemetry
 
-MODULES  = multibody_dynamics.o rigid_vehicle.o orbiting_spacecraft.o telemetry_link.o
+MODULES  = multibody_dynamics.o telemetry_link.o rigid_vehicle.o orbiting_spacecraft.o
 PROGRAMS = planet_gravity satellite_dynamics
 
 include ../../program.mk
 
 orbiting_spacecraft.o: rigid_vehicle.o
+rigid_vehicle.o: telemetry_link.o multibody_dynamics.o

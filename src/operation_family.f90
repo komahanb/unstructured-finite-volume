@@ -58,6 +58,7 @@ module operation_family
   public :: alexander_two_stage, alexander_three_stage, hairer_wanner_five_stage
   public :: slope_at_zero, integral_over_step
   public :: adams, bdf, dirk, chain, refinement
+  public :: blend, balanced
   public :: START_BY_DIRK, START_BY_LOWER_ORDERS
   public :: enrichment
 
@@ -75,7 +76,19 @@ module operation_family
      module procedure dirk_of_order
   end interface dirk
 
-  ! The family named by its scheme, dirk, bdf or adams, of an order
+  ! The blend of BDF families by weights summing to one, and the
+  ! balanced blend of an order: bdf(p) and bdf(p + 1) weighed so that
+  ! the loss of amplitude of the one cancels the gain of the other
+  interface blend
+     module procedure blended_family
+  end interface blend
+
+  interface balanced
+     module procedure balanced_family
+  end interface balanced
+
+  ! The family named by its scheme, dirk, bdf, balanced or adams, of an
+  ! order
   interface family
      module procedure family_of_scheme
   end interface family
@@ -137,7 +150,9 @@ module operation_family
   ! family, or beta and gamma of a Newmark family. Every unstaged
   ! family has one stage with weight one, so b = [1]. The order is read
   ! by the multistep geometries only; a one-step family stores one, its
-  ! history depth.
+  ! history depth. A blend of BDF families stores the weight of each
+  ! bdf(p), p = 1 .. order, its order the highest it reads; a single
+  ! BDF family stores none.
   !-------------------------------------------------------------------!
 
   type, extends(edge_function) :: family
@@ -148,6 +163,7 @@ module operation_family
      real(dp), private, allocatable :: b(:)
      real(dp), private              :: beta  = 0.0_dp
      real(dp), private              :: gamma = 0.0_dp
+     real(dp), private, allocatable :: weight(:)
 
    contains
 
@@ -237,6 +253,110 @@ contains
     this = create('bdf', FAMILY_BDF, order, reshape([1.0_dp], [1, 1]), [1.0_dp])
 
   end function bdf_family
+
+  !===================================================================!
+  ! Creates the blend of BDF families by weights: the derivative at
+  ! the instant ahead is the weighed sum of the derivatives the
+  ! families state there, over the instants the highest of them reads,
+  !
+  !      h q'_k = sum over p of w_p sum over j <= p of c_j^(p) q_(k-j),
+  !
+  ! c^(p) the slopes at zero of bdf(p). The weights sum to one, so that
+  ! a constant has no derivative and a line its slope; the order is
+  ! then the lowest of the families of nonzero weight. Invalid input: a
+  ! family that is not BDF, one weight per family wanting, the weights
+  ! not summing to one to their rounding, or a family named twice.
+  !
+  !      blend(of=[bdf(2), bdf(3)], by=[0.5_dp, 0.5_dp])
+  !      h q'_k = 5/3 q_k - 5/2 q_(k-1) + q_(k-2) - 1/6 q_(k-3)
+  !===================================================================!
+
+  function blended_family(of, by) result(this)
+
+    type(family), intent(in) :: of(:)
+    real(dp)    , intent(in) :: by(:)
+    type(family)             :: this
+
+    real(dp), allocatable :: weight(:)
+    integer               :: i, top
+    character(len=250)    :: message
+
+    if (size(of) < 1 .or. size(by) /= size(of)) then
+       write(message,'(a,i0,a,i0)') 'operation_family: a blend weighs each of its families once; families = ', &
+            & size(of), ', weights = ', size(by)
+       error stop trim(message)
+    end if
+    do i = 1, size(of)
+       if (of(i) % geometry /= FAMILY_BDF .or. allocated(of(i) % weight)) then
+          error stop 'operation_family: a blend is of BDF families, each of one order, whose rows derive the &
+               &derivative from the values alike'
+       end if
+    end do
+    if (abs(sum(by) - 1.0_dp) > real(size(by) + 1, dp) * epsilon(1.0_dp) * (sum(abs(by)) + 1.0_dp)) then
+       write(message,'(a,es24.16)') 'operation_family: the weights of a blend sum to one, so that a constant &
+            &has no derivative; their sum = ', sum(by)
+       error stop trim(message)
+    end if
+    top = maxval(of % order)
+    allocate(weight(top), source=0.0_dp)
+    do i = 1, size(of)
+       if (count(of % order == of(i) % order) > 1) then
+          write(message,'(a,i0,a)') 'operation_family: a blend names each family once; bdf(', of(i) % order, &
+               & ') is named twice'
+          error stop trim(message)
+       end if
+       weight(of(i) % order) = by(i)
+    end do
+    this = create('bdf', FAMILY_BDF, top, reshape([1.0_dp], [1, 1]), [1.0_dp])
+    this % weight = weight
+
+  end function blended_family
+
+  !===================================================================!
+  ! Creates the balanced blend of an even order p: bdf(p) and
+  ! bdf(p + 1) weighed so that the amplitude error of the one, on an
+  ! undamped oscillation y' = i w y, cancels the other's. On a step h
+  ! the amplitude of a step of bdf(2) falls short of one by
+  ! (wh)^4 / 4 (energy lost, a numerical damping), that of bdf(3) rises
+  ! above it by as much (energy gained); the half of each loses only
+  ! O((wh)^6), and the blend is A-stable: every root of its
+  ! characteristic polynomial lies within the unit circle on the whole
+  ! imaginary axis and the left half-plane, and tends to zero on a
+  ! stiff mode. At order four bdf(4) gains and bdf(5) loses, and the
+  ! blend of a third and two thirds is left with a gain of O((wh)^8):
+  ! its principal root lies just outside the unit circle on the
+  ! imaginary axis, so that it creates energy on an oscillation, if
+  ! little, and it is only A(61 degrees)-stable. An odd order has no
+  ! balance: the amplitude error of bdf(p + 1) is of a higher power
+  ! than that of bdf(p).
+  !
+  !      balanced(2)    bdf(2) / 2 + bdf(3) / 2
+  !      balanced(4)    bdf(4) / 3 + 2 bdf(5) / 3
+  !
+  !      amplitude error |r| - 1 at wh = 0.05     bdf(2)        -1.6e-6
+  !                                               balanced(2)   -1.3e-9
+  !                                               balanced(4)   +8.1e-12
+  !===================================================================!
+
+  function balanced_family(order) result(this)
+
+    integer, intent(in) :: order
+    type(family)        :: this
+
+    character(len=250) :: message
+
+    select case (order)
+    case (2)
+       this = blended_family([bdf_family(2), bdf_family(3)], by=[0.5_dp, 0.5_dp])
+    case (4)
+       this = blended_family([bdf_family(4), bdf_family(5)], by=[1.0_dp / 3.0_dp, 2.0_dp / 3.0_dp])
+    case default
+       write(message,'(a,i0)') 'operation_family: a balanced blend is of order 2 or 4; an odd order has no &
+            &balance and bdf(7) is not zero-stable; order = ', order
+       error stop trim(message)
+    end select
+
+  end function balanced_family
 
   !===================================================================!
   ! Creates the diagonally implicit Runge-Kutta family of a tableau:
@@ -353,18 +473,26 @@ contains
   end function family_history_depth
 
   !===================================================================!
-  ! Returns the order of accuracy: p of adams(p) and bdf(p), the order
-  ! of a tableau by its order conditions, for Newmark two at
-  ! gamma = 1/2 and one otherwise
+  ! Returns the order of accuracy: p of adams(p) and bdf(p), the lowest
+  ! order of nonzero weight of a blend, the order of a tableau by its
+  ! order conditions, for Newmark two at gamma = 1/2 and one otherwise
   !===================================================================!
 
   pure integer function family_accuracy(this)
 
     class(family), intent(in) :: this
 
+    integer :: p
+
     select case (this % geometry)
     case (FAMILY_ADAMS, FAMILY_BDF)
        family_accuracy = this % order
+       if (allocated(this % weight)) then
+          do p = 1, size(this % weight)
+             if (this % weight(p) /= 0.0_dp) exit
+          end do
+          family_accuracy = p
+       end if
     case (FAMILY_DIRK)
        family_accuracy = this % tableau_order()
     case default
@@ -378,7 +506,7 @@ contains
   ! family is known to march stably: 1 + sqrt(2) for bdf(2),
   ! Grigorieff's sufficient condition for zero-stability on variable
   ! steps; no bound, the largest number, for a family of one step, and
-  ! none stated here for another multistep family
+  ! none stated here for another multistep family or a blend
   !===================================================================!
 
   pure real(dp) function family_step_ratio_bound(this)
@@ -386,7 +514,8 @@ contains
     class(family), intent(in) :: this
 
     family_step_ratio_bound = huge(1.0_dp)
-    if (this % geometry == FAMILY_BDF .and. this % order == 2) family_step_ratio_bound = 1.0_dp + sqrt(2.0_dp)
+    if (this % geometry == FAMILY_BDF .and. this % order == 2 .and. .not. allocated(this % weight)) &
+         & family_step_ratio_bound = 1.0_dp + sqrt(2.0_dp)
 
   end function family_step_ratio_bound
 
@@ -723,7 +852,8 @@ contains
   ! offset beyond the order stops the program.
   !
   !      adams(p)    1 at offset 1; the quadrature weight of offset i
-  !      bdf(p)      the slope at zero of the basis of offset j
+  !      bdf(p)      the slope at zero of the basis of offset j; of a
+  !                  blend, the weighed slopes of its families
   !      newmark     1, 1/2 - beta, beta, 1 - gamma, gamma as in its rows
   !      dirk        1 from the instant behind; a_ij from a stage
   !===================================================================!
@@ -768,7 +898,17 @@ contains
           error stop 'operation_family: this source does not name the degree below the one determined'
        end if
        if (j > this % order) error stop 'operation_family: this BDF row reaches beyond p instants'
-       c = slope_at_zero(nodes(dt, head, this % order + 1), j)
+       if (allocated(this % weight)) then
+          ! the blend: the weighed slopes of the families that read
+          ! offset j
+          c = derivative_terms(0.0_dp, dt(head))
+          do s = max(j, 1), size(this % weight)
+             if (this % weight(s) == 0.0_dp) cycle
+             c = c + this % weight(s) * slope_at_zero(nodes(dt, head, s + 1), j)
+          end do
+       else
+          c = slope_at_zero(nodes(dt, head, this % order + 1), j)
+       end if
 
     case (FAMILY_NEWMARK)
        if (head_degree < 0 .or. head_degree > 1) then
@@ -1089,8 +1229,8 @@ contains
   end function create_chain
 
   !===================================================================!
-  ! Creates the family of a scheme by its name, dirk, bdf or adams, and
-  ! its order. Invalid input: another name, which stops the program, or
+  ! Creates the family of a scheme by its name, dirk, bdf, balanced or
+  ! adams, and its order. Invalid input: another name, which stops the program, or
   ! an order its constructor refuses.
   !===================================================================!
 
@@ -1105,10 +1245,12 @@ contains
        this = dirk(order)
     case ('bdf')
        this = bdf(order)
+    case ('balanced')
+       this = balanced(order)
     case ('adams')
        this = adams(order)
     case default
-       error stop 'operation_family: a scheme is named dirk, bdf or adams; scheme = ' // trim(scheme)
+       error stop 'operation_family: a scheme is named dirk, bdf, balanced or adams; scheme = ' // trim(scheme)
     end select
 
   end function family_of_scheme
@@ -1235,8 +1377,8 @@ contains
   end function chain_extension
 
   !===================================================================!
-  ! Returns whether two families are one: geometry, order, pair and
-  ! tableau alike
+  ! Returns whether two families are one: geometry, order, pair,
+  ! tableau and blend alike
   !===================================================================!
 
   elemental logical function family_equal(a, b)
@@ -1244,8 +1386,10 @@ contains
     class(family), intent(in) :: a, b
 
     family_equal = a % geometry == b % geometry .and. a % order == b % order .and. a % beta == b % beta &
-         & .and. a % gamma == b % gamma .and. size(a % b) == size(b % b)
+         & .and. a % gamma == b % gamma .and. size(a % b) == size(b % b) &
+         & .and. (allocated(a % weight) .eqv. allocated(b % weight))
     if (family_equal) family_equal = all(a % a == b % a) .and. all(a % b == b % b)
+    if (family_equal .and. allocated(a % weight)) family_equal = all(a % weight == b % weight)
 
   end function family_equal
 
@@ -1363,7 +1507,7 @@ contains
   !===================================================================!
   ! Returns the enrichment of a family: the family of the same geometry
   ! one order higher, adams(p + 1) for adams(p), bdf(p + 1) for
-  ! bdf(p), for a tableau of order q the tabulated DIRK of order q + 1,
+  ! bdf(p) and for a blend of order p, for a tableau of order q the tabulated DIRK of order q + 1,
   ! its order read from the order conditions of the tableau. Invalid
   ! input: bdf(6), above which the BDF families are not zero-stable;
   ! Newmark; a tableau of order four, above the tabulated ones.
@@ -1381,7 +1525,7 @@ contains
        if (this % order >= 6) then
           error stop 'operation_family: the enrichment of bdf(6) would be bdf(7), which is not zero-stable'
        end if
-       enriched = bdf_family(this % order + 1)
+       enriched = bdf_family(this % accuracy() + 1)
     case (FAMILY_DIRK)
        enriched = dirk_of_order(this % tableau_order() + 1)
     case default

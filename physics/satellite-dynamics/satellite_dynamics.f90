@@ -159,7 +159,7 @@ program satellite_dynamics
   use operation_field       , only : continuous_field, discrete_field, sqrt, exp, sin, cos, heaviside, integral, &
        &                             operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
-  use operation_family      , only : family, dirk, bdf, adams, chain
+  use operation_family      , only : family, chain, START_BY_DIRK, START_BY_LOWER_ORDERS
   use multibody_dynamics    , only : rigid_body, mechanism, central_gravity, revolute
   use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply, ONE_BODY, RIGID_PARTS
   use orbiting_spacecraft   , only : spacecraft, solar_panel, reaction_wheel, CONTROL_TORQUE_X, CONTROL_TORQUE_Y, &
@@ -336,9 +336,11 @@ program satellite_dynamics
   call setup % declare('steps', 'march', 200, 'the steps of the march', low=2)
   call setup % declare('scheme', 'march', 'dirk', [character(len=5) :: 'dirk', 'bdf', 'adams'], 'the family &
        &of each step: dirk, a diagonally implicit Runge-Kutta tableau; bdf, the backward differences; adams, &
-       &Adams-Moulton. A multistep family is started by the DIRK of its order, 2 to 4, until it has the &
-       &instants it reads. Results labels the scheme by its power, the energy the march creates or destroys &
+       &Adams-Moulton. A multistep family is started as start states. Results labels the scheme by its power, the energy the march creates or destroys &
        &per second beside the power of the supply')
+  call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'how a &
+       &multistep scheme starts before it has the instants it reads: dirk, by the DIRK of its order (2 to 4); &
+       &lower_orders, by its own lower orders, each the highest the instants admit', applies='scheme=bdf|adams')
   call setup % declare('order', 'march', 4, 'the order of accuracy of the scheme: 2 to 4 for dirk, 1 to 6 for &
        &bdf, 1 or 2 for adams', low=1, high=6)
   call setup % receive('satellite_dynamics')
@@ -422,7 +424,12 @@ program satellite_dynamics
   vertical(:, 3) = -outward
   placing = start - craft % centre()
   call start_at([0.0_dp, 0.0_dp, 0.0_dp])
-  families = marched_chain(setup % word('scheme'), setup % whole('order'))
+  if (trim(setup % word('scheme')) == 'adams' .and. setup % whole('order') > 2) error stop 'satellite_dynamics: &
+       &adams above order 2 is unstable on the algebraic laws (the joints, the norm, the load): its sigma has a &
+       &root of modulus 1.72 at order 3 and 2.37 at order 4, so their rounding grows that much a step; its &
+       &scheme''s power jumps and a block turns singular after some tens of steps. Choose adams 1 or 2, bdf or dirk'
+  families = chain(of=family(setup % word('scheme'), setup % whole('order')), &
+       &           start=merge(START_BY_DIRK, START_BY_LOWER_ORDERS, trim(setup % word('start')) == 'dirk'))
 
   ! THE TRIM, pointing at the Earth: the yaw, the pitch and the roll of
   ! the start at which nothing accelerates, each a coordinate of the
@@ -831,39 +838,6 @@ program satellite_dynamics
 
 contains
 
-  ! The chain of a phase's march, stated for its first instants and
-  ! extended to its count: dirk(2) on the first instant, which takes no
-  ! step; a DIRK of the scheme's order on each step until the family has
-  ! the instants it reads; then the family
-  function marched_chain(scheme, order) result(march)
-    character(len=*), intent(in) :: scheme
-    integer         , intent(in) :: order
-    type(chain) :: march
-    type(family) :: f, start
-    type(family), allocatable :: blocks(:)
-    integer :: k, depth
-    select case (trim(scheme))
-    case ('bdf')
-       f = bdf(order)
-    case ('adams')
-       if (order > 2) error stop 'satellite_dynamics: adams above order 2 met a singular block in every flight &
-            &tried, idle and under load: choose adams 1 or 2, bdf or dirk'
-       f = adams(order)
-    case default
-       if (order < 2 .or. order > 4) error stop 'satellite_dynamics: a dirk scheme is of order 2, 3 or 4'
-       march = chain([dirk(2), dirk(order)], from=[1, 2])
-       return
-    end select
-    start = dirk(min(4, max(2, order)))
-    depth = f % history_depth(1)
-    allocate(blocks(depth + 1))
-    blocks(1) = dirk(2)
-    do k = 2, depth
-       blocks(k) = start
-    end do
-    blocks(depth + 1) = f
-    march = chain(blocks, from=[(k, k = 1, depth + 1)])
-  end function marched_chain
 
   ! THE STATEMENT of the flight on a manifold: the spacecraft's bus a
   ! body in the planet's gravity, its centre of mass in the placing of

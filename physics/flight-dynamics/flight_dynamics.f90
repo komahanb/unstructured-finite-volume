@@ -66,9 +66,10 @@
 !
 !      E(t) - E(0) = int_0^t (F . v + M . omega) dt - E_departed(t).
 !
-! Each phase begins its march again, by dirk(2) and bdf(1), since its
-! laws differ from those before it; a phase of one step is dirk(2)'s
-! and bdf(1)'s, on its two instants.
+! Each phase begins its march again, by dirk(2) and the scheme's start
+! (by default bdf(1) before bdf(2), entries scheme, start and order),
+! since its laws differ from those before it; a phase of one step is
+! cut short to its two instants.
 !
 ! THE MINIMIZER M_h: each instant a block, solved by Newton's method;
 ! the tying rows eliminated, the rest by a dense LU.
@@ -94,7 +95,7 @@ program flight_dynamics
   use operation_field       , only : continuous_field, discrete_field, sin, cos, heaviside, sqrt, integral, &
        &                             operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
-  use operation_family      , only : dirk, bdf, chain
+  use operation_family      , only : family, chain, START_BY_DIRK, START_BY_LOWER_ORDERS
   use multibody_dynamics    , only : rigid_body, mechanism
   use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply
   use fixed_wing_aircraft   , only : aircraft, lifting_surface, CONTROL_ELEVATOR, CONTROL_AILERON, CONTROL_RUDDER
@@ -203,9 +204,26 @@ program flight_dynamics
        & low=[0.0_dp, 0.0_dp, -huge(1.0_dp), -huge(1.0_dp)], high=[0.0_dp, huge(1.0_dp), huge(1.0_dp), huge(1.0_dp)], &
        & least=1, most=3, whole=[(.false., k = 1, 4)])
   call setup % declare('duration', 'march', 60.0_dp, 'the time flown, in s', low=0.0_dp, open_low=.true.)
-  call setup % declare('steps', 'march', 1200, 'the steps of the march, by bdf(2) after a first dirk(2) and &
-       &bdf(1)', low=2)
+  call setup % declare('steps', 'march', 1200, 'the steps of the march', low=2)
+  call setup % declare('scheme', 'march', 'bdf', [character(len=5) :: 'dirk', 'bdf', 'adams'], 'the family &
+       &of each step: dirk, a diagonally implicit Runge-Kutta tableau; bdf, the backward differences; adams, &
+       &Adams-Moulton. A multistep family is started as start states. Results labels the scheme by its power, &
+       &the energy the march creates or destroys per second beside the power of the supply')
+  call setup % declare('start', 'march', 'lower_orders', [character(len=12) :: 'dirk', 'lower_orders'], 'how a &
+       &multistep scheme starts before it has the instants it reads: dirk, by the DIRK of its order (2 to 4); &
+       &lower_orders, by its own lower orders, each the highest the instants admit', applies='scheme=bdf|adams')
+  call setup % declare('order', 'march', 2, 'the order of accuracy of the scheme: 2 to 4 for dirk, 1 to 6 for &
+       &bdf, 1 or 2 for adams', low=1, high=6)
   call setup % receive('flight_dynamics')
+  if (trim(setup % word('scheme')) == 'adams' .and. setup % whole('order') > 2) error stop 'flight_dynamics: &
+       &adams above order 2 is unstable on the algebraic laws (the norm, the load): its sigma has a root of &
+       &modulus 1.72 at order 3 and 2.37 at order 4, so their rounding grows that much a step. Choose adams 1 or &
+       &2, bdf or dirk'
+  ! the march's chain: dirk(2) on the first instant, the start, then the
+  ! scheme; by default bdf(2) after bdf(1), stated once for the trim
+  ! and every phase
+  families = chain(of=family(setup % word('scheme'), setup % whole('order')), &
+       &           start=merge(START_BY_DIRK, START_BY_LOWER_ORDERS, trim(setup % word('start')) == 'dirk'))
 
   ! the aircraft: its lifting surfaces and its fuselage from their
   ! control points, its point masses and its engine
@@ -261,7 +279,7 @@ program flight_dynamics
   pi_trim   = trimming % multiplier('pi_trim')
   mu_bounds = bounds % multiplier('mu_bounds')
   L         = objective + L + pi_trim * trimming + mu_bounds * bounds
-  associate (L_h => L % discretize(omega_h, time=chain([dirk(2), bdf(1), bdf(2)], from=[1, 2, 3])))
+  associate (L_h => L % discretize(omega_h, time=families % extension(3)))
     speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12), &
        &                       0.0_dp * t + supply % before])
     estimate = speed % discretize(omega_h)
@@ -307,7 +325,6 @@ program flight_dynamics
   allocate(e(n), p(n), departed(n), ending(phases), c_ended(3), ws(n))
   allocate(x(n, 10))
   departed = 0.0_dp
-  families = chain([dirk(2), bdf(1), bdf(2)], from=[1, 2, 3])
   do j = 1, phases
      ta = (schedule % first_instant(j) - 1) * step
      tb = (schedule % first_instant(j + 1) - 1) * step
@@ -369,8 +386,9 @@ program flight_dynamics
      end if
 
      ! the march
-     ! the families of the phase: dirk(2), bdf(1), then bdf(2), stated
-     ! once and fitted to its instants, cut short for a phase of one step
+     ! the families of the phase: dirk(2), the start, then the scheme,
+     ! stated once and fitted to its instants, cut short for a phase of
+     ! one step
      associate (R_h => residual % discretize(omega_h, time=families % extension(m)))
        ! the estimate: the body continuing its initial motion, the airspeed
        ! the initial speed along x, the rest zero, in the order declared
@@ -523,8 +541,9 @@ program flight_dynamics
        & '   largest difference', maxval(abs(e - e(1) - sampled(:, 1) + departed))
   print '(a, es10.2, a, es10.2, a)', 'the work-energy theorem, E(t) - E(0) = W(t) - D(t), of the march''s own supply: &
        &largest defect ', supply % defect(e, ws, departed), ' J, the energy''s rounding ', supply % rounding(e), ' J'
-  print '(a, es10.2, a, es10.2, a, es10.2, a)', 'the scheme''s power, dirk(2), bdf(1), bdf(2): mean ', scheme_mean, &
-       & ' W, largest ', scheme_largest, ' W; the supply''s largest ', maxval(abs(p)), ' W'
+  print '(a, a, i0, a, es10.2, a, es10.2, a, es10.2, a)', 'the scheme''s power, ', trim(setup % word('scheme')), &
+       & setup % whole('order'), ': mean ', scheme_mean, ' W, largest ', scheme_largest, &
+       & ' W; the supply''s largest ', maxval(abs(p)), ' W'
   if (phases > 1) print '(a, es14.6)', 'energy departed with the parts lost (J):', departed(n)
 
 contains

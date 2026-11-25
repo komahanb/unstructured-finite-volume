@@ -1,4 +1,5 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body><title>Satellite Simulator</title>
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Satellite Simulator</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -696,23 +697,23 @@ dl.facts dd.warn { color: var(--warn); }
       <p>A refined phase equals the same phase flown directly at the finer step with the same scale of the wheels, at every instant to the last digit. What the control does not reach is a block made ill conditioned by that scale itself. Untrimmed at 210 km for a day at 60 s, the bus tumbles, and with the scale of 7.5e5 that the default limit of 6000 rpm sets, no step down to an eighth converges. A limit of 1 rpm, a scale of 126, flies the same day at 60 s unrefined, its wheels below 0.25 rpm. Where the wheels turn far slower than their limit, a lower wheel_limit is therefore the remedy.</p>
     </div>
     <div class="card span" id="guide-fidelity">
-      <h2>One spacecraft at two fidelities, A and B</h2>
-      <p>The fidelity of a statement is an axis of its own, orthogonal to the vehicle. Every vehicle is stated whole at every tier, and only the model of its bodies changes; no tier isolates one part of it. Two coordinates span the axis: how many bodies the vehicle is, and whether a body deforms. This page flies tier B by default.</p>
-      <p><b>A, one body.</b> The spacecraft is one rigid body. A moving part is not seen to move: each wheel’s mass and its first and second moments are among the spacecraft’s, and what it exchanges with the bus enters as a load. A symmetric wheel is turned about its axis by its motor alone, so its angular momentum about that axis is known from the motor’s pulse (9) without solving for it,</p>
+      <h2>One spacecraft at two fidelities, tiers I and II</h2>
+      <p>The fidelity of a statement is an axis of its own, orthogonal to the vehicle. Every vehicle is stated whole at every tier, and only the model of its bodies changes; no tier isolates one part of it. Two coordinates span the axis: how many bodies the vehicle is, and whether a body deforms. This page flies tier II by default.</p>
+      <p><b>Tier I, one body.</b> The spacecraft is one rigid body. A moving part does not move apart from it: each wheel’s mass and its first and second moments are among the spacecraft’s, and what it exchanges with the bus enters as a load. A symmetric wheel is turned about its axis by its motor alone, so its angular momentum about that axis is known from the motor’s pulse (9) without solving for it,</p>
       <div class="eqn"><div class="eq" data-tex="h_k(t)=h_k(t_a)+\int_{t_a}^{t}\tau_k\,dt,\qquad \mathbf M_{\text{wheels}}=-\sum_k\big(\tau_k\,\mathbf e_k+\boldsymbol\omega\times h_k\mathbf e_k\big),"></div><span class="no">(13)</span></div>
       <p>the bus bearing the motor’s reaction and the turning of the momentum with it, its inertia that of the whole less the wheels’ axial moments, which the momenta carry. Gravity still reads the whole inertia (4).</p>
-      <p><b>B, rigid parts.</b> Each wheel is a body of its own on a revolute joint, as in The wheels on their joints, its motion among the unknowns. What A took as a load, B takes into its unknowns, and the joints’ reactions replace it.</p>
+      <p><b>Tier II, rigid parts.</b> Each wheel is a body of its own on a revolute joint, as in The wheels on their joints, its motion among the unknowns. What tier I took as a load, tier II takes into its unknowns, and the joints’ reactions replace it.</p>
       <p><b>What stays the same.</b> Moving a term from the load into the unknowns changes how the balance is split, not the balance itself. The energy less the work of what remains outside the unknowns is the same constant at both tiers,</p>
-      <div class="eqn"><div class="eq" data-tex="E_A(t)-W_A(t)=E_B(t)-W_B(t)=E(0),"></div><span class="no">(14)</span></div>
-      <p>a check of one tier against the other by a single number. The tiers are joined by the motion that locks every joint, <span class="m" data-tex="P">P</span>, which carries each part rigidly with the bus: A’s mass and moments are B’s parts locked together, <span class="m" data-tex="M_A=P^{T}M_BP">M_A = PᵀM_BP</span>, the Galerkin operator of B on the rigid motions, as a coarse grid’s is of the fine. A’s inverse is therefore a cheap approximation of B’s, a coarse correction for B in a cycle across tiers.</p>
-      <p><b>Measured.</b> A’s mass, centre and inertia equal B’s bus and wheels locked together, to 1e-13 of 1361 kg m². Flown at both tiers, the attitude agrees to 2e-10 and the rates to 2e-12 rad/s; a wheel spun at 3000 rpm stiffens the bus alike, to 2e-8 rad/s; the work of the load agrees to 4.5e-8 J. With the supply integrated by the march, the defect of (14) at A is at the energy’s rounding in every case flown, 3.1e-5 to 6.4e-5 J against 6.3e-5 J of an orbit of 1.8e10 J. At B it is so for a wheel driven alone, whereas with a wheel spun at 3000 rpm it is 4.7e-3 J, the defect of B’s equivalent wheel, which A does not have. A flies six to eight times faster, and flies untrimmed at 210 km for a day at 60 s, which B does not (The march, in phases).</p>
-      <p><b>C, flexible bodies,</b> is the axis’s next coordinate: a body that deforms, a beam, a plate or a solid, with the same whole spacecraft and the same check (14).</p>
+      <div class="eqn"><div class="eq" data-tex="E_{\mathrm{I}}(t)-W_{\mathrm{I}}(t)=E_{\mathrm{II}}(t)-W_{\mathrm{II}}(t)=E(0),"></div><span class="no">(14)</span></div>
+      <p>a check of one tier against the other by a single number. The tiers are joined by the motion that locks every joint, <span class="m" data-tex="P">P</span>, which moves each part rigidly with the bus: tier I’s mass and moments are tier II’s parts locked together, <span class="m" data-tex="M_{\mathrm{I}}=P^{T}M_{\mathrm{II}}P">M_I = PᵀM_IIP</span>, the Galerkin operator of tier II on the rigid motions, as a coarse grid’s is of the fine. Tier I’s inverse is therefore a cheap approximation of tier II’s, a coarse correction for tier II in a cycle across tiers.</p>
+      <p><b>Measured.</b> Tier I’s mass, centre and inertia equal tier II’s bus and wheels locked together, to 1e-13 of 1361 kg m². Flown at both tiers, the attitude agrees to 2e-10 and the rates to 2e-12 rad/s; a wheel spun at 3000 rpm stiffens the bus alike, to 2e-8 rad/s; the work of the load agrees to 4.5e-8 J. With the supply integrated by the march, the defect of (14) at tier I is at the energy’s rounding in every case flown, 3.1e-5 to 6.4e-5 J against 6.3e-5 J of an orbit of 1.8e10 J. At tier II it is so for a wheel driven alone, whereas with a wheel spun at 3000 rpm it is 4.7e-3 J, the defect of tier II’s equivalent wheel, which tier I does not have. Tier I flies six to eight times faster, and flies untrimmed at 210 km for a day at 60 s, which tier II does not (The march, in phases).</p>
+      <p><b>Tier III, flexible bodies,</b> is the axis’s next coordinate: a body that deforms, a beam, a plate or a solid, with the same whole spacecraft and the same check (14).</p>
     </div>
     <div class="card span" id="guide-labels">
       <h2>The scheme’s power, a label</h2>
       <p>The march solves for the supply as it does for the motion, so the defect of the work-energy theorem, <span class="m" data-tex="E(t)-E(0)-W(t)+D(t)">E(t) − E(0) − W(t) + D(t)</span>, is energy the scheme itself has created or destroyed. Its rate is the scheme’s power,</p>
       <div class="eqn"><div class="eq" data-tex="P_{\text{scheme}}(t)=\frac{d}{dt}\bigl[E(t)-E(0)-W(t)+D(t)\bigr],"></div><span class="no">(15)</span></div>
-      <p>in watts, beside the power <span class="m" data-tex="P=F\cdot v+M\cdot\omega">P = F·v + M·ω</span> of the supply: positive where the scheme creates energy, negative where it destroys it. A device is labelled by what it consumes, measured on a standard cycle, so that one can be chosen against another; a scheme is labelled so by its power. Every result states the power of its own scheme. The labels below were measured with the program on two standard flights of the default spacecraft at tier B, each flown alone. DIRK(4) has the same label at tier A, to the digits shown; the other schemes were measured at B alone.</p>
+      <p>in watts, beside the power <span class="m" data-tex="P=F\cdot v+M\cdot\omega">P = F·v + M·ω</span> of the supply: positive where the scheme creates energy, negative where it destroys it. A device is labelled by what it consumes, measured on a standard cycle, so that one can be chosen against another; a scheme is labelled so by its power. Every result states the power of its own scheme. The labels below were measured with the program on two standard flights of the default spacecraft at tier II, each flown alone. DIRK(4) has the same label at tier I, to the digits shown; the other schemes were measured at tier II alone.</p>
       <p>A label gives two numbers, as a device states its mean and its peak consumption: the mean power, the defect at the end over the time flown, which is the scheme’s drift over a long flight; and the largest power over a step, its worst moment.</p>
       <p><b>Idle:</b> the default orbit at 400 km with the Earth’s oblateness, one orbit in 200 steps of 27.8 s, with nothing supplied, so all the power is the scheme’s. The mean and the largest power, and the time the run took:</p>
       <ul>
@@ -746,7 +747,7 @@ dl.facts dd.warn { color: var(--warn); }
         <tbody>
           <tr><td><code>setup</code></td><td>every entry of the setup as the program received it</td></tr>
           <tr><td><code>planet</code></td><td>the gravitational parameter, the equatorial radius, <span class="m" data-tex="J_2">J₂</span>, the Earth’s rate and its angle at the start</td></tr>
-          <tr><td><code>spacecraft</code></td><td>the mass, the centre of mass and the inertia, without the wheels at B and with them, less their axial moments, at A; and each panel’s area and span</td></tr>
+          <tr><td><code>spacecraft</code></td><td>the mass, the centre of mass and the inertia, without the wheels at tier II and with them, less their axial moments, at tier I; and each panel’s area and span</td></tr>
           <tr><td><code>trim</code></td><td>the yaw, the pitch and the roll of the start, in rad</td></tr>
           <tr><td><code>incident</code></td><td>at each event: the part, the time, the stretch, the mass, centre and inertia that remain, and the energy before, after and departed</td></tr>
           <tr><td><code>instant</code></td><td><code>t</code>; <code>place</code> and <code>velocity</code> of the centre of mass in the Earth’s axes; <code>euler</code>; <code>rates</code> about the body’s axes; <code>altitude</code>; <code>speed</code>; <code>energy</code>; <code>power</code>; <code>wheel_speeds</code> in rpm; <code>work</code>; <code>departed</code></td></tr>
@@ -1412,8 +1413,8 @@ function parseSetup(obj, decl = DECL) {
 // the serialized setup: every entry of the declaration, in the declaration's order
 const serialize = () => { const o = {}; DECL.entries.forEach(e => { o[e.name] = clone(values[e.name]); }); return o; };
 function clearRaw(prefix) { Object.keys(raw).forEach(k => { if (k.startsWith(prefix)) delete raw[k]; }); }
-// whether an entry applies, by the declaration's condition `name=value`
-const applies = e => !e || !e.applies || e.applies.split(',').every(c => { const [k, w] = c.split('='); return String(values[k]) === w; });
+// whether an entry is read under the values chosen: its applies, as key=word or key=word|word, each condition met
+const applies = e => !e || !e.applies || e.applies.split(',').every(c => { const [k, w] = c.split('='); return w.split('|').includes(String(values[k])); });
 // everything that stops a run: the text refused, the values held against the declaration as it now stands, and the geometry
 function problems() {
   const out = [];
@@ -1610,12 +1611,12 @@ function scalarField(name) {
   const why = bad ? checkScalar(e, num(text)) : checkScalar(e, values[name]), off = !applies(e);
   const extra = name === 'steps' ? '<span class="means" id="derived-step"></span>' : name === 'duration' ? '<span class="means" id="derived-orbits"></span>' : '';
   return `<div class="field"${off ? ' style="opacity:.55"' : ''}><label for="${id}">${LABELS[name] || name}${UNITS[name] ? ' (' + UNITS[name] + ')' : ''}<span class="tag">${name}</span></label><input id="${id}" type="number" step="any" value="${esc(text)}" data-name="${name}" aria-invalid="${why ? 'true' : 'false'}" aria-describedby="why-${name}">` +
-    `<span class="means">${MEANS[name] ? tx(MEANS[name]) : tx(cap(e.meaning || ''))}${off ? ' Not read: it applies when ' + esc(e.applies) + '.' : ''}</span>${extra}<span class="why" id="why-${name}" role="alert">${why ? 'Must be ' + why + '.' : ''}</span></div>`;
+    `<span class="means">${MEANS[name] ? tx(MEANS[name]) : tx(cap(e.meaning || ''))}${off ? ' Not read: it applies when ' + esc(e.applies.split('|').join(' or ')) + '.' : ''}</span>${extra}<span class="why" id="why-${name}" role="alert">${why ? 'Must be ' + why + '.' : ''}</span></div>`;
 }
 function choiceField(name) {
   const e = entryOf(name), id = 'f-' + name, off = !applies(e);
   return `<div class="field"${off ? ' style="opacity:.55"' : ''}><label for="${id}">${LABELS[name] || name}<span class="tag">${name}</span></label><select id="${id}" data-choice="${name}" class="inc-row-select" style="font:14px var(--mono);padding:5px 4px;border:1px solid var(--rule);border-radius:4px;background:var(--bg);color:var(--ink)">` +
-    (e.choices || []).map(c => `<option${c === values[name] ? ' selected' : ''}>${esc(c)}</option>`).join('') + `</select><span class="means">${MEANS[name] ? tx(MEANS[name]) : tx(cap(e.meaning || ''))}${off ? ' Not read: it applies when ' + esc(e.applies) + '.' : ''}</span></div>`;
+    (e.choices || []).map(c => `<option${c === values[name] ? ' selected' : ''}>${esc(c)}</option>`).join('') + `</select><span class="means">${MEANS[name] ? tx(MEANS[name]) : tx(cap(e.meaning || ''))}${off ? ' Not read: it applies when ' + esc(e.applies.split('|').join(' or ')) + '.' : ''}</span></div>`;
 }
 // a small table of rows of numbers, such as the rates at the start or the wheels
 function tableField(name, rowLabel, colLabels) {
@@ -1623,7 +1624,7 @@ function tableField(name, rowLabel, colLabels) {
   return `<div class="field"${off ? ' style="opacity:.55"' : ''}><label>${LABELS[name] || name}<span class="tag">${name}</span></label><div class="scroll"><table class="t"><thead><tr><th></th>${colLabels.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>` +
     values[name].map((row, i) => `<tr><td style="text-align:left">${rowLabel(i)}</td>` + row.map((x, c) => { const key = cellKey(name, i, c), bad = raw[key] !== undefined;
       return `<td><input type="number" step="any" value="${esc(bad ? raw[key] : x)}" data-cell="${name}" data-r="${i}" data-c="${c}" aria-invalid="${bad}" aria-label="${esc(cellLabel(name, i, c))}"></td>`; }).join('') + '</tr>').join('') +
-    `</tbody></table></div><span class="means">${MEANS[name] ? tx(MEANS[name]) : tx(cap(e.meaning || ''))}${off ? ' Not read: it applies when ' + esc(e.applies) + '.' : ''}</span><span class="why" id="why-${name}" role="alert">${esc(problems().filter(p => p.key.startsWith('x:' + name + ':')).map(sayProblem).join(' '))}</span></div>`;
+    `</tbody></table></div><span class="means">${MEANS[name] ? tx(MEANS[name]) : tx(cap(e.meaning || ''))}${off ? ' Not read: it applies when ' + esc(e.applies.split('|').join(' or ')) + '.' : ''}</span><span class="why" id="why-${name}" role="alert">${esc(problems().filter(p => p.key.startsWith('x:' + name + ':')).map(sayProblem).join(' '))}</span></div>`;
 }
 function pulseWhy(name) { return problems().filter(p => p.key.startsWith('x:' + name + ':')).map(sayProblem).join(' '); }
 function pulseField(name) {
@@ -3067,7 +3068,7 @@ const CAPABILITIES = Object.freeze([
   ['Thermal deformation, flexible panels, fuel slosh', 'not available', 'a rigid spacecraft, by design'],
   ['The work-energy theorem judged on each result', 'available', 'the supply W an unknown of the march; Results states whether the solution satisfies E(t) − E(0) = W(t) − D(t), to the rounding, to the march’s accuracy, or not'],
   ['The scheme chosen, and labelled by its power', 'available', 'the entries scheme and order: DIRK 2 to 4, BDF 1 to 6, Adams–Moulton 1 or 2; every result states the power of its scheme, and the Guide gives the labels on two standard flights (The scheme’s power, a label)'],
-  ['Fidelity A, the spacecraft one body', 'available', 'the program’s entry bodies = one: the wheels among its mass and moments, their angular momenta a load (Guide: One spacecraft at two fidelities); this page flies B'],
+  ['Fidelity tier I, the spacecraft one body', 'available', 'the program’s entry bodies = one: the wheels among its mass and moments, their angular momenta a load (Guide: One spacecraft at two fidelities); this page flies tier II'],
   ['Step control of the march, by phase', 'available', 'the program; a phase whose block does not converge is marched again at a half, a quarter or an eighth of the step. It does not rescue a block that the scale of the equivalent wheels makes ill conditioned; a lower wheel_limit does'],
   ['Step control within a phase, by the error of the step', 'not available', 'the step is divided only where a block does not converge, never to meet a tolerance of accuracy'],
   ['Design sensitivities dF/dx for the user', 'not available', 'the program uses adjoints inside its trim; none is offered here'],
@@ -3149,5 +3150,3 @@ window.addEventListener('load', () => typeset(document));
 })();
 </script>
 <script src="katex.min.js"></script>
-
-</body></html>

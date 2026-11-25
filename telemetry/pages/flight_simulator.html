@@ -1154,7 +1154,7 @@ const applies = e => !e || !e.applies || e.applies.split(',').every(c => { const
 function choiceField(name) {
   const e = entryOf(name), id = 'f-' + name, off = !applies(e);
   return `<div class="field"${off ? ' style="opacity:.55"' : ''}><label for="${id}">${LABELS[name] || name}<span class="tag">${name}</span></label><select id="${id}" data-choice="${name}" style="font:14px var(--mono);padding:5px 4px;border:1px solid var(--rule);border-radius:4px;background:var(--bg);color:var(--ink)">` +
-    (e.choices || []).map(c => `<option${c === values[name] ? ' selected' : ''}>${esc(c)}</option>`).join('') + `</select><span class="means">${esc(e.meaning ? e.meaning.charAt(0).toUpperCase() + e.meaning.slice(1) : '')}${off ? '. Not read: it applies when ' + esc(e.applies.replace('|', ' or ')) + '.' : ''}</span></div>`;
+    (e.choices || []).map(c => `<option${c === values[name] ? ' selected' : ''}>${esc(c)}</option>`).join('') + `</select><span class="means">${esc(e.meaning ? e.meaning.charAt(0).toUpperCase() + e.meaning.slice(1) : '')}${off ? '. Not read: it applies when ' + esc(e.applies.split('|').join(' or ')) + '.' : ''}</span></div>`;
 }
 // the march a result was flown by, in words: a result flown before the program declared its scheme was marched by
 // DIRK(2), BDF(1), then BDF(2)

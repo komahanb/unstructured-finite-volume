@@ -28,7 +28,9 @@
 ! THE TRIM: the aircraft starts flying along x at the speed stated,
 ! the ground's axes x forward, y to port, z up, pitched by theta_0
 ! about y, the elevator deflected by delta_0 beside its pulse, the
-! engine at the thrust T. These three are the design s of a Lagrangian
+! engine at the thrust T: one state of the motion, the pitch angle
+! theta_0, and two controls, the elevator's deflection delta_0 and the
+! thrust T. These three are the design s of a Lagrangian
 ! on the first two steps of the flight, its objective the thrust and
 ! its laws that nothing accelerates at the start:
 !
@@ -74,6 +76,71 @@
 ! THE MINIMIZER M_h: each instant a block, solved by Newton's method;
 ! the tying rows eliminated, the rest by a dense LU.
 !
+! THE FIDELITY (entry bodies): at one body (tier I) a control's deflection
+! changes the lift of its surface, a load on the one body. At rigid
+! parts (tier II) each control surface - the elevator, the rudder and each
+! aileron - is a rigid body of its own: the stretch of its lifting
+! surface behind the hinge chord its effectiveness implies by
+! thin-airfoil theory (fixed_wing_aircraft % control_parts), on a
+! revolute joint along its hinge, turned to its deflection by a servo
+! (hinge_driver), the condition sin(theta/2) = sin(delta/2) of the
+! relative turn theta, whose multiplier lambda gives the hinge moment
+! lambda cos(delta/2)/2 and whose power, that moment times the
+! deflection's rate, joins the supply; the
+! airframe is the aircraft less its parts. The air's load reads the
+! deflection commanded at both tiers, the fuselage's drag at the
+! aircraft's centre of mass of the reference configuration, a point of
+! the airframe at both tiers. Each flap bears its share of the lift of
+! the strips its control deflects, by thin-airfoil theory from the same
+! hinge chord (aircraft % flap_shares), at the points of the reference
+! configuration; the airframe bears the rest. The force system on the
+! assembly is the load of one body, so that under the rigid servo,
+! which makes the airframe and its flaps one assembly, the share moves
+! the hinge moment and not the motion of the whole aircraft. Incidents
+! are flown at one body.
+!
+! Tier I pitches the aircraft at the start about its centre of mass,
+! tier II the airframe about its own, and tier II turns the flap by
+! the trim's deflection, so that the assembly's centre starts 2.833e-4
+! m higher: 3.083e-4 m from the 0.0343 m between the two centres turned
+! by the pitch, less 2.50e-5 m from the flap's turn, as computed from
+! the centres. Uniform gravity makes the offset a translation of the
+! whole flight. The trim's laws read the airframe's acceleration, so
+! that the multiplier of its pitch law differs by the arm r from the
+! airframe's centre to the assembly's: pi_3(II) = pi_3(I) + pi_x r_z -
+! pi_z r_x, 6.678 computed against 6.681 measured, from 9.339 at tier I.
+! Measured on the default aircraft at 60 s, a path being the centre of
+! mass's place and an attitude its Euler parameters:
+!   - the airframe and its parts recompose the aircraft's mass, centre
+!     and inertia at no deflection to 9e-13;
+!   - the trims' pitch angle, elevator deflection and thrust agree to
+!     9.6e-8, 2.3e-7 and 4e-9, relative;
+!   - with no input after the trim the attitudes agree to 4.3e-10 and
+!     the paths differ by the start's offset, changed by 5.6e-11 m;
+!   - under the elevator's pulse of 0.05 rad the attitudes differ by
+!     9.1e-6 and the paths by 1.34e-4 m beyond the offset, under half
+!     of it by 4.5e-6 and 6.7e-5 m: linear in the deflection, the
+!     flap's first moment about its hinge times its turn;
+!   - the flight with each flap's thin-airfoil lift on the flap's body
+!     and the flight with that lift on the airframe, under the same
+!     inputs, agree in path to 4.2e-11 m and in attitude to 3.6e-14
+!     (no pulse, the elevator's pulse, the ailerons' roll);
+!   - the air's moment about the elevator's hinge is -4.58 N m at the
+!     trim, up to 9.30 N m in the pulse; about each aileron's hinge
+!     -8.3909e-2 N m at the trim, equal on the two sides;
+!   - the elevator's servo does work up to 0.196 J at a power up to
+!     0.881 W, the air on its turn up to 0.356 J; the servo's work at
+!     the end, -0.0514 J, is that with the lift on the airframe,
+!     -0.0814 J, less the air's, -0.0300 J;
+!   - under the elevator's pulse the work-energy theorem's largest
+!     defect is 1.54e-3 J (1.60e-3 J at tier I) against 2.7e-9 J of
+!     rounding; its source is not yet measured;
+!   - the wing's integrals along the span split at the root, where the
+!     ailerons' deflection changes sign: against 24 Gauss points a
+!     cell with the split, the roll's path differs at 3, 6, 12 and 24
+!     points without it by 11.4, 1.56, 0.41 and 0.11 m, and with it by
+!     3.5e-2 m at 3 points and 8e-11 m from 6.
+!
 ! Its records (flight_dynamics.jsonl): the aircraft, its mass
 ! properties and each lifting surface's area, span and lift slope; each
 ! instant, at most 601 at a stride, the place of the centre of mass,
@@ -96,9 +163,11 @@ program flight_dynamics
        &                             operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
   use operation_family      , only : chain
-  use multibody_dynamics    , only : rigid_body, mechanism
-  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply, time_march
-  use fixed_wing_aircraft   , only : aircraft, lifting_surface, CONTROL_ELEVATOR, CONTROL_AILERON, CONTROL_RUDDER
+  use multibody_dynamics    , only : rigid_body, mechanism, revolute, hinge_driver
+  use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply, time_march, &
+       &                             RIGID_PARTS
+  use fixed_wing_aircraft   , only : aircraft, lifting_surface, control_part, CONTROL_ELEVATOR, CONTROL_AILERON, &
+       &                             CONTROL_RUDDER
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
@@ -122,6 +191,18 @@ program flight_dynamics
   type(mechanism)             :: flight
   type(rigid_body)            :: b
   type(incident_schedule)     :: schedule
+  ! the fidelity: at rigid parts (tier II) the airframe, the aircraft less its
+  ! control surfaces, and each control surface a body of its own
+  type(control_part), allocatable :: parts(:)
+  type(rigid_body)  , allocatable :: part_bodies(:)
+  real(dp) :: frame_mass, frame_centre(3), frame_inertia(3,3)
+  real(dp) :: recomposed_mass, recomposed_centre(3), recomposed_inertia(3,3), aircraft_inertia(3,3)
+  real(dp), allocatable :: servo_power(:), servo_work(:)
+  type(continuous_field) :: servo_rate
+  ! each flap's share of the load, the air's moment about its hinge and
+  ! the rate of its deflection
+  type(body_load)       , allocatable :: shares(:)
+  type(continuous_field), allocatable :: air_hinge(:), hinge_rate(:)
   real(dp), allocatable :: rows(:,:), x(:,:), e(:), p(:), times(:), sampled(:,:)
   real(dp), allocatable :: xs(:,:), es(:), ps(:), departed(:), ending(:), c_ended(:), ws(:), ss(:)
   real(dp) :: resumed(7), resumed_rates(7), ended(7), rates_ended(7), datum(3), before, ta, tb, places(2)
@@ -204,6 +285,11 @@ program flight_dynamics
        & choices=[character(len=48) :: 'none|wing|tailplane|fin|aileron|elevator|rudder', '', '', ''], &
        & low=[0.0_dp, 0.0_dp, -huge(1.0_dp), -huge(1.0_dp)], high=[0.0_dp, huge(1.0_dp), huge(1.0_dp), huge(1.0_dp)], &
        & least=1, most=3, whole=[(.false., k = 1, 4)])
+  call plane % declare_bodies(setup, group='flight', default='one', one='the aircraft one rigid body, a &
+       &control''s deflection a change of the lift of its surface, a load on the one body', parts='each control &
+       &surface, the elevator, the rudder and each aileron, a rigid body of its own on a revolute joint along its &
+       &hinge, the stretch of its surface behind the hinge chord its effectiveness implies, turned to its &
+       &deflection by a servo whose hinge moment does the servo''s work; the air''s load on the airframe')
   call setup % declare('duration', 'march', 60.0_dp, 'the time flown, in s', low=0.0_dp, open_low=.true.)
   call setup % declare('steps', 'march', 1200, 'the steps of the march', low=2)
   call march % declare(setup)
@@ -237,9 +323,53 @@ program flight_dynamics
   plane % places = rows(2:4, :)
   plane % engine_place = rows(2:4, 1)
 
+  ! THE FIDELITY: at rigid parts the control surfaces are parts of their
+  ! own, the airframe the aircraft less them
+  call plane % read_bodies(setup)
+  if (plane % bodies == RIGID_PARTS) then
+     parts = plane % control_parts()
+     call plane % airframe(parts, frame_mass, frame_centre, frame_inertia)
+     allocate(part_bodies(size(parts)), air_hinge(size(parts)), hinge_rate(size(parts)))
+     if (any(setup % words('incidents', 'part') /= 'none')) error stop 'flight_dynamics: an incident befalls &
+          &the aircraft of one body; at rigid parts its control surfaces are bodies of their own, which an &
+          &incident would cut. Choose bodies = one for a flight with incidents'
+     print '(a, f9.3, a, 3f8.3)', 'the airframe: ', frame_mass, ' kg, centre of mass', frame_centre
+     do k = 1, size(parts)
+        print '(a, a18, f8.3, a, 3f8.3, a, 3f8.3)', 'control part ', parts(k) % name, parts(k) % mass, &
+             & ' kg, centre', parts(k) % centre, ', hinge axis', parts(k) % axis
+     end do
+     ! the recomposition at no deflection: the airframe and its parts,
+     ! each central inertia moved to the aircraft's centre by the
+     ! parallel axes, against the aircraft's mass properties
+     recomposed_mass   = frame_mass + sum(parts % mass)
+     recomposed_centre = frame_mass * frame_centre
+     do k = 1, size(parts)
+        recomposed_centre = recomposed_centre + parts(k) % mass * parts(k) % centre
+     end do
+     recomposed_centre  = recomposed_centre / recomposed_mass
+     recomposed_inertia = frame_inertia + parallel_axes(frame_mass, frame_centre - plane % centre())
+     do k = 1, size(parts)
+        recomposed_inertia = recomposed_inertia + parts(k) % inertia &
+             &             + parallel_axes(parts(k) % mass, parts(k) % centre - plane % centre())
+     end do
+     print '(a, es10.2, a, es10.2, a, es10.2, a)', 'the recomposition at no deflection: mass ', &
+          & abs(recomposed_mass - plane % mass()), ' kg, centre ', maxval(abs(recomposed_centre - plane % centre())), &
+          & ' m, inertia ', maxval(abs(recomposed_inertia - plane % inertia())), ' kg m^2 from the aircraft''s'
+     aircraft_inertia = plane % inertia()
+     print '(a, f9.2, a, f9.2, a)', 'pitch inertia: the aircraft ', aircraft_inertia(2, 2), ', the airframe ', &
+          & frame_inertia(2, 2), ' kg m^2'
+     print '(a, 3es24.16)', 'the centres, the aircraft''s ', plane % centre()
+     print '(a, 3es24.16)', 'the centres, the airframe''s ', frame_centre
+     do k = 1, size(parts)
+        print '(a, a18, 9es24.16)', 'the part, its centre, hinge and axis ', parts(k) % name, parts(k) % centre, &
+             & parts(k) % hinge, parts(k) % axis
+     end do
+  end if
+
   ! THE TRIM: the start from which the aircraft flies level at the
-  ! speed stated, nothing accelerating. Its design is the pitch of the
-  ! start, a constant deflection of the elevator and the thrust, each a
+  ! speed stated, nothing accelerating. Its design is one state of the
+  ! motion, the pitch angle of the start, and two controls, a constant
+  ! deflection of the elevator and the thrust, each a
   ! coordinate of the design of a manifold of two steps of the flight;
   ! its objective the thrust, J = T. Its laws: nothing accelerates at
   ! the start, the centre neither along x nor along z, the body not in
@@ -281,7 +411,7 @@ program flight_dynamics
   found = [(f_h % value(1, k), k = 1, 3)]
   f_h = solution % fields(['pi_trim'])
   rates = [(f_h % value(1, k), k = 1, 3)]
-  print '(a, 3es16.8)', 'trim: pitch, elevator, thrust', found
+  print '(a, 3es16.8)', 'trim: pitch angle (rad), elevator deflection (rad), thrust (N)', found
   print '(a, 3es16.8)', 'trim: the laws'' multipliers  ', rates
   do i = 1, 3
      if (i == 1) speed = b % acceleration(1)
@@ -389,10 +519,21 @@ program flight_dynamics
      ! the place, the attitude, the speed, the angle of attack, the energy
      ! and the power at every instant of the phase
      allocate(es(m), ps(m), xs(m, 10))
+     ! the place of the aircraft's centre of mass: at rigid parts the
+     ! centre of the airframe and its parts
      do i = 1, 3
         f_h = b % u(i) % at(solution)
         call f_h % values(es)
         xs(:, i) = es + b % centre(i)
+        if (plane % bodies == RIGID_PARTS) then
+           xs(:, i) = frame_mass * xs(:, i)
+           do k = 1, size(parts)
+              f_h = part_bodies(k) % u(i) % at(solution)
+              call f_h % values(es)
+              xs(:, i) = xs(:, i) + parts(k) % mass * (es + part_bodies(k) % centre(i))
+           end do
+           xs(:, i) = xs(:, i) / plane % mass()
+        end if
      end do
      f_h = b % eta % at(solution)
      call f_h % values(es)
@@ -455,6 +596,41 @@ program flight_dynamics
      end if
      before = es(m)
      ending(j) = ps(m)
+
+     ! each servo's work, the trapezoids of its power, a part of the
+     ! supply's power the theorem reads
+     if (plane % bodies == RIGID_PARTS) then
+        allocate(servo_power(m), servo_work(m))
+        do k = 1, size(parts)
+           servo_rate = flight % rate_of_work(parts(k) % name // '_servo')
+           f_h = servo_rate % at(solution)
+           call f_h % values(servo_power)
+           servo_work(1) = 0.0_dp
+           do i = 2, m
+              servo_work(i) = servo_work(i - 1) + 0.5_dp * (times(i) - times(i - 1)) &
+                   &        * (servo_power(i) + servo_power(i - 1))
+           end do
+           print '(a, a18, a, es10.2, a, es10.2, a, es10.2, a)', 'servo of ', parts(k) % name, ': largest power ', &
+                & maxval(abs(servo_power)), ' W, largest work ', maxval(abs(servo_work)), ' J, at the end ', &
+                & servo_work(m), ' J'
+           ! the air's moment about the hinge, and its work on the turn
+           f_h = air_hinge(k) % at(solution)
+           call f_h % values(servo_power)
+           print '(a, a18, a, es12.4, a, es12.4, a)', 'air on the hinge of ', parts(k) % name, ': at the start ', &
+                & servo_power(1), ' N m, largest ', maxval(abs(servo_power)), ' N m'
+           servo_rate = air_hinge(k) * hinge_rate(k)
+           f_h = servo_rate % at(solution)
+           call f_h % values(servo_power)
+           servo_work(1) = 0.0_dp
+           do i = 2, m
+              servo_work(i) = servo_work(i - 1) + 0.5_dp * (times(i) - times(i - 1)) &
+                   &        * (servo_power(i) + servo_power(i - 1))
+           end do
+           print '(a, a18, a, es10.2, a, es10.2, a)', 'air''s work on the turn of ', parts(k) % name, ': largest ', &
+                & maxval(abs(servo_work)), ' J, at the end ', servo_work(m), ' J'
+        end do
+        deallocate(servo_power, servo_work)
+     end if
 
      ! the phase's instants in the flight's, each but its last where a
      ! phase follows, whose first instant is the same time
@@ -553,11 +729,13 @@ contains
     type(continuous_lagrangian), intent(out)   :: L
     real(dp)                   , intent(in), optional :: resumed(7), resumed_rates(7)
     type(continuous_field) :: t, controls(4), turning(3), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
+    type(continuous_field) :: control_rates(3), control_accelerations(3), drag(3), arm(3)
+    type(continuous_field) :: deflection, cd, sd, part_force(3), part_moment(3)
     type(continuous_residual) :: load_laws, start_laws
     type(continuous_field)    :: lambda_load, lambda_start
     type(body_load) :: q
     type(control_pulse) :: elevator, aileron, rudder
-    integer :: i
+    integer :: i, k
 
     t = omega % coordinate('t')
     elevator = control_pulse(setup % points('elevator'))
@@ -567,13 +745,42 @@ contains
     controls(CONTROL_AILERON)  = aileron % value(at=t)
     controls(CONTROL_RUDDER)   = rudder % value(at=t)
     controls(4)                = thrust
+    control_rates(CONTROL_ELEVATOR) = elevator % rate(at=t)
+    control_rates(CONTROL_AILERON)  = aileron % rate(at=t)
+    control_rates(CONTROL_RUDDER)   = rudder % rate(at=t)
+    control_accelerations(CONTROL_ELEVATOR) = elevator % acceleration(at=t)
+    control_accelerations(CONTROL_AILERON)  = aileron % acceleration(at=t)
+    control_accelerations(CONTROL_RUDDER)   = rudder % acceleration(at=t)
 
     ! the body, pitched at the start about its y axis, nose up for a
     ! positive pitch: a turn of -pitch about y, which carries x to z
     flight = mechanism(t)
-    call flight % body(omega, b, 'aircraft', plane % centre(), plane % mass(), plane % inertia(), &
-         & velocity=[setup % number('speed'), 0.0_dp, 0.0_dp])
+    if (plane % bodies == RIGID_PARTS) then
+       ! the airframe, and each control surface on its hinge, turned by
+       ! its servo to its deflection, side times its control's
+       call flight % body(omega, b, 'aircraft', frame_centre, frame_mass, frame_inertia, &
+            & velocity=[setup % number('speed'), 0.0_dp, 0.0_dp])
+       do k = 1, size(parts)
+          call flight % body(omega, part_bodies(k), parts(k) % name, parts(k) % centre, parts(k) % mass, &
+               & parts(k) % inertia, velocity=[setup % number('speed'), 0.0_dp, 0.0_dp])
+          call flight % joint(omega, parts(k) % name // '_hinge', revolute(b, parts(k) % hinge, parts(k) % axis, &
+               & part_bodies(k)))
+          call flight % joint(omega, parts(k) % name // '_servo', hinge_driver(b, parts(k) % axis, part_bodies(k), &
+               & parts(k) % side * controls(parts(k) % control), parts(k) % side * control_rates(parts(k) % control), &
+               & parts(k) % side * control_accelerations(parts(k) % control)))
+       end do
+    else
+       call flight % body(omega, b, 'aircraft', plane % centre(), plane % mass(), plane % inertia(), &
+            & velocity=[setup % number('speed'), 0.0_dp, 0.0_dp])
+    end if
     call flight % orient(b, cos(0.5_dp * pitch), [0.0_dp * pitch, (-1.0_dp) * sin(0.5_dp * pitch), 0.0_dp * pitch])
+    ! each part pitched with the airframe about its centre and turned on
+    ! its hinge by its deflection at the start
+    if (plane % bodies == RIGID_PARTS) then
+       do k = 1, size(parts)
+          call part_start(parts(k), part_bodies(k), pitch, parts(k) % side * controls(parts(k) % control))
+       end do
+    end if
     ! or, after an incident, resumed from the motion the phase before it
     ! ended with
     if (present(resumed)) call flight % resume(b, resumed, resumed_rates, at=ta)
@@ -588,7 +795,33 @@ contains
        axes(:, i)  = b % direction(unit(:, i))
     end do
     w = b % angular_velocity()
-    q = plane % load(plane % centre(), airspeed, turning, setup % number('air_density'), controls)
+    if (plane % bodies == RIGID_PARTS) then
+       ! the fuselage's drag at the aircraft's centre of mass in its
+       ! reference configuration, a point of the airframe, where the load
+       ! of one body places it: its moment about the airframe's centre
+       q = plane % load(frame_centre, airspeed, turning, setup % number('air_density'), controls)
+       speed = sqrt(airspeed(1) * airspeed(1) + airspeed(2) * airspeed(2) + airspeed(3) * airspeed(3))
+       do i = 1, 3
+          drag(i) = (-setup % number('air_density') / 2.0_dp * plane % body % drag_area) * speed * airspeed(i)
+       end do
+       arm = plane % moment_of(drag, at=plane % centre() - frame_centre)
+       do i = 1, 3
+          q % moment(i) = q % moment(i) + arm(i)
+       end do
+       ! each flap's share of the lift on its part, at the points of the
+       ! reference configuration: the airframe bears the load less the
+       ! shares and less their moments
+       shares = plane % flap_shares(frame_centre, airspeed, turning, setup % number('air_density'), controls, parts)
+       do k = 1, size(parts)
+          arm = plane % moment_of(shares(k) % force, at=parts(k) % hinge - frame_centre)
+          do i = 1, 3
+             q % force(i)  = q % force(i) - shares(k) % force(i)
+             q % moment(i) = q % moment(i) - shares(k) % moment(i) - arm(i)
+          end do
+       end do
+    else
+       q = plane % load(plane % centre(), airspeed, turning, setup % number('air_density'), controls)
+    end if
     do i = 1, 3
        laws(i)     = airspeed(i) - (axes(1, i) * b % velocity(1) + axes(2, i) * b % velocity(2) &
             &                       + axes(3, i) * b % velocity(3))
@@ -607,9 +840,107 @@ contains
     lambda_start = start_laws % multiplier('lambda_start')
     L = flight % lagrangian() + flight % virtual_work(omega, b, turned, moment) &
          & + lambda_load * load_laws + lambda_start * start_laws
+    ! each flap's share on its part: the force F turned to the ground's
+    ! axes by the airframe's C^T; its moment about the part's centre in
+    ! the part's axes, R^T N - (c - h) x R^T F, R the turn by the
+    ! deflection d about the hinge, R^T v = v cos d - (e x v) sin d +
+    ! e (e . v)(1 - cos d); and the air's moment about the hinge, e . N
+    if (plane % bodies == RIGID_PARTS) then
+       do k = 1, size(parts)
+          associate (e => parts(k) % axis, f => shares(k) % force, n => shares(k) % moment)
+            deflection = parts(k) % side * controls(parts(k) % control)
+            cd = cos(deflection)
+            sd = sin(deflection)
+            part_force  = turned_back(f, e, cd, sd)
+            part_moment = turned_back(n, e, cd, sd)
+            arm = plane % moment_of(part_force, at=parts(k) % centre - parts(k) % hinge)
+            do i = 1, 3
+               part_moment(i) = part_moment(i) - arm(i)
+               turned(i) = axes(i, 1) * f(1) + axes(i, 2) * f(2) + axes(i, 3) * f(3)
+            end do
+            L = L + flight % virtual_work(omega, part_bodies(k), turned, part_moment)
+            air_hinge(k) = e(1) * n(1) + e(2) * n(2) + e(3) * n(3)
+            hinge_rate(k) = parts(k) % side * control_rates(parts(k) % control)
+          end associate
+       end do
+    end if
     ! the supply W, the work of the load, an unknown of the march
     L = L + supply % lagrangian(omega, domega, flight % power)
   end subroutine state
+
+  ! a vector of the airframe's axes in a part's, turned back by the
+  ! deflection about the hinge e: v cos d - (e x v) sin d + e (e . v)(1 - cos d)
+  function turned_back(v, e, cd, sd) result(w)
+    type(continuous_field), intent(in) :: v(3), cd, sd
+    real(dp)              , intent(in) :: e(3)
+    type(continuous_field) :: w(3), ev, exv(3)
+    integer :: i
+    ev = e(1) * v(1) + e(2) * v(2) + e(3) * v(3)
+    exv(1) = e(2) * v(3) - e(3) * v(2)
+    exv(2) = e(3) * v(1) - e(1) * v(3)
+    exv(3) = e(1) * v(2) - e(2) * v(1)
+    do i = 1, 3
+       w(i) = v(i) * cd - exv(i) * sd + (e(i) * ev) * (1.0_dp - cd)
+    end do
+  end function turned_back
+
+  ! the inertia of a mass m about a point d from its centre beyond its
+  ! central inertia, m (|d|^2 I - d d^T)
+  pure function parallel_axes(m, d) result(j)
+    real(dp), intent(in) :: m, d(3)
+    real(dp) :: j(3,3)
+    integer  :: i
+    do i = 1, 3
+       j(:, i) = -m * d * d(i)
+       j(i, i) = j(i, i) + m * dot_product(d, d)
+    end do
+  end function parallel_axes
+
+  ! a control part at the start: pitched with the airframe, a turn of
+  ! -pitch about y about the airframe's centre, after its turn by the
+  ! deflection d about its hinge, both fields of the design; its place
+  ! by Rodrigues' formula, R_h r = r cos d + (e x r) sin d + e (e . r)
+  ! (1 - cos d), its Euler parameters the product q_p q_h, and its
+  ! velocity the airframe's, nothing turning
+  subroutine part_start(part, body, pitch, deflection)
+    type(control_part)    , intent(in) :: part
+    type(rigid_body)      , intent(in) :: body
+    type(continuous_field), intent(in) :: pitch, deflection
+    type(continuous_field) :: coordinates(7), velocities(7), turned(3), cd, sd, cp, sp, eh, ep(3), eps(3)
+    real(dp) :: r(3), exr(3), er
+    integer  :: i
+    cd = cos(deflection)
+    sd = sin(deflection)
+    r   = part % centre - part % hinge
+    exr = [part % axis(2) * r(3) - part % axis(3) * r(2), part % axis(3) * r(1) - part % axis(1) * r(3), &
+         & part % axis(1) * r(2) - part % axis(2) * r(1)]
+    er  = dot_product(part % axis, r)
+    do i = 1, 3
+       turned(i) = r(i) * cd + exr(i) * sd + (part % axis(i) * er) * (1.0_dp - cd) &
+            &    + (part % hinge(i) - frame_centre(i))
+    end do
+    ! the turn of -pitch about y: x' = x cos p - z sin p, z' = x sin p + z cos p
+    cp = cos(pitch)
+    sp = sin(pitch)
+    coordinates(1) = turned(1) * cp - turned(3) * sp + (frame_centre(1) - part % centre(1))
+    coordinates(2) = turned(2) + (frame_centre(2) - part % centre(2))
+    coordinates(3) = turned(1) * sp + turned(3) * cp + (frame_centre(3) - part % centre(3))
+    ! q = q_p q_h: q_p = (cos(p/2), (0, -sin(p/2), 0)), q_h = (cos(d/2), e sin(d/2))
+    eh = cos(0.5_dp * deflection)
+    do i = 1, 3
+       eps(i) = part % axis(i) * sin(0.5_dp * deflection)
+    end do
+    ep = [0.0_dp * pitch, (-1.0_dp) * sin(0.5_dp * pitch), 0.0_dp * pitch]
+    coordinates(4) = cos(0.5_dp * pitch) * eh - ep(2) * eps(2)
+    coordinates(5) = cos(0.5_dp * pitch) * eps(1) + ep(2) * eps(3)
+    coordinates(6) = cos(0.5_dp * pitch) * eps(2) + eh * ep(2)
+    coordinates(7) = cos(0.5_dp * pitch) * eps(3) - ep(2) * eps(1)
+    velocities(1) = 0.0_dp * pitch + setup % number('speed')
+    do i = 2, 7
+       velocities(i) = 0.0_dp * pitch
+    end do
+    call flight % resume(body, coordinates, velocities)
+  end subroutine part_start
 
   ! a lifting surface of a name and an areal density, formed through its
   ! control points, a row each of x y z weight, two a station along the

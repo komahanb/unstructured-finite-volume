@@ -66,6 +66,17 @@
 !                                  of a: the component along e of the
 !                                  rotation between them zero, the
 !                                  rotating scissors of a swashplate
+!      hinge_driver(a, e, b, d, d', d'')
+!                                  b turned from a about the direction e
+!                                  of a by the angle d, a field of time
+!                                  stated with its rate and acceleration:
+!                                  the component along e of the
+!                                  rotation between them sin(d/2), a
+!                                  servo turning a control surface to
+!                                  its deflection; the hinge moment
+!                                  lambda cos(d/2)/2 of its multiplier
+!                                  lambda, its power -lambda dc/dt the
+!                                  servo's
 !
 ! The two directions normal to e are those of TACS: with i the axis of
 ! the least component of e, e2 = e x i and e1 = e2 x e. Two rotations
@@ -254,6 +265,7 @@ module multibody_dynamics
   public :: rigid_body, mechanism, body_table, surface, joint_conditions, central_gravity
   public :: rigid_body_lagrangian, elastic_body_lagrangian, joint_lagrangian
   public :: spherical, revolute, cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors
+  public :: hinge_driver
 
   ! a body, and its number among the bodies of its mechanism: its
   ! coordinates, their velocities and accelerations in the order u1 u2
@@ -335,11 +347,16 @@ module multibody_dynamics
   ! instant: rate(:, k) times the velocities v_a, w_a, v_b, w_b of the
   ! bodies numbered in body, plus explicit(k), the rate of the
   ! condition's explicit dependence on time; the number of an absent
-  ! second body zero
+  ! second body zero. A driver whose time is read through a command
+  ! with steps, as a pulse windowed in time, states the partials of its
+  ! conditions in t and their partials in t, time_rate and
+  ! time_acceleration, which the mechanism reads in place of
+  ! differentiating a step, whose derivative is a measure
   type :: joint_conditions
      type(continuous_field), allocatable :: field(:)
      integer :: body(2) = 0
      real(dp), allocatable :: rate(:,:), explicit(:)
+     type(continuous_field), allocatable :: time_rate(:), time_acceleration(:)
   end type joint_conditions
 
   ! a joint of a mechanism as stated: its name, its conditions, the
@@ -349,6 +366,7 @@ module multibody_dynamics
      character(len=:), allocatable :: name
      type(continuous_field), allocatable :: condition(:), reaction(:)
      integer :: body(2) = 0
+     type(continuous_field), allocatable :: time_rate(:)
   end type stated_joint
 
   ! the owners of the Lagrangians of a mechanism: a body, an elastic
@@ -741,6 +759,7 @@ contains
     added % name      = name
     added % condition = conditions % field
     added % body      = conditions % body
+    if (allocated(conditions % time_rate)) added % time_rate = conditions % time_rate
     allocate(added % reaction(0), L % levels(0))
     nq   = size(this % coordinate)
     allocate(slope(nq), reads(nq))
@@ -768,8 +787,14 @@ contains
           slope(j) = c % partial(this % coordinate(j))
           call accumulate(rate, slope(j) * this % velocity(j), begun)
        end do
-       if (c % component(1) % num_position_coordinates() > 0) call accumulate(rate, c % partial(this % t), begun)
-       levels   = continuous_residual(omega, [this % rate_of(rate), c, rate])
+       if (allocated(conditions % time_rate)) then
+          ! a driver's partials in t as it states them
+          levels = continuous_residual(omega, [this % rate_of(rate) + conditions % time_acceleration(k), c, &
+               &                               rate + conditions % time_rate(k)])
+       else
+          if (c % component(1) % num_position_coordinates() > 0) call accumulate(rate, c % partial(this % t), begun)
+          levels = continuous_residual(omega, [this % rate_of(rate), c, rate])
+       end if
        L % levels = [L % levels, levels % multiplier(multiplier_name(name // '_' // trim(label), 'levels'))]
        part     = L % levels(k) * levels
        do s = 1, 2
@@ -810,6 +835,10 @@ contains
        end do
        ! the power of the reaction, -reaction dc/dt, of a condition
        ! that reads time explicitly
+       if (allocated(conditions % time_rate)) then
+          this % power = this % power - reaction * conditions % time_rate(k)
+          cycle
+       end if
        if (conditions % field(k) % component(1) % num_position_coordinates() == 0) cycle
        this % power = this % power - reaction * conditions % field(k) % partial(this % t)
     end do
@@ -876,6 +905,10 @@ contains
     p = 0.0_dp * this % t
     associate (g => this % joints(j))
       do k = 1, size(g % condition)
+         if (allocated(g % time_rate)) then
+            p = p - g % reaction(k) * g % time_rate(k)
+            cycle
+         end if
          if (g % condition(k) % component(1) % num_position_coordinates() == 0) cycle
          p = p - g % reaction(k) * g % condition(k) % partial(this % t)
       end do
@@ -2333,6 +2366,31 @@ contains
     g % rate(4:6, 1)   = -e / 2.0_dp
     g % rate(10:12, 1) = e / 2.0_dp
   end function scissors
+
+  ! b turned from a about e by the angle d, a field of time with its
+  ! rate d' and its acceleration d'' as fields, as a pulse states them:
+  ! the scissors' condition less sin(d/2); its partials in t,
+  ! -cos(d/2) d'/2 and sin(d/2) d'^2/4 - cos(d/2) d''/2, stated; and the
+  ! rate of its explicit dependence on time at the first instant,
+  ! -cos(d_0/2) d'_0/2, of the angle and its rate there
+  function hinge_driver(a, e, b, angle, rate, acceleration, angle_at_start, rate_at_start) result(g)
+    type(rigid_body)      , intent(in) :: a, b
+    real(dp)              , intent(in) :: e(3)
+    type(continuous_field), intent(in) :: angle, rate, acceleration
+    real(dp)              , intent(in), optional :: angle_at_start, rate_at_start
+    type(joint_conditions) :: g
+    real(dp) :: d0, rate0
+    d0 = 0.0_dp
+    rate0 = 0.0_dp
+    if (present(angle_at_start)) d0 = angle_at_start
+    if (present(rate_at_start)) rate0 = rate_at_start
+    g = joint_of([dotted(relative_rotation(a, b), e) - sin(0.5_dp * angle)], a, b)
+    g % rate(4:6, 1)   = -e / 2.0_dp
+    g % rate(10:12, 1) = e / 2.0_dp
+    g % explicit(1)    = -0.5_dp * cos(0.5_dp * d0) * rate0
+    g % time_rate         = [(-0.5_dp) * cos(0.5_dp * angle) * rate]
+    g % time_acceleration = [0.25_dp * sin(0.5_dp * angle) * rate * rate - 0.5_dp * cos(0.5_dp * angle) * acceleration]
+  end function hinge_driver
 
   ! the conditions of a joint of a, and of b where present, their
   ! rates zero until the joint states them

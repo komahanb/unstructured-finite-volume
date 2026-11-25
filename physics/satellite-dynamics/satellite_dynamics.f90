@@ -70,25 +70,38 @@
 ! nu)^2 about -y, or turning among the stars at no rate; and turning
 ! besides at the body rates stated.
 !
-! THE TRIM, pointing at the Earth: the yaw, the pitch and the roll of
-! the start at which nothing accelerates, the torque-equilibrium
-! attitude, at which the gravity gradient, the air's moment and the
-! gyroscopic moments of the turning body and of its wheels' momenta
-! balance, so that the spacecraft turns with the local vertical and
-! its wheels gather no momentum. These three are the design s of a
-! Lagrangian on the first two steps of the flight, its objective the
-! drag D, the air's force against the airspeed, and its laws that the
-! bus's mean angular acceleration vanishes:
+! THE TRIM, pointing at the Earth: the start at which nothing
+! accelerates, so that the spacecraft turns with the local vertical and
+! its wheels gather no momentum, the gravity gradient, the air's moment
+! and the gyroscopic moments of the turning body and of its wheels'
+! momenta balanced. It is one of two, as the entry trim states:
 !
-!      L_trim = D + pi . c(s) + L + W_load,
+!   - torquers: the attitude is the pointing's, along the local
+!     vertical, and the design s is the torquers' constant torques
+!     tau, which then act through the whole flight beside their pulses,
+!     as an aircraft's trimmed elevator does; its objective the
+!     torquers' effort, J = |tau|^2 / 2;
+!   - attitude: the torquers' torques are zero and the design s is the
+!     yaw, the pitch and the roll of the start, the torque-equilibrium
+!     attitude; its objective the drag D, the air's force against the
+!     airspeed.
+!
+! Either is a Lagrangian on the first two steps of the flight, its laws
+! that the bus's mean angular acceleration vanishes:
+!
+!      L_trim = J + pi . c(s) + L + W_load,
 !      c = mean d omega / dt = 0,
 !
-! found by the design iteration from the local vertical, the body
-! rates stated left out; pi_k is the price of the k-th law in drag.
-! Where the laws alone fix the attitude, as three laws fix three
-! angles, the objective chooses nothing and prices them. The flight then starts from the trim. Its reference configuration is the intact spacecraft
-! with its centre of mass at the start's place, each phase's body
-! centred at its own centre of mass in that placing.
+! found by the design iteration from the local vertical and no torque,
+! the body rates stated left out; pi_k is the price of the k-th law in
+! J. Three laws fix three unknowns, so that the objective chooses
+! nothing and prices them. The torquers' trim is linear in tau and
+! always fixes it. The attitude's at 210 km meets its laws while its
+! prices grow to 1e8 and 1e12 and the design iteration stops short of
+! its tolerance. The flight then starts from the trim. Its reference
+! configuration is the intact spacecraft with its centre of mass at
+! the start's place, each phase's body centred at its own centre of
+! mass in that placing.
 !
 ! THE INCIDENTS: at a time stated, the spacecraft loses a stretch of a
 ! solar panel, a control fails or sticks on at the amplitude of its
@@ -126,12 +139,12 @@
 ! once, as before; one that converges at none of the four stops the
 ! program. A refined phase equals the phase flown directly at the finer
 ! step with the same scale of the wheels, at every instant to the last
-! digit (untrimmed at 210 km, 7800 s at 60 s against 30 s). What the
-! control does not reach is a block made ill conditioned by the scale
-! itself: untrimmed at 210 km for a day at 60 s the bus tumbles, and
-! with the scale of 7.5e5 that a limit of 6000 rpm sets no step to an
-! eighth converges, whereas a limit of 1 rpm (a scale of 126) flies the
-! day at 60 s unrefined, its wheels below 0.25 rpm.
+! digit (untrimmed at 210 km, 7800 s at 60 s against 30 s). The scale
+! of the equivalent wheels is the least the flight's fastest speed
+! admits, near 1 for idle wheels: a scale chosen from their limit
+! instead, 7.5e5 at 6000 rpm, made a block of an untrimmed flight at
+! 210 km fail at 60 s where the scale 1 flies it unrefined (7800 s),
+! and moved the bus's attitude by 3e-2 rad from the wheel itself.
 !
 ! Its records (satellite_dynamics.jsonl): the planet, its gravitational
 ! parameter, its equatorial radius, its J2, its rate of turning and its
@@ -197,13 +210,16 @@ program satellite_dynamics
   real(dp), allocatable :: xs(:,:), es(:), ps(:), departed(:), ending(:), defect(:), size_of(:), ws(:), ss(:)
   real(dp) :: resumed(7, 4), resumed_rates(7, 4), ended(7, 4), rates_ended(7, 4), c_ended(3), placing(3)
   real(dp) :: places(2), radius, inclination, mean_motion, start(3), track(3), normal(3), axes(3,3)
-  real(dp) :: duration, step, work, before, ta, tb, speeds(3), scale, initial_momenta(3) = 0.0_dp, scheme_mean, scheme_largest
+  real(dp) :: duration, step, work, before, ta, tb, speeds(3), scale = 1.0_dp, reach
+  real(dp) :: initial_momenta(3) = 0.0_dp, scheme_mean, scheme_largest
   real(dp) :: eccentricity, semi_latus, node, anomaly, latitude, orbit_rate, outward(3), orbit_velocity(3)
-  real(dp) :: vertical(3,3), found(3) = 0.0_dp, prices(3), bus_rates(3)
-  type(continuous_field)      :: designs(3), pitching(3), objective, pi_trim
+  real(dp) :: vertical(3,3), found(3) = 0.0_dp, prices(3), bus_rates(3), trim_torques(3) = 0.0_dp
+  type(continuous_field)      :: designs(3), pitching(3), objective, pi_trim, torques(3)
   type(continuous_residual)   :: trimming
   logical :: converged
   character(len=*), parameter :: design_names(3) = [character(len=5) :: 'yaw', 'pitch', 'roll']
+  character(len=*), parameter :: torque_names(3) = [character(len=13) :: 'trim_torque_x', 'trim_torque_y', &
+       &                                                                   'trim_torque_z']
   integer  :: phases, j, m, n, k, i, bodies, refine, mf
   character(len=1), parameter :: digit(3) = ['1', '2', '3']
   character(len=12) :: names(2)
@@ -270,9 +286,11 @@ program satellite_dynamics
        & low=-360.0_dp, high=360.0_dp)
   call setup % declare('pointing', 'orbit', 'nadir', [character(len=8) :: 'nadir', 'inertial'], 'nadir: the &
        &spacecraft turns with its orbit, its z toward the Earth; inertial: it holds its attitude among the stars')
-  call setup % declare('trim', 'orbit', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the start at the &
-       &torque-equilibrium attitude, the yaw, pitch and roll from the local vertical at which nothing &
-       &accelerates; no: along the local vertical', applies='pointing=nadir')
+  call setup % declare('trim', 'orbit', 'torquers', [character(len=8) :: 'no', 'torquers', 'attitude'], &
+       & 'the start at which nothing accelerates: torquers, along the local vertical, the torquers'' constant &
+       &torques solved, which then act through the flight beside their pulses; attitude, the torques zero, the &
+       &yaw, pitch and roll from the local vertical solved (the torque-equilibrium attitude); no: along the &
+       &local vertical, no torque', applies='pointing=nadir')
   call setup % declare('rates', 'orbit', reshape([0.0_dp, 0.0_dp, 0.0_dp], [3, 1]), 'the body''s rates of &
        &turning at the start about its x, y and z, in rad/s, beside its pointing''s', &
        & low=[(-huge(1.0_dp), k = 1, 3)], high=[(huge(1.0_dp), k = 1, 3)], least=1, most=1)
@@ -290,10 +308,9 @@ program satellite_dynamics
        & low=[0.0_dp, 0.0_dp, 0.0_dp], high=[huge(1.0_dp), huge(1.0_dp), huge(1.0_dp)], least=1, most=1)
   call setup % declare('reaction_wheels', 'wheels', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: three &
        &reaction wheels along the body''s x, y and z, each a body on a revolute joint to the bus; no: none')
-  call setup % declare('bodies', 'wheels', 'parts', [character(len=5) :: 'one', 'parts'], 'the fidelity''s &
-       &first coordinate. one (A): the spacecraft one rigid body, each wheel''s mass and moments among its &
-       &own and each wheel''s angular momentum about its axis, known from its motor''s pulse, a load on it; &
-       &parts (B): each wheel a rigid body of its own on a revolute joint to the bus', &
+  call craft % declare_bodies(setup, group='wheels', default='parts', one='the spacecraft one rigid body, each &
+       &wheel''s mass and moments among its own and each wheel''s angular momentum about its axis, known from its &
+       &motor''s pulse, a load on it', parts='each wheel a rigid body of its own on a revolute joint to the bus', &
        & applies='reaction_wheels=yes')
   call setup % declare('wheels', 'wheels', '0.3 0 0 0, 0 0.3 0 0, 0 0 0.3 0', 'the wheels along x, y and z, a &
        &row each: the place x y z of its centre in m, and its speed relative to the bus at the start in rpm', &
@@ -306,8 +323,9 @@ program satellite_dynamics
        &kg m^2', low=0.0_dp, open_low=.true., applies='reaction_wheels=yes')
   call setup % declare('wheel_transverse', 'wheels', 0.04_dp, 'the moment of inertia of a wheel about a &
        &diameter, in kg m^2', low=0.0_dp, open_low=.true., applies='reaction_wheels=yes')
-  call setup % declare('wheel_limit', 'wheels', 6000.0_dp, 'the fastest speed of a wheel, in rpm, from which &
-       &the scale of its equivalent wheel is chosen', low=0.0_dp, open_low=.true., applies='reaction_wheels=yes')
+  call setup % declare('wheel_limit', 'wheels', 6000.0_dp, 'the fastest speed of a wheel, in rpm: a wheel that &
+       &starts faster stops the program, and one driven faster is reported', low=0.0_dp, open_low=.true., &
+       & applies='reaction_wheels=yes')
   call setup % declare('wheel_x', 'controls', reshape([0.0_dp, 10.0_dp, 10.0_dp], [3, 1]), 'the pulse of the &
        &motor of the wheel along x: its torque on the wheel in N m, the bus turned the other way, its start and &
        &its length in s', low=[-huge(1.0_dp), 0.0_dp, 0.0_dp], high=[huge(1.0_dp), huge(1.0_dp), huge(1.0_dp)], &
@@ -356,13 +374,12 @@ program satellite_dynamics
   step     = duration / (n - 1)
 
   ! the reaction wheels along the body's axes, each the equivalent wheel
-  ! of the scale that brings the fastest speed to 0.05 rad a step
+  ! of a scale chosen below, from the orbit
   allocate(craft % wheels(0))
   if (setup % word('reaction_wheels') == 'yes') then
      rows = setup % points('wheels')
      deallocate(craft % wheels)
      allocate(craft % wheels(3))
-     scale = max(1.0_dp, setup % number('wheel_limit') * pi / 30.0_dp * step / 0.05_dp)
      do k = 1, 3
         craft % wheels(k) % name       = 'wheel_' // 'xyz'(k:k)
         craft % wheels(k) % axis       = unit(:, k)
@@ -370,7 +387,6 @@ program satellite_dynamics
         craft % wheels(k) % mass       = setup % number('wheel_mass')
         craft % wheels(k) % axial      = setup % number('wheel_axial')
         craft % wheels(k) % transverse = setup % number('wheel_transverse')
-        craft % wheels(k) % scale      = scale
         speeds(k) = rows(4, k) * pi / 30.0_dp
         if (abs(rows(4, k)) > setup % number('wheel_limit')) then
            print '(a, f10.2, a, f10.2, a)', 'wheels: the wheel along ' // 'xyz'(k:k) // ' starts at ', rows(4, k), &
@@ -380,15 +396,14 @@ program satellite_dynamics
      end do
   end if
   bodies = 1 + size(craft % wheels)
-  ! the fidelity: at one body (A) the wheels are among the
+  ! the fidelity: at one body (tier I) the wheels are among the
   ! spacecraft's mass and moments, their angular momenta a load
-  craft % bodies = RIGID_PARTS
-  if (size(craft % wheels) > 0) then
-     if (setup % word('bodies') == 'one') then
-        craft % bodies = ONE_BODY
-        bodies = 1
-        craft % wheels % scale = 1.0_dp
-     end if
+  ! without wheels the spacecraft is one body at either tier
+  call craft % read_bodies(setup)
+  if (size(craft % wheels) == 0) craft % bodies = RIGID_PARTS
+  if (craft % bodies == ONE_BODY) then
+     bodies = 1
+     craft % wheels % scale = 1.0_dp
   end if
 
   ! the planet, and the orbit of the elements stated: the start's place
@@ -405,6 +420,28 @@ program satellite_dynamics
   latitude     = setup % number('perigee') * pi / 180.0_dp + anomaly
   mean_motion  = sqrt(planet % gravitational_parameter / radius**3)
   orbit_rate   = sqrt(planet % gravitational_parameter / semi_latus**3) * (1.0_dp + eccentricity * cos(anomaly))**2
+
+  ! THE SCALE of the equivalent wheels among rigid parts, the one that
+  ! brings the fastest absolute speed the flight can reach to 0.05 rad
+  ! a step, and 1 where that is slower. A wheel's angular momentum
+  ! about its axis changes by its motor's torque alone, so that its
+  ! absolute speed reaches at most |s_0| + |e . omega_0| + |tau| T / I_a:
+  ! its speed stated, the bus's rate along its axis at the start, at
+  ! most the rates stated and the local vertical's, and its pulse's
+  ! impulse over its axial moment. An idle wheel is then of a scale near
+  ! 1, nearly the wheel itself
+  if (size(craft % wheels) > 0 .and. craft % bodies == RIGID_PARTS) then
+     rows = setup % points('rates')
+     reach = norm2(rows(:, 1))
+     if (setup % word('pointing') == 'nadir') reach = reach + orbit_rate
+     scale = 1.0_dp
+     do k = 1, 3
+        rows = setup % points('wheel_' // 'xyz'(k:k))
+        scale = max(scale, (abs(speeds(k)) + reach + abs(rows(1, 1)) * rows(3, 1) / craft % wheels(k) % axial) &
+             &             * step / 0.05_dp)
+     end do
+     craft % wheels % scale = scale
+  end if
   track  = [cos(node), sin(node), 0.0_dp]
   normal = [-cos(inclination) * sin(node), cos(inclination) * cos(node), sin(inclination)]
   outward = cos(latitude) * track + sin(latitude) * normal
@@ -420,26 +457,40 @@ program satellite_dynamics
   call start_at([0.0_dp, 0.0_dp, 0.0_dp])
   families = march % families(setup)
 
-  ! THE TRIM, pointing at the Earth: the yaw, the pitch and the roll of
-  ! the start at which nothing accelerates, each a coordinate of the
-  ! design of a manifold of two steps of the flight; its objective the
-  ! drag, the air's force against the airspeed, its laws that the bus's
-  ! mean angular acceleration vanishes
-  if (setup % word('pointing') == 'nadir' .and. setup % word('trim') == 'yes') then
-     omega   = continuous_manifold(time=interval(0.0_dp, 2.0_dp * step), &
-          &                        design=[(parameter(trim(design_names(k)), 0.0_dp), k = 1, 3)])
+  ! THE TRIM, pointing at the Earth: the start at which nothing
+  ! accelerates, its design the torquers' constant torques along the
+  ! local vertical or the yaw, the pitch and the roll with no torque,
+  ! each a coordinate of the design of a manifold of two steps of the
+  ! flight; its objective the torquers' effort or the drag; its laws
+  ! that the bus's mean angular acceleration vanishes
+  if (setup % word('pointing') == 'nadir' .and. setup % word('trim') /= 'no') then
+     if (setup % word('trim') == 'torquers') then
+        omega = continuous_manifold(time=interval(0.0_dp, 2.0_dp * step), &
+             &                      design=[(parameter(trim(torque_names(k)), 0.0_dp), k = 1, 3)])
+     else
+        omega = continuous_manifold(time=interval(0.0_dp, 2.0_dp * step), &
+             &                      design=[(parameter(trim(design_names(k)), 0.0_dp), k = 1, 3)])
+     end if
      domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
      omega_h = omega % discretize(time=points(3), design=expansion(order=0))
      t       = omega % coordinate('t')
-     designs = [(omega % coordinate(trim(design_names(k))), k = 1, 3)]
      ta      = 0.0_dp
-     call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
-          &     load_unknowns, load_stated, angles=designs)
+     if (setup % word('trim') == 'torquers') then
+        torques = [(omega % coordinate(trim(torque_names(k))), k = 1, 3)]
+        call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
+             &     load_unknowns, load_stated, trims=torques)
+        objective = integral((0.5_dp / (2.0_dp * step)) * (torques(1) * torques(1) + torques(2) * torques(2) &
+             &                + torques(3) * torques(3)), over=omega)
+     else
+        designs = [(omega % coordinate(trim(design_names(k))), k = 1, 3)]
+        call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
+             &     load_unknowns, load_stated, angles=designs)
+        objective = integral((-1.0_dp / (2.0_dp * step)) * (load_unknowns(1) * airspeed(1) + load_unknowns(2) &
+             &                * airspeed(2) + load_unknowns(3) * airspeed(3)) &
+             &                / sqrt(airspeed(1) * airspeed(1) + airspeed(2) * airspeed(2) + airspeed(3) * airspeed(3)), &
+             &                over=omega)
+     end if
      pitching  = b % angular_acceleration()
-     objective = integral((-1.0_dp / (2.0_dp * step)) * (load_unknowns(1) * airspeed(1) + load_unknowns(2) &
-          &                * airspeed(2) + load_unknowns(3) * airspeed(3)) &
-          &                / sqrt(airspeed(1) * airspeed(1) + airspeed(2) * airspeed(2) + airspeed(3) * airspeed(3)), &
-          &                over=omega)
      trimming  = continuous_residual(omega % design(), [(integral(pitching(k) / (2.0_dp * step), over=omega), &
           &                                              k = 1, 3)])
      pi_trim   = trimming % multiplier('pi_trim')
@@ -452,12 +503,18 @@ program satellite_dynamics
        call L_h % minimize(estimate, solution, by=M_h, converged=converged)
        call set_verbosity(0)
      end associate
-     if (.not. converged) error stop 'satellite_dynamics: the trim found no torque-equilibrium attitude'
-     f_h = solution % fields(design_names)
-     found = [(f_h % value(1, k), k = 1, 3)]
+     if (.not. converged) error stop 'satellite_dynamics: the trim found no start at which nothing accelerates'
      f_h = solution % fields(['pi_trim'])
      prices = [(f_h % value(1, k), k = 1, 3)]
-     print '(a, 3es16.8)', 'trim: yaw, pitch, roll (deg)  ', found * 180.0_dp / pi
+     if (setup % word('trim') == 'torquers') then
+        f_h = solution % fields(torque_names)
+        trim_torques = [(f_h % value(1, k), k = 1, 3)]
+        print '(a, 3es16.8)', 'trim: the torquers'' torques about x, y, z (N m)', trim_torques
+     else
+        f_h = solution % fields(design_names)
+        found = [(f_h % value(1, k), k = 1, 3)]
+        print '(a, 3es16.8)', 'trim: yaw, pitch, roll angles of the attitude (deg)', found * 180.0_dp / pi
+     end if
      print '(a, 3es16.8)', 'trim: the laws'' multipliers  ', prices
      allocate(es(3))
      do k = 1, 3
@@ -516,8 +573,9 @@ program satellite_dynamics
      omega   = continuous_manifold(time=interval(ta, tb))
      domega  = omega % boundary(omega % coordinate('t'), ta)
      t       = omega % coordinate('t')
+     torques = [(0.0_dp * t + trim_torques(k), k = 1, 3)]
      call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
-          &     load_unknowns, load_stated)
+          &     load_unknowns, load_stated, trims=torques)
      parts = [b, wheel_bodies(1:bodies - 1)]
      residual = continuous_residual(L)
 
@@ -539,6 +597,9 @@ program satellite_dynamics
         call link % put('yaw', found(1))
         call link % put('pitch', found(2))
         call link % put('roll', found(3))
+        call link % put('torque_x', trim_torques(1))
+        call link % put('torque_y', trim_torques(2))
+        call link % put('torque_z', trim_torques(3))
         call link % send()
         print '(a, f9.2, a, 3f8.3, a)', 'the spacecraft: ', craft % mass(), ' kg, centre of mass', craft % centre(), ' m'
         axes = craft % inertia()
@@ -573,11 +634,9 @@ program satellite_dynamics
                 & ' s: a block of the march did not converge at the step ', step / refine, ' s, an eighth of the stated'
            if (size(craft % wheels) > 0 .and. craft % bodies == RIGID_PARTS) print '(a, es10.3, a)', &
                 & 'the equivalent wheels are of the scale ', &
-                & craft % wheels(1) % scale, ', which wheel_limit sets: where the wheels turn far slower than &
-                &their limit, a lower wheel_limit makes the blocks better conditioned'
+                & craft % wheels(1) % scale, ', from the fastest speed the flight can reach'
            error stop 'satellite_dynamics: a block of the march did not converge at the step stated nor at a half, &
-                &a quarter or an eighth of it; where the wheels turn far slower than wheel_limit, a lower &
-                &wheel_limit makes the equivalent wheels smaller and the blocks better conditioned'
+                &a quarter or an eighth of it'
         end if
         refine = 2 * refine
         print '(a, i0, a, f10.2, a, f10.2, a, i0, a, es10.3, a)', 'phase ', j, ' from ', ta, ' to ', tb, &
@@ -845,15 +904,15 @@ contains
   ! returned, to check their laws on the solution, and the motors'
   ! torques, for their power.
   !
-  ! One body (A): no wheel is a body. Each wheel's angular momentum
+  ! One body (tier I): no wheel is a body. Each wheel's angular momentum
   ! about its axis e, absolute, is h = h_0 + P(t) - P(t_a), P its motor's
   ! impulse, since nothing else turns a symmetric wheel about its axis;
   ! the bus, of the inertia less the wheels' axial moments, then bears
   ! the moment -tau e - omega x h e in its axes, the motor's reaction and
-  ! the turning of h with it, which B's hinges bear as reactions.
+  ! the turning of h with it, which tier II's hinges bear as reactions.
   ! The momenta are returned, for the wheels' speeds and their energy.
   subroutine state(omega, domega, flight, b, wheels, airspeed, turning, motors, momenta, supply_power, L, &
-       &           unknowns, stated, angles)
+       &           unknowns, stated, angles, trims)
     type(continuous_manifold)  , intent(inout) :: omega
     type(continuous_manifold)  , intent(in)    :: domega
     type(mechanism)            , intent(out)   :: flight
@@ -861,7 +920,7 @@ contains
     type(continuous_field)     , intent(out)   :: airspeed(3), turning(3), motors(3), momenta(3), supply_power
     type(continuous_lagrangian), intent(out)   :: L
     type(continuous_field)     , intent(out)   :: unknowns(6), stated(6)
-    type(continuous_field)     , intent(in), optional :: angles(3)
+    type(continuous_field)     , intent(in), optional :: angles(3), trims(3)
     type(continuous_field) :: coordinates(7, 4), velocities(7, 4)
     type(continuous_field) :: t, controls(4), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
     type(continuous_field) :: place(3), relative(3), sigma, zero(3), torque(3), against(3), storm, w_start(3), gyro(3)
@@ -878,8 +937,11 @@ contains
     pulses(CONTROL_TORQUE_Y) = control_pulse(setup % points('torque_y'))
     pulses(CONTROL_TORQUE_Z) = control_pulse(setup % points('torque_z'))
     pulses(CONTROL_THRUST)   = control_pulse(setup % points('burn'))
+    ! each torquer's pulse beside its trimmed torque; a control stuck on
+    ! at the amplitude of its pulse alone
     do i = 1, 4
        controls(i) = pulses(i) % value(at=t)
+       if (present(trims) .and. i <= 3) controls(i) = controls(i) + trims(i)
        if (craft % stuck(i)) controls(i) = 0.0_dp * t + pulses(i) % amplitude
     end do
 

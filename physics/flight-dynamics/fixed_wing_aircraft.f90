@@ -87,7 +87,7 @@ module fixed_wing_aircraft
   implicit none
 
   private
-  public :: lifting_surface, fuselage, aircraft
+  public :: lifting_surface, fuselage, aircraft, control_part
   public :: CONTROL_NONE, CONTROL_ELEVATOR, CONTROL_AILERON, CONTROL_RUDDER
 
   real(dp), parameter :: pi = acos(-1.0_dp)
@@ -114,6 +114,8 @@ module fixed_wing_aircraft
    contains
      procedure :: lose
      procedure :: lift_slope
+     procedure :: hinge_fraction
+     procedure :: flap_loading
      procedure, private, non_overridable :: deflected
   end type lifting_surface
 
@@ -132,7 +134,42 @@ module fixed_wing_aircraft
      procedure :: add_skins => aircraft_skins
      procedure :: load
      procedure :: lose      => aircraft_loses
+     procedure :: control_parts
+     procedure :: airframe
+     procedure :: flap_shares
+     procedure, private :: flow_past
   end type aircraft
+
+  ! A CONTROL SURFACE AS A PART of its own (RIGID_PARTS): the aft stretch
+  ! of its lifting surface behind the hinge, v from 1 - E to the trailing
+  ! edge, over the span its control deflects, and for the ailerons each
+  ! side of the root apart. E is the hinge chord fraction of the
+  ! control's effectiveness tau by thin-airfoil theory,
+  !
+  !      tau = 1 - (theta_f - sin theta_f) / pi,   cos theta_f = 2 E - 1,
+  !
+  ! so that the part is the flap the effectiveness already states. Its
+  ! skin is its surface's. Its hinge is the straight line through the
+  ! points at v = 1 - E at the two ends of its span, its axis along
+  ! -dx/du, so that a positive deflection turns the trailing edge
+  ! against the surface's normal, the side the lift of a positive
+  ! deflection is on. It is named by its surface, and by its side for
+  ! an aileron; side is the sign its deflection takes of the control's,
+  ! as the load reads it.
+  ! the air past a strip: its velocity normal to the span, its speed and
+  ! its component along the strip's normal
+  type :: strip_flow
+     type(continuous_field) :: vp(3), speed, normal
+  end type strip_flow
+
+  type :: control_part
+     character(len=:), allocatable :: name
+     integer  :: control = CONTROL_NONE
+     real(dp) :: side = 1.0_dp
+     real(dp) :: mass = 0.0_dp, centre(3) = 0.0_dp, inertia(3,3) = 0.0_dp
+     real(dp) :: zeroth = 0.0_dp, first(3) = 0.0_dp, second(3,3) = 0.0_dp
+     real(dp) :: hinge(3) = 0.0_dp, axis(3) = 0.0_dp
+  end type control_part
 
 contains
 
@@ -183,6 +220,67 @@ contains
     end do
   end function deflected
 
+  ! the hinge chord fraction E of its control's effectiveness tau, by
+  ! thin-airfoil theory, tau = 1 - (theta_f - sin theta_f)/pi with
+  ! cos theta_f = 2 E - 1, rising in E from 0 to 1: solved by bisection
+  real(dp) function hinge_fraction(this)
+    class(lifting_surface), intent(in) :: this
+    real(dp) :: lo, hi, theta
+    integer  :: k
+    if (this % effectiveness <= 0.0_dp .or. this % effectiveness >= 1.0_dp) error stop 'fixed_wing_aircraft: &
+         &a control surface of its own needs an effectiveness between 0 and 1, the flap a part of the chord'
+    lo = 0.0_dp
+    hi = 1.0_dp
+    do k = 1, 60
+       hinge_fraction = 0.5_dp * (lo + hi)
+       theta = acos(2.0_dp * hinge_fraction - 1.0_dp)
+       if (1.0_dp - (theta - sin(theta)) / pi < this % effectiveness) then
+          lo = hinge_fraction
+       else
+          hi = hinge_fraction
+       end if
+    end do
+  end function hinge_fraction
+
+  ! the flap's share of the section's lift by thin-airfoil theory, its
+  ! hinge at x_h = 1 - E, cos theta_h = 2 E - 1. The loading of the
+  ! angle of attack, 4 alpha cot(theta/2), puts the share
+  ! f_a = (pi - theta_h - sin theta_h)/pi on the flap at its centre x_a;
+  ! the loading of the deflection delta,
+  !
+  !    (4 delta / pi) [(pi - theta_h) cot(theta/2)
+  !                    + ln |sin((theta + theta_h)/2) / sin((theta - theta_h)/2)|],
+  !
+  ! whose whole is 2 pi tau delta, puts the share f_d on it at x_d,
+  ! integrated by the midpoint rule in t, theta = theta_h + (pi -
+  ! theta_h) t^2, which clears the logarithm at the hinge
+  subroutine flap_loading(this, f_a, x_a, f_d, x_d)
+    class(lifting_surface), intent(in)  :: this
+    real(dp)              , intent(out) :: f_a, x_a, f_d, x_d
+    integer, parameter :: n = 20000
+    real(dp) :: e, theta_h, tau, t, theta, d_theta, loading, dx, lift, moment
+    integer  :: k
+    e       = this % hinge_fraction()
+    theta_h = acos(2.0_dp * e - 1.0_dp)
+    tau     = 1.0_dp - (theta_h - sin(theta_h)) / pi
+    f_a = (pi - theta_h - sin(theta_h)) / pi
+    x_a = ((pi - theta_h) / 4.0_dp + sin(2.0_dp * theta_h) / 8.0_dp) / (pi - theta_h - sin(theta_h))
+    lift   = 0.0_dp
+    moment = 0.0_dp
+    do k = 1, n
+       t       = (k - 0.5_dp) / n
+       theta   = theta_h + (pi - theta_h) * t * t
+       d_theta = 2.0_dp * (pi - theta_h) * t / n
+       loading = (4.0_dp / pi) * ((pi - theta_h) / tan(0.5_dp * theta) &
+            &  + log(abs(sin(0.5_dp * (theta + theta_h)) / sin(0.5_dp * (theta - theta_h)))))
+       dx      = 0.5_dp * sin(theta) * d_theta
+       lift    = lift + loading * dx
+       moment  = moment + loading * 0.5_dp * (1.0_dp - cos(theta)) * dx
+    end do
+    f_d = lift / (2.0_dp * pi * tau)
+    x_d = moment / lift
+  end subroutine flap_loading
+
   ! its lift slope, a_0 / (1 + a_0 / (pi A)), A = b^2 / S
   real(dp) function lift_slope(this)
     class(lifting_surface), intent(in) :: this
@@ -208,10 +306,11 @@ contains
     type(continuous_field), intent(in), optional :: density_ratio
     type(body_load) :: q
 
-    type(continuous_field) :: v(3), along, vp(3), speed, normal, c_l, df(3), lifted(3), arm(3)
+    type(continuous_field) :: vp(3), speed, normal, c_l, df(3), lifted(3), arm(3)
+    type(strip_flow)       :: flow
     real(dp), allocatable  :: place(:,:), chord(:,:), tangent(:,:), weight(:), us(:)
     logical , allocatable  :: deflected(:)
-    real(dp) :: r(3), s(3), n(3), c, a, induced, side, rho
+    real(dp) :: r(3), s(3), c, a, induced, side, rho
     integer  :: k, i, j
 
     ! the fuselage's drag at the centre of mass, and the thrust along the
@@ -232,31 +331,30 @@ contains
     ! the strips of each lifting surface
     do k = 1, size(this % surfaces)
        associate (f => this % surfaces(k))
-         call f % strips(0.25_dp, place, chord, tangent, weight, us)
+         ! an aileron's surface split at the root, where the deflection
+         ! changes sign
+         if (f % control == CONTROL_AILERON) then
+            call f % strips(0.25_dp, place, chord, tangent, weight, us, breaks=[f % parameter_at(2, 0.0_dp)])
+         else
+            call f % strips(0.25_dp, place, chord, tangent, weight, us)
+         end if
          deflected = f % deflected(us)
          a       = f % lift_slope()
          induced = 1.0_dp / (pi * f % oswald * f % span()**2 / f % area())
          do j = 1, size(weight)
 
-            ! the strip's geometry about the centre of mass
+            ! the strip's geometry about the centre of mass, and the air
+            ! past it
             r = place(:, j) - cm
             s = tangent(:, j)
             c = norm2(chord(:, j))
-            n = cross(s, chord(:, j))
-            n = n / norm2(n)
-
-            ! its velocity V + omega x r, the part normal to the span and
-            ! its speed
-            v = this % velocity_at(r, airspeed, turning)
-            along = (s(1) * v(1) + s(2) * v(2) + s(3) * v(3)) / dot_product(s, s)
-            do i = 1, 3
-               vp(i) = v(i) - s(i) * along
-            end do
-            speed = sqrt(vp(1) * vp(1) + vp(2) * vp(2) + vp(3) * vp(3))
+            flow   = this % flow_past(r, s, chord(:, j), airspeed, turning)
+            vp     = flow % vp
+            speed  = flow % speed
+            normal = flow % normal
 
             ! its lift coefficient, of the angle of attack, the zero-lift
             ! angle and the control's deflection
-            normal = n(1) * vp(1) + n(2) * vp(2) + n(3) * vp(3)
             c_l    = (-a) * normal / speed + a * f % zero_lift_angle
             if (f % control /= CONTROL_NONE .and. deflected(j)) then
                side = 1.0_dp
@@ -282,6 +380,201 @@ contains
     end do
 
   end function load
+
+  ! the air past a strip at r from the centre of mass, of span tangent s
+  ! and chord vector ch: its velocity V + omega x r, the part v_p normal
+  ! to the span, its speed and its component along the strip's normal
+  ! n = s x ch / |s x ch|
+  function flow_past(this, r, s, ch, airspeed, turning) result(flow)
+    class(aircraft)       , intent(in) :: this
+    real(dp)              , intent(in) :: r(3), s(3), ch(3)
+    type(continuous_field), intent(in) :: airspeed(3), turning(3)
+    type(strip_flow) :: flow
+    type(continuous_field) :: v(3), along
+    real(dp) :: n(3)
+    integer  :: i
+    n = cross(s, ch)
+    n = n / norm2(n)
+    v = this % velocity_at(r, airspeed, turning)
+    along = (s(1) * v(1) + s(2) * v(2) + s(3) * v(3)) / dot_product(s, s)
+    do i = 1, 3
+       flow % vp(i) = v(i) - s(i) * along
+    end do
+    flow % speed  = sqrt(flow % vp(1) * flow % vp(1) + flow % vp(2) * flow % vp(2) + flow % vp(3) * flow % vp(3))
+    flow % normal = n(1) * flow % vp(1) + n(2) * flow % vp(2) + n(3) * flow % vp(3)
+  end function flow_past
+
+  !===================================================================!
+  ! THE FLAPS' SHARE OF THE LOAD (RIGID_PARTS): of each strip a control
+  ! deflects, the lift its flap bears, aft of the hinge, by thin-airfoil
+  ! theory (lifting_surface % flap_loading): the share f_a of the lift
+  ! of the angle of attack and of the zero-lift angle at its centre of
+  ! pressure x_a, and the share f_d of the lift of the deflection at
+  ! x_d, both chord fractions from the leading edge. Each part's share
+  ! is a force F in the aircraft's axes and its moment N about the
+  ! part's hinge, at the reference configuration's points; the load of
+  ! one body is the sum of the airframe's and the parts', so that the
+  ! airframe bears the load less F and less the moment of F at those
+  ! points. The drag of a strip remains the airframe's. The strips are
+  ! the load's, an aileron's surface split at the root, and an aileron
+  ! takes those of its own side.
+  !===================================================================!
+
+  function flap_shares(this, cm, airspeed, turning, density, controls, parts) result(shares)
+
+    class(aircraft)       , intent(in) :: this
+    real(dp)              , intent(in) :: cm(3), density
+    type(continuous_field), intent(in) :: airspeed(3), turning(3), controls(:)
+    class(control_part)   , intent(in) :: parts(:)
+    type(body_load) :: shares(size(parts))
+
+    type(lifting_surface)  :: f
+    type(continuous_field) :: lift_of_angle, lift_of_deflection, lifted(3), share(3), arm(3)
+    type(strip_flow)       :: flow
+    real(dp), allocatable  :: place(:,:), chord(:,:), tangent(:,:), weight(:), us(:)
+    logical , allocatable  :: deflected(:)
+    real(dp) :: s(3), c, a, f_a, x_a, f_d, x_d, scale
+    integer  :: k, i, j, m
+
+    do m = 1, size(parts)
+       do i = 1, 3
+          shares(m) % force(i)  = 0.0_dp * controls(4)
+          shares(m) % moment(i) = 0.0_dp * controls(4)
+       end do
+       ! the part's surface, its strips those of the load, an aileron's
+       ! split at the root, and of an aileron the strips of its own side
+       do k = 1, size(this % surfaces)
+          if (this % surfaces(k) % control == parts(m) % control) exit
+       end do
+       if (k > size(this % surfaces)) error stop 'fixed_wing_aircraft: a control part of no surface'
+       f = this % surfaces(k)
+       if (f % control == CONTROL_AILERON) then
+          call f % strips(0.25_dp, place, chord, tangent, weight, us, breaks=[f % parameter_at(2, 0.0_dp)])
+       else
+          call f % strips(0.25_dp, place, chord, tangent, weight, us)
+       end if
+       call f % flap_loading(f_a, x_a, f_d, x_d)
+       deflected = f % deflected(us)
+       a = f % lift_slope()
+       do j = 1, size(weight)
+          if (.not. deflected(j)) cycle
+          if (f % control == CONTROL_AILERON .and. sign(1.0_dp, place(2, j)) /= parts(m) % side) cycle
+          s = tangent(:, j)
+          c = norm2(chord(:, j))
+          flow = this % flow_past(place(:, j) - cm, s, chord(:, j), airspeed, turning)
+          lifted = fields_cross_real(flow % vp, s / norm2(s))
+          scale  = density / 2.0_dp * c * weight(j) * norm2(s)
+          ! the flap's lift of the angle of attack at x_a, of the
+          ! deflection at x_d
+          lift_of_angle      = (scale * f_a) * flow % speed * ((-a) * flow % normal / flow % speed &
+               &                                              + a * f % zero_lift_angle)
+          lift_of_deflection = (scale * f_d * a * f % effectiveness * parts(m) % side) * flow % speed &
+               &             * controls(f % control)
+          do i = 1, 3
+             share(i) = lift_of_angle * lifted(i)
+          end do
+          arm = this % moment_of(share, at=place(:, j) + (x_a - 0.25_dp) * chord(:, j) - parts(m) % hinge)
+          do i = 1, 3
+             shares(m) % force(i)  = shares(m) % force(i) + share(i)
+             shares(m) % moment(i) = shares(m) % moment(i) + arm(i)
+             share(i) = lift_of_deflection * lifted(i)
+          end do
+          arm = this % moment_of(share, at=place(:, j) + (x_d - 0.25_dp) * chord(:, j) - parts(m) % hinge)
+          do i = 1, 3
+             shares(m) % force(i)  = shares(m) % force(i) + share(i)
+             shares(m) % moment(i) = shares(m) % moment(i) + arm(i)
+          end do
+       end do
+    end do
+
+  end function flap_shares
+
+  !===================================================================!
+  ! THE CONTROL PARTS of the aircraft, a control surface of its own each
+  ! (control_part): the elevator, the rudder and the two ailerons, each
+  ! with its moments, its mass, centre and inertia about its centre, and
+  ! its hinge
+  !===================================================================!
+
+  function control_parts(this) result(parts)
+
+    class(aircraft), intent(in) :: this
+    type(control_part), allocatable :: parts(:)
+
+    type(control_part) :: p
+    real(dp) :: e, root, ends(2,2), p0(3), p1(3)
+    integer  :: k, j, n
+
+    allocate(parts(0))
+    do k = 1, size(this % surfaces)
+       associate (f => this % surfaces(k))
+         if (f % control == CONTROL_NONE) cycle
+         e = f % hinge_fraction()
+         if (f % control == CONTROL_AILERON) then
+            root = f % parameter_at(2, 0.0_dp)
+            ends(:, 1) = [0.0_dp, root]
+            ends(:, 2) = [root, 1.0_dp]
+            n = 2
+         else
+            ends(:, 1) = [0.0_dp, 1.0_dp]
+            n = 1
+         end if
+         do j = 1, n
+            p = control_part()
+            p % control = f % control
+            call f % part_moments(ends(1, j), ends(2, j), 1.0_dp - e, p % zeroth, p % first, p % second)
+            p % mass   = p % zeroth
+            p % centre = p % first / p % mass
+            p % inertia = central_inertia(p % mass, p % centre, p % second)
+            p0 = f % patch % position_at([ends(1, j), 1.0_dp - e])
+            p1 = f % patch % position_at([ends(2, j), 1.0_dp - e])
+            p % hinge = 0.5_dp * (p0 + p1)
+            p % axis  = -(p1 - p0) / norm2(p1 - p0)
+            p % name  = f % name // '_flap'
+            if (f % control == CONTROL_AILERON) then
+               p % side = sign(1.0_dp, p % centre(2))
+               p % name = merge('port_aileron     ', 'starboard_aileron', p % side > 0.0_dp)
+               p % name = trim(p % name)
+            end if
+            parts = [parts, p]
+         end do
+       end associate
+    end do
+
+  end function control_parts
+
+  ! the airframe, the aircraft less its control parts: its mass, its
+  ! centre of mass and its inertia about it
+  subroutine airframe(this, parts, mass, centre, inertia)
+    class(aircraft)   , intent(in)  :: this
+    type(control_part), intent(in)  :: parts(:)
+    real(dp)          , intent(out) :: mass, centre(3), inertia(3,3)
+    real(dp) :: first(3), second(3,3)
+    integer  :: j
+    call this % moments(mass, first, second)
+    do j = 1, size(parts)
+       mass   = mass - parts(j) % zeroth
+       first  = first - parts(j) % first
+       second = second - parts(j) % second
+    end do
+    centre  = first / mass
+    inertia = central_inertia(mass, centre, second)
+  end subroutine airframe
+
+  ! the inertia about the centre c of a mass m of second moment S about
+  ! the origin: (tr S_c) I - S_c, S_c = S - m c c^T
+  pure function central_inertia(m, c, second) result(j)
+    real(dp), intent(in) :: m, c(3), second(3,3)
+    real(dp) :: j(3,3), s(3,3)
+    integer  :: i
+    do i = 1, 3
+       s(:, i) = second(:, i) - m * c * c(i)
+    end do
+    j = -s
+    do i = 1, 3
+       j(i, i) = j(i, i) + (s(1, 1) + s(2, 2) + s(3, 3))
+    end do
+  end function central_inertia
 
   !===================================================================!
   ! THE INCIDENT that befalls the aircraft: it loses the stretch of a

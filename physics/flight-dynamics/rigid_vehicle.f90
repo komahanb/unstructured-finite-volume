@@ -71,37 +71,40 @@
 ! tier, and only the model of its bodies changes. Its first coordinate
 ! is how many bodies the vehicle is (bodies):
 !
-!   - ONE_BODY (A): the vehicle one rigid body; a moving part, an
-!     elevator or a reaction wheel, is not seen to move. Its mass and
+!   - ONE_BODY (tier I): the vehicle one rigid body; a moving part,
+!     an elevator or a reaction wheel, does not move apart from it. Its mass and
 !     its first and second moments are among the vehicle's, and what it
 !     exchanges with the vehicle - the elevator's air load, the wheel's
 !     angular momentum - is a load on the one body, known from its
 !     command;
 !
-!   - RIGID_PARTS (B): each moving part a rigid body of its own
+!   - RIGID_PARTS (tier II): each moving part a rigid body of its own
 !     on a joint to the vehicle, its motion among the unknowns, so that
-!     what A took as a load is the joint's reaction.
+!     what tier I took as a load is the joint's reaction.
 !
-! What B takes into its unknowns A takes as a load, so the
+! What tier II takes into its unknowns tier I takes as a load, so the
 ! energy E less the work W of what remains outside the unknowns is the
 ! same at both: E(t) - W(t) = E(0), each tier its own split of the
-! same balance. Whether a body deforms (C, flexible bodies) is
+! same balance. Whether a body deforms (tier III, flexible bodies) is
 ! the axis's next coordinate, orthogonal to the first.
 !
 ! The tiers are joined by the motion that locks every joint, P, which
-! moves each part rigidly with the vehicle: A's mass and moments are
-! B's parts locked together, P^T M_B P, the Galerkin operator of B on
-! the rigid motions, as a coarse grid's is P^T A P of the fine. So A's
-! inverse is a cheap approximation of B's, a coarse correction for B
+! moves each part rigidly with the vehicle: tier I's mass and moments
+! are tier II's parts locked together, P^T M_II P, the Galerkin
+! operator of tier II on the rigid motions, as a coarse grid's is
+! P^T A P of the fine. So tier I's inverse is a cheap approximation of
+! tier II's, a coarse correction for tier II
 ! in a cycle across tiers, as a lower tier is for every tier above.
 !
 ! Measured on the spacecraft's reaction wheels (satellite_dynamics):
-! A's mass, centre and inertia equal B's bus and wheels locked, to
+! tier I's mass, centre and inertia equal tier II's bus and wheels
+! locked, to
 ! 1e-13 of 1361 kg m^2; flown at both tiers, the attitude agrees to
 ! 2e-10 and the rates to 2e-12 rad/s, a wheel spun at 3000 rpm
 ! stiffening the bus alike to 2e-8 rad/s, the work of the load to
-! 4.5e-8 J and E - W at every instant to 5e-5 J; and A flies the day
-! untrimmed at 210 km at 60 s, which B's equivalent wheels do not.
+! 4.5e-8 J and E - W at every instant to 5e-5 J; and tier I flies the
+! day untrimmed at 210 km at 60 s, which tier II's equivalent wheels do
+! not.
 !
 ! THE FLIGHT IN PHASES (incident_schedule): the incidents of a flight
 ! in the order of their times, each at the instant of the march nearest
@@ -130,7 +133,7 @@
 module rigid_vehicle
 
   use util_precision             , only : dp
-  use operation_field            , only : continuous_field, sin, heaviside, operator(+), operator(-), operator(*)
+  use operation_field            , only : continuous_field, sin, cos, heaviside, operator(+), operator(-), operator(*)
   use operation_manifold         , only : continuous_manifold
   use operation_lagrangian       , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
   use operation_spline           , only : knot_vector, spline_patch
@@ -173,6 +176,7 @@ module rigid_vehicle
      real(dp), allocatable :: lost(:,:)
    contains
      procedure :: add_moments => sheet_moments
+     procedure :: part_moments
      procedure :: form_sheet
      procedure :: parameter_at
      procedure :: lose_stretch
@@ -183,7 +187,10 @@ module rigid_vehicle
   end type sheet
 
   ! a vehicle: its point masses and their places, a column each, its
-  ! engine's place and axis, and how many bodies it is stated as
+  ! engine's place and axis, and how many bodies it is stated as, the
+  ! fidelity's first coordinate, which a program declares on its command
+  ! as the entry bodies and reads from it, each vehicle saying what one
+  ! body and its parts are
   type, abstract :: vehicle
      real(dp), allocatable :: masses(:), places(:,:)
      real(dp) :: engine_place(3) = 0.0_dp, engine_axis(3) = [1.0_dp, 0.0_dp, 0.0_dp]
@@ -200,6 +207,8 @@ module rigid_vehicle
      procedure, non_overridable :: moment_of
      procedure, non_overridable :: thrust_moment
      procedure, non_overridable :: continue_motion
+     procedure, non_overridable :: declare_bodies
+     procedure, non_overridable :: read_bodies
   end type vehicle
 
   ! a pulse of a control: its amplitude, its start and its length, in
@@ -208,6 +217,8 @@ module rigid_vehicle
      real(dp) :: amplitude = 0.0_dp, start = 0.0_dp, length = 0.0_dp
    contains
      procedure :: value   => pulse_value
+     procedure :: rate    => pulse_rate
+     procedure :: acceleration => pulse_acceleration
      procedure :: impulse => pulse_impulse
      procedure :: impulse_until
   end type control_pulse
@@ -383,25 +394,75 @@ contains
     end do
   end subroutine sheet_moments
 
+  ! the moments of a part of a sheet, the stretch of its span from u_from
+  ! to u_to and of its chord from v_from to the trailing edge, where it
+  ! is retained: Gauss's rule along u on each piece of each cell within
+  ! the part, and along v, the area element |x_u x x_v|, added to those
+  ! given
+  subroutine part_moments(this, u_from, u_to, v_from, zeroth, first, second)
+    class(sheet), intent(in)    :: this
+    real(dp)    , intent(in)    :: u_from, u_to, v_from
+    real(dp)    , intent(inout) :: zeroth, first(3), second(3,3)
+    type(quadrature_rule) :: rule
+    real(dp), allocatable :: knots(:), retained(:,:), jet(:,:), t(:,:)
+    integer , allocatable :: global(:)
+    real(dp) :: u, v, w, x(3), lo, hi
+    integer  :: beta(3, 1), e, j, q, r, i
+    beta  = 0
+    rule  = quadrature_rule(CELL_SEGMENT, 4)
+    knots = distinct(this % patch % axis(1) % knot)
+    do e = 1, size(knots) - 1
+       lo = max(knots(e), u_from)
+       hi = min(knots(e + 1), u_to)
+       if (hi <= lo) cycle
+       if (stretches(this % lost) > 0) then
+          retained = retained_within(lo, hi, this % lost)
+       else
+          retained = reshape([lo, hi], [2, 1])
+       end if
+       do j = 1, size(retained, 2)
+          do q = 1, size(rule % weight)
+             u = retained(1, j) + (retained(2, j) - retained(1, j)) * rule % point(1, q)
+             do r = 1, size(rule % weight)
+                v = v_from + (1.0_dp - v_from) * rule % point(1, r)
+                call this % patch % jets_at([u, v], beta, jet, global, t)
+                x = this % patch % position_at([u, v])
+                w = this % areal_density * (retained(2, j) - retained(1, j)) * (1.0_dp - v_from) &
+                     & * rule % weight(q) * rule % weight(r) * norm2(cross(t(:, 1), t(:, 2)))
+                zeroth = zeroth + w
+                first  = first + w * x
+                do i = 1, 3
+                   second(:, i) = second(:, i) + w * x * x(i)
+                end do
+             end do
+          end do
+       end do
+    end do
+  end subroutine part_moments
+
   !===================================================================!
   ! THE STRIPS OF A SHEET: at each Gauss point u along each cell of the
   ! span, or of each stretch retained within it, the point at the chord
   ! parameter at, the chord vector, the span tangent dx/du there, the
-  ! weight of the strip along u, and its parameter u
+  ! weight of the strip along u, and its parameter u. A stretch is split
+  ! at each of the breaks within it, the places along u where what the
+  ! strips integrate jumps, as an aileron's deflection does at the root,
+  ! so that no Gauss point falls on a jump.
   !===================================================================!
 
-  subroutine strips(this, at, place, chord, tangent, weight, parameters)
+  subroutine strips(this, at, place, chord, tangent, weight, parameters, breaks)
 
     class(sheet), intent(in) :: this
     real(dp)    , intent(in) :: at
     real(dp), allocatable, intent(out) :: place(:,:), chord(:,:), tangent(:,:), weight(:)
     real(dp), allocatable, intent(out), optional :: parameters(:)
+    real(dp), intent(in), optional :: breaks(:)
 
     type(quadrature_rule) :: rule
-    real(dp), allocatable :: jet(:,:), t(:,:), knots(:), retained(:,:), us(:), lengths(:)
+    real(dp), allocatable :: jet(:,:), t(:,:), knots(:), retained(:,:), us(:), lengths(:), ends(:)
     integer , allocatable :: global(:)
     real(dp) :: u, length
-    integer :: beta(3, 1), e, q, n, j
+    integer :: beta(3, 1), e, q, n, j, b
 
     beta  = 0
     rule  = quadrature_rule(CELL_SEGMENT, this % stations)
@@ -416,10 +477,20 @@ contains
           retained = reshape([knots(e), knots(e + 1)], [2, 1])
        end if
        do j = 1, size(retained, 2)
-          length = retained(2, j) - retained(1, j)
-          do q = 1, this % stations
-             us      = [us, retained(1, j) + length * rule % point(1, q)]
-             lengths = [lengths, length * rule % weight(q)]
+          ! the stretch's pieces between the breaks within it
+          ends = [retained(1, j)]
+          if (present(breaks)) then
+             do b = 1, size(breaks)
+                if (breaks(b) > retained(1, j) .and. breaks(b) < retained(2, j)) ends = [ends, breaks(b)]
+             end do
+          end if
+          ends = [ends, retained(2, j)]
+          do b = 1, size(ends) - 1
+             length = ends(b + 1) - ends(b)
+             do q = 1, this % stations
+                us      = [us, ends(b) + length * rule % point(1, q)]
+                lengths = [lengths, length * rule % weight(q)]
+             end do
           end do
        end do
     end do
@@ -648,6 +719,33 @@ contains
          & * sin((pi / this % length) * (at - this % start)) &
          & * (heaviside(at - this % start) - heaviside(at - (this % start + this % length)))
   end function pulse_value
+
+  ! the pulse's rate at the time t, a field, A (pi/l) sin(2 pi (t - s)/l)
+  ! over it, and its acceleration, A 2 (pi/l)^2 cos(2 pi (t - s)/l) over
+  ! it; each stated, so that no step is differentiated
+  function pulse_rate(this, at) result(f)
+    class(control_pulse)  , intent(in) :: this
+    type(continuous_field), intent(in) :: at
+    type(continuous_field) :: f
+    if (this % amplitude == 0.0_dp .or. this % length <= 0.0_dp) then
+       f = 0.0_dp * at
+       return
+    end if
+    f = (this % amplitude * pi / this % length) * sin((2.0_dp * pi / this % length) * (at - this % start)) &
+         & * (heaviside(at - this % start) - heaviside(at - (this % start + this % length)))
+  end function pulse_rate
+
+  function pulse_acceleration(this, at) result(f)
+    class(control_pulse)  , intent(in) :: this
+    type(continuous_field), intent(in) :: at
+    type(continuous_field) :: f
+    if (this % amplitude == 0.0_dp .or. this % length <= 0.0_dp) then
+       f = 0.0_dp * at
+       return
+    end if
+    f = (2.0_dp * this % amplitude * (pi / this % length)**2) * cos((2.0_dp * pi / this % length) * (at - this % start)) &
+         & * (heaviside(at - this % start) - heaviside(at - (this % start + this % length)))
+  end function pulse_acceleration
 
   ! the pulse's impulse at the time t, a field: its integral from
   ! before its start
@@ -950,23 +1048,26 @@ contains
 
 !===================================================================!
   ! THE MARCH'S ENTRIES, declared on a program's command: scheme (dirk,
-  ! bdf, adams), start (dirk, lower_orders; for bdf and adams) and order,
-  ! by default dirk of order 4
+  ! bdf, balanced, adams), start (dirk, lower_orders; for the multistep
+  ! schemes) and order, by default dirk of order 4
   !===================================================================!
 
   subroutine march_declare(this, setup)
     class(time_march), intent(in)    :: this
     class(command)   , intent(inout) :: setup
 
-    call setup % declare('scheme', 'march', 'dirk', [character(len=5) :: 'dirk', 'bdf', 'adams'], 'the family &
-         &of each step: dirk, a diagonally implicit Runge-Kutta tableau; bdf, the backward differences; adams, &
-         &Adams-Moulton. A multistep family is started as start states. Results labels the scheme by its power, &
+    call setup % declare('scheme', 'march', 'dirk', [character(len=8) :: 'dirk', 'bdf', 'balanced', 'adams'], &
+         &'the family of each step: dirk, a diagonally implicit Runge-Kutta tableau; bdf, the backward &
+         &differences; balanced, bdf of the order and of the order above it weighed so that the energy the one &
+         &loses the other gains, near lossless on an oscillation; adams, Adams-Moulton. A multistep family is &
+         &started as start states. Results labels the scheme by its power, &
          &the energy the march creates or destroys per second beside the power of the supply')
     call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'how a &
          &multistep scheme starts before it has the instants it reads: dirk, by the DIRK of its order (2 to 4); &
-         &lower_orders, by its own lower orders, each the highest the instants admit', applies='scheme=bdf|adams')
+         &lower_orders, by its own lower orders, each the highest the instants admit', &
+         &applies='scheme=bdf|balanced|adams')
     call setup % declare('order', 'march', 4, 'the order of accuracy of the scheme: 2 to 4 for dirk, 1 to 6 for &
-         &bdf, 1 or 2 for adams', low=1, high=6)
+         &bdf, 2 for balanced, 1 or 2 for adams', low=1, high=6)
 
   end subroutine march_declare
 
@@ -975,7 +1076,8 @@ contains
   ! instant, the start, then the family, stated for its first instants
   ! and extended to any count. Adams above order 2 is refused: its
   ! sigma has a root of modulus 1.72 at order 3 and 2.37 at order 4, so
-  ! the rounding of the algebraic laws grows that much a step
+  ! the rounding of the algebraic laws grows that much a step. Balanced
+  ! is offered at order 2 alone: at order 4 it gains energy
   !===================================================================!
 
   function march_families(this, setup) result(march)
@@ -987,6 +1089,9 @@ contains
          &adams above order 2 is unstable on the algebraic laws (the joints, the norm, the load): its sigma has a &
          &root of modulus 1.72 at order 3 and 2.37 at order 4, so their rounding grows that much a step; its &
          &scheme''s power jumps and a block turns singular after some tens of steps. Choose adams 1 or 2, bdf or dirk'
+    if (trim(setup % word('scheme')) == 'balanced' .and. setup % whole('order') /= 2) error stop 'rigid_vehicle: &
+         &balanced is offered at order 2: at order 4 its blend gains energy on an oscillation, O((wh)^8) a step, &
+         &and is only A(61 degrees)-stable, so that it is not near lossless. Choose balanced 2, bdf or dirk'
     march = chain(of=family(setup % word('scheme'), setup % whole('order')), &
          &        start=merge(START_BY_DIRK, START_BY_LOWER_ORDERS, trim(setup % word('start')) == 'dirk'))
 
@@ -1007,5 +1112,33 @@ contains
     name = trim(setup % word('scheme')) // trim(order)
 
   end function march_name
+
+  !===================================================================!
+  ! THE FIDELITY'S FIRST CONSEQUENCE ON A COMMAND: the entry bodies, one
+  ! or parts, declared in a group with its default, each choice
+  ! described by what it makes of this vehicle, and where given the
+  ! entries it applies under; and read back, ONE_BODY for one and
+  ! RIGID_PARTS for parts
+  !===================================================================!
+
+  subroutine declare_bodies(this, setup, group, default, one, parts, applies)
+    class(vehicle)  , intent(in)           :: this
+    class(command)  , intent(inout)        :: setup
+    character(len=*), intent(in)           :: group, default, one, parts
+    character(len=*), intent(in), optional :: applies
+
+    call setup % declare('bodies', group, default, [character(len=5) :: 'one', 'parts'], 'the fidelity''s &
+         &first coordinate. one (tier I): ' // one // '; parts (tier II): ' // parts, applies=applies)
+
+  end subroutine declare_bodies
+
+  subroutine read_bodies(this, setup)
+    class(vehicle), intent(inout) :: this
+    class(command), intent(in)    :: setup
+
+    this % bodies = RIGID_PARTS
+    if (trim(setup % word('bodies')) == 'one') this % bodies = ONE_BODY
+
+  end subroutine read_bodies
 
 end module rigid_vehicle

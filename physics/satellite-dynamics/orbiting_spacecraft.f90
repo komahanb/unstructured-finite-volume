@@ -141,7 +141,7 @@ contains
        call this % panels(k) % add_moments(zeroth, first, second)
     end do
     call this % bus % add_moments(zeroth, first, second)
-    ! one body (A): each wheel's mass at its place, and its second
+    ! one body (tier I): each wheel's mass at its place, and its second
     ! moment about its centre less its axial moment, which its angular
     ! momentum about its axis, a load, accounts for
     if (this % bodies == ONE_BODY .and. allocated(this % wheels)) then
@@ -168,17 +168,34 @@ contains
     type(continuous_field), intent(in), optional :: density_ratio
     type(body_load) :: q
 
-    type(continuous_field) :: v(3), speed, normal, swept, df(3), arm(3), thrust(3)
+    type(continuous_field) :: v(3), speed, normal, swept, df(3), arm(3), thrust(3), bus_force(3)
     real(dp), allocatable  :: place(:,:), chord(:,:), tangent(:,:), weight(:)
-    real(dp) :: r(3), n(3), area_element, c_d
+    real(dp) :: r(3), n(3), area_element, c_d, zeroth, first(3), second(3,3)
     integer  :: k, i, j
+    logical  :: offset
 
-    ! the bus's drag at the centre of mass, and the thrust along the
-    ! thruster's axis at its place, unless the thruster has failed
-    speed = sqrt(airspeed(1) * airspeed(1) + airspeed(2) * airspeed(2) + airspeed(3) * airspeed(3))
+    ! the bus's drag at the whole spacecraft's centre of mass, its
+    ! wheels' masses with the rest, so that it passes through the same
+    ! point at either fidelity: at one body that is cm itself; among
+    ! rigid parts cm is the bus's, without its wheels, and the drag has
+    ! a moment about it. Then the thrust along the thruster's axis at
+    ! its place, unless the thruster has failed
+    offset = this % bodies /= ONE_BODY .and. allocated(this % wheels)
+    if (offset) then
+       call this % moments(zeroth, first, second)
+       do k = 1, size(this % wheels)
+          call this % wheels(k) % add_moments(zeroth, first, second)
+       end do
+       r = first / zeroth - cm
+       v = this % velocity_at(r, airspeed, turning)
+    else
+       v = airspeed
+    end if
+    speed = sqrt(v(1) * v(1) + v(2) * v(2) + v(3) * v(3))
     do i = 1, 3
-       q % force(i) = (-density / 2.0_dp * this % bus % drag_area) * speed * airspeed(i)
-       if (present(density_ratio)) q % force(i) = density_ratio * q % force(i)
+       bus_force(i) = (-density / 2.0_dp * this % bus % drag_area) * speed * v(i)
+       if (present(density_ratio)) bus_force(i) = density_ratio * bus_force(i)
+       q % force(i) = bus_force(i)
     end do
     if (.not. this % failed(CONTROL_THRUST)) then
        q % moment = this % thrust_moment(cm, controls(CONTROL_THRUST))
@@ -189,6 +206,13 @@ contains
        do i = 1, 3
           q % moment(i) = 0.0_dp * controls(CONTROL_THRUST)
        end do
+    end if
+
+    ! the bus's drag's moment about cm, r x F, where it is off cm
+    if (offset) then
+       q % moment(1) = q % moment(1) + (r(2) * bus_force(3) - r(3) * bus_force(2))
+       q % moment(2) = q % moment(2) + (r(3) * bus_force(1) - r(1) * bus_force(3))
+       q % moment(3) = q % moment(3) + (r(1) * bus_force(2) - r(2) * bus_force(1))
     end if
 
     ! the torquers' moments, each unless it has failed

@@ -25,13 +25,15 @@
 #                        dirk(2), dirk(3) and dirk(4); without them, or
 #                        from the rest, one step does not meet it; a
 #                        continued march refuses them, loudly
-#   balanced_blend       bdf(p) and bdf(p + 1) weighed so that the loss
-#                        of amplitude of the one cancels the gain of
-#                        the other: balanced(2) loses less than a
+#   bdf_blend            bdf(p) and bdf(p + 1) blended by the weights
+#                        that cancel the leading term of their
+#                        dissipation (cancelling=DISSIPATION): the
+#                        blend of bdf(2) and bdf(3) loses less than a
 #                        hundredth of the energy bdf(2) loses on an
-#                        oscillator; balanced(4) gains, a tenth of
-#                        that; order two; a blend that is not one
-#                        refuses, loudly
+#                        oscillator; that of bdf(4) and bdf(5) gains, a
+#                        tenth of that; the weights 1/2, 1/2 and 1/3,
+#                        2/3; order two; a blend that leaves a family a
+#                        weight of zero, or is not one, refuses, loudly
 #   van_der_pol_study    the Van der Pol case of the graph time
 #                        integrators paper: its Table 4 to degree four
 #                        at h = 0.02, and its three-window chain
@@ -88,11 +90,11 @@ if ./march_estimates continued > refusal.out 2>&1; then echo " FAIL : 'continued
 grep -q "a march that is not continued" refusal.out && echo " PASS : 'continued' with values at the nodes is refused, loudly" \
     || { cat refusal.out; exit 1; }
 rm -f refusal.out
-echo "== balanced_blend"
-./balanced_blend
-declare -A blend_reason=([weights]="sum to one" [adams]="a blend is of BDF families" [odd]="an odd order has no")
-for case in weights adams odd; do
-    if ./balanced_blend "$case" > refusal.out 2>&1; then echo " FAIL : '$case' accepted"; exit 1; fi
+echo "== bdf_blend"
+./bdf_blend
+declare -A blend_reason=([weights]="sum to one" [adams]="a blend is of BDF families" [odd]="a weight of zero" [dispersion]="a weight of zero")
+for case in weights adams odd dispersion; do
+    if ./bdf_blend "$case" > refusal.out 2>&1; then echo " FAIL : '$case' accepted"; exit 1; fi
     grep -q "${blend_reason[$case]}" refusal.out && echo " PASS : '$case' blend is refused, loudly" || { cat refusal.out; exit 1; }
 done
 rm -f refusal.out

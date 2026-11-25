@@ -43,6 +43,7 @@
 module operation_family
 
   use util_precision            , only : dp
+  use, intrinsic :: iso_fortran_env , only : int64
   use operation_edge_function   , only : edge_function
   use view_directed_connectivity, only : connectivity_graph
   use util_derivative_terms     , only : derivative_terms, value, &
@@ -58,7 +59,7 @@ module operation_family
   public :: alexander_two_stage, alexander_three_stage, hairer_wanner_five_stage
   public :: slope_at_zero, integral_over_step
   public :: adams, bdf, dirk, chain, refinement
-  public :: blend, balanced
+  public :: blend, DISSIPATION, DISPERSION
   public :: START_BY_DIRK, START_BY_LOWER_ORDERS
   public :: enrichment
 
@@ -76,19 +77,21 @@ module operation_family
      module procedure dirk_of_order
   end interface dirk
 
-  ! The blend of BDF families by weights summing to one, and the
-  ! balanced blend of an order: bdf(p) and bdf(p + 1) weighed so that
-  ! the loss of amplitude of the one cancels the gain of the other
+  ! The blend of BDF families, by weights summing to one, or by the
+  ! weights that cancel the leading terms of an error of a step on an
+  ! undamped oscillation, of the two its growth factor has: the error
+  ! of its modulus (DISSIPATION) and of its argument (DISPERSION)
   interface blend
      module procedure blended_family
+     module procedure family_blended_cancelling
+     module procedure family_blended_cancelling_terms
   end interface blend
 
-  interface balanced
-     module procedure balanced_family
-  end interface balanced
+  integer, parameter :: DISSIPATION = 1
+  integer, parameter :: DISPERSION  = 2
 
-  ! The family named by its scheme, dirk, bdf, balanced or adams, of an
-  ! order
+  ! The family named by its scheme, dirk, bdf, bdf_blend or adams, of
+  ! an order
   interface family
      module procedure family_of_scheme
   end interface family
@@ -313,50 +316,181 @@ contains
   end function blended_family
 
   !===================================================================!
-  ! Creates the balanced blend of an even order p: bdf(p) and
-  ! bdf(p + 1) weighed so that the amplitude error of the one, on an
-  ! undamped oscillation y' = i w y, cancels the other's. On a step h
-  ! the amplitude of a step of bdf(2) falls short of one by
-  ! (wh)^4 / 4 (energy lost, a numerical damping), that of bdf(3) rises
-  ! above it by as much (energy gained); the half of each loses only
-  ! O((wh)^6), and the blend is A-stable: every root of its
-  ! characteristic polynomial lies within the unit circle on the whole
-  ! imaginary axis and the left half-plane, and tends to zero on a
-  ! stiff mode. At order four bdf(4) gains and bdf(5) loses, and the
-  ! blend of a third and two thirds is left with a gain of O((wh)^8):
-  ! its principal root lies just outside the unit circle on the
-  ! imaginary axis, so that it creates energy on an oscillation, if
-  ! little, and it is only A(61 degrees)-stable. An odd order has no
-  ! balance: the amplitude error of bdf(p + 1) is of a higher power
-  ! than that of bdf(p).
+  ! Creates the blend of BDF families by the weights that cancel the
+  ! leading terms of the error named. On an undamped oscillation
+  ! y' = i w y a step multiplies the solution by its growth factor R,
+  ! where the exact factor is e^(i w h); their ratio has two parts, its
+  ! modulus and its argument, and so the errors a blend may cancel are
+  ! two, a closed list:
   !
-  !      balanced(2)    bdf(2) / 2 + bdf(3) / 2
-  !      balanced(4)    bdf(4) / 3 + 2 bdf(5) / 3
+  !      DISSIPATION   the error of the modulus, the energy a step
+  !                    loses or gains, the even powers of wh
+  !      DISPERSION    the error of the argument, the phase a step
+  !                    leads or lags, the odd powers of wh
   !
-  !      amplitude error |r| - 1 at wh = 0.05     bdf(2)        -1.6e-6
-  !                                               balanced(2)   -1.3e-9
-  !                                               balanced(4)   +8.1e-12
+  ! n families have n - 1 free weights, their sum being one, and so
+  ! cancel n - 1 terms: cancelling names one error per term, from the
+  ! leading term up, as [DISSIPATION, DISSIPATION] the two leading terms
+  ! of the dissipation, or one error for the leading term of two
+  ! families. A BDF family of order p derives h y'_k = sum over j of
+  ! c_j y_(k-j), c_0 = 1 + 1/2 + ... + 1/p and c_j = (-1)^j C(p, j) / j;
+  ! its error on e^s is
+  !
+  !      E(s) = sum over j of c_j e^(-j s) - s = sum over m > p of C_m s^m,
+  !      m! C_m = sum over j of (-1)^(j+m) C(p, j) j^(m-1), an integer,
+  !
+  ! and its growth factor on s = i theta is e^(i theta - E(i theta)) to
+  ! below the power 2p + 1, so that the term of the power m is of the
+  ! modulus where m is even and of the argument where m is odd. A blend
+  ! weighs the C_m, so that its weights solve, by Cramer's rule on
+  ! integers, each weight rounded once,
+  !
+  !      sum over i of w_i = 1,   sum over i of w_i m! C_m^(i) = 0
+  !
+  ! at the powers named, above the lowest order p of the families and
+  ! up to 2p, where the term is the error of the growth factor alone.
+  !
+  !      blend(of=[bdf(2), bdf(3)], cancelling=DISSIPATION)
+  !         the power 4: -6 and +6, w = 1/2, 1/2; loses O((wh)^6),
+  !         A-stable, of order two
+  !      blend(of=[bdf(4), bdf(5)], cancelling=DISSIPATION)
+  !         the power 6: w = 1/3, 2/3; gains O((wh)^8), A(61 degrees)
+  !      blend(of=[bdf(2), bdf(3)], cancelling=DISPERSION)
+  !         the power 3, which bdf(3) does not state: w = 0, 1, refused,
+  !         being bdf(3) alone, a raise of order
+  !
+  ! Invalid input: a family that is not BDF, an error that is neither,
+  ! a count of errors other than the families less one, a power above
+  ! 2p, weights that no solution fixes, or a weight of zero, which
+  ! leaves the other families alone.
   !===================================================================!
 
-  function balanced_family(order) result(this)
+  function family_blended_cancelling(of, cancelling) result(this)
 
-    integer, intent(in) :: order
-    type(family)        :: this
+    type(family), intent(in) :: of(:)
+    integer     , intent(in) :: cancelling
 
-    character(len=250) :: message
+    type(family) :: this
 
-    select case (order)
-    case (2)
-       this = blended_family([bdf_family(2), bdf_family(3)], by=[0.5_dp, 0.5_dp])
-    case (4)
-       this = blended_family([bdf_family(4), bdf_family(5)], by=[1.0_dp / 3.0_dp, 2.0_dp / 3.0_dp])
-    case default
-       write(message,'(a,i0)') 'operation_family: a balanced blend is of order 2 or 4; an odd order has no &
-            &balance and bdf(7) is not zero-stable; order = ', order
+    if (size(of) /= 2) then
+       error stop 'operation_family: a blend of more than two families names the error each of its terms cancels, &
+            &cancelling=[...], one per family less one'
+    end if
+    this = family_blended_cancelling_terms(of, [cancelling])
+
+  end function family_blended_cancelling
+
+  function family_blended_cancelling_terms(of, cancelling) result(this)
+
+    type(family), intent(in) :: of(:)
+    integer     , intent(in) :: cancelling(:)
+    type(family)             :: this
+
+    integer(int64), allocatable :: a(:,:), b(:,:)
+    integer       , allocatable :: power(:)
+    integer(int64)              :: whole
+    real(dp)      , allocatable :: weight(:)
+    character(len=250)          :: message
+    integer                     :: n, i, k, low, next(2), m
+
+    n = size(of)
+    if (n < 2 .or. size(cancelling) /= n - 1) then
+       write(message,'(a,i0,a,i0)') 'operation_family: a blend cancels one error term per family less one; &
+            &families = ', n, ', errors named = ', size(cancelling)
        error stop trim(message)
-    end select
+    end if
+    if (n > 4) error stop 'operation_family: a blend that cancels errors weighs four families at most'
+    do i = 1, n
+       if (of(i) % geometry /= FAMILY_BDF .or. allocated(of(i) % weight)) then
+          error stop 'operation_family: a blend is of BDF families, each of one order, whose rows derive the &
+               &derivative from the values alike'
+       end if
+    end do
+    ! the powers named: the leading terms of each error above the
+    ! lowest order, the even powers of the dissipation, the odd of the
+    ! dispersion
+    low     = minval(of % order)
+    next(1) = low + 1 + mod(low + 1, 2)
+    next(2) = low + 1 + mod(low, 2)
+    allocate(power(n - 1))
+    do k = 1, n - 1
+       select case (cancelling(k))
+       case (DISSIPATION)
+          power(k) = next(1)
+          next(1)  = next(1) + 2
+       case (DISPERSION)
+          power(k) = next(2)
+          next(2)  = next(2) + 2
+       case default
+          error stop 'operation_family: a blend cancels the dissipation or the dispersion of its families, &
+               &DISSIPATION or DISPERSION'
+       end select
+       if (power(k) > 2 * low) then
+          write(message,'(a,i0,a,i0,a)') 'operation_family: the power ', power(k), ' of wh is above twice the &
+               &lowest order ', low, ', where the error of the growth factor is not the term alone'
+          error stop trim(message)
+       end if
+    end do
+    ! the rows: the sum of the weights, and m! C_m of each family at
+    ! each power named
+    allocate(a(n, n))
+    a(1, :) = 1
+    do k = 1, n - 1
+       do i = 1, n
+          a(k + 1, i) = error_term(of(i) % order, power(k))
+       end do
+    end do
+    whole = determinant(a)
+    if (whole == 0) error stop 'operation_family: no weights of the blend cancel the errors named'
+    allocate(weight(n))
+    do i = 1, n
+       b = a
+       b(:, i) = 0
+       b(1, i) = 1
+       weight(i) = real(determinant(b), dp) / real(whole, dp)
+    end do
+    if (any(weight == 0.0_dp)) then
+       m = minloc(abs(weight), dim=1)
+       write(message,'(a,i0,a)') 'operation_family: the weights that cancel the errors named give bdf(', &
+            & of(m) % order, ') a weight of zero; the blend is of the other families alone, which name them'
+       error stop trim(message)
+    end if
+    this = blended_family(of, by=weight)
 
-  end function balanced_family
+  contains
+
+    ! m! C_m of bdf(p), sum over j of (-1)^(j+m) C(p, j) j^(m-1)
+    pure integer(int64) function error_term(p, m)
+      integer, intent(in) :: p, m
+      integer(int64) :: binomial
+      integer :: j, l
+      error_term = 0
+      do j = 1, p
+         binomial = 1
+         do l = 1, j
+            binomial = binomial * (p - j + l) / l
+         end do
+         error_term = error_term + (-1)**(j + m) * binomial * int(j, int64)**(m - 1)
+      end do
+    end function error_term
+
+    ! the determinant of an integer matrix of order four at most, by
+    ! expansion along its first row
+    pure recursive integer(int64) function determinant(x) result(d)
+      integer(int64), intent(in) :: x(:,:)
+      integer :: j, s
+      if (size(x, 1) == 1) then
+         d = x(1, 1)
+         return
+      end if
+      d = 0
+      do j = 1, size(x, 1)
+         s = merge(1, -1, mod(j, 2) == 1)
+         d = d + s * x(1, j) * determinant(reshape([x(2:, 1:j - 1), x(2:, j + 1:)], [size(x, 1) - 1, size(x, 1) - 1]))
+      end do
+    end function determinant
+
+  end function family_blended_cancelling_terms
 
   !===================================================================!
   ! Creates the diagonally implicit Runge-Kutta family of a tableau:
@@ -1229,8 +1363,10 @@ contains
   end function create_chain
 
   !===================================================================!
-  ! Creates the family of a scheme by its name, dirk, bdf, balanced or
-  ! adams, and its order. Invalid input: another name, which stops the program, or
+  ! Creates the family of a scheme by its name, dirk, bdf, bdf_blend
+  ! or adams, and its order; bdf_blend of order p is the blend of
+  ! bdf(p) and bdf(p + 1) cancelling the leading term of their
+  ! dissipation. Invalid input: another name, which stops the program, or
   ! an order its constructor refuses.
   !===================================================================!
 
@@ -1245,12 +1381,12 @@ contains
        this = dirk(order)
     case ('bdf')
        this = bdf(order)
-    case ('balanced')
-       this = balanced(order)
+    case ('bdf_blend')
+       this = blend(of=[bdf(order), bdf(order + 1)], cancelling=DISSIPATION)
     case ('adams')
        this = adams(order)
     case default
-       error stop 'operation_family: a scheme is named dirk, bdf, balanced or adams; scheme = ' // trim(scheme)
+       error stop 'operation_family: a scheme is named dirk, bdf, bdf_blend or adams; scheme = ' // trim(scheme)
     end select
 
   end function family_of_scheme

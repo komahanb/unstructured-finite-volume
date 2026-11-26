@@ -57,6 +57,7 @@ module operation_minimizer
   use operation_stencil  , only : stencil
   use operation_exchange , only : exchange, replicated
   use util_tally         , only : tally
+  use relation_correspondence, only : many_to_many, compose
 
   implicit none
 
@@ -131,28 +132,43 @@ module operation_minimizer
 
   !-------------------------------------------------------------------!
   ! Type that models a coarse space of a system's unknowns: the
-  ! prolongation P of a correction from the coarse unknowns onto the
-  ! system's, a sparse matrix of rows by columns, whose transpose
-  ! restricts a residual. A coarse correction solves P^T A P e = P^T r
-  ! and adds P e. The aggregates of a two-grid multigrid are the coarse
-  ! space of one unit weight a row; a predictor's solution, prolonged
-  ! onto a block, spans the coarse space of the derivatives of its
-  ! prolongation.
+  ! incidence of the system's unknowns on the coarse unknowns, a
+  ! correspondence of pairs, each pair a row and a column, weighted. The
+  ! prolongation of a correction splits each coarse value onto the rows
+  ! of its pairs by their weights, P e; the restriction of a residual is
+  ! the transpose traversal of the same pairs, each row's value split
+  ! onto the columns of its pairs by the same weights, P^T r. A coarse correction solves P^T A P e = P^T r and adds P e.
+  ! The aggregates of a two-grid multigrid are the coarse space of one
+  ! unit weight a row; a predictor's solution, prolonged onto a block,
+  ! spans the coarse space of the derivatives of its prolongation.
   !
   !      e (coarse)  --P-->    P e  (the system's unknowns)
   !      r           --P^T-->  P^T r (the coarse unknowns)
+  !
+  ! Coarse spaces compose: the space of tier III's unknowns on tier
+  ! II's, then of tier II's on tier I's, is the space of tier III's on
+  ! tier I's, a pair for each path, weighted by the product of its two
+  ! pairs' weights,
+  !
+  !      P_31 = P_32 P_21
   !
   ! Its columns are compact: every coarse unknown is read by a row.
   !-------------------------------------------------------------------!
 
   type, public :: coarse_space
      integer               :: num_coarse = 0
+     ! the pairs, from the system's unknowns to the coarse unknowns,
+     ! and the same pairs from the coarse unknowns to the system's,
+     ! each pair at the same place in both
+     type(many_to_many)    :: pairs, transposed
      integer , allocatable :: rows(:), columns(:)
      real(dp), allocatable :: weights(:)
    contains
      procedure :: prolonged  => coarse_space_prolonged
      procedure :: restricted => coarse_space_restricted
      procedure :: retained   => coarse_space_retained
+     procedure :: composed   => coarse_space_composed
+     procedure, private :: paired => coarse_space_paired
   end type coarse_space
 
   ! A coarse space of the entries of P, its columns made compact
@@ -474,11 +490,12 @@ contains
   ! one.
   !===================================================================!
 
-  pure function coarse_space_of(rows, columns, weights) result(space)
+  pure function coarse_space_of(rows, columns, weights, compact) result(space)
 
-    integer , intent(in) :: rows(:), columns(:)
-    real(dp), intent(in) :: weights(:)
-    type(coarse_space)   :: space
+    integer , intent(in)           :: rows(:), columns(:)
+    real(dp), intent(in)           :: weights(:)
+    logical , intent(in), optional :: compact
+    type(coarse_space)             :: space
 
     integer, allocatable :: label(:)
     logical, allocatable :: nonzero(:)
@@ -493,9 +510,21 @@ contains
     space % weights = pack(weights, nonzero)
     space % columns = pack(columns, nonzero)
     space % num_coarse = 0
-    if (size(space % columns) == 0) return
+    if (size(space % columns) == 0) then
+       space % pairs      = many_to_many(reshape([integer ::], [2, 0]), 0, 0)
+       space % transposed = space % pairs
+       return
+    end if
     if (minval(space % rows) < 1 .or. minval(space % columns) < 1) then
        error stop 'minimizer: a coarse space''s indices begin at one'
+    end if
+    if (present(compact)) then
+       if (.not. compact) then
+          ! the columns' own numbering, compact as stated
+          space % num_coarse = maxval(space % columns)
+          call space % paired()
+          return
+       end if
     end if
     allocate(label(maxval(space % columns)), source=0)
     do e = 1, size(space % columns)
@@ -505,8 +534,28 @@ contains
        end if
        space % columns(e) = label(space % columns(e))
     end do
+    call space % paired()
 
   end function coarse_space_of
+
+  !===================================================================!
+  ! Forms the pairs of a coarse space, in both directions, from its
+  ! rows and its compact columns
+  !===================================================================!
+
+  pure subroutine coarse_space_paired(this)
+
+    class(coarse_space), intent(inout) :: this
+
+    integer :: n
+
+    n = size(this % rows)
+    this % pairs      = many_to_many(reshape([this % rows, this % columns], [2, n], order=[2, 1]), &
+         & maxval(this % rows), this % num_coarse)
+    this % transposed = many_to_many(reshape([this % columns, this % rows], [2, n], order=[2, 1]), &
+         & this % num_coarse, maxval(this % rows))
+
+  end subroutine coarse_space_paired
 
   !===================================================================!
   ! Returns a correction on the coarse unknowns prolonged onto the n
@@ -520,12 +569,9 @@ contains
     integer            , intent(in) :: n
     real(dp), allocatable           :: x(:)
 
-    integer :: k
-
     allocate(x(n), source=0.0_dp)
-    do k = 1, size(this % rows)
-       x(this % rows(k)) = x(this % rows(k)) + this % weights(k) * e(this % columns(k))
-    end do
+    if (size(this % rows) == 0) return
+    x(1:this % pairs % num_sources()) = this % pairs % split(e, this % weights)
 
   end function coarse_space_prolonged
 
@@ -540,14 +586,43 @@ contains
     real(dp)           , intent(in) :: r(:)
     real(dp), allocatable           :: rc(:)
 
-    integer :: k
-
     allocate(rc(this % num_coarse), source=0.0_dp)
-    do k = 1, size(this % rows)
-       rc(this % columns(k)) = rc(this % columns(k)) + this % weights(k) * r(this % rows(k))
-    end do
+    if (size(this % rows) == 0) return
+    rc = this % transposed % split(r(1:this % pairs % num_sources()), this % weights)
 
   end function coarse_space_restricted
+
+  !===================================================================!
+  ! Returns this coarse space composed with the next one down, whose
+  ! system's unknowns are this one's coarse unknowns: a pair for each
+  ! path from this space's rows to the next one's columns, weighted by
+  ! the product of the weights of the two pairs it takes. Invalid
+  ! input: a next space whose rows are not this one's columns.
+  !
+  !      P_31 = P_32 P_21:  composed(P_32, then=P_21) e = P_32 (P_21 e)
+  !===================================================================!
+
+  function coarse_space_composed(this, then) result(space)
+
+    class(coarse_space), intent(in) :: this
+    class(coarse_space), intent(in) :: then
+    type(coarse_space)              :: space
+
+    type(many_to_many)   :: paths
+    integer, allocatable :: first_pair(:), second_pair(:)
+
+    if (then % pairs % num_sources() > this % num_coarse) then
+       error stop 'minimizer: a coarse space composes with the next one down, whose rows are its columns'
+    end if
+    if (size(this % rows) == 0 .or. size(then % rows) == 0) then
+       space = coarse_space_of([integer ::], [integer ::], [real(dp) ::])
+       return
+    end if
+    call compose(this % pairs, then % pairs, paths, first_pair, second_pair)
+    space = coarse_space_of(paths % pair_sources(), paths % pair_targets(), &
+         & this % weights(first_pair) * then % weights(second_pair), compact=.false.)
+
+  end function coarse_space_composed
 
   !===================================================================!
   ! Returns the coarse space of the unknowns a minimizer retains, at(i)

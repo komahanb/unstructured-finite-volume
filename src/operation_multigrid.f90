@@ -197,11 +197,8 @@ contains
     integer :: i
 
     ! the blocks' own numbering, which the aggregates state compact
-    space % rows       = [(i, i = 1, size(aggregates))]
-    space % columns    = aggregates
-    space % weights    = spread(1.0_dp, 1, size(aggregates))
-    space % num_coarse = 0
-    if (size(aggregates) > 0) space % num_coarse = maxval(aggregates)
+    space = coarse_space([(i, i = 1, size(aggregates))], aggregates, spread(1.0_dp, 1, size(aggregates)), &
+         & compact=.false.)
 
   end function aggregated
 

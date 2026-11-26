@@ -336,6 +336,9 @@ module operation_expression
      procedure, private, non_overridable :: same_vertex
      procedure, private, non_overridable :: keep_vertices
      procedure, private, non_overridable :: ancestry
+     procedure, private, non_overridable :: simplify_sum
+     procedure, private, non_overridable :: simplify_difference
+     procedure, private, non_overridable :: simplify_product
 
   end type expression
 
@@ -1349,63 +1352,69 @@ contains
   end function is_constant
 
   !===================================================================!
-  ! Returns a b with a zero or a one absorbed
+  ! Returns the product of this and b, simplified by the identities of
+  ! zero and one: 0 b = 0, 1 b = b, b 1 = b
   !===================================================================!
 
-  function product_of(a, b) result(this)
+  function simplify_product(this, b) result(product)
 
-    type(expression), intent(in) :: a, b
-    type(expression)             :: this
+    class(expression), intent(in) :: this
+    type(expression) , intent(in) :: b
+    type(expression)              :: product
 
-    if (is_constant(a, 0.0_dp) .or. is_constant(b, 0.0_dp)) then
-       this = constant(0.0_dp)
-    else if (is_constant(a, 1.0_dp)) then
-       this = b
+    if (is_constant(this, 0.0_dp) .or. is_constant(b, 0.0_dp)) then
+       product = constant(0.0_dp)
+    else if (is_constant(this, 1.0_dp)) then
+       product = b
     else if (is_constant(b, 1.0_dp)) then
-       this = a
+       product = this
     else
-       this = a * b
+       product = this * b
     end if
 
-  end function product_of
+  end function simplify_product
 
   !===================================================================!
-  ! Returns a + b with a zero absorbed
+  ! Returns the sum of this and b, simplified by the identity of zero:
+  ! 0 + b = b, b + 0 = b
   !===================================================================!
 
-  function sum_of(a, b) result(this)
+  function simplify_sum(this, b) result(sum)
 
-    type(expression), intent(in) :: a, b
-    type(expression)             :: this
+    class(expression), intent(in) :: this
+    type(expression) , intent(in) :: b
+    type(expression)              :: sum
 
-    if (is_constant(a, 0.0_dp)) then
-       this = b
+    if (is_constant(this, 0.0_dp)) then
+       sum = b
     else if (is_constant(b, 0.0_dp)) then
-       this = a
+       sum = this
     else
-       this = a + b
+       sum = this + b
     end if
 
-  end function sum_of
+  end function simplify_sum
 
   !===================================================================!
-  ! Returns a - b with a zero absorbed
+  ! Returns the difference of this and b, simplified by the identity of
+  ! zero: b - 0 = b, 0 - b = -b
   !===================================================================!
 
-  function difference_of(a, b) result(this)
+  function simplify_difference(this, b) result(difference)
 
-    type(expression), intent(in) :: a, b
-    type(expression)             :: this
+    class(expression), intent(in) :: this
+    type(expression) , intent(in) :: b
+    type(expression)              :: difference
 
     if (is_constant(b, 0.0_dp)) then
-       this = a
-    else if (is_constant(a, 0.0_dp)) then
-       this = -b
+       difference = this
+    else if (is_constant(this, 0.0_dp)) then
+       difference = -b
     else
-       this = a - b
+       difference = this - b
     end if
 
-  end function difference_of
+  end function simplify_difference
 
   !===================================================================!
   ! Returns the derivative of the subtree at i, the leaves
@@ -1431,7 +1440,7 @@ contains
     logical         , intent(in) :: reads(:)
     type(expression)             :: this
 
-    type(expression)     :: a, b, da, db
+    type(expression)     :: a, b, da, db, c, p, t
     integer, allocatable :: index(:)
     integer              :: n
 
@@ -1470,24 +1479,30 @@ contains
     case (VERTEX_CONSTANT)
        this = constant(0.0_dp)
     case (VERTEX_SUM)
-       this = sum_of(differentiated(x, x % first(i), mode, field, target, along, reads), &
-            &        differentiated(x, x % second(i), mode, field, target, along, reads))
+       da = differentiated(x, x % first(i), mode, field, target, along, reads)
+       db = differentiated(x, x % second(i), mode, field, target, along, reads)
+       this = da % simplify_sum(db)
     case (VERTEX_DIFFERENCE)
-       this = difference_of(differentiated(x, x % first(i), mode, field, target, along, reads), &
-            &               differentiated(x, x % second(i), mode, field, target, along, reads))
+       da = differentiated(x, x % first(i), mode, field, target, along, reads)
+       db = differentiated(x, x % second(i), mode, field, target, along, reads)
+       this = da % simplify_difference(db)
     case (VERTEX_PRODUCT)
        da = differentiated(x, x % first(i), mode, field, target, along, reads)
        db = differentiated(x, x % second(i), mode, field, target, along, reads)
        if (is_constant(da, 0.0_dp) .and. is_constant(db, 0.0_dp)) then
           this = constant(0.0_dp)
        else if (is_constant(da, 0.0_dp)) then
-          this = product_of(subtree(x, x % first(i)), db)
+          a  = subtree(x, x % first(i))
+          this = a % simplify_product(db)
        else if (is_constant(db, 0.0_dp)) then
-          this = product_of(da, subtree(x, x % second(i)))
+          b  = subtree(x, x % second(i))
+          this = da % simplify_product(b)
        else
           a  = subtree(x, x % first(i))
           b  = subtree(x, x % second(i))
-          this = sum_of(product_of(da, b), product_of(a, db))
+          p  = da % simplify_product(b)
+          t  = a % simplify_product(db)
+          this = p % simplify_sum(t)
        end if
     case (VERTEX_QUOTIENT)
        da = differentiated(x, x % first(i), mode, field, target, along, reads)
@@ -1498,7 +1513,9 @@ contains
        end if
        a  = subtree(x, x % first(i))
        b  = subtree(x, x % second(i))
-       this = difference_of(product_of(da, b), product_of(a, db))
+       p  = da % simplify_product(b)
+       t  = a % simplify_product(db)
+       this = p % simplify_difference(t)
        if (.not. is_constant(this, 0.0_dp)) this = this / (b * b)
     case (VERTEX_INTEGER_POWER)
        n  = nint(x % coefficient(i))
@@ -1513,9 +1530,13 @@ contains
        else if (n == 1) then
           this = da
        else if (n == 2) then
-          this = product_of(product_of(constant(2.0_dp), a), da)
+          c  = constant(2.0_dp)
+          p  = c % simplify_product(a)
+          this = p % simplify_product(da)
        else
-          this = product_of(product_of(constant(real(n, dp)), a ** (n - 1)), da)
+          c  = constant(real(n, dp))
+          p  = c % simplify_product(a ** (n - 1))
+          this = p % simplify_product(da)
        end if
     case (VERTEX_REAL_POWER)
        da = differentiated(x, x % first(i), mode, field, target, along, reads)
@@ -1524,7 +1545,9 @@ contains
           return
        end if
        a  = subtree(x, x % first(i))
-       this = product_of(product_of(constant(x % coefficient(i)), a ** (x % coefficient(i) - 1.0_dp)), da)
+       c  = constant(x % coefficient(i))
+       p  = c % simplify_product(a ** (x % coefficient(i) - 1.0_dp))
+       this = p % simplify_product(da)
     case (VERTEX_FUNCTION)
        da = differentiated(x, x % first(i), mode, field, target, along, reads)
        if (is_constant(da, 0.0_dp)) then
@@ -1534,11 +1557,14 @@ contains
        a  = subtree(x, x % first(i))
        select case (x % order(i))
        case (SINE)
-          this = product_of(cos(a), da)
+          p  = cos(a)
+          this = p % simplify_product(da)
        case (COSINE)
-          this = product_of(-sin(a), da)
+          p  = -sin(a)
+          this = p % simplify_product(da)
        case (EXPONENTIAL)
-          this = product_of(exp(a), da)
+          p  = exp(a)
+          this = p % simplify_product(da)
        case (LOGARITHM)
           if (is_constant(da, 0.0_dp)) then
              this = constant(0.0_dp)
@@ -1555,7 +1581,8 @@ contains
           error stop 'operation_expression: the derivative of a step along a variable its argument reads is a &
                &measure, not a function'
        case (POSITIVE_PART)
-          this = product_of(applied(a, VERTEX_FUNCTION, UNIT_STEP, 0.0_dp), da)
+          p  = applied(a, VERTEX_FUNCTION, UNIT_STEP, 0.0_dp)
+          this = p % simplify_product(da)
        case default
           error stop 'operation_expression: the function is not one this module differentiates'
        end select
@@ -1743,9 +1770,9 @@ contains
           term = total_derivative(term, c)
        end do
        if (mod(o, 2) == 0) then
-          this = sum_of(this, term)
+          this = this % simplify_sum(term)
        else
-          this = difference_of(this, term)
+          this = this % simplify_difference(term)
        end if
     end do
 
@@ -1795,9 +1822,9 @@ contains
              term = total_derivative(term, c)
           end do
           if (mod(o - k - 1, 2) == 0) then
-             terms(k + 1) = sum_of(terms(k + 1), term)
+             terms(k + 1) = terms(k + 1) % simplify_sum(term)
           else
-             terms(k + 1) = difference_of(terms(k + 1), term)
+             terms(k + 1) = terms(k + 1) % simplify_difference(term)
           end if
        end do
     end do
@@ -1850,7 +1877,7 @@ contains
     ! the derivatives of the unknown the multiplier shares, each the
     ! unknown's part, named by the negative of its place among them
     type(expression), allocatable :: unknown_part(:)
-    type(expression)      :: group
+    type(expression)      :: group, term_factor
     integer               :: k, g, n
 
     ! the coordinates a derivative or a leaf names
@@ -1873,9 +1900,11 @@ contains
        do k = 1, size(term)
           if (any(peeled(:, k) /= index(:, g))) cycle
           if (term(k) < 0) then
-             group = sum_of(group, product_of(constant(factor(k)), unknown_part(-term(k))))
+             term_factor = constant(factor(k))
+             group = group % simplify_sum(term_factor % simplify_product(unknown_part(-term(k))))
           else
-             group = sum_of(group, product_of(constant(factor(k)), subtree(x, term(k), resolved=.true.)))
+             term_factor = constant(factor(k))
+             group = group % simplify_sum(term_factor % simplify_product(subtree(x, term(k), resolved=.true.)))
           end if
        end do
        flux(g) = group

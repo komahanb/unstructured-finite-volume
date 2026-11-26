@@ -241,7 +241,7 @@ contains
     real(dp), intent(in) :: coefficient(:)
     integer, intent(in) :: varied, designs, components
     type(execution_plan) :: this
-    this = interned(kind, first, second, argument, field, order, coefficient, component, [size(kind)], [varied], &
+    this = optimize(kind, first, second, argument, field, order, coefficient, component, [size(kind)], [varied], &
          designs, components)
   end function
 
@@ -251,12 +251,12 @@ contains
     type(execution_vertex), intent(in) :: nodes(:)
     integer, intent(in) :: outputs(:), selectors(:), designs, components
     type(execution_plan) :: this
-    this = interned(nodes % kind, nodes % first, nodes % second, nodes % argument, nodes % field, nodes % order, &
+    this = optimize(nodes % kind, nodes % first, nodes % second, nodes % argument, nodes % field, nodes % order, &
          nodes % coefficient, nodes % component, outputs, selectors, designs, components)
   end function
 
   ! The outputs of several plans over one input tuple, in order, their
-  ! identical vertices interned once. The tuple's meaning is the caller's
+  ! identical vertices merged once by optimize. The tuple's meaning is the caller's
   ! to match; its component count must agree, and the design count is
   ! the largest any plan reads.
   function composed(plans) result(this)
@@ -296,13 +296,14 @@ contains
        end associate
        vertex_count = vertex_count + plan_vertices; output_count = output_count + plan_outputs
     end do
-    this = interned(kind, first, second, argument, field, order, coefficient, component, outputs, selectors, &
+    this = optimize(kind, first, second, argument, field, order, coefficient, component, outputs, selectors, &
          designs, plans(1) % components)
   end function
 
-  ! The interning of ordered vertices, the outputs mapped onto the
-  ! interned vertices, and the ancestry of every distinct output vertex.
-  function interned(kind, first, second, argument, field, order, coefficient, component, outputs, selectors, &
+  ! The plan of ordered vertices optimized: identical vertices merged
+  ! once, the outputs mapped onto the merged vertices, and the ancestry
+  ! of every distinct output vertex.
+  function optimize(kind, first, second, argument, field, order, coefficient, component, outputs, selectors, &
        designs, components) result(this)
     integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:)
     integer, intent(in) :: outputs(:), selectors(:)

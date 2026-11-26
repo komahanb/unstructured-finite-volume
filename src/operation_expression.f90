@@ -104,6 +104,7 @@
 
 module operation_expression
 
+  use iso_fortran_env    , only : int64
   use operation_execution, only : execution_plan, execution_workspace, cpu_backend, cpu_values, cpu_gradient, cpu_terms
   use operation_execution, only : EXEC_VERTEX_LEAF
   use operation_execution, only : EXEC_VERTEX_CONSTANT
@@ -236,6 +237,10 @@ module operation_expression
      ! the coordinates the expression reads from the position of a
      ! point: the highest index named, zero when none is read
      integer              , private :: position_coordinates = 0
+     ! per field, the highest order along the first coordinate at which
+     ! this expression's own leaves read it, minus one where none does:
+     ! read from the vertices once, when the domain is declared
+     integer , allocatable, private :: order_read(:)
      integer , allocatable, private :: field_degree(:)
      ! per field, the highest order along the first coordinate of a
      ! mixed component, zero when the field has none
@@ -325,6 +330,12 @@ module operation_expression
      procedure, private :: evaluated_over
      procedure, private :: derive_domain
      procedure, private :: declare_domain
+     procedure, private, non_overridable :: vertex_place
+     procedure, private, non_overridable :: index_vertex
+     procedure, private, non_overridable :: vertex_slot
+     procedure, private, non_overridable :: same_vertex
+     procedure, private, non_overridable :: keep_vertices
+     procedure, private, non_overridable :: ancestry
 
   end type expression
 
@@ -855,7 +866,7 @@ contains
     type(expression)                       :: this
 
     character(len=250) :: message
-    integer            :: law, start
+    integer            :: law
 
     if (multiplier < 1 .or. multiplier > lagrangian % multipliers) then
        write(message,'(a,i0,a,i0)') 'operation_expression: the stationarity must be in a &
@@ -866,21 +877,9 @@ contains
 
     law = factor_of(lagrangian, multiplier)
     if (law > 0) then
-       ! the vertices of a subtree are consecutive, its root last
-       start = law
-       do while (lagrangian % first(start) > 0)
-          start = lagrangian % first(start)
-       end do
-       this % kind        = lagrangian % kind(start:law)
-       this % first       = shifted(lagrangian % first(start:law), 1 - start)
-       this % second      = shifted(lagrangian % second(start:law), 1 - start)
-       this % position    = lagrangian % position(start:law)
-       this % field       = lagrangian % field(start:law)
-       this % order       = lagrangian % order(start:law)
-       this % along       = lagrangian % along(start:law)
-       this % mixed_order = lagrangian % mixed_order(start:law)
-       this % coefficient = lagrangian % coefficient(start:law)
-       this % cross       = lagrangian % cross(:, start:law)
+       ! the law the multiplier multiplies, the ancestry of its root,
+       ! on the Lagrangian's domain
+       this = subtree(lagrangian, law)
        this % fields                = lagrangian % fields
        this % multipliers           = lagrangian % multipliers
        this % designs               = lagrangian % designs
@@ -913,11 +912,17 @@ contains
     integer                      :: law
 
     integer, allocatable :: pending(:)
-    integer              :: i, other, start
+    logical, allocatable :: on(:)
+    integer              :: i, other, leaf
 
     law = 0
     if (count(lagrangian % kind == VERTEX_LEAF .and. lagrangian % position == ARGUMENT_MULTIPLIER &
          & .and. lagrangian % field == j) /= 1) return
+    ! the multiplier is read once: its one leaf has one reader, a
+    ! vertex that reads it once
+    leaf = findloc(lagrangian % kind == VERTEX_LEAF .and. lagrangian % position == ARGUMENT_MULTIPLIER &
+         & .and. lagrangian % field == j, .true., dim=1)
+    if (count(lagrangian % first == leaf) + count(lagrangian % second == leaf) /= 1) return
     pending = [lagrangian % root()]
     do while (size(pending) > 0)
        i = pending(size(pending))
@@ -933,12 +938,9 @@ contains
           else
              cycle
           end if
-          start = other
-          do while (lagrangian % first(start) > 0)
-             start = lagrangian % first(start)
-          end do
-          if (any(lagrangian % kind(start:other) == VERTEX_LEAF .and. &
-               & lagrangian % position(start:other) == ARGUMENT_MULTIPLIER)) return
+          on = lagrangian % ancestry(other)
+          if (any(on .and. lagrangian % kind(1:other) == VERTEX_LEAF .and. &
+               & lagrangian % position(1:other) == ARGUMENT_MULTIPLIER)) return
           law = other
           return
        end select
@@ -979,11 +981,14 @@ contains
   end function at_zero
 
   !===================================================================!
-  ! Returns a binary vertex of kind reading two roots: the right
-  ! operand's vertices are appended after the left's and renumbered,
-  ! and the new root reads both
+  ! Returns a binary vertex of kind reading two roots. The left
+  ! operand's vertices keep their places; of the right operand's, only
+  ! those the left lacks are appended, each read renumbered; the new
+  ! root reads both roots and is last. A vertex is identified by what
+  ! it is (its kind, its reads, its leaf, its constant), so a
+  ! subexpression the two operands both hold is stored once:
   !
-  !      a: 1 .. na | b: na + 1 .. na + nb | root: reads na, na + nb
+  !      a: 1 .. na | b's own: na + 1 .. n | root: reads na, map(nb)
   !===================================================================!
 
   function joined(a, b, kind) result(this)
@@ -992,25 +997,234 @@ contains
     integer         , intent(in) :: kind
     type(expression)             :: this
 
-    integer :: na, nb
+    integer, allocatable :: table(:), map(:)
+    integer              :: na, nb, n, j, k, rows, capacity
 
-    na = a % root()
-    nb = b % root()
+    na   = a % root()
+    nb   = b % root()
+    rows = max(size(a % cross, 1), size(b % cross, 1))
 
-    this % kind        = [a % kind,        b % kind,        kind]
-    this % first       = [a % first,       shifted(b % first,  na), na]
-    this % second      = [a % second,      shifted(b % second, na), na + nb]
-    this % position    = [a % position,    b % position,    0]
-    this % field       = [a % field,       b % field,       0]
-    this % order       = [a % order,       b % order,       0]
-    this % along       = [a % along,       b % along,       FIRST_COORDINATE]
-    this % mixed_order = [a % mixed_order, b % mixed_order, 0]
-    this % coefficient = [a % coefficient, b % coefficient, 0.0_dp]
-    this % cross       = stacked(a % cross, b % cross, 1)
+    ! space for every vertex of both and the root, trimmed at the end
+    allocate(this % kind(na + nb + 1), this % first(na + nb + 1), this % second(na + nb + 1), &
+         & this % position(na + nb + 1), this % field(na + nb + 1), this % order(na + nb + 1), &
+         & this % along(na + nb + 1), this % mixed_order(na + nb + 1), this % coefficient(na + nb + 1))
+    allocate(this % cross(rows, na + nb + 1), source=0)
+    this % kind(1:na)        = a % kind(1:na)
+    this % first(1:na)       = a % first(1:na)
+    this % second(1:na)      = a % second(1:na)
+    this % position(1:na)    = a % position(1:na)
+    this % field(1:na)       = a % field(1:na)
+    this % order(1:na)       = a % order(1:na)
+    this % along(1:na)       = a % along(1:na)
+    this % mixed_order(1:na) = a % mixed_order(1:na)
+    this % coefficient(1:na) = a % coefficient(1:na)
+    this % cross(1:size(a % cross, 1), 1:na) = a % cross(:, 1:na)
 
+    ! the left operand's vertices, indexed by what each is
+    capacity = 2 * (na + nb) + 1
+    allocate(table(capacity), source=0)
+    do j = 1, na
+       k = this % vertex_place(table, j)
+       if (k == 0) call this % index_vertex(table, j)
+    end do
+
+    ! the right operand's, each either found among those stored or
+    ! appended with its reads renumbered
+    allocate(map(0:nb), source=0)
+    n = na
+    do j = 1, nb
+       n = n + 1
+       this % kind(n)        = b % kind(j)
+       this % first(n)       = map(b % first(j))
+       this % second(n)      = map(b % second(j))
+       this % position(n)    = b % position(j)
+       this % field(n)       = b % field(j)
+       this % order(n)       = b % order(j)
+       this % along(n)       = b % along(j)
+       this % mixed_order(n) = b % mixed_order(j)
+       this % coefficient(n) = b % coefficient(j)
+       this % cross(:, n)    = 0
+       this % cross(1:size(b % cross, 1), n) = b % cross(:, j)
+       k = this % vertex_place(table, n)
+       if (k > 0) then
+          map(j) = k
+          n = n - 1
+       else
+          call this % index_vertex(table, n)
+          map(j) = n
+       end if
+    end do
+
+    ! the root, last
+    n = n + 1
+    this % kind(n)        = kind
+    this % first(n)       = na
+    this % second(n)      = map(nb)
+    this % position(n)    = 0
+    this % field(n)       = 0
+    this % order(n)       = 0
+    this % along(n)       = FIRST_COORDINATE
+    this % mixed_order(n) = 0
+    this % coefficient(n) = 0.0_dp
+    this % cross(:, n)    = 0
+
+    call this % keep_vertices(n)
     call this % derive_domain()
 
   end function joined
+
+  !===================================================================!
+  ! Returns the place of a vertex already indexed in the table that is
+  ! the vertex at i, the same kind, reads, leaf and constant; zero when
+  ! none is. The table is open addressing, a place per slot, zero for
+  ! an empty slot.
+  !===================================================================!
+
+  pure integer function vertex_place(this, table, i) result(place)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: table(:), i
+
+    integer :: slot
+
+    slot = this % vertex_slot(i, size(table))
+    do
+       place = table(slot)
+       if (place == 0) return
+       if (place /= i .and. this % same_vertex(place, i)) return
+       slot = modulo(slot, size(table)) + 1
+    end do
+
+  end function vertex_place
+
+  !===================================================================!
+  ! Indexes the vertex at i in the table, at the first empty slot from
+  ! its hash
+  !===================================================================!
+
+  pure subroutine index_vertex(this, table, i)
+
+    class(expression), intent(in)    :: this
+    integer          , intent(inout) :: table(:)
+    integer          , intent(in)    :: i
+
+    integer :: slot
+
+    slot = this % vertex_slot(i, size(table))
+    do while (table(slot) /= 0)
+       slot = modulo(slot, size(table)) + 1
+    end do
+    table(slot) = i
+
+  end subroutine index_vertex
+
+  !===================================================================!
+  ! Returns the first slot of the vertex at i in a table of capacity
+  ! slots: a hash of what the vertex is, rotated and combined so that it
+  ! never overflows
+  !===================================================================!
+
+  pure integer function vertex_slot(this, i, capacity) result(slot)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: i, capacity
+
+    integer(int64) :: hash, bits(storage_size(0.0_dp) / 64)
+    integer        :: k
+
+    hash = int(this % kind(i), int64)
+    hash = mixed(hash, this % first(i))
+    hash = mixed(hash, this % second(i))
+    hash = mixed(hash, this % position(i))
+    hash = mixed(hash, this % field(i))
+    hash = mixed(hash, this % order(i))
+    hash = mixed(hash, this % along(i))
+    hash = mixed(hash, this % mixed_order(i))
+    do k = 1, size(this % cross, 1)
+       hash = mixed(hash, this % cross(k, i))
+    end do
+    bits = transfer(this % coefficient(i), bits)
+    do k = 1, size(bits)
+       hash = ieor(ishftc(hash, 7), bits(k))
+    end do
+    slot = int(modulo(iand(hash, huge(hash)), int(capacity, int64))) + 1
+
+  contains
+
+    pure integer(int64) function mixed(hash, value)
+      integer(int64), intent(in) :: hash
+      integer       , intent(in) :: value
+      mixed = ieor(ishftc(hash, 7), int(value, int64))
+    end function mixed
+
+  end function vertex_slot
+
+  !===================================================================!
+  ! Returns whether the vertices at i and j are one vertex: the same
+  ! kind and reads, the same leaf, and a constant or exponent of the
+  ! same bits
+  !===================================================================!
+
+  pure logical function same_vertex(this, i, j)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: i, j
+
+    same_vertex = this % kind(i) == this % kind(j) .and. this % first(i) == this % first(j) &
+         & .and. this % second(i) == this % second(j) .and. this % position(i) == this % position(j) &
+         & .and. this % field(i) == this % field(j) .and. this % order(i) == this % order(j) &
+         & .and. this % along(i) == this % along(j) .and. this % mixed_order(i) == this % mixed_order(j) &
+         & .and. all(this % cross(:, i) == this % cross(:, j)) &
+         & .and. transfer(this % coefficient(i), 0_int64) == transfer(this % coefficient(j), 0_int64)
+
+  end function same_vertex
+
+  !===================================================================!
+  ! Keeps the first n vertices of the table, those formed, and drops
+  ! the unused space
+  !===================================================================!
+
+  subroutine keep_vertices(this, n)
+
+    class(expression), intent(inout) :: this
+    integer          , intent(in)    :: n
+
+    this % kind        = this % kind(1:n)
+    this % first       = this % first(1:n)
+    this % second      = this % second(1:n)
+    this % position    = this % position(1:n)
+    this % field       = this % field(1:n)
+    this % order       = this % order(1:n)
+    this % along       = this % along(1:n)
+    this % mixed_order = this % mixed_order(1:n)
+    this % coefficient = this % coefficient(1:n)
+    this % cross       = this % cross(:, 1:n)
+
+  end subroutine keep_vertices
+
+  !===================================================================!
+  ! Returns the ancestry of the vertex at i: the vertices it reads,
+  ! directly or through others, and itself. The vertices are in
+  ! evaluation order, so one sweep down from i marks them all.
+  !===================================================================!
+
+  pure function ancestry(this, i) result(on)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: i
+    logical                       :: on(i)
+
+    integer :: k
+
+    on    = .false.
+    on(i) = .true.
+    do k = i, 1, -1
+       if (.not. on(k)) cycle
+       if (this % first(k)  > 0) on(this % first(k))  = .true.
+       if (this % second(k) > 0) on(this % second(k)) = .true.
+    end do
+
+  end function ancestry
 
   !===================================================================!
   ! Returns the cross orders of two vertex tables side by side and n
@@ -1059,29 +1273,35 @@ contains
     logical         , intent(in), optional :: resolved
     type(expression)                       :: this
 
-    integer :: k, start
+    integer, allocatable :: place(:)
+    logical, allocatable :: on(:)
+    integer :: k
     logical :: jet
 
     jet = .false.
     if (present(resolved)) jet = resolved
-    ! a subtree free of derivative operators is its consecutive
-    ! vertices, its root last, renumbered: the vertices the joins below
-    ! would form, in their order
-    start = i
-    do while (x % first(start) > 0)
-       start = x % first(start)
-    end do
-    if (.not. any(x % kind(start:i) == VERTEX_DERIVATIVE)) then
-       this % kind        = x % kind(start:i)
-       this % first       = shifted(x % first(start:i), 1 - start)
-       this % second      = shifted(x % second(start:i), 1 - start)
-       this % position    = x % position(start:i)
-       this % field       = x % field(start:i)
-       this % order       = x % order(start:i)
-       this % along       = x % along(start:i)
-       this % mixed_order = x % mixed_order(start:i)
-       this % coefficient = x % coefficient(start:i)
-       this % cross       = x % cross(:, start:i)
+    ! a subtree free of derivative operators is the ancestry of its
+    ! root, in order and renumbered, the root last: the vertices the
+    ! joins below would form, each once
+    on = x % ancestry(i)
+    if (.not. any(x % kind(1:i) == VERTEX_DERIVATIVE .and. on)) then
+       allocate(place(0:i), source=0)
+       do k = 1, i
+          if (on(k)) place(k) = place(k - 1) + 1
+          if (.not. on(k)) place(k) = place(k - 1)
+       end do
+       this % kind        = pack(x % kind(1:i), on)
+       this % first       = merge(place(x % first(1:i)), 0, x % first(1:i) > 0)
+       this % second      = merge(place(x % second(1:i)), 0, x % second(1:i) > 0)
+       this % first       = pack(this % first, on)
+       this % second      = pack(this % second, on)
+       this % position    = pack(x % position(1:i), on)
+       this % field       = pack(x % field(1:i), on)
+       this % order       = pack(x % order(1:i), on)
+       this % along       = pack(x % along(1:i), on)
+       this % mixed_order = pack(x % mixed_order(1:i), on)
+       this % coefficient = pack(x % coefficient(1:i), on)
+       this % cross       = x % cross(:, pack([(k, k = 1, i)], on))
        call this % derive_domain()
        return
     end if
@@ -2012,7 +2232,22 @@ contains
        this % leaf_component(i) = this % stored_at(this % position(i), this % field(i), this % along(i), &
             & this % order(i), this % mixed_order(i))
     end do
-    contracts = [contract(FIELD_REAL, this % num_components()), contract(FIELD_REAL, this % designs)]
+
+    ! the highest order each field is read at, from this expression's
+    ! own leaves: a component along a later coordinate at the order
+    ! along the first it is mixed with
+    this % order_read = [(-1, f = 1, this % fields)]
+    do i = 1, this % num_vertices()
+       if (this % kind(i) /= VERTEX_LEAF .or. this % position(i) /= ARGUMENT_STATE) cycle
+       f = this % field(i)
+       if (this % along(i) == FIRST_COORDINATE) then
+          this % order_read(f) = max(this % order_read(f), this % order(i))
+       else
+          this % order_read(f) = max(this % order_read(f), this % mixed_order(i))
+       end if
+    end do
+
+    contracts =[contract(FIELD_REAL, this % num_components()), contract(FIELD_REAL, this % designs)]
     if (this % position_coordinates > 0) contracts = [contracts, contract(FIELD_REAL, this % position_coordinates)]
     call this % declare_arguments(size(contracts), contracts, label=label, &
          & max_degree=max_subset_width() - merge(1, 0, this % varied > 0))
@@ -2802,18 +3037,10 @@ contains
     class(expression), intent(in) :: this
     integer          , intent(in) :: field
 
-    integer :: i
-
     highest_order_read = -1
-    do i = 1, this % num_vertices()
-       if (this % kind(i) /= VERTEX_LEAF .or. this % position(i) /= ARGUMENT_STATE) cycle
-       if (this % field(i) /= field) cycle
-       if (this % along(i) == FIRST_COORDINATE) then
-          highest_order_read = max(highest_order_read, this % order(i))
-       else
-          highest_order_read = max(highest_order_read, this % mixed_order(i))
-       end if
-    end do
+    if (.not. allocated(this % order_read)) return
+    if (field < 1 .or. field > size(this % order_read)) return
+    highest_order_read = this % order_read(field)
 
   end function highest_order_read
 

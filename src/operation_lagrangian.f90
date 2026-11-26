@@ -79,7 +79,8 @@ module operation_lagrangian
   use util_derivative_terms             , only : operator(*)
   use token_identity                    , only : token
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR
-  use operation_field                   , only : SPACE_FACE, DESIGN_FACTOR, restriction, prolongation
+  use operation_field                   , only : SPACE_FACE, DESIGN_FACTOR, restriction, prolongation, monitor
+  use operation_field                   , only : tuple_evaluation
   use operation_field                   , only : operator(+), union_shares, union_at, points_matched, discrete_support
   use view_expression                   , only : expression_view
   use operation_manifold                , only : continuous_manifold, discrete_manifold
@@ -96,7 +97,7 @@ module operation_lagrangian
   use operation_exchange                , only : exchange, state_summed_rows
   use util_verbosity                    , only : verbosity, set_verbosity
   use transform_partitioner             , only : breadth_first_partitioner, linear_partitioner
-  use operation_minimizer               , only : minimizer, coarse_space
+  use operation_minimizer               , only : minimizer, coarse_space, iterate_observer
   use operation_minimization            , only : minimand, march_state, block_facts, discrete_minimizer, minimizer_of
   use operation_minimization            , only : system_solution, rows_evaluated
   use operation_residual_operator       , only : residual_operator, projection, stationarities, chain_block, lower_bounds
@@ -545,6 +546,7 @@ module operation_lagrangian
      ! families and the design
      procedure, private :: minimize_field
      procedure, private :: field_named
+     procedure, private :: minimizer_paired
      procedure, private :: field_width
      procedure, private :: minimize_fields
      generic :: minimize => minimize_field, minimize_fields
@@ -670,6 +672,7 @@ module operation_lagrangian
      procedure :: restricted           => march_history_restricted
      procedure :: prolonged            => march_solution_prolonged
      procedure :: spanning             => march_coarse_space
+     procedure :: monitoring           => march_monitoring
      procedure, private :: blocks_checked
      procedure, private :: rows_design
      procedure, private :: solution_columns
@@ -736,6 +739,33 @@ module operation_lagrangian
      class(discretization), pointer :: one     => null()
      integer                        :: iterate = 0
   end type design_member
+
+  !-------------------------------------------------------------------!
+  ! Type that models the observer of a block's iterates that follows
+  ! the rate of each monitor over the block: each monitor's field at
+  ! the block's last instant, from the iterate, against its value at
+  ! the last instant of the history, over the time between them
+  !
+  !      rate = (phi(t_b; x) - phi(t_a)) / (t_b - t_a)
+  !
+  ! phi summed over the cells of the instant
+  !-------------------------------------------------------------------!
+
+  type, extends(iterate_observer) :: block_monitor
+     character(len=64)     , allocatable :: names(:)
+     type(tuple_evaluation), allocatable :: jets(:)
+     ! the value of each monitor at the history's last instant
+     real(dp)              , allocatable :: before(:)
+     ! the offset of each cell's tuple in the block's unknowns at its
+     ! last instant, and the tuple's width
+     integer               , allocatable :: base(:)
+     integer                             :: stride = 0
+     ! each cell's position at the last instant, and the design
+     real(dp)              , allocatable :: positions(:,:), design(:)
+     real(dp)                            :: t_a = 0.0_dp, t_b = 0.0_dp
+   contains
+     procedure :: observed => block_monitor_observed
+  end type block_monitor
 
 contains
 
@@ -2658,14 +2688,7 @@ contains
     end if
 
     call system_clock(tick, rate)
-    M_h = discrete_minimizer(this)
-    if (present(by)) then
-       if (allocated(by % block)) M_h = discrete_minimizer(this, by % block)
-       if (allocated(by % predictor)) allocate(M_h % predictor, source=by % predictor)
-       if (allocated(by % predictor_minimizer)) allocate(M_h % predictor_minimizer, source=by % predictor_minimizer)
-       if (allocated(by % restrictions)) M_h % restrictions = by % restrictions
-       if (allocated(by % prolongations)) M_h % prolongations = by % prolongations
-    end if
+    M_h = this % minimizer_paired(by)
     if (verbosity >= 2) print '(a)', M_h % tree()
     call M_h % minimize(this, estimates, solutions, converged)
     if (present(converged)) then
@@ -5556,14 +5579,7 @@ contains
     ! blocks by was paired with. Without by, the default of each block.
     ! Across the images, the wavefront over the blocks and the orders.
     call system_clock(tick, rate)
-    M_h = discrete_minimizer(this)
-    if (present(by)) then
-       if (allocated(by % block)) M_h = discrete_minimizer(this, by % block)
-       if (allocated(by % predictor)) allocate(M_h % predictor, source=by % predictor)
-       if (allocated(by % predictor_minimizer)) allocate(M_h % predictor_minimizer, source=by % predictor_minimizer)
-       if (allocated(by % restrictions)) M_h % restrictions = by % restrictions
-       if (allocated(by % prolongations)) M_h % prolongations = by % prolongations
-    end if
+    M_h = this % minimizer_paired(by)
     if (verbosity >= 2) print '(a)', M_h % tree()
     ! the estimate and the solution, the one field of this manifold, in
     ! arrays of their own: a constructor passed straight as an argument
@@ -5653,14 +5669,7 @@ contains
     integer(8)                      :: tick, tock, rate
 
     call system_clock(tick, rate)
-    M_h = discrete_minimizer(this)
-    if (present(by)) then
-       if (allocated(by % block)) M_h = discrete_minimizer(this, by % block)
-       if (allocated(by % predictor)) allocate(M_h % predictor, source=by % predictor)
-       if (allocated(by % predictor_minimizer)) allocate(M_h % predictor_minimizer, source=by % predictor_minimizer)
-       if (allocated(by % restrictions)) M_h % restrictions = by % restrictions
-       if (allocated(by % prolongations)) M_h % prolongations = by % prolongations
-    end if
+    M_h = this % minimizer_paired(by)
     if (verbosity >= 2) print '(a)', M_h % tree()
     call M_h % minimize(this, estimates, solutions, state=state)
     call system_clock(tock)
@@ -7120,6 +7129,115 @@ contains
     end select
 
   end subroutine march_coarse_space
+
+  !===================================================================!
+  ! Forms the observer of block b's iterates for the monitors: their
+  ! fields prepared on the rule's tuple at the first block, their values
+  ! at the last instant of the block's history, and where each cell's
+  ! tuple lies in the block's unknowns at its last instant. A block
+  ! without history, the first, has no rate and no observer. Invalid
+  ! input: monitors of a join.
+  !===================================================================!
+
+  subroutine march_monitoring(this, b, state, blk, monitors, observer)
+
+    class(discretization)               , intent(in)    :: this
+    integer                             , intent(in)    :: b
+    class(march_state)                  , intent(in)    :: state
+    type(chain_block)                   , intent(in)    :: blk
+    type(monitor)                       , intent(inout) :: monitors(:)
+    class(iterate_observer), allocatable, intent(out)   :: observer
+
+    type(block_monitor)   :: watch
+    real(dp), allocatable :: position(:)
+    integer :: first, last, depth, i, c, ka
+
+    if (allocated(this % parts)) error stop 'operation_lagrangian: the monitors of a joined march are not stated'
+    if (.not. this % with_chain) return
+    call this % block_extent(b, first, last, depth)
+    if (depth == 0) return
+    select type (state)
+    type is (chain_state)
+       ka = first + depth - 1
+       allocate(watch % names(size(monitors)), watch % jets(size(monitors)), watch % before(size(monitors)))
+       allocate(watch % base(blk % num_cells))
+       watch % design = this % points % expansion % values()
+       position   = this % points % position(this % points % point_of(ka, 1))
+       watch % t_a = position(1)
+       position   = this % points % position(this % points % point_of(last, 1))
+       watch % t_b = position(1)
+       allocate(watch % positions(size(position), blk % num_cells))
+       watch % stride = blk % rows % stride()
+       do c = 1, blk % num_cells
+          watch % base(c) = blk % tuple_at(blk % instant_moment(last - first + 1), c)
+          watch % positions(:, c) = this % points % position(this % points % point_of(last, c))
+       end do
+       do i = 1, size(monitors)
+          if (.not. allocated(monitors(i) % jet)) &
+               & allocate(monitors(i) % jet, source=monitors(i) % field % prepared_on(this % rule))
+          watch % names(i) = monitors(i) % name
+          watch % jets(i)  = monitors(i) % jet
+          watch % before(i) = 0.0_dp
+          do c = 1, blk % num_cells
+             watch % before(i) = watch % before(i) + watch % jets(i) % value(state % tuple(:, c, ka, 0), &
+                  & this % points % position(this % points % point_of(ka, c)), watch % design)
+          end do
+       end do
+       allocate(observer, source=watch)
+    end select
+
+  end subroutine march_monitoring
+
+  !===================================================================!
+  ! Prints the rate of each monitor over the block at an iterate, its
+  ! fields read from the iterate at the block's last instant
+  !===================================================================!
+
+  subroutine block_monitor_observed(this, x, iteration)
+
+    class(block_monitor), intent(inout) :: this
+    real(dp)            , intent(in)    :: x(:)
+    integer             , intent(in)    :: iteration
+
+    real(dp) :: after
+    integer  :: i, c
+
+    if (verbosity < 1) return
+    do i = 1, size(this % jets)
+       after = 0.0_dp
+       do c = 1, size(this % base)
+          after = after + this % jets(i) % value(x(this % base(c) + 1:this % base(c) + this % stride), &
+               & this % positions(:, c), this % design)
+       end do
+       print '(i5,es24.15,2x,a)', iteration, (after - this % before(i)) / (this % t_b - this % t_a), &
+            & trim(this % names(i))
+    end do
+
+  end subroutine block_monitor_observed
+
+  !===================================================================!
+  ! Returns the minimizer of this march paired with by: by's block
+  ! minimizer, predictor and its minimizer, restrictions, prolongations
+  ! and monitors on this march's blocks, which may differ from the
+  ! blocks by was paired with; without by, the default of each block
+  !===================================================================!
+
+  function minimizer_paired(this, by) result(M_h)
+
+    class(discretization)   , intent(in)           :: this
+    type(discrete_minimizer), intent(in), optional :: by
+    type(discrete_minimizer)                       :: M_h
+
+    M_h = discrete_minimizer(this)
+    if (.not. present(by)) return
+    if (allocated(by % block)) M_h = discrete_minimizer(this, by % block)
+    if (allocated(by % predictor)) allocate(M_h % predictor, source=by % predictor)
+    if (allocated(by % predictor_minimizer)) allocate(M_h % predictor_minimizer, source=by % predictor_minimizer)
+    if (allocated(by % restrictions)) M_h % restrictions = by % restrictions
+    if (allocated(by % prolongations)) M_h % prolongations = by % prolongations
+    if (allocated(by % monitors)) M_h % monitors = by % monitors
+
+  end function minimizer_paired
 
   !===================================================================!
   ! Returns the unknown of a discretization named name, zero where it

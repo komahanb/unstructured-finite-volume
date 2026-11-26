@@ -47,7 +47,7 @@ module operation_field
 
   private
   public :: continuous_support, discrete_support
-  public :: continuous_field, discrete_field, restriction, prolongation, tuple_evaluation
+  public :: continuous_field, discrete_field, restriction, prolongation, monitor, tuple_evaluation
   public :: unknown_field, coordinate_field, integral, maximum, representation
   public :: united, union_at, union_shares, points_matched
   public :: WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
@@ -343,6 +343,34 @@ module operation_field
   interface prolongation
      module procedure prolongation_of
   end interface prolongation
+
+  !-------------------------------------------------------------------!
+  ! Type that models a monitor of a march: a scalar field of its
+  ! manifold, named, whose rate over each block is followed at each
+  ! iterate of the block's minimizer,
+  !
+  !      monitor(of=E - W, named='power of the scheme')
+  !
+  !      rate = (phi(t_b) - phi(t_a)) / (t_b - t_a)
+  !
+  ! phi summed over the cells of an instant, t_a the last instant of
+  ! the block's history and t_b its last own instant. Of the defect of
+  ! the work-energy theorem, E - W, the rate at the converged iterate
+  ! is the power the scheme gives the block, and before it, the scheme's
+  ! and the iteration's together.
+  !-------------------------------------------------------------------!
+
+  type :: monitor
+     character(len=64)      :: name = ''
+     type(continuous_field) :: field
+     ! the field, prepared on the tuple it is evaluated on at the first
+     ! block it is read
+     type(tuple_evaluation), allocatable :: jet
+  end type monitor
+
+  interface monitor
+     module procedure monitor_of
+  end interface monitor
 
   !-------------------------------------------------------------------!
   ! Type that models the discrete field: its support, and one value
@@ -682,6 +710,23 @@ contains
     this % field = from
 
   end function prolongation_of
+
+  !===================================================================!
+  ! Creates the monitor of a scalar field, named. Invalid input: a
+  ! field that is not scalar.
+  !===================================================================!
+
+  function monitor_of(of, named) result(this)
+
+    class(continuous_field), intent(in) :: of
+    character(len=*)       , intent(in) :: named
+    type(monitor)                       :: this
+
+    if (size(of % component) /= 1) error stop 'operation_field: a monitor follows a scalar field'
+    this % name  = named
+    this % field = of
+
+  end function monitor_of
 
   !===================================================================!
   ! Creates constants, one per component

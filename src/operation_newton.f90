@@ -391,6 +391,7 @@ contains
             & '  factorised  halley   cycles          |r|     |r|/|r0|  linear solve'
        print '(i5,es13.4)', 0, achieved
     end if
+    if (allocated(this % observer)) call this % observer % observed(x, 0)
     if (this % terminated(achieved, 0)) return
 
     factor   = 1.0_dp
@@ -485,6 +486,7 @@ contains
        step_norm = this % norm(dq)
        if (verbosity >= 1) call this % reported(it, achieved, initial, step_norm, factor, jacobian_defined, nonzeros, &
             & forming, outcome)
+       if (allocated(this % observer)) call this % observer % observed(x, it)
        ! At the rounding of the residual: no halving of the step
        ! decreases the residual, and the full step is below half the
        ! digits of the iterate, or the residual before it is within the

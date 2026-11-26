@@ -100,8 +100,9 @@ program march_estimates
 
   use util_precision        , only : dp
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
-  use operation_field       , only : continuous_field, discrete_field, restriction, prolongation, operator(+), operator(-), &
-       & operator(*), operator(/), operator(**)
+  use operation_field       , only : continuous_field, discrete_field, restriction, prolongation, monitor, operator(+), &
+       & operator(-), operator(*), operator(/), operator(**)
+  use util_verbosity        , only : set_verbosity
   use operation_lagrangian  , only : continuous_residual, operator(+)
   use operation_family      , only : dirk, bdf, chain, family
   use operation_newton      , only : newton
@@ -140,6 +141,10 @@ program march_estimates
   type(newton)              :: two_steps, weighed
   type(gmres)               :: krylov
   type(multigrid)           :: levels
+  type(continuous_field)    :: energy
+  type(discrete_field)      :: energy_h
+  real(dp), allocatable     :: energies(:)
+  integer                   :: k
 
   num_failures = 0
   refused = ''
@@ -163,6 +168,30 @@ program march_estimates
   ! two Newton steps to the default criterion, relative to the start
   two_steps = newton(elimination(dense_direct()), tolerance=1.0e-12_dp)
   two_steps % max_iterations = 2
+
+  ! the rate of the oscillator's energy over each block, followed at
+  ! each iterate and printed, and then recomputed from the solution, for
+  ! run.sh to compare the last iterate's of each block with
+  if (trim(refused) == 'monitored') then
+     march = chain([dirk(4), dirk(4)], from=[1, 2])
+     march = march % extension(n)
+     associate (R_h => residual % discretize(omega_h, time=march))
+       energy = 0.5_dp * (u % derivative([t]) * u % derivative([t]) + u * u)
+       M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+            & monitors=[monitor(of=energy, named='rate of the energy')])
+       estimate = rest % discretize(omega_h)
+       call set_verbosity(1)
+       call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)
+       call set_verbosity(0)
+       energy_h = energy % at(solution)
+       allocate(energies(energy_h % num_points()))
+       call energy_h % values(energies)
+       do k = 2, size(energies)
+          print '(a, es24.15)', 'recomputed rate ', (energies(k) - energies(k - 1)) / h
+       end do
+     end associate
+     stop
+  end if
 
   if (trim(refused) == 'continued') then
      associate (R_h => residual % discretize(omega_h, time=chain([dirk(4)], from=[1])))

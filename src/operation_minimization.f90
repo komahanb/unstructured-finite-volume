@@ -57,7 +57,7 @@ module operation_minimization
 
   use util_precision             , only : dp
   use util_verbosity             , only : verbosity, set_verbosity
-  use operation_minimizer        , only : minimizer, solve_result, coarse_space
+  use operation_minimizer        , only : minimizer, solve_result, coarse_space, iterate_observer
   use operation_newton           , only : newton
   use operation_dense_direct     , only : dense_direct
   use operation_elimination      , only : elimination
@@ -68,7 +68,7 @@ module operation_minimization
   use operation_stencil          , only : stencil
   use operation_exchange         , only : exchange, replicated
   use operation_residual_operator, only : residual_operator, chain_block
-  use operation_field            , only : discrete_field, restriction, prolongation
+  use operation_field            , only : discrete_field, restriction, prolongation, monitor
   use field_stored               , only : stored_field, typed_field_domain
   use operation_driver           , only : driver
   use view_read_write            , only : bipartite_digraph, FIRST_PART, SECOND_PART
@@ -170,6 +170,9 @@ module operation_minimization
      ! solution, prolonged onto the state, spans: the derivatives of
      ! what it wrote by the unknowns of the predictor's block
      procedure(space_spanned)     , deferred :: spanning
+     ! The observer of a block's iterates that follows the rates of the
+     ! monitors over the block
+     procedure(block_monitored)   , deferred :: monitoring
   end type minimand
 
   abstract interface
@@ -275,6 +278,16 @@ module operation_minimization
        type(chain_block) , intent(in)    :: blk, from
        type(coarse_space), intent(out)   :: space
      end subroutine space_spanned
+
+     subroutine block_monitored(this, b, state, blk, monitors, observer)
+       import :: minimand, march_state, chain_block, monitor, iterate_observer
+       class(minimand)                     , intent(in)    :: this
+       integer                             , intent(in)    :: b
+       class(march_state)                  , intent(in)    :: state
+       type(chain_block)                   , intent(in)    :: blk
+       type(monitor)                       , intent(inout) :: monitors(:)
+       class(iterate_observer), allocatable, intent(out)   :: observer
+     end subroutine block_monitored
 
      subroutine solution_prolonged(this, b, state, to, onto, by)
        import :: minimand, march_state, prolongation
@@ -461,6 +474,9 @@ module operation_minimization
      ! the prolongation of each field of the data's that the predictor
      ! does not have, from the predictor's fields
      type(prolongation), allocatable :: prolongations(:)
+     ! the fields whose rate over each block the block's minimizer
+     ! follows at each iterate
+     type(monitor), allocatable :: monitors(:)
      type(block_facts)              :: facts
      integer                        :: blocks = 0
      integer                        :: design_iterations = 50
@@ -509,6 +525,12 @@ contains
   !           & restrictions=[restriction(of=c, from=(x1 + x2) / 2.0_dp)], &
   !           & prolongations=[prolongation(of=x1, from=c - d), prolongation(of=x2, from=c + d)])
   !
+  ! The rate of a field over each block, such as the power the scheme
+  ! gives it, the rate of the defect of the work-energy theorem, is
+  ! printed at each iterate of the block's minimizer, for each monitor:
+  !
+  !      discrete_minimizer(L_h, block, monitors=[monitor(of=E - W, named='power of the scheme')])
+  !
   ! The march has
   ! one rule per block. Rule b writes the datum of block b. It reads the
   ! data of the blocks in the history of block b. For a chain, each
@@ -518,7 +540,7 @@ contains
   !===================================================================!
 
   function discrete_minimizer_of(data, block, design_iterations, design_tolerance, predictor, predictor_minimizer, &
-       & restrictions, prolongations) result(this)
+       & restrictions, prolongations, monitors) result(this)
 
     class(minimand) , intent(in)           :: data
     class(minimizer), intent(in), optional :: block
@@ -528,6 +550,7 @@ contains
     class(minimizer), intent(in), optional :: predictor_minimizer
     type(restriction), intent(in), optional :: restrictions(:)
     type(prolongation), intent(in), optional :: prolongations(:)
+    type(monitor)   , intent(in), optional :: monitors(:)
     type(discrete_minimizer)               :: this
 
     integer, allocatable    :: from_part(:), from_vertex(:), to_part(:), to_vertex(:), read(:)
@@ -555,6 +578,11 @@ contains
        this % prolongations = prolongations
     else
        allocate(this % prolongations(0))
+    end if
+    if (present(monitors)) then
+       this % monitors = monitors
+    else
+       allocate(this % monitors(0))
     end if
     if (present(design_iterations)) then
        if (design_iterations < 1) error stop 'operation_minimization: a design is found in one iterate at least'
@@ -620,9 +648,16 @@ contains
     real(dp)                        :: tolerance
     real(dp), allocatable           :: reference(:)
     type(coarse_space)              :: space
+    type(monitor)     , allocatable :: monitors(:)
+    class(iterate_observer), allocatable :: observer
     integer                         :: i, b, j
 
     call data % validate()
+    if (allocated(this % monitors)) then
+       monitors = this % monitors
+    else
+       allocate(monitors(0))
+    end if
     if (present(converged)) converged = .true.
     call data % begun(estimates, march)
     columns = data % expansion_columns()
@@ -680,13 +715,19 @@ contains
           call predictor % prolonged(b, predicted, data, march, prolongations)
        end if
        call data % block_system(b, march, .false., blk)
+       ! the observer of the block's iterates, where monitors are stated
+       if (size(monitors) > 0) then
+          call data % monitoring(b, march, blk, monitors, observer)
+       else if (allocated(observer)) then
+          deallocate(observer)
+       end if
        if (allocated(predictor)) then
           ! the block corrected along the space the predictor spans,
           ! where its minimizer corrects along one
           call data % spanning(b, march, blk, pblk, space)
-          call this % block_solved(data, blk, met, reference, space)
+          call this % block_solved(data, blk, met, reference, space, observer)
        else
-          call this % block_solved(data, blk, met)
+          call this % block_solved(data, blk, met, observer=observer)
        end if
        if (.not. met) then
           if (present(converged)) then
@@ -799,7 +840,7 @@ contains
   ! default of the rows.
   !===================================================================!
 
-  subroutine block_solved(this, data, blk, converged, reference, spanned)
+  subroutine block_solved(this, data, blk, converged, reference, spanned, observer)
 
     class(discrete_minimizer), intent(in)           :: this
     class(minimand)          , intent(in)           :: data
@@ -807,12 +848,16 @@ contains
     logical                  , intent(out)          :: converged
     real(dp)                 , intent(in), optional :: reference(:)
     type(coarse_space)       , intent(in), optional :: spanned
+    class(iterate_observer)  , intent(in), optional, allocatable :: observer
 
     class(minimizer), allocatable :: M_b
 
     call minimizer_of(blk % rows, data % facts(), M_b, this)
     if (present(reference)) M_b % reference = reference
     if (present(spanned)) call M_b % spanned(spanned)
+    if (present(observer)) then
+       if (allocated(observer)) allocate(M_b % observer, source=observer)
+    end if
     call system_solution(M_b, blk % rows, data % facts(), blk % design, blk % q, converged, &
          & owners=data % unknown_owners(blk))
 

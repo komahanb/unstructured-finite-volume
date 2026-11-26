@@ -200,6 +200,29 @@ module operation_minimizer
   ! the jacobian, its readiness (informed) and its reading (linearized).
   !-------------------------------------------------------------------!
 
+  !-------------------------------------------------------------------!
+  ! THE OBSERVER OF AN ITERATION. A minimizer with an observer
+  ! passes it each iterate, the start as iteration 0 and each step's
+  ! result after it, so that a quantity of the iterate, such as the
+  ! power a scheme gives a march's block, is followed as the iteration
+  ! converges, though the minimizer is not told what it is. Newton reads
+  ! it; none is the default.
+  !-------------------------------------------------------------------!
+
+  type, abstract, public :: iterate_observer
+   contains
+     procedure(iterate_observed), deferred :: observed
+  end type iterate_observer
+
+  abstract interface
+     subroutine iterate_observed(this, x, iteration)
+       import :: iterate_observer, dp
+       class(iterate_observer), intent(inout) :: this
+       real(dp)               , intent(in)    :: x(:)
+       integer                , intent(in)    :: iteration
+     end subroutine iterate_observed
+  end interface
+
   type, abstract, public :: residual_measure
    contains
      procedure(measure_weighted), deferred :: weighted
@@ -343,6 +366,9 @@ module operation_minimizer
      ! How a residual is measured before the tolerance is compared:
      ! unallocated, by its Euclidean length (residual_measure)
      class(residual_measure), allocatable :: measure
+
+     ! What follows each iterate: unallocated, nothing (iterate_observer)
+     class(iterate_observer), allocatable :: observer
 
      ! Where the iteration stops when it has not converged. by_count
      ! stops at max_iterations. by_rate also stops where the imbalance

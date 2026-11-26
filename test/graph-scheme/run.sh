@@ -107,6 +107,20 @@ for case in unrestricted twice prolonged; do
         || { cat refusal.out; exit 1; }
 done
 rm -f refusal.out
+# the rate a monitor prints at the last iterate of each block is the
+# rate of its field recomputed from the solution
+./march_estimates monitored > monitored.out 2>&1
+awk '/rate of the energy/ {last = $2; seen = 1} /^block/ {if (seen) print last; seen = 0} END {if (seen) print last}' \
+    monitored.out > followed.out
+awk '/^recomputed rate/ {print $3}' monitored.out > recomputed.out
+if [ -s followed.out ] && [ "$(wc -l < followed.out)" = "$(wc -l < recomputed.out)" ] && \
+   paste followed.out recomputed.out | awk '{d = $1 - $2; if (d < 0) d = -d; s = ($2 < 0 ? -$2 : $2); \
+       if (d > 1.0e-9 * (s > 1 ? s : 1)) exit 1}'; then
+    echo " PASS : the rate a monitor follows at each block's last iterate is its field's rate from the solution"
+else
+    cat monitored.out; echo " FAIL : a monitor's rate departs from its field's rate"; exit 1
+fi
+rm -f monitored.out followed.out recomputed.out
 echo "== bdf_blend"
 ./bdf_blend
 declare -A blend_reason=([weights]="sum to one" [adams]="a blend is of BDF families" [odd]="a weight of zero" [dispersion]="a weight of zero")

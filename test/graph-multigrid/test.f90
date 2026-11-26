@@ -13,6 +13,11 @@
 !      converge to the same field
 !   4. the two-grid residual after one cycle is
 !      far below one smoothing pass alone
+!   5. THE GALERKIN LAW on a coarse space of weights: each cell's
+!      correction interpolated between two coarse nodes, the coarse
+!      operator P^T A P, and for any coarse vector e the coarse solve of
+!      P^T A (P e) returns e; the cycle along that space converges to
+!      the fine solution
 !=====================================================================!
 
 module coarse_solve_fixture
@@ -75,7 +80,8 @@ program test_graph_multigrid
   use operation_multigrid, only : multigrid
   use operation_jacobi   , only : jacobi
   use operation_gmres    , only : gmres
-  use operation_minimizer, only : solve_result, SOLVE_EXHAUSTED
+  use operation_minimizer, only : solve_result, SOLVE_EXHAUSTED, coarse_space
+  use operation_dense_direct, only : dense_direct
   use coarse_solve_fixture, only : counted_coarse_solver, num_coarse_solves, &
        & num_statements_received, statement_versions
 
@@ -90,6 +96,7 @@ program test_graph_multigrid
   call check_multigrid_gmres_equivalence(num_failures)
   call check_one_cycle(num_failures)
   call check_statement_versions(num_failures)
+  call check_galerkin_law(num_failures)
 
   write(*, '(a)') ' ============================================='
   if (num_failures == 0) then
@@ -184,6 +191,65 @@ contains
          & copy % num_statements == 4 .and. first % num_statements == 4, &
          & 'a copied multigrid continues its own statement sequence from the copied count', num_failures)
   end subroutine check_statement_versions
+
+  !===================================================================!
+  ! The Galerkin law on a coarse space of weights: five coarse nodes at
+  ! the cells 1, 3, 5, 7 and 8, each cell's correction the linear
+  ! interpolation between the two nodes about it, two entries a row
+  ! between them. A coarse vector e prolonged, through the fine
+  ! statement, restricted by P^T and solved on P^T A P returns e; and
+  ! the cycle along the space, preconditioning GMRES, reaches the fine
+  ! solution of GMRES alone.
+  !
+  !      nodes   1     3     5     7  8
+  !      cells   1  2  3  4  5  6  7  8      cell 2 = (e1 + e2)/2
+  !===================================================================!
+
+  subroutine check_galerkin_law(num_failures)
+
+    integer, intent(inout) :: num_failures
+
+    type(mesh)            :: m
+    type(multigrid)       :: mg
+    type(gmres)           :: alone, cycled
+    type(coarse_space)    :: space
+    real(dp), allocatable :: e(:), r(:), rc(:), ec(:), x_alone(:), x_cycled(:), rhs(:)
+    real(dp)              :: achieved
+    integer               :: k
+
+    m = chain_mesh()
+    space = coarse_space(rows    = [1, 2, 2, 3, 4, 4, 5, 6, 6, 7, 8], &
+         &               columns = [1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5], &
+         &               weights = [1.0_dp, 0.5_dp, 0.5_dp, 1.0_dp, 0.5_dp, 0.5_dp, 1.0_dp, 0.5_dp, 0.5_dp, &
+         &                          1.0_dp, 1.0_dp])
+    allocate(mg % smoother, source=jacobi())
+    allocate(mg % coarse  , source=dense_direct())
+    mg % max_iterations = 1
+    call mg % spanned(space)
+    call mg % state(chain_statement(m), m, m % vertex_set(), m % num_vertices())
+
+    e = [(real(mod(3 * k, 5) + 1, dp), k = 1, 5)]
+    call mg % matvec(space % prolonged(e, 8), r)
+    rc = space % restricted(r)
+    allocate(ec(5), source=0.0_dp)
+    call mg % coarse % solve(rc, ec, achieved)
+    call report(all(abs(ec - e) < 1.0d-12), &
+         & 'the Galerkin law on a coarse space of weights: the solve of P^T A (P e) returns e', num_failures)
+
+    ! the fine solution, by GMRES alone and by GMRES along the cycle
+    allocate(rhs(8), source=0.0_dp)
+    alone = gmres(restart=8, tolerance=1.0d-13)
+    call alone % state(chain_statement(m), m, m % vertex_set(), m % num_vertices())
+    allocate(x_alone(8), source=0.0_dp)
+    call alone % solve(rhs, x_alone, achieved)
+    cycled = gmres(preconditioner=mg, restart=8, tolerance=1.0d-13)
+    call cycled % state(chain_statement(m), m, m % vertex_set(), m % num_vertices())
+    allocate(x_cycled(8), source=0.0_dp)
+    call cycled % solve(rhs, x_cycled, achieved)
+    call report(maxval(abs(x_cycled - x_alone)) < 1.0d-9, &
+         & 'GMRES along the cycle of a coarse space of weights reaches the fine solution', num_failures)
+
+  end subroutine check_galerkin_law
 
   subroutine report(satisfied, message, num_failures)
 

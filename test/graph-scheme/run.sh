@@ -24,7 +24,17 @@
 #                        every block within one Newton step under
 #                        dirk(2), dirk(3) and dirk(4); without them, or
 #                        from the rest, one step does not meet it; a
-#                        continued march refuses them, loudly
+#                        continued march refuses them, loudly. The
+#                        predictor law: a continued march predicted by
+#                        itself, or two masses by their centre (a
+#                        restriction), is met by one step a block, and
+#                        the masses by their centre alone, prolonged
+#                        from it (a prolongation); a field without one
+#                        source refuses, loudly; two steps meet the
+#                        masses to a tolerance relative to the start
+#                        the history would have given; and GMRES along
+#                        the two-grid cycle the prolongations' derivatives
+#                        span reaches the march's solution
 #   bdf_blend            bdf(p) and bdf(p + 1) blended by the weights
 #                        that cancel the leading term of their
 #                        dissipation (cancelling=DISSIPATION): the
@@ -89,6 +99,13 @@ echo "== march_estimates"
 if ./march_estimates continued > refusal.out 2>&1; then echo " FAIL : 'continued' accepted the values at the nodes"; exit 1; fi
 grep -q "a march that is not continued" refusal.out && echo " PASS : 'continued' with values at the nodes is refused, loudly" \
     || { cat refusal.out; exit 1; }
+declare -A source_reason=([unrestricted]="no restriction states it" [twice]="one source a field" \
+    [prolonged]="one source a field")
+for case in unrestricted twice prolonged; do
+    if ./march_estimates "$case" > refusal.out 2>&1; then echo " FAIL : '$case' accepted"; exit 1; fi
+    grep -q "${source_reason[$case]}" refusal.out && echo " PASS : a predictor's field '$case' is refused, loudly" \
+        || { cat refusal.out; exit 1; }
+done
 rm -f refusal.out
 echo "== bdf_blend"
 ./bdf_blend

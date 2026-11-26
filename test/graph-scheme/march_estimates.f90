@@ -25,25 +25,95 @@
 ! A march that cannot honour the values refuses them loudly: given the
 ! argument 'continued', the program gives them to a continued march,
 ! which extrapolates its history in their place, and stops.
+!
+! THE PREDICTOR LAW. A continued march begins each block from its
+! history extrapolated; with a predictor, from the predictor's solution
+! of the block, the predictor begun at the block from the march's own
+! history. A predictor that is the discretization itself, solved by
+! Newton to 1e-13, predicts every block exactly: one Newton step to an
+! absolute 1e-9 meets every block, where from the extrapolation it does
+! not, and the solutions agree to the tolerance of the solves. The
+! chains are of one block per instant, dirk(2) on the first, as the
+! vehicles march.
+!
+!      chain                       one step, absolute 1e-9
+!                                  extrapolated    predicted
+!      dirk(2), dirk(k), ...       not met         met       k = 2, 3, 4
+!      dirk(2), bdf(1), bdf(2) ... not met         met
+!
+! THE RESTRICTION LAW. A predictor with fields of its own begins them at
+! each block from their restrictions, evaluated with their derivatives
+! along time on the march's history. Two masses, m1 = 1 and m2 = 2, on
+! a stiff spring k = 100 of rest length 0.3, each on a cubic spring to
+! its place, are predicted by one lumped mass c, their centre, with the
+! laws x1 = c + d1, x2 = c + d2 placing them (d1 = -0.2, d2 = 0.1, so
+! that m1 d1 + m2 d2 = 0 and the restriction of the prolongation is c
+! itself):
+!
+!      restriction(of=c, from=(m1*x1 + m2*x2) / (m1 + m2))
+!
+! The masses begin 1e-6 apart from their places on the spring, so that
+! the predictor's motion is the march's to that order, where the
+! extrapolation of the history is not. One Newton step to an absolute
+! 1e-9 meets every block predicted and not every block extrapolated,
+! and the solutions agree to 1e-9.
+!
+!      chain                       one step, absolute 1e-9      the
+!                                  extrapolated    predicted    solutions
+!      dirk(2), dirk(k), ...       not met         met          2.6e-13
+!      dirk(2), bdf(1), bdf(2) ... not met         met          1.4e-13
+!
+! THE PROLONGATION LAW. A field of the march that its predictor does
+! not have is begun at each block from its prolongation, evaluated with
+! its derivatives along time on the predictor's solution at each
+! instant and stage. The masses are predicted by their centre alone, a
+! predictor of the one field c, the masses placed on it by
+!
+!      prolongation(of=x1, from=c + d1), prolongation(of=x2, from=c + d2)
+!
+! rather than by laws of the predictor's; one Newton step meets every
+! block, and the solutions agree with the march's. To a tolerance
+! relative to the start the history would have given, two steps meet
+! every block, which a tolerance relative to the predicted start, below
+! the rounding of the residual, would not.
+!
+! THE CORRECTION CYCLE. The derivatives of the prolongations span a
+! coarse space of each block's unknowns, x1 and x2 each reading c with
+! weight one, and a two-grid cycle along it, smoothing by Jacobi and
+! solving P^T A P directly, preconditions GMRES on each block's linear
+! systems; under dirk(4) the march reaches the solution of the direct
+! solve.
+!
+! A predictor's field without a source, or with two, refuses loudly:
+! given the argument 'unrestricted', the program states the lumped mass
+! without the restriction of c; given 'twice', with a restriction of x1
+! besides, a field the masses have; given 'prolonged', with a
+! prolongation of x1 besides, a field the lumped mass has.
 !=====================================================================!
 
 program march_estimates
 
   use util_precision        , only : dp
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
-  use operation_field       , only : continuous_field, discrete_field, operator(+), operator(-), operator(*)
+  use operation_field       , only : continuous_field, discrete_field, restriction, prolongation, operator(+), operator(-), &
+       & operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, operator(+)
-  use operation_family      , only : dirk, chain
+  use operation_family      , only : dirk, bdf, chain, family
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimizer   , only : absolute
+  use operation_gmres       , only : gmres
+  use operation_jacobi      , only : jacobi
+  use operation_multigrid   , only : multigrid
   use operation_minimization, only : discrete_minimizer
 
   implicit none
 
   real(dp), parameter :: nu = 1.0_dp, u_initial = 2.0_dp, v_initial = 0.0_dp, h = 0.05_dp
   real(dp), parameter :: tolerance = 1.0e-9_dp
+  real(dp), parameter :: m1 = 1.0_dp, m2 = 2.0_dp, k_spring = 100.0_dp, rest_length = 0.3_dp
+  real(dp), parameter :: d1 = -m2 * rest_length / (m1 + m2), d2 = m1 * rest_length / (m1 + m2), apart = 1.0e-6_dp
 
   type(continuous_manifold) :: omega, domega
   type(discrete_manifold)   :: omega_h
@@ -52,9 +122,19 @@ program march_estimates
   type(discrete_field)      :: estimate, solution, again
   type(discrete_minimizer)  :: M_h, M_one
   type(newton)              :: one_step
-  logical                   :: converged, from_rest, without, with_nodes
+  type(chain)               :: start, march
+  logical                   :: converged, from_rest, without, with_nodes, extrapolated, predicted
   integer                   :: order, n, num_failures
+  real(dp)                  :: gap
   character(len=32)         :: refused
+  type(continuous_manifold) :: pair, dpair, lumped, dlumped, centre, dcentre
+  type(discrete_manifold)   :: pair_h, lumped_h, centre_h
+  type(continuous_field)    :: x1, x2, c, y1, y2, cc, masses_rest
+  type(continuous_residual) :: masses, lumped_mass, centre_mass
+  logical                   :: prolonged, relatively, corrected
+  type(newton)              :: two_steps
+  type(gmres)               :: krylov
+  type(multigrid)           :: levels
 
   num_failures = 0
   refused = ''
@@ -75,6 +155,9 @@ program march_estimates
   one_step = newton(elimination(dense_direct()), tolerance=tolerance)
   one_step % criterion      = absolute
   one_step % max_iterations = 1
+  ! two Newton steps to the default criterion, relative to the start
+  two_steps = newton(elimination(dense_direct()), tolerance=1.0e-12_dp)
+  two_steps % max_iterations = 2
 
   if (trim(refused) == 'continued') then
      associate (R_h => residual % discretize(omega_h, time=chain([dirk(4)], from=[1])))
@@ -110,11 +193,179 @@ program march_estimates
      end associate
   end do
 
+  ! the predictor law: a continued march predicted by itself
+  do order = 1, 4
+     if (order == 1) then
+        start = chain([dirk(2), bdf(1), bdf(2)], from=[1, 2, 3])
+     else
+        start = chain([dirk(2), dirk(order), dirk(order)], from=[1, 2, 3])
+     end if
+     march = start % extension(n)
+     associate (R_h => residual % discretize(omega_h, time=march))
+       M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+       estimate = rest % discretize(omega_h)
+       call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)
+       M_one = discrete_minimizer(R_h, one_step)
+       call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=extrapolated)
+       M_one = discrete_minimizer(R_h, one_step, predictor=R_h, &
+            & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+       call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)
+       gap = huge(1.0_dp)
+       if (predicted) gap = maxval(abs(again % value - solution % value))
+       if (order == 1) then
+          print '(a, l2, a, l2, a, es9.2)', 'bdf(2), met in one step: extrapolated', extrapolated, ', predicted', &
+               & predicted, '; the solutions differ by', gap
+       else
+          print '(a, i0, a, l2, a, l2, a, es9.2)', 'dirk(', order, '), met in one step: extrapolated', extrapolated, &
+               & ', predicted', predicted, '; the solutions differ by', gap
+       end if
+       call report(.not. extrapolated, 'one step does not meet a continued march from its extrapolated history', &
+            & num_failures)
+       call report(predicted, 'one step meets a continued march predicted by itself', num_failures)
+       call report(gap < 1.0e-9_dp, 'the predicted march''s solution is the march''s', num_failures)
+     end associate
+  end do
+
+  ! the restriction law: two masses predicted by their centre
+  pair   = continuous_manifold(time=interval(0.0_dp, 1.0_dp))
+  dpair  = pair % boundary(pair % coordinate('t'), 0.0_dp)
+  pair_h = pair % discretize(time=points(n))
+  t  = pair % coordinate('t')
+  x1 = pair % unknown('x1', [t])
+  x2 = pair % unknown('x2', [t])
+  masses = continuous_residual(pair, [m1 * x1 % derivative([t, t]) + m1 * ((x1 - d1) + (x1 - d1)**3) &
+       &                              - k_spring * (x2 - x1 - rest_length), &
+       &                              m2 * x2 % derivative([t, t]) + m2 * ((x2 - d2) + (x2 - d2)**3) &
+       &                              + k_spring * (x2 - x1 - rest_length)]) &
+       & + continuous_residual(dpair, [x1 - (1.0_dp + d1 + apart), x2 - (1.0_dp + d2 - apart * m1 / m2), &
+       &                               x1 % derivative([t]), x2 % derivative([t])])
+  masses_rest = continuous_field(pair, [1.0_dp + d1, 1.0_dp + d2])
+  lumped  = continuous_manifold(time=interval(0.0_dp, 1.0_dp))
+  dlumped = lumped % boundary(lumped % coordinate('t'), 0.0_dp)
+  lumped_h = lumped % discretize(time=points(n))
+  c  = lumped % unknown('c', [lumped % coordinate('t')])
+  y1 = lumped % unknown('x1', [lumped % coordinate('t')])
+  y2 = lumped % unknown('x2', [lumped % coordinate('t')])
+  lumped_mass = continuous_residual(lumped, [(m1 + m2) * c % derivative([lumped % coordinate('t'), &
+       &                                       lumped % coordinate('t')]) + (m1 + m2) * (c + c**3), &
+       &                                     y1 - (c + d1), y2 - (c + d2)]) &
+       & + continuous_residual(dlumped, [c - 1.0_dp, c % derivative([lumped % coordinate('t')])])
+  ! the centre alone, the masses prolonged from it
+  centre  = continuous_manifold(time=interval(0.0_dp, 1.0_dp))
+  dcentre = centre % boundary(centre % coordinate('t'), 0.0_dp)
+  centre_h = centre % discretize(time=points(n))
+  cc = centre % unknown('c', [centre % coordinate('t')])
+  centre_mass = continuous_residual(centre, [(m1 + m2) * cc % derivative([centre % coordinate('t'), &
+       &                                       centre % coordinate('t')]) + (m1 + m2) * (cc + cc**3)]) &
+       & + continuous_residual(dcentre, [cc - 1.0_dp, cc % derivative([centre % coordinate('t')])])
+  if (trim(refused) == 'prolonged') then
+     march = chain([dirk(2), dirk(2), dirk(2)], from=[1, 2, 3])
+     march = march % extension(n)
+     associate (R_h => masses % discretize(pair_h, time=march), P_h => lumped_mass % discretize(lumped_h, time=march))
+       estimate = masses_rest % discretize(pair_h)
+       M_one = discrete_minimizer(R_h, one_step, predictor=P_h, &
+            & restrictions=[restriction(of=c, from=(m1 * x1 + m2 * x2) / (m1 + m2))], &
+            & prolongations=[prolongation(of=x1, from=c + d1)])
+       call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)
+     end associate
+     error stop 'march_estimates: a field of the march was begun from two sources'
+  end if
+  if (trim(refused) == 'unrestricted' .or. trim(refused) == 'twice') then
+     march = chain([dirk(2), dirk(2), dirk(2)], from=[1, 2, 3])
+     march = march % extension(n)
+     associate (R_h => masses % discretize(pair_h, time=march), P_h => lumped_mass % discretize(lumped_h, time=march))
+       estimate = masses_rest % discretize(pair_h)
+       if (trim(refused) == 'unrestricted') then
+          M_one = discrete_minimizer(R_h, one_step, predictor=P_h)
+       else
+          M_one = discrete_minimizer(R_h, one_step, predictor=P_h, &
+               & restrictions=[restriction(of=c, from=(m1 * x1 + m2 * x2) / (m1 + m2)), restriction(of=y1, from=x1)])
+       end if
+       call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)
+     end associate
+     error stop 'march_estimates: a predictor''s field was begun without one source'
+  end if
+  do order = 1, 4
+     if (order == 1) then
+        start = chain([dirk(2), bdf(1), bdf(2)], from=[1, 2, 3])
+     else
+        start = chain([dirk(2), dirk(order), dirk(order)], from=[1, 2, 3])
+     end if
+     march = start % extension(n)
+     associate (R_h => masses % discretize(pair_h, time=march), P_h => lumped_mass % discretize(lumped_h, time=march))
+       M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+       estimate = masses_rest % discretize(pair_h)
+       call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)
+       call report(converged, 'the two masses converge', num_failures)
+       M_one = discrete_minimizer(R_h, one_step)
+       call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=extrapolated)
+       M_one = discrete_minimizer(R_h, one_step, predictor=P_h, &
+            & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+            & restrictions=[restriction(of=c, from=(m1 * x1 + m2 * x2) / (m1 + m2))])
+       call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)
+       gap = huge(1.0_dp)
+       if (predicted) gap = maxval(abs(again % value - solution % value))
+       ! the masses prolonged from their centre alone
+       associate (C_h => centre_mass % discretize(centre_h, time=march))
+         M_one = discrete_minimizer(R_h, one_step, predictor=C_h, &
+              & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+              & restrictions=[restriction(of=cc, from=(m1 * x1 + m2 * x2) / (m1 + m2))], &
+              & prolongations=[prolongation(of=x1, from=cc + d1), prolongation(of=x2, from=cc + d2)])
+         call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=prolonged)
+         if (prolonged) gap = max(gap, maxval(abs(again % value - solution % value)))
+         ! the same, to a tolerance relative to the start the history
+         ! would have given, which a start already near the solution
+         ! meets rather than divides
+         M_one = discrete_minimizer(R_h, two_steps, predictor=C_h, &
+              & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+              & restrictions=[restriction(of=cc, from=(m1 * x1 + m2 * x2) / (m1 + m2))], &
+              & prolongations=[prolongation(of=x1, from=cc + d1), prolongation(of=x2, from=cc + d2)])
+         call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=relatively)
+         ! each block's linear systems solved by GMRES along a two-grid
+         ! cycle whose coarse space the centre's solution spans
+         if (order == 4) then
+            levels = multigrid()
+            allocate(levels % smoother, source=jacobi())
+            allocate(levels % coarse, source=dense_direct())
+            levels % max_iterations = 1
+            krylov = gmres(preconditioner=levels, restart=60, tolerance=1.0e-12_dp)
+            M_one = discrete_minimizer(R_h, newton(elimination(krylov), tolerance=1.0e-12_dp), predictor=C_h, &
+                 & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+                 & restrictions=[restriction(of=cc, from=(m1 * x1 + m2 * x2) / (m1 + m2))], &
+                 & prolongations=[prolongation(of=x1, from=cc + d1), prolongation(of=x2, from=cc + d2)])
+            call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=corrected)
+            if (corrected) corrected = maxval(abs(again % value - solution % value)) < 1.0e-9_dp
+            call report(corrected, 'the masses corrected along the space their centre spans reach the march''s &
+                 &solution', num_failures)
+         end if
+       end associate
+       if (order == 1) then
+          print '(a, l2, a, l2, a, l2, a, es9.2)', 'two masses, bdf(2), met in one step: extrapolated', extrapolated, &
+               & ', predicted by their centre', predicted, ', prolonged from it', prolonged, &
+               & '; the solutions differ by', gap
+       else
+          print '(a, i0, a, l2, a, l2, a, l2, a, es9.2)', 'two masses, dirk(', order, '), met in one step: &
+               &extrapolated', extrapolated, ', predicted by their centre', predicted, ', prolonged from it', &
+               & prolonged, '; the solutions differ by', gap
+       end if
+       call report(.not. extrapolated, 'one step does not meet the two masses from their extrapolated history', &
+            & num_failures)
+       call report(predicted, 'one step meets the two masses predicted by their centre', num_failures)
+       call report(prolonged, 'one step meets the two masses prolonged from their centre', num_failures)
+       call report(relatively, 'two steps meet the prolonged masses to a tolerance relative to their history''s &
+            &start', num_failures)
+       call report(gap < 1.0e-9_dp, 'the predicted masses'' solution is the march''s', num_failures)
+     end associate
+  end do
+
   if (num_failures > 0) then
      print '(i0, a)', num_failures, ' propositions failed'
      error stop 'march_estimates: a proposition failed'
   end if
-  print '(a)', 'march_estimates: the restart law holds under dirk(2), dirk(3) and dirk(4)'
+  print '(a)', 'march_estimates: the restart law holds under dirk(2), dirk(3) and dirk(4), and the predictor law &
+       &under dirk(2), dirk(3), dirk(4) and bdf(2), with and without fields of the predictor''s own, and &
+       &the prolongation law, to a tolerance relative to the history''s start, and along the correction cycle its &
+       &derivatives span'
 
 contains
 

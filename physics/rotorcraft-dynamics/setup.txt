@@ -12,8 +12,8 @@ blade_270   = rigid
 collective  = yes
 # of the blades, in m
 thickness   = 0.02
-revolutions = 1
-# per revolution
-steps       = 360
+# the intervals of the march, a row each: scheme, order, revolutions,
+# steps a revolution
+intervals   = bdf 2 1 360
 # of a flexible blade along its span
 span_points = 9

@@ -77,6 +77,11 @@
 ! every block, which a tolerance relative to the predicted start, below
 ! the rounding of the residual, would not.
 !
+! THE MEASURE. The masses' rows measured by the jacobian's diagonal,
+! w_i = 1 / sqrt(|J_ii|), rather than by their Euclidean length: under
+! every scheme the march reaches the same solution, since Newton's step
+! descends any measure.
+!
 ! THE CORRECTION CYCLE. The derivatives of the prolongations span a
 ! coarse space of each block's unknowns, x1 and x2 each reading c with
 ! weight one, and a two-grid cycle along it, smoothing by Jacobi and
@@ -102,7 +107,7 @@ program march_estimates
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
-  use operation_minimizer   , only : absolute
+  use operation_minimizer   , only : absolute, diagonal_measure
   use operation_gmres       , only : gmres
   use operation_jacobi      , only : jacobi
   use operation_multigrid   , only : multigrid
@@ -131,8 +136,8 @@ program march_estimates
   type(discrete_manifold)   :: pair_h, lumped_h, centre_h
   type(continuous_field)    :: x1, x2, c, y1, y2, cc, masses_rest
   type(continuous_residual) :: masses, lumped_mass, centre_mass
-  logical                   :: prolonged, relatively, corrected
-  type(newton)              :: two_steps
+  logical                   :: prolonged, relatively, corrected, measured
+  type(newton)              :: two_steps, weighed
   type(gmres)               :: krylov
   type(multigrid)           :: levels
 
@@ -297,6 +302,16 @@ program march_estimates
        estimate = masses_rest % discretize(pair_h)
        call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)
        call report(converged, 'the two masses converge', num_failures)
+       ! the same rows measured by the jacobian's diagonal: the march
+       ! reaches the same solution, Newton's line search valid under
+       ! the measure
+       weighed = newton(elimination(dense_direct()), tolerance=1.0e-13_dp)
+       allocate(weighed % measure, source=diagonal_measure())
+       M_one = discrete_minimizer(R_h, weighed)
+       call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=measured)
+       if (measured) measured = maxval(abs(again % value - solution % value)) < 1.0e-9_dp
+       call report(measured, 'measured by the jacobian''s diagonal, the two masses reach the same solution', &
+            & num_failures)
        M_one = discrete_minimizer(R_h, one_step)
        call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=extrapolated)
        M_one = discrete_minimizer(R_h, one_step, predictor=P_h, &
@@ -365,7 +380,7 @@ program march_estimates
   print '(a)', 'march_estimates: the restart law holds under dirk(2), dirk(3) and dirk(4), and the predictor law &
        &under dirk(2), dirk(3), dirk(4) and bdf(2), with and without fields of the predictor''s own, and &
        &the prolongation law, to a tolerance relative to the history''s start, and along the correction cycle its &
-       &derivatives span'
+       &derivatives span; and the masses measured by the jacobian''s diagonal'
 
 contains
 

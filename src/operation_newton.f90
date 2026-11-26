@@ -350,7 +350,7 @@ contains
     type(stored_field), allocatable :: inputs(:)
     integer           , allocatable :: rows(:), columns(:)
     real(dp)          , allocatable :: weights(:)
-    logical                         :: jacobian_defined, failed, decreased, forming, at_rounding
+    logical                         :: jacobian_defined, failed, decreased, forming, at_rounding, formed_at_start
     real(dp)          , allocatable :: residual(:), y(:), dq(:)
     real(dp)                        :: linear_achieved, initial, factor, previous, step_norm, full_step, level
     integer                         :: nonzeros
@@ -371,7 +371,20 @@ contains
 
     call this % evaluate(x, y, inputs)
     residual = y - rhs
-    achieved = this % norm(residual)
+    ! A measure that reads the jacobian is informed of it at the start,
+    ! so that every residual of the iteration is measured alike; the
+    ! jacobian so formed is the first step's, at the same iterate
+    formed_at_start = .false.
+    linearized = jacobian_of(this % action, this % action % argument(1))
+    jacobian_defined = .false.
+    nonzeros = 0
+    if (allocated(this % measure)) then
+       if (.not. this % measure % informed(size(residual))) then
+          call jacobian_formed()
+          formed_at_start = .true.
+       end if
+    end if
+    achieved = this % measured(residual)
     initial  = achieved
     if (verbosity >= 1) then
        print '(a)', ' step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian' // &
@@ -380,11 +393,6 @@ contains
     end if
     if (this % terminated(achieved, 0)) return
 
-    ! The jacobian in the unknown's argument; which mode it uses is
-    ! determined by the statement, and no dispatch is defined here
-    linearized = jacobian_of(this % action, this % action % argument(1))
-    jacobian_defined = .false.
-    nonzeros = 0
     factor   = 1.0_dp
 
     do it = 1, this % max_iterations
@@ -396,56 +404,9 @@ contains
        ! shortened; otherwise the inner minimizer solves the system it
        ! was stated with
        forming = .not. this % chord .or. it == 1 .or. factor < 1.0_dp
+       if (it == 1 .and. formed_at_start) forming = .false.
 
-       if (forming) then
-          ! The linear system at this iterate, solved by the inner
-          ! minimizer: the jacobian is frozen at the same input tuple the
-          ! residual was evaluated on, stored inputs included
-          call linearized % freeze(inputs, base=y)
-
-          ! A statement whose jacobian is explicit passes the inner
-          ! minimizer a stencil. The coupling a structured minimizer
-          ! sweeps by is the one this solver was stated with, when one
-          ! was, and the stencil's pattern otherwise: a row that reads
-          ! every unknown, the integral of a field over the region, lies
-          ! in the pattern but couples no two points, and a colouring
-          ! taken from the pattern gives its block a colour of its own
-          ! and the others one colour fewer, under which the sweep
-          ! converges at half the rate (255 against 117 preconditioner
-          ! applications on the 16 x 16 vortex). Any other statement is
-          ! passed the linearization, a matrix-vector product.
-          jacobian_defined = .false.
-          if (this % explicit) then
-             call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), &
-                  & 1, rows, columns, &
-                  & weights, jacobian_defined)
-          end if
-          nonzeros = 0
-          if (jacobian_defined) nonzeros = size(rows)
-          if (jacobian_defined) then
-             jacobian = stencil(rows, columns, weights, &
-                  & spread(0.0_dp, 1, this % num_unknowns), 'explicit jacobian')
-             if (this % chord) then
-                jacobians_formed = jacobians_formed + 1
-                call jacobian % versioned(jacobians_formed)
-             else
-                call jacobian % versioned(this % action % version(), this % action % transpose_version())
-             end if
-             this % inner % distribution = this % distribution
-             if (allocated(this % coupling)) then
-                call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
-                     & this % num_unknowns, num_components = this % num_components, &
-                     & coupling = this % coupling)
-             else
-                call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
-                     & this % num_unknowns, num_components = this % num_components, &
-                     & coupling = jacobian % pattern)
-             end if
-          else
-             call this % inner % state(linearized, this % graph, this % unknown_domain, &
-                  & this % num_unknowns, num_components = this % num_components)
-          end if
-       end if
+       if (forming) call jacobian_formed()
        dq = 0.0_dp
        call this % inner % solve(-residual, dq, linear_achieved)
        ! The step is owned in parts: every image gathers the whole before
@@ -511,7 +472,7 @@ contains
           trial = x + factor * dq
           call this % evaluate(trial, y, inputs)
           residual  = y - rhs
-          achieved  = this % norm(residual)
+          achieved  = this % measured(residual)
           decreased = achieved <= (1.0_dp - 1.0e-4_dp * factor) * previous
           if (decreased) exit
           if (halving == max_halvings) exit
@@ -552,6 +513,69 @@ contains
        if (this % terminated(achieved, it)) return
 
     end do
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Forms the jacobian in the unknown's argument at the iterate the
+    ! residual was evaluated at, informs the measure of it, and states
+    ! the inner minimizer with it. Which mode it uses is determined by
+    ! the statement, and no dispatch is defined here.
+    !-----------------------------------------------------------------!
+
+    subroutine jacobian_formed()
+
+      ! The linear system at this iterate, solved by the inner
+      ! minimizer: the jacobian is frozen at the same input tuple the
+      ! residual was evaluated on, stored inputs included
+      call linearized % freeze(inputs, base=y)
+
+      ! A statement whose jacobian is explicit passes the inner
+      ! minimizer a stencil. The coupling a structured minimizer
+      ! sweeps by is the one this solver was stated with, when one
+      ! was, and the stencil's pattern otherwise: a row that reads
+      ! every unknown, the integral of a field over the region, lies
+      ! in the pattern but couples no two points, and a colouring
+      ! taken from the pattern gives its block a colour of its own
+      ! and the others one colour fewer, under which the sweep
+      ! converges at half the rate (255 against 117 preconditioner
+      ! applications on the 16 x 16 vortex). Any other statement is
+      ! passed the linearization, a matrix-vector product.
+      jacobian_defined = .false.
+      if (this % explicit) then
+         call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), &
+              & 1, rows, columns, &
+              & weights, jacobian_defined)
+      end if
+      nonzeros = 0
+      if (jacobian_defined) nonzeros = size(rows)
+      if (jacobian_defined) then
+         jacobian = stencil(rows, columns, weights, &
+              & spread(0.0_dp, 1, this % num_unknowns), 'explicit jacobian')
+         if (this % chord) then
+            jacobians_formed = jacobians_formed + 1
+            call jacobian % versioned(jacobians_formed)
+         else
+            call jacobian % versioned(this % action % version(), this % action % transpose_version())
+         end if
+         this % inner % distribution = this % distribution
+         if (allocated(this % coupling)) then
+            call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
+                 & this % num_unknowns, num_components = this % num_components, &
+                 & coupling = this % coupling)
+         else
+            call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
+                 & this % num_unknowns, num_components = this % num_components, &
+                 & coupling = jacobian % pattern)
+         end if
+      else
+         call this % inner % state(linearized, this % graph, this % unknown_domain, &
+              & this % num_unknowns, num_components = this % num_components)
+      end if
+      if (jacobian_defined .and. allocated(this % measure)) &
+           & call this % measure % linearized(rows, columns, weights, size(residual))
+
+    end subroutine jacobian_formed
 
   end subroutine solve
 
@@ -703,7 +727,7 @@ contains
     by_column = many_to_one(of=columns, from=size(columns), to=size(x))
     by_row    = many_to_one(of=rows, from=size(rows), to=size(rhs))
     call by_row % product(along=by_column, weights=abs(weights), x=abs(x), into=terms, adding=.true.)
-    level = epsilon(1.0_dp) * this % norm(terms)
+    level = epsilon(1.0_dp) * this % measured(terms)
 
   end function rounding_of_terms
 

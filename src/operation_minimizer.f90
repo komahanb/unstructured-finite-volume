@@ -160,6 +160,76 @@ module operation_minimizer
      module procedure coarse_space_of
   end interface coarse_space
 
+  !-------------------------------------------------------------------!
+  ! THE MEASURE OF A RESIDUAL. A minimizer compares its tolerance with
+  ! the length of its residual, the Euclidean length of the rows by
+  ! default. A measure weighs the rows before the length is taken,
+  !
+  !      |r|_W = | W r |,    W = diag(w)
+  !
+  ! and the minimizer's own norm takes the length, over the images.
+  ! Newton's step descends any measure, d/dt |W F(x + t dq)|^2 =
+  ! -2 |W F|^2, so that its line search remains valid. Newton alone
+  ! reads a measure; it is an option, and none is the default.
+  !
+  !      weighted_measure(w)   rows weighed as stated: a program's
+  !                            scales of its fields
+  !      diagonal_measure()    w_i = 1 / sqrt(|J_ii|): where row i is
+  !                            the stationarity of the unknown i, its
+  !                            terms r_i q_i and J_ii q_i^2 are energies,
+  !                            and the rows are measured in the units of
+  !                            the square root of an energy, a rotation
+  !                            through a translation by the radius of
+  !                            gyration. Other rows, such as a scheme's
+  !                            quadrature relations and the unit norm of
+  !                            Euler parameters, keep the units of their
+  !                            unknown. A row whose diagonal is zero, the
+  !                            condition of a joint, is weighed by its
+  !                            largest entry instead. Its weights are
+  !                            taken from the first jacobian of each size
+  !                            it is informed of; Newton forms that
+  !                            jacobian at its start.
+  !
+  ! On the satellite neither group of its unknowns was found
+  ! unconverged by the Euclidean length: measured in metres through the
+  ! radius of gyration, its attitude's errors are a tenth to a twentieth
+  ! of its place's, and the diagonal measure at 1e-7 (8.6 s, attitude to
+  ! 1.9e-2) was less accurate than the Euclidean length at 1e-8 (8.8 s,
+  ! 1.3e-4) in the same elapsed time.
+  ! An extension states its own weights (weighted) and, where it reads
+  ! the jacobian, its readiness (informed) and its reading (linearized).
+  !-------------------------------------------------------------------!
+
+  type, abstract, public :: residual_measure
+   contains
+     procedure(measure_weighted), deferred :: weighted
+     procedure :: informed   => measure_informed
+     procedure :: linearized => measure_linearized
+  end type residual_measure
+
+  abstract interface
+     pure function measure_weighted(this, residual) result(w_r)
+       import :: residual_measure, dp
+       class(residual_measure), intent(in) :: this
+       real(dp)               , intent(in) :: residual(:)
+       real(dp), allocatable               :: w_r(:)
+     end function measure_weighted
+  end interface
+
+  type, extends(residual_measure), public :: weighted_measure
+     real(dp), allocatable :: weights(:)
+   contains
+     procedure :: weighted => weighted_measure_weighted
+  end type weighted_measure
+
+  type, extends(residual_measure), public :: diagonal_measure
+     real(dp), allocatable :: weights(:)
+   contains
+     procedure :: weighted   => diagonal_measure_weighted
+     procedure :: informed   => diagonal_measure_informed
+     procedure :: linearized => diagonal_measure_linearized
+  end type diagonal_measure
+
   public :: minimizer
   public :: state
   public :: restrict
@@ -259,15 +329,20 @@ module operation_minimizer
      ! stated value, and nothing else.
      integer :: criterion = relative
 
-     ! The imbalance a relative tolerance is measured against, where the
+     ! The residual a relative tolerance is measured against, where the
      ! iteration begins from a start better than its own: a block of a
      ! march begun from a predictor's solution, whose own start, the
-     ! one its history gives, began at this imbalance. The tolerance
-     ! then means what it means without the predictor, rather than a
+     ! one its history gives, has this residual. The tolerance then
+     ! means what it means without the predictor, rather than a
      ! reduction of a start already near the solution, which may lie
-     ! below the rounding of the residual. Zero, the imbalance the
-     ! iteration began at.
-     real(dp) :: reference = 0.0_dp
+     ! below the rounding of the residual. Stored as the residual, so
+     ! that it is measured as the iteration's own residuals are.
+     ! Unallocated, the imbalance the iteration began at.
+     real(dp), allocatable :: reference(:)
+
+     ! How a residual is measured before the tolerance is compared:
+     ! unallocated, by its Euclidean length (residual_measure)
+     class(residual_measure), allocatable :: measure
 
      ! Where the iteration stops when it has not converged. by_count
      ! stops at max_iterations. by_rate also stops where the imbalance
@@ -328,6 +403,7 @@ module operation_minimizer
      procedure :: imbalance
      procedure :: inner_product
      procedure :: norm
+     procedure :: measured
      procedure :: sweep_order
      procedure :: block_diagonal
      procedure :: reaction_places
@@ -640,7 +716,9 @@ contains
 
     criterion_met = .false.
     began_at = this % residuals % initial()
-    if (this % reference > 0.0_dp) began_at = this % reference
+    if (allocated(this % reference)) then
+       if (this % measured(this % reference) > 0.0_dp) began_at = this % measured(this % reference)
+    end if
     if (.not. ieee_is_finite(imbalance) .or. .not. ieee_is_finite(began_at)) return
     if (imbalance < 0.0_dp) return
     if (.not. ieee_is_finite(this % tolerance)) return
@@ -1342,6 +1420,119 @@ contains
     length  = largest * sqrt(this % distribution % total((own / largest) ** 2))
 
   end function norm
+
+  !===================================================================!
+  ! Returns a residual measured: the length of the residual weighed by
+  ! the measure, its Euclidean length where none is stated
+  !===================================================================!
+
+  real(dp) function measured(this, residual) result(length)
+
+    class(minimizer), intent(in) :: this
+    real(dp)        , intent(in) :: residual(:)
+
+    if (allocated(this % measure)) then
+       length = this % norm(this % measure % weighted(residual))
+    else
+       length = this % norm(residual)
+    end if
+
+  end function measured
+
+  !===================================================================!
+  ! A measure that reads no jacobian is informed from the start, and
+  ! its reading of one does nothing
+  !===================================================================!
+
+  pure logical function measure_informed(this, num_rows) result(ready)
+    class(residual_measure), intent(in) :: this
+    integer                , intent(in) :: num_rows
+    ready = .true.
+  end function measure_informed
+
+  subroutine measure_linearized(this, rows, columns, weights, num_rows)
+    class(residual_measure), intent(inout) :: this
+    integer                , intent(in)    :: rows(:), columns(:)
+    real(dp)               , intent(in)    :: weights(:)
+    integer                , intent(in)    :: num_rows
+  end subroutine measure_linearized
+
+  !===================================================================!
+  ! Returns the rows weighed as stated. Invalid input: a residual of
+  ! another number of rows than the weights.
+  !===================================================================!
+
+  pure function weighted_measure_weighted(this, residual) result(w_r)
+
+    class(weighted_measure), intent(in) :: this
+    real(dp)               , intent(in) :: residual(:)
+    real(dp), allocatable               :: w_r(:)
+
+    if (.not. allocated(this % weights)) error stop 'operation_minimizer: a weighted measure without weights'
+    if (size(this % weights) /= size(residual)) &
+         & error stop 'operation_minimizer: a weighted measure weighs as many rows as it has weights'
+    w_r = this % weights * residual
+
+  end function weighted_measure_weighted
+
+  !===================================================================!
+  ! Returns the rows weighed by the jacobian's diagonal, or as they are
+  ! before the measure is informed of a jacobian of their number
+  !===================================================================!
+
+  pure function diagonal_measure_weighted(this, residual) result(w_r)
+
+    class(diagonal_measure), intent(in) :: this
+    real(dp)               , intent(in) :: residual(:)
+    real(dp), allocatable               :: w_r(:)
+
+    if (this % informed(size(residual))) then
+       w_r = this % weights * residual
+    else
+       w_r = residual
+    end if
+
+  end function diagonal_measure_weighted
+
+  pure logical function diagonal_measure_informed(this, num_rows) result(ready)
+    class(diagonal_measure), intent(in) :: this
+    integer                , intent(in) :: num_rows
+    ready = .false.
+    if (allocated(this % weights)) ready = size(this % weights) == num_rows
+  end function diagonal_measure_informed
+
+  !===================================================================!
+  ! Takes the weights from the entries of a jacobian of num_rows rows,
+  ! w_i = 1 / sqrt(|J_ii|), or by the row's largest entry where its
+  ! diagonal is zero, one where the row is empty; once for each number
+  ! of rows, so that a measure compares the residuals of an iteration
+  ! by one set of weights
+  !===================================================================!
+
+  subroutine diagonal_measure_linearized(this, rows, columns, weights, num_rows)
+
+    class(diagonal_measure), intent(inout) :: this
+    integer                , intent(in)    :: rows(:), columns(:)
+    real(dp)               , intent(in)    :: weights(:)
+    integer                , intent(in)    :: num_rows
+
+    real(dp), allocatable :: diagonal(:), largest(:)
+    integer               :: k
+
+    if (this % informed(num_rows)) return
+    allocate(diagonal(num_rows), largest(num_rows), source=0.0_dp)
+    do k = 1, size(rows)
+       if (rows(k) < 1 .or. rows(k) > num_rows) &
+            & error stop 'operation_minimizer: a diagonal measure informed of a row beyond its number of rows'
+       if (columns(k) == rows(k)) diagonal(rows(k)) = diagonal(rows(k)) + weights(k)
+       largest(rows(k)) = max(largest(rows(k)), abs(weights(k)))
+    end do
+    diagonal = abs(diagonal)
+    where (diagonal == 0.0_dp) diagonal = largest
+    where (diagonal == 0.0_dp) diagonal = 1.0_dp
+    this % weights = 1.0_dp / sqrt(diagonal)
+
+  end subroutine diagonal_measure_linearized
 
   !===================================================================!
   ! Returns the colours of the unknowns' coupling, the order a sweep

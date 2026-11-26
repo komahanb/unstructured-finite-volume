@@ -473,7 +473,7 @@ module operation_minimization
      procedure :: reversed => minimization_reversed
      procedure :: tree     => minimizer_tree
      procedure, private :: block_solved
-     procedure, private :: start_imbalance
+     procedure, private :: start_residual
      procedure, private, non_overridable :: block_exchange
      procedure, private, non_overridable :: inputs_ensured
      procedure, private, non_overridable :: factorised
@@ -617,7 +617,8 @@ contains
     integer           , allocatable :: order(:), columns(:,:)
     real(dp)          , allocatable :: rhs(:), x(:)
     logical                         :: met
-    real(dp)                        :: tolerance, reference
+    real(dp)                        :: tolerance
+    real(dp), allocatable           :: reference(:)
     type(coarse_space)              :: space
     integer                         :: i, b, j
 
@@ -663,7 +664,7 @@ contains
           ! the imbalance at the start the history gives, against which
           ! the block's tolerance is measured
           call data % block_system(b, march, .false., blk)
-          reference = this % start_imbalance(data, blk)
+          reference = this % start_residual(data, blk)
           call data % restricted(b, march, predictor, predicted, restrictions)
           call predictor % block_system(b, predicted, .false., pblk)
           call predicting % block_solved(predictor, pblk, met)
@@ -804,7 +805,7 @@ contains
     class(minimand)          , intent(in)           :: data
     type(chain_block)        , intent(inout)        :: blk
     logical                  , intent(out)          :: converged
-    real(dp)                 , intent(in), optional :: reference
+    real(dp)                 , intent(in), optional :: reference(:)
     type(coarse_space)       , intent(in), optional :: spanned
 
     class(minimizer), allocatable :: M_b
@@ -818,27 +819,27 @@ contains
   end subroutine block_solved
 
   !===================================================================!
-  ! Returns the imbalance of a block's rows at its start, measured as
-  ! its minimizer measures it: the reference of a block begun from a
-  ! predictor, taken at the start the march's history gives
+  ! Returns the residual of a block's rows at its start: the reference
+  ! of a block begun from a predictor, taken at the start the march's
+  ! history gives, which its minimizer measures as it measures its own
   !===================================================================!
 
-  real(dp) function start_imbalance(this, data, blk) result(imbalance)
+  function start_residual(this, data, blk) result(residual)
 
     class(discrete_minimizer), intent(in) :: this
     class(minimand)          , intent(in) :: data
     type(chain_block)        , intent(in) :: blk
 
+    real(dp), allocatable :: residual(:)
+
     class(minimizer), allocatable :: M_b
     type(stored_field), allocatable :: inputs(:)
-    real(dp), allocatable :: y(:)
 
     call minimizer_of(blk % rows, data % facts(), M_b, this)
     call stated(M_b, blk % rows, blk % design)
-    call M_b % evaluate(blk % q, y, inputs)
-    imbalance = M_b % norm(y)
+    call M_b % evaluate(blk % q, residual, inputs)
 
-  end function start_imbalance
+  end function start_residual
 
   !===================================================================!
   ! Returns the exchange of rows solved by M_b: the part of the rows

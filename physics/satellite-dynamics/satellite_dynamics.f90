@@ -127,6 +127,28 @@
 ! load's largest value, since the drag of the air is small beside the
 ! rows of the motion that the tolerance is relative to.
 !
+! THE PREDICTION (prediction): extrapolated by default, each block
+! begun from the history extrapolated along time. lumped, with the
+! wheels as rigid parts: each block begun from the solution of the
+! lumped spacecraft, the whole as one body with the wheels' momenta as
+! its fields, its history restricted from the parts' (the centre of
+! mass and its velocity and acceleration weighted by the parts'
+! masses, the attitude and rates the bus's, the wheels' attitudes
+! relative to the bus) and its solution prolonged onto them (each
+! part's place, velocity and acceleration from the whole's motion and
+! the part's offset, each wheel's attitude the bus's times its
+! relative attitude). The tolerance of a predicted block is relative
+! to the residual of the start its history would have given, and the
+! lumped spacecraft is solved to 1e-6 of its own first residual. Over
+! 7800 s at 60 s, untrimmed at 210 km: one Newton step a block against
+! six, the first residual 7e-2 against 1.4e6, and the flights agree to
+! 3e-6 rad in attitude; the elapsed time 8.7 s against 7.3 s. Under the
+! chord method the five steps saved are each a residual and a back
+! substitution, beside the factorization both share; the prediction
+! adds more than they cost, chiefly the prolongations evaluated at
+! every instant and stage, the block formed again for the start the
+! history gives, and the lumped spacecraft's own block and solve.
+!
 ! THE STEP'S CONTROL: a block whose Newton iteration does not converge
 ! ends its phase's march, and the phase is marched again from its start
 ! on r times as many instants, r = 2, 4 and 8, each step divided into r;
@@ -169,8 +191,8 @@ program satellite_dynamics
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, sqrt, exp, sin, cos, heaviside, integral, &
-       &                             operator(+), operator(-), operator(*), operator(/)
+  use operation_field       , only : continuous_field, discrete_field, restriction, prolongation, sqrt, exp, sin, &
+       &                             cos, heaviside, integral, operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
   use operation_family      , only : chain
   use multibody_dynamics    , only : rigid_body, mechanism, central_gravity, revolute
@@ -216,6 +238,12 @@ program satellite_dynamics
   real(dp) :: vertical(3,3), found(3) = 0.0_dp, prices(3), bus_rates(3), trim_torques(3) = 0.0_dp
   type(continuous_field)      :: designs(3), pitching(3), objective, pi_trim, torques(3)
   type(continuous_residual)   :: trimming
+  ! the lumped spacecraft, the predictor of each block among rigid parts
+  type(continuous_manifold)   :: lumped, dlumped
+  type(continuous_residual)   :: lumped_spacecraft
+  type(restriction), allocatable :: restrictions(:)
+  type(prolongation), allocatable :: prolongations(:)
+  logical :: predicted
   logical :: converged
   character(len=*), parameter :: design_names(3) = [character(len=5) :: 'yaw', 'pitch', 'roll']
   character(len=*), parameter :: torque_names(3) = [character(len=13) :: 'trim_torque_x', 'trim_torque_y', &
@@ -355,6 +383,11 @@ program satellite_dynamics
        & low=0.0_dp, open_low=.true.)
   call setup % declare('steps', 'march', 200, 'the steps of the march', low=2)
   call march % declare(setup)
+  call setup % declare('prediction', 'march', 'extrapolated', [character(len=12) :: 'extrapolated', 'lumped'], &
+       & 'where Newton''s method begins each block of the march. extrapolated: at the last instant of the history, &
+       &extrapolated along time; lumped: at the march of the lumped spacecraft, the spacecraft one rigid body &
+       &(tier I) begun from the history of its parts, the bus and the wheels placed on it', &
+       & applies='reaction_wheels=yes,bodies=parts')
   call setup % receive('satellite_dynamics')
 
   ! the spacecraft: its panels and its bus from their control points,
@@ -478,13 +511,15 @@ program satellite_dynamics
      if (setup % word('trim') == 'torquers') then
         torques = [(omega % coordinate(trim(torque_names(k))), k = 1, 3)]
         call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
-             &     load_unknowns, load_stated, trims=torques)
+             &     load_unknowns, load_stated, vehicle=craft, name='spacecraft', start=resumed, &
+             &     start_rates=resumed_rates, momenta_0=initial_momenta, supplying=supply, trims=torques)
         objective = integral((0.5_dp / (2.0_dp * step)) * (torques(1) * torques(1) + torques(2) * torques(2) &
              &                + torques(3) * torques(3)), over=omega)
      else
         designs = [(omega % coordinate(trim(design_names(k))), k = 1, 3)]
         call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
-             &     load_unknowns, load_stated, angles=designs)
+             &     load_unknowns, load_stated, vehicle=craft, name='spacecraft', start=resumed, &
+             &     start_rates=resumed_rates, momenta_0=initial_momenta, supplying=supply, angles=designs)
         objective = integral((-1.0_dp / (2.0_dp * step)) * (load_unknowns(1) * airspeed(1) + load_unknowns(2) &
              &                * airspeed(2) + load_unknowns(3) * airspeed(3)) &
              &                / sqrt(airspeed(1) * airspeed(1) + airspeed(2) * airspeed(2) + airspeed(3) * airspeed(3)), &
@@ -575,9 +610,15 @@ program satellite_dynamics
      t       = omega % coordinate('t')
      torques = [(0.0_dp * t + trim_torques(k), k = 1, 3)]
      call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
-          &     load_unknowns, load_stated, trims=torques)
+          &     load_unknowns, load_stated, vehicle=craft, name='spacecraft', start=resumed, &
+          &     start_rates=resumed_rates, momenta_0=initial_momenta, supplying=supply, trims=torques)
      parts = [b, wheel_bodies(1:bodies - 1)]
      residual = continuous_residual(L)
+     ! among rigid parts, each block begun from the lumped spacecraft
+     ! where the setup asks
+     predicted = size(craft % wheels) > 0 .and. craft % bodies == RIGID_PARTS .and. &
+          &      setup % word('prediction') == 'lumped'
+     if (predicted) call lumped_prediction(lumped_spacecraft, restrictions, prolongations)
 
      ! the planet's and the spacecraft's records
      if (j == 1) then
@@ -625,7 +666,20 @@ program satellite_dynamics
         omega_h = omega % discretize(time=points(mf))
         associate (R_h => residual % discretize(omega_h, time=families % extension(mf)))
           estimate = motion_estimate(omega, t)
-          M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.))
+          if (predicted) then
+             ! the lumped spacecraft to 1e-6 of its first residual: the
+             ! start it gives the parts is as near at 1e-6 as at 1e-12
+             ! (their first residual 7.4e-2 against 7.2e-2), and in three
+             ! steps a block rather than seven
+             associate (P_h => lumped_spacecraft % discretize(lumped % discretize(time=points(mf)), &
+                  &                                           time=families % extension(mf)))
+               M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
+                    & predictor=P_h, predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-6_dp, &
+                    & chord=.true.), restrictions=restrictions, prolongations=prolongations)
+             end associate
+          else
+             M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.))
+          end if
           call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)
         end associate
         if (converged) exit
@@ -912,7 +966,7 @@ contains
   ! the turning of h with it, which tier II's hinges bear as reactions.
   ! The momenta are returned, for the wheels' speeds and their energy.
   subroutine state(omega, domega, flight, b, wheels, airspeed, turning, motors, momenta, supply_power, L, &
-       &           unknowns, stated, angles, trims)
+       &           unknowns, stated, vehicle, name, start, start_rates, momenta_0, supplying, angles, trims)
     type(continuous_manifold)  , intent(inout) :: omega
     type(continuous_manifold)  , intent(in)    :: domega
     type(mechanism)            , intent(out)   :: flight
@@ -920,6 +974,10 @@ contains
     type(continuous_field)     , intent(out)   :: airspeed(3), turning(3), motors(3), momenta(3), supply_power
     type(continuous_lagrangian), intent(out)   :: L
     type(continuous_field)     , intent(out)   :: unknowns(6), stated(6)
+    type(spacecraft)           , intent(in)    :: vehicle
+    character(len=*)           , intent(in)    :: name
+    real(dp)                   , intent(in)    :: start(7, 4), start_rates(7, 4), momenta_0(3)
+    type(energy_supply)        , intent(inout) :: supplying
     type(continuous_field)     , intent(in), optional :: angles(3), trims(3)
     type(continuous_field) :: coordinates(7, 4), velocities(7, 4)
     type(continuous_field) :: t, controls(4), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
@@ -930,9 +988,11 @@ contains
     type(body_load) :: q
     real(dp), allocatable :: rise(:,:)
     real(dp) :: whole(3,3)
-    integer :: i, k
+    integer :: i, k, bodies
 
     t = omega % coordinate('t')
+    bodies = 1
+    if (vehicle % bodies == RIGID_PARTS) bodies = 1 + size(vehicle % wheels)
     pulses(CONTROL_TORQUE_X) = control_pulse(setup % points('torque_x'))
     pulses(CONTROL_TORQUE_Y) = control_pulse(setup % points('torque_y'))
     pulses(CONTROL_TORQUE_Z) = control_pulse(setup % points('torque_z'))
@@ -942,37 +1002,37 @@ contains
     do i = 1, 4
        controls(i) = pulses(i) % value(at=t)
        if (present(trims) .and. i <= 3) controls(i) = controls(i) + trims(i)
-       if (craft % stuck(i)) controls(i) = 0.0_dp * t + pulses(i) % amplitude
+       if (vehicle % stuck(i)) controls(i) = 0.0_dp * t + pulses(i) % amplitude
     end do
 
     ! the bus at its centre of mass in the placing, and each wheel at its
     ! centre on a revolute joint to the bus about its axis, every body
-    ! continued from the motion resumed
+    ! continued from the motion start
     ! one body: the planet's gravity reads the whole inertia, the wheels'
     ! axial moments with it, which the bus's own leaves to their momenta
     flight = mechanism(t, planet=planet)
-    whole = craft % inertia()
-    if (craft % bodies == ONE_BODY) then
-       do k = 1, size(craft % wheels)
+    whole = vehicle % inertia()
+    if (vehicle % bodies == ONE_BODY) then
+       do k = 1, size(vehicle % wheels)
           do i = 1, 3
-             whole(:, i) = whole(:, i) + craft % wheels(k) % axial * craft % wheels(k) % axis &
-                  &                     * craft % wheels(k) % axis(i)
+             whole(:, i) = whole(:, i) + vehicle % wheels(k) % axial * vehicle % wheels(k) % axis &
+                  &                     * vehicle % wheels(k) % axis(i)
           end do
        end do
     end if
-    call flight % body(omega, b, 'spacecraft', placing + craft % centre(), craft % mass(), craft % inertia(), &
-         & velocity=resumed_rates(1:3, 1), spread=whole)
+    call flight % body(omega, b, name, placing + vehicle % centre(), vehicle % mass(), vehicle % inertia(), &
+         & velocity=start_rates(1:3, 1), spread=whole)
     do k = 1, bodies - 1
-       associate (wheel => craft % wheels(k))
+       associate (wheel => vehicle % wheels(k))
          call flight % body(omega, wheels(k), wheel % name, placing + wheel % place, wheel % mass, &
-              & wheel % inertia(), velocity=resumed_rates(1:3, 1 + k), spread=wheel % spread())
+              & wheel % inertia(), velocity=start_rates(1:3, 1 + k), spread=wheel % spread())
          call flight % joint(omega, wheel % name // '_hinge', revolute(b, placing + wheel % place, wheel % axis, &
               & wheels(k)))
        end associate
     end do
-    call flight % resume(b, resumed(:, 1), resumed_rates(:, 1), at=ta)
+    call flight % resume(b, start(:, 1), start_rates(:, 1), at=ta)
     do k = 1, bodies - 1
-       call flight % resume(wheels(k), resumed(:, 1 + k), resumed_rates(:, 1 + k), at=ta)
+       call flight % resume(wheels(k), start(:, 1 + k), start_rates(:, 1 + k), at=ta)
     end do
     ! or, for the trim, every body from the start the angles state, the
     ! guess the start along the local vertical
@@ -1013,7 +1073,7 @@ contains
          &      * (sqrt(place(1) * place(1) + place(2) * place(2) + place(3) * place(3)) &
          &         - (planet % equatorial_radius + 1000.0_dp * setup % number('reference_height'))))
     w = b % angular_velocity()
-    q = craft % load(craft % centre(), airspeed, turning, setup % number('air_density'), controls, density_ratio=sigma)
+    q = vehicle % load(vehicle % centre(), airspeed, turning, setup % number('air_density'), controls, density_ratio=sigma)
     do i = 1, 3
        laws(i)     = airspeed(i) - (axes(1, i) * relative(1) + axes(2, i) * relative(2) + axes(3, i) * relative(3))
        laws(3 + i) = turning(i) - w(i)
@@ -1044,10 +1104,10 @@ contains
     zero = 0.0_dp * t
     motors = zero
     momenta = zero
-    do k = 1, size(craft % wheels)
-       associate (wheel => craft % wheels(k))
+    do k = 1, size(vehicle % wheels)
+       associate (wheel => vehicle % wheels(k))
          if (.not. wheel % failed) motors(k) = turns(k) % value(at=t)
-         if (craft % bodies == RIGID_PARTS) then
+         if (vehicle % bodies == RIGID_PARTS) then
             do i = 1, 3
                torque(i)  = wheel % axis(i) * motors(k)
                against(i) = (-wheel % axis(i)) * motors(k)
@@ -1058,7 +1118,7 @@ contains
          end if
          ! one body: h = h_0 + P(t) - P(t_a), h_0 the momentum at the
          ! phase's start, or for the trim the start's, I_a (s + e . omega)
-         momenta(k) = 0.0_dp * t + initial_momenta(k)
+         momenta(k) = 0.0_dp * t + momenta_0(k)
          if (present(angles)) momenta(k) = wheel % axial * (speeds(k) + wheel % axis(1) * w_start(1) &
               &                            + wheel % axis(2) * w_start(2) + wheel % axis(3) * w_start(3))
          if (.not. wheel % failed) momenta(k) = momenta(k) + turns(k) % impulse(at=t) &
@@ -1080,9 +1140,9 @@ contains
     ! (k - 1) tau a, a the equivalent's spin; at A, tau h / I_a. Its
     ! integral W is an unknown of the march (energy_supply)
     supply_power = 1.0_dp * flight % power
-    do k = 1, size(craft % wheels)
-       associate (wheel => craft % wheels(k))
-         if (craft % bodies == RIGID_PARTS) then
+    do k = 1, size(vehicle % wheels)
+       associate (wheel => vehicle % wheels(k))
+         if (vehicle % bodies == RIGID_PARTS) then
             spun = wheels(k) % angular_velocity()
             supply_power = supply_power + (wheel % scale - 1.0_dp) * motors(k) &
                  &          * (wheel % axis(1) * spun(1) + wheel % axis(2) * spun(2) + wheel % axis(3) * spun(3))
@@ -1091,8 +1151,246 @@ contains
          end if
        end associate
     end do
-    L = L + supply % lagrangian(omega, domega, supply_power)
+    L = L + supplying % lagrangian(omega, domega, supply_power)
   end subroutine state
+
+  !===================================================================!
+  !===================================================================!
+  ! THE LUMPED SPACECRAFT, the predictor of each block among rigid
+  ! parts: the spacecraft one rigid body (tier I) on a manifold of its
+  ! own over the phase, its load and its wheels' angular momenta the
+  ! same as at one body, begun at the phase's start from the motion of
+  ! its parts - the centre of mass of the bus and the wheels, the bus's
+  ! attitude and rates, each wheel's angular momentum about its axis
+  ! k I_a (e . omega_w) of its equivalent wheel - and beside it each
+  ! wheel's attitude relative to the bus q_r, which turns about the
+  ! wheel's axis e at its spin relative to the bus, s = h / (k I_a) -
+  ! e . omega:
+  !
+  !      q_r' = q_r (0, s e) / 2.
+  !
+  ! The bus and each wheel are prolonged from it (onto), at its centre's
+  ! displacement and turned with it,
+  !
+  !      u_part = u + C(q) r - r,   r the part's centre less the whole's,
+  !
+  ! the bus at its attitude q, each wheel at q q_r, their velocities and
+  ! accelerations those of their points of the body and the rates of
+  ! their attitudes. Its own fields are restricted from the parts'
+  ! history (by): its displacement, velocity and acceleration the
+  ! mass-weighted mean of the parts', its attitude, its rates and its
+  ! norm the bus's, and each wheel's relative attitude conj(q_bus)
+  ! q_wheel. The fields it shares with the parts' statement, the load's
+  ! and the supply's, begin from the history of the same name and are
+  ! prolonged by name.
+  !===================================================================!
+
+  subroutine lumped_prediction(predictor, by, onto)
+    type(continuous_residual)      , intent(out) :: predictor
+    type(restriction) , allocatable, intent(out) :: by(:)
+    type(prolongation), allocatable, intent(out) :: onto(:)
+    type(spacecraft)            :: lumped_craft
+    type(energy_supply)         :: its_supply
+    type(mechanism)             :: whole
+    type(rigid_body)            :: c, none(3)
+    type(continuous_lagrangian) :: L_one
+    type(continuous_field) :: tl, its_airspeed(3), its_turning(3), its_motors(3), h(3), its_power, its_unknowns(6)
+    type(continuous_field) :: its_stated(6), its_torques(3), w(3), alpha(3), q(4), dq(4), ddq(4), mean(3)
+    type(continuous_field) :: qr(4), dqr(4), ddqr(4), qw(4), dqw(4), ddqw(4), cross_term(4), pqd(4), pqdd(4)
+    type(continuous_field) :: turning_rate(4), spin, spun
+    type(continuous_field), allocatable :: laws(:), data(:)
+    real(dp) :: begun(7, 4), begun_rates(7, 4), h_0(3), mass, wq(3), e3(3), relative(4)
+    character(len=4), parameter :: parameter_names(4) = [character(len=4) :: 'eta', 'eps1', 'eps2', 'eps3']
+    integer :: i, k
+
+    ! the spacecraft at one body, and its start from the parts'
+    lumped_craft = craft
+    lumped_craft % bodies = ONE_BODY
+    lumped_craft % wheels % scale = 1.0_dp
+    mass = craft % mass() + sum(craft % wheels % mass)
+    begun = 0.0_dp
+    begun_rates = 0.0_dp
+    begun(1:3, 1)       = craft % mass() * resumed(1:3, 1)
+    begun_rates(1:3, 1) = craft % mass() * resumed_rates(1:3, 1)
+    do k = 1, size(craft % wheels)
+       associate (wheel => craft % wheels(k), qk => resumed(4:7, 1 + k), dqk => resumed_rates(4:7, 1 + k))
+         begun(1:3, 1)       = begun(1:3, 1) + wheel % mass * resumed(1:3, 1 + k)
+         begun_rates(1:3, 1) = begun_rates(1:3, 1) + wheel % mass * resumed_rates(1:3, 1 + k)
+         wq = 2.0_dp * (qk(1) * dqk(2:4) - dqk(1) * qk(2:4) - cross(qk(2:4), dqk(2:4)))
+         h_0(k) = wheel % scale * wheel % axial * dot_product(wheel % axis, wq)
+       end associate
+    end do
+    begun(1:3, 1)       = begun(1:3, 1) / mass
+    begun_rates(1:3, 1) = begun_rates(1:3, 1) / mass
+    begun(4:7, 1)       = resumed(4:7, 1)
+    begun_rates(4:7, 1) = resumed_rates(4:7, 1)
+    its_supply = supply
+    lumped  = continuous_manifold(time=interval(ta, tb))
+    dlumped = lumped % boundary(lumped % coordinate('t'), ta)
+    tl      = lumped % coordinate('t')
+    its_torques = [(0.0_dp * tl + trim_torques(k), k = 1, 3)]
+    call state(lumped, dlumped, whole, c, none, its_airspeed, its_turning, its_motors, h, its_power, L_one, &
+         &     its_unknowns, its_stated, vehicle=lumped_craft, name='lumped_spacecraft', start=begun, &
+         &     start_rates=begun_rates, momenta_0=h_0, supplying=its_supply, trims=its_torques)
+
+    ! the bus and the wheels placed on it
+    w     = c % angular_velocity()
+    alpha = c % angular_acceleration()
+    q     = [1.0_dp * c % eta, c % eps]
+    dq    = c % velocity(4:7)
+    ddq   = c % acceleration(4:7)
+    allocate(laws(0), data(0), onto(0))
+    call place(onto, b, craft % centre() - lumped_craft % centre(), q, dq, ddq, c)
+    do k = 1, size(craft % wheels)
+       associate (wheel => craft % wheels(k))
+         e3 = wheel % axis
+         do i = 1, 4
+            qr(i) = lumped % unknown(trim(wheel % name) // '_relative_' // trim(parameter_names(i)), [tl])
+         end do
+         ! its spin relative to the bus and that spin's rate, the motor's
+         ! torque the rate of h
+         spin = (1.0_dp / (wheel % scale * wheel % axial)) * h(k) - (e3(1) * w(1) + e3(2) * w(2) + e3(3) * w(3))
+         spun = (1.0_dp / (wheel % scale * wheel % axial)) * its_motors(k) &
+              & - (e3(1) * alpha(1) + e3(2) * alpha(2) + e3(3) * alpha(3))
+         turning_rate = [0.0_dp * tl, e3(1) * spin, e3(2) * spin, e3(3) * spin]
+         dqr  = product_of_fields(qr, turning_rate)
+         ddqr = product_of_fields(dqr, turning_rate)
+         qw   = product_of_fields(qr, [0.0_dp * tl, e3(1) * spun, e3(2) * spun, e3(3) * spun])
+         do i = 1, 4
+            dqr(i)  = 0.5_dp * dqr(i)
+            ddqr(i) = 0.5_dp * (0.5_dp * ddqr(i) + qw(i))
+         end do
+         do i = 1, 4
+            laws = [laws, qr(i) % derivative([tl]) - dqr(i)]
+         end do
+         ! at the phase's start, conj(q_bus) q_wheel resumed
+         associate (qb => resumed(4:7, 1), qk => resumed(4:7, 1 + k))
+           relative(1)   = qb(1) * qk(1) + dot_product(qb(2:4), qk(2:4))
+           relative(2:4) = qb(1) * qk(2:4) - qk(1) * qb(2:4) - cross(qb(2:4), qk(2:4))
+         end associate
+         data = [data, (qr(i) - relative(i), i = 1, 4)]
+         ! the wheel at q q_r, its rates those of the product
+         qw    = product_of_fields(q, qr)
+         dqw   = product_of_fields(dq, qr)
+         ddqw  = product_of_fields(ddq, qr)
+         cross_term = product_of_fields(dq, dqr)
+         pqd   = product_of_fields(q, dqr)
+         pqdd  = product_of_fields(q, ddqr)
+         do i = 1, 4
+            dqw(i)  = dqw(i) + pqd(i)
+            ddqw(i) = ddqw(i) + 2.0_dp * cross_term(i) + pqdd(i)
+         end do
+         call place(onto, wheel_bodies(k), wheel % place - lumped_craft % centre(), qw, dqw, ddqw, c)
+         ! its relative attitude restricted from the parts': conj(q_bus) q_wheel
+         associate (wb => wheel_bodies(k))
+           by = [by_or_none(by), &
+                & restriction(of=qr(1), from=b % eta * wb % eta + b % eps(1) * wb % eps(1) + b % eps(2) * wb % eps(2) &
+                &                            + b % eps(3) * wb % eps(3)), &
+                & restriction(of=qr(2), from=b % eta * wb % eps(1) - wb % eta * b % eps(1) &
+                &                            - (b % eps(2) * wb % eps(3) - b % eps(3) * wb % eps(2))), &
+                & restriction(of=qr(3), from=b % eta * wb % eps(2) - wb % eta * b % eps(2) &
+                &                            - (b % eps(3) * wb % eps(1) - b % eps(1) * wb % eps(3))), &
+                & restriction(of=qr(4), from=b % eta * wb % eps(3) - wb % eta * b % eps(3) &
+                &                            - (b % eps(1) * wb % eps(2) - b % eps(2) * wb % eps(1)))]
+         end associate
+       end associate
+    end do
+    predictor = continuous_residual(L_one) + continuous_residual(lumped, laws) + continuous_residual(dlumped, data)
+
+    ! the lumped spacecraft's own fields restricted from the parts'
+    do i = 1, 3
+       mean(i) = (craft % mass() / mass) * b % u(i)
+       do k = 1, size(craft % wheels)
+          mean(i) = mean(i) + (craft % wheels(k) % mass / mass) * wheel_bodies(k) % u(i)
+       end do
+    end do
+    by = [by_or_none(by), (restriction(of=c % u(i), from=mean(i)), i = 1, 3), &
+         & restriction(of=c % eta, from=1.0_dp * b % eta), (restriction(of=c % eps(i), from=1.0_dp * b % eps(i)), i = 1, 3)]
+    do i = 1, 3
+       mean(i) = (craft % mass() / mass) * b % velocity(i)
+       do k = 1, size(craft % wheels)
+          mean(i) = mean(i) + (craft % wheels(k) % mass / mass) * wheel_bodies(k) % velocity(i)
+       end do
+    end do
+    by = [by, (restriction(of=c % velocity(i), from=mean(i)), i = 1, 3), &
+         & (restriction(of=c % velocity(i), from=1.0_dp * b % velocity(i)), i = 4, 7)]
+    do i = 1, 3
+       mean(i) = (craft % mass() / mass) * b % acceleration(i)
+       do k = 1, size(craft % wheels)
+          mean(i) = mean(i) + (craft % wheels(k) % mass / mass) * wheel_bodies(k) % acceleration(i)
+       end do
+    end do
+    by = [by, (restriction(of=c % acceleration(i), from=mean(i)), i = 1, 3), &
+         & (restriction(of=c % acceleration(i), from=1.0_dp * b % acceleration(i)), i = 4, 7), &
+         & restriction(of=c % norm, from=1.0_dp * b % norm), restriction(of=c % norm_mu, from=1.0_dp * b % norm_mu), &
+         & restriction(of=c % norm_nu, from=1.0_dp * b % norm_nu)]
+
+  end subroutine lumped_prediction
+
+  ! a part, prolonged from the lumped body c: its centre at r from the
+  ! whole's in the body's axes, at the attitude q, its rate dq and its
+  ! acceleration ddq; its velocity and its acceleration those of that
+  ! point of the body,
+  !
+  !      v = v_c + C (omega x r),   a = a_c + C (alpha x r + omega x (omega x r))
+  !
+  subroutine place(onto, part, r, q, dq, ddq, c)
+    type(prolongation), allocatable, intent(inout) :: onto(:)
+    type(rigid_body)      , intent(in) :: part, c
+    real(dp)              , intent(in) :: r(3)
+    type(continuous_field), intent(in) :: q(4), dq(4), ddq(4)
+    type(continuous_field) :: axes(3,3), w(3), alpha(3), wr(3), ar(3), wr_dot
+    integer :: i
+    do i = 1, 3
+       axes(:, i) = c % direction(unit(:, i))
+    end do
+    w     = c % angular_velocity()
+    alpha = c % angular_acceleration()
+    ! omega x r, and alpha x r + omega (omega . r) - r (omega . omega)
+    wr = [w(2) * r(3) - w(3) * r(2), w(3) * r(1) - w(1) * r(3), w(1) * r(2) - w(2) * r(1)]
+    wr_dot = r(1) * w(1) + r(2) * w(2) + r(3) * w(3)
+    do i = 1, 3
+       ar(i) = wr_dot * w(i) - r(i) * (w(1) * w(1) + w(2) * w(2) + w(3) * w(3))
+    end do
+    ar(1) = ar(1) + (alpha(2) * r(3) - alpha(3) * r(2))
+    ar(2) = ar(2) + (alpha(3) * r(1) - alpha(1) * r(3))
+    ar(3) = ar(3) + (alpha(1) * r(2) - alpha(2) * r(1))
+    do i = 1, 3
+       onto = [onto, prolongation(of=part % u(i), from=c % u(i) + r(1) * axes(i, 1) + r(2) * axes(i, 2) &
+            &                                          + r(3) * axes(i, 3) - r(i)), &
+            &  prolongation(of=part % velocity(i), from=c % velocity(i) + axes(i, 1) * wr(1) + axes(i, 2) * wr(2) &
+            &                                           + axes(i, 3) * wr(3)), &
+            &  prolongation(of=part % acceleration(i), from=c % acceleration(i) + axes(i, 1) * ar(1) &
+            &                                               + axes(i, 2) * ar(2) + axes(i, 3) * ar(3))]
+    end do
+    onto = [onto, prolongation(of=part % eta, from=q(1)), &
+         &  (prolongation(of=part % eps(i), from=q(1 + i)), i = 1, 3), &
+         &  (prolongation(of=part % velocity(3 + i), from=dq(i)), i = 1, 4), &
+         &  (prolongation(of=part % acceleration(3 + i), from=ddq(i)), i = 1, 4)]
+  end subroutine place
+
+  ! the restrictions so far, none at first
+  function by_or_none(by) result(so_far)
+    type(restriction), allocatable, intent(in) :: by(:)
+    type(restriction), allocatable :: so_far(:)
+    if (allocated(by)) then
+       so_far = by
+    else
+       allocate(so_far(0))
+    end if
+  end function by_or_none
+
+  ! the product of two quaternions of fields, (a0, a)(b0, b) =
+  ! (a0 b0 - a . b, a0 b + b0 a + a x b)
+  function product_of_fields(a, b) result(c)
+    type(continuous_field), intent(in) :: a(4), b(4)
+    type(continuous_field) :: c(4), ab(3)
+    ab = cross_fields(a(2:4), b(2:4))
+    c(1) = a(1) * b(1) - (a(2) * b(2) + a(3) * b(3) + a(4) * b(4))
+    c(2) = a(1) * b(2) + b(1) * a(2) + ab(1)
+    c(3) = a(1) * b(3) + b(1) * a(3) + ab(2)
+    c(4) = a(1) * b(4) + b(1) * a(4) + ab(3)
+  end function product_of_fields
 
   ! THE START at the attitude turned from the local vertical by the
   ! angles, the yaw, the pitch and the roll, in turn about z, y and x:

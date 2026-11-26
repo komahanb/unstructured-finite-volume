@@ -83,7 +83,7 @@ module operation_lagrangian
   use operation_field                   , only : tuple_evaluation
   use operation_field                   , only : operator(+), union_shares, union_at, points_matched, discrete_support
   use view_expression                   , only : expression_view
-  use operation_manifold                , only : continuous_manifold, discrete_manifold
+  use operation_manifold                , only : continuous_manifold, discrete_manifold, points
   use operation_pairing                 , only : residual_term, integrated_pairing
   use operation_expansion               , only : expansion
   use operation_family                  , only : family, chain, enrichment, refinement
@@ -186,6 +186,13 @@ module operation_lagrangian
   type :: continuous_residual
 
      type(residual_term), allocatable :: term(:)
+     ! the coarser tier this residual composes, the restrictions of
+     ! the coarser's fields this one does not name, and the
+     ! prolongations of this one's fields the coarser does not name
+     ! (a continuous residual, stated unlimited, as the minimand's)
+     class(*)                 , allocatable :: coarser
+     type(restriction)        , allocatable :: restrictions(:)
+     type(prolongation)       , allocatable :: prolongations(:)
 
    contains
 
@@ -196,9 +203,19 @@ module operation_lagrangian
 
   end type continuous_residual
 
+  ! The residual of a finer tier composes its coarser tier through its
+  ! constructor, and the coarser tier may compose its own:
+  !
+  !      lumped = continuous_residual(of=lumped_laws, coarser=centre_laws, prolongations=[...])
+  !      parts  = continuous_residual(of=parts_laws, coarser=lumped, restrictions=[...])
+  !
+  ! The discrete image of the finer tier is the image of each tier on
+  ! the finer tier's instants and chain, so that every march of it is
+  ! predicted along the graded chain of its tiers
   interface continuous_residual
      module procedure create_continuous
      module procedure lagrangian_laws
+     module procedure residual_composing_continuous
   end interface continuous_residual
 
   !-------------------------------------------------------------------!
@@ -713,6 +730,17 @@ module operation_lagrangian
   type, extends(discretization) :: discrete_residual
   end type discrete_residual
 
+  ! The discrete residual of a finer tier, composing its coarser tier
+  ! and the maps between them:
+  !
+  !      R_II = discrete_residual(of=R_h, coarser=P_h, restrictions=[...], prolongations=[...])
+  !
+  ! and a coarser tier composed of its own, R_III of R_II of R_I, the
+  ! graded chain each march of R_III predicts its blocks along
+  interface discrete_residual
+     module procedure residual_composing
+  end interface discrete_residual
+
   !-------------------------------------------------------------------!
   ! Type that models the discrete Lagrangian: a Lagrangian discretized,
   ! whose minimization returns the states and their jets, the
@@ -728,6 +756,12 @@ module operation_lagrangian
      procedure :: disagreement
      procedure, private :: image_of
   end type discrete_lagrangian
+
+  ! The discrete Lagrangian of a finer tier, composing its coarser tier
+  ! and the maps between them, as the discrete residual composes its
+  interface discrete_lagrangian
+     module procedure lagrangian_composing
+  end interface discrete_lagrangian
 
   !-------------------------------------------------------------------!
   ! Type that models a member of an iteration on a design: a discrete
@@ -1743,7 +1777,7 @@ contains
   ! along space by a derivative approximation
   !===================================================================!
 
-  function residual_discretize(this, points, time, space) result(image)
+  recursive function residual_discretize(this, points, time, space) result(image)
 
     class(continuous_residual)     , intent(in)           :: this
     type(discrete_manifold)        , intent(in)           :: points
@@ -1752,8 +1786,160 @@ contains
     type(discrete_residual)                               :: image
 
     call discretized(image, stated_laws(this % term, time), points, space)
+    ! the coarser tier on the same instants and the same chain, and the
+    ! maps between the two
+    if (allocated(this % coarser)) then
+       select type (coarser => this % coarser)
+       type is (continuous_residual)
+          allocate(image % coarser, source=coarser % discretize(instants_matched(coarser, points), time))
+       class default
+          error stop 'operation_lagrangian: the coarser tier of a continuous residual is a continuous residual'
+       end select
+       image % restrictions  = this % restrictions
+       image % prolongations = this % prolongations
+    end if
 
   end function residual_discretize
+
+  !===================================================================!
+  ! Returns a residual composing its coarser tier: the laws of, with
+  ! the coarser residual whose solution at each block begins its own,
+  ! the restrictions of the coarser's fields it does not name, and the
+  ! prolongations of its fields the coarser does not name, none where
+  ! absent. The coarser tier is discretized with it, on its instants
+  ! and its chain; a coarser tier of a region or a design is stated
+  ! with its own points, at the discrete level (residual_composing).
+  !===================================================================!
+
+  function residual_composing_continuous(of, coarser, restrictions, prolongations) result(this)
+
+    class(continuous_residual), intent(in)           :: of
+    class(continuous_residual), intent(in)           :: coarser
+    type(restriction)         , intent(in), optional :: restrictions(:)
+    type(prolongation)        , intent(in), optional :: prolongations(:)
+    type(continuous_residual)                        :: this
+
+    this % term = of % term
+    allocate(this % coarser, source=coarser)
+    if (present(restrictions)) then
+       this % restrictions = restrictions
+    else
+       allocate(this % restrictions(0))
+    end if
+    if (present(prolongations)) then
+       this % prolongations = prolongations
+    else
+       allocate(this % prolongations(0))
+    end if
+
+  end function residual_composing_continuous
+
+  !===================================================================!
+  ! Returns the points of a coarser tier's manifold at the instants of
+  ! the finer tier's points: its whole manifold, of time alone,
+  ! discretized at as many instants, and those instants set to the
+  ! finer's. Invalid input: a coarser tier whose manifold has a region
+  ! or a design, whose points the finer's do not imply.
+  !===================================================================!
+
+  function instants_matched(coarser, finer) result(image)
+
+    class(continuous_residual), intent(in) :: coarser
+    type(discrete_manifold)   , intent(in) :: finer
+    type(discrete_manifold)                :: image
+
+    integer :: k
+
+    do k = 1, size(coarser % term)
+       if (coarser % term(k) % manifold % part == WHOLE) exit
+    end do
+    if (k > size(coarser % term)) error stop 'operation_lagrangian: no term states the coarser tier''s equations &
+         &on its whole manifold'
+    associate (whole => coarser % term(k) % manifold)
+      if (whole % with_space .or. whole % with_design .or. .not. whole % with_time) then
+         error stop 'operation_lagrangian: a coarser tier of a region or a design is discretized by its own points; &
+              &compose it at the discrete level'
+      end if
+      image = whole % discretize(time=points(finer % num_instants()))
+    end associate
+    call image % set_instants(finer % instant)
+
+  end function instants_matched
+
+  !===================================================================!
+  ! Returns a discrete residual composing its coarser tier: the
+  ! residual of, with the coarser minimand whose solution at each block
+  ! begins its own, the restrictions of the coarser's fields it does not
+  ! name, and the prolongations of its fields the coarser does not name,
+  ! none where absent. A march of the result is predicted by the
+  ! coarser tier, and by that tier's own coarser one, with no predictor
+  ! stated to its minimizer. Invalid input: a residual of an extension
+  ! of the discrete residual, whose components the result would drop.
+  !===================================================================!
+
+  function residual_composing(of, coarser, restrictions, prolongations) result(image)
+
+    class(discrete_residual), intent(in)           :: of
+    class(minimand)         , intent(in)           :: coarser
+    type(restriction)       , intent(in), optional :: restrictions(:)
+    type(prolongation)      , intent(in), optional :: prolongations(:)
+    type(discrete_residual)                        :: image
+
+    select type (of)
+    type is (discrete_residual)
+       image = of
+    class default
+       error stop 'operation_lagrangian: a discrete residual composes its coarser tier as a discrete residual'
+    end select
+    if (allocated(image % coarser)) deallocate(image % coarser)
+    allocate(image % coarser, source=coarser)
+    if (present(restrictions)) then
+       image % restrictions = restrictions
+    else
+       allocate(image % restrictions(0))
+    end if
+    if (present(prolongations)) then
+       image % prolongations = prolongations
+    else
+       allocate(image % prolongations(0))
+    end if
+
+  end function residual_composing
+
+  !===================================================================!
+  ! Returns a discrete Lagrangian composing its coarser tier, as
+  ! residual_composing composes a residual's. Invalid input: a
+  ! Lagrangian of an extension of the discrete Lagrangian.
+  !===================================================================!
+
+  function lagrangian_composing(of, coarser, restrictions, prolongations) result(image)
+
+    class(discrete_lagrangian), intent(in)           :: of
+    class(minimand)           , intent(in)           :: coarser
+    type(restriction)         , intent(in), optional :: restrictions(:)
+    type(prolongation)        , intent(in), optional :: prolongations(:)
+    type(discrete_lagrangian)                        :: image
+
+    select type (of)
+    type is (discrete_lagrangian)
+       image = of
+    class default
+       error stop 'operation_lagrangian: a discrete Lagrangian composes its coarser tier as a discrete Lagrangian'
+    end select
+    if (allocated(image % coarser)) deallocate(image % coarser)
+    allocate(image % coarser, source=coarser)
+    if (present(restrictions)) then
+       image % restrictions = restrictions
+    else
+       allocate(image % restrictions(0))
+    end if
+    if (present(prolongations)) then
+       image % prolongations = prolongations
+    else
+       allocate(image % prolongations(0))
+    end if
+
+  end function lagrangian_composing
 
   !===================================================================!
   ! Returns the residual on each part of a partition of its manifold

@@ -265,8 +265,8 @@ contains
 
     integer, intent(inout) :: num_failures
 
-    type(coarse_space)    :: p32, p21, p31, aggregates
-    real(dp), allocatable :: e(:), r(:), counts(:), mean(:)
+    type(coarse_space)    :: p32, p21, p31, aggregates, lumped
+    real(dp), allocatable :: e(:), r(:), counts(:), mean(:), middle(:)
     integer               :: k
 
     ! tier III: 8 unknowns on tier II's 5, linear interpolation; tier
@@ -291,6 +291,37 @@ contains
          & num_failures)
     call report(maxval(abs(p31 % restricted(r) - p21 % restricted(p32 % restricted(r)))) < 1.0d-12, &
          & 'the composed space restricts as the two restrictions in turn, P_31^T = P_21^T P_32^T', num_failures)
+
+    ! the middle unknowns stated in another order: tier II's unknown 3
+    ! read first, so that the compact columns are not the stated ones
+    p32 = coarse_space(rows    = [1, 2, 2, 3, 4, 4, 5, 6, 6, 7, 8], &
+         &             columns = [3, 3, 1, 1, 1, 2, 2, 2, 4, 4, 5], &
+         &             weights = [1.0_dp, 0.5_dp, 0.5_dp, 1.0_dp, 0.5_dp, 0.5_dp, 1.0_dp, 0.5_dp, 0.5_dp, &
+         &                        1.0_dp, 1.0_dp])
+    p31 = p32 % composed(then=p21)
+    e = [2.0_dp, -3.0_dp]
+    middle = p21 % prolonged(e, 5)
+    call report(maxval(abs(p31 % prolonged(e, 8) - p32 % prolonged(middle(p32 % stated), 8))) &
+         & < 1.0d-12, 'spaces compose in the stated numbering of the middle unknowns, whatever their order', num_failures)
+
+    ! a middle unknown the next space does not prolong, tier II's
+    ! unknown 5, ends its paths: tier III's unknown 8 reads none of tier I
+    p21 = coarse_space(rows    = [1, 2, 2, 3, 4, 4], &
+         &             columns = [1, 1, 2, 1, 1, 2], &
+         &             weights = [1.0_dp, 0.75_dp, 0.25_dp, 0.5_dp, 0.25_dp, 0.75_dp])
+    p31 = p32 % composed(then=p21)
+    middle = p21 % prolonged(e, 5)
+    call report(p31 % num_coarse == 2 .and. &
+         & maxval(abs(p31 % prolonged(e, 8) - p32 % prolonged(middle(p32 % stated), 8))) &
+         & < 1.0d-12, 'a middle unknown not prolonged ends its paths, and the spaces still compose', num_failures)
+
+    ! the mass of the lumped body is the Galerkin product of the parts'
+    ! masses, M_I = P^T M_II P: two masses moved together, P = [1; 1]
+    lumped = coarse_space(rows = [1, 2], columns = [1, 1], weights = [1.0_dp, 1.0_dp])
+    mean = lumped % restricted([1.0_dp, 2.0_dp] * lumped % prolonged([1.0_dp], 2))
+    call report(abs(mean(1) - 3.0_dp) < 1.0d-14, &
+         & 'the lumped mass is the Galerkin product of the parts'' masses, M_I = P^T M_II P = m1 + m2', &
+         & num_failures)
 
     aggregates = coarse_space(rows = [(k, k = 1, 8)], columns = [1, 1, 2, 2, 2, 3, 3, 3], &
          &                    weights = [(1.0_dp, k = 1, 8)])

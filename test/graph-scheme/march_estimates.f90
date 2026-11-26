@@ -103,7 +103,7 @@ program march_estimates
   use operation_field       , only : continuous_field, discrete_field, restriction, prolongation, monitor, operator(+), &
        & operator(-), operator(*), operator(/), operator(**)
   use util_verbosity        , only : set_verbosity
-  use operation_lagrangian  , only : continuous_residual, operator(+)
+  use operation_lagrangian  , only : continuous_residual, discrete_residual, operator(+)
   use operation_family      , only : dirk, bdf, chain, family
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
@@ -125,7 +125,9 @@ program march_estimates
   type(discrete_manifold)   :: omega_h
   type(continuous_field)    :: t, u, oscillator, rest
   type(continuous_residual) :: r, g, residual
-  type(discrete_field)      :: estimate, solution, again
+  type(discrete_field)      :: estimate, solution, again, centred
+  type(continuous_residual) :: lumped_tiers, masses_tiers
+  type(discrete_residual)   :: tiered_h
   type(discrete_minimizer)  :: M_h, M_one
   type(newton)              :: one_step
   type(chain)               :: start, march
@@ -137,7 +139,7 @@ program march_estimates
   type(discrete_manifold)   :: pair_h, lumped_h, centre_h
   type(continuous_field)    :: x1, x2, c, y1, y2, cc, masses_rest
   type(continuous_residual) :: masses, lumped_mass, centre_mass
-  logical                   :: prolonged, relatively, corrected, measured
+  logical                   :: prolonged, relatively, corrected, measured, chained, begun_alike
   type(newton)              :: two_steps, weighed
   type(gmres)               :: krylov
   type(multigrid)           :: levels
@@ -365,6 +367,34 @@ program march_estimates
               & restrictions=[restriction(of=cc, from=(m1 * x1 + m2 * x2) / (m1 + m2))], &
               & prolongations=[prolongation(of=x1, from=cc + d1), prolongation(of=x2, from=cc + d2)])
          call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=relatively)
+         ! the graded chain: the masses composing the lumped masses,
+         ! composing their centre, through the continuous residual's
+         ! constructor, the chain discretized once, on the masses'
+         ! instants and chain; no predictor stated to the minimizer. The lumped masses are their
+         ! centre's prolongation, so that the chain begins the masses
+         ! where their centre begins them, and one step meets them
+         if (order == 2) then
+            M_one = discrete_minimizer(R_h, one_step, predictor=C_h, &
+                 & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+                 & restrictions=[restriction(of=cc, from=(m1 * x1 + m2 * x2) / (m1 + m2))], &
+                 & prolongations=[prolongation(of=x1, from=cc + d1), prolongation(of=x2, from=cc + d2)])
+            call R_h % minimize(estimate, centred, continued=.true., by=M_one, converged=begun_alike)
+            lumped_tiers = continuous_residual(of=lumped_mass, coarser=centre_mass, &
+                 &                             prolongations=[prolongation(of=y1, from=cc + d1), &
+                 &                                            prolongation(of=y2, from=cc + d2)])
+            masses_tiers = continuous_residual(of=masses, coarser=lumped_tiers, &
+                 &                             restrictions=[restriction(of=c, from=(m1 * x1 + m2 * x2) / (m1 + m2))])
+            tiered_h = masses_tiers % discretize(pair_h, time=march)
+            M_one = discrete_minimizer(tiered_h, one_step, &
+                 & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+            call tiered_h % minimize(estimate, again, continued=.true., by=M_one, converged=chained)
+            if (chained) chained = maxval(abs(again % value - solution % value)) < 1.0e-9_dp
+            if (begun_alike) begun_alike = maxval(abs(again % value - centred % value)) < 1.0e-12_dp
+            call report(chained, 'one step meets the two masses predicted along the chain of their centre, the &
+                 &lumped masses and the masses, each tier composing the next coarser by its constructor', num_failures)
+            call report(begun_alike, 'the chain begins the masses where their centre begins them, the lumped &
+                 &masses being the centre''s prolongation', num_failures)
+         end if
          ! each block's linear systems solved by GMRES along a two-grid
          ! cycle whose coarse space the centre's solution spans
          if (order == 4) then

@@ -163,6 +163,8 @@ module operation_minimizer
      type(many_to_many)    :: pairs, transposed
      integer , allocatable :: rows(:), columns(:)
      real(dp), allocatable :: weights(:)
+     ! the coarse unknown, as stated, of each compact column
+     integer , allocatable :: stated(:)
    contains
      procedure :: prolonged  => coarse_space_prolonged
      procedure :: restricted => coarse_space_restricted
@@ -513,6 +515,7 @@ contains
     if (size(space % columns) == 0) then
        space % pairs      = many_to_many(reshape([integer ::], [2, 0]), 0, 0)
        space % transposed = space % pairs
+       allocate(space % stated(0))
        return
     end if
     if (minval(space % rows) < 1 .or. minval(space % columns) < 1) then
@@ -522,18 +525,22 @@ contains
        if (.not. compact) then
           ! the columns' own numbering, compact as stated
           space % num_coarse = maxval(space % columns)
+          space % stated = [(e, e = 1, space % num_coarse)]
           call space % paired()
           return
        end if
     end if
     allocate(label(maxval(space % columns)), source=0)
+    allocate(space % stated(size(space % columns)))
     do e = 1, size(space % columns)
        if (label(space % columns(e)) == 0) then
           space % num_coarse = space % num_coarse + 1
           label(space % columns(e)) = space % num_coarse
+          space % stated(space % num_coarse) = space % columns(e)
        end if
        space % columns(e) = label(space % columns(e))
     end do
+    space % stated = space % stated(1:space % num_coarse)
     call space % paired()
 
   end function coarse_space_of
@@ -594,10 +601,13 @@ contains
 
   !===================================================================!
   ! Returns this coarse space composed with the next one down, whose
-  ! system's unknowns are this one's coarse unknowns: a pair for each
-  ! path from this space's rows to the next one's columns, weighted by
-  ! the product of the weights of the two pairs it takes. Invalid
-  ! input: a next space whose rows are not this one's columns.
+  ! system's unknowns are this one's coarse unknowns as stated: a pair
+  ! for each path from this space's rows to the next one's columns,
+  ! weighted by the product of the weights of the two pairs it takes.
+  ! The two meet in the stated numbering of the middle unknowns, not in
+  ! this space's compact columns; a middle unknown the next space does
+  ! not prolong ends its paths. The composed space reads the next one's
+  ! coarse unknowns, in its columns.
   !
   !      P_31 = P_32 P_21:  composed(P_32, then=P_21) e = P_32 (P_21 e)
   !===================================================================!
@@ -608,19 +618,31 @@ contains
     class(coarse_space), intent(in) :: then
     type(coarse_space)              :: space
 
-    type(many_to_many)   :: paths
-    integer, allocatable :: first_pair(:), second_pair(:)
+    type(many_to_many)   :: first, second, paths
+    integer, allocatable :: first_pair(:), second_pair(:), middle(:)
+    integer              :: n
 
-    if (then % pairs % num_sources() > this % num_coarse) then
-       error stop 'minimizer: a coarse space composes with the next one down, whose rows are its columns'
-    end if
     if (size(this % rows) == 0 .or. size(then % rows) == 0) then
        space = coarse_space_of([integer ::], [integer ::], [real(dp) ::])
        return
     end if
-    call compose(this % pairs, then % pairs, paths, first_pair, second_pair)
+    ! the middle unknowns as stated, on both sides
+    middle = this % stated(this % columns)
+    n = max(maxval(middle), maxval(then % rows))
+    first  = many_to_many(reshape([this % rows, middle], [2, size(middle)], order=[2, 1]), maxval(this % rows), n)
+    second = many_to_many(reshape([then % rows, then % columns], [2, size(then % rows)], order=[2, 1]), n, &
+         & then % num_coarse)
+    call compose(first, second, paths, first_pair, second_pair)
+    if (paths % count() == 0) then
+       space = coarse_space_of([integer ::], [integer ::], [real(dp) ::])
+       return
+    end if
     space = coarse_space_of(paths % pair_sources(), paths % pair_targets(), &
          & this % weights(first_pair) * then % weights(second_pair), compact=.false.)
+    ! the next space's coarse unknowns, every one of them
+    space % num_coarse = then % num_coarse
+    space % stated     = then % stated
+    call space % paired()
 
   end function coarse_space_composed
 
@@ -657,6 +679,8 @@ contains
     end do
     space = coarse_space_of(place(pack(this % rows, retained_row)), pack(this % columns, retained_row), &
          & pack(this % weights, retained_row))
+    ! the stated coarse unknown of each column through both compactions
+    space % stated = this % stated(space % stated)
 
   end function coarse_space_retained
 

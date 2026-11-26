@@ -113,10 +113,28 @@ module operation_minimization
   end type block_facts
 
   !-------------------------------------------------------------------!
-  ! Type that models the minimand, the data of a minimization
+  ! Type that models the minimand, the data of a minimization. A
+  ! minimand may compose a coarser tier: a minimand of the same instants
+  ! and blocks, of fewer fields, whose solution at each block, prolonged
+  ! to this one's fields, begins this one's iteration there; with the
+  ! restrictions of the coarser's fields this one does not name, and the
+  ! prolongations of this one's fields the coarser does not name. The
+  ! coarser tier may compose its own, so that a graded chain of tiers,
+  !
+  !      tier III  composes  tier II  composes  tier I
+  !
+  ! is one statement repeated: each block is solved from the coarsest
+  ! tier up, each tier's solution beginning the next finer one's.
   !-------------------------------------------------------------------!
 
   type, abstract :: minimand
+     ! the coarser tier, a minimand; stated unlimited, since a type that
+     ! names its own class in an allocatable component is not assigned
+     ! or deallocated correctly by gfortran 15.2 (a program of thirty
+     ! lines faults on its second assignment)
+     class(*)          , allocatable :: coarser
+     type(restriction) , allocatable :: restrictions(:)
+     type(prolongation), allocatable :: prolongations(:)
    contains
      ! Stops the program where the data cannot be minimized
      procedure(validation)        , deferred :: validate
@@ -490,11 +508,31 @@ module operation_minimization
      procedure :: tree     => minimizer_tree
      procedure, private :: block_solved
      procedure, private :: start_residual
+     procedure, private :: tiers_of
      procedure, private, non_overridable :: block_exchange
      procedure, private, non_overridable :: inputs_ensured
      procedure, private, non_overridable :: factorised
      procedure, private, non_overridable :: linearized_solution
   end type discrete_minimizer
+
+  !-------------------------------------------------------------------!
+  ! Type that models a tier of a predicted march: its minimand, its
+  ! state, the maps from the next finer tier and onto it, the rows of
+  ! its present block, the residual of that block at the start its
+  ! history gives, and its minimizer
+  !-------------------------------------------------------------------!
+
+  type :: predicted_tier
+     class(minimand)   , allocatable :: data
+     class(march_state), allocatable :: state
+     type(restriction) , allocatable :: restrictions(:)
+     type(prolongation), allocatable :: prolongations(:)
+     ! its estimates, restricted from the finer tier's
+     type(discrete_field), allocatable :: estimates(:)
+     type(chain_block)               :: blk
+     real(dp)          , allocatable :: reference(:)
+     type(discrete_minimizer)        :: minimizer
+  end type predicted_tier
 
   interface discrete_minimizer
      module procedure discrete_minimizer_of
@@ -561,8 +599,9 @@ contains
     if (present(block)) allocate(this % block, source=block)
     if (present(predictor)) allocate(this % predictor, source=predictor)
     if (present(predictor_minimizer)) then
-       if (.not. present(predictor)) error stop 'operation_minimization: a minimizer of a predictor is stated with &
-            &the predictor'
+       if (.not. present(predictor) .and. .not. allocated(data % coarser)) error stop &
+            & 'operation_minimization: a minimizer of a predictor is stated with the predictor, or with data that &
+            &composes a coarser tier'
        allocate(this % predictor_minimizer, source=predictor_minimizer)
     end if
     if (present(restrictions)) then
@@ -632,13 +671,9 @@ contains
     logical                        , intent(out), optional :: converged
     class(march_state), allocatable, intent(out), optional :: state
 
-    class(march_state), allocatable :: march, predicted
-    class(minimand)   , allocatable :: predictor
-    type(discrete_field), allocatable :: restricted(:)
-    type(chain_block)               :: blk, pblk
-    type(discrete_minimizer)        :: predicting
-    type(restriction) , allocatable :: restrictions(:)
-    type(prolongation), allocatable :: prolongations(:)
+    class(march_state), allocatable :: march
+    type(predicted_tier), allocatable :: tiers(:)
+    type(chain_block)               :: blk
     class(minimizer)  , allocatable :: system
     type(exchange)                  :: part
     character(len=:)  , allocatable :: label
@@ -650,7 +685,7 @@ contains
     type(coarse_space)              :: space
     type(monitor)     , allocatable :: monitors(:)
     class(iterate_observer), allocatable :: observer
-    integer                         :: i, b, j
+    integer                         :: i, b, j, k, n
 
     call data % validate()
     if (allocated(this % monitors)) then
@@ -661,58 +696,68 @@ contains
     if (present(converged)) converged = .true.
     call data % begun(estimates, march)
     columns = data % expansion_columns()
-    ! the predictor matched to the data and begun from the data's
-    ! estimates restricted to its fields
-    if (allocated(this % predictor)) then
-       allocate(predictor, source=this % predictor)
-       if (allocated(this % restrictions)) then
-          restrictions = this % restrictions
+    ! the tiers of the prediction, the coarser the later: the predictor
+    ! stated to the minimizer, or the data's own coarser tier, and each
+    ! one's coarser after it; each matched to the next finer and begun
+    ! from its estimates restricted to its fields
+    tiers = this % tiers_of(data)
+    n = size(tiers)
+    do k = 1, n
+       if (k == 1) then
+          call tier_begun(data, estimates, tiers(1), this)
        else
-          allocate(restrictions(0))
+          call tier_begun(tiers(k - 1) % data, tiers(k - 1) % estimates, tiers(k), this)
        end if
-       if (allocated(this % prolongations)) then
-          prolongations = this % prolongations
-       else
-          allocate(prolongations(0))
-       end if
-       call data % matched(predictor, restrictions, prolongations)
-       call predictor % validate()
-       call data % restricted_estimates(estimates, predictor, restricted, restrictions)
-       call predictor % begun(restricted, predicted)
-       if (allocated(this % predictor_minimizer)) then
-          predicting = discrete_minimizer(predictor, this % predictor_minimizer)
-       else if (allocated(this % block)) then
-          predicting = discrete_minimizer(predictor, this % block)
-       else
-          predicting = discrete_minimizer(predictor)
-       end if
-    end if
+    end do
 
     order = this % march % visits()
     do i = 1, size(order)
        b = order(i)
        label = data % block_label(b)
        if (verbosity >= 1 .and. len(label) > 0) print '(a)', label
-       ! the predictor's block from the data's history, its solution
-       ! prolonged to the data's start on the block
-       if (allocated(predictor)) then
+       ! the block solved on each tier from the coarsest up, each
+       ! tier's solution prolonged to the next finer one's start, the
+       ! finest the data's
+       if (n > 0) then
           ! the imbalance at the start the history gives, against which
-          ! the block's tolerance is measured
+          ! the block's tolerance is measured, on the data and on every
+          ! tier a coarser one begins
           call data % block_system(b, march, .false., blk)
           reference = this % start_residual(data, blk)
-          call data % restricted(b, march, predictor, predicted, restrictions)
-          call predictor % block_system(b, predicted, .false., pblk)
-          call predicting % block_solved(predictor, pblk, met)
-          if (.not. met) then
-             if (present(converged)) then
-                converged = .false.
-                if (present(state)) call move_alloc(march, state)
-                return
+          call data % restricted(b, march, tiers(1) % data, tiers(1) % state, tiers(1) % restrictions)
+          do k = 2, n
+             call tiers(k - 1) % data % restricted(b, tiers(k - 1) % state, tiers(k) % data, tiers(k) % state, &
+                  & tiers(k) % restrictions)
+          end do
+          do k = 1, n
+             call tiers(k) % data % block_system(b, tiers(k) % state, .false., tiers(k) % blk)
+             if (k < n) tiers(k) % reference = tiers(k) % minimizer % start_residual(tiers(k) % data, tiers(k) % blk)
+          end do
+          do k = n, 1, -1
+             if (k == n) then
+                call tiers(k) % minimizer % block_solved(tiers(k) % data, tiers(k) % blk, met)
+             else
+                call tiers(k) % data % block_system(b, tiers(k) % state, .false., tiers(k) % blk)
+                call tiers(k) % data % spanning(b, tiers(k) % state, tiers(k) % blk, tiers(k + 1) % blk, space)
+                call tiers(k) % minimizer % block_solved(tiers(k) % data, tiers(k) % blk, met, tiers(k) % reference, &
+                     & space)
              end if
-             error stop 'operation_minimization: the predictor did not converge on the rows of a block'
-          end if
-          call predictor % written(pblk, pblk % q, 0, predicted)
-          call predictor % prolonged(b, predicted, data, march, prolongations)
+             if (.not. met) then
+                if (present(converged)) then
+                   converged = .false.
+                   if (present(state)) call move_alloc(march, state)
+                   return
+                end if
+                error stop 'operation_minimization: the predictor did not converge on the rows of a block'
+             end if
+             call tiers(k) % data % written(tiers(k) % blk, tiers(k) % blk % q, 0, tiers(k) % state)
+             if (k == 1) then
+                call tiers(1) % data % prolonged(b, tiers(1) % state, data, march, tiers(1) % prolongations)
+             else
+                call tiers(k) % data % prolonged(b, tiers(k) % state, tiers(k - 1) % data, tiers(k - 1) % state, &
+                     & tiers(k) % prolongations)
+             end if
+          end do
        end if
        call data % block_system(b, march, .false., blk)
        ! the observer of the block's iterates, where monitors are stated
@@ -721,10 +766,10 @@ contains
        else if (allocated(observer)) then
           deallocate(observer)
        end if
-       if (allocated(predictor)) then
+       if (n > 0) then
           ! the block corrected along the space the predictor spans,
           ! where its minimizer corrects along one
-          call data % spanning(b, march, blk, pblk, space)
+          call data % spanning(b, march, blk, tiers(1) % blk, space)
           call this % block_solved(data, blk, met, reference, space, observer)
        else
           call this % block_solved(data, blk, met, observer=observer)
@@ -758,6 +803,121 @@ contains
     if (present(state)) call move_alloc(march, state)
 
   end subroutine minimization_minimize
+
+  !===================================================================!
+  ! Returns the tiers that predict a march of the data, the coarser the
+  ! later: the predictor stated to this minimizer with its maps, or, if
+  ! none is stated, the data's coarser tier with the data's maps; then
+  ! the coarser tier of each, with its maps; none where neither is
+  !===================================================================!
+
+  function tiers_of(this, data) result(tiers)
+
+    class(discrete_minimizer), intent(in) :: this
+    class(minimand)          , intent(in) :: data
+    type(predicted_tier), allocatable     :: tiers(:)
+
+    integer :: k, n
+
+    n = 0
+    if (allocated(this % predictor)) then
+       n = 1 + depth_of(this % predictor)
+    else if (allocated(data % coarser)) then
+       n = depth_of(data)
+    end if
+    allocate(tiers(n))
+    if (n == 0) return
+    if (allocated(this % predictor)) then
+       allocate(tiers(1) % data, source=this % predictor)
+       tiers(1) % restrictions  = maps_restricting(this % restrictions)
+       tiers(1) % prolongations = maps_prolonging(this % prolongations)
+    else
+       call tier_data(data % coarser, tiers(1) % data)
+       tiers(1) % restrictions  = maps_restricting(data % restrictions)
+       tiers(1) % prolongations = maps_prolonging(data % prolongations)
+    end if
+    do k = 2, n
+       call tier_data(tiers(k - 1) % data % coarser, tiers(k) % data)
+       tiers(k) % restrictions  = maps_restricting(tiers(k - 1) % data % restrictions)
+       tiers(k) % prolongations = maps_prolonging(tiers(k - 1) % data % prolongations)
+    end do
+
+  contains
+
+    ! the number of coarser tiers beneath a minimand
+    recursive integer function depth_of(tier) result(depth)
+      class(minimand), intent(in) :: tier
+      depth = 0
+      if (.not. allocated(tier % coarser)) return
+      select type (below => tier % coarser)
+      class is (minimand)
+         depth = 1 + depth_of(below)
+      class default
+         error stop 'operation_minimization: the coarser tier of a minimand is a minimand'
+      end select
+    end function depth_of
+
+    ! a coarser tier, a minimand, as the data of a tier of the march
+    subroutine tier_data(coarser, data)
+      class(*)       , intent(in)               :: coarser
+      class(minimand), intent(out), allocatable :: data
+      select type (coarser)
+      class is (minimand)
+         allocate(data, source=coarser)
+      class default
+         error stop 'operation_minimization: the coarser tier of a minimand is a minimand'
+      end select
+    end subroutine tier_data
+
+    pure function maps_restricting(by) result(maps)
+      type(restriction), intent(in), allocatable :: by(:)
+      type(restriction), allocatable             :: maps(:)
+      if (allocated(by)) then
+         maps = by
+      else
+         allocate(maps(0))
+      end if
+    end function maps_restricting
+
+    pure function maps_prolonging(by) result(maps)
+      type(prolongation), intent(in), allocatable :: by(:)
+      type(prolongation), allocatable             :: maps(:)
+      if (allocated(by)) then
+         maps = by
+      else
+         allocate(maps(0))
+      end if
+    end function maps_prolonging
+
+  end function tiers_of
+
+  !===================================================================!
+  ! Begins a tier of a predicted march from the next finer one: matched
+  ! to it, validated, begun from the finer's estimates restricted to its
+  ! fields, and given its minimizer, the predictor's minimizer stated,
+  ! else the data's
+  !===================================================================!
+
+  subroutine tier_begun(finer, estimates, tier, by)
+
+    class(minimand)          , intent(in)    :: finer
+    type(discrete_field)     , intent(in)    :: estimates(:)
+    type(predicted_tier)     , intent(inout) :: tier
+    class(discrete_minimizer), intent(in)    :: by
+
+    call finer % matched(tier % data, tier % restrictions, tier % prolongations)
+    call tier % data % validate()
+    call finer % restricted_estimates(estimates, tier % data, tier % estimates, tier % restrictions)
+    call tier % data % begun(tier % estimates, tier % state)
+    if (allocated(by % predictor_minimizer)) then
+       tier % minimizer = discrete_minimizer(tier % data, by % predictor_minimizer)
+    else if (allocated(by % block)) then
+       tier % minimizer = discrete_minimizer(tier % data, by % block)
+    else
+       tier % minimizer = discrete_minimizer(tier % data)
+    end if
+
+  end subroutine tier_begun
 
   !===================================================================!
   ! Solves the adjoint of a march, on its state: in reverse, each

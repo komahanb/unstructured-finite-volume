@@ -47,7 +47,7 @@ module operation_field
 
   private
   public :: continuous_support, discrete_support
-  public :: continuous_field, discrete_field
+  public :: continuous_field, discrete_field, restriction, prolongation, tuple_evaluation
   public :: unknown_field, coordinate_field, integral, maximum, representation
   public :: united, union_at, union_shares, points_matched
   public :: WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
@@ -254,6 +254,8 @@ module operation_field
      ! The discrete image and the functionals of a solution
      procedure :: discretize     => field_discretize
      procedure :: at             => field_at
+     procedure :: on_tuple       => field_on_tuple
+     procedure :: prepared_on    => field_prepared_on
      procedure :: differential   => field_differential
      procedure :: functional     => functional_over
      procedure :: peak           => maximum_peak
@@ -274,6 +276,73 @@ module operation_field
      module procedure create_tuple
      module procedure create_constants
   end interface continuous_field
+
+  !-------------------------------------------------------------------!
+  ! Type that models a scalar field prepared for evaluation on tuples a
+  ! rule lays out: its jet form, its execution planned, and the slots of
+  ! the tuple it reads, formed once, so that each evaluation reads the
+  ! slots and executes the plan, with no symbolic work.
+  !
+  !      e = f % prepared_on(rule)       once
+  !      v = e % value(tuple, position, design)       at every point
+  !-------------------------------------------------------------------!
+
+  type :: tuple_evaluation
+     type(expression)     :: form
+     integer, allocatable :: slot(:)
+   contains
+     procedure :: value => tuple_evaluation_value
+  end type tuple_evaluation
+
+  !-------------------------------------------------------------------!
+  ! Type that models the restriction of a field of one statement from
+  ! another's: the field restricted, by its name, and the field it is
+  ! restricted from, on the other statement's manifold.
+  !
+  !      restriction(of=c, from=(m1*x1 + m2*x2)/(m1 + m2))
+  !
+  ! A predictor's field that the statement it predicts does not have is
+  ! begun at each block from such a restriction, evaluated with its
+  ! derivatives along time on the statement's history.
+  !-------------------------------------------------------------------!
+
+  type :: restriction
+     character(len=32)      :: name = ''
+     type(continuous_field) :: field
+     ! the field and its derivatives along time, prepared on the tuple
+     ! it is evaluated on at the first block it is read
+     type(tuple_evaluation), allocatable :: jet(:)
+  end type restriction
+
+  interface restriction
+     module procedure restriction_of
+  end interface restriction
+
+  !-------------------------------------------------------------------!
+  ! Type that models the prolongation of a field of one statement from
+  ! another's, the mirror of a restriction: the field prolonged, by its
+  ! name, and the field it is prolonged from, on the other statement's
+  ! manifold.
+  !
+  !      prolongation(of=x1, from=c + d1)
+  !
+  ! A field of the statement a predictor predicts is begun at each
+  ! block from such a prolongation, evaluated with its derivatives along
+  ! time on the predictor's solution at each instant and stage of the
+  ! block, so that the predictor need not have the field.
+  !-------------------------------------------------------------------!
+
+  type :: prolongation
+     character(len=32)      :: name = ''
+     type(continuous_field) :: field
+     ! the field and its derivatives along time, prepared on the tuple
+     ! it is evaluated on at the first block it is read
+     type(tuple_evaluation), allocatable :: jet(:)
+  end type prolongation
+
+  interface prolongation
+     module procedure prolongation_of
+  end interface prolongation
 
   !-------------------------------------------------------------------!
   ! Type that models the discrete field: its support, and one value
@@ -565,6 +634,56 @@ contains
   end function create_tuple
 
   !===================================================================!
+  ! Creates the restriction of a field, an unknown of one statement,
+  ! from a scalar field of another's manifold. Invalid input: a field
+  ! restricted that is not an unknown, or restricted from a field that
+  ! is not scalar.
+  !===================================================================!
+
+  function restriction_of(of, from) result(this)
+
+    class(continuous_field), intent(in) :: of
+    class(continuous_field), intent(in) :: from
+    type(restriction)                   :: this
+
+    if (size(of % component) /= 1 .or. size(from % component) /= 1) then
+       error stop 'operation_field: a restriction restricts a scalar unknown from a scalar field'
+    end if
+    if (.not. allocated(of % name)) error stop 'operation_field: a restriction restricts an unknown, named'
+    if (len_trim(of % name) == 0 .or. of % index(1) <= 0) then
+       error stop 'operation_field: a restriction restricts an unknown, named'
+    end if
+    this % name  = of % name
+    this % field = from
+
+  end function restriction_of
+
+  !===================================================================!
+  ! Creates the prolongation of a field, an unknown of one statement,
+  ! from a scalar field of another's manifold. Invalid input: a field
+  ! prolonged that is not an unknown, or prolonged from a field that is
+  ! not scalar.
+  !===================================================================!
+
+  function prolongation_of(of, from) result(this)
+
+    class(continuous_field), intent(in) :: of
+    class(continuous_field), intent(in) :: from
+    type(prolongation)                  :: this
+
+    if (size(of % component) /= 1 .or. size(from % component) /= 1) then
+       error stop 'operation_field: a prolongation prolongs a scalar unknown from a scalar field'
+    end if
+    if (.not. allocated(of % name)) error stop 'operation_field: a prolongation prolongs an unknown, named'
+    if (len_trim(of % name) == 0 .or. of % index(1) <= 0) then
+       error stop 'operation_field: a prolongation prolongs an unknown, named'
+    end if
+    this % name  = of % name
+    this % field = from
+
+  end function prolongation_of
+
+  !===================================================================!
   ! Creates constants, one per component
   !===================================================================!
 
@@ -811,6 +930,112 @@ contains
     functional = discrete_field(solution % on % design_factor(), reshape(total, [1, size(total)]), names)
 
   end function field_at
+
+  !===================================================================!
+  ! Returns each component of a field that is not an integral evaluated
+  ! on one tuple a rule lays out, at a position and design: the jet of
+  ! the rule's fields at one point. Where stored is given, a component
+  ! that reads a slot of the tuple not stored is invalid input, as is a
+  ! field that reads a design coordinate the design does not have.
+  !
+  !      tuple   x1  x1_t  x1_tt | x2  x2_t  x2_tt
+  !      field   (x1 + x2)/2      -->  one value
+  !===================================================================!
+
+  function field_on_tuple(this, tuple, rule, position, design, stored) result(values)
+
+    class(continuous_field), intent(in)           :: this
+    real(dp)               , intent(in)           :: tuple(:)
+    type(expression)       , intent(in)           :: rule
+    real(dp)               , intent(in)           :: position(:)
+    real(dp)               , intent(in)           :: design(:)
+    logical                , intent(in), optional :: stored(:)
+    real(dp), allocatable                         :: values(:)
+
+    type(expression)      :: g
+    integer , allocatable :: slot(:)
+    real(dp), allocatable :: q(:), gradient(:), gd(:)
+    integer               :: j, k
+
+    allocate(values(size(this % component)), gd(size(design)))
+    do j = 1, size(this % component)
+       g = jet_form(this % component(j))
+       if (size(design) < g % num_designs()) then
+          error stop 'operation_field: the field reads a design coordinate the manifold does not have'
+       end if
+       call jet_slots(g, rule, slot)
+       if (present(stored)) then
+          if (.not. all(stored(slot))) then
+             error stop 'operation_field: a field evaluated on a tuple of values reads a derivative, which the &
+                  &tuple does not store'
+          end if
+       end if
+       if (allocated(q)) deallocate(q, gradient)
+       allocate(q(0:size(slot) - 1), gradient(0:size(slot) - 1))
+       do k = 0, size(slot) - 1
+          q(k) = tuple(slot(k))
+       end do
+       call g % gradient_at(q, design, values(j), gradient, position, gd)
+    end do
+
+  end function field_on_tuple
+
+  !===================================================================!
+  ! Returns a scalar field that is not an integral prepared for
+  ! evaluation on the tuples a rule lays out. Invalid input: a field of
+  ! more than one component.
+  !===================================================================!
+
+  function field_prepared_on(this, rule) result(prepared)
+
+    class(continuous_field), intent(in) :: this
+    type(expression)       , intent(in) :: rule
+    type(tuple_evaluation)              :: prepared
+
+    if (size(this % component) /= 1) error stop 'operation_field: a field prepared on tuples is scalar'
+    prepared % form = jet_form(this % component(1))
+    call jet_slots(prepared % form, rule, prepared % slot)
+    ! its execution planned once, as the laws' are, rather than its
+    ! graph interpreted at every point
+    call prepared % form % prepare_execution()
+
+  end function field_prepared_on
+
+  !===================================================================!
+  ! Returns a prepared field's value on one tuple, at a position and
+  ! design, and when present its derivatives by the slots it reads,
+  ! derivatives(k) by tuple(slot(k - 1)), the slots numbered from zero.
+  ! Invalid input: a design without a coordinate the field reads.
+  !===================================================================!
+
+  real(dp) function tuple_evaluation_value(this, tuple, position, design, derivatives) result(value)
+
+    class(tuple_evaluation), intent(in)            :: this
+    real(dp)               , intent(in)            :: tuple(:)
+    real(dp)               , intent(in)            :: position(:)
+    real(dp)               , intent(in)            :: design(:)
+    real(dp), allocatable  , intent(out), optional :: derivatives(:)
+
+    real(dp), allocatable :: q(:), gradient(:), gd(:)
+    integer               :: k
+
+    if (size(design) < this % form % num_designs()) then
+       error stop 'operation_field: the field reads a design coordinate the manifold does not have'
+    end if
+    allocate(q(0:size(this % slot) - 1), gd(size(design)))
+    ! a slot the form does not depend on has derivative zero
+    allocate(gradient(0:size(this % slot) - 1), source=0.0_dp)
+    do k = 0, size(this % slot) - 1
+       q(k) = tuple(this % slot(k))
+    end do
+    call this % form % gradient_at(q, design, value, gradient, position, gd)
+    ! numbered from one, derivatives(k) by tuple(slot(k - 1))
+    if (present(derivatives)) then
+       allocate(derivatives(size(gradient)))
+       derivatives(:) = gradient(:)
+    end if
+
+  end function tuple_evaluation_value
 
   !===================================================================!
   ! Returns a field that is not an integral, each component evaluated

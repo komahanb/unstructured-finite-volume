@@ -61,7 +61,7 @@ module operation_elimination
   use operation_action    , only : operation
   use operation_minimizer , only : minimizer, state, restrict, saturated_sum
   use operation_minimizer , only : solve_result, SOLVE_INNER_FAILED, SOLVE_EXHAUSTED, SOLVE_CONTINUE
-  use operation_minimizer , only : SOLVE_STORAGE_EXCEEDED
+  use operation_minimizer , only : SOLVE_STORAGE_EXCEEDED, coarse_space
   use util_tally          , only : tally
   use operation_stencil   , only : stencil
   use field_stored        , only : stored_field
@@ -153,6 +153,10 @@ module operation_elimination
      ! The unknowns of each set, in the order the inner reads them
      integer, allocatable, private :: retained_at(:), eliminated_at(:)
 
+     ! The coarse space of the stated system's unknowns, stated on the
+     ! inner minimizer over the unknowns it retains at every statement
+     type(coarse_space), allocatable, private :: space
+
      ! The coupling blocks as triples in the numbering of each set: J_KE
      ! by row in K and column in E, J_EK by row in E and column in K
      integer , allocatable, private :: ke_row(:), ke_column(:), ek_row(:), ek_column(:)
@@ -174,6 +178,7 @@ module operation_elimination
      procedure :: name            => elimination_name
      procedure :: state           => elimination_state
      procedure :: restrict        => elimination_restrict
+     procedure :: spanned         => elimination_spanned
      procedure :: bind_account    => elimination_bind_account
      procedure :: storage_entries => elimination_storage_entries
      procedure :: solve           => elimination_solve
@@ -460,6 +465,7 @@ contains
     complement = stencil(s_row, s_column, s_weight, spread(0.0_dp, 1, nk), 'eliminated tangent')
     call complement % versioned(action % version(), action % transpose_version())
     retained = stored_directed_graph(nk, tails=[integer ::], heads=[integer ::])
+    if (allocated(this % space)) call this % inner % spanned(this % space % retained(this % retained_at))
     call this % inner % state(complement, complement % pattern, retained % vertex_set(), nk, &
          & num_components = 1, coupling = complement % pattern)
 
@@ -842,6 +848,21 @@ contains
     if (allocated(this % inner)) call this % inner % restrict(retained_of_selection)
 
   end subroutine elimination_restrict
+
+  !===================================================================!
+  ! States the coarse space of the stated system's unknowns: at every
+  ! statement, the inner minimizer is stated over the unknowns retained,
+  ! and the space over them (coarse_space % retained)
+  !===================================================================!
+
+  subroutine elimination_spanned(this, by)
+
+    class(elimination), intent(inout) :: this
+    type(coarse_space), intent(in)    :: by
+
+    this % space = by
+
+  end subroutine elimination_spanned
 
   !===================================================================!
   ! Releases the stored partition before a statement is read again

@@ -57,7 +57,7 @@ module operation_minimization
 
   use util_precision             , only : dp
   use util_verbosity             , only : verbosity, set_verbosity
-  use operation_minimizer        , only : minimizer, solve_result
+  use operation_minimizer        , only : minimizer, solve_result, coarse_space
   use operation_newton           , only : newton
   use operation_dense_direct     , only : dense_direct
   use operation_elimination      , only : elimination
@@ -68,7 +68,7 @@ module operation_minimization
   use operation_stencil          , only : stencil
   use operation_exchange         , only : exchange, replicated
   use operation_residual_operator, only : residual_operator, chain_block
-  use operation_field            , only : discrete_field
+  use operation_field            , only : discrete_field, restriction, prolongation
   use field_stored               , only : stored_field, typed_field_domain
   use operation_driver           , only : driver
   use view_read_write            , only : bipartite_digraph, FIRST_PART, SECOND_PART
@@ -155,6 +155,21 @@ module operation_minimization
      procedure(multiplier_received), deferred :: adjoint_received
      procedure(multipliers_placed), deferred :: adjoint_placed
      procedure(solution_with_multipliers), deferred :: adjoint_solution
+     ! A predictor: matched to the data, its instants, blocks and
+     ! continuation the data's, its own fields each restricted by one
+     ! of the restrictions, and the data's fields it does not have
+     ! prolonged by the prolongations; its estimates restricted from the
+     ! data's; block b's history restricted from the data's state to the
+     ! predictor's, and its solution at block b prolonged from the
+     ! predictor's state to the data's, by name and by the prolongations
+     procedure(predictor_matched) , deferred :: matched
+     procedure(estimates_restricted), deferred :: restricted_estimates
+     procedure(history_restricted), deferred :: restricted
+     procedure(solution_prolonged), deferred :: prolonged
+     ! the coarse space of block b's unknowns that the predictor's
+     ! solution, prolonged onto the state, spans: the derivatives of
+     ! what it wrote by the unknowns of the predictor's block
+     procedure(space_spanned)     , deferred :: spanning
   end type minimand
 
   abstract interface
@@ -223,6 +238,56 @@ module operation_minimization
      !----------------------------------------------------------------!
      ! Interface for the state of the march from the estimates, one on
      ! each manifold
+     !----------------------------------------------------------------!
+
+     subroutine predictor_matched(this, predictor, by, prolonging)
+       import :: minimand, restriction, prolongation
+       class(minimand)   , intent(in)    :: this
+       class(minimand)   , intent(inout) :: predictor
+       type(restriction) , intent(in)    :: by(:)
+       type(prolongation), intent(in)    :: prolonging(:)
+     end subroutine predictor_matched
+
+     subroutine estimates_restricted(this, estimates, to, restricted, by)
+       import :: minimand, discrete_field, restriction
+       class(minimand)                  , intent(in)  :: this
+       type(discrete_field)             , intent(in)  :: estimates(:)
+       class(minimand)                  , intent(in)  :: to
+       type(discrete_field), allocatable, intent(out) :: restricted(:)
+       type(restriction)                , intent(in)  :: by(:)
+     end subroutine estimates_restricted
+
+     subroutine history_restricted(this, b, state, to, onto, by)
+       import :: minimand, march_state, restriction
+       class(minimand)   , intent(in)    :: this
+       integer           , intent(in)    :: b
+       class(march_state), intent(in)    :: state
+       class(minimand)   , intent(in)    :: to
+       class(march_state), intent(inout) :: onto
+       type(restriction) , intent(inout) :: by(:)
+     end subroutine history_restricted
+
+     subroutine space_spanned(this, b, state, blk, from, space)
+       import :: minimand, march_state, chain_block, coarse_space
+       class(minimand)   , intent(in)    :: this
+       integer           , intent(in)    :: b
+       class(march_state), intent(inout) :: state
+       type(chain_block) , intent(in)    :: blk, from
+       type(coarse_space), intent(out)   :: space
+     end subroutine space_spanned
+
+     subroutine solution_prolonged(this, b, state, to, onto, by)
+       import :: minimand, march_state, prolongation
+       class(minimand)   , intent(in)    :: this
+       integer           , intent(in)    :: b
+       class(march_state), intent(in)    :: state
+       class(minimand)   , intent(in)    :: to
+       class(march_state), intent(inout) :: onto
+       type(prolongation), intent(inout) :: by(:)
+     end subroutine solution_prolonged
+
+     !----------------------------------------------------------------!
+     ! Interface for the state from the estimates
      !----------------------------------------------------------------!
 
      subroutine state_of_estimate(this, estimates, state)
@@ -383,6 +448,19 @@ module operation_minimization
   type :: discrete_minimizer
      class(minimizer) , allocatable :: block
      type(driver)     , allocatable :: march
+     ! The predictor: a minimand on the data's instants and blocks whose
+     ! solution at each block, prolonged to the data's fields of the same
+     ! names, begins the data's Newton iteration on that block
+     class(minimand)  , allocatable :: predictor
+     ! the minimizer of the predictor's blocks; unallocated, the
+     ! minimizer of the data's
+     class(minimizer) , allocatable :: predictor_minimizer
+     ! the restriction of each field of the predictor's that the data
+     ! does not have, from the data's fields
+     type(restriction), allocatable :: restrictions(:)
+     ! the prolongation of each field of the data's that the predictor
+     ! does not have, from the predictor's fields
+     type(prolongation), allocatable :: prolongations(:)
      type(block_facts)              :: facts
      integer                        :: blocks = 0
      integer                        :: design_iterations = 50
@@ -395,6 +473,7 @@ module operation_minimization
      procedure :: reversed => minimization_reversed
      procedure :: tree     => minimizer_tree
      procedure, private :: block_solved
+     procedure, private :: start_imbalance
      procedure, private, non_overridable :: block_exchange
      procedure, private, non_overridable :: inputs_ensured
      procedure, private, non_overridable :: factorised
@@ -416,7 +495,21 @@ contains
   ! Creates the discrete minimizer of a minimand, with the minimizer
   ! stated for the rows of every block, or with none for the default,
   ! and the stop of a free design, design_iterations and
-  ! design_tolerance, each at its default where absent. The march has
+  ! design_tolerance, each at its default where absent. With a
+  ! predictor, a minimand on the same instants and blocks, each block
+  ! begins from the predictor's solution of that block, the predictor
+  ! begun at the block from the data's history and solved by
+  ! predictor_minimizer, or by the data's minimizer where absent. A
+  ! field of the predictor's that the data does not have is begun from
+  ! its restriction, one in restrictions per such field, and a field
+  ! of the data's that the predictor does not have may be begun from its
+  ! prolongation, one in prolongations per such field:
+  !
+  !      discrete_minimizer(L_h, block, predictor=P_h, &
+  !           & restrictions=[restriction(of=c, from=(x1 + x2) / 2.0_dp)], &
+  !           & prolongations=[prolongation(of=x1, from=c - d), prolongation(of=x2, from=c + d)])
+  !
+  ! The march has
   ! one rule per block. Rule b writes the datum of block b. It reads the
   ! data of the blocks in the history of block b. For a chain, each
   ! block reading the one before it:
@@ -424,12 +517,17 @@ contains
   !      rule 1 --writes--> datum 1 --read by--> rule 2 --writes--> datum 2 --read by--> rule 3
   !===================================================================!
 
-  function discrete_minimizer_of(data, block, design_iterations, design_tolerance) result(this)
+  function discrete_minimizer_of(data, block, design_iterations, design_tolerance, predictor, predictor_minimizer, &
+       & restrictions, prolongations) result(this)
 
     class(minimand) , intent(in)           :: data
     class(minimizer), intent(in), optional :: block
     integer         , intent(in), optional :: design_iterations
     real(dp)        , intent(in), optional :: design_tolerance
+    class(minimand) , intent(in), optional :: predictor
+    class(minimizer), intent(in), optional :: predictor_minimizer
+    type(restriction), intent(in), optional :: restrictions(:)
+    type(prolongation), intent(in), optional :: prolongations(:)
     type(discrete_minimizer)               :: this
 
     integer, allocatable    :: from_part(:), from_vertex(:), to_part(:), to_vertex(:), read(:)
@@ -438,6 +536,26 @@ contains
     integer                 :: b
 
     if (present(block)) allocate(this % block, source=block)
+    if (present(predictor)) allocate(this % predictor, source=predictor)
+    if (present(predictor_minimizer)) then
+       if (.not. present(predictor)) error stop 'operation_minimization: a minimizer of a predictor is stated with &
+            &the predictor'
+       allocate(this % predictor_minimizer, source=predictor_minimizer)
+    end if
+    if (present(restrictions)) then
+       if (.not. present(predictor)) error stop 'operation_minimization: restrictions are stated with the predictor &
+            &whose fields they restrict'
+       this % restrictions = restrictions
+    else
+       allocate(this % restrictions(0))
+    end if
+    if (present(prolongations)) then
+       if (.not. present(predictor)) error stop 'operation_minimization: prolongations are stated with the predictor &
+            &whose fields they are prolonged from'
+       this % prolongations = prolongations
+    else
+       allocate(this % prolongations(0))
+    end if
     if (present(design_iterations)) then
        if (design_iterations < 1) error stop 'operation_minimization: a design is found in one iterate at least'
        this % design_iterations = design_iterations
@@ -486,29 +604,89 @@ contains
     logical                        , intent(out), optional :: converged
     class(march_state), allocatable, intent(out), optional :: state
 
-    class(march_state), allocatable :: march
-    type(chain_block)               :: blk
+    class(march_state), allocatable :: march, predicted
+    class(minimand)   , allocatable :: predictor
+    type(discrete_field), allocatable :: restricted(:)
+    type(chain_block)               :: blk, pblk
+    type(discrete_minimizer)        :: predicting
+    type(restriction) , allocatable :: restrictions(:)
+    type(prolongation), allocatable :: prolongations(:)
     class(minimizer)  , allocatable :: system
     type(exchange)                  :: part
     character(len=:)  , allocatable :: label
     integer           , allocatable :: order(:), columns(:,:)
     real(dp)          , allocatable :: rhs(:), x(:)
     logical                         :: met
-    real(dp)                        :: tolerance
+    real(dp)                        :: tolerance, reference
+    type(coarse_space)              :: space
     integer                         :: i, b, j
 
     call data % validate()
     if (present(converged)) converged = .true.
     call data % begun(estimates, march)
     columns = data % expansion_columns()
+    ! the predictor matched to the data and begun from the data's
+    ! estimates restricted to its fields
+    if (allocated(this % predictor)) then
+       allocate(predictor, source=this % predictor)
+       if (allocated(this % restrictions)) then
+          restrictions = this % restrictions
+       else
+          allocate(restrictions(0))
+       end if
+       if (allocated(this % prolongations)) then
+          prolongations = this % prolongations
+       else
+          allocate(prolongations(0))
+       end if
+       call data % matched(predictor, restrictions, prolongations)
+       call predictor % validate()
+       call data % restricted_estimates(estimates, predictor, restricted, restrictions)
+       call predictor % begun(restricted, predicted)
+       if (allocated(this % predictor_minimizer)) then
+          predicting = discrete_minimizer(predictor, this % predictor_minimizer)
+       else if (allocated(this % block)) then
+          predicting = discrete_minimizer(predictor, this % block)
+       else
+          predicting = discrete_minimizer(predictor)
+       end if
+    end if
 
     order = this % march % visits()
     do i = 1, size(order)
        b = order(i)
        label = data % block_label(b)
        if (verbosity >= 1 .and. len(label) > 0) print '(a)', label
+       ! the predictor's block from the data's history, its solution
+       ! prolonged to the data's start on the block
+       if (allocated(predictor)) then
+          ! the imbalance at the start the history gives, against which
+          ! the block's tolerance is measured
+          call data % block_system(b, march, .false., blk)
+          reference = this % start_imbalance(data, blk)
+          call data % restricted(b, march, predictor, predicted, restrictions)
+          call predictor % block_system(b, predicted, .false., pblk)
+          call predicting % block_solved(predictor, pblk, met)
+          if (.not. met) then
+             if (present(converged)) then
+                converged = .false.
+                if (present(state)) call move_alloc(march, state)
+                return
+             end if
+             error stop 'operation_minimization: the predictor did not converge on the rows of a block'
+          end if
+          call predictor % written(pblk, pblk % q, 0, predicted)
+          call predictor % prolonged(b, predicted, data, march, prolongations)
+       end if
        call data % block_system(b, march, .false., blk)
-       call this % block_solved(data, blk, met)
+       if (allocated(predictor)) then
+          ! the block corrected along the space the predictor spans,
+          ! where its minimizer corrects along one
+          call data % spanning(b, march, blk, pblk, space)
+          call this % block_solved(data, blk, met, reference, space)
+       else
+          call this % block_solved(data, blk, met)
+       end if
        if (.not. met) then
           if (present(converged)) then
              converged = .false.
@@ -620,20 +798,47 @@ contains
   ! default of the rows.
   !===================================================================!
 
-  subroutine block_solved(this, data, blk, converged)
+  subroutine block_solved(this, data, blk, converged, reference, spanned)
 
-    class(discrete_minimizer), intent(in)    :: this
-    class(minimand)          , intent(in)    :: data
-    type(chain_block)        , intent(inout) :: blk
-    logical                  , intent(out)   :: converged
+    class(discrete_minimizer), intent(in)           :: this
+    class(minimand)          , intent(in)           :: data
+    type(chain_block)        , intent(inout)        :: blk
+    logical                  , intent(out)          :: converged
+    real(dp)                 , intent(in), optional :: reference
+    type(coarse_space)       , intent(in), optional :: spanned
 
     class(minimizer), allocatable :: M_b
 
     call minimizer_of(blk % rows, data % facts(), M_b, this)
+    if (present(reference)) M_b % reference = reference
+    if (present(spanned)) call M_b % spanned(spanned)
     call system_solution(M_b, blk % rows, data % facts(), blk % design, blk % q, converged, &
          & owners=data % unknown_owners(blk))
 
   end subroutine block_solved
+
+  !===================================================================!
+  ! Returns the imbalance of a block's rows at its start, measured as
+  ! its minimizer measures it: the reference of a block begun from a
+  ! predictor, taken at the start the march's history gives
+  !===================================================================!
+
+  real(dp) function start_imbalance(this, data, blk) result(imbalance)
+
+    class(discrete_minimizer), intent(in) :: this
+    class(minimand)          , intent(in) :: data
+    type(chain_block)        , intent(in) :: blk
+
+    class(minimizer), allocatable :: M_b
+    type(stored_field), allocatable :: inputs(:)
+    real(dp), allocatable :: y(:)
+
+    call minimizer_of(blk % rows, data % facts(), M_b, this)
+    call stated(M_b, blk % rows, blk % design)
+    call M_b % evaluate(blk % q, y, inputs)
+    imbalance = M_b % norm(y)
+
+  end function start_imbalance
 
   !===================================================================!
   ! Returns the exchange of rows solved by M_b: the part of the rows

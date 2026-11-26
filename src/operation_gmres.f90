@@ -45,7 +45,7 @@ module operation_gmres
   use util_verbosity     , only : verbosity
   use util_precision     , only : dp
   use operation_minimizer, only : minimizer, state, restrict, solve_result, SOLVE_BREAKDOWN, SOLVE_INNER_FAILED, SOLVE_STAGNATED
-  use operation_minimizer, only : saturated_sum
+  use operation_minimizer, only : saturated_sum, coarse_space
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use util_tally         , only : linear_solves, tally
   use view_directed      , only : directed_graph
@@ -75,6 +75,7 @@ module operation_gmres
      procedure :: name            => gmres_name
      procedure :: state           => gmres_state
      procedure :: restrict        => gmres_restrict
+     procedure :: spanned         => gmres_spanned
      procedure :: bind_account    => gmres_bind_account
      procedure :: storage_entries => gmres_storage_entries
      procedure :: solve
@@ -160,6 +161,20 @@ contains
     if (allocated(this % preconditioner)) call this % preconditioner % restrict(selected)
 
   end subroutine gmres_restrict
+
+  !===================================================================!
+  ! States the coarse space of the unknowns on the preconditioner,
+  ! stated on the same unknowns
+  !===================================================================!
+
+  subroutine gmres_spanned(this, by)
+
+    class(gmres)      , intent(inout) :: this
+    type(coarse_space), intent(in)    :: by
+
+    if (allocated(this % preconditioner)) call this % preconditioner % spanned(by)
+
+  end subroutine gmres_spanned
 
   !===================================================================!
   ! Returns the entries stored: the Krylov basis of restart + 1

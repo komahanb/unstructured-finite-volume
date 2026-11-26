@@ -22,14 +22,22 @@
 ! the block statement. Multigrid does not iterate on its own: it
 ! schedules the two minimizers it governs.
 !
+! The coarse space. A correction is prolonged from the coarse unknowns
+! by a sparse matrix P and a residual restricted by its transpose. The
+! aggregates are the coarse space of one unit weight a row; a caller
+! may state any other (spanned), as a march states the derivatives of
+! a predictor's prolongation, so that the coarse level is the
+! predictor's and the cycle corrects the block along the motions the
+! predictor resolves.
+!
 ! The Galerkin construction. The coarse operator is not re-derived: it
-! is the fine stencil operator read through the aggregates. Each
-! dependency (row, column, weight) becomes (block of row, block of
-! column, weight), and the dependencies mapped to one block pair are
-! combined into one entry (combine_triples), so that the coarse matrix
-! has one entry per pair. That is R A P with summing restriction and
-! injected prolongation, and it satisfies the commutation identity the
-! test suite checks:
+! is the fine stencil operator read through the coarse space, P^T A P.
+! Of aggregates, each dependency (row, column, weight) becomes (block
+! of row, block of column, weight), and the dependencies mapped to one
+! block pair are combined into one entry (combine_triples), so that the
+! coarse matrix has one entry per pair. That is R A P with summing
+! restriction and injected prolongation, and it satisfies the
+! commutation identity the test suite checks:
 !
 !      solve_coarse( R(A(P e)) ) = e        the coarsened statement
 !                                           returns what the fine one
@@ -50,7 +58,7 @@ module operation_multigrid
   use view_directed       , only : directed_graph
   use view_directed_stored, only : stored_directed_graph
   use operation_stencil   , only : stencil, combine_triples
-  use operation_minimizer , only : minimizer, state, restrict, solve_result, SOLVE_INNER_FAILED
+  use operation_minimizer , only : minimizer, state, restrict, solve_result, SOLVE_INNER_FAILED, coarse_space
   use relation_correspondence, only : compact_labels
   use operation_minimizer , only : saturated_sum
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
@@ -58,7 +66,6 @@ module operation_multigrid
   use graph_fractal       , only : graph
   use field_stored        , only : stored_field
   use util_tally          , only : linear_solves, tally
-  use relation_correspondence, only : many_to_one
 
   implicit none
 
@@ -80,6 +87,16 @@ module operation_multigrid
      integer, allocatable :: aggregates(:)
      integer              :: nblocks = 0
 
+     ! The coarse space a correction is prolonged from, stated by the
+     ! caller (spanned): a predictor's, the derivatives of its
+     ! prolongation. Where none is stated, the aggregates', one unit
+     ! weight a row.
+     type(coarse_space), allocatable :: space
+
+     ! The coarse space of the last statement, along which each cycle
+     ! restricts and prolongs
+     type(coarse_space), private :: levels
+
      ! The number of coarse statements this object has made: the
      ! version of the k-th is k, compared only by this object's coarse
      ! minimizer, so the sequence is the object's and not the module's
@@ -89,8 +106,10 @@ module operation_multigrid
 
      procedure :: name            => multigrid_name
      procedure :: setup
+     procedure, private :: levels_set
      procedure :: state           => multigrid_state
      procedure :: restrict        => multigrid_restrict
+     procedure :: spanned         => multigrid_spanned
      procedure :: bind_account    => multigrid_bind_account
      procedure :: storage_entries => multigrid_storage_entries
      procedure :: solve
@@ -140,12 +159,51 @@ contains
     call state(this, action, context, unknown_domain, num_unknowns, &
          & num_components, coupling, stored_inputs)
 
-    if (allocated(this % aggregates)) then
+    if (allocated(this % space)) then
+       call this % levels_set(this % space)
+    else if (allocated(this % aggregates)) then
        aggregate_labels = this % aggregates
        call this % setup(aggregate_labels)
     end if
 
   end subroutine multigrid_state
+
+  !===================================================================!
+  ! States the coarse space a correction is prolonged from, in place of
+  ! the aggregates'. Set up at the next statement.
+  !===================================================================!
+
+  subroutine multigrid_spanned(this, by)
+
+    class(multigrid)  , intent(inout) :: this
+    type(coarse_space), intent(in)    :: by
+
+    this % space = by
+
+  end subroutine multigrid_spanned
+
+  !===================================================================!
+  ! Returns the coarse space of aggregates: each unknown's correction
+  ! its block's, one unit weight a row
+  !
+  !      aggregates  1 1 2 2 3     P = [1 0 0; 1 0 0; 0 1 0; 0 1 0; 0 0 1]
+  !===================================================================!
+
+  pure function aggregated(aggregates) result(space)
+
+    integer, intent(in) :: aggregates(:)
+    type(coarse_space)  :: space
+
+    integer :: i
+
+    ! the blocks' own numbering, which the aggregates state compact
+    space % rows       = [(i, i = 1, size(aggregates))]
+    space % columns    = aggregates
+    space % weights    = spread(1.0_dp, 1, size(aggregates))
+    space % num_coarse = 0
+    if (size(aggregates) > 0) space % num_coarse = maxval(aggregates)
+
+  end function aggregated
 
   !===================================================================!
   ! Restricts the solve to the selected unknowns: their aggregates,
@@ -176,6 +234,7 @@ contains
        this % nblocks    = size(blocks)
        if (allocated(this % coarse)) call this % coarse % restrict(blocks)
     end if
+    if (allocated(this % space)) this % space = this % space % retained(selected)
     if (allocated(this % smoother)) call this % smoother % restrict(selected)
 
   end subroutine multigrid_restrict
@@ -195,7 +254,9 @@ contains
 
     entries = 0_int64
     if (allocated(this % smoother)) entries = this % smoother % storage_entries(num_unknowns)
-    if (allocated(this % coarse) .and. allocated(this % aggregates)) then
+    if (allocated(this % coarse) .and. allocated(this % space)) then
+       entries = saturated_sum(entries, this % coarse % storage_entries(this % space % num_coarse))
+    else if (allocated(this % coarse) .and. allocated(this % aggregates)) then
        num_aggregates = 0
        if (size(this % aggregates) > 0) num_aggregates = maxval(this % aggregates)
        entries = saturated_sum(entries, this % coarse % storage_entries(num_aggregates))
@@ -204,10 +265,8 @@ contains
   end function multigrid_storage_entries
 
   !===================================================================!
-  ! Sets the two levels up on the aggregates: reads the fine stencil
-  ! through them and passes the governed pair their statements. The
-  ! smoother sweeps the fine one; the coarse minimizer solves the block
-  ! one.
+  ! Sets the two levels up on the aggregates (levels_set), their coarse
+  ! space one unit weight a row
   !===================================================================!
 
   subroutine setup(this, aggregates)
@@ -215,16 +274,34 @@ contains
     class(multigrid), intent(inout) :: this
     integer         , intent(in)    :: aggregates(:)
 
+    this % aggregates = aggregates
+    call this % levels_set(aggregated(aggregates))
+
+  end subroutine setup
+
+  !===================================================================!
+  ! Sets the two levels up on a coarse space: reads the fine stencil
+  ! through it, P^T A P, and passes the governed pair their statements.
+  ! The smoother sweeps the fine one; the coarse minimizer solves the
+  ! coarse one.
+  !===================================================================!
+
+  subroutine levels_set(this, space)
+
+    class(multigrid)  , intent(inout) :: this
+    type(coarse_space), intent(in)    :: space
+
     type(stencil)         :: block_statement
     integer , allocatable :: rows(:), columns(:)
     real(dp), allocatable :: weights(:), zeros(:)
 
-    this % aggregates = aggregates
-    this % nblocks    = maxval(aggregates)
+    this % levels  = space
+    this % nblocks = space % num_coarse
 
-    ! The Galerkin construction: every dependency mapped to a block
-    ! pair, the dependencies of one pair summed into one entry
-    call through_map(this % action, aggregates, this % nblocks, rows, columns, weights)
+    ! The Galerkin construction: every dependency read through the
+    ! coarse space, the dependencies of one coarse pair summed into one
+    ! entry
+    call galerkin(this % action, space, rows, columns, weights)
 
     allocate(zeros(this % nblocks))
     zeros = 0.0_dp
@@ -261,7 +338,7 @@ contains
          & block_statement % pattern % num_vertices(), &
          & coupling = block_statement % pattern)
 
-  end subroutine setup
+  end subroutine levels_set
 
   !===================================================================!
   ! Returns a stencil's dependencies read through a map of its vertices
@@ -300,6 +377,79 @@ contains
     end select
 
   end subroutine through_map
+
+  !===================================================================!
+  ! Returns a stencil read through a coarse space, P^T A P: each
+  ! dependency (i, j, a) of A becomes (I, J, p a q) for every entry p of
+  ! P in row i, column I, and q in row j, column J, and the
+  ! dependencies of one coarse pair are summed into one entry, in the
+  ! order combine_triples defines. Of aggregates, one unit weight a
+  ! row, the dependency is mapped to its block pair, as through_map
+  ! maps it. A row is an edge's head and a column its tail. An action
+  ! that is not a stencil stops the program.
+  !
+  !   A_c(I, J) = sum over i, j of P(i, I) A(i, j) P(j, J)
+  !===================================================================!
+
+  subroutine galerkin(fine, space, rows, columns, weights)
+
+    class(operation)     , intent(in)  :: fine
+    type(coarse_space)   , intent(in)  :: space
+    integer , allocatable, intent(out) :: rows(:), columns(:)
+    real(dp), allocatable, intent(out) :: weights(:)
+
+    integer , allocatable :: r(:), c(:), first(:), by_row(:), filled(:)
+    real(dp), allocatable :: w(:), a(:)
+    integer               :: e, ne, i, j, p, q, n, m, nrows
+
+    select type (fine)
+    type is (stencil)
+       ne = fine % pattern % num_edges()
+       call fine % weights % real_vector(a)
+       ! the entries of P by row
+       nrows = fine % pattern % num_vertices()
+       if (size(space % rows) > 0) nrows = max(nrows, maxval(space % rows))
+       allocate(first(nrows + 1), source=0, filled(nrows), by_row(size(space % rows)))
+       do p = 1, size(space % rows)
+          first(space % rows(p) + 1) = first(space % rows(p) + 1) + 1
+       end do
+       first(1) = 1
+       do i = 1, nrows
+          first(i + 1) = first(i + 1) + first(i)
+       end do
+       filled = first(1:nrows)
+       do p = 1, size(space % rows)
+          by_row(filled(space % rows(p))) = p
+          filled(space % rows(p)) = filled(space % rows(p)) + 1
+       end do
+       ! the products, counted and then formed
+       n = 0
+       do e = 1, ne
+          i = fine % pattern % edge_head(e)
+          j = fine % pattern % edge_tail(e)
+          n = n + (first(i + 1) - first(i)) * (first(j + 1) - first(j))
+       end do
+       allocate(r(n), c(n), w(n))
+       m = 0
+       do e = 1, ne
+          i = fine % pattern % edge_head(e)
+          j = fine % pattern % edge_tail(e)
+          do p = first(i), first(i + 1) - 1
+             do q = first(j), first(j + 1) - 1
+                m = m + 1
+                r(m) = space % columns(by_row(p))
+                c(m) = space % columns(by_row(q))
+                w(m) = space % weights(by_row(p)) * a(e) * space % weights(by_row(q))
+             end do
+          end do
+       end do
+       call combine_triples(space % num_coarse, space % num_coarse, r, c, w, rows, columns, weights)
+    class default
+       error stop 'multigrid: fine''s dynamic type is not type(stencil); galerkin requires &
+            &an explicit stencil operator'
+    end select
+
+  end subroutine galerkin
 
   !===================================================================!
   ! Returns a stencil's pattern read through blocks of consecutive
@@ -350,7 +500,6 @@ contains
     real(dp)              :: smoothed, coarse_residual
     integer               :: it
     type(solve_result)    :: outcome
-    type(many_to_one)     :: aggregation
 
     call this % record_event(linear_solves)
 
@@ -360,9 +509,6 @@ contains
     call this % imbalance(rhs, x, r)
     achieved = this % norm(r)
     if (this % terminated(achieved, 0)) return
-
-    ! The unknowns' correspondence to their blocks, read by every cycle
-    aggregation = many_to_one(of=this % aggregates, from=size(this % aggregates), to=this % nblocks)
 
     do it = 1, this % max_iterations
 
@@ -377,11 +523,11 @@ contains
           return
        end if
 
-       ! Restriction: the residual, extensive, assembled onto the blocks
-       ! by the sum; prolongation: the correction computed there,
-       ! intensive, decomposed onto the unknowns by copying, the
-       ! transpose of the sum, and added to them
-       rc = aggregation % sum(r)
+       ! Restriction: the residual, extensive, assembled onto the coarse
+       ! unknowns by P^T, of aggregates the sum; prolongation: the
+       ! correction computed there, intensive, decomposed onto the
+       ! unknowns by P, of aggregates the copy, and added to them
+       rc = this % levels % restricted(r)
        ec = 0.0_dp
        call this % coarse % solve(rc, ec, coarse_residual)
        outcome = this % coarse % result()
@@ -390,7 +536,7 @@ contains
           call this % record_result(achieved, it - 1, SOLVE_INNER_FAILED)
           return
        end if
-       x = x + aggregation % copy(ec)
+       x = x + this % levels % prolonged(ec, size(x))
 
        ! Smooth again
        call this % smoother % solve(rhs, x, smoothed)

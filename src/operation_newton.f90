@@ -188,6 +188,7 @@ module operation_newton
   use iso_fortran_env        , only : int64
   use util_precision         , only : dp, half_digits
   use operation_minimizer    , only : minimizer, restrict, solve_result, SOLVE_INNER_FAILED, SOLVE_CONVERGED
+  use operation_minimizer    , only : coarse_space
   use operation_minimizer    , only : SOLVE_EXHAUSTED, SOLVE_STAGNATED
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use operation_stencil      , only : stencil
@@ -254,6 +255,7 @@ module operation_newton
 
      procedure :: name            => newton_name
      procedure :: restrict        => newton_restrict
+     procedure :: spanned         => newton_spanned
      procedure :: bind_account    => newton_bind_account
      procedure :: storage_entries => newton_storage_entries
      procedure :: solve
@@ -301,6 +303,20 @@ contains
     if (allocated(this % inner)) call this % inner % restrict(selected)
 
   end subroutine newton_restrict
+
+  !===================================================================!
+  ! States the coarse space of the unknowns on the inner minimizer,
+  ! which solves the linear system of every step over the same unknowns
+  !===================================================================!
+
+  subroutine newton_spanned(this, by)
+
+    class(newton)     , intent(inout) :: this
+    type(coarse_space), intent(in)    :: by
+
+    if (allocated(this % inner)) call this % inner % spanned(by)
+
+  end subroutine newton_spanned
 
   !===================================================================!
   ! Returns the inner minimizer's stored entries over the same unknowns

@@ -129,6 +129,37 @@ module operation_minimizer
      procedure :: flattened
   end type descent
 
+  !-------------------------------------------------------------------!
+  ! Type that models a coarse space of a system's unknowns: the
+  ! prolongation P of a correction from the coarse unknowns onto the
+  ! system's, a sparse matrix of rows by columns, whose transpose
+  ! restricts a residual. A coarse correction solves P^T A P e = P^T r
+  ! and adds P e. The aggregates of a two-grid multigrid are the coarse
+  ! space of one unit weight a row; a predictor's solution, prolonged
+  ! onto a block, spans the coarse space of the derivatives of its
+  ! prolongation.
+  !
+  !      e (coarse)  --P-->    P e  (the system's unknowns)
+  !      r           --P^T-->  P^T r (the coarse unknowns)
+  !
+  ! Its columns are compact: every coarse unknown is read by a row.
+  !-------------------------------------------------------------------!
+
+  type, public :: coarse_space
+     integer               :: num_coarse = 0
+     integer , allocatable :: rows(:), columns(:)
+     real(dp), allocatable :: weights(:)
+   contains
+     procedure :: prolonged  => coarse_space_prolonged
+     procedure :: restricted => coarse_space_restricted
+     procedure :: retained   => coarse_space_retained
+  end type coarse_space
+
+  ! A coarse space of the entries of P, its columns made compact
+  interface coarse_space
+     module procedure coarse_space_of
+  end interface coarse_space
+
   public :: minimizer
   public :: state
   public :: restrict
@@ -228,6 +259,16 @@ module operation_minimizer
      ! stated value, and nothing else.
      integer :: criterion = relative
 
+     ! The imbalance a relative tolerance is measured against, where the
+     ! iteration begins from a start better than its own: a block of a
+     ! march begun from a predictor's solution, whose own start, the
+     ! one its history gives, began at this imbalance. The tolerance
+     ! then means what it means without the predictor, rather than a
+     ! reduction of a start already near the solution, which may lie
+     ! below the rounding of the residual. Zero, the imbalance the
+     ! iteration began at.
+     real(dp) :: reference = 0.0_dp
+
      ! Where the iteration stops when it has not converged. by_count
      ! stops at max_iterations. by_rate also stops where the imbalance
      ! has flattened, which is where the slope of its logarithm over the
@@ -280,6 +321,7 @@ module operation_minimizer
      ! The statement and the solver vocabulary
      procedure :: state
      procedure :: restrict
+     procedure :: spanned
      procedure :: storage_entries
      procedure :: evaluate
      procedure :: matvec
@@ -320,6 +362,144 @@ module operation_minimizer
   end interface
 
 contains
+
+  !===================================================================!
+  ! Returns the coarse space of the entries (rows, columns, weights) of
+  ! a prolongation, its entries of weight zero dropped and its columns
+  ! made compact in order of first appearance: a coarse unknown no row
+  ! reads, which would leave the coarse operator singular, has no
+  ! column. Invalid input: entries of unequal counts, or an index below
+  ! one.
+  !===================================================================!
+
+  pure function coarse_space_of(rows, columns, weights) result(space)
+
+    integer , intent(in) :: rows(:), columns(:)
+    real(dp), intent(in) :: weights(:)
+    type(coarse_space)   :: space
+
+    integer, allocatable :: label(:)
+    logical, allocatable :: nonzero(:)
+    integer              :: e
+
+    if (size(columns) /= size(rows) .or. size(weights) /= size(rows)) then
+       error stop 'minimizer: a coarse space has a row, a column and a weight an entry'
+    end if
+    ! an entry of weight zero reads no coarse unknown
+    nonzero = weights /= 0.0_dp
+    space % rows    = pack(rows, nonzero)
+    space % weights = pack(weights, nonzero)
+    space % columns = pack(columns, nonzero)
+    space % num_coarse = 0
+    if (size(space % columns) == 0) return
+    if (minval(space % rows) < 1 .or. minval(space % columns) < 1) then
+       error stop 'minimizer: a coarse space''s indices begin at one'
+    end if
+    allocate(label(maxval(space % columns)), source=0)
+    do e = 1, size(space % columns)
+       if (label(space % columns(e)) == 0) then
+          space % num_coarse = space % num_coarse + 1
+          label(space % columns(e)) = space % num_coarse
+       end if
+       space % columns(e) = label(space % columns(e))
+    end do
+
+  end function coarse_space_of
+
+  !===================================================================!
+  ! Returns a correction on the coarse unknowns prolonged onto the n
+  ! unknowns of the system, P e
+  !===================================================================!
+
+  pure function coarse_space_prolonged(this, e, n) result(x)
+
+    class(coarse_space), intent(in) :: this
+    real(dp)           , intent(in) :: e(:)
+    integer            , intent(in) :: n
+    real(dp), allocatable           :: x(:)
+
+    integer :: k
+
+    allocate(x(n), source=0.0_dp)
+    do k = 1, size(this % rows)
+       x(this % rows(k)) = x(this % rows(k)) + this % weights(k) * e(this % columns(k))
+    end do
+
+  end function coarse_space_prolonged
+
+  !===================================================================!
+  ! Returns a residual of the system restricted onto the coarse
+  ! unknowns, P^T r
+  !===================================================================!
+
+  pure function coarse_space_restricted(this, r) result(rc)
+
+    class(coarse_space), intent(in) :: this
+    real(dp)           , intent(in) :: r(:)
+    real(dp), allocatable           :: rc(:)
+
+    integer :: k
+
+    allocate(rc(this % num_coarse), source=0.0_dp)
+    do k = 1, size(this % rows)
+       rc(this % columns(k)) = rc(this % columns(k)) + this % weights(k) * r(this % rows(k))
+    end do
+
+  end function coarse_space_restricted
+
+  !===================================================================!
+  ! Returns the coarse space of the unknowns a minimizer retains, at(i)
+  ! the unknown of the system it reads i-th: each row renumbered by its
+  ! place in at, a row not retained dropped, and the columns made
+  ! compact again
+  !
+  !      at = 3 5 6     row 5 -> 2, row 4 dropped
+  !===================================================================!
+
+  pure function coarse_space_retained(this, at) result(space)
+
+    class(coarse_space), intent(in) :: this
+    integer            , intent(in) :: at(:)
+    type(coarse_space)              :: space
+
+    integer, allocatable :: place(:)
+    logical, allocatable :: retained_row(:)
+    integer              :: i, k
+
+    allocate(place(0), source=0)
+    if (size(this % rows) > 0) place = [place, spread(0, 1, maxval(this % rows))]
+    if (size(at) > 0) then
+       if (maxval(at) > size(place)) place = [place, spread(0, 1, maxval(at) - size(place))]
+    end if
+    do i = 1, size(at)
+       place(at(i)) = i
+    end do
+    allocate(retained_row(size(this % rows)))
+    do k = 1, size(this % rows)
+       retained_row(k) = place(this % rows(k)) > 0
+    end do
+    space = coarse_space_of(place(pack(this % rows, retained_row)), pack(this % columns, retained_row), &
+         & pack(this % weights, retained_row))
+
+  end function coarse_space_retained
+
+  !===================================================================!
+  ! States the coarse space a coarse correction corrects along. A
+  ! minimizer without a coarse correction has no use for one; a
+  ! minimizer with children passes it to the one that solves its
+  ! linear systems.
+  !===================================================================!
+
+  subroutine spanned(this, by)
+
+    class(minimizer)  , intent(inout) :: this
+    type(coarse_space), intent(in)    :: by
+
+    ! Names the arguments, which a minimizer without a coarse
+    ! correction does not read, to keep the compiler from warning
+    associate (u1 => this, u2 => by); end associate
+
+  end subroutine spanned
 
   !===================================================================!
   ! Binds the tally the solves that follow record into, or null. A
@@ -436,8 +616,8 @@ contains
 
   !===================================================================!
   ! Returns whether the imbalance meets the tolerance. Relative divides
-  ! by the imbalance the iteration began at; absolute does not divide at
-  ! all. A criterion that is neither stops the program.
+  ! by the imbalance the iteration began at, or by the reference where
+  ! one is stated; absolute does not divide at all. A criterion that is neither stops the program.
   !
   ! The relative test is taken on the exponents and the fractions, so
   ! that no product underflows and no ratio overflows:
@@ -455,10 +635,13 @@ contains
     class(minimizer), intent(in) :: this
     real(dp)        , intent(in) :: imbalance
     integer                      :: relative_exponent
+    real(dp)                     :: began_at
     character(len=250)           :: message
 
     criterion_met = .false.
-    if (.not. ieee_is_finite(imbalance) .or. .not. ieee_is_finite(this % residuals % initial())) return
+    began_at = this % residuals % initial()
+    if (this % reference > 0.0_dp) began_at = this % reference
+    if (.not. ieee_is_finite(imbalance) .or. .not. ieee_is_finite(began_at)) return
     if (imbalance < 0.0_dp) return
     if (.not. ieee_is_finite(this % tolerance)) return
     if (this % tolerance < 0.0_dp) return
@@ -468,15 +651,15 @@ contains
           criterion_met = .true.
           return
        end if
-       if (this % residuals % initial() <= 0.0_dp .or. this % tolerance == 0.0_dp) return
+       if (began_at <= 0.0_dp .or. this % tolerance == 0.0_dp) return
        ! Compare r <= tolerance*r0 without an underflowing product or an
        ! overflowing ratio. The fractions lie in [1/2, 1).
-       relative_exponent = exponent(imbalance) - exponent(this % tolerance) - exponent(this % residuals % initial())
+       relative_exponent = exponent(imbalance) - exponent(this % tolerance) - exponent(began_at)
        if (relative_exponent <= -2) then
           criterion_met = .true.
        else if (relative_exponent <= 0) then
           criterion_met = scale(fraction(imbalance), relative_exponent) <= &
-               & fraction(this % tolerance) * fraction(this % residuals % initial())
+               & fraction(this % tolerance) * fraction(began_at)
        end if
     case (absolute)
        criterion_met = imbalance <= this % tolerance

@@ -79,7 +79,7 @@ module operation_lagrangian
   use util_derivative_terms             , only : operator(*)
   use token_identity                    , only : token
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR
-  use operation_field                   , only : SPACE_FACE, DESIGN_FACTOR
+  use operation_field                   , only : SPACE_FACE, DESIGN_FACTOR, restriction, prolongation
   use operation_field                   , only : operator(+), union_shares, union_at, points_matched, discrete_support
   use view_expression                   , only : expression_view
   use operation_manifold                , only : continuous_manifold, discrete_manifold
@@ -96,7 +96,7 @@ module operation_lagrangian
   use operation_exchange                , only : exchange, state_summed_rows
   use util_verbosity                    , only : verbosity, set_verbosity
   use transform_partitioner             , only : breadth_first_partitioner, linear_partitioner
-  use operation_minimizer               , only : minimizer
+  use operation_minimizer               , only : minimizer, coarse_space
   use operation_minimization            , only : minimand, march_state, block_facts, discrete_minimizer, minimizer_of
   use operation_minimization            , only : system_solution, rows_evaluated
   use operation_residual_operator       , only : residual_operator, projection, stationarities, chain_block, lower_bounds
@@ -309,6 +309,18 @@ module operation_lagrangian
      ! the forward march begins them in place of the values of each
      ! step's first instant
      logical                        :: stages_given = .false.
+     ! the components of the tuple a predictor's solution was written to
+     ! at the block about to be solved, from which its estimate begins
+     ! (march_solution_prolonged); unallocated, none
+     logical          , allocatable :: predicted_slots(:)
+     ! the derivatives of the components written there by the
+     ! predictor's components at the same instant or stage and cell, an
+     ! entry a column: (stage, instant, cell, component written,
+     ! predictor's component), stage zero at an instant, and its weight;
+     ! the coarse space of the block (march_coarse_space)
+     integer          , allocatable :: spanned_at(:,:)
+     real(dp)         , allocatable :: spanned_weight(:)
+     integer                        :: num_spanned = 0
      ! the Lagrangian's differential at the nodes
      real(dp)         , allocatable :: gradient(:,:,:), partial(:,:)
      ! in every column, the share of the objective and of each functional
@@ -532,6 +544,8 @@ module operation_lagrangian
      ! The minimization, the placement of the instants, the pool of
      ! families and the design
      procedure, private :: minimize_field
+     procedure, private :: field_named
+     procedure, private :: field_width
      procedure, private :: minimize_fields
      generic :: minimize => minimize_field, minimize_fields
      procedure, private :: time_disagreement
@@ -651,6 +665,11 @@ module operation_lagrangian
      procedure :: adjoint_received     => march_adjoint_received
      procedure :: adjoint_placed       => march_adjoint_placed
      procedure :: adjoint_solution     => march_adjoint_solution
+     procedure :: matched              => predictor_matched_to
+     procedure :: restricted_estimates => march_estimates_restricted
+     procedure :: restricted           => march_history_restricted
+     procedure :: prolonged            => march_solution_prolonged
+     procedure :: spanning             => march_coarse_space
      procedure, private :: blocks_checked
      procedure, private :: rows_design
      procedure, private :: solution_columns
@@ -2642,6 +2661,10 @@ contains
     M_h = discrete_minimizer(this)
     if (present(by)) then
        if (allocated(by % block)) M_h = discrete_minimizer(this, by % block)
+       if (allocated(by % predictor)) allocate(M_h % predictor, source=by % predictor)
+       if (allocated(by % predictor_minimizer)) allocate(M_h % predictor_minimizer, source=by % predictor_minimizer)
+       if (allocated(by % restrictions)) M_h % restrictions = by % restrictions
+       if (allocated(by % prolongations)) M_h % prolongations = by % prolongations
     end if
     if (verbosity >= 2) print '(a)', M_h % tree()
     call M_h % minimize(this, estimates, solutions, converged)
@@ -5517,6 +5540,12 @@ contains
        call halves % zero_at_design(estimate, solution, checkpoint, snapshots, kappa, by=by)
        return
     end if
+    if (present(by)) then
+       if (allocated(by % predictor) .and. (scheduled .or. wavefront)) then
+          error stop 'operation_lagrangian: a predictor begins the blocks of a march solved block after block, &
+               &without a checkpoint or snapshot schedule and not pipelined over the images'
+       end if
+    end if
     if (scheduled) then
        call this % scheduled_march(estimate, segment, shots, solution, kappa, by=by)
        return
@@ -5530,6 +5559,10 @@ contains
     M_h = discrete_minimizer(this)
     if (present(by)) then
        if (allocated(by % block)) M_h = discrete_minimizer(this, by % block)
+       if (allocated(by % predictor)) allocate(M_h % predictor, source=by % predictor)
+       if (allocated(by % predictor_minimizer)) allocate(M_h % predictor_minimizer, source=by % predictor_minimizer)
+       if (allocated(by % restrictions)) M_h % restrictions = by % restrictions
+       if (allocated(by % prolongations)) M_h % prolongations = by % prolongations
     end if
     if (verbosity >= 2) print '(a)', M_h % tree()
     ! the estimate and the solution, the one field of this manifold, in
@@ -5623,6 +5656,10 @@ contains
     M_h = discrete_minimizer(this)
     if (present(by)) then
        if (allocated(by % block)) M_h = discrete_minimizer(this, by % block)
+       if (allocated(by % predictor)) allocate(M_h % predictor, source=by % predictor)
+       if (allocated(by % predictor_minimizer)) allocate(M_h % predictor_minimizer, source=by % predictor_minimizer)
+       if (allocated(by % restrictions)) M_h % restrictions = by % restrictions
+       if (allocated(by % prolongations)) M_h % prolongations = by % prolongations
     end if
     if (verbosity >= 2) print '(a)', M_h % tree()
     call M_h % minimize(this, estimates, solutions, state=state)
@@ -6404,7 +6441,7 @@ contains
     type(chain_block)         , intent(out)   :: blk
 
     real(dp), allocatable :: predicted(:,:), completed(:)
-    integer               :: first, last, depth, m, c, stride, order, nd, d, o, column
+    integer               :: first, last, depth, m, c, stride, order, nd, d, o, column, k, i, base
     logical               :: met
 
     if (allocated(this % parts)) then
@@ -6434,6 +6471,30 @@ contains
                    blk % q(blk % tuple_at(m, c) + 1:blk % tuple_at(m, c) + stride) = predicted(:, c)
                 end do
              end do
+          end if
+          ! a predictor's solution: the components it wrote, at the own
+          ! instants and at the stages of the block's steps, in place of
+          ! the estimate begun without it
+          if (allocated(state % predicted_slots)) then
+             if (.not. reversed) then
+                do k = depth + 1, last - first + 1
+                   do c = 1, blk % num_cells
+                      base = blk % tuple_at(blk % instant_moment(k), c)
+                      where (state % predicted_slots) blk % q(base + 1:base + size(state % predicted_slots)) = &
+                           & state % tuple(:, c, first + k - 1, 0)
+                   end do
+                end do
+                do k = max(1, depth), last - first
+                   do i = 1, blk % num_stages
+                      do c = 1, blk % num_cells
+                         base = blk % tuple_at(blk % stage_moment(k, i), c)
+                         where (state % predicted_slots) blk % q(base + 1:base + size(state % predicted_slots)) = &
+                              & state % stages(:, c, i, first + k, 0)
+                      end do
+                   end do
+                end do
+             end if
+             deallocate(state % predicted_slots)
           end if
        else
           call this % point_rows(state % tuple(:, :, :, 0), blk)
@@ -6586,6 +6647,522 @@ contains
     end select
 
   end subroutine march_solved
+
+  !===================================================================!
+  ! Matches a predictor to this discretization, so that the predictor
+  ! is solved on the same instants, by the same chain and on the same
+  ! blocks, with the same history and the same continuation, and every
+  ! field it names that this discretization also names has the same
+  ! components. A field it names that this discretization does not is
+  ! its own; without a restriction it is refused. A field of this
+  ! discretization's that a prolongation states is not the
+  ! predictor's, and is of time alone. A join, on either side, is
+  ! refused.
+  !
+  !      the data       t1 t2 t3 | t4 t5 t6     its fields  q  r  lambda
+  !      the predictor  t1 t2 t3 | t4 t5 t6     its fields  q  r
+  !===================================================================!
+
+  subroutine predictor_matched_to(this, predictor, by, prolonging)
+
+    class(discretization)     , intent(in)    :: this
+    class(minimand)           , intent(inout) :: predictor
+    type(restriction)         , intent(in)    :: by(:)
+    type(prolongation)        , intent(in)    :: prolonging(:)
+
+    integer :: k, b, f, g, r, first, last, depth, pfirst, plast, pdepth, wp, wl
+
+    select type (predictor)
+    class is (discretization)
+       if (allocated(this % parts) .or. allocated(predictor % parts)) then
+          error stop 'operation_lagrangian: a predictor predicts a discretization on one manifold, and is one'
+       end if
+       if (.not. (this % with_chain .and. predictor % with_chain)) then
+          error stop 'operation_lagrangian: a predictor begins the blocks of a march by a chain, and is marched by &
+               &that chain'
+       end if
+       if (predictor % points % num_instants() /= this % points % num_instants()) then
+          error stop 'operation_lagrangian: a predictor is solved on the instants of the discretization it predicts'
+       end if
+       do k = 1, this % points % num_instants()
+          if (abs(predictor % points % instant(k) - this % points % instant(k)) > &
+               & 1.0e-12_dp * max(1.0_dp, abs(this % points % instant(k)))) then
+             error stop 'operation_lagrangian: a predictor is solved on the instants of the discretization it predicts'
+          end if
+       end do
+       if (predictor % points % num_cells() /= this % points % num_cells()) then
+          error stop 'operation_lagrangian: a predictor is solved on the cells of the discretization it predicts'
+       end if
+       if (this % with_chain) then
+          if (.not. (predictor % schemes == this % schemes)) then
+             error stop 'operation_lagrangian: a predictor is marched by the chain of the discretization it predicts, &
+                  &on the same blocks and at the same stages'
+          end if
+          do b = 1, this % schemes % num_blocks()
+             call this % block_extent(b, first, last, depth)
+             call predictor % block_extent(b, pfirst, plast, pdepth)
+             if (pfirst /= first .or. plast /= last .or. pdepth /= depth) then
+                error stop 'operation_lagrangian: a predictor reads the history of each block that the discretization &
+                     &it predicts reads'
+             end if
+          end do
+       end if
+       do r = 1, size(by)
+          if (predictor % field_named(by(r) % name) == 0) then
+             error stop 'operation_lagrangian: a restriction restricts ' // trim(by(r) % name) // ', which is not a &
+                  &field of the predictor'
+          end if
+          if (this % field_named(by(r) % name) /= 0) then
+             error stop 'operation_lagrangian: a restriction restricts ' // trim(by(r) % name) // ', a field of the &
+                  &discretization predicted, which begins the predictor''s field of that name; one source a field'
+          end if
+          if (count(by % name == by(r) % name) > 1) then
+             error stop 'operation_lagrangian: two restrictions restrict ' // trim(by(r) % name)
+          end if
+          if (.not. this % manifold % same_support(by(r) % field % on)) then
+             error stop 'operation_lagrangian: the restriction of ' // trim(by(r) % name) // ' is from a field on &
+                  &another manifold than the discretization predicted'
+          end if
+       end do
+       do f = 1, predictor % manifold % num_unknowns
+          g  = this % field_named(predictor % manifold % unknown_name(f))
+          wp = predictor % field_width(f)
+          if (g == 0) then
+             if (.not. any(by % name == predictor % manifold % unknown_name(f))) then
+                error stop 'operation_lagrangian: the predictor''s field ' // &
+                     & trim(predictor % manifold % unknown_name(f)) // ' is not a field of the discretization it &
+                     &predicts, and no restriction states it'
+             end if
+             if (wp /= predictor % rule % degree_of_field(f) + 1) then
+                error stop 'operation_lagrangian: a restriction states a field of time alone, its value and its &
+                     &derivatives along time; the field is ' // trim(predictor % manifold % unknown_name(f))
+             end if
+             cycle
+          end if
+          ! the same components, or the leading of a field of time alone:
+          ! its value and its derivatives along time to a lower order
+          wl = this % field_width(g)
+          if (wp /= wl .and. .not. (wp < wl .and. wp == predictor % rule % degree_of_field(f) + 1 .and. &
+               & wl == this % rule % degree_of_field(g) + 1)) then
+             error stop 'operation_lagrangian: the predictor''s field ' // trim(predictor % manifold % unknown_name(f)) &
+                  & // ' has other components than the field of that name of the discretization it predicts'
+          end if
+       end do
+       do r = 1, size(prolonging)
+          g = this % field_named(prolonging(r) % name)
+          if (g == 0) then
+             error stop 'operation_lagrangian: a prolongation prolongs ' // trim(prolonging(r) % name) // ', which is &
+                  &not a field of the discretization predicted'
+          end if
+          if (predictor % field_named(prolonging(r) % name) /= 0) then
+             error stop 'operation_lagrangian: a prolongation prolongs ' // trim(prolonging(r) % name) // ', a field &
+                  &of the predictor, which begins the field of that name; one source a field'
+          end if
+          if (count(prolonging % name == prolonging(r) % name) > 1) then
+             error stop 'operation_lagrangian: two prolongations prolong ' // trim(prolonging(r) % name)
+          end if
+          if (.not. predictor % manifold % same_support(prolonging(r) % field % on)) then
+             error stop 'operation_lagrangian: the prolongation of ' // trim(prolonging(r) % name) // ' is from a &
+                  &field on another manifold than the predictor''s'
+          end if
+          if (this % field_width(g) /= this % rule % degree_of_field(g) + 1) then
+             error stop 'operation_lagrangian: a prolongation states a field of time alone, its value and its &
+                  &derivatives along time; the field is ' // trim(prolonging(r) % name)
+          end if
+       end do
+       predictor % continued = this % continued
+    class default
+       error stop 'operation_lagrangian: a predictor of a discretization is a discretization'
+    end select
+
+  end subroutine predictor_matched_to
+
+  !===================================================================!
+  ! Returns the estimates of a predictor restricted from this
+  ! discretization's: each field the predictor names, the field of the
+  ! same name, at every instant and cell
+  !===================================================================!
+
+  subroutine march_estimates_restricted(this, estimates, to, restricted, by)
+
+    class(discretization)            , intent(in)  :: this
+    type(discrete_field)             , intent(in)  :: estimates(:)
+    class(minimand)                  , intent(in)  :: to
+    type(discrete_field), allocatable, intent(out) :: restricted(:)
+    type(restriction)                , intent(in)  :: by(:)
+
+    real(dp)         , allocatable :: value(:,:), tuple(:), restricted_value(:)
+    logical          , allocatable :: stored(:)
+    character(len=32), allocatable :: names(:)
+    integer                        :: k, c, f, g, r, p, u
+
+    if (size(estimates) /= 1) error stop 'operation_lagrangian: a discretization on one manifold reads one estimate'
+    select type (to)
+    class is (discretization)
+       allocate(value(size(estimates(1) % value, 1), to % manifold % num_unknowns), source=0.0_dp)
+       names = to % manifold % unknown_name(1:to % manifold % num_unknowns)
+       ! a tuple of the estimate's values alone, at this rule's offsets
+       allocate(tuple(this % rule % num_components()), stored(this % rule % num_components()))
+       stored = .false.
+       do u = 1, this % manifold % num_unknowns
+          stored(this % rule % offset_of_field(u) + 1) = .true.
+       end do
+       do f = 1, to % manifold % num_unknowns
+          g = this % field_named(names(f))
+          r = findloc(by % name, names(f), dim=1)
+          do k = 1, this % points % num_instants()
+             do c = 1, this % points % num_cells()
+                p = this % points % point_of(k, c)
+                if (g /= 0) then
+                   value(to % points % point_of(k, c), f) = estimates(1) % value(p, g)
+                else
+                   tuple = 0.0_dp
+                   do u = 1, this % manifold % num_unknowns
+                      tuple(this % rule % offset_of_field(u) + 1) = estimates(1) % value(p, u)
+                   end do
+                   restricted_value = by(r) % field % on_tuple(tuple, this % rule, this % points % position(p), &
+                        & this % points % expansion % values(), stored)
+                   value(to % points % point_of(k, c), f) = restricted_value(1)
+                end if
+             end do
+          end do
+       end do
+       allocate(restricted(1))
+       restricted(1) = discrete_field(to % points, value, names)
+    end select
+
+  end subroutine march_estimates_restricted
+
+  !===================================================================!
+  ! Writes block b's history from this discretization's state into a
+  ! predictor's: at each instant before the block's first own instant,
+  ! each field the predictor names, from the field of the same name
+  !
+  !      this state   ... t_(a-1) t_a | own instants
+  !                         |      |
+  !      predictor    ... t_(a-1) t_a | own instants, its solve
+  !===================================================================!
+
+  subroutine march_history_restricted(this, b, state, to, onto, by)
+
+    class(discretization)     , intent(in)    :: this
+    integer                   , intent(in)    :: b
+    class(march_state)        , intent(in)    :: state
+    class(minimand)           , intent(in)    :: to
+    class(march_state)        , intent(inout) :: onto
+    type(restriction)         , intent(inout) :: by(:)
+
+    type(continuous_field) :: t, jet
+    integer :: first, last, depth, f, g, w, o, p, r, k, c, d
+
+    if (.not. this % with_chain) return
+    call this % block_extent(b, first, last, depth)
+    if (depth == 0) return
+    select type (to)
+    class is (discretization)
+       select type (state)
+       type is (chain_state)
+          select type (onto)
+          type is (chain_state)
+             do f = 1, to % manifold % num_unknowns
+                g = this % field_named(to % manifold % unknown_name(f))
+                w = to % field_width(f)
+                p = to % rule % offset_of_field(f)
+                if (g /= 0) then
+                   o = this % rule % offset_of_field(g)
+                   onto % tuple(p + 1:p + w, :, first:first + depth - 1, 0) = &
+                        & state % tuple(o + 1:o + w, :, first:first + depth - 1, 0)
+                   cycle
+                end if
+                ! the restriction and its derivatives along time, prepared
+                ! on this tuple at the first block, at each instant of the
+                ! history and each cell
+                r = findloc(by % name, to % manifold % unknown_name(f), dim=1)
+                if (.not. allocated(by(r) % jet)) then
+                   t = this % manifold % coordinate('t')
+                   allocate(by(r) % jet(w))
+                   jet = by(r) % field
+                   do d = 1, w
+                      if (d > 1) jet = jet % derivative([t])
+                      by(r) % jet(d) = jet % prepared_on(this % rule)
+                   end do
+                end if
+                do k = first, first + depth - 1
+                   do c = 1, size(state % tuple, 2)
+                      do d = 1, w
+                         onto % tuple(p + d, c, k, 0) = by(r) % jet(d) % value(state % tuple(:, c, k, 0), &
+                              & this % points % position(this % points % point_of(k, c)), &
+                              & this % points % expansion % values())
+                      end do
+                   end do
+                end do
+             end do
+          end select
+       end select
+    end select
+
+  end subroutine march_history_restricted
+
+  !===================================================================!
+  ! Writes this predictor's solution at block b into the state of the
+  ! discretization it predicts: at each own instant of the block and
+  ! each stage of its steps, each field the predictor names, into the
+  ! field of the same name, and each field a prolongation states, its
+  ! value and its derivatives along time evaluated on the predictor's
+  ! components there. The components written are marked, so that the
+  ! block's estimate is begun from them, and its other components as
+  ! without a predictor (march_block_system).
+  !
+  !      predictor    t_a | own instants and stages: c, c'
+  !                         |  by name, and x1 = c - d, x1' = c'
+  !      this state   t_a | own instants and stages: x1, x1'
+  !===================================================================!
+
+  subroutine march_solution_prolonged(this, b, state, to, onto, by)
+
+    class(discretization)     , intent(in)    :: this
+    integer                   , intent(in)    :: b
+    class(march_state)        , intent(in)    :: state
+    class(minimand)           , intent(in)    :: to
+    class(march_state)        , intent(inout) :: onto
+    type(prolongation)        , intent(inout) :: by(:)
+
+    type(continuous_field) :: t, jet
+    real(dp), allocatable  :: position(:), derivatives(:)
+    integer :: first, last, depth, f, g, w, o, p, ns, r, d, k, c, s, j
+
+    select type (to)
+    class is (discretization)
+       select type (state)
+       type is (chain_state)
+          select type (onto)
+          type is (chain_state)
+             allocate(onto % predicted_slots(size(onto % tuple, 1)), source=.false.)
+             onto % num_spanned = 0
+             if (to % with_chain) then
+                call to % block_extent(b, first, last, depth)
+             else
+                first = 1
+                last  = to % points % num_instants()
+                depth = 0
+             end if
+             ns = min(size(onto % stages, 3), size(state % stages, 3))
+             do f = 1, this % manifold % num_unknowns
+                g = to % field_named(this % manifold % unknown_name(f))
+                if (g == 0) cycle
+                w = this % field_width(f)
+                p = this % rule % offset_of_field(f)
+                o = to % rule % offset_of_field(g)
+                onto % predicted_slots(o + 1:o + w) = .true.
+                onto % tuple(o + 1:o + w, :, first + depth:last, 0) = state % tuple(p + 1:p + w, :, first + depth:last, 0)
+                do k = first + depth, last
+                   do c = 1, size(state % tuple, 2)
+                      do d = 1, w
+                         call spanned_entry(onto, [0, k, c, o + d, p + d], 1.0_dp)
+                      end do
+                   end do
+                end do
+                if (to % with_chain .and. last > first + max(1, depth) - 1) then
+                   onto % stages(o + 1:o + w, :, 1:ns, first + max(1, depth):last, 0) = &
+                        & state % stages(p + 1:p + w, :, 1:ns, first + max(1, depth):last, 0)
+                   do k = first + max(1, depth), last
+                      do s = 1, min(ns, this % schemes % scheme(b) % num_stages())
+                         do c = 1, size(state % stages, 2)
+                            do d = 1, w
+                               call spanned_entry(onto, [s, k, c, o + d, p + d], 1.0_dp)
+                            end do
+                         end do
+                      end do
+                   end do
+                end if
+             end do
+             ! each prolongation and its derivatives along time, at each
+             ! own instant and stage and each cell
+             if (size(by) > 0) t = this % manifold % coordinate('t')
+             do r = 1, size(by)
+                g = to % field_named(by(r) % name)
+                w = to % field_width(g)
+                o = to % rule % offset_of_field(g)
+                onto % predicted_slots(o + 1:o + w) = .true.
+                ! prepared on the predictor's tuple at the first block
+                if (.not. allocated(by(r) % jet)) then
+                   allocate(by(r) % jet(w))
+                   jet = by(r) % field
+                   do d = 1, w
+                      if (d > 1) jet = jet % derivative([t])
+                      by(r) % jet(d) = jet % prepared_on(this % rule)
+                   end do
+                end if
+                do k = first + depth, last
+                   do c = 1, size(state % tuple, 2)
+                      do d = 1, w
+                         onto % tuple(o + d, c, k, 0) = by(r) % jet(d) % value(state % tuple(:, c, k, 0), &
+                              & this % points % position(this % points % point_of(k, c)), &
+                              & this % points % expansion % values(), derivatives)
+                         do j = 1, size(derivatives)
+                            call spanned_entry(onto, [0, k, c, o + d, by(r) % jet(d) % slot(j - 1)], derivatives(j))
+                         end do
+                      end do
+                   end do
+                end do
+                if (.not. (to % with_chain .and. last > first + max(1, depth) - 1)) cycle
+                ! a stage at its own time, the step's start plus its
+                ! abscissa times the step; a multistep family has none
+                do k = first + max(1, depth), last
+                   do s = 1, min(ns, this % schemes % scheme(b) % num_stages())
+                      do c = 1, size(state % stages, 2)
+                         position = this % points % position(this % points % point_of(k - 1, c))
+                         position(1) = this % points % instant(k - 1) &
+                              & + this % schemes % scheme(b) % stage_abscissa(s) * this % points % step(k)
+                         do d = 1, w
+                            onto % stages(o + d, c, s, k, 0) = by(r) % jet(d) % value(state % stages(:, c, s, k, 0), &
+                                 & position, this % points % expansion % values(), derivatives)
+                            do j = 1, size(derivatives)
+                               call spanned_entry(onto, [s, k, c, o + d, by(r) % jet(d) % slot(j - 1)], derivatives(j))
+                            end do
+                         end do
+                      end do
+                   end do
+                end do
+             end do
+          end select
+       end select
+    end select
+
+  end subroutine march_solution_prolonged
+
+  !===================================================================!
+  ! Appends an entry of the coarse space a predictor's solution spans:
+  ! at (stage, instant, cell, component written, predictor's component),
+  ! the weight, the derivative of the one by the other
+  !===================================================================!
+
+  pure subroutine spanned_entry(onto, at, weight)
+
+    type(chain_state), intent(inout) :: onto
+    integer          , intent(in)    :: at(5)
+    real(dp)         , intent(in)    :: weight
+
+    integer , allocatable :: grown_at(:,:)
+    real(dp), allocatable :: grown_weight(:)
+
+    if (.not. allocated(onto % spanned_at)) allocate(onto % spanned_at(5, 64), onto % spanned_weight(64))
+    if (onto % num_spanned == size(onto % spanned_weight)) then
+       allocate(grown_at(5, 2 * size(onto % spanned_weight)), grown_weight(2 * size(onto % spanned_weight)))
+       grown_at(:, 1:onto % num_spanned) = onto % spanned_at(:, 1:onto % num_spanned)
+       grown_weight(1:onto % num_spanned) = onto % spanned_weight(1:onto % num_spanned)
+       call move_alloc(grown_at, onto % spanned_at)
+       call move_alloc(grown_weight, onto % spanned_weight)
+    end if
+    onto % num_spanned = onto % num_spanned + 1
+    onto % spanned_at(:, onto % num_spanned) = at
+    onto % spanned_weight(onto % num_spanned) = weight
+
+  end subroutine spanned_entry
+
+  !===================================================================!
+  ! Returns the coarse space of block b's unknowns that the predictor's
+  ! solution spans: the derivatives of the components it wrote, each a
+  ! row of the block's unknowns, by the predictor's components, each a
+  ! column of the unknowns of the predictor's block, from, at the same
+  ! instant or stage and cell (march_solution_prolonged). Invalid
+  ! input: a state the predictor's solution was not prolonged onto.
+  !
+  !      rows      blk  % tuple_at(moment, cell) + component written
+  !      columns   from % tuple_at(moment, cell) + predictor's component
+  !===================================================================!
+
+  subroutine march_coarse_space(this, b, state, blk, from, space)
+
+    class(discretization), intent(in)    :: this
+    integer              , intent(in)    :: b
+    class(march_state)   , intent(inout) :: state
+    type(chain_block)    , intent(in)    :: blk, from
+    type(coarse_space)   , intent(out)   :: space
+
+    integer, allocatable :: rows(:), columns(:)
+    logical, allocatable :: entered(:)
+    integer              :: first, last, depth, e, s, k, c, m, mp
+
+    select type (state)
+    type is (chain_state)
+       if (this % with_chain) then
+          call this % block_extent(b, first, last, depth)
+       else
+          first = 1
+          last  = this % points % num_instants()
+          depth = 0
+       end if
+       allocate(rows(state % num_spanned), columns(state % num_spanned), entered(state % num_spanned))
+       do e = 1, state % num_spanned
+          s = state % spanned_at(1, e)
+          k = state % spanned_at(2, e)
+          c = state % spanned_at(3, e)
+          entered(e) = .true.
+          if (s == 0) then
+             m  = blk % instant_moment(k - first + 1)
+             mp = from % instant_moment(k - first + 1)
+          else
+             m  = blk % stage_moment(k - first, s)
+             mp = from % stage_moment(k - first, s)
+             ! the last stage of a family whose last stage is the
+             ! instant, one moment, entered once, at the instant
+             entered(e) = m /= blk % instant_moment(k - first + 1)
+          end if
+          rows(e)    = blk % tuple_at(m, c) + state % spanned_at(4, e)
+          columns(e) = from % tuple_at(mp, c) + state % spanned_at(5, e)
+       end do
+       space = coarse_space(pack(rows, entered), pack(columns, entered), &
+            & pack(state % spanned_weight(1:state % num_spanned), entered))
+       state % num_spanned = 0
+    class default
+       error stop 'operation_lagrangian: a coarse space is spanned on the state of a chain'
+    end select
+
+  end subroutine march_coarse_space
+
+  !===================================================================!
+  ! Returns the unknown of a discretization named name, zero where it
+  ! names none
+  !===================================================================!
+
+  pure integer function field_named(this, name) result(f)
+
+    class(discretization), intent(in) :: this
+    character(len=*)     , intent(in) :: name
+
+    integer :: g
+
+    f = 0
+    do g = 1, this % manifold % num_unknowns
+       if (trim(this % manifold % unknown_name(g)) == trim(name)) then
+          f = g
+          return
+       end if
+    end do
+
+  end function field_named
+
+  !===================================================================!
+  ! Returns the components of unknown f in a discretization's tuple:
+  ! from its offset to the next field's, or to the tuple's end
+  !===================================================================!
+
+  pure integer function field_width(this, f) result(w)
+
+    class(discretization), intent(in) :: this
+    integer              , intent(in) :: f
+
+    integer :: g, next
+
+    next = this % rule % num_components()
+    do g = 1, this % manifold % num_unknowns
+       if (this % rule % offset_of_field(g) > this % rule % offset_of_field(f)) &
+            & next = min(next, this % rule % offset_of_field(g))
+    end do
+    w = next - this % rule % offset_of_field(f)
+
+  end function field_width
 
   !===================================================================!
   ! Returns whether the equations are paired with their multiplier

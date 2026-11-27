@@ -2739,6 +2739,23 @@ let mineGen = -1;
 let mcp = null, connState = 'checking', connError = '', machine = null, mine = null, timer = null, starting = false, lastEvent = '', INSTALLED = '';
 const sent = {};
 const call = (tool, input) => mcp.callTool(SERVER, tool, input, { cache: false }).then(r => r.payload);
+// the entries this page fixes: it flies tier A alone: the entry bodies is fixed at one
+const FIXED = ['bodies'];
+// The program's own setup, read from the service on load, replaces the page's copy of it. A value still at the
+// copy's default follows the program's default, so that a default changed in the program reaches the page; a
+// value the reader chose is kept. An entry this page fixes keeps the page's own statement of it.
+function adoptDeclaration(d) {
+  const copy = new Map(DECL.entries.map(e => [e.name, e]));
+  d.entries = d.entries.map(e => FIXED.includes(e.name) && copy.has(e.name) ? copy.get(e.name) : e);
+  d.entries.forEach(e => {
+    const c = copy.get(e.name);
+    if (c && !FIXED.includes(e.name) && same(values[e.name], c.default) && !same(c.default, e.default)) values[e.name] = clone(e.default);
+  });
+  DECL = d; INSTALLED = d.installed || '';
+  FIXED.forEach(name => { const e = copy.get(name); if (e) values[name] = clone(e.default); });
+  // an entry the program has declared since the page was written takes its default
+  DECL.entries.forEach(e => { if (values[e.name] === undefined) values[e.name] = clone(e.default); });
+}
 function chip(id, cls, name, text) { byId(id).innerHTML = `<span class="dot ${cls}"></span><b>${name}</b> ${esc(text)}`; }
 function failure(e) {
   const code = e && e.code, block = e && e.result && Array.isArray(e.result.content) && e.result.content[0];
@@ -3180,13 +3197,8 @@ window.addEventListener('load', () => typeset(document));
   try {
     const d = await call('program_setup', { program: PROGRAM });
     if (d && Array.isArray(d.entries)) {
-      DECL = d; INSTALLED = d.installed || '';
-        if (values.trim === 'yes') values.trim = 'attitude';
-      // this page flies tier A alone: the entry bodies is fixed at one
-      DECL.entries.forEach(e => { if (e.name === 'bodies') { e.choices = ['one']; e.default = 'one'; } });
-      values.bodies = 'one';
-      // an entry the program has declared since the page was written takes its default; text now accepted becomes a value
-      DECL.entries.forEach(e => { if (values[e.name] === undefined) values[e.name] = clone(e.default); });
+      if (values.trim === 'yes') values.trim = 'attitude';
+      adoptDeclaration(d);
       reconcileRaw();
     }
     connState = 'ok'; chip('chip-conn', 'ok', 'Connector', 'available');

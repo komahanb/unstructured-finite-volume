@@ -137,7 +137,10 @@
 ! relative to the bus) and its solution prolonged onto them (each
 ! part's place, velocity and acceleration from the whole's motion and
 ! the part's offset, each wheel's attitude the bus's times its
-! relative attitude). The tolerance of a predicted block is relative
+! relative attitude). The parts' residual composes the lumped
+! spacecraft's, its coarser tier, through its constructor, so that one
+! discretization forms both on the same instants and chain, and the
+! minimizer is stated no predictor. The tolerance of a predicted block is relative
 ! to the residual of the start its history would have given, and the
 ! lumped spacecraft is solved to 1e-6 of its own first residual. Over
 ! 7800 s at 60 s, untrimmed at 210 km: one Newton step a block against
@@ -239,7 +242,6 @@ program satellite_dynamics
   type(continuous_field)      :: designs(3), pitching(3), objective, pi_trim, torques(3)
   type(continuous_residual)   :: trimming
   ! the lumped spacecraft, the predictor of each block among rigid parts
-  type(continuous_manifold)   :: lumped, dlumped
   type(continuous_residual)   :: lumped_spacecraft
   type(restriction), allocatable :: restrictions(:)
   type(prolongation), allocatable :: prolongations(:)
@@ -618,7 +620,15 @@ program satellite_dynamics
      ! where the setup asks
      predicted = size(craft % wheels) > 0 .and. craft % bodies == RIGID_PARTS .and. &
           &      setup % word('prediction') == 'lumped'
-     if (predicted) call lumped_prediction(lumped_spacecraft, restrictions, prolongations)
+     ! the parts' residual composing the lumped spacecraft's, its coarser
+     ! tier, through its constructor: discretized with it on its instants
+     ! and chain, and each block begun from the lumped spacecraft's
+     ! solution there
+     if (predicted) then
+        call lumped_prediction(lumped_spacecraft, restrictions, prolongations)
+        residual = continuous_residual(of=residual, coarser=lumped_spacecraft, restrictions=restrictions, &
+             &                         prolongations=prolongations)
+     end if
 
      ! the planet's and the spacecraft's records
      if (j == 1) then
@@ -671,12 +681,8 @@ program satellite_dynamics
              ! start it gives the parts is as near at 1e-6 as at 1e-12
              ! (their first residual 7.4e-2 against 7.2e-2), and in three
              ! steps a block rather than seven
-             associate (P_h => lumped_spacecraft % discretize(lumped % discretize(time=points(mf)), &
-                  &                                           time=families % extension(mf)))
-               M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
-                    & predictor=P_h, predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-6_dp, &
-                    & chord=.true.), restrictions=restrictions, prolongations=prolongations)
-             end associate
+             M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
+                  & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-6_dp, chord=.true.))
           else
              M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.))
           end if
@@ -1190,6 +1196,7 @@ contains
     type(restriction) , allocatable, intent(out) :: by(:)
     type(prolongation), allocatable, intent(out) :: onto(:)
     type(spacecraft)            :: lumped_craft
+    type(continuous_manifold)   :: lumped, dlumped
     type(energy_supply)         :: its_supply
     type(mechanism)             :: whole
     type(rigid_body)            :: c, none(3)

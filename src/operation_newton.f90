@@ -103,11 +103,24 @@
 ! The Halley correction is of the jacobian at the iterate, and is not
 ! taken with it.
 !
-! At the rounding of the residual. The tolerance is relative to the
-! residual the iteration began at. An iterate already near the
-! solution, the solution at the instant before in a march, begins at a
-! residual so small that a reduction by the tolerance lies below the
-! rounding of the residual's own evaluation, and no step reaches it.
+! The tolerance is balanced, neither relative nor absolute: measured
+! against the residual the iteration began at and the scale of the
+! terms the residual sums together,
+!
+!      |F| <= tol (|F_0| + || |J| |x| + |rhs| ||)
+!
+! A start far from the solution is reduced by the tolerance; a start
+! near it, the solution at the instant before in a march or a coarse
+! tier's prolonged, is resolved to the tolerance's digits of its own
+! terms, rather than reduced from a residual already small. The scale
+! is of the jacobian the step solved against, explicit and of one
+! component at each unknown, and zero otherwise, where the tolerance
+! is relative.
+!
+! At the rounding of the residual. A relative tolerance alone, or a
+! tolerance below the digits of the terms, lies below the rounding of
+! the residual's own evaluation where the iterate begins near the
+! solution, and no step reaches it.
 !
 !      |F|
 !       | *
@@ -189,7 +202,7 @@ module operation_newton
   use util_precision         , only : dp, half_digits
   use operation_minimizer    , only : minimizer, restrict, solve_result, SOLVE_INNER_FAILED, SOLVE_CONVERGED
   use operation_minimizer    , only : coarse_space
-  use operation_minimizer    , only : SOLVE_EXHAUSTED, SOLVE_STAGNATED
+  use operation_minimizer    , only : SOLVE_EXHAUSTED, SOLVE_STAGNATED, balanced
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use operation_stencil      , only : stencil
   use relation_correspondence, only : many_to_one
@@ -244,9 +257,32 @@ module operation_newton
      ! on this order
      integer :: higher_order_jacobian_product = 1
 
+     ! The jacobian the inner minimizer was last stated with, by its
+     ! entries, and whether the next solve begins against it: a solve
+     ! of rows of as many unknowns as the solve before it, one step of
+     ! a march later, whose first step solves against the factors of
+     ! its inner minimizer rather than forming them again (reused)
+     logical               :: jacobian_reused = .false.
+     integer , allocatable :: jacobian_rows(:), jacobian_columns(:)
+     real(dp), allocatable :: jacobian_weights(:)
      ! The chord method: the jacobian of the first step for the steps
-     ! after it, formed again after a step the line search shortens
+     ! after it, formed again after a step the line search shortens;
+     ! across blocks, the jacobian last formed by the solve of the block
+     ! before for the first step of the next, of as many unknowns, by
+     ! default where it measured fastest, the march of the rotor of four
+     ! beams by splines in 12 steps 2.8 s where it took 3.2 s
      logical :: chord = .false.
+     logical :: chord_across_blocks = .true.
+     ! With the chord method, its jacobian formed again after a step
+     ! against it that does not halve the residual, at any residual
+     ! (solve, slowed), by default as the safeguard of the reuse across
+     ! blocks: a block whose rows the reused jacobian does not contract
+     ! forms its own at its second step. On the march of the rotor of
+     ! four beams by splines in 12 steps, both by default 2.8 s; across
+     ! blocks without it 3.5 s, 244 Newton steps where it took 138;
+     ! within each block alone 3.2 s with it or without, 163 steps
+     ! against 194
+     logical :: chord_halving = .true.
 
      ! The minimizer of each step's linear system
      class(minimizer), allocatable :: inner
@@ -258,11 +294,12 @@ module operation_newton
      procedure :: spanned         => newton_spanned
      procedure :: bind_account    => newton_bind_account
      procedure :: storage_entries => newton_storage_entries
+     procedure :: reads_products  => newton_reads_products
      procedure :: solve
 
      procedure, private, non_overridable :: print_short
      procedure, private, non_overridable :: reported
-     procedure, private, non_overridable :: rounding_of_terms
+     procedure, private, non_overridable :: scale_of_terms
      procedure, private, non_overridable :: halley_correction
   end type newton
 
@@ -332,6 +369,15 @@ contains
 
   end function newton_storage_entries
 
+  ! Newton reads no product of its statement: it evaluates the residual
+  ! and passes the jacobian's system to its inner minimizer
+  logical function newton_reads_products(this)
+    class(newton), intent(in) :: this
+    associate (unused => this)
+    end associate
+    newton_reads_products = .false.
+  end function newton_reads_products
+
   !===================================================================!
   ! Drives action(q) toward rhs from the given q: Newton's iteration,
   ! each step's linear system passed to the inner minimizer, the step
@@ -351,6 +397,7 @@ contains
     integer           , allocatable :: rows(:), columns(:)
     real(dp)          , allocatable :: weights(:)
     logical                         :: jacobian_defined, failed, decreased, forming, at_rounding, formed_at_start
+    logical                         :: at_iterate, slowed, reused
     real(dp)          , allocatable :: residual(:), y(:), dq(:)
     real(dp)                        :: linear_achieved, initial, factor, previous, step_norm, full_step, level
     integer                         :: nonzeros
@@ -378,6 +425,17 @@ contains
     linearized = jacobian_of(this % action, this % action % argument(1))
     jacobian_defined = .false.
     nonzeros = 0
+    ! a reused jacobian: its entries, for the scale of the terms, and
+    ! its factors in the inner minimizer, for the first step
+    reused = this % chord .and. this % jacobian_reused .and. allocated(this % jacobian_weights)
+    this % jacobian_reused = .false.
+    if (reused) then
+       rows             = this % jacobian_rows
+       columns          = this % jacobian_columns
+       weights          = this % jacobian_weights
+       jacobian_defined = .true.
+       nonzeros         = size(rows)
+    end if
     if (allocated(this % measure)) then
        if (.not. this % measure % informed(size(residual))) then
           call jacobian_formed()
@@ -386,6 +444,8 @@ contains
     end if
     achieved = this % measured(residual)
     initial  = achieved
+    ! the scale of the terms, unmeasured before a jacobian of this solve
+    this % scale = 0.0_dp
     if (verbosity >= 1) then
        print '(a)', ' step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian' // &
             & '  factorised  halley   cycles          |r|     |r|/|r0|  linear solve'
@@ -395,17 +455,22 @@ contains
     if (this % terminated(achieved, 0)) return
 
     factor   = 1.0_dp
+    slowed   = .false.
 
     do it = 1, this % max_iterations
 
        call this % record_event(primal_loops)
 
        ! The jacobian is formed at this step: at every step, and under
-       ! the chord method at the first and after a step the line search
-       ! shortened; otherwise the inner minimizer solves the system it
-       ! was stated with
-       forming = .not. this % chord .or. it == 1 .or. factor < 1.0_dp
+       ! the chord method at the first, unless the solve reuses the
+       ! jacobian of the solve before it, and after a step the line
+       ! search shortened, or after a step that slowed; otherwise the
+       ! inner minimizer solves the system it was stated with. The
+       ! jacobian is at the iterate where formed at this step's own iterate
+       forming = .not. this % chord .or. it == 1 .or. factor < 1.0_dp .or. slowed
        if (it == 1 .and. formed_at_start) forming = .false.
+       if (it == 1 .and. reused) forming = .false.
+       at_iterate = forming .or. (it == 1 .and. .not. reused)
 
        if (forming) call jacobian_formed()
        dq = 0.0_dp
@@ -499,10 +564,53 @@ contains
        ! iterate before the step is the solution: converged, whatever
        ! the residual the iteration began at. Every image takes the same
        ! decision, each norm a reduction over the images taken by all
+       ! At the rounding of the residual where a step slows: a residual
+       ! already below half the digits of the first, which the step does
+       ! not halve. Newton's step from a jacobian formed at its own
+       ! iterate, explicit and solved directly, gains digits
+       ! quadratically there; a step an iterative inner minimizer solves
+       ! to its own tolerance may contract by less above the rounding,
+       ! and goes on. One exact step that gains less than half reads the
+       ! rounding of the residual's evaluation rather than its error:
+       ! converged, at the better of the iterates before and after the
+       ! step. A step under the chord method that
+       ! slows is solved again against the jacobian formed at its
+       ! iterate before the iteration ends: a chord step that slows may
+       ! still move the iterate by more than its rounding
+       !
+       !      |F_k| <= sqrt(eps) |F_0|  and  |F_k+1| > |F_k| / 2
+       !      jacobian at iterate  converged
+       !      chord jacobian       the next step forms the jacobian
+       !
+       ! Where chord_halving, a step against a jacobian of an earlier
+       ! iterate, the chord's or a reused one, that does not halve the
+       ! residual slows at any residual: its jacobian no longer contracts
+       ! the residual as a jacobian at the iterate would, and the next
+       ! step forms one
+       !
+       !      |F_k+1| > |F_k| / 2, jacobian not of this step's iterate
+       !                           the next step forms the jacobian
+       slowed = achieved > 0.5_dp * previous .and. (previous <= half_digits * initial .or. &
+            & (this % chord_halving .and. .not. at_iterate))
+       if (slowed .and. at_iterate .and. jacobian_defined .and. .not. iterates(this % inner)) then
+          if (.not. decreased) then
+             x        = x - dq
+             achieved = previous
+          end if
+          call this % record_result(achieved, it, SOLVE_CONVERGED)
+          return
+       end if
+       ! The scale of the terms the residual sums, against which and the
+       ! residual begun at the tolerance is balanced, measured with the
+       ! jacobian the step solved against
+       this % scale = 0.0_dp
+       if (jacobian_defined .and. this % num_components == 1) then
+          this % scale = this % scale_of_terms(rows, columns, weights, x, rhs)
+       end if
        if (.not. decreased) then
           at_rounding = full_step <= half_digits * this % norm(x)
           if (jacobian_defined .and. this % num_components == 1) then
-             level       = this % rounding_of_terms(rows, columns, weights, x, rhs)
+             level       = epsilon(1.0_dp) * this % scale
              at_rounding = at_rounding .or. previous <= level
           end if
           if (at_rounding) then
@@ -576,6 +684,11 @@ contains
       end if
       if (jacobian_defined .and. allocated(this % measure)) &
            & call this % measure % linearized(rows, columns, weights, size(residual))
+      if (jacobian_defined .and. this % chord) then
+         this % jacobian_rows    = rows
+         this % jacobian_columns = columns
+         this % jacobian_weights = weights
+      end if
 
     end subroutine jacobian_formed
 
@@ -703,19 +816,21 @@ contains
   end subroutine reported
 
   !===================================================================!
-  ! Returns epsilon times the norm of the magnitudes of the terms each
-  ! row of F = J x + c - rhs sums, (|J| |x| + |rhs|)_i, the jacobian
-  ! by its entries (rows(k), columns(k), weights(k)); a constant c of
-  ! the action, which J does not read, is left out, so that the level
-  ! is the rounding of the terms J reads and no higher. The norm is the
+  ! Returns the norm of the magnitudes of the terms each row of
+  ! F = J x + c - rhs sums, (|J| |x| + |rhs|)_i, the jacobian by its
+  ! entries (rows(k), columns(k), weights(k)); a constant c of the
+  ! action, which J does not read, is left out, so that the scale is
+  ! that of the terms J reads and no higher. The norm is the
   ! minimizer's, over the images the norm of each image's own rows.
+  ! Epsilon times it is the rounding of the residual; the tolerance
+  ! times it the part of a balanced tolerance the start does not set.
   !
   !      row i    J_i1 x_1  +  J_i2 x_2  +  ...  -  rhs_i  =  F_i
   !      terms   |J_i1 x_1| + |J_i2 x_2| +  ...  + |rhs_i|
-  !      level    epsilon || terms ||
+  !      scale    || terms ||
   !===================================================================!
 
-  real(dp) function rounding_of_terms(this, rows, columns, weights, x, rhs) result(level)
+  real(dp) function scale_of_terms(this, rows, columns, weights, x, rhs) result(magnitude)
 
     class(newton), intent(in) :: this
     integer      , intent(in) :: rows(:), columns(:)
@@ -729,9 +844,9 @@ contains
     by_column = many_to_one(of=columns, from=size(columns), to=size(x))
     by_row    = many_to_one(of=rows, from=size(rows), to=size(rhs))
     call by_row % product(along=by_column, weights=abs(weights), x=abs(x), into=terms, adding=.true.)
-    level = epsilon(1.0_dp) * this % measured(terms)
+    magnitude = this % measured(terms)
 
-  end function rounding_of_terms
+  end function scale_of_terms
 
   !===================================================================!
   ! Adds delta_2, ..., delta_p to the Newton step delta already solved,
@@ -830,19 +945,27 @@ contains
 
   !===================================================================!
   ! Creates a newton over its inner minimizer, to the tolerance, by the
-  ! chord method where chord
+  ! chord method where chord, its jacobian formed again after a step
+  ! that does not halve the residual where chord_halving, and across
+  ! the blocks of a march where chord_across_blocks, both by default;
+  ! its tolerance balanced, measured
+  ! against the residual begun at and the scale of the residual's terms
+  ! together, neither the start alone nor the residual alone
   !===================================================================!
 
-  function newton_of(inner, tolerance, chord) result(this)
+  function newton_of(inner, tolerance, chord, chord_across_blocks, chord_halving) result(this)
 
     class(minimizer), intent(in)           :: inner
     real(dp)        , intent(in), optional :: tolerance
-    logical         , intent(in), optional :: chord
+    logical         , intent(in), optional :: chord, chord_across_blocks, chord_halving
     type(newton)                           :: this
 
     allocate(this % inner, source=inner)
-    if (present(tolerance)) this % tolerance = tolerance
-    if (present(chord))     this % chord     = chord
+    this % criterion = balanced
+    if (present(tolerance))           this % tolerance           = tolerance
+    if (present(chord))               this % chord               = chord
+    if (present(chord_across_blocks)) this % chord_across_blocks = chord_across_blocks
+    if (present(chord_halving))       this % chord_halving       = chord_halving
 
   end function newton_of
 

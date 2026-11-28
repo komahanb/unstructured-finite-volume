@@ -57,7 +57,7 @@ module operation_minimization
 
   use util_precision             , only : dp
   use util_verbosity             , only : verbosity, set_verbosity
-  use operation_minimizer        , only : minimizer, solve_result, coarse_space, iterate_observer
+  use operation_minimizer        , only : minimizer, solve_result, coarse_space, iterate_observer, balanced
   use operation_newton           , only : newton
   use operation_dense_direct     , only : dense_direct
   use operation_elimination      , only : elimination
@@ -646,6 +646,7 @@ contains
     if (allocated(this % block)) then
        this % march = driver(this % block, over)
     else
+       plain % criterion = balanced
        this % march = driver(plain, over)
     end if
 
@@ -675,6 +676,9 @@ contains
     type(predicted_tier), allocatable :: tiers(:)
     type(chain_block)               :: blk
     class(minimizer)  , allocatable :: system
+    ! the solver of the block before, with the factors of the last
+    ! jacobian it formed
+    class(minimizer)  , allocatable :: preceding
     type(exchange)                  :: part
     character(len=:)  , allocatable :: label
     integer           , allocatable :: order(:), columns(:,:)
@@ -772,7 +776,7 @@ contains
           call data % spanning(b, march, blk, tiers(1) % blk, space)
           call this % block_solved(data, blk, met, reference, space, observer)
        else
-          call this % block_solved(data, blk, met, observer=observer)
+          call this % block_solved(data, blk, met, observer=observer, preceding=preceding)
        end if
        if (.not. met) then
           if (present(converged)) then
@@ -997,10 +1001,11 @@ contains
   !===================================================================!
   ! Solves the rows of a block by the minimizer of the block, from the
   ! estimate of the block. The minimizer is the one stated, or the
-  ! default of the rows.
+  ! default of the rows; preceding, the solver of the block before,
+  ! reused where it solves as many unknowns (system_solution).
   !===================================================================!
 
-  subroutine block_solved(this, data, blk, converged, reference, spanned, observer)
+  subroutine block_solved(this, data, blk, converged, reference, spanned, observer, preceding)
 
     class(discrete_minimizer), intent(in)           :: this
     class(minimand)          , intent(in)           :: data
@@ -1009,6 +1014,7 @@ contains
     real(dp)                 , intent(in), optional :: reference(:)
     type(coarse_space)       , intent(in), optional :: spanned
     class(iterate_observer)  , intent(in), optional, allocatable :: observer
+    class(minimizer), allocatable, intent(inout), optional :: preceding
 
     class(minimizer), allocatable :: M_b
 
@@ -1019,7 +1025,7 @@ contains
        if (allocated(observer)) allocate(M_b % observer, source=observer)
     end if
     call system_solution(M_b, blk % rows, data % facts(), blk % design, blk % q, converged, &
-         & owners=data % unknown_owners(blk))
+         & owners=data % unknown_owners(blk), preceding=preceding)
 
   end subroutine block_solved
 
@@ -1370,9 +1376,23 @@ contains
   !
   !      q (whole) --restriction--> local --solve--> local --assembled--> q
   !      design    --restricted---> the part's design
+  !
+  ! preceding present, the solver of the system before, which this
+  ! solver replaces on return: a chord Newton of M_b's kind, across
+  ! blocks (operation_newton, chord_across_blocks), that solved
+  ! as many unknowns whole, one step of a march before, solves this
+  ! system from the factors of the jacobian it last formed, and forms
+  ! another where a step against them does not halve the residual
+  ! (operation_newton); otherwise M_b over the part, as above. The
+  ! jacobian of a block changes by one step of the march from the
+  ! block before, and its factors contract the rows of the next block
+  ! as the chord method's contract the iterates of one block. Rows of
+  ! another pattern or family of as many unknowns are solved against
+  ! the factors too, and the halving re-forms the jacobian at their
+  ! first step that does not contract.
   !===================================================================!
 
-  subroutine system_solution(M_b, rows, facts, design, q, converged, owners, inputs)
+  subroutine system_solution(M_b, rows, facts, design, q, converged, owners, inputs, preceding)
 
     class(minimizer)               , intent(in)            :: M_b
     type(residual_operator)        , intent(in)            :: rows
@@ -1382,6 +1402,7 @@ contains
     logical                        , intent(out)           :: converged
     integer                        , intent(in) , optional :: owners(:)
     type(stored_field), allocatable, intent(out), optional :: inputs(:)
+    class(minimizer), allocatable, intent(inout), optional :: preceding
 
     class(minimizer), allocatable :: solver
     type(solve_result)            :: outcome
@@ -1391,17 +1412,58 @@ contains
     real(dp)                      :: achieved
 
     part = rows_exchange(M_b, rows, owners)
-    allocate(solver, source=parted(M_b, part))
-    sub  = rows % part_of(part)
-    call paired_with(solver, sub, facts)
-    solver % distribution = part
-    call stated(solver, sub, sub % part_design(part, design))
+    if (reuses(part)) then
+       call move_alloc(preceding, solver)
+       if (allocated(solver % observer)) deallocate(solver % observer)
+       if (allocated(M_b % observer)) allocate(solver % observer, source=M_b % observer)
+       select type (solver)
+       type is (newton)
+          solver % jacobian_reused = .true.
+       end select
+    else
+       allocate(solver, source=parted(M_b, part))
+    end if
+    ! the rows themselves where the part is the whole, not a copy
+    if (part % identity) then
+       call stated_on(rows)
+    else
+       sub = rows % part_of(part)
+       call stated_on(sub)
+    end if
     local = part % restriction(q)
     call solver % solve(spread(0.0_dp, 1, size(local)), local, achieved)
     q = part % assembled(local)
     outcome   = solver % result()
     converged = outcome % converged()
     if (present(inputs) .and. converged) call rows_evaluated(rows, design, q, y, inputs)
+    if (present(preceding)) call move_alloc(solver, preceding)
+
+  contains
+
+    ! whether the solver of the system before solves this one: a chord
+    ! Newton of M_b's kind across blocks, of as many unknowns, the part
+    ! the whole
+    logical function reuses(whole)
+      type(exchange), intent(in) :: whole
+      reuses = .false.
+      if (.not. present(preceding)) return
+      if (.not. allocated(preceding)) return
+      if (.not. whole % identity .or. .not. same_type_as(preceding, M_b)) return
+      if (preceding % num_unknowns /= rows % num_unknowns()) return
+      select type (preceding)
+      type is (newton)
+         reuses = preceding % chord .and. preceding % chord_across_blocks
+      end select
+    end function reuses
+
+    ! the solver paired with the part's rows and stated on them, the
+    ! part its distribution
+    subroutine stated_on(part_rows)
+      type(residual_operator), intent(in) :: part_rows
+      call paired_with(solver, part_rows, facts)
+      solver % distribution = part
+      call stated(solver, part_rows, part_rows % part_design(part, design))
+    end subroutine stated_on
 
   end subroutine system_solution
 

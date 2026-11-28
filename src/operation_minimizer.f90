@@ -70,6 +70,7 @@ module operation_minimizer
 
   integer, parameter, public :: relative = 1
   integer, parameter, public :: absolute = 2
+  integer, parameter, public :: balanced = 3
 
   integer, parameter, public :: by_count = 1
   integer, parameter, public :: by_rate  = 2
@@ -367,8 +368,20 @@ module operation_minimizer
      ! the criterion whenever the target is a reduction. absolute
      ! compares the imbalance itself, which is the criterion only when
      ! the number has a meaning of its own: a functional driven under a
-     ! stated value, and nothing else.
+     ! stated value, and nothing else. balanced measures it against the
+     ! two together, the imbalance begun at and the scale of the terms
+     ! the imbalance sums, so that neither a far start nor a near one
+     ! decides alone what the tolerance means:
+     !
+     !      relative     r <= tol r_0
+     !      absolute     r <= tol
+     !      balanced     r <= tol (r_0 + s)
      integer :: criterion = relative
+
+     ! The scale of the terms the imbalance sums, s = || |J| |x| + |b| ||
+     ! of a residual J x - b, which a balanced tolerance adds to the
+     ! imbalance begun at; zero where the minimizer has not measured it
+     real(dp) :: scale = 0.0_dp
 
      ! The residual a relative tolerance is measured against, where the
      ! iteration begins from a start better than its own: a block of a
@@ -445,6 +458,7 @@ module operation_minimizer
      procedure :: evaluate
      procedure :: matvec
      procedure :: imbalance
+     procedure :: reads_products
      procedure :: inner_product
      procedure :: norm
      procedure :: measured
@@ -818,7 +832,9 @@ contains
   !===================================================================!
   ! Returns whether the imbalance meets the tolerance. Relative divides
   ! by the imbalance the iteration began at, or by the reference where
-  ! one is stated; absolute does not divide at all. A criterion that is neither stops the program.
+  ! one is stated; absolute does not divide at all; balanced divides by
+  ! the imbalance begun at and the scale of the terms together. A
+  ! criterion that is none of these stops the program.
   !
   ! The relative test is taken on the exponents and the fractions, so
   ! that no product underflows and no ratio overflows:
@@ -866,8 +882,10 @@ contains
        end if
     case (absolute)
        criterion_met = imbalance <= this % tolerance
+    case (balanced)
+       criterion_met = imbalance <= this % tolerance * (began_at + this % scale)
     case default
-       write(message,'(a,i0)') 'minimizer: a tolerance must be measured relative or absolute; &
+       write(message,'(a,i0)') 'minimizer: a tolerance must be measured relative, absolute or balanced; &
             &this % criterion = ', this % criterion
        error stop trim(message)
     end select
@@ -1128,8 +1146,9 @@ contains
 
   !===================================================================!
   ! States the operation and the graph it reads. The affine part is
-  ! evaluated here, once: the operation applied to the zero state is
-  ! the contribution of its boundary values and sources alone.
+  ! evaluated here, once, for a minimizer that reads products of its
+  ! statement: the operation applied to the zero state is the
+  ! contribution of its boundary values and sources alone.
   !===================================================================!
 
   subroutine state(this, action, context, unknown_domain, num_unknowns, &
@@ -1195,9 +1214,11 @@ contains
     ! operations of a linear solve, are its only readers. A statement
     ! whose domain excludes the zero state, as the radial oscillator's
     ! nu / q**3 does, is not evaluated there and declares no constant
-    ! part.
+    ! part; nor is the statement of a minimizer that reads no product
+    ! of it, Newton's, which evaluates its residual and solves the
+    ! jacobian's system by its inner minimizer.
     if (allocated(this % affine)) deallocate(this % affine)
-    if (action % defined_at_zero()) then
+    if (this % reads_products() .and. action % defined_at_zero()) then
        allocate(zero(n * this % num_components))
        zero = 0.0_dp
        call evaluate(this, zero, this % affine)
@@ -1219,6 +1240,20 @@ contains
     this % diagonal_valid = .false.
 
   end subroutine state
+
+  !===================================================================!
+  ! Returns whether the minimizer reads products of its statement, the
+  ! matrix-vector product A x = R(x) - R(0) that subtracts the statement
+  ! at the zero state: a linear solve does, and its statement's affine
+  ! part is evaluated where it is stated
+  !===================================================================!
+
+  logical function reads_products(this)
+    class(minimizer), intent(in) :: this
+    associate (unused => this)
+    end associate
+    reads_products = .true.
+  end function reads_products
 
   !===================================================================!
   ! Restricts the minimizer to a selected domain. selected(i) is the

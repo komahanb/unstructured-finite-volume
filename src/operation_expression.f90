@@ -1286,35 +1286,42 @@ contains
     logical         , intent(in), optional :: resolved
     type(expression)                       :: this
 
-    integer, allocatable :: place(:)
+    integer, allocatable :: place(:), members(:)
     logical, allocatable :: on(:)
-    integer :: k
-    logical :: jet
+    integer :: k, n
+    logical :: jet, operated
 
     jet = .false.
     if (present(resolved)) jet = resolved
     ! a subtree free of derivative operators is the ancestry of its
     ! root, in order and renumbered, the root last: the vertices the
-    ! joins below would form, each once
+    ! joins below would form, each once. The members are listed once
+    ! and every table gathered at them, a vertex's place among them
+    ! its new number and a child's place 0 where it has none
     on = x % ancestry(i)
-    if (.not. any(x % kind(1:i) == VERTEX_DERIVATIVE .and. on)) then
-       allocate(place(0:i), source=0)
-       do k = 1, i
-          if (on(k)) place(k) = place(k - 1) + 1
-          if (.not. on(k)) place(k) = place(k - 1)
-       end do
-       this % kind        = pack(x % kind(1:i), on)
-       this % first       = merge(place(x % first(1:i)), 0, x % first(1:i) > 0)
-       this % second      = merge(place(x % second(1:i)), 0, x % second(1:i) > 0)
-       this % first       = pack(this % first, on)
-       this % second      = pack(this % second, on)
-       this % position    = pack(x % position(1:i), on)
-       this % field       = pack(x % field(1:i), on)
-       this % order       = pack(x % order(1:i), on)
-       this % along       = pack(x % along(1:i), on)
-       this % mixed_order = pack(x % mixed_order(1:i), on)
-       this % coefficient = pack(x % coefficient(1:i), on)
-       this % cross       = x % cross(:, pack([(k, k = 1, i)], on))
+    allocate(place(0:i), members(count(on)))
+    place(0) = 0
+    n        = 0
+    operated = .false.
+    do k = 1, i
+       if (on(k)) then
+          n          = n + 1
+          members(n) = k
+          operated   = operated .or. x % kind(k) == VERTEX_DERIVATIVE
+       end if
+       place(k) = n
+    end do
+    if (.not. operated) then
+       this % kind        = x % kind(members)
+       this % first       = place(x % first(members))
+       this % second      = place(x % second(members))
+       this % position    = x % position(members)
+       this % field       = x % field(members)
+       this % order       = x % order(members)
+       this % along       = x % along(members)
+       this % mixed_order = x % mixed_order(members)
+       this % coefficient = x % coefficient(members)
+       this % cross       = x % cross(:, members)
        call this % derive_domain()
        return
     end if
@@ -1440,7 +1447,10 @@ contains
   !
   ! A subtree that reads no leaf the mode differentiates, reads(i)
   ! false, has the derivative zero, and an operand is copied only into
-  ! a term that is not zero.
+  ! a term that is not zero. An operand of a sum, a difference, a
+  ! product or a quotient that reads none is known zero before it is
+  ! differentiated: no constant is formed for it, the identities of
+  ! zero applied to it as to the constant.
   !===================================================================!
 
   recursive function differentiated(x, i, mode, field, target, along, reads) result(this)
@@ -1453,6 +1463,7 @@ contains
     type(expression)     :: a, b, da, db, c, p, t
     integer, allocatable :: index(:)
     integer              :: n
+    logical              :: zero_a, zero_b
 
     if (.not. reads(i)) then
        this = constant(0.0_dp)
@@ -1489,22 +1500,35 @@ contains
     case (VERTEX_CONSTANT)
        this = constant(0.0_dp)
     case (VERTEX_SUM)
-       da = differentiated(x, x % first(i), mode, field, target, along, reads)
-       db = differentiated(x, x % second(i), mode, field, target, along, reads)
-       this = da % simplify_sum(db)
-    case (VERTEX_DIFFERENCE)
-       da = differentiated(x, x % first(i), mode, field, target, along, reads)
-       db = differentiated(x, x % second(i), mode, field, target, along, reads)
-       this = da % simplify_difference(db)
-    case (VERTEX_PRODUCT)
-       da = differentiated(x, x % first(i), mode, field, target, along, reads)
-       db = differentiated(x, x % second(i), mode, field, target, along, reads)
-       if (is_constant(da, 0.0_dp) .and. is_constant(db, 0.0_dp)) then
+       call operands_differentiated()
+       if (zero_a .and. zero_b) then
           this = constant(0.0_dp)
-       else if (is_constant(da, 0.0_dp)) then
+       else if (zero_b) then
+          this = da
+       else if (zero_a) then
+          this = db
+       else
+          this = da % simplify_sum(db)
+       end if
+    case (VERTEX_DIFFERENCE)
+       call operands_differentiated()
+       if (zero_a .and. zero_b) then
+          this = constant(0.0_dp)
+       else if (zero_b) then
+          this = da
+       else if (zero_a) then
+          this = -db
+       else
+          this = da % simplify_difference(db)
+       end if
+    case (VERTEX_PRODUCT)
+       call operands_differentiated()
+       if (zero_a .and. zero_b) then
+          this = constant(0.0_dp)
+       else if (zero_a) then
           a  = subtree(x, x % first(i))
           this = a % simplify_product(db)
-       else if (is_constant(db, 0.0_dp)) then
+       else if (zero_b) then
           b  = subtree(x, x % second(i))
           this = da % simplify_product(b)
        else
@@ -1515,12 +1539,13 @@ contains
           this = p % simplify_sum(t)
        end if
     case (VERTEX_QUOTIENT)
-       da = differentiated(x, x % first(i), mode, field, target, along, reads)
-       db = differentiated(x, x % second(i), mode, field, target, along, reads)
-       if (is_constant(da, 0.0_dp) .and. is_constant(db, 0.0_dp)) then
+       call operands_differentiated()
+       if (zero_a .and. zero_b) then
           this = constant(0.0_dp)
           return
        end if
+       if (.not. reads(x % first(i))) da = constant(0.0_dp)
+       if (.not. reads(x % second(i))) db = constant(0.0_dp)
        a  = subtree(x, x % first(i))
        b  = subtree(x, x % second(i))
        p  = da % simplify_product(b)
@@ -1599,6 +1624,24 @@ contains
     case default
        error stop 'operation_expression: the vertex kind is not one this module differentiates'
     end select
+
+  contains
+
+    ! the derivatives of the two operands, each differentiated where
+    ! it reads a leaf the mode differentiates; zero_a and zero_b
+    ! whether each is zero, read or known
+    subroutine operands_differentiated()
+      zero_a = .not. reads(x % first(i))
+      zero_b = .not. reads(x % second(i))
+      if (.not. zero_a) then
+         da     = differentiated(x, x % first(i), mode, field, target, along, reads)
+         zero_a = is_constant(da, 0.0_dp)
+      end if
+      if (.not. zero_b) then
+         db     = differentiated(x, x % second(i), mode, field, target, along, reads)
+         zero_b = is_constant(db, 0.0_dp)
+      end if
+    end subroutine operands_differentiated
 
   end function differentiated
 

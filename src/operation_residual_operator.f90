@@ -942,8 +942,8 @@ contains
     type(residual_operator)                       :: this
 
     integer, allocatable :: entering(:), alone(:), tested(:)
-    logical, allocatable :: single(:)
-    integer              :: p, i, e, f, first
+    logical, allocatable :: single(:), added_fixed(:)
+    integer              :: p, i, first
 
     if (size(parts) < 1 .or. size(parts) /= size(maps)) then
        error stop 'operation_lagrangian: a join has one part at least and one map for each of its parts'
@@ -996,13 +996,12 @@ contains
             end if
          end do
          deallocate(single)
-         do e = 1, size(part % fixed_rows)
-            f = part % fixed_rows(e)
-            if (.not. m % added(f)) cycle
-            this % fixed_rows = [this % fixed_rows, m % joined(f)]
-            this % fixed      = [this % fixed, part % fixed(e)]
-            this % fixed_rate = [this % fixed_rate, part % fixed_rate(e)]
-         end do
+         ! the part's fixed rows it adds, at once: one addition a part,
+         ! not one a row, each of which copies every row before it
+         added_fixed       = m % added(part % fixed_rows)
+         this % fixed_rows = [this % fixed_rows, pack(m % joined(part % fixed_rows), added_fixed)]
+         this % fixed      = [this % fixed, pack(part % fixed, added_fixed)]
+         this % fixed_rate = [this % fixed_rate, pack(part % fixed_rate, added_fixed)]
          if (allocated(part % reaction_rows)) then
             this % reaction_rows = [this % reaction_rows, pack(m % joined(part % reaction_rows), &
                  & m % added(part % reaction_rows))]

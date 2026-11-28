@@ -129,6 +129,23 @@ module operation_lagrangian
   public :: operator(+), operator(*)
 
   !-------------------------------------------------------------------!
+  ! The start of each block of a continued march after the first, a
+  ! finite axis of values (extrapolated): of the unknowns of time
+  ! alone, the polynomial of the history by default, and of the fields
+  ! of space its copy by default, each chosen where it measured
+  ! fastest; the others remain options
+  !
+  !      START_HISTORY      every component through the history's
+  !                         instants, three at most
+  !      START_TAYLOR       the value and the rates below the top
+  !                         advanced by the derivatives above them
+  !      START_TAYLOR_TOP   the same, the top derivative read
+  !      START_COPY         the last instant of the history
+  !-------------------------------------------------------------------!
+
+  integer, parameter, public :: START_HISTORY = 1, START_TAYLOR = 2, START_TAYLOR_TOP = 3, START_COPY = 4
+
+  !-------------------------------------------------------------------!
   ! Type that models a condition as the discretization reads it: the
   ! equations of a law on a manifold, each a scalar field, its
   ! multiplier and whether it is paired, a law of a Lagrangian, and
@@ -514,8 +531,12 @@ module operation_lagrangian
      type(llvm_backend)             , allocatable :: rule_backend
      type(accumulation_partition)   , allocatable :: rule_partition
      ! each block after the first starts from the solution at the last
-     ! instant before it (minimize, continued)
-     logical                                      :: continued = .false.
+     ! instant before it (minimize, continued), extrapolated as start
+     ! states for the unknowns of time alone and start_of_space for the
+     ! fields of space (extrapolated)
+     logical                                      :: continued      = .false.
+     integer                                      :: start          = START_HISTORY
+     integer                                      :: start_of_space = START_COPY
      ! The multipliers of the inequalities on functionals of the state,
      ! one per inequality in the order stated, zero for one on the
      ! design alone: the reverse sweep adds each functional's
@@ -567,6 +588,8 @@ module operation_lagrangian
      procedure, private :: field_width
      procedure, private :: minimize_fields
      generic :: minimize => minimize_field, minimize_fields
+     procedure, private :: continues
+     procedure, private :: restates_march
      procedure, private :: time_disagreement
      procedure, private :: chain_of_enrichment
      procedure, private :: placement_iteration
@@ -2494,7 +2517,8 @@ contains
           if (parts(p) % with_adjoint .neqv. parts(1) % with_adjoint) then
              error stop 'operation_lagrangian: the parts of a join pair their equations with their multipliers alike'
           end if
-          if (parts(p) % continued .neqv. parts(1) % continued) then
+          if (parts(p) % continued .neqv. parts(1) % continued .or. parts(p) % start /= parts(1) % start .or. &
+               & parts(p) % start_of_space /= parts(1) % start_of_space) then
              error stop 'operation_lagrangian: the parts of a join continue their march alike'
           end if
        end do
@@ -2505,8 +2529,10 @@ contains
           end do
        end do
        this % with_adjoint = parts(1) % with_adjoint
-       this % continued    = parts(1) % continued
-       this % with_chain   = parts(1) % with_chain
+       this % continued      = parts(1) % continued
+       this % start          = parts(1) % start
+       this % start_of_space = parts(1) % start_of_space
+       this % with_chain     = parts(1) % with_chain
        this % formed       = all(parts % formed)
     end select
 
@@ -2683,9 +2709,9 @@ contains
   ! which the null step meets.
   !
   ! Continued. Each block of the chain after the first starts Newton's
-  ! iteration from the solution at the last instant before it, its
-  ! unknowns of time alone extrapolated along time to the block's last
-  ! instant, at its instants and the stages of its steps, rather than
+  ! iteration from the solution at the last instant before it,
+  ! extrapolated to the block's last instant by the start stated
+  ! (extrapolated), at its instants and the stages of its steps, rather than
   ! from the estimate, which then gives the first block alone, its
   ! derivatives along time those of the estimate: the march of a
   ! motion the estimate does not follow.
@@ -2696,7 +2722,8 @@ contains
   ! again on finer instants.
   !===================================================================!
 
-  recursive subroutine minimize_field(this, estimate, solution, checkpoint, snapshots, continued, by, converged)
+  recursive subroutine minimize_field(this, estimate, solution, checkpoint, snapshots, continued, by, converged, start, &
+       & start_of_space)
 
     class(discretization)     , intent(in)            :: this
     type(discrete_field)      , intent(in)            :: estimate
@@ -2705,6 +2732,7 @@ contains
     logical                   , intent(in) , optional :: continued
     type(discrete_minimizer)  , intent(in) , optional :: by
     logical                   , intent(out), optional :: converged
+    integer                   , intent(in) , optional :: start, start_of_space
 
     type(discretization)                 :: iterate(1)
     type(discrete_field)                 :: estimates(1), solutions(1)
@@ -2729,19 +2757,18 @@ contains
           end select
        end do
        part_estimates = estimate % partition(images)
-       call this % minimize(part_estimates, part_solutions, checkpoint, snapshots, continued, by, converged)
+       call this % minimize(part_estimates, part_solutions, checkpoint, snapshots, continued, by, converged, start, &
+            & start_of_space)
        solution = this % joined_solution(part_solutions, estimate % on)
        return
     end if
     call this % validate()
     if (present(converged)) converged = .true.
-    if (present(continued)) then
-       if (continued .neqv. this % continued) then
-          iterate(1) = this
-          iterate(1) % continued = continued
-          call iterate(1) % minimize(estimate, solution, checkpoint, snapshots, by=by, converged=converged)
-          return
-       end if
+    if (this % restates_march(continued, start, start_of_space)) then
+       iterate(1) = this
+       call iterate(1) % continues(continued, start, start_of_space)
+       call iterate(1) % minimize(estimate, solution, checkpoint, snapshots, by=by, converged=converged)
+       return
     end if
     if (allocated(this % placement)) then
        call this % placement_iteration(estimate, solution, checkpoint, snapshots, by=by)
@@ -2772,7 +2799,8 @@ contains
   !      L_h % minimize(estimates, solutions)    [q_T, q_B] on [T_h, B_h]
   !===================================================================!
 
-  recursive subroutine minimize_fields(this, estimates, solutions, checkpoint, snapshots, continued, by, converged)
+  recursive subroutine minimize_fields(this, estimates, solutions, checkpoint, snapshots, continued, by, converged, start, &
+       & start_of_space)
 
     class(discretization)     , intent(in)            :: this
     type(discrete_field)      , intent(in)            :: estimates(:)
@@ -2781,17 +2809,75 @@ contains
     logical                   , intent(in) , optional :: continued
     type(discrete_minimizer)  , intent(in) , optional :: by
     logical                   , intent(out), optional :: converged
+    integer                   , intent(in) , optional :: start, start_of_space
 
     if (.not. allocated(this % parts)) then
        if (size(estimates) /= 1 .or. size(solutions) /= 1) then
           error stop 'operation_lagrangian: a discretization on one manifold reads one estimate and forms one solution'
        end if
-       call this % minimize(estimates(1), solutions(1), checkpoint, snapshots, continued, by, converged)
+       call this % minimize(estimates(1), solutions(1), checkpoint, snapshots, continued, by, converged, start, &
+            & start_of_space)
        return
     end if
-    call this % joined_march(estimates, solutions, checkpoint, snapshots, continued, by, converged)
+    call this % joined_march(estimates, solutions, checkpoint, snapshots, continued, by, converged, start, start_of_space)
 
   end subroutine minimize_fields
+
+  !===================================================================!
+  ! States the march's continuation, each choice given: whether each
+  ! block after the first starts from the history, and the start of
+  ! its unknowns of time alone and of its fields of space; on a join,
+  ! on each of its parts alike. Invalid input: a start that is none of
+  ! the values START_HISTORY, START_TAYLOR, START_TAYLOR_TOP and
+  ! START_COPY.
+  !===================================================================!
+
+  recursive subroutine continues(this, continued, start, start_of_space)
+
+    class(discretization), intent(inout)        :: this
+    logical              , intent(in), optional :: continued
+    integer              , intent(in), optional :: start, start_of_space
+
+    integer :: p
+
+    if (present(continued)) this % continued = continued
+    if (present(start)) then
+       if (start < START_HISTORY .or. start > START_COPY) error stop 'operation_lagrangian: a start is one of &
+            &START_HISTORY, START_TAYLOR, START_TAYLOR_TOP and START_COPY'
+       this % start = start
+    end if
+    if (present(start_of_space)) then
+       if (start_of_space < START_HISTORY .or. start_of_space > START_COPY) error stop 'operation_lagrangian: &
+            &a start is one of START_HISTORY, START_TAYLOR, START_TAYLOR_TOP and START_COPY'
+       this % start_of_space = start_of_space
+    end if
+    if (.not. allocated(this % parts)) return
+    select type (parts => this % parts)
+    class is (discretization)
+       do p = 1, size(parts)
+          call parts(p) % continues(continued, start, start_of_space)
+       end do
+    end select
+
+  end subroutine continues
+
+  !===================================================================!
+  ! Returns whether a choice given of the march's continuation differs
+  ! from the one this discretization states (continues)
+  !===================================================================!
+
+  logical function restates_march(this, continued, start, start_of_space) result(differs)
+
+    class(discretization), intent(in)           :: this
+    logical              , intent(in), optional :: continued
+    integer              , intent(in), optional :: start, start_of_space
+
+    differs = .false.
+    if (present(continued)) differs = differs .or. (continued .neqv. this % continued)
+    if (present(start)) differs = differs .or. start /= this % start
+    if (present(start_of_space)) differs = differs .or. start_of_space /= this % start_of_space
+
+  end function restates_march
 
   !===================================================================!
   ! Minimizes a join at its design: the march of its blocks, block b
@@ -2808,7 +2894,8 @@ contains
   ! the design its pins state.
   !===================================================================!
 
-  recursive subroutine joined_march(this, estimates, solutions, checkpoint, snapshots, continued, by, converged)
+  recursive subroutine joined_march(this, estimates, solutions, checkpoint, snapshots, continued, by, converged, start, &
+       & start_of_space)
 
     class(discretization)     , intent(in)            :: this
     type(discrete_field)      , intent(in)            :: estimates(:)
@@ -2817,6 +2904,7 @@ contains
     logical                   , intent(in) , optional :: continued
     type(discrete_minimizer)  , intent(in) , optional :: by
     logical                   , intent(out), optional :: converged
+    integer                   , intent(in) , optional :: start, start_of_space
 
     type(discrete_minimizer) :: M_h
     type(discretization)     :: iterate, iterates(1)
@@ -2835,19 +2923,11 @@ contains
        error stop 'operation_lagrangian: a join is solved without a schedule of checkpoints or snapshots'
     end if
     ! continued, each part continues its march
-    if (present(continued)) then
-       if (continued .neqv. this % continued) then
-          iterate = this
-          iterate % continued = continued
-          select type (parts => iterate % parts)
-          class is (discretization)
-             do p = 1, size(parts)
-                parts(p) % continued = continued
-             end do
-          end select
-          call iterate % joined_march(estimates, solutions, by=by, converged=converged)
-          return
-       end if
+    if (this % restates_march(continued, start, start_of_space)) then
+       iterate = this
+       call iterate % continues(continued, start, start_of_space)
+       call iterate % joined_march(estimates, solutions, by=by, converged=converged)
+       return
     end if
     designed = .false.
     do p = 1, size(this % parts)
@@ -4432,7 +4512,8 @@ contains
   ! objective (design_iteration).
   !===================================================================!
 
-  subroutine minimize_together(lagrangians, estimates, solutions, checkpoint, snapshots, continued, by, converged)
+  subroutine minimize_together(lagrangians, estimates, solutions, checkpoint, snapshots, continued, by, converged, start, &
+       & start_of_space)
     type(discrete_minimizer) , intent(in) , optional :: by
     logical                  , intent(out), optional :: converged
 
@@ -4441,23 +4522,15 @@ contains
     type(discrete_field)     , intent(out)           :: solutions(:)
     integer                  , intent(in) , optional :: checkpoint, snapshots
     logical                  , intent(in) , optional :: continued
+    integer                  , intent(in) , optional :: start, start_of_space
 
     type(discretization)     , allocatable :: iterates(:)
-    integer                                :: k, p
+    integer                                :: k
 
     iterates = lagrangians % discretization
     do k = 1, size(iterates)
        call iterates(k) % validate()
-       if (.not. present(continued)) cycle
-       iterates(k) % continued = continued
-       if (.not. allocated(iterates(k) % parts)) cycle
-       ! each part of a join continues its march
-       select type (parts => iterates(k) % parts)
-       class is (discretization)
-          do p = 1, size(parts)
-             parts(p) % continued = continued
-          end do
-       end select
+       call iterates(k) % continues(continued, start, start_of_space)
     end do
     call design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by=by, converged=converged)
 
@@ -4542,6 +4615,11 @@ contains
   !                         most half as long, the shift raised
   !        the step         quadratic_step under the inequalities
   !                         c + A d <= (1 - theta) max(c, 0)
+  !        its length       at most the trust radius: a quarter of the
+  !                         design's length at first, half a step
+  !                         refused, twice a step whose merit fell by
+  !                         three quarters of the model's; the step
+  !                         scaled, the inequalities still met
   !        the end          |dJ/ds + A^T mu| < tolerance, every c <= 0,
   !                         and at the multipliers of the design every
   !                         mu_k |A_k| > -tolerance and every |mu_k c_k|
@@ -4577,7 +4655,7 @@ contains
     integer , allocatable :: active(:), first(:), pin(:), pins(:), entered(:), group(:)
     logical , allocatable :: of_state(:), equal(:)
     real(dp)              :: tolerance, stationarity, objective, accepted_objective, shift, reach, predicted, decrease
-    real(dp)              :: reduction, limit, theta, relative, objective_tolerance, complementarity, least_mu
+    real(dp)              :: reduction, radius, theta, relative, objective_tolerance, complementarity, least_mu
     real(dp)              :: law_tolerance
     integer               :: n, j, k, i, p, iteration, quartering, most
     logical               :: with_accepted, refused, quasi, solvable, met
@@ -4679,6 +4757,7 @@ contains
     shift     = 0.0_dp
     reduction = 1.0_dp
     predicted = 0.0_dp
+    radius    = huge(1.0_dp)
     with_accepted = .false.
     ! the iterates are counted to the most, and the iteration ends at the
     ! first accepted from there: a refused iterate is not a design
@@ -4782,7 +4861,7 @@ contains
           if (refused) then
              if (verbosity >= 1) print '(a, es12.4, a, es12.4)', 'refused: the merit decreased by ', decrease, &
                   & ' where the model predicted ', predicted
-             limit = norm2(step) / 2.0_dp
+             radius = norm2(step) / 2.0_dp
              do i = 1, size(members)
                 members(i) % one % points % expansion % at = accepted
              end do
@@ -4797,6 +4876,7 @@ contains
              shift = shift / 4.0_dp
              if (shift < 1.0e-3_dp * reach) shift = 0.0_dp
              reduction = min(1.0_dp, 4.0_dp * reduction)
+             radius    = max(radius, 2.0_dp * norm2(step))
           end if
        end if
        if (.not. refused) then
@@ -4813,6 +4893,9 @@ contains
           accepted_c         = c
           accepted_a         = a
           accepted_objective = objective
+          ! the trust region of the first step a quarter of the design's
+          ! length, unbounded at a design of zero
+          if (.not. with_accepted .and. norm2(accepted) > 0.0_dp) radius = norm2(accepted) / 4.0_dp
           with_accepted      = .true.
        end if
 
@@ -4840,7 +4923,7 @@ contains
        if (.not. solvable) then
           error stop 'operation_lagrangian: no step meets the inequalities on the design, not even the null step'
        end if
-       if (refused .and. norm2(step) > limit) step = step * (limit / norm2(step))
+       if (norm2(step) > radius) step = step * (radius / norm2(step))
        stationarity = norm2(gradient + matmul(transpose(a), mu))
        if (verbosity >= 1) then
           write(message, '(a, i0, a)') '(a, i0, a, es12.4, a, es12.4, a, ', n, 'es24.16, a, *(es24.16))'
@@ -6617,8 +6700,8 @@ contains
   !
   ! Forward, the block's estimate is the state; a march continued from
   ! the instant before starts every moment after the history from the
-  ! tuple of the last instant of the history, its unknowns of time
-  ! alone extrapolated along time to the block's last instant.
+  ! tuple of the last instant of the history, extrapolated to the
+  ! block's last instant by the start stated (extrapolated).
   ! Reversed, the rows at the solution, the stages as solved, and the
   ! jets of the state along each expansion at every unknown of the
   ! block, from the columns of the expansion.
@@ -6638,6 +6721,7 @@ contains
     real(dp), allocatable :: predicted(:,:), completed(:)
     integer               :: first, last, depth, m, c, stride, order, nd, d, o, column, k, i, base
     logical               :: met
+    integer               :: oldest
 
     if (allocated(this % parts)) then
        call this % joined_block_system(b, state, reversed, blk)
@@ -6660,7 +6744,10 @@ contains
           if (this % continued .and. depth > 0 .and. .not. reversed) then
              stride    = this % rule % num_components()
              predicted = state % tuple(:, :, first + depth - 1, 0)
-             call this % extrapolated(predicted, this % points % instant(last) - this % points % instant(first + depth - 1))
+             oldest    = max(first, first + depth - 3)
+             call this % extrapolated(state % tuple(:, :, oldest:first + depth - 1, 0), &
+                  & [(this % points % instant(k), k = oldest, first + depth - 1)], this % points % instant(last), &
+                  & predicted)
              do m = blk % instant_moment(depth) + 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
                 do c = 1, blk % num_cells
                    blk % q(blk % tuple_at(m, c) + 1:blk % tuple_at(m, c) + stride) = predicted(:, c)
@@ -6965,7 +7052,9 @@ contains
                   &derivatives along time; the field is ' // trim(prolonging(r) % name)
           end if
        end do
-       predictor % continued = this % continued
+       predictor % continued      = this % continued
+       predictor % start          = this % start
+       predictor % start_of_space = this % start_of_space
     class default
        error stop 'operation_lagrangian: a predictor of a discretization is a discretization'
     end select
@@ -11416,7 +11505,7 @@ contains
 
     type(chain_block)     :: blk
     real(dp), allocatable :: predicted(:,:), completed(:)
-    integer               :: m, c
+    integer               :: m, c, k, oldest
     logical               :: met
 
     if (verbosity >= 1) then
@@ -11427,8 +11516,8 @@ contains
     ! from the estimate, its components completed before the block's
     ! rows are formed, one block's rows at a time; continued, every
     ! moment after the history starts from the tuple of the last
-    ! instant of the history, its unknowns of time alone extrapolated
-    ! along time to the block's last instant
+    ! instant of the history, extrapolated to the block's last instant
+    ! by the start stated (extrapolated)
     met = .false.
     if (.not. (this % continued .and. depth > 0)) then
        call this % completed_estimate(scheme, first, last, depth, rows_along, lb, tuple(:, :, :, 0), &
@@ -11440,7 +11529,9 @@ contains
     if (this % continued .and. depth > 0) then
        associate (stride => this % rule % num_components())
          predicted = tuple(:, :, first + depth - 1, 0)
-         call this % extrapolated(predicted, this % points % instant(last) - this % points % instant(first + depth - 1))
+         oldest    = max(first, first + depth - 3)
+         call this % extrapolated(tuple(:, :, oldest:first + depth - 1, 0), &
+              & [(this % points % instant(k), k = oldest, first + depth - 1)], this % points % instant(last), predicted)
          do m = blk % instant_moment(depth) + 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
             do c = 1, blk % num_cells
                blk % q(blk % tuple_at(m, c) + 1:blk % tuple_at(m, c) + stride) = predicted(:, c)
@@ -14790,52 +14881,85 @@ contains
 
   end subroutine estimated_rates
 
+
   !===================================================================!
-  ! Extrapolates a tuple along time by h: of every unknown that is a
-  ! function of no coordinate of space and of the second degree in time
-  ! at least, the value and each derivative along time below the top
-  ! one replaced by the Taylor polynomial, at h, of the derivatives
-  ! above it and below the top, of the field or of each coefficient of
-  ! the basis of a projection.
+  ! Extrapolates a tuple, the last instant of the history, along time to
+  ! the instant at, each unknown by the start the discretization states,
+  ! start for an unknown of time alone and start_of_space for a field
+  ! of space, of the field or of each coefficient of the basis of a
+  ! projection:
   !
-  !      q^(j)(t + h) = q^(j) + h q^(j+1) + h^2/2 q^(j+2) + ...,
-  !                     the top derivative not read
+  !      START_HISTORY      every component, the value, each rate and a
+  !                         reaction, the polynomial through its values
+  !                         at the instants of the history given
+  !                         x(at) = sum_j x(t_j) prod_{i /= j} (at - t_i) / (t_j - t_i)
+  !      START_TAYLOR       of the second degree at least, the value and
+  !                         each rate below the top the Taylor polynomial
+  !                         at h = at - t_last of the derivatives above
+  !                         it, the top not read
+  !                         q^(j)(t + h) = q^(j) + h q^(j+1) + h^2/2 q^(j+2) + ...
+  !      START_TAYLOR_TOP   the same, the top derivative read
+  !      START_COPY         unchanged
   !
-  ! The top derivative is not read: at the instant ahead of a step of a
-  ! tableau the law alone determines it, from the value and the rates
-  ! the weights b form, the error of their stiff modes multiplied by
-  ! those modes' stiffness (2e2 where the acceleration is 8 on the beam
-  ! of case 8 on its hub), and the polynomial that read it began Newton
-  ! 1e4 times further from the solution than the tuple itself. Nor is a
-  ! field of space extrapolated: its stiff modes' rates times h and
-  ! their stiffness begin Newton at six times the residual of the tuple
-  ! itself, its test relative to that residual then ends at the edge of
-  ! the rounding, and the misfit of case 8 varies by 5e-15 between
-  ! designs 1e-9 apart where it varies by 8e-16 from the tuple.
+  ! The defaults are those measured fastest. Of the unknowns of time
+  ! alone, the history: no component is read from another, and the
+  ! scheme's relations between the rates begin at the history's own
+  ! consistency, where Taylor left the rotor's velocities and
+  ! accelerations, unknowns of the first degree each, as at the last
+  ! instant; the rigid rotor of 360 steps took 1086 Newton steps where
+  ! Taylor took 2347, and the march of the rotor of four beams by
+  ! splines in 12 steps 3.3 s where it took 4.9 s, reading the top
+  ! derivative or not alike. Of the fields of space, the copy: on that
+  ! rotor the history, linear or quadratic, left the first residual of
+  ! every block as the copy did to four digits, and its Newton steps
+  ! the same; on the beam of case 8 on its hub, Taylor's stiff modes'
+  ! rates times h and their stiffness began Newton at six times the
+  ! residual of the copy, and Taylor reading the top derivative began
+  ! it 1e4 times further from the solution than the copy, the top
+  ! derivative at the instant ahead of a step the law's alone.
   !===================================================================!
 
-  subroutine extrapolated(this, tuple, h)
+  subroutine extrapolated(this, history, times, at, tuple)
 
-    class(discretization)     , intent(in)    :: this
-    real(dp)                  , intent(inout) :: tuple(:,:)
-    real(dp)                  , intent(in)    :: h
+    class(discretization), intent(in)    :: this
+    real(dp)             , intent(in)    :: history(:,:,:), times(:), at
+    real(dp)             , intent(inout) :: tuple(:,:)
 
+    real(dp)             :: w(size(times)), h
     integer, allocatable :: chain(:)
-    integer              :: f, k, a, top, nk
+    integer              :: f, k, a, top, nk, j, i, rule
 
+    do j = 1, size(times)
+       w(j) = 1.0_dp
+       do i = 1, size(times)
+          if (i /= j) w(j) = w(j) * (at - times(i)) / (times(j) - times(i))
+       end do
+    end do
+    h  = at - times(size(times))
     nk = 1
     if (allocated(this % elements)) nk = this % elements % num_coefficients()
     do f = 1, this % manifold % num_unknowns
-       top = this % rule % degree_of_field(f)
-       if (top < 2) cycle
-       if (this % manifold % with_space .and. .not. this % manifold % of_time_alone(f)) cycle
+       top  = this % rule % degree_of_field(f)
+       rule = this % start
+       if (this % manifold % with_space .and. .not. this % manifold % of_time_alone(f)) rule = this % start_of_space
+       if (rule == START_COPY) cycle
+       if (rule /= START_HISTORY .and. top < 2) cycle
        do k = 0, nk - 1
           if (allocated(this % elements)) then
-             chain = [(this % coefficient_component(f, k, a) + 1, a = 0, top - 1)]
+             chain = [(this % coefficient_component(f, k, a) + 1, a = 0, top)]
           else
-             chain = [(this % rule % offset_of_field(f) + a + 1, a = 0, top - 1)]
+             chain = [(this % rule % offset_of_field(f) + a + 1, a = 0, top)]
           end if
-          call taylor(chain)
+          select case (rule)
+          case (START_HISTORY)
+             do a = 1, size(chain)
+                tuple(chain(a), :) = matmul(history(chain(a), :, :), w)
+             end do
+          case (START_TAYLOR)
+             call taylor(chain(1:top))
+          case (START_TAYLOR_TOP)
+             call taylor(chain)
+          end select
        end do
     end do
 

@@ -95,7 +95,8 @@ module util_factorisation
   ! Type that models the factorisation retained. One of four forms
   ! is stored:
   !
-  !      dense             lu, pivot_rows
+  !      dense             lu, pivot_rows, of the matrix in the order of
+  !                        ordering, and the band of each column
   !      block triangular  permutation, block_first, diagonal(:), and
   !                        lu the permuted matrix
   !      from its entries  permutation, block_first, diagonal(:), and
@@ -110,6 +111,13 @@ module util_factorisation
      real(dp), allocatable, private :: row_scale(:), column_scale(:)
      integer , allocatable, private :: pivot_rows(:)
      integer              , private :: n = 0
+
+     ! Dense: the order of the unknowns in which the matrix is
+     ! factorised, the reverse of Cuthill and McKee's, which draws the
+     ! entries not zero to a band about the diagonal; and the band of
+     ! each column of the factors, the last row of L and the first of
+     ! U not zero, outside which a substitution reads nothing
+     integer , allocatable, private :: ordering(:), lower_last(:), upper_first(:)
      logical              , private :: is_singular = .false.
 
      ! Block triangular: the unknowns in the order of the blocks, the
@@ -181,7 +189,8 @@ contains
 
     real(dp), allocatable :: row(:)
     real(dp)              :: factor
-    integer               :: n, k, p, j, b, q, pair(2), saved_index
+    integer , allocatable :: row_first(:), row_last(:)
+    integer               :: n, k, p, j, b, q, pair(2), saved_index, bottom, left, right, column, i
     character(len=150)    :: message
 
     n = size(a, 1)
@@ -202,6 +211,8 @@ contains
     end if
     this % is_singular = .false.
     if (allocated(this % row_scale)) deallocate(this % row_scale, this % column_scale)
+    if (allocated(this % ordering)) deallocate(this % ordering)
+    if (allocated(this % lower_last)) deallocate(this % lower_last, this % upper_first)
     if (present(equilibrated)) then
        if (equilibrated) then
           ! The rows' largest entries and their scaling, by sweeps of
@@ -244,9 +255,36 @@ contains
           return
        end if
     end if
+    ! In the reverse order of Cuthill and McKee the elimination of a
+    ! matrix of few entries a row reads and writes a band about the
+    ! diagonal, its update bounded by the last row of the column and the
+    ! last column of the pivot's row not zero: the rows of a march's
+    ! block, 1068 unknowns of 13 entries each, take 4.2e6 products
+    ! where their own order takes 4.9e7. Partial factors keep the order
+    ! they are stated in, which their row and column orders name.
+    if (.not. present(partial_rank)) then
+       this % ordering = cuthill_mckee_order(this % lu)
+       this % lu       = this % lu(this % ordering, this % ordering)
+    end if
     if (allocated(this % pivot_rows)) deallocate(this % pivot_rows)
     allocate(this % pivot_rows(n), source=0)
     allocate(row(n))
+
+    ! the first and the last column of each row not zero, by a sweep
+    ! of the columns, the array's memory order. The elimination widens
+    ! the last by the fill, to the right of the pivot; the first stays,
+    ! a multiplier l_ik written where the row's entry of column k is
+    ! not zero, at or after its first
+    allocate(row_first(n), source=n + 1)
+    allocate(row_last(n), source=0)
+    do j = 1, n
+       do i = 1, n
+          if (this % lu(i, j) /= 0.0_dp) then
+             row_first(i) = min(row_first(i), j)
+             row_last(i)  = j
+          end if
+       end do
+    end do
 
     ! Right-looking elimination, column by column: the multipliers of
     ! column k are formed at once, and each later column is updated as
@@ -269,14 +307,31 @@ contains
           saved_index = column_order(k); column_order(k) = column_order(q); column_order(q) = saved_index
           saved_index = row_order(k); row_order(k) = row_order(p); row_order(p) = saved_index
        else
-          p = k - 1 + maxloc(abs(this % lu(k:n, k)), dim=1)
+          ! the column's last row not zero, below which every entry is
+          ! zero: the pivot and the multipliers lie above it
+          bottom = n
+          do while (bottom > k .and. this % lu(bottom, k) == 0.0_dp)
+             bottom = bottom - 1
+          end do
+          p = k - 1 + maxloc(abs(this % lu(k:bottom, k)), dim=1)
        end if
        this % pivot_rows(k) = p
 
+       ! Complete pivoting exchanges columns too, which the extents of
+       ! the rows do not follow: its rows are exchanged and updated
+       ! whole
+       if (present(partial_rank)) then
+          row_first = 1
+          row_last  = n
+       end if
        if (p /= k) then
-          row             = this % lu(k, :)
-          this % lu(k, :) = this % lu(p, :)
-          this % lu(p, :) = row
+          left                     = min(row_first(k), row_first(p))
+          right                    = max(row_last(k), row_last(p))
+          row(left:right)          = this % lu(k, left:right)
+          this % lu(k, left:right) = this % lu(p, left:right)
+          this % lu(p, left:right) = row(left:right)
+          row_first([k, p])        = row_first([p, k])
+          row_last([k, p])         = row_last([p, k])
        end if
 
        if (allocated(this % row_scale)) then
@@ -285,7 +340,9 @@ contains
              return
           end if
        else if (present(scales)) then
-          if (abs(this % lu(k, k)) <= threshold * scales(k)) then
+          column = k
+          if (allocated(this % ordering)) column = this % ordering(k)
+          if (abs(this % lu(k, k)) <= threshold * scales(column)) then
              this % is_singular = .true.
              return
           end if
@@ -294,11 +351,22 @@ contains
           return
        end if
 
-       this % lu(k+1:n, k) = this % lu(k+1:n, k) / this % lu(k, k)
-       do j = k + 1, n
+       ! The update reads the multipliers down to the column's last row
+       ! not zero and the pivot row out to its last column not zero,
+       ! every entry beyond them zero and its product with them nothing
+       !
+       !      rows    k+1 .. bottom   the multipliers l_ik not zero
+       !      columns k+1 .. right    the pivot row's u_kj not zero
+       if (present(partial_rank)) bottom = n
+       right = max(row_last(k), k)
+       this % lu(k+1:bottom, k) = this % lu(k+1:bottom, k) / this % lu(k, k)
+       do j = k + 1, right
           factor = this % lu(k, j)
           if (factor == 0.0_dp) cycle
-          this % lu(k+1:n, j) = this % lu(k+1:n, j) - factor * this % lu(k+1:n, k)
+          this % lu(k+1:bottom, j) = this % lu(k+1:bottom, j) - factor * this % lu(k+1:bottom, k)
+       end do
+       do i = k + 1, bottom
+          if (this % lu(i, k) /= 0.0_dp) row_last(i) = max(row_last(i), right)
        end do
 
     end do
@@ -313,6 +381,26 @@ contains
        end if
        this % n = n
     end if
+
+    ! the band of each column of the factors
+    allocate(this % lower_last(n), this % upper_first(n))
+    do j = 1, n
+       this % lower_last(j) = j
+       do k = n, j + 1, -1
+          if (this % lu(k, j) /= 0.0_dp) then
+             this % lower_last(j) = k
+             exit
+          end if
+       end do
+       this % upper_first(j) = j
+       do k = 1, j - 1
+          if (this % lu(k, j) /= 0.0_dp) then
+             this % upper_first(j) = k
+             exit
+          end if
+       end do
+    end do
+
   end subroutine factorise
 
   !===================================================================!
@@ -366,6 +454,8 @@ contains
     if (allocated(this % lu)) deallocate(this % lu)
     if (allocated(this % pivot_rows)) deallocate(this % pivot_rows)
     if (allocated(this % row_scale)) deallocate(this % row_scale, this % column_scale)
+    if (allocated(this % ordering)) deallocate(this % ordering)
+    if (allocated(this % lower_last)) deallocate(this % lower_last, this % upper_first)
     if (allocated(this % permutation)) deallocate(this % permutation, this % block_first, this % diagonal)
     if (allocated(this % lower_value)) deallocate(this % lower_value)
 
@@ -739,6 +829,9 @@ contains
        return
     end if
 
+    ! the unknowns in the order of the factors
+    if (allocated(this % ordering)) x = x(this % ordering)
+
     if (.not. transposed) then
 
        do k = 1, n
@@ -750,15 +843,19 @@ contains
        end do
 
        ! L y = b, then U x = y, each a sweep of columns: once x(j) is
-       ! computed its column is subtracted from every entry below (or
-       ! above)
+       ! computed its column, within its band, is subtracted from every
+       ! entry below (or above)
        do j = 1, n - 1
-          x(j+1:n) = x(j+1:n) - x(j) * this % lu(j+1:n, j)
+          associate (last => this % lower_last(j))
+            x(j+1:last) = x(j+1:last) - x(j) * this % lu(j+1:last, j)
+          end associate
        end do
 
        do j = n, 1, -1
           x(j) = x(j) / this % lu(j, j)
-          x(1:j-1) = x(1:j-1) - x(j) * this % lu(1:j-1, j)
+          associate (first => this % upper_first(j))
+            x(first:j-1) = x(first:j-1) - x(j) * this % lu(first:j-1, j)
+          end associate
        end do
 
     else
@@ -766,11 +863,15 @@ contains
        ! U^T y = b, then L^T z = y: the transposes run down columns as
        ! dot products, which are the same contiguous sweeps
        do i = 1, n
-          x(i) = (x(i) - dot_product(this % lu(1:i-1, i), x(1:i-1))) / this % lu(i, i)
+          associate (first => this % upper_first(i))
+            x(i) = (x(i) - dot_product(this % lu(first:i-1, i), x(first:i-1))) / this % lu(i, i)
+          end associate
        end do
 
        do i = n - 1, 1, -1
-          x(i) = x(i) - dot_product(this % lu(i+1:n, i), x(i+1:n))
+          associate (last => this % lower_last(i))
+            x(i) = x(i) - dot_product(this % lu(i+1:last, i), x(i+1:last))
+          end associate
        end do
 
        do k = n, 1, -1
@@ -782,9 +883,108 @@ contains
        end do
 
     end if
+
+    ! the unknowns back in the order of the matrix
+    if (allocated(this % ordering)) then
+       y = x
+       x(this % ordering) = y
+    end if
     if (allocated(this % row_scale)) x = x * merge(this % row_scale, this % column_scale, transposed)
 
   end subroutine substituted
+
+  !===================================================================!
+  ! Returns the reverse of Cuthill and McKee's order of the unknowns of
+  ! a square matrix, by the pattern of A + A^T: each part of the graph
+  ! read breadth first from its unknown of least degree, the
+  ! neighbours of an unknown in increasing degree, and the whole
+  ! reversed. Unknowns adjacent in the graph are near in the order, so
+  ! that the entries not zero lie in a band about the diagonal.
+  !
+  !      degree(i)    the unknowns j /= i with a_ij or a_ji not zero
+  !      order        the parts breadth first, then reversed
+  !===================================================================!
+
+  pure function cuthill_mckee_order(a) result(order)
+
+    real(dp), intent(in) :: a(:,:)
+    integer              :: order(size(a, 1))
+
+    integer, allocatable :: degree(:), start(:), neighbour(:), fill(:), level(:)
+    logical, allocatable :: reached(:)
+    integer              :: n, i, j, k, m, head, v, w, total
+
+    n = size(a, 1)
+
+    ! the graph of A + A^T by compressed rows: the entries of each
+    ! column by a sweep of the columns, the array's memory order, each
+    ! pair i, j once in the rows of both, the second of a symmetric
+    ! pair known by the first
+    allocate(degree(n), source=0)
+    do j = 1, n
+       do i = 1, n
+          if (i == j .or. a(i, j) == 0.0_dp) cycle
+          if (i > j .or. a(j, i) == 0.0_dp) then
+             degree(i) = degree(i) + 1
+             degree(j) = degree(j) + 1
+          end if
+       end do
+    end do
+    allocate(start(n + 1))
+    start(1) = 1
+    do i = 1, n
+       start(i + 1) = start(i) + degree(i)
+    end do
+    total = start(n + 1) - 1
+    allocate(neighbour(total), fill(n))
+    fill = start(1:n)
+    do j = 1, n
+       do i = 1, n
+          if (i == j .or. a(i, j) == 0.0_dp) cycle
+          if (i > j .or. a(j, i) == 0.0_dp) then
+             neighbour(fill(i)) = j
+             fill(i)            = fill(i) + 1
+             neighbour(fill(j)) = i
+             fill(j)            = fill(j) + 1
+          end if
+       end do
+    end do
+
+    ! each part breadth first from its unknown of least degree, the
+    ! neighbours of each unknown appended in increasing degree
+    allocate(reached(n), source=.false.)
+    m = 0
+    do while (m < n)
+       v          = minloc(degree, mask=.not. reached, dim=1)
+       m          = m + 1
+       order(m)   = v
+       reached(v) = .true.
+       head       = m
+       do while (head <= m)
+          v     = order(head)
+          head  = head + 1
+          level = pack(neighbour(start(v):start(v + 1) - 1), .not. reached(neighbour(start(v):start(v + 1) - 1)))
+          do k = 2, size(level)
+             w = level(k)
+             i = k - 1
+             do while (i >= 1)
+                if (degree(level(i)) <= degree(w)) exit
+                level(i + 1) = level(i)
+                i = i - 1
+             end do
+             level(i + 1) = w
+          end do
+          do k = 1, size(level)
+             m                 = m + 1
+             order(m)          = level(k)
+             reached(level(k)) = .true.
+          end do
+       end do
+    end do
+
+    order = order(n:1:-1)
+
+  end function cuthill_mckee_order
 
   !===================================================================!
   ! Returns the strongly connected components of the graph of the

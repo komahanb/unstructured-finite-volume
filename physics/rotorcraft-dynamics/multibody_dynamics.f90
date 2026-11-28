@@ -258,7 +258,7 @@ module multibody_dynamics
   use view_paraview_writer, only : paraview_writer, time_series
   use util_factorisation  , only : dense_factorisation
   use operation_elasticity, only : elastic_body, BODY_BEAM
-  use operation_lagrangian, only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
+  use operation_lagrangian, only : continuous_residual, continuous_lagrangian, operator(+), operator(*), sum
 
   implicit none
 
@@ -745,14 +745,14 @@ contains
     type(continuous_field), allocatable :: slope(:), guessed(:), reactions(:), initial(:)
     type(joint_lagrangian), allocatable :: grown(:)
     type(continuous_residual) :: levels
-    type(continuous_lagrangian) :: part
+    type(continuous_lagrangian), allocatable :: terms(:)
     type(joint_lagrangian) :: L
     type(stated_joint) :: added
     type(expression) :: form
     character(len=8) :: label
     logical, allocatable :: reads(:)
     logical :: begun
-    integer :: k, n, d, s, i, j, nq
+    integer :: k, n, d, s, i, j, nq, m
 
     do k = 1, 2
        if (conditions % body(k) < 0 .or. conditions % body(k) > size(this % bodies) .or. &
@@ -773,6 +773,10 @@ contains
     ! gathered here and added to the mechanism's once, after them all:
     ! each addition copies every field before it
     allocate(reactions(size(conditions % field)), initial(2 * size(conditions % field)))
+    ! the terms of the joint's Lagrangian, at most seven a condition: its
+    ! levels and three of each body it joins, summed once after them all
+    allocate(terms(7 * size(conditions % field)))
+    m = 0
     guessed = [(zero, k = 1, 3 * size(conditions % field))]
     do k = 1, size(conditions % field)
        write(label, '(i0)') k
@@ -804,7 +808,8 @@ contains
           levels = continuous_residual(omega, [this % rate_of(rate), c, rate])
        end if
        L % levels = [L % levels, levels % multiplier(multiplier_name(name // '_' // trim(label), 'levels'))]
-       part     = L % levels(k) * levels
+       m        = m + 1
+       terms(m) = L % levels(k) * levels
        do s = 1, 2
           n = conditions % body(s)
           if (n == 0) cycle
@@ -819,16 +824,12 @@ contains
              motion(i)     = reaction * slope(j)
           end do
           associate (owner => this % body_lagrangians(n))
-            part = part + owner % kinematics * continuous_residual(omega, kinematics) &
-                 &      + owner % rates * continuous_residual(omega, rates) &
-                 &      + owner % motion * continuous_residual(omega, motion)
+            terms(m + 1) = owner % kinematics * continuous_residual(omega, kinematics)
+            terms(m + 2) = owner % rates * continuous_residual(omega, rates)
+            terms(m + 3) = owner % motion * continuous_residual(omega, motion)
           end associate
+          m = m + 3
        end do
-       if (k == 1) then
-          L % continuous_lagrangian = part
-       else
-          L % continuous_lagrangian = L % continuous_lagrangian + part
-       end if
        ! the forces of the reaction on the bodies along each direction,
        ! reaction dc/du: a joint of two bodies' to pairs, a joint to the
        ! frame's to frame
@@ -850,6 +851,7 @@ contains
        if (conditions % field(k) % component(1) % num_position_coordinates() == 0) cycle
        this % power = this % power - reaction * conditions % field(k) % partial(this % t)
     end do
+    L % continuous_lagrangian = sum(terms(:m))
     added % reaction = reactions
     this % guess     = [this % guess, guessed]
     this % condition = [this % condition, conditions % field]
@@ -1335,14 +1337,13 @@ contains
   ! multiplier is the row of the i-th unknown. Its laws are
   ! continuous_residual(L), the stationarity in its multipliers; with
   ! the initial data and the conditions at the roots paired, it is the
-  ! Lagrangian of the motion's sensitivities. A sum of two Lagrangians
-  ! copies the pairings of both, so that the sum is taken by halves,
-  ! each pairing copied once at each level of the halving. Given a
-  ! manifold, the sum of those stated on it, the Lagrangian of a
-  ! mechanism whose bodies and parts lie on several manifolds of one
-  ! time being one on each, discretized each by its own method and
-  ! joined (joined_residual). Invalid input: a mechanism of no body, or
-  ! no Lagrangian stated on the manifold given.
+  ! Lagrangian of the motion's sensitivities. The terms are summed at
+  ! once, each pairing copied once. Given a manifold, the sum of those
+  ! stated on it, the Lagrangian of a mechanism whose bodies and parts
+  ! lie on several manifolds of one time being one on each,
+  ! discretized each by its own method and joined (joined_residual).
+  ! Invalid input: a mechanism of no body, or no Lagrangian stated on
+  ! the manifold given.
   !===================================================================!
 
   function lagrangian(this, omega) result(L)
@@ -1351,6 +1352,7 @@ contains
     type(continuous_manifold), intent(in), optional :: omega
     type(continuous_lagrangian) :: L
 
+    type(continuous_lagrangian), allocatable :: terms(:)
     integer, allocatable :: chosen(:)
     integer :: k
 
@@ -1360,34 +1362,20 @@ contains
        chosen = pack(chosen, [(this % declared_on(k) % matches(omega % identity), k = 1, size(chosen))])
        if (size(chosen) == 0) error stop 'multibody_dynamics: the mechanism states no Lagrangian on the manifold'
     end if
-    L = halves(1, size(chosen))
-
-  contains
-
-    recursive function halves(first, last) result(summed)
-
-      integer, intent(in) :: first, last
-      type(continuous_lagrangian) :: summed
-
-      integer :: middle
-
-      if (first < last) then
-         middle = (first + last) / 2
-         summed = halves(first, middle) + halves(middle + 1, last)
-         return
-      end if
-      associate (n => this % declared(2, chosen(first)))
-        select case (this % declared(1, chosen(first)))
-        case (OWNER_BODY)
-           summed = this % body_lagrangians(n) % continuous_lagrangian
-        case (OWNER_PART)
-           summed = this % part_lagrangians(n) % continuous_lagrangian
-        case default
-           summed = this % joint_lagrangians(n) % continuous_lagrangian
-        end select
-      end associate
-
-    end function halves
+    allocate(terms(size(chosen)))
+    do k = 1, size(chosen)
+       associate (n => this % declared(2, chosen(k)))
+         select case (this % declared(1, chosen(k)))
+         case (OWNER_BODY)
+            terms(k) = this % body_lagrangians(n) % continuous_lagrangian
+         case (OWNER_PART)
+            terms(k) = this % part_lagrangians(n) % continuous_lagrangian
+         case default
+            terms(k) = this % joint_lagrangians(n) % continuous_lagrangian
+         end select
+       end associate
+    end do
+    L = sum(terms)
 
   end function lagrangian
 
@@ -1631,13 +1619,14 @@ contains
   ! THE RATE OF A FIELD along the motion the laws state: its partial in
   ! time, and its partials in the coordinates times their velocities,
   ! in the velocities times their accelerations, and in the fields of
-  ! the deformation and their rates times the rates of those,
+  ! the deformation and their derivatives times the rates of those,
   !
-  !      De = de/dt + de/dq v + de/dv w + de/df f_t + de/df_t f_tt,
+  !      De = de/dt + de/dq v + de/dv w + de/df f_t + de/df_t f_tt + ...
   !
   ! the total derivative along time with q_t and v_t read as v and w,
-  ! which they equal on every compatible motion. Each partial is formed
-  ! only in an unknown of the field's manifold that the field reads.
+  ! which they equal on every compatible motion: one differentiation of
+  ! the field (total_derivative), the rates named by the indices of the
+  ! unknowns of the field's manifold.
   !===================================================================!
 
   function rate_of(this, e) result(d)
@@ -1646,32 +1635,32 @@ contains
     type(continuous_field), intent(in) :: e
     type(continuous_field) :: d
 
-    type(expression) :: form
-    logical :: begun
-    integer :: j, o
+    integer, allocatable :: rate_field(:), rate_order(:)
+    integer :: j, n, f
 
-    form  = jet_form(e % component(1))
-    begun = .false.
-    if (e % component(1) % num_position_coordinates() > 0) call accumulate(d, e % partial(this % t), begun)
+    ! the rates by the unknowns' indices: q's rate v, v's rate w, and a
+    ! deformation's rate its own derivative
+    n = 0
     do j = 1, size(this % coordinate)
        if (.not. this % coordinate(j) % on % matches(e % on)) cycle
-       if (form % highest_order_read(this % coordinate(j) % index(1)) >= 0) then
-          call accumulate(d, e % partial(this % coordinate(j)) * this % velocity(j), begun)
-       end if
-       if (form % highest_order_read(this % velocity(j) % index(1)) >= 0) then
-          call accumulate(d, e % partial(this % velocity(j)) * this % acceleration(j), begun)
-       end if
+       n = max(n, this % coordinate(j) % index(1), this % velocity(j) % index(1))
+    end do
+    do j = 1, size(this % deformation)
+       if (this % deformation(j) % on % matches(e % on)) n = max(n, this % deformation(j) % index(1))
+    end do
+    allocate(rate_field(n), rate_order(n), source=0)
+    do j = 1, size(this % coordinate)
+       if (.not. this % coordinate(j) % on % matches(e % on)) cycle
+       rate_field(this % coordinate(j) % index(1)) = this % velocity(j) % index(1)
+       rate_field(this % velocity(j) % index(1))   = this % acceleration(j) % index(1)
     end do
     do j = 1, size(this % deformation)
        if (.not. this % deformation(j) % on % matches(e % on)) cycle
-       o = form % highest_order_read(this % deformation(j) % index(1))
-       associate (f => this % deformation(j))
-         if (o >= 0) call accumulate(d, e % partial(f) * f % derivative([this % t]), begun)
-         if (o >= 1) call accumulate(d, e % partial(f % derivative([this % t])) * f % derivative([this % t, this % t]), &
-              & begun)
-       end associate
+       f             = this % deformation(j) % index(1)
+       rate_field(f) = f
+       rate_order(f) = 1
     end do
-    if (.not. begun) d = 0.0_dp * this % t
+    d = e % total_derivative(this % t, rate_field, rate_order)
 
   end function rate_of
 

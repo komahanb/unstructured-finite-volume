@@ -247,6 +247,7 @@ module operation_field
      procedure, private :: jet_component => field_jet_component
      procedure :: jet_form       => field_jet_form
      procedure :: partial        => field_partial
+     procedure :: total_derivative => field_total_derivative
      procedure :: dot            => field_dot
      procedure, private :: field_stationarity, field_stationarity_along
      generic   :: stationarity   => field_stationarity, field_stationarity_along
@@ -2710,6 +2711,54 @@ contains
     end do
 
   end function field_partial
+
+  !===================================================================!
+  ! Returns the total derivative of a field along a coordinate of
+  ! position along a motion: its partial in the coordinate, its
+  ! explicit occurrence, and its partial in each component of the jet
+  ! of each unknown that moves times the rate of that component, the
+  ! derivatives commuting. The rate of the unknown of index f is read
+  ! as the unknown of index rate_field(f), of rate_order(f) more orders
+  ! along the coordinate; an unknown of rate_field zero, or beyond its
+  ! entries, does not move. One differentiation of each component in
+  ! its jet form,
+  !
+  !      q, v, w, f of indices 1, 2, 3, 4
+  !      e % total_derivative(t, [2, 3, 0, 4], [0, 0, 0, 1])
+  !         =  de/dt + de/dq v + de/dv w + de/df f_t + de/df_t f_tt
+  !            + de/df_x f_xt + ...
+  !
+  ! Invalid input: a coordinate that is not one of position, or as many
+  ! rate fields as rate orders.
+  !===================================================================!
+
+  function field_total_derivative(this, along, rate_field, rate_order) result(d)
+
+    class(continuous_field), intent(in) :: this
+    type(continuous_field) , intent(in) :: along
+    integer                , intent(in) :: rate_field(:), rate_order(:)
+    type(continuous_field)              :: d
+
+    integer, allocatable :: fields(:), orders(:)
+    integer              :: k, n
+
+    if (along % coordinate < 1) error stop 'operation_field: a total derivative is along a coordinate of position'
+    if (size(rate_field) /= size(rate_order)) error stop 'operation_field: each rate field of a total derivative has its order'
+
+    ! an entry for every unknown the components read
+    n = maxval([size(rate_field), [(this % component(k) % num_fields(), k = 1, size(this % component))]])
+    allocate(fields(n), orders(n), source=0)
+    fields(:size(rate_field)) = rate_field
+    orders(:size(rate_order)) = rate_order
+
+    d = this
+    d % index       = [(0, k = 1, size(this % component))]
+    d % declaration = undeclared()
+    do k = 1, size(this % component)
+       d % component(k) = total_derivative(jet_form(this % component(k)), along % coordinate, fields, orders)
+    end do
+
+  end function field_total_derivative
 
   !===================================================================!
   ! Returns the inner product of two fields of as many components on

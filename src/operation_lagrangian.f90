@@ -126,7 +126,7 @@ module operation_lagrangian
      module procedure joined_discrete_lagrangians
      module procedure joined_lagrangian_pieces
   end interface joined_lagrangian
-  public :: operator(+), operator(*)
+  public :: operator(+), operator(*), sum
 
   !-------------------------------------------------------------------!
   ! The start of each block of a continued march after the first, a
@@ -282,6 +282,11 @@ module operation_lagrangian
   interface operator(*)
      module procedure paired_term
   end interface operator(*)
+
+  ! The sum of many Lagrangians at once, each pairing copied once
+  interface sum
+     module procedure lagrangian_sum_of
+  end interface sum
 
   !-------------------------------------------------------------------!
   ! Type that models the natural load of a block at one design: the
@@ -933,6 +938,41 @@ contains
   end function lagrangian_sum
 
   !===================================================================!
+  ! Returns the sum of Lagrangians: the pairings of all in the order
+  ! summed, each copied once, and the objective of one of them; two
+  ! objectives stop the program. A sum taken a term at a time copies
+  ! the pairings before each term again, so that n terms copy the
+  ! first n times.
+  !
+  !      sum([L_1, L_2, L_3])   =   (L_1 + L_2) + L_3
+  !===================================================================!
+
+  function lagrangian_sum_of(terms) result(this)
+
+    class(continuous_lagrangian), intent(in) :: terms(:)
+    type(continuous_lagrangian)              :: this
+
+    integer :: k, n
+
+    n = 0
+    do k = 1, size(terms)
+       if (allocated(terms(k) % pair)) n = n + size(terms(k) % pair)
+    end do
+    allocate(this % pair(n))
+    n = 0
+    do k = 1, size(terms)
+       if (allocated(terms(k) % pair)) then
+          this % pair(n + 1:n + size(terms(k) % pair)) = terms(k) % pair
+          n = n + size(terms(k) % pair)
+       end if
+       if (.not. allocated(terms(k) % objective)) cycle
+       if (allocated(this % objective)) error stop 'operation_lagrangian: one objective enters the Lagrangian'
+       this % objective = terms(k) % objective
+    end do
+
+  end function lagrangian_sum_of
+
+  !===================================================================!
   ! Returns the objective added to a Lagrangian, J + lambda * r: a
   ! scalar field, the integral of a function of the state over the
   ! manifold, or the smooth maximum of several. Invalid input: a field
@@ -1459,6 +1499,7 @@ contains
     logical               , allocatable :: representation(:), reads(:), read_by(:)
     logical                             :: covering, projected
     type(expression)                    :: form
+    type(expression)      , allocatable :: forms(:)
     real(dp)                            :: given
     real(dp)              , allocatable :: slope(:)
     character(len=250)                  :: message
@@ -1580,10 +1621,14 @@ contains
       ! objective are evaluated in their jet form. Under a projection on
       ! the cells the projection forms the rule from the equations as
       ! they are, the outer derivatives along space read as fluxes and
-      ! never formed
+      ! never formed. The jet forms of the equations are formed once, for
+      ! the rule and for the rows the initial data take (data_form)
       projected = .false.
       if (present(space)) projected = space % projects()
-      if (.not. projected) image % rule = paired([(jet_form(t % equation(j) % graph(1)), j = 1, size(t % equation))])
+      if (.not. projected) then
+         forms      = [(jet_form(t % equation(j) % graph(1)), j = 1, size(t % equation))]
+         image % rule = paired(forms)
+      end if
     end associate
 
     if (projected) call projected_form(image, term(whole_term), space, points, defined)
@@ -1614,7 +1659,12 @@ contains
               & equation % is_unknown()
        end associate
     end do
-    if (allocated(time) .and. .not. allocated(image % elements)) call data_form(image, term(whole_term))
+    if (allocated(time) .and. .not. allocated(image % elements)) then
+       associate (t => term(whole_term))
+         if (.not. allocated(forms)) forms = [(jet_form(t % equation(j) % graph(1)), j = 1, size(t % equation))]
+       end associate
+       call data_form(image, forms)
+    end if
     if (allocated(image % elements)) then
        image % rule_laws = stationarities(image % flux)
     else
@@ -6290,7 +6340,7 @@ contains
     character(len=32), allocatable , intent(out) :: names(:)
 
     integer, allocatable :: first(:), whole(:), tails(:), heads(:), near(:)
-    integer              :: f, p, q, g, i, n
+    integer              :: f, p, q, g, i, n, m
 
     if (.not. allocated(this % parts)) then
        laws  = this % connectivity
@@ -6301,21 +6351,23 @@ contains
     class is (discretization)
        ! the join's number of each unknown of each part, a pullback's
        ! that of the unknown it pulls back
-       allocate(first(size(parts) + 1), names(0))
+       allocate(first(size(parts) + 1))
        first(1) = 0
        do p = 1, size(parts)
           first(p + 1) = first(p) + parts(p) % connectivity % order_of_part(SECOND_PART)
        end do
        allocate(whole(first(size(parts) + 1)), source=0)
+       allocate(names(first(size(parts) + 1)))
        n = 0
        do p = 1, size(parts)
           do f = 1, first(p + 1) - first(p)
              if (pulled(parts(p), f)) cycle
              n = n + 1
              whole(first(p) + f) = n
-             names = [names, parts(p) % manifold % unknown_name(f)]
+             names(n) = parts(p) % manifold % unknown_name(f)
           end do
        end do
+       names = names(:n)
        do p = 1, size(parts)
           do f = 1, first(p + 1) - first(p)
              if (.not. pulled(parts(p), f)) cycle
@@ -6324,13 +6376,22 @@ contains
           end do
        end do
        ! the arcs of each part, from an unknown into a law that reads it,
-       ! in the join's numbers
-       allocate(tails(0), heads(0))
+       ! in the join's numbers: counted, then written in the same order
+       m = 0
        do p = 1, size(parts)
           do i = 1, first(p + 1) - first(p)
              call parts(p) % connectivity % in_neighbourhood(FIRST_PART, i, near)
-             tails = [tails, whole(first(p) + near)]
-             heads = [heads, spread(whole(first(p) + i), 1, size(near))]
+             m = m + size(near)
+          end do
+       end do
+       allocate(tails(m), heads(m))
+       m = 0
+       do p = 1, size(parts)
+          do i = 1, first(p + 1) - first(p)
+             call parts(p) % connectivity % in_neighbourhood(FIRST_PART, i, near)
+             tails(m + 1:m + size(near)) = whole(first(p) + near)
+             heads(m + 1:m + size(near)) = whole(first(p) + i)
+             m = m + size(near)
           end do
        end do
        laws = bipartite_digraph(n, n, spread(SECOND_PART, 1, size(tails)), tails, &
@@ -13826,20 +13887,21 @@ contains
   ! top degree (a mechanism's condition on its positions, c, and on its
   ! velocities, Dc) reads only what the data fix: a datum on its own
   ! unknown takes its row there (block_rows), as the zero of the
-  ! multipliers mu and nu that vanish on every compatible motion.
+  ! multipliers mu and nu that vanish on every compatible motion. The
+  ! laws are given in their jet forms, one a law.
   !===================================================================!
 
-  subroutine data_form(image, physics)
+  subroutine data_form(image, forms)
 
-    class(discretization)    , intent(inout) :: image
-    type(stated_term)        , intent(in)    :: physics
+    class(discretization), intent(inout) :: image
+    type(expression)     , intent(in)    :: forms(:)
 
     integer :: j, nf
 
     nf = image % manifold % num_unknowns
-    allocate(image % data_rows(size(physics % equation)))
-    do j = 1, size(physics % equation)
-       image % data_rows(j) = .not. reads_top_degree(jet_form(physics % equation(j) % graph(1)), image % rule, nf)
+    allocate(image % data_rows(size(forms)))
+    do j = 1, size(forms)
+       image % data_rows(j) = .not. reads_top_degree(forms(j), image % rule, nf)
     end do
 
   end subroutine data_form

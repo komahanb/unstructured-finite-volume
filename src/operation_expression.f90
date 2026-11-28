@@ -256,6 +256,11 @@ module operation_expression
      ! per vertex, the component of the tuple a state or multiplier
      ! leaf reads, formed with the domain; -1 for any other vertex
      integer , allocatable, private :: leaf_component(:)
+     ! Whether the domain is declared. An expression formed inside a
+     ! differentiation or a jet form from an operand not yet declared
+     ! waits, undeclared, and the result is declared once, where it is
+     ! returned (differentiated, jet_form)
+     logical              , private :: domain_declared = .false.
 
      type(execution_plan), allocatable, private :: prepared
 
@@ -392,6 +397,11 @@ module operation_expression
      module procedure root_of
   end interface sqrt
 
+  ! The stationarity of a Lagrangian in one multiplier, or in each
+  interface euler_lagrange
+     module procedure euler_lagrange_in, euler_lagrange_in_each
+  end interface euler_lagrange
+
   interface heaviside
      module procedure step_of
   end interface heaviside
@@ -404,14 +414,15 @@ contains
 
   !===================================================================!
   ! Creates an expression of one vertex, a leaf or a constant, and
-  ! reads its domain
+  ! reads its domain, unless declared is false
   !===================================================================!
 
-  function vertex(kind, position, order, coefficient, along, field, mixed_order, cross) result(this)
+  function vertex(kind, position, order, coefficient, along, field, mixed_order, cross, declared) result(this)
 
     integer , intent(in)           :: kind, position, order
     real(dp), intent(in)           :: coefficient
     integer , intent(in), optional :: along, field, mixed_order, cross(:)
+    logical , intent(in), optional :: declared
     type(expression)               :: this
 
     this % kind        = [kind]
@@ -432,6 +443,9 @@ contains
        allocate(this % cross(0, 1))
     end if
 
+    if (present(declared)) then
+       if (.not. declared) return
+    end if
     call this % derive_domain()
 
   end function vertex
@@ -486,15 +500,17 @@ contains
   end function design
 
   !===================================================================!
-  ! Returns the constant c
+  ! Returns the constant c, its domain declared unless declared is
+  ! false
   !===================================================================!
 
-  function constant(c) result(this)
+  function constant(c, declared) result(this)
 
-    real(dp), intent(in) :: c
-    type(expression)     :: this
+    real(dp), intent(in)           :: c
+    logical , intent(in), optional :: declared
+    type(expression)               :: this
 
-    this = vertex(VERTEX_CONSTANT, 0, 0, c)
+    this = vertex(VERTEX_CONSTANT, 0, 0, c, declared=declared)
 
   end function constant
 
@@ -732,10 +748,11 @@ contains
   ! dropped
   !===================================================================!
 
-  function leaf_of(field, index) result(this)
+  function leaf_of(field, index, declared) result(this)
 
-    integer, intent(in) :: field, index(:)
-    type(expression)    :: this
+    integer, intent(in)           :: field, index(:)
+    logical, intent(in), optional :: declared
+    type(expression)              :: this
 
     integer, allocatable :: beta(:)
     integer              :: c, last
@@ -743,14 +760,16 @@ contains
     beta = index(FIRST_COORDINATE + 1:)
     select case (count(beta > 0))
     case (0)
-       this = vertex(VERTEX_LEAF, ARGUMENT_STATE, index(FIRST_COORDINATE), 0.0_dp, FIRST_COORDINATE, field)
+       this = vertex(VERTEX_LEAF, ARGUMENT_STATE, index(FIRST_COORDINATE), 0.0_dp, FIRST_COORDINATE, field, &
+            & declared=declared)
     case (1)
        c = FIRST_COORDINATE + findloc(beta > 0, .true., dim=1)
-       this = vertex(VERTEX_LEAF, ARGUMENT_STATE, index(c), 0.0_dp, c, field, index(FIRST_COORDINATE))
+       this = vertex(VERTEX_LEAF, ARGUMENT_STATE, index(c), 0.0_dp, c, field, index(FIRST_COORDINATE), &
+            & declared=declared)
     case default
        last = findloc(beta > 0, .true., dim=1, back=.true.)
        this = vertex(VERTEX_LEAF, ARGUMENT_STATE, sum(beta), 0.0_dp, ALONG_SEVERAL, field, index(FIRST_COORDINATE), &
-            & cross=beta(1:last))
+            & cross=beta(1:last), declared=declared)
     end select
 
   end function leaf_of
@@ -801,7 +820,8 @@ contains
        this = x
        return
     end if
-    this = subtree(x, x % root(), resolved=.true.)
+    this = subtree(x, x % root(), resolved=.true., declared=.false.)
+    if (.not. this % domain_declared) call this % derive_domain()
 
   end function jet_form
 
@@ -868,18 +888,19 @@ contains
   !
   !      L = lambda_1 c_1 + lambda_2 c_2
   !      euler_lagrange(L, 2)   c_2, its own vertices on L's domain
+  !      euler_lagrange(L)      [c_1, c_2], the factors found at once
   !      any other form of L    L with lambda_2 varied, dL/dlambda_2
   !===================================================================!
 
-  function euler_lagrange(lagrangian, multiplier, label) result(this)
+  function euler_lagrange_in(lagrangian, multiplier, label) result(this)
 
     type(expression), intent(in)           :: lagrangian
     integer         , intent(in)           :: multiplier
     character(len=*), intent(in), optional :: label
     type(expression)                       :: this
 
-    character(len=250) :: message
-    integer            :: law
+    character(len=250)   :: message
+    integer, allocatable :: law(:)
 
     if (multiplier < 1 .or. multiplier > lagrangian % multipliers) then
        write(message,'(a,i0,a,i0)') 'operation_expression: the stationarity must be in a &
@@ -887,12 +908,51 @@ contains
             & ', lagrangian % multipliers = ', lagrangian % multipliers
        error stop trim(message)
     end if
+    law  = factors_of(lagrangian)
+    this = stationarity_by_factor(lagrangian, multiplier, law(multiplier), label)
 
-    law = factor_of(lagrangian, multiplier)
+  end function euler_lagrange_in
+
+  !===================================================================!
+  ! Returns the stationarities of a Lagrangian in each of its
+  ! multipliers, in order (euler_lagrange_in), the factors of all of
+  ! them found in one pass over the Lagrangian (factors_of)
+  !===================================================================!
+
+  function euler_lagrange_in_each(lagrangian) result(laws)
+
+    type(expression), intent(in)  :: lagrangian
+    type(expression), allocatable :: laws(:)
+
+    integer, allocatable :: law(:)
+    integer              :: j
+
+    law = factors_of(lagrangian)
+    allocate(laws(lagrangian % multipliers))
+    do j = 1, lagrangian % multipliers
+       laws(j) = stationarity_by_factor(lagrangian, j, law(j))
+    end do
+
+  end function euler_lagrange_in_each
+
+  !===================================================================!
+  ! Returns the stationarity in the j-th multiplier, given the vertex
+  ! of the law it multiplies (factors_of): that law's ancestry on the
+  ! Lagrangian's domain where the vertex is given, the Lagrangian with
+  ! the multiplier varied where it is zero
+  !===================================================================!
+
+  function stationarity_by_factor(lagrangian, multiplier, law, label) result(this)
+
+    type(expression), intent(in)           :: lagrangian
+    integer         , intent(in)           :: multiplier, law
+    character(len=*), intent(in), optional :: label
+    type(expression)                       :: this
+
     if (law > 0) then
        ! the law the multiplier multiplies, the ancestry of its root,
-       ! on the Lagrangian's domain
-       this = subtree(lagrangian, law)
+       ! on the Lagrangian's domain, its own never derived
+       this = subtree(lagrangian, law, declared=.false.)
        this % fields                = lagrangian % fields
        this % multipliers           = lagrangian % multipliers
        this % designs               = lagrangian % designs
@@ -909,72 +969,103 @@ contains
     this % varied = multiplier
     call this % derive_domain(label)
 
-  end function euler_lagrange
+  end function stationarity_by_factor
 
   !===================================================================!
-  ! Returns the vertex of the law the j-th multiplier multiplies, in a
-  ! Lagrangian whose terms are summed and the j-th multiplier read
-  ! once, as a factor of a term whose other factor reads no
-  ! multiplier; zero for a Lagrangian of any other form
+  ! Returns, for each multiplier j, the vertex of the law it
+  ! multiplies, in a Lagrangian whose terms are summed and the j-th
+  ! multiplier read once, as a factor of a term whose other factor
+  ! reads no multiplier; zero for a multiplier of any other form. One
+  ! pass finds them all: the multiplier leaves and the readers of each
+  ! vertex counted, the vertices whose subtree reads a multiplier
+  ! marked in evaluation order, and the terms reached from the root
+  ! through sums alone, each once.
   !===================================================================!
 
-  function factor_of(lagrangian, j) result(law)
+  function factors_of(lagrangian) result(law)
 
     type(expression), intent(in) :: lagrangian
-    integer         , intent(in) :: j
-    integer                      :: law
+    integer, allocatable         :: law(:)
 
-    integer, allocatable :: pending(:)
-    logical, allocatable :: on(:)
-    integer              :: i, other, leaf
+    integer, allocatable :: leaves(:), leaf(:), readers(:), pending(:)
+    logical, allocatable :: reads_multiplier(:), reached(:)
+    integer              :: n, i, k, top, other, j
 
-    law = 0
-    if (count(lagrangian % kind == VERTEX_LEAF .and. lagrangian % position == ARGUMENT_MULTIPLIER &
-         & .and. lagrangian % field == j) /= 1) return
-    ! the multiplier is read once: its one leaf has one reader, a
-    ! vertex that reads it once
-    leaf = findloc(lagrangian % kind == VERTEX_LEAF .and. lagrangian % position == ARGUMENT_MULTIPLIER &
-         & .and. lagrangian % field == j, .true., dim=1)
-    if (count(lagrangian % first == leaf) + count(lagrangian % second == leaf) /= 1) return
-    pending = [lagrangian % root()]
-    do while (size(pending) > 0)
-       i = pending(size(pending))
-       pending = pending(1:size(pending) - 1)
+    n = lagrangian % root()
+    allocate(law(lagrangian % multipliers), leaves(lagrangian % multipliers), source=0)
+    allocate(leaf(lagrangian % multipliers), source=0)
+    allocate(readers(n), source=0)
+    allocate(reads_multiplier(n), reached(n), source=.false.)
+    do i = 1, n
+       if (lagrangian % first(i)  > 0) readers(lagrangian % first(i))  = readers(lagrangian % first(i))  + 1
+       if (lagrangian % second(i) > 0) readers(lagrangian % second(i)) = readers(lagrangian % second(i)) + 1
+       if (multiplier_leaf(i)) then
+          j         = lagrangian % field(i)
+          leaves(j) = leaves(j) + 1
+          if (leaf(j) == 0) leaf(j) = i
+          reads_multiplier(i) = .true.
+       end if
+       if (lagrangian % first(i)  > 0) reads_multiplier(i) = reads_multiplier(i) .or. &
+            & reads_multiplier(lagrangian % first(i))
+       if (lagrangian % second(i) > 0) reads_multiplier(i) = reads_multiplier(i) .or. &
+            & reads_multiplier(lagrangian % second(i))
+    end do
+
+    ! the terms, through the sums from the root, each vertex once
+    allocate(pending(n))
+    top          = 1
+    pending(top) = n
+    reached(n)   = .true.
+    do while (top > 0)
+       i   = pending(top)
+       top = top - 1
        select case (lagrangian % kind(i))
        case (VERTEX_SUM)
-          pending = [pending, lagrangian % first(i), lagrangian % second(i)]
+          do k = 1, 2
+             other = merge(lagrangian % first(i), lagrangian % second(i), k == 1)
+             if (reached(other)) cycle
+             reached(other) = .true.
+             top            = top + 1
+             pending(top)   = other
+          end do
        case (VERTEX_PRODUCT)
-          if (read_multiplier(lagrangian % first(i))) then
-             other = lagrangian % second(i)
-          else if (read_multiplier(lagrangian % second(i))) then
-             other = lagrangian % first(i)
-          else
-             cycle
-          end if
-          on = lagrangian % ancestry(other)
-          if (any(on .and. lagrangian % kind(1:other) == VERTEX_LEAF .and. &
-               & lagrangian % position(1:other) == ARGUMENT_MULTIPLIER)) return
-          law = other
-          return
+          if (multiplier_leaf(lagrangian % first(i)))  call factor_found(lagrangian % first(i), lagrangian % second(i))
+          if (multiplier_leaf(lagrangian % second(i))) call factor_found(lagrangian % second(i), lagrangian % first(i))
        end select
     end do
 
   contains
 
     !-----------------------------------------------------------------!
-    ! Returns whether vertex k is the j-th multiplier
+    ! Returns whether vertex k is a multiplier's leaf
     !-----------------------------------------------------------------!
 
-    logical function read_multiplier(k)
+    logical function multiplier_leaf(k)
 
       integer, intent(in) :: k
 
-      read_multiplier = lagrangian % kind(k) == VERTEX_LEAF .and. lagrangian % position(k) == ARGUMENT_MULTIPLIER &
-           & .and. lagrangian % field(k) == j
+      multiplier_leaf = lagrangian % kind(k) == VERTEX_LEAF .and. lagrangian % position(k) == ARGUMENT_MULTIPLIER
 
-    end function read_multiplier
+    end function multiplier_leaf
 
-  end function factor_of
+    !-----------------------------------------------------------------!
+    ! States the factor of the multiplier at the leaf m, the vertex f
+    ! it multiplies: the multiplier read once, by one reader, and f
+    ! reading no multiplier
+    !-----------------------------------------------------------------!
+
+    subroutine factor_found(m, f)
+
+      integer, intent(in) :: m, f
+
+      j = lagrangian % field(m)
+      if (leaves(j) /= 1 .or. readers(leaf(j)) /= 1) return
+      if (reads_multiplier(f)) return
+      law(j) = f
+
+    end subroutine factor_found
+
+  end function factors_of
 
   !===================================================================!
   ! Returns the Lagrangian with every multiplier at zero, which for a
@@ -1082,7 +1173,7 @@ contains
     this % cross(:, n)    = 0
 
     call this % keep_vertices(n)
-    call this % derive_domain()
+    if (a % domain_declared .and. b % domain_declared) call this % derive_domain()
 
   end function joined
 
@@ -1274,16 +1365,15 @@ contains
   !===================================================================!
   ! Returns the copy of the subtree at i; resolved, every derivative
   ! operator replaced by the total derivatives it denotes, as jet_form
-  ! requires. Symbolic differentiation forms new expressions over the
-  ! same leaves by recursion over the tree with the operators of this
-  ! module, a zero or a one met on the way absorbed.
+  ! requires; declared false, a subtree free of derivative operators
+  ! is left undeclared, an operand of a differentiation.
   !===================================================================!
 
-  recursive function subtree(x, i, resolved) result(this)
+  recursive function subtree(x, i, resolved, declared) result(this)
 
     type(expression), intent(in)           :: x
     integer         , intent(in)           :: i
-    logical         , intent(in), optional :: resolved
+    logical         , intent(in), optional :: resolved, declared
     type(expression)                       :: this
 
     integer, allocatable :: place(:), members(:)
@@ -1322,33 +1412,48 @@ contains
        this % mixed_order = x % mixed_order(members)
        this % coefficient = x % coefficient(members)
        this % cross       = x % cross(:, members)
+       if (present(declared)) then
+          if (.not. declared) return
+       end if
        call this % derive_domain()
        return
     end if
     select case (x % kind(i))
     case (VERTEX_LEAF)
        if (x % position(i) == ARGUMENT_STATE .and. x % along(i) == ALONG_SEVERAL) then
-          this = leaf_of(x % field(i), x % leaf_index(i, 1))
+          this = leaf_of(x % field(i), x % leaf_index(i, 1), declared=declared)
        else
           this = vertex(VERTEX_LEAF, x % position(i), x % order(i), 0.0_dp, x % along(i), x % field(i), &
-               & x % mixed_order(i))
+               & x % mixed_order(i), declared=declared)
        end if
     case (VERTEX_CONSTANT)
-       this = constant(x % coefficient(i))
+       this = constant(x % coefficient(i), declared=declared)
     case (VERTEX_SUM, VERTEX_DIFFERENCE, VERTEX_PRODUCT, VERTEX_QUOTIENT)
-       this = joined(subtree(x, x % first(i), resolved), subtree(x, x % second(i), resolved), x % kind(i))
+       this = joined(subtree(x, x % first(i), resolved, declared), subtree(x, x % second(i), resolved, declared), &
+            & x % kind(i))
     case (VERTEX_DERIVATIVE)
-       this = subtree(x, x % first(i), resolved)
+       this = subtree(x, x % first(i), resolved, declared)
        if (.not. jet) then
           this = derivative(this, x % along(i), x % order(i))
           return
        end if
+       ! the total derivatives, each undeclared where the subtree is
        do k = 1, x % order(i)
-          this = total_derivative(this, x % along(i))
+          this = differentiated(this, 3, 0, [0], x % along(i), declared=.false.)
        end do
+       if (.not. (this % domain_declared .or. left_undeclared())) call this % derive_domain()
     case default
-       this = applied(subtree(x, x % first(i), resolved), x % kind(i), x % order(i), x % coefficient(i))
+       this = applied(subtree(x, x % first(i), resolved, declared), x % kind(i), x % order(i), x % coefficient(i))
     end select
+
+  contains
+
+    ! whether the subtree is left undeclared, an operand of a further
+    ! differentiation
+    logical function left_undeclared()
+      left_undeclared = .false.
+      if (present(declared)) left_undeclared = .not. declared
+    end function left_undeclared
 
   end function subtree
 
@@ -1434,8 +1539,7 @@ contains
   end function simplify_difference
 
   !===================================================================!
-  ! Returns the derivative of the subtree at i, the leaves
-  ! differentiated by the mode
+  ! Returns the derivative of x, its leaves differentiated by the mode
   !
   !      mode   the derivative
   !      1      the partial in the state component of the field of the
@@ -1445,203 +1549,332 @@ contains
   !      4      the partial in the coordinate along, its explicit
   !             occurrence: every state component's leaf zero
   !
-  ! A subtree that reads no leaf the mode differentiates, reads(i)
-  ! false, has the derivative zero, and an operand is copied only into
-  ! a term that is not zero. An operand of a sum, a difference, a
-  ! product or a quotient that reads none is known zero before it is
-  ! differentiated: no constant is formed for it, the identities of
-  ! zero applied to it as to the constant.
+  ! Given the rates of the fields (rate_field, rate_order), the total
+  ! derivative reads the rate of a field's leaf as the leaf of the
+  ! field given for it, of rate_order more orders along the coordinate,
+  ! and a field given none, rate_field zero, as not moving:
+  !
+  !      rate_field = [2, 0, 3], rate_order = [0, 0, 1]
+  !      u_1 u_2 + u_3   -->   u_2 u_2 + u_3,t
+  !
+  ! One sweep over the vertices in evaluation order forms the
+  ! derivative of each vertex once, from the derivatives of the
+  ! vertices it reads, in one table with x's vertices that the
+  ! derivative reads, each vertex in it once: a vertex that reads no
+  ! leaf the mode differentiates (leaves_read) has the derivative zero,
+  ! and the identities of zero and one are applied as each vertex is
+  ! formed,
+  !
+  !      d(a + b) = da + db           d(a b) = da b + a db
+  !      d(a - b) = da - db           d(a / b) = (da b - a db) / (b b)
+  !      d(a^n) = n a^(n-1) da        d(f(a)) = f'(a) da
+  !      0 b = 0, 1 b = b, b 1 = b, 0 + b = b, b - 0 = b, 0 - b = -b
+  !
+  ! The derivative is the ancestry of the root's, declared unless
+  ! declared is false, an operand of a further differentiation.
   !===================================================================!
 
-  recursive function differentiated(x, i, mode, field, target, along, reads) result(this)
+  function differentiated(x, mode, field, target, along, rate_field, rate_order, declared) result(this)
 
-    type(expression), intent(in) :: x
-    integer         , intent(in) :: i, mode, field, target(:), along
-    logical         , intent(in) :: reads(:)
-    type(expression)             :: this
+    type(expression), intent(in)           :: x
+    integer         , intent(in)           :: mode, field, target(:), along
+    integer         , intent(in), optional :: rate_field(:), rate_order(:)
+    logical         , intent(in), optional :: declared
+    type(expression)                       :: this
 
-    type(expression)     :: a, b, da, db, c, p, t
-    integer, allocatable :: index(:)
-    integer              :: n
-    logical              :: zero_a, zero_b
+    type(expression)     :: g
+    integer, allocatable :: d(:), placed(:), table(:)
+    logical, allocatable :: reads(:)
+    integer              :: n, m, i, a, b, da, db, p, t, k
 
-    if (.not. reads(i)) then
-       this = constant(0.0_dp)
-       return
-    end if
-    select case (x % kind(i))
-    case (VERTEX_DERIVATIVE)
-       error stop 'operation_expression: a law with a derivative operator is differentiated only in its &
-            &jet form; jet_form replaces the operator by the jet components it denotes'
-    case (VERTEX_LEAF)
-       this = constant(0.0_dp)
-       select case (mode)
-       case (1)
-          if (x % position(i) == ARGUMENT_STATE .and. x % field(i) == field) then
-             if (same_orders(x % leaf_index(i, 1), target)) this = constant(1.0_dp)
-          end if
-       case (2)
-          if (x % position(i) == ARGUMENT_DESIGN) then
-             if (x % field(i) == field) this = constant(1.0_dp)
-          end if
-       case (3)
-          if (x % position(i) == ARGUMENT_STATE) then
-             ! one order more along the coordinate, the derivatives
-             ! commuting
-             index = x % leaf_index(i, along)
-             index(along) = index(along) + 1
-             this = leaf_of(x % field(i), index)
-          else if (x % position(i) == ARGUMENT_COORDINATE) then
-             if (x % field(i) == along) this = constant(1.0_dp)
-          end if
-       case (4)
-          if (x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along) this = constant(1.0_dp)
-       end select
-    case (VERTEX_CONSTANT)
-       this = constant(0.0_dp)
-    case (VERTEX_SUM)
-       call operands_differentiated()
-       if (zero_a .and. zero_b) then
-          this = constant(0.0_dp)
-       else if (zero_b) then
-          this = da
-       else if (zero_a) then
-          this = db
-       else
-          this = da % simplify_sum(db)
-       end if
-    case (VERTEX_DIFFERENCE)
-       call operands_differentiated()
-       if (zero_a .and. zero_b) then
-          this = constant(0.0_dp)
-       else if (zero_b) then
-          this = da
-       else if (zero_a) then
-          this = -db
-       else
-          this = da % simplify_difference(db)
-       end if
-    case (VERTEX_PRODUCT)
-       call operands_differentiated()
-       if (zero_a .and. zero_b) then
-          this = constant(0.0_dp)
-       else if (zero_a) then
-          a  = subtree(x, x % first(i))
-          this = a % simplify_product(db)
-       else if (zero_b) then
-          b  = subtree(x, x % second(i))
-          this = da % simplify_product(b)
-       else
-          a  = subtree(x, x % first(i))
-          b  = subtree(x, x % second(i))
-          p  = da % simplify_product(b)
-          t  = a % simplify_product(db)
-          this = p % simplify_sum(t)
-       end if
-    case (VERTEX_QUOTIENT)
-       call operands_differentiated()
-       if (zero_a .and. zero_b) then
-          this = constant(0.0_dp)
-          return
-       end if
-       if (.not. reads(x % first(i))) da = constant(0.0_dp)
-       if (.not. reads(x % second(i))) db = constant(0.0_dp)
-       a  = subtree(x, x % first(i))
-       b  = subtree(x, x % second(i))
-       p  = da % simplify_product(b)
-       t  = a % simplify_product(db)
-       this = p % simplify_difference(t)
-       if (.not. is_constant(this, 0.0_dp)) this = this / (b * b)
-    case (VERTEX_INTEGER_POWER)
-       n  = nint(x % coefficient(i))
-       da = differentiated(x, x % first(i), mode, field, target, along, reads)
-       if (is_constant(da, 0.0_dp)) then
-          this = constant(0.0_dp)
-          return
-       end if
-       a  = subtree(x, x % first(i))
-       if (n == 0) then
-          this = constant(0.0_dp)
-       else if (n == 1) then
-          this = da
-       else if (n == 2) then
-          c  = constant(2.0_dp)
-          p  = c % simplify_product(a)
-          this = p % simplify_product(da)
-       else
-          c  = constant(real(n, dp))
-          p  = c % simplify_product(a ** (n - 1))
-          this = p % simplify_product(da)
-       end if
-    case (VERTEX_REAL_POWER)
-       da = differentiated(x, x % first(i), mode, field, target, along, reads)
-       if (is_constant(da, 0.0_dp)) then
-          this = constant(0.0_dp)
-          return
-       end if
-       a  = subtree(x, x % first(i))
-       c  = constant(x % coefficient(i))
-       p  = c % simplify_product(a ** (x % coefficient(i) - 1.0_dp))
-       this = p % simplify_product(da)
-    case (VERTEX_FUNCTION)
-       da = differentiated(x, x % first(i), mode, field, target, along, reads)
-       if (is_constant(da, 0.0_dp)) then
-          this = constant(0.0_dp)
-          return
-       end if
-       a  = subtree(x, x % first(i))
-       select case (x % order(i))
-       case (SINE)
-          p  = cos(a)
-          this = p % simplify_product(da)
-       case (COSINE)
-          p  = -sin(a)
-          this = p % simplify_product(da)
-       case (EXPONENTIAL)
-          p  = exp(a)
-          this = p % simplify_product(da)
-       case (LOGARITHM)
-          if (is_constant(da, 0.0_dp)) then
-             this = constant(0.0_dp)
+    reads = leaves_read(x, mode, field, target, along, rate_field)
+    n     = x % root()
+    allocate(d(n), placed(n), source=0)
+    m = 0
+    k = max(n, 16)
+    allocate(g % kind(k), g % first(k), g % second(k), g % position(k), g % field(k), g % order(k), &
+         & g % along(k), g % mixed_order(k), g % coefficient(k))
+    allocate(g % cross(size(x % cross, 1), k), source=0)
+    allocate(table(4 * k), source=0)
+
+    ! the derivative of each vertex, from those of the vertices it reads
+    do i = 1, n
+       if (.not. reads(i)) cycle
+       a = x % first(i)
+       b = x % second(i)
+       if (a > 0) da = d(a)
+       if (b > 0) db = d(b)
+       select case (x % kind(i))
+       case (VERTEX_DERIVATIVE)
+          error stop 'operation_expression: a law with a derivative operator is differentiated only in its &
+               &jet form; jet_form replaces the operator by the jet components it denotes'
+       case (VERTEX_LEAF)
+          d(i) = leaf_derivative(i)
+       case (VERTEX_SUM)
+          d(i) = sum_of(da, db)
+       case (VERTEX_DIFFERENCE)
+          d(i) = difference_of(da, db)
+       case (VERTEX_PRODUCT)
+          if (is_zero(da)) then
+             d(i) = product_of(primal(a), db)
+          else if (is_zero(db)) then
+             d(i) = product_of(da, primal(b))
           else
-             this = da / a
+             p    = product_of(da, primal(b))
+             t    = product_of(primal(a), db)
+             d(i) = sum_of(p, t)
           end if
-       case (SQUARE_ROOT)
-          if (is_constant(da, 0.0_dp)) then
-             this = constant(0.0_dp)
-          else
-             this = da / (constant(2.0_dp) * sqrt(a))
+       case (VERTEX_QUOTIENT)
+          if (is_zero(da) .and. is_zero(db)) cycle
+          p    = product_of(da, primal(b))
+          t    = product_of(primal(a), db)
+          d(i) = difference_of(p, t)
+          if (.not. is_zero(d(i))) then
+             d(i) = operation(VERTEX_QUOTIENT, d(i), operation(VERTEX_PRODUCT, primal(b), primal(b)))
           end if
-       case (UNIT_STEP)
-          error stop 'operation_expression: the derivative of a step along a variable its argument reads is a &
-               &measure, not a function'
-       case (POSITIVE_PART)
-          p  = applied(a, VERTEX_FUNCTION, UNIT_STEP, 0.0_dp)
-          this = p % simplify_product(da)
+       case (VERTEX_INTEGER_POWER)
+          if (is_zero(da)) cycle
+          k = nint(x % coefficient(i))
+          if (k == 1) then
+             d(i) = da
+          else if (k == 2) then
+             d(i) = product_of(product_of(constant_of(2.0_dp), primal(a)), da)
+          else if (k /= 0) then
+             p    = operation(VERTEX_INTEGER_POWER, primal(a), 0, 0, real(k - 1, dp))
+             d(i) = product_of(product_of(constant_of(real(k, dp)), p), da)
+          end if
+       case (VERTEX_REAL_POWER)
+          if (is_zero(da)) cycle
+          p    = operation(VERTEX_REAL_POWER, primal(a), 0, 0, x % coefficient(i) - 1.0_dp)
+          d(i) = product_of(product_of(constant_of(x % coefficient(i)), p), da)
+       case (VERTEX_FUNCTION)
+          if (is_zero(da)) cycle
+          select case (x % order(i))
+          case (SINE)
+             d(i) = product_of(operation(VERTEX_FUNCTION, primal(a), 0, COSINE), da)
+          case (COSINE)
+             p    = negation(operation(VERTEX_FUNCTION, primal(a), 0, SINE))
+             d(i) = product_of(p, da)
+          case (EXPONENTIAL)
+             d(i) = product_of(operation(VERTEX_FUNCTION, primal(a), 0, EXPONENTIAL), da)
+          case (LOGARITHM)
+             d(i) = operation(VERTEX_QUOTIENT, da, primal(a))
+          case (SQUARE_ROOT)
+             p    = operation(VERTEX_FUNCTION, primal(a), 0, SQUARE_ROOT)
+             d(i) = operation(VERTEX_QUOTIENT, da, operation(VERTEX_PRODUCT, constant_of(2.0_dp), p))
+          case (UNIT_STEP)
+             error stop 'operation_expression: the derivative of a step along a variable its argument reads is a &
+                  &measure, not a function'
+          case (POSITIVE_PART)
+             d(i) = product_of(operation(VERTEX_FUNCTION, primal(a), 0, UNIT_STEP), da)
+          case default
+             error stop 'operation_expression: the function is not one this module differentiates'
+          end select
+       case (VERTEX_CONSTANT)
+          d(i) = 0
        case default
-          error stop 'operation_expression: the function is not one this module differentiates'
+          error stop 'operation_expression: the vertex kind is not one this module differentiates'
        end select
-    case default
-       error stop 'operation_expression: the vertex kind is not one this module differentiates'
-    end select
+    end do
+
+    if (d(n) == 0) then
+       this = constant(0.0_dp, declared=.false.)
+    else
+       this = subtree(g, d(n), declared=.false.)
+    end if
+    if (present(declared)) then
+       if (.not. declared) return
+    end if
+    call this % derive_domain()
 
   contains
 
-    ! the derivatives of the two operands, each differentiated where
-    ! it reads a leaf the mode differentiates; zero_a and zero_b
-    ! whether each is zero, read or known
-    subroutine operands_differentiated()
-      zero_a = .not. reads(x % first(i))
-      zero_b = .not. reads(x % second(i))
-      if (.not. zero_a) then
-         da     = differentiated(x, x % first(i), mode, field, target, along, reads)
-         zero_a = is_constant(da, 0.0_dp)
+    ! the derivative of the leaf at i by the mode, zero where it is a
+    ! constant zero
+    integer function leaf_derivative(i) result(place)
+      integer, intent(in)  :: i
+      integer, allocatable :: index(:)
+      place = 0
+      select case (mode)
+      case (1)
+         if (x % position(i) == ARGUMENT_STATE .and. x % field(i) == field) then
+            if (same_orders(x % leaf_index(i, 1), target)) place = constant_of(1.0_dp)
+         end if
+      case (2)
+         if (x % position(i) == ARGUMENT_DESIGN .and. x % field(i) == field) place = constant_of(1.0_dp)
+      case (3)
+         if (x % position(i) == ARGUMENT_STATE .and. present(rate_field)) then
+            ! the rate of the field read as the field given for it, of
+            ! as many orders more along the coordinate as given
+            if (rate_field(x % field(i)) > 0) then
+               index = x % leaf_index(i, along)
+               index(along) = index(along) + rate_order(x % field(i))
+               place = vertex_of(leaf_of(rate_field(x % field(i)), index, declared=.false.))
+            end if
+         else if (x % position(i) == ARGUMENT_STATE) then
+            ! one order more along the coordinate, the derivatives
+            ! commuting
+            index = x % leaf_index(i, along)
+            index(along) = index(along) + 1
+            place = vertex_of(leaf_of(x % field(i), index, declared=.false.))
+         else if (x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along) then
+            place = constant_of(1.0_dp)
+         end if
+      case (4)
+         if (x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along) place = constant_of(1.0_dp)
+      end select
+    end function leaf_derivative
+
+    ! whether a place is zero: no vertex, or the constant zero
+    logical function is_zero(v)
+      integer, intent(in) :: v
+      is_zero = v == 0
+      if (v > 0) is_zero = g % kind(v) == VERTEX_CONSTANT .and. g % coefficient(v) == 0.0_dp
+    end function is_zero
+
+    ! whether a place is the constant one
+    logical function is_one(v)
+      integer, intent(in) :: v
+      is_one = .false.
+      if (v > 0) is_one = g % kind(v) == VERTEX_CONSTANT .and. g % coefficient(v) == 1.0_dp
+    end function is_one
+
+    ! the product, the sum, the difference and the negation by the
+    ! identities of zero and one
+    integer function product_of(u, v) result(place)
+      integer, intent(in) :: u, v
+      if (is_zero(u) .or. is_zero(v)) then
+         place = 0
+      else if (is_one(u)) then
+         place = v
+      else if (is_one(v)) then
+         place = u
+      else
+         place = operation(VERTEX_PRODUCT, u, v)
       end if
-      if (.not. zero_b) then
-         db     = differentiated(x, x % second(i), mode, field, target, along, reads)
-         zero_b = is_constant(db, 0.0_dp)
+    end function product_of
+
+    integer function sum_of(u, v) result(place)
+      integer, intent(in) :: u, v
+      if (is_zero(u)) then
+         place = v
+      else if (is_zero(v)) then
+         place = u
+      else
+         place = operation(VERTEX_SUM, u, v)
       end if
-    end subroutine operands_differentiated
+    end function sum_of
+
+    integer function difference_of(u, v) result(place)
+      integer, intent(in) :: u, v
+      if (is_zero(v)) then
+         place = u
+      else if (is_zero(u)) then
+         place = negation(v)
+      else
+         place = operation(VERTEX_DIFFERENCE, u, v)
+      end if
+    end function difference_of
+
+    integer function negation(v) result(place)
+      integer, intent(in) :: v
+      place = operation(VERTEX_PRODUCT, constant_of(-1.0_dp), v)
+    end function negation
+
+    ! the place of x's vertex k in the table, its ancestry placed first
+    recursive integer function primal(k) result(place)
+      integer, intent(in) :: k
+      integer             :: u, v
+      if (placed(k) == 0) then
+         u = 0
+         v = 0
+         if (x % first(k) > 0) u = primal(x % first(k))
+         if (x % second(k) > 0) v = primal(x % second(k))
+         placed(k) = placed_vertex(x % kind(k), u, v, x % position(k), x % field(k), x % order(k), x % along(k), &
+              & x % mixed_order(k), x % coefficient(k), x % cross(:, k))
+      end if
+      place = placed(k)
+    end function primal
+
+    ! the place of an operation on the places u and v, of a function
+    ! index or an exponent
+    integer function operation(kind, u, v, order, coefficient) result(place)
+      integer , intent(in)           :: kind, u, v
+      integer , intent(in), optional :: order
+      real(dp), intent(in), optional :: coefficient
+      integer  :: o
+      real(dp) :: c
+      o = 0
+      c = 0.0_dp
+      if (present(order)) o = order
+      if (present(coefficient)) c = coefficient
+      place = placed_vertex(kind, u, v, 0, 0, o, FIRST_COORDINATE, 0, c, [integer ::])
+    end function operation
+
+    ! the place of a constant, and of the one vertex of a leaf
+    integer function constant_of(c) result(place)
+      real(dp), intent(in) :: c
+      place = vertex_of(constant(c, declared=.false.))
+    end function constant_of
+
+    integer function vertex_of(e) result(place)
+      type(expression), intent(in) :: e
+      place = placed_vertex(e % kind(1), 0, 0, e % position(1), e % field(1), e % order(1), e % along(1), &
+           & e % mixed_order(1), e % coefficient(1), e % cross(:, 1))
+    end function vertex_of
+
+    ! the place of a vertex: the one in the table that is the same, or
+    ! the vertex appended, the table grown where it is full
+    integer function placed_vertex(kind, u, v, position, leaf_field, order, leaf_along, mixed, coefficient, cross) &
+         & result(place)
+      integer , intent(in) :: kind, u, v, position, leaf_field, order, leaf_along, mixed, cross(:)
+      real(dp), intent(in) :: coefficient
+      if (m == size(g % kind) .or. size(cross) > size(g % cross, 1)) call grown(size(cross))
+      m = m + 1
+      g % kind(m)        = kind
+      g % first(m)       = u
+      g % second(m)      = v
+      g % position(m)    = position
+      g % field(m)       = leaf_field
+      g % order(m)       = order
+      g % along(m)       = leaf_along
+      g % mixed_order(m) = mixed
+      g % coefficient(m) = coefficient
+      g % cross(:, m)    = 0
+      g % cross(1:size(cross), m) = cross
+      place = g % vertex_place(table, m)
+      if (place > 0) then
+         m = m - 1
+         return
+      end if
+      call g % index_vertex(table, m)
+      place = m
+    end function placed_vertex
+
+    ! the table of twice the vertices, and of rows cross orders at least
+    subroutine grown(rows)
+      integer, intent(in)  :: rows
+      integer, allocatable :: cross(:,:)
+      integer              :: j, c
+      c = 2 * size(g % kind)
+      g % kind        = [g % kind(1:m), (0, j = m + 1, c)]
+      g % first       = [g % first(1:m), (0, j = m + 1, c)]
+      g % second      = [g % second(1:m), (0, j = m + 1, c)]
+      g % position    = [g % position(1:m), (0, j = m + 1, c)]
+      g % field       = [g % field(1:m), (0, j = m + 1, c)]
+      g % order       = [g % order(1:m), (0, j = m + 1, c)]
+      g % along       = [g % along(1:m), (0, j = m + 1, c)]
+      g % mixed_order = [g % mixed_order(1:m), (0, j = m + 1, c)]
+      g % coefficient = [g % coefficient(1:m), (0.0_dp, j = m + 1, c)]
+      allocate(cross(max(rows, size(g % cross, 1)), c), source=0)
+      cross(1:size(g % cross, 1), 1:m) = g % cross(:, 1:m)
+      call move_alloc(cross, g % cross)
+      deallocate(table)
+      allocate(table(4 * c), source=0)
+      do j = 1, m
+         call g % index_vertex(table, j)
+      end do
+    end subroutine grown
 
   end function differentiated
 
@@ -1664,7 +1897,7 @@ contains
     if (present(along)) c = along
     allocate(target(max(c, FIRST_COORDINATE)), source=0)
     if (order > 0) target(c) = order
-    this = differentiated(x, x % root(), 1, field, target, c, leaves_read(x, 1, field, target, c))
+    this = differentiated(x, 1, field, target, c)
 
   end function partial_derivative
 
@@ -1682,8 +1915,7 @@ contains
     integer         , intent(in) :: field, index(:)
     type(expression)             :: this
 
-    this = differentiated(x, x % root(), 1, field, index, FIRST_COORDINATE, &
-         & leaves_read(x, 1, field, index, FIRST_COORDINATE))
+    this = differentiated(x, 1, field, index, FIRST_COORDINATE)
 
   end function partial_in_component
 
@@ -1697,8 +1929,7 @@ contains
     integer         , intent(in) :: field
     type(expression)             :: this
 
-    this = differentiated(x, x % root(), 2, field, [0], FIRST_COORDINATE, &
-         & leaves_read(x, 2, field, [0], FIRST_COORDINATE))
+    this = differentiated(x, 2, field, [0], FIRST_COORDINATE)
 
   end function partial_in_design
 
@@ -1716,7 +1947,7 @@ contains
     integer         , intent(in) :: along
     type(expression)             :: this
 
-    this = differentiated(x, x % root(), 4, 0, [0], along, leaves_read(x, 4, 0, [0], along))
+    this = differentiated(x, 4, 0, [0], along)
 
   end function partial_in_coordinate
 
@@ -2004,15 +2235,22 @@ contains
   !      along several, c                one order more along c
   !      the coordinate c                one
   !      any other leaf                  zero
+  !
+  ! Given the rates of the fields, each field's leaf moves by its rate
+  ! (differentiated): rate_field(f) the field read as the rate of
+  ! field f, of rate_order(f) more orders along the coordinate, a
+  ! field given zero not moving; rate_field and rate_order of an entry
+  ! for each field the expression reads.
   !===================================================================!
 
-  function total_derivative(x, along) result(this)
+  function total_derivative(x, along, rate_field, rate_order) result(this)
 
-    type(expression), intent(in) :: x
-    integer         , intent(in) :: along
-    type(expression)             :: this
+    type(expression), intent(in)           :: x
+    integer         , intent(in)           :: along
+    integer         , intent(in), optional :: rate_field(:), rate_order(:)
+    type(expression)                       :: this
 
-    this = differentiated(x, x % root(), 3, 0, [0], along, leaves_read(x, 3, 0, [0], along))
+    this = differentiated(x, 3, 0, [0], along, rate_field, rate_order)
 
   end function total_derivative
 
@@ -2021,11 +2259,12 @@ contains
   ! mode of differentiated differentiates to other than zero
   !===================================================================!
 
-  pure function leaves_read(x, mode, field, target, along) result(reads)
+  pure function leaves_read(x, mode, field, target, along, rate_field) result(reads)
 
-    type(expression), intent(in) :: x
-    integer         , intent(in) :: mode, field, target(:), along
-    logical                      :: reads(x % num_vertices())
+    type(expression), intent(in)           :: x
+    integer         , intent(in)           :: mode, field, target(:), along
+    integer         , intent(in), optional :: rate_field(:)
+    logical                                :: reads(x % num_vertices())
 
     integer :: i
 
@@ -2043,6 +2282,7 @@ contains
           case default
              reads(i) = x % position(i) == ARGUMENT_STATE .or. &
                   & (x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along)
+             if (present(rate_field) .and. x % position(i) == ARGUMENT_STATE) reads(i) = rate_field(x % field(i)) > 0
           end select
        case (VERTEX_CONSTANT)
           reads(i) = .false.
@@ -2452,7 +2692,7 @@ contains
     this % coefficient = [a % coefficient, coefficient]
     this % cross       = stacked(a % cross, reshape([integer ::], [0, 0]), 1)
 
-    call this % derive_domain()
+    if (a % domain_declared) call this % derive_domain()
 
   end function applied
 
@@ -2563,6 +2803,7 @@ contains
     integer                     :: f, i
 
     if (allocated(this % prepared)) deallocate(this % prepared)
+    this % domain_declared = .true.
     this % cross_set = cross_indices_of(this % degrees, this % cross_degree)
     allocate(offset(this % fields + 1))
     offset(1) = 0
@@ -3078,6 +3319,8 @@ contains
     class(expression), intent(inout) :: this
     type(execution_plan) :: plan
     if (allocated(this % prepared)) return
+    if (.not. this % domain_declared) error stop 'operation_expression: an expression is evaluated before its &
+         &domain is declared'
     ! Build before allocating the cache: the execution reader checks that
     ! cache, so it must not observe an allocated but unformed left side.
     plan = this % execution()

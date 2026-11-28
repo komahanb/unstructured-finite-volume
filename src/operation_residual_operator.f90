@@ -546,9 +546,8 @@ contains
        call laws(1) % prepare_execution()
        return
     end if
-    allocate(laws(rule % num_multipliers()))
-    do j = 1, rule % num_multipliers()
-       laws(j) = euler_lagrange(rule, j)
+    laws = euler_lagrange(rule)
+    do j = 1, size(laws)
        call laws(j) % prepare_execution()
     end do
 

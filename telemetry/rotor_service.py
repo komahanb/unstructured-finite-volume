@@ -2,7 +2,9 @@
 
 The service runs fixed executables, one run at a time: programs that declare their own setup
 (telemetry_link), rotorcraft_dynamics, pitching_plunging_airfoil, cantilever_topology, flower_stem,
-van_der_pol_studies, flight_dynamics and satellite_dynamics.
+van_der_pol_studies, flight_dynamics and satellite_dynamics. The last two also serve the four simulators,
+flight simulator A and B and satellite simulator A and B, each a program at one tier of its fidelity: the
+service fixes the program's entry bodies, one (A, one rigid body) or parts (B, rigid parts on joints).
 A program's setup is read from its --describe, again whenever its executable changes; the service
 checks the page's values against its entries, and writes setup.txt from the checked values alone. The
 page's text never reaches a program: an entry of text takes its default or the service's own text.
@@ -18,7 +20,8 @@ One run goes at a time, and a run is stopped at the time limit.
 The tools:
     program_setup(program)            a declaring program's entries: name, group, kind, default, bounds
                                       or choices, meaning; program is rotor, flight, satellite,
-                                      airfoil, cantilever, stem or van_der_pol
+                                      flight_a, flight_b, satellite_a, satellite_b, airfoil,
+                                      cantilever, stem or van_der_pol
     start_program_run(program, setup) check a declaring program's setup and start a run; its id
     airfoil_setup()                   program_setup('airfoil')
     start_airfoil_run(setup)          start_program_run('airfoil', setup)
@@ -209,11 +212,14 @@ class Declared:
     a design iteration; reader(records, log) its results. instants(values) the instants of a run where no
     entry states them, at most the service's most instants; scenarios(values) the marches a setup makes,
     by name; staged the files a run reads beside its setup, copied into its directory; texts the service's
-    own text of an entry of text, by its name, which replaces a page's value other than the default."""
+    own text of an entry of text, by its name, which replaces a page's value other than the default. fixed
+    the choices the service makes itself, by the entry's name: such an entry is declared with that choice
+    alone, so that one program serves several simulators, a tier of the fidelity each."""
 
     def __init__(self, key, name, most, designs, reader, instants=None, scenarios=None, staged=(), texts=None,
-                 images=False):
+                 images=False, fixed=None):
         self.key, self.name, self.most, self.designs, self.reader = key, name, most, designs, reader
+        self.fixed = dict(fixed or {})
         self.instants, self.staged, self.texts = instants, tuple(staged), dict(texts or {})
         self.scenarios = scenarios or (lambda values: [key])
         self.executable = os.path.join(INSTALLED, name)
@@ -242,7 +248,19 @@ class Declared:
             except (subprocess.SubprocessError, OSError, ValueError, AssertionError):
                 if self.schema is None:
                     raise
-        return self.schema
+        if not self.fixed:
+            return self.schema
+        # the entries the service fixes, declared with the service's choice alone
+        schema = {**self.schema, 'entries': [dict(e) for e in self.schema['entries']]}
+        for e in schema['entries']:
+            if e['name'] in self.fixed:
+                assert self.fixed[e['name']] in e['choices'], 'the service fixes %s to a choice the program declares' \
+                    % e['name']
+                e['choices'], e['default'] = [self.fixed[e['name']]], self.fixed[e['name']]
+                e['meaning'] = e.get('meaning', '') + ' Fixed by the service at %s.' % self.fixed[e['name']]
+        missing = set(self.fixed) - {e['name'] for e in schema['entries']}
+        assert not missing, 'the service fixes entries the program does not declare: %s' % ', '.join(missing)
+        return schema
 
     def results(self, directory, log):
         return self.reader(os.path.join(directory, self.name + '.jsonl'), log)
@@ -732,6 +750,16 @@ PROGRAMS = {
                        instants=flight_instants),
     'satellite': Declared('satellite', 'satellite_dynamics', {}, lambda values, entries: False, declared_results,
                           instants=flight_instants),
+    # the four simulators: each program at a tier of its fidelity, A one rigid body (bodies=one), B rigid
+    # parts on joints (bodies=parts)
+    'flight_a': Declared('flight_a', 'flight_dynamics', {}, lambda values, entries: False, declared_results,
+                         instants=flight_instants, fixed={'bodies': 'one'}),
+    'flight_b': Declared('flight_b', 'flight_dynamics', {}, lambda values, entries: False, declared_results,
+                         instants=flight_instants, fixed={'bodies': 'parts'}),
+    'satellite_a': Declared('satellite_a', 'satellite_dynamics', {}, lambda values, entries: False,
+                            declared_results, instants=flight_instants, fixed={'bodies': 'one'}),
+    'satellite_b': Declared('satellite_b', 'satellite_dynamics', {}, lambda values, entries: False,
+                            declared_results, instants=flight_instants, fixed={'bodies': 'parts'}),
     'rotor': Declared('rotor', 'rotorcraft_dynamics', {'span_points': Limits.span_points}, rotor_designs,
                       rotor_results, instants=rotor_instants, scenarios=rotor_scenarios,
                       staged=(os.path.join(INSTALLED, 'rotor_bodies.txt'),),
@@ -1031,7 +1059,10 @@ def server(args, runs, secret):
     def program_setup(program: str) -> dict[str, Any]:
         """The entries of a program's setup, as the program declares them. program is rotor (the rotor of
         a rotorcraft), flight (the flight of a rigid aircraft), satellite (the flight of a rigid spacecraft
-        in orbit), airfoil (the pitching and plunging airfoil), cantilever (the material of a cantilever),
+        in orbit), the four simulators, each of those two at a tier of its fidelity with the entry bodies
+        fixed by the service (flight_a and satellite_a: one rigid body, the parts its mass properties;
+        flight_b: each control surface a rigid body on its hinge; satellite_b: each reaction wheel a rigid
+        body on its axle), airfoil (the pitching and plunging airfoil), cantilever (the material of a cantilever),
         stem (the stem of a flower) or van_der_pol (the studies of the van der Pol oscillator in the paper
         on graph time integrators). For each entry, its name, its group, its kind (real,
         integer, choice, points, text), its default, its bounds (low, high, open_low, open_high, step) or

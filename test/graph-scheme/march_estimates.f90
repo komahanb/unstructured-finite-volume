@@ -77,6 +77,20 @@
 ! every block, which a tolerance relative to the predicted start, below
 ! the rounding of the residual, would not.
 !
+! THE PLACEMENTS. Both maps are read from the placements of the masses
+! and their centre (operation_placement), the masses on boxes of one
+! material centred at d_k, of masses m_k, placed at x_k + (X - d_k),
+! the centre's tier c + X over both, its rest centred, m1 d1 + m2 d2 =
+! 0. Down, the centre is the projection of the masses' places onto its
+! tier; up, each mass the projection of the centre's place onto its
+! own:
+!
+!      c   = M^-1 sum_k int P^T x_k dmu_k = (m1 x1 + m2 x2) / (m1 + m2)
+!      x_k = M_k^-1 int P_k^T (c + X) dmu_k = c + d_k
+!
+! the metric and the inner products of each tier; the refusals alone
+! state maps by hand.
+!
 ! THE MEASURE. The masses' rows measured by the jacobian's diagonal,
 ! w_i = 1 / sqrt(|J_ii|), rather than by their Euclidean length: under
 ! every scheme the march reaches the same solution, since Newton's step
@@ -99,7 +113,7 @@
 program march_estimates
 
   use util_precision        , only : dp
-  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
+  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, region
   use operation_field       , only : continuous_field, discrete_field, restriction, prolongation, monitor, operator(+), &
        & operator(-), operator(*), operator(/), operator(**)
   use util_verbosity        , only : set_verbosity
@@ -113,6 +127,7 @@ program march_estimates
   use operation_jacobi      , only : jacobi
   use operation_multigrid   , only : multigrid
   use operation_minimization, only : discrete_minimizer
+  use operation_placement   , only : placement
 
   implicit none
 
@@ -147,6 +162,8 @@ program march_estimates
   type(discrete_field)      :: energy_h
   real(dp), allocatable     :: energies(:)
   integer                   :: k
+  type(restriction) , allocatable :: to_centre(:), to_lumped(:), lumped_to_centre(:)
+  type(prolongation), allocatable :: from_centre(:), from_lumped(:), lumped_from_centre(:)
 
   num_failures = 0
   refused = ''
@@ -294,6 +311,12 @@ program march_estimates
   centre_mass = continuous_residual(centre, [(m1 + m2) * cc % derivative([centre % coordinate('t'), &
        &                                       centre % coordinate('t')]) + (m1 + m2) * (cc + cc**3)]) &
        & + continuous_residual(dcentre, [cc - 1.0_dp, cc % derivative([centre % coordinate('t')])])
+
+  ! the maps of the placements: the masses and their centre, the masses
+  ! and the lumped masses' centre, the lumped masses and the centre
+  call centre_maps(x1, x2, cc, pair, centre, to_centre, from_centre)
+  call centre_maps(x1, x2, c, pair, lumped, to_lumped, from_lumped)
+  call centre_maps(y1, y2, cc, lumped, centre, lumped_to_centre, lumped_from_centre)
   if (trim(refused) == 'prolonged') then
      march = chain([dirk(2), dirk(2), dirk(2)], from=[1, 2, 3])
      march = march % extension(n)
@@ -347,7 +370,7 @@ program march_estimates
        call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=extrapolated)
        M_one = discrete_minimizer(R_h, one_step, predictor=P_h, &
             & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-            & restrictions=[restriction(of=c, from=(m1 * x1 + m2 * x2) / (m1 + m2))])
+            & restrictions=to_lumped)
        call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)
        gap = huge(1.0_dp)
        if (predicted) gap = maxval(abs(again % value - solution % value))
@@ -355,8 +378,7 @@ program march_estimates
        associate (C_h => centre_mass % discretize(centre_h, time=march))
          M_one = discrete_minimizer(R_h, one_step, predictor=C_h, &
               & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-              & restrictions=[restriction(of=cc, from=(m1 * x1 + m2 * x2) / (m1 + m2))], &
-              & prolongations=[prolongation(of=x1, from=cc + d1), prolongation(of=x2, from=cc + d2)])
+              & restrictions=to_centre, prolongations=from_centre)
          call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=prolonged)
          if (prolonged) gap = max(gap, maxval(abs(again % value - solution % value)))
          ! the same, to a tolerance relative to the start the history
@@ -364,8 +386,7 @@ program march_estimates
          ! meets rather than divides
          M_one = discrete_minimizer(R_h, two_steps, predictor=C_h, &
               & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-              & restrictions=[restriction(of=cc, from=(m1 * x1 + m2 * x2) / (m1 + m2))], &
-              & prolongations=[prolongation(of=x1, from=cc + d1), prolongation(of=x2, from=cc + d2)])
+              & restrictions=to_centre, prolongations=from_centre)
          call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=relatively)
          ! the graded chain: the masses composing the lumped masses,
          ! composing their centre, through the continuous residual's
@@ -376,14 +397,10 @@ program march_estimates
          if (order == 2) then
             M_one = discrete_minimizer(R_h, one_step, predictor=C_h, &
                  & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-                 & restrictions=[restriction(of=cc, from=(m1 * x1 + m2 * x2) / (m1 + m2))], &
-                 & prolongations=[prolongation(of=x1, from=cc + d1), prolongation(of=x2, from=cc + d2)])
+                 & restrictions=to_centre, prolongations=from_centre)
             call R_h % minimize(estimate, centred, continued=.true., by=M_one, converged=begun_alike)
-            lumped_tiers = continuous_residual(of=lumped_mass, coarser=centre_mass, &
-                 &                             prolongations=[prolongation(of=y1, from=cc + d1), &
-                 &                                            prolongation(of=y2, from=cc + d2)])
-            masses_tiers = continuous_residual(of=masses, coarser=lumped_tiers, &
-                 &                             restrictions=[restriction(of=c, from=(m1 * x1 + m2 * x2) / (m1 + m2))])
+            lumped_tiers = continuous_residual(of=lumped_mass, coarser=centre_mass, prolongations=lumped_from_centre)
+            masses_tiers = continuous_residual(of=masses, coarser=lumped_tiers, restrictions=to_lumped)
             tiered_h = masses_tiers % discretize(pair_h, time=march)
             M_one = discrete_minimizer(tiered_h, one_step, &
                  & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
@@ -405,8 +422,7 @@ program march_estimates
             krylov = gmres(preconditioner=levels, restart=60, tolerance=1.0e-12_dp)
             M_one = discrete_minimizer(R_h, newton(elimination(krylov), tolerance=1.0e-12_dp), predictor=C_h, &
                  & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-                 & restrictions=[restriction(of=cc, from=(m1 * x1 + m2 * x2) / (m1 + m2))], &
-                 & prolongations=[prolongation(of=x1, from=cc + d1), prolongation(of=x2, from=cc + d2)])
+                 & restrictions=to_centre, prolongations=from_centre)
             call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=corrected)
             if (corrected) corrected = maxval(abs(again % value - solution % value)) < 1.0e-9_dp
             call report(corrected, 'the masses corrected along the space their centre spans reach the march''s &
@@ -442,6 +458,67 @@ program march_estimates
        &derivatives span; and the masses measured by the jacobian''s diagonal'
 
 contains
+
+  !===================================================================!
+  ! Returns the maps between two masses and a centre, read from their
+  ! placements on one material: each mass on a box centred at d_k, of
+  ! mass m_k, placed at first or second plus X - d_k; the centre's tier
+  ! c + X, of the centre over. Down (by), the centre the projection of
+  ! the masses' places onto its tier, read on the masses' manifold
+  ! fine; up (onto), each mass the projection of the centre's place
+  ! onto its own, read on the centre's manifold coarse.
+  !===================================================================!
+
+  subroutine centre_maps(first, second, over, fine, coarse, by, onto)
+
+    type(continuous_field)         , intent(in)  :: first, second, over
+    type(continuous_manifold)      , intent(in)  :: fine, coarse
+    type(restriction) , allocatable, intent(out) :: by(:)
+    type(prolongation), allocatable, intent(out) :: onto(:)
+
+    real(dp), parameter :: half = 0.05_dp
+    type(continuous_manifold) :: material
+    type(continuous_field)    :: given(2), placed(2), centre_of, still, frame(3, 3)
+    type(continuous_field), allocatable :: xi(:)
+    type(placement)           :: masses(2), centre_tier
+    real(dp)                  :: d(2), m(2)
+    integer                   :: i, k
+
+    d = [d1, d2]
+    m = [m1, m2]
+    given(1) = first
+    given(2) = second
+    material  = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('masses'))
+    do k = 1, 2
+       placed(k) = material % pullback(given(k))
+    end do
+    centre_of = material % pullback(over)
+    still     = continuous_field(material, [0.0_dp])
+    frame     = still
+    do i = 1, 3
+       frame(i, i) = continuous_field(material, [1.0_dp])
+    end do
+
+    ! the masses and the centre's tier
+    do k = 1, 2
+       masses(k) = placement(material, [interval(d(k) - half, d(k) + half), interval(-half, half), &
+            &                           interval(-half, half)], [still, still, still], axes=frame, &
+            &                density=continuous_field(material, [m(k) / (2.0_dp * half)**3]))
+       masses(k) = masses(k) % deform(by=[placed(k) - d(k), still, still], in=[placed(k)])
+    end do
+    centre_tier = placement(material, [interval(-half, half), interval(-half, half), interval(-half, half)], &
+         &                  [centre_of, still, still], axes=frame)
+
+    ! down, the centre; up, each mass
+    xi = centre_tier % projection(of=[masses(1) % continuous_field, masses(2) % continuous_field], over=masses)
+    by = [restriction(of=over, from=fine % descent(of=xi(1), from=material))]
+    allocate(onto(2))
+    do k = 1, 2
+       xi      = masses(k) % projection(of=[centre_tier % continuous_field])
+       onto(k) = prolongation(of=given(k), from=coarse % lift(of=xi(1), from=material))
+    end do
+
+  end subroutine centre_maps
 
   subroutine report(passed, message, num_failures)
     logical         , intent(in)    :: passed

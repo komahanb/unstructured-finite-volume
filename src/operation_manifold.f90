@@ -101,6 +101,8 @@ module operation_manifold
   use operation_spline   , only : spline_patch
   use view_directed_stored , only : stored_directed_graph
   use view_directed_product, only : product_graph, FIRST_FACTOR, SECOND_FACTOR
+  use operation_expression , only : expression, constant, operator(+), operator(*)
+  use operation_reference_element, only : quadrature_rule, CELL_SEGMENT
 
   implicit none
 
@@ -247,8 +249,12 @@ module operation_manifold
 
      procedure :: unknown         => manifold_unknown
      procedure :: pullback        => manifold_pullback
+     procedure :: descent         => manifold_descent
+     procedure :: lift            => manifold_lift
+     procedure, private :: read_from
      procedure :: partition       => manifold_partition
      procedure :: coordinate      => manifold_coordinate
+     procedure :: integrate       => manifold_integrate
      procedure :: boundary        => manifold_boundary
      procedure :: submanifold     => manifold_submanifold
      procedure :: chart_parameter
@@ -903,6 +909,120 @@ contains
   end function manifold_pullback
 
   !===================================================================!
+  ! Returns the descent of a field from a manifold this one is the base
+  ! of, the mirror of the pullback: a field of the other manifold that
+  ! reads no coordinate beyond time, nor any unknown but those pulled
+  ! back from this one, is the pullback of a field of this manifold,
+  ! and the descent is that field. Each unknown it reads is this
+  ! manifold's of the same declaration, component for component.
+  !
+  !      q on T,  B = T x D:      descent(pi* q) = q,
+  !                               descent(c + C(q) r) = c + C(q) r
+  !
+  ! A coarse tier's prolongation, formed on the fine tier's material
+  ! manifold, descends to the manifold of time the march states the
+  ! fine tier on. A field of this manifold descends to itself. Invalid
+  ! input: a field of another manifold than from; one that reads a
+  ! coordinate of space or a derivative along one; one that reads an
+  ! unknown this manifold does not declare.
+  !===================================================================!
+
+  function manifold_descent(this, of, from) result(f)
+
+    class(continuous_manifold), intent(in) :: this
+    type(continuous_field)    , intent(in) :: of
+    class(continuous_manifold), intent(in) :: from
+    type(continuous_field)                 :: f
+
+    if (.not. of % on % matches(from % identity)) then
+       error stop 'operation_manifold: a descent is of a field of the manifold over this one'
+    end if
+    f = this % read_from(of, from)
+
+  end function manifold_descent
+
+  !===================================================================!
+  ! Returns the lift of a field of a manifold this one is over, the
+  ! mirror of the descent: the same field read on this manifold, each
+  ! unknown it reads this manifold's pullback of it, of the same
+  ! declaration, component for component. The pullback of an unknown
+  ! declares it here; the lift of a field of unknowns already pulled
+  ! back reads them, so that a rate a coarse statement names by its
+  ! unknowns is a field of the material its placements are on.
+  !
+  !      q on T,  B = T x D:      lift(q_t - w(q)) = (pi* q)_t - w(pi* q)
+  !
+  ! Invalid input: a field of another manifold than from; one that
+  ! reads a coordinate of space; one that reads an unknown not pulled
+  ! back to this manifold.
+  !===================================================================!
+
+  function manifold_lift(this, of, from) result(f)
+
+    class(continuous_manifold), intent(in) :: this
+    type(continuous_field)    , intent(in) :: of
+    class(continuous_manifold), intent(in) :: from
+    type(continuous_field)                 :: f
+
+    if (.not. of % on % matches(from % identity)) then
+       error stop 'operation_manifold: a lift is of a field of the manifold under this one'
+    end if
+    f = this % read_from(of, from)
+
+  end function manifold_lift
+
+  !===================================================================!
+  ! Returns a field of another manifold of the same time read on this
+  ! one, the descent's and the lift's: each unknown it reads numbered
+  ! by this manifold's of its declaration, component for component, a
+  ! field of this manifold itself. Invalid input: a field that reads a
+  ! coordinate of space or a derivative along one; one that reads an
+  ! unknown this manifold does not declare.
+  !===================================================================!
+
+  function read_from(this, of, from) result(f)
+
+    class(continuous_manifold), intent(in) :: this
+    type(continuous_field)    , intent(in) :: of
+    class(continuous_manifold), intent(in) :: from
+    type(continuous_field)                 :: f
+
+    integer, allocatable :: fields(:)
+    integer              :: i, j, k, first_from, first_here
+
+    f = of
+    if (of % on % matches(this % identity)) return
+
+    ! each unknown of the other manifold numbered by this one's of its
+    ! declaration, at the same component
+    allocate(fields(from % num_unknowns), source=0)
+    do i = 1, from % num_unknowns
+       first_from = findloc([(from % unknown_token(k) % matches(from % unknown_token(i)), k = 1, i)], .true., dim=1)
+       do j = 1, this % num_unknowns
+          if (.not. this % unknown_token(j) % matches(from % unknown_token(i))) cycle
+          first_here = j
+          if (first_here + i - first_from <= this % num_unknowns) fields(i) = first_here + i - first_from
+          exit
+       end do
+    end do
+
+    f % on = this % identity
+    do k = 1, size(f % component)
+       if (f % component(k) % reads_beyond(1)) then
+          error stop 'operation_manifold: a field read on another manifold of the same time reads no coordinate &
+               &of space'
+       end if
+       f % component(k) = f % component(k) % renumbered(fields)
+    end do
+    if (allocated(f % index)) then
+       do k = 1, size(f % index)
+          if (f % index(k) >= 1) f % index(k) = fields(f % index(k))
+       end do
+    end if
+
+  end function read_from
+
+  !===================================================================!
   ! Returns the parts of a partition of the region along its coordinate
   ! of space at the cuts given: each the manifold of the region between
   ! two successive cuts, of the time, the design and the unknowns of
@@ -1031,6 +1151,84 @@ contains
     c = coordinate_field(this, name, axis)
 
   end function manifold_coordinate
+
+  !===================================================================!
+  ! Returns the integral of a field along one coordinate of the
+  ! manifold over an interval of it, that coordinate integrated out: a
+  ! field on the same manifold that reads the coordinate no more, on
+  ! which a stationarity, a partial and a derivative act as on any
+  ! field. Each component is integrated by the Gauss-Legendre rule of
+  ! the fewest points exact for its degree in the coordinate, n points
+  ! for a degree of 2 n - 1 or less, on each piece between the jumps of
+  ! its steps (expression % steps): the integral of a polynomial, or of
+  ! a polynomial on each piece such as a spline, to the arithmetic. The
+  ! unknowns the field reads are functions of the other coordinates.
+  !
+  !      integral over y in [-h/2, h/2] of rho (w_t - y w_xt)**2 / 2
+  !         =  rho h w_t**2 / 2  +  rho h**3 w_xt**2 / 24
+  !
+  ! Invalid input: a field of another manifold, an argument along that
+  ! is not a coordinate of this manifold, or a component that is no
+  ! polynomial in it.
+  !===================================================================!
+
+  function manifold_integrate(this, f, along, over) result(integrated)
+
+    class(continuous_manifold), intent(in) :: this
+    type(continuous_field)    , intent(in) :: f, along
+    type(interval)            , intent(in) :: over
+    type(continuous_field)                 :: integrated
+
+    type(quadrature_rule) :: rule
+    type(token)           :: none
+    real(dp), allocatable :: jumps(:), ends(:)
+    real(dp)              :: low, high
+    integer               :: k, l, p, degree
+
+    ! the field and the coordinate, both of this manifold
+    if (.not. f % on % matches(this % identity)) then
+       error stop 'operation_manifold: an integral along a coordinate is of a field of the manifold'
+    end if
+    if (.not. along % is_coordinate() .or. .not. along % on % matches(this % identity)) then
+       error stop 'operation_manifold: an integral is along a coordinate of the manifold'
+    end if
+
+    ! each component by the rule exact for its degree in the coordinate
+    integrated = f
+    integrated % declaration = none
+    integrated % index       = [(0, k = 1, size(f % component))]
+    do k = 1, size(f % component)
+       degree = f % component(k) % polynomial_degree(along % coordinate)
+       if (degree < 0) then
+          error stop 'operation_manifold: an integral along a coordinate is of a polynomial in it'
+       end if
+       rule = quadrature_rule(CELL_SEGMENT, degree / 2 + 1)
+
+       ! the pieces: the ends of the interval and the jumps within it,
+       ! in order
+       jumps = f % component(k) % steps(along % coordinate)
+       jumps = pack(jumps, jumps > over % a .and. jumps < over % b)
+       ends  = [over % a]
+       do while (size(jumps) > 0)
+          ends  = [ends, minval(jumps)]
+          jumps = pack(jumps, jumps > minval(jumps))
+       end do
+       ends = [ends, over % b]
+
+       ! the rule on each piece
+       integrated % component(k) = constant(0.0_dp)
+       do p = 1, size(ends) - 1
+          low  = ends(p)
+          high = ends(p + 1)
+          do l = 1, size(rule % weight)
+             integrated % component(k) = integrated % component(k) &
+                  & + constant((high - low) * rule % weight(l)) &
+                  & * f % component(k) % trace(along % coordinate, low + (high - low) * rule % point(1, l))
+          end do
+       end do
+    end do
+
+  end function manifold_integrate
 
   !===================================================================!
   ! Returns a face: where one coordinate takes a value, a manifold of

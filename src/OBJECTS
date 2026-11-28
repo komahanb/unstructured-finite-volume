@@ -100,6 +100,7 @@ view_gmsh_loader.o \
 view_bdf_loader.o \
 view_mesh_builder.o \
 operation_manifold.o \
+operation_placement.o \
 operation_elasticity.o \
 operation_residual_operator.o \
 operation_temporal_minimization.o \

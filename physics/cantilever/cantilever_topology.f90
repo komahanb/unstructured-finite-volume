@@ -123,12 +123,35 @@
 ! where c = 0 and mu_solid only where c = 1. The material is two
 ! flanges from the clamped face, above and below, that meet toward
 ! the load.
-! An iterate takes 1.9 s, the run 129 s. With material_design = rate
+! The run takes 12 s on 2026-11-27, the reading down the tower
+! included (129 s before the expression shared its vertices). With
+! material_design = rate
 ! at f = 0.4, the sum of pi is -dJ/df = 4302.3598338702; the central differences of J
 ! from f -+ 1e-3 and -+ 1e-4 differ from it by 2.0e-5 and 2.0e-7 of
 ! it, the gap falling by 100.005, and extrapolated in the square of
 ! the step by 1.0e-11 of it. Where J at the uniform c = 0.4 is 582.6
 ! with E(0.4) = 0.065, the full region would give J near 38.
+!
+! THE PLACEMENT. The solid is the elastic tier of a body at rest in
+! the region, x = X + (xi, eta), its measure dm = rho dA the material
+! (physics/placement): the strain is the placement's, and the volume
+! law bounds the mass of the material. The design found is then read
+! down the tower of the placement. As a rigid body, its mass, centre
+! and inertia, the moments of the mass matrix. As a beam along x, the
+! moments of each section, A(x), its centroid and I(x), with the
+! stiffness EI(x) = int E(rho) (y - y_c)^2 dy, and the section split at
+! its middle into its two flanges, each a fiber, whose own moments and
+! parallel axes recompose I. A point grown into a beam is a fiber; the
+! design grows many points, and the stiff cantilever is the fibers it
+! keeps. The integrals are exact, the splines integrated span by span.
+! Measured at the defaults: the mass of the design found less the
+! volume law's, 4.4e-16; as a rigid body its centre moves from x = 1
+! to 0.965978 and its central inertia falls from 0.333333 to
+! 0.315940, the material drawn toward the clamp; as a beam, I/A is
+! 0.148 near the clamp against 0.0833 for the full section, the
+! fibers at y = 0.128 and 0.872, and falls to 0.052 near the load,
+! where the fibers meet toward the middle; the fibers recompose I to
+! 3.5e-17.
 !
 ! Limits. The design iteration ends at its most iterates, 50 unless
 ! design_iterations=k states another number. Where it ends there
@@ -167,6 +190,7 @@ program cantilever_topology
   use operation_minimization, only : discrete_minimizer
   use view_residual         , only : tree
   use telemetry_link        , only : command, downlink
+  use operation_placement   , only : placement
 
   implicit none
 
@@ -187,7 +211,20 @@ program cantilever_topology
   type(discrete_manifold)     :: omega_h
   type(continuous_field)      :: x, y, xi, eta, rho, E, s_xx, s_yy, s_xy, work, band, rest
   type(continuous_field)      :: lambda, lambda_l, lambda_0, mu_volume, mu_void, mu_solid, pi_material, objective
-  type(continuous_field)      :: inner
+  type(continuous_field)      :: inner, zero, one, identity(2, 2), strain(3)
+  type(placement)             :: at_rest, solid_body
+
+  ! the design read down the tower: its material manifold, the rigid
+  ! tier's coordinates, and the moments of the body and of its sections
+  type(continuous_manifold)   :: material
+  type(continuous_field)      :: xm, ym, c1, c2, q, found_density, section_moment(3), fiber_moment(3, 2)
+  type(continuous_field)      :: section_stiffness
+  type(continuous_field), allocatable :: M_found(:,:), M_uniform(:,:)
+  type(placement)             :: lumped, turning, uniform_body
+  type(interval)              :: halves(2)
+  real(dp)                    :: moments(4), uniform_moments(4), area, centroid, second, recomposed, flexural
+  real(dp)                    :: fiber_area(2), fiber_centroid(2), fiber_second(2)
+  integer                     :: station, half
   type(continuous_field), allocatable :: c(:), basis_x(:), basis_y(:)
   type(continuous_residual)   :: r, r_l, r_0, volume, void, solid, pin
   type(continuous_lagrangian) :: Lagrangian
@@ -289,15 +326,28 @@ program cantilever_topology
      rho = rho + basis_x(i) * inner
   end do
 
+  ! the displacement, and the solid: the elastic tier of a body at rest
+  ! in the region, its measure the material, deformed by (xi, eta)
+  xi    = omega % unknown('xi')
+  eta   = omega % unknown('eta')
+  zero  = continuous_field(omega, [0.0_dp])
+  one   = continuous_field(omega, [1.0_dp])
+  identity(1, 1) = one
+  identity(2, 1) = zero
+  identity(1, 2) = zero
+  identity(2, 2) = one
+  at_rest    = placement(omega, [interval(0.0_dp, length), interval(0.0_dp, depth)], centre=[zero, zero], &
+       &                 axes=identity, density=rho)
+  solid_body = at_rest % deform(by=[xi, eta], in=[xi, eta])
+  strain     = solid_body % strain()
+
   ! the solid's laws, the load on the band and the clamp
-  xi        = omega % unknown('xi')
-  eta       = omega % unknown('eta')
   E         = E_min + (1.0_dp - E_min) * rho**3
   stiffness = 1.0_dp / (1.0_dp - poisson**2)
   shear     = 1.0_dp / (2.0_dp * (1.0_dp + poisson))
-  s_xx      = (stiffness * E) * (xi % derivative([x]) + poisson * eta % derivative([y]))
-  s_yy      = (stiffness * E) * (eta % derivative([y]) + poisson * xi % derivative([x]))
-  s_xy      = (shear * E) * (xi % derivative([y]) + eta % derivative([x]))
+  s_xx      = (stiffness * E) * (strain(1) + poisson * strain(2))
+  s_yy      = (stiffness * E) * (strain(2) + poisson * strain(1))
+  s_xy      = (shear * E) * strain(3)
   delta     = depth / 4.0_dp
   band      = heaviside(y - (depth / 2.0_dp - delta)) - heaviside(y - (depth / 2.0_dp + delta))
   r   = continuous_residual(omega, [s_xx % derivative([x]) + s_xy % derivative([y]), &
@@ -312,11 +362,13 @@ program cantilever_topology
   ! integral over the whole manifold. The solid is the same at both
   ! instants and rho constant along the time of length 1, so that each
   ! integral over omega is that over the region.
-  work = s_xx * xi % derivative([x]) + s_yy * eta % derivative([y]) + s_xy * (xi % derivative([y]) + eta % derivative([x]))
+  work = s_xx * strain(1) + s_yy * strain(2) + s_xy * strain(3)
   objective = integral(work, over=omega)
 
-  ! the volume of the material and the bounds of each density coefficient
-  volume = continuous_residual(omega % design(), [integral(rho - fraction, over=omega)], inequality=.true.)
+  ! the mass of the material, its measure integrated, and the bounds of
+  ! each density coefficient
+  volume = continuous_residual(omega % design(), [integral(solid_body % density - fraction, over=omega)], &
+       &                       inequality=.true.)
   void   = continuous_residual(omega % design(), [(0.0_dp - c(k), k = 1, nc)], inequality=.true.)
   solid  = continuous_residual(omega % design(), [(c(k) - 1.0_dp, k = 1, nc)], inequality=.true.)
 
@@ -400,6 +452,7 @@ program cantilever_topology
         end do
      end do
      call draw(found, cells)
+     call read_down_the_tower()
 
      ! the records: J, the share, Lambda and how the iteration ended; each
      ! density coefficient; and rho at the cells of the drawing
@@ -434,6 +487,91 @@ program cantilever_topology
   end if
 
 contains
+
+  !===================================================================!
+  ! Prints the design found read down the tower of the placement: as a
+  ! rigid body, the moments of its mass matrix against those of the
+  ! uniform material; as a beam, the moments and the stiffness of its
+  ! sections, each split into its two flanges, the fibers
+  !===================================================================!
+
+  subroutine read_down_the_tower()
+
+    ! the material manifold of the design found, its density the
+    ! splines at the coefficients found
+    material = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('cantilever'))
+    xm = material % coordinate('x')
+    ym = material % coordinate('y')
+    c1 = material % unknown('c1', [material % coordinate('t')])
+    c2 = material % unknown('c2', [material % coordinate('t')])
+    q  = material % unknown('q', [material % coordinate('t')])
+    found_density = 0.0_dp * xm
+    do i = 1, mx
+       do j = 1, my
+          found_density = found_density + found((i - 1) * my + j) * material_along_x % basis_field(xm / length, i - 1) &
+               &                                                  * material_along_y % basis_field(ym / depth, j - 1)
+       end do
+    end do
+
+    ! the rigid tier: m, the first moments and the polar moment about the
+    ! clamped corner, from the mass matrix at q = 0
+    lumped       = placement(material, [interval(0.0_dp, length), interval(0.0_dp, depth)], centre=[c1, c2], &
+         &                   density=found_density)
+    turning      = lumped % rotate(by=q)
+    M_found      = turning % metric()
+    moments      = [turning % sampled(M_found(1, 1)), turning % sampled(M_found(2, 3), fixing=[q], at=[0.0_dp]), &
+         &          -turning % sampled(M_found(1, 3), fixing=[q], at=[0.0_dp]), turning % sampled(M_found(3, 3))]
+    uniform_body = placement(material, [interval(0.0_dp, length), interval(0.0_dp, depth)], centre=[c1, c2], &
+         &                   density=continuous_field(material, [fraction]))
+    uniform_body = uniform_body % rotate(by=q)
+    M_uniform    = uniform_body % metric()
+    uniform_moments = [uniform_body % sampled(M_uniform(1, 1)), &
+         &             uniform_body % sampled(M_uniform(2, 3), fixing=[q], at=[0.0_dp]), &
+         &             -uniform_body % sampled(M_uniform(1, 3), fixing=[q], at=[0.0_dp]), &
+         &             uniform_body % sampled(M_uniform(3, 3))]
+    print '(a)', 'THE DESIGN AS A RIGID BODY: the moments of the mass matrix, exact over the splines'
+    print '(a)', '                     mass        centre x    centre y    inertia about the centre'
+    print '(a, 4f12.6)', '   uniform       ', uniform_moments(1), uniform_moments(2:3) / uniform_moments(1), &
+         & uniform_moments(4) - sum(uniform_moments(2:3)**2) / uniform_moments(1)
+    print '(a, 4f12.6)', '   design found  ', moments(1), moments(2:3) / moments(1), &
+         & moments(4) - sum(moments(2:3)**2) / moments(1)
+    print '(a, es10.2)', '   the mass less the share times the region, the volume law''s: ', moments(1) - share * length * depth
+
+    ! the beam tier: the moments of each section and of its two flanges
+    halves = [interval(0.0_dp, depth / 2.0_dp), interval(depth / 2.0_dp, depth)]
+    section_moment = [material % integrate(found_density, along=ym, over=interval(0.0_dp, depth)), &
+         &            material % integrate(found_density * ym, along=ym, over=interval(0.0_dp, depth)), &
+         &            material % integrate(found_density * ym**2, along=ym, over=interval(0.0_dp, depth))]
+    do half = 1, 2
+       fiber_moment(:, half) = [material % integrate(found_density, along=ym, over=halves(half)), &
+            &                   material % integrate(found_density * ym, along=ym, over=halves(half)), &
+            &                   material % integrate(found_density * ym**2, along=ym, over=halves(half))]
+    end do
+    print '(a)', 'THE DESIGN AS A BEAM: each section''s moments, and its two flanges, the fibers'
+    print '(a)', '      x       A      y_c       I     I/A    EI   |  lower fiber A, y_k  upper fiber A, y_k' // &
+         &       '  | I recomposed less I'
+    do station = 1, 10
+       associate (at => [(0.1_dp + 0.2_dp * real(k - 1, dp), k = 1, 10)])
+         area     = lumped % sampled(section_moment(1), placing=[xm], to=[at(station)])
+         centroid = lumped % sampled(section_moment(2), placing=[xm], to=[at(station)]) / area
+         second   = lumped % sampled(section_moment(3), placing=[xm], to=[at(station)]) - area * centroid**2
+         section_stiffness = material % integrate((E_min + (1.0_dp - E_min) * found_density**3) * (ym - centroid)**2, &
+              &                                   along=ym, over=interval(0.0_dp, depth))
+         flexural = lumped % sampled(section_stiffness, placing=[xm], to=[at(station)])
+         do half = 1, 2
+            fiber_area(half)     = lumped % sampled(fiber_moment(1, half), placing=[xm], to=[at(station)])
+            fiber_centroid(half) = lumped % sampled(fiber_moment(2, half), placing=[xm], to=[at(station)]) / fiber_area(half)
+            fiber_second(half)   = lumped % sampled(fiber_moment(3, half), placing=[xm], to=[at(station)]) &
+                 &               - fiber_area(half) * fiber_centroid(half)**2
+         end do
+         recomposed = sum(fiber_second + fiber_area * (fiber_centroid - centroid)**2)
+         print '(f7.2, 2f8.4, 3f8.4, a, 2f8.4, 2x, 2f8.4, a, es10.2)', at(station), area, centroid, second, second / area, &
+              & flexural, '   |', fiber_area(1), fiber_centroid(1), fiber_area(2), fiber_centroid(2), '  |', recomposed - second
+       end associate
+    end do
+    print '(a, f8.4)', '   the full section: I/A = h^2/12 = ', depth**2 / 12.0_dp
+
+  end subroutine read_down_the_tower
 
   !===================================================================!
   ! Returns the open knots of degree 2 over [0, 1] in m equal spans

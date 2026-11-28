@@ -247,6 +247,7 @@ module operation_field
      procedure, private :: jet_component => field_jet_component
      procedure :: jet_form       => field_jet_form
      procedure :: partial        => field_partial
+     procedure :: dot            => field_dot
      procedure, private :: field_stationarity, field_stationarity_along
      generic   :: stationarity   => field_stationarity, field_stationarity_along
      procedure :: boundary_terms => field_boundary_terms
@@ -2467,9 +2468,10 @@ contains
   !
   !      u % derivative([t, x])  =  D_x D_t u,   replaced by u_tx
   !
-  ! Invalid input: a field of several components, an empty
-  ! multi-index, or an entry that is not a time or space coordinate of
-  ! the field's manifold.
+  ! A field of several components: each component differentiated.
+  ! Invalid input: an empty multi-index, an entry that is not a time or
+  ! space coordinate of the field's manifold, or a field of several
+  ! components with an integral over the region.
   !===================================================================!
 
   function field_derivative(this, along) result(d)
@@ -2478,11 +2480,8 @@ contains
     type(continuous_field) , intent(in) :: along(:)
     type(continuous_field)              :: d
 
-    integer :: k
+    integer :: k, j
 
-    if (size(this % component) /= 1) then
-       error stop 'operation_field: derivative requires a scalar field'
-    end if
     if (size(along) < 1) then
        error stop 'operation_field: derivative requires one coordinate at least'
     end if
@@ -2495,8 +2494,8 @@ contains
           error stop 'operation_field: the derivative is along a coordinate of the field''s manifold'
        end if
     end do
-    ! an unknown along a coordinate it is not a function of: zero
-    if (this % index(1) >= 1 .and. allocated(this % argument)) then
+    ! a scalar unknown along a coordinate it is not a function of: zero
+    if (size(this % component) == 1 .and. this % index(1) >= 1 .and. allocated(this % argument)) then
        if (any([(.not. any(this % argument == along(k) % name), k = 1, size(along))])) then
           d = this % jet_component(along)
           return
@@ -2505,14 +2504,19 @@ contains
     ! the operator, one order per entry of the multi-index, replaced by
     ! jet components when the law is discretized
     d = this
-    d % index       = [0]
+    d % index       = [(0, j = 1, size(this % component))]
     d % declaration = undeclared()
-    do k = 1, size(along)
-       d % component = [derivative(d % component(1), along(k) % coordinate, 1)]
+    do j = 1, size(this % component)
+       do k = 1, size(along)
+          d % component(j) = derivative(d % component(j), along(k) % coordinate, 1)
+       end do
     end do
     ! of a field with an integral over the region, along time: the
     ! derivative of its terms and the integral of the integrand's
     if (allocated(this % integrand)) then
+       if (size(this % component) /= 1) then
+          error stop 'operation_field: a field with an integral over the region is of one component'
+       end if
        if (any([(along(k) % name /= 't', k = 1, size(along))])) then
           error stop 'operation_field: a field with an integral over the region is differentiated along time alone'
        end if
@@ -2650,13 +2654,14 @@ contains
   end function representation
 
   !===================================================================!
-  ! Returns the partial derivative of a scalar field in a component of
-  ! the jet of an unknown (u, or u % derivative([t])), in a design
-  ! coordinate, or in a coordinate of position, its explicit occurrence
-  ! (of u - d sin(w t) in t, -d w cos(w t)), every other leaf
-  ! unchanged: the symbolic derivative as a field on the same manifold.
-  ! Invalid input: a field of several components, or an argument that
-  ! is none of these.
+  ! Returns the partial derivative of a field in a component of the jet
+  ! of an unknown (u, or u % derivative([t])), in a design coordinate,
+  ! or in a coordinate of position, its explicit occurrence (of
+  ! u - d sin(w t) in t, -d w cos(w t)), every other leaf unchanged:
+  ! the symbolic derivative as a field on the same manifold, of as many
+  ! components as the field, each the partial of its own. Invalid
+  ! input: an argument of several components, or one that is none of
+  ! these.
   !===================================================================!
 
   function field_partial(this, in) result(d)
@@ -2666,33 +2671,82 @@ contains
     type(continuous_field)              :: d
 
     type(expression) :: leaf
+    integer          :: k
 
-    if (size(this % component) /= 1 .or. size(in % component) /= 1) then
-       error stop 'operation_field: the partial derivative is of a scalar field in a scalar component'
+    if (size(in % component) /= 1) then
+       error stop 'operation_field: the partial derivative is in a scalar component'
     end if
     d = this
-    d % index       = [0]
+    d % index       = [(0, k = 1, size(this % component))]
     d % declaration = undeclared()
+
+    ! in a design coordinate
     if (in % design_coordinate) then
        if (allocated(in % direction)) then
           error stop 'operation_field: the partial derivative is in a design coordinate, not a direction'
        end if
-       d % component = [partial_in_design(jet_form(this % component(1)), in % coordinate)]
+       do k = 1, size(this % component)
+          d % component(k) = partial_in_design(jet_form(this % component(k)), in % coordinate)
+       end do
        return
     end if
+
+    ! in a coordinate of position, its explicit occurrence
     if (in % coordinate >= 1) then
-       d % component = [partial_in_coordinate(jet_form(this % component(1)), in % coordinate)]
+       do k = 1, size(this % component)
+          d % component(k) = partial_in_coordinate(jet_form(this % component(k)), in % coordinate)
+       end do
        return
     end if
+
     ! a derivative of an unknown is the component of its jet it denotes
     leaf = jet_form(in % component(1))
     if (leaf % num_vertices() /= 1 .or. .not. leaf % reads_state()) then
        error stop 'operation_field: the partial derivative is in an unknown or a derivative of one, &
             &u or u % derivative([t]), or in a coordinate'
     end if
-    d % component = [partial_in_component(jet_form(this % component(1)), leaf % leaf_field(), leaf % leaf_orders())]
+    do k = 1, size(this % component)
+       d % component(k) = partial_in_component(jet_form(this % component(k)), leaf % leaf_field(), leaf % leaf_orders())
+    end do
 
   end function field_partial
+
+  !===================================================================!
+  ! Returns the inner product of two fields of as many components on
+  ! one manifold, the sum of the products of their components: a
+  ! scalar field
+  !
+  !      a % dot(b)  =  a_1 b_1 + ... + a_n b_n
+  !
+  ! Invalid input: fields of different numbers of components, or a
+  ! field with an integral over the region.
+  !===================================================================!
+
+  function field_dot(this, b) result(product)
+
+    class(continuous_field), intent(in) :: this
+    type(continuous_field) , intent(in) :: b
+    type(continuous_field)              :: product
+
+    type(expression) :: total
+    integer          :: k
+
+    if (size(this % component) /= size(b % component)) then
+       error stop 'operation_field: an inner product is of two fields of as many components'
+    end if
+    if (this % is_integral() .or. b % is_integral() .or. allocated(this % integrand) .or. allocated(b % integrand)) then
+       error stop 'operation_field: an inner product is of fields without an integral over the region'
+    end if
+    call require_one_manifold(this, b, 'dot')
+
+    ! the sum of the products of the components
+    total = this % component(1) * b % component(1)
+    do k = 2, size(this % component)
+       total = total + this % component(k) * b % component(k)
+    end do
+    product = composed(this, total)
+
+  end function field_dot
 
   !===================================================================!
   ! Returns the stationarity of a scalar field in an unknown along a

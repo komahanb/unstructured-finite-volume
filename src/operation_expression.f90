@@ -288,6 +288,16 @@ module operation_expression
      procedure :: execution
      procedure :: value_into
 
+     ! The trace on a level of one coordinate, the restriction to the
+     ! level where it is an expression, and the degree along it; the
+     ! unknowns renumbered, a field read on another manifold
+     procedure :: trace
+     procedure :: restricted
+     procedure :: renumbered
+     procedure :: reads_beyond
+     procedure :: polynomial_degree
+     procedure :: steps
+
      ! The queries of the leaves, the tuple and the domain
      procedure :: reads_state
      procedure :: equation_degree
@@ -1666,6 +1676,274 @@ contains
     this = differentiated(x, x % root(), 4, 0, [0], along, leaves_read(x, 4, 0, [0], along))
 
   end function partial_in_coordinate
+
+  !===================================================================!
+  ! Returns the trace on the level where the coordinate along takes
+  ! the value at, the restriction to the constant
+  !
+  !      y w_x + D_y (y w)   on y = 1/2      w_x / 2 + w
+  !===================================================================!
+
+  function trace(this, along, at) result(traced)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: along
+    real(dp)         , intent(in) :: at
+    type(expression)              :: traced
+
+    traced = this % restricted(along, constant(at))
+
+  end function trace
+
+  !===================================================================!
+  ! Returns the restriction to the level where the coordinate along
+  ! takes the value of the expression to: every leaf of that coordinate
+  ! replaced by it, every other vertex formed again over the vertices
+  ! it reads, so that to may read that coordinate itself, as a change
+  ! of the coordinate's scale does. A derivative operator along that
+  ! coordinate does not commute with the restriction, so such an
+  ! expression is first put in its jet form, each operator replaced by
+  ! the total derivatives it denotes; the unknowns are functions of the
+  ! other coordinates, so a component of their jet along that
+  ! coordinate is zero.
+  !
+  !      y w_x + D_y (y w)   on y = h / 2      h w_x / 2 + w
+  !      z**2 w              on z = h z        h**2 z**2 w
+  !===================================================================!
+
+  function restricted(this, along, to) result(traced)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: along
+    type(expression) , intent(in) :: to
+    type(expression)              :: traced
+
+    type(expression)              :: x
+    type(expression), allocatable :: formed(:)
+    integer                       :: k
+
+    ! the operators along the coordinate replaced by what they denote
+    x = this
+    if (any(this % kind == VERTEX_DERIVATIVE .and. this % along == along)) x = jet_form(this)
+
+    ! each vertex formed again over the vertices it reads, in order
+    allocate(formed(size(x % kind)))
+    do k = 1, size(x % kind)
+       select case (x % kind(k))
+       case (VERTEX_LEAF)
+          if (x % position(k) == ARGUMENT_COORDINATE .and. x % field(k) == along) then
+             formed(k) = to
+          else if (x % position(k) == ARGUMENT_STATE .and. x % order(k) > 0 .and. x % along(k) == along) then
+             formed(k) = constant(0.0_dp)
+          else if (x % position(k) == ARGUMENT_STATE .and. x % along(k) == ALONG_SEVERAL &
+               &   .and. along > FIRST_COORDINATE .and. along - FIRST_COORDINATE <= size(x % cross, 1)) then
+             if (x % cross(along - FIRST_COORDINATE, k) > 0) then
+                formed(k) = constant(0.0_dp)
+             else
+                formed(k) = subtree(x, k)
+             end if
+          else
+             formed(k) = subtree(x, k)
+          end if
+       case (VERTEX_CONSTANT)
+          formed(k) = constant(x % coefficient(k))
+       case (VERTEX_SUM, VERTEX_DIFFERENCE, VERTEX_PRODUCT, VERTEX_QUOTIENT)
+          formed(k) = joined(formed(x % first(k)), formed(x % second(k)), x % kind(k))
+       case (VERTEX_DERIVATIVE)
+          formed(k) = derivative(formed(x % first(k)), x % along(k), x % order(k))
+       case default
+          formed(k) = applied(formed(x % first(k)), x % kind(k), x % order(k), x % coefficient(k))
+       end select
+    end do
+    traced = formed(x % root())
+
+  end function restricted
+
+  !===================================================================!
+  ! Returns the expression with its unknowns numbered again, the field
+  ! of each state leaf the entry of fields at its own number: the same
+  ! expression read on another manifold that numbers the same unknowns
+  ! otherwise. Invalid input: a field numbered zero by fields, or one
+  ! beyond them.
+  !
+  !      c1_t + q    fields = [3, 1]    on the manifold of (q, ..., c1)
+  !===================================================================!
+
+  function renumbered(this, fields) result(read)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: fields(:)
+    type(expression)              :: read
+
+    integer :: k
+
+    read = this
+    do k = 1, size(read % kind)
+       if (read % kind(k) /= VERTEX_LEAF .or. read % position(k) /= ARGUMENT_STATE) cycle
+       if (read % field(k) < 1 .or. read % field(k) > size(fields)) then
+          error stop 'operation_expression: an unknown numbered again is numbered by the map'
+       end if
+       if (fields(read % field(k)) < 1) then
+          error stop 'operation_expression: an unknown numbered again has a number on the other manifold'
+       end if
+       read % field(k) = fields(read % field(k))
+    end do
+    call read % derive_domain()
+
+  end function renumbered
+
+  !===================================================================!
+  ! Returns whether the expression reads a coordinate after the one
+  ! given, its value or a derivative along it: a field of time alone
+  ! reads none after the first. Where a field is given, whether it
+  ! reads a derivative of that unknown along such a coordinate alone:
+  ! the place of an Euler-Bernoulli beam reads w_x, a Timoshenko beam's
+  ! w and phi alone.
+  !===================================================================!
+
+  pure logical function reads_beyond(this, coordinate, field) result(reads)
+
+    class(expression), intent(in)           :: this
+    integer          , intent(in)           :: coordinate
+    integer          , intent(in), optional :: field
+
+    integer :: k
+
+    reads = .false.
+    do k = 1, size(this % kind)
+       if (this % kind(k) /= VERTEX_LEAF .and. this % kind(k) /= VERTEX_DERIVATIVE) cycle
+       if (present(field)) then
+          if (this % kind(k) /= VERTEX_LEAF) cycle
+          if (this % position(k) /= ARGUMENT_STATE .or. this % field(k) /= field) cycle
+       end if
+       if (this % kind(k) == VERTEX_DERIVATIVE) then
+          reads = reads .or. this % along(k) > coordinate
+          cycle
+       end if
+       select case (this % position(k))
+       case (ARGUMENT_COORDINATE)
+          reads = reads .or. this % field(k) > coordinate
+       case (ARGUMENT_STATE, ARGUMENT_MULTIPLIER)
+          if (this % along(k) == ALONG_SEVERAL) then
+             reads = reads .or. any(this % cross(max(1, coordinate - FIRST_COORDINATE + 1):, k) > 0)
+          else
+             reads = reads .or. (this % along(k) > coordinate .and. this % order(k) > 0)
+          end if
+       end select
+    end do
+
+  end function reads_beyond
+
+  !===================================================================!
+  ! Returns the degree of the expression as a polynomial in the
+  ! coordinate along, minus one where it is none: a leaf of that
+  ! coordinate of degree one, every other leaf and every constant of
+  ! degree zero, the unknowns being functions of the other coordinates;
+  ! a sum the larger of its operands' degrees, a product their sum, an
+  ! integer power n times its base's; a quotient, a real power and a
+  ! function of the degree of what they read where that is zero, and no
+  ! polynomial otherwise. A unit step of an argument of degree one is
+  ! of degree zero between its jumps, which steps returns: a polynomial
+  ! on each piece between them. A derivative operator along another
+  ! coordinate leaves the degree; one along this coordinate is first
+  ! replaced by what it denotes, as in trace.
+  !
+  !      y**2 w_xx + sin(t) y      degree 2
+  !      sin(y)                    no polynomial: -1
+  !===================================================================!
+
+  function polynomial_degree(this, along) result(degree)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: along
+    integer                       :: degree
+
+    type(expression)     :: x
+    integer, allocatable :: of(:)
+    integer              :: k, a, b
+
+    ! the operators along the coordinate replaced by what they denote
+    x = this
+    if (any(this % kind == VERTEX_DERIVATIVE .and. this % along == along)) x = jet_form(this)
+
+    ! each vertex's degree from those of the vertices it reads
+    allocate(of(size(x % kind)))
+    do k = 1, size(x % kind)
+       a = 0
+       b = 0
+       if (x % first(k) > 0) a = of(x % first(k))
+       if (x % second(k) > 0) b = of(x % second(k))
+       select case (x % kind(k))
+       case (VERTEX_LEAF)
+          of(k) = merge(1, 0, x % position(k) == ARGUMENT_COORDINATE .and. x % field(k) == along)
+       case (VERTEX_CONSTANT)
+          of(k) = 0
+       case (VERTEX_SUM, VERTEX_DIFFERENCE)
+          of(k) = merge(-1, max(a, b), a < 0 .or. b < 0)
+       case (VERTEX_PRODUCT)
+          of(k) = merge(-1, a + b, a < 0 .or. b < 0)
+       case (VERTEX_QUOTIENT)
+          of(k) = merge(a, -1, b == 0)
+       case (VERTEX_INTEGER_POWER)
+          of(k) = merge(-1, a * nint(x % coefficient(k)), a < 0 .or. x % coefficient(k) < 0.0_dp)
+       case (VERTEX_DERIVATIVE)
+          of(k) = a
+       case (VERTEX_FUNCTION)
+          of(k) = merge(0, -1, a == 0 .or. (a == 1 .and. x % order(k) == UNIT_STEP))
+       case default
+          of(k) = merge(0, -1, a == 0)
+       end select
+    end do
+    degree = of(x % root())
+
+  end function polynomial_degree
+
+  !===================================================================!
+  ! Returns the values of the coordinate along at which the expression
+  ! jumps: the zero of the argument of every unit step whose argument
+  ! is of degree one in that coordinate, where the expression is a
+  ! polynomial on each piece between them. Invalid input: a step whose
+  ! jump along the coordinate moves with another coordinate or the
+  ! state.
+  !
+  !      (1 - H(x - 1/2)) x + H(x - 1/2) (1 - x)      [1/2]
+  !===================================================================!
+
+  function steps(this, along) result(at)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: along
+    real(dp), allocatable         :: at(:)
+
+    type(expression)      :: x, argument, level
+    real(dp), allocatable :: origin(:)
+    real(dp)              :: offset, slope
+    integer               :: k, j
+
+    x = this
+    if (any(this % kind == VERTEX_DERIVATIVE .and. this % along == along)) x = jet_form(this)
+
+    ! the argument of each step of degree one, a + b s, zero at -a / b
+    allocate(at(0))
+    do k = 1, size(x % kind)
+       if (x % kind(k) /= VERTEX_FUNCTION .or. x % order(k) /= UNIT_STEP) cycle
+       argument = subtree(x, x % first(k))
+       if (argument % polynomial_degree(along) /= 1) cycle
+       if (argument % reads_state()) then
+          error stop 'operation_expression: a step jumps at a value of the coordinate, not with the state'
+       end if
+       origin = [(0.0_dp, j = 1, max(3, argument % num_position_coordinates()))]
+       level  = argument % trace(along, 0.0_dp)
+       offset = level % value_at(origin)
+       if (abs(level % value_at(origin + 1.0_dp) - offset) > 0.0_dp) then
+          error stop 'operation_expression: a step jumps at a value of the coordinate, not with another coordinate'
+       end if
+       level = argument % trace(along, 1.0_dp)
+       slope = level % value_at(origin) - offset
+       at    = [at, -offset / slope]
+    end do
+
+  end function steps
 
   !===================================================================!
   ! Returns the total derivative along a coordinate c by the chain

@@ -250,7 +250,8 @@ module multibody_dynamics
   use util_string         , only : string
   use token_identity      , only : token
   use relation_binary     , only : ragged
-  use operation_manifold  , only : continuous_manifold, discrete_manifold
+  use operation_manifold  , only : continuous_manifold, discrete_manifold, interval
+  use operation_placement , only : placement
   use operation_field     , only : continuous_field, discrete_field, integral, sin, cos, sqrt, &
        &                           operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_expression, only : expression, jet_form
@@ -287,6 +288,8 @@ module multibody_dynamics
      procedure :: angular_velocity
      procedure :: angular_acceleration
      procedure :: kinetic_energy
+     procedure :: pulled_back
+     procedure :: placed
      procedure, private :: uniform_potential_energy
      procedure, private :: central_potential_energy
      generic :: potential_energy => uniform_potential_energy, central_potential_energy
@@ -413,9 +416,10 @@ module multibody_dynamics
      type(elastic_part)    , allocatable :: parts(:)
      type(continuous_field), allocatable :: root(:)
      ! the Lagrangian of each body, of each elastic part and of each
-     ! joint, the n-th of each kind its n-th declared, and the owner of
-     ! each in the order declared, its kind and its number, and the
-     ! manifold it is stated on
+     ! joint, the n-th of each kind its n-th declared, the joints' beyond
+     ! the number declared unset, and the owner of each in the order
+     ! declared, its kind and its number, and the manifold it is stated
+     ! on
      type(rigid_body_lagrangian)  , allocatable :: body_lagrangians(:)
      type(elastic_body_lagrangian), allocatable :: part_lagrangians(:)
      type(joint_lagrangian)       , allocatable :: joint_lagrangians(:)
@@ -738,7 +742,8 @@ contains
     type(joint_conditions)   , intent(in)    :: conditions
 
     type(continuous_field) :: reaction, mu, nu, force, c, rate, zero, kinematics(7), rates(7), motion(7)
-    type(continuous_field), allocatable :: slope(:)
+    type(continuous_field), allocatable :: slope(:), guessed(:), reactions(:), initial(:)
+    type(joint_lagrangian), allocatable :: grown(:)
     type(continuous_residual) :: levels
     type(continuous_lagrangian) :: part
     type(joint_lagrangian) :: L
@@ -760,20 +765,23 @@ contains
     added % condition = conditions % field
     added % body      = conditions % body
     if (allocated(conditions % time_rate)) added % time_rate = conditions % time_rate
-    allocate(added % reaction(0), L % levels(0))
+    allocate(L % levels(0))
     nq   = size(this % coordinate)
     allocate(slope(nq), reads(nq))
     zero = continuous_field(omega, [0.0_dp])
+    ! the reactions, the guesses and the initial data of the conditions,
+    ! gathered here and added to the mechanism's once, after them all:
+    ! each addition copies every field before it
+    allocate(reactions(size(conditions % field)), initial(2 * size(conditions % field)))
+    guessed = [(zero, k = 1, 3 * size(conditions % field))]
     do k = 1, size(conditions % field)
        write(label, '(i0)') k
        reaction = this % time_unknown(omega, name // '_' // trim(label))
        mu       = this % time_unknown(omega, name // '_' // trim(label) // '_mu')
        nu       = this % time_unknown(omega, name // '_' // trim(label) // '_nu')
-       added % reaction = [added % reaction, reaction]
-       this % guess     = [this % guess, (continuous_field(omega, [0.0_dp]), d = 1, 3)]
-       this % condition = [this % condition, conditions % field(k)]
-       this % reaction  = [this % reaction, reaction]
-       this % initial   = [this % initial, mu, nu]
+       reactions(k)       = reaction
+       initial(2 * k - 1) = mu
+       initial(2 * k)     = nu
 
        ! its Lagrangian: the rows G of the condition, its rate Dc and
        ! its levels, and its reactions in the rows of each body it joins,
@@ -842,9 +850,23 @@ contains
        if (conditions % field(k) % component(1) % num_position_coordinates() == 0) cycle
        this % power = this % power - reaction * conditions % field(k) % partial(this % t)
     end do
-    this % joints = [this % joints, added]
-    this % joint_lagrangians = [this % joint_lagrangians, L]
-    call this % record_owner(OWNER_JOINT, size(this % joint_lagrangians), omega)
+    added % reaction = reactions
+    this % guess     = [this % guess, guessed]
+    this % condition = [this % condition, conditions % field]
+    this % reaction  = [this % reaction, reactions]
+    this % initial   = [this % initial, initial]
+    this % joints    = [this % joints, added]
+    ! the joint's Lagrangian at the joint's number, the capacity doubled
+    ! where it is full, so that a Lagrangian is copied a bounded number
+    ! of times however many joints follow it
+    n = size(this % joints)
+    if (n > size(this % joint_lagrangians)) then
+       allocate(grown(2 * n))
+       grown(:n - 1) = this % joint_lagrangians(:n - 1)
+       call move_alloc(grown, this % joint_lagrangians)
+    end if
+    this % joint_lagrangians(n) = L
+    call this % record_owner(OWNER_JOINT, n, omega)
     n = size(this % explicit) + size(conditions % explicit)
     this % rate        = reshape([this % rate, conditions % rate], [12, n])
     this % explicit    = [this % explicit, conditions % explicit]
@@ -937,27 +959,32 @@ contains
     integer         , intent(in) :: order
     type(continuous_field) :: f
 
-    type(continuous_field) :: slope, part
+    type(continuous_field) :: slope
+    type(continuous_field), allocatable :: parts(:)
     type(expression) :: form
-    logical :: begun
-    integer :: i, j
+    integer :: i, j, n
 
     if (order < 1 .or. order > 2) error stop 'multibody_dynamics: a defect is of order 1 or 2'
-    begun = .false.
+    allocate(parts(size(this % condition) * size(this % coordinate)))
+    n = 0
     do i = 1, size(this % condition)
        form = jet_form(this % condition(i) % component(1))
        do j = 1, size(this % coordinate)
           if (form % highest_order_read(this % coordinate(j) % index(1)) < 0) cycle
           slope = this % condition(i) % partial(this % coordinate(j))
+          n     = n + 1
           if (order == 1) then
-             part = this % reaction(i) * slope * (this % coordinate(j) % derivative([this % t]) - this % velocity(j))
+             parts(n) = this % reaction(i) * slope * (this % coordinate(j) % derivative([this % t]) - this % velocity(j))
           else
-             part = this % reaction(i) * slope * (this % velocity(j) % derivative([this % t]) - this % acceleration(j))
+             parts(n) = this % reaction(i) * slope * (this % velocity(j) % derivative([this % t]) - this % acceleration(j))
           end if
-          call accumulate(f, part, begun)
        end do
     end do
-    if (.not. begun) f = 0.0_dp * this % t
+    if (n == 0) then
+       f = 0.0_dp * this % t
+    else
+       f = balanced_sum(parts(:n))
+    end if
 
   end function defect
 
@@ -1648,6 +1675,20 @@ contains
 
   end function rate_of
 
+  ! the sum of the terms as a balanced tree, each half summed apart, so
+  ! that its depth is the logarithm of their number and not their number
+  recursive function balanced_sum(terms) result(total)
+    type(continuous_field), intent(in) :: terms(:)
+    type(continuous_field) :: total
+    integer :: half
+    if (size(terms) == 1) then
+       total = terms(1)
+       return
+    end if
+    half  = size(terms) / 2
+    total = balanced_sum(terms(:half)) + balanced_sum(terms(half + 1:))
+  end function balanced_sum
+
   ! adds a term to a sum, the first term its start
   subroutine accumulate(sum, term, begun)
     type(continuous_field), intent(inout) :: sum
@@ -1716,10 +1757,15 @@ contains
     type(continuous_field)   , intent(in) :: fields(:)
     type(continuous_manifold), intent(in) :: omega
     type(continuous_field), allocatable :: chosen(:)
-    integer :: k
-    allocate(chosen(0))
+    logical :: stated(size(fields))
+    integer :: k, n
+    stated = [(fields(k) % on % matches(omega % identity), k = 1, size(fields))]
+    allocate(chosen(count(stated)))
+    n = 0
     do k = 1, size(fields)
-       if (fields(k) % on % matches(omega % identity)) chosen = [chosen, fields(k)]
+       if (.not. stated(k)) cycle
+       n         = n + 1
+       chosen(n) = fields(k)
     end do
   end function on_manifold
 
@@ -2065,6 +2111,87 @@ contains
     end do
     error stop 'multibody_dynamics: the table names no such body'
   end function row
+
+  !===================================================================!
+  ! THE BODY PULLED BACK onto a material manifold of the same time: the
+  ! body whose coordinates, velocities and accelerations are their
+  ! pullbacks, of the same declarations, so that a placement on that
+  ! material reads the body's own unknowns. Every unknown a placement
+  ! reads is pulled back before the first placement on the material,
+  ! which reads its unknowns when it is created.
+  !===================================================================!
+
+  function pulled_back(b, onto) result(on)
+
+    class(rigid_body)        , intent(in)    :: b
+    type(continuous_manifold), intent(inout) :: onto
+    type(rigid_body)                         :: on
+
+    integer :: k
+
+    on = b
+    do k = 1, 3
+       on % u(k) = onto % pullback(b % u(k))
+    end do
+    on % eta = onto % pullback(b % eta)
+    do k = 1, 3
+       on % eps(k) = onto % pullback(b % eps(k))
+    end do
+    do k = 1, 7
+       on % velocity(k) = onto % pullback(b % velocity(k))
+    end do
+    do k = 1, 7
+       on % acceleration(k) = onto % pullback(b % acceleration(k))
+    end do
+
+  end function pulled_back
+
+  !===================================================================!
+  ! THE PLACEMENT OF A BODY pulled back onto a material: the rigid
+  ! placement of its position, the place of the point X of the
+  ! reference configuration,
+  !
+  !      x = r0 + u + C(q) (X - r0)
+  !
+  ! its coordinates u and q, rated by its velocities and accelerations;
+  ! over its own cube, of its mass and polar moment about r0, its side
+  ! a^2 = 6 J / m, J the mean of its principal moments, the weight of
+  ! its kinematic laws, of uniform density; or over the material of the
+  ! placement over, with that measure, the coarse body's image of a
+  ! part. Between rigid tiers the section is exact and the projection
+  ! reads the measure by its mass and centre alone, so that an
+  ! equivalent body whose moments bound no box is placed as well.
+  !===================================================================!
+
+  function placed(b, on, over) result(p)
+
+    class(rigid_body)        , intent(in)           :: b
+    type(continuous_manifold), intent(in)           :: on
+    type(placement)          , intent(in), optional :: over
+    type(placement)                                 :: p
+
+    type(interval)         :: box(3)
+    type(continuous_field) :: centre(3), density
+    real(dp)               :: side
+    integer                :: k
+
+    do k = 1, 3
+       centre(k) = b % u(k) + b % centre(k)
+    end do
+    if (present(over)) then
+       p = placement(on, over % region, centre, density=over % density, at=b % centre, in=b % u)
+    else
+       side = sqrt(2.0_dp * (b % inertia(1, 1) + b % inertia(2, 2) + b % inertia(3, 3)) / b % mass)
+       do k = 1, 3
+          box(k) = interval(b % centre(k) - 0.5_dp * side, b % centre(k) + 0.5_dp * side)
+       end do
+       density = continuous_field(on, [b % mass / side**3])
+       p = placement(on, box, centre, density=density, at=b % centre, in=b % u)
+    end if
+    p = p % rotate(by=[b % eta, b % eps])
+    p = p % rated(by=b % velocity, then=b % acceleration)
+
+  end function placed
 
   !===================================================================!
   ! THE KINEMATICS OF A BODY: the point x of the reference

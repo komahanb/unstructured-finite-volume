@@ -192,7 +192,8 @@ program satellite_dynamics
   use util_precision        , only : dp
   use telemetry_link        , only : command, downlink
   use util_verbosity        , only : set_verbosity
-  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
+  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter, region
+  use operation_placement   , only : placement
   use operation_expansion   , only : expansion
   use operation_field       , only : continuous_field, discrete_field, restriction, prolongation, sqrt, exp, sin, &
        &                             cos, heaviside, integral, operator(+), operator(-), operator(*), operator(/)
@@ -241,10 +242,6 @@ program satellite_dynamics
   real(dp) :: vertical(3,3), found(3) = 0.0_dp, prices(3), bus_rates(3), trim_torques(3) = 0.0_dp
   type(continuous_field)      :: designs(3), pitching(3), objective, pi_trim, torques(3)
   type(continuous_residual)   :: trimming
-  ! the lumped spacecraft, the predictor of each block among rigid parts
-  type(continuous_residual)   :: lumped_spacecraft
-  type(restriction), allocatable :: restrictions(:)
-  type(prolongation), allocatable :: prolongations(:)
   logical :: predicted
   logical :: converged
   character(len=*), parameter :: design_names(3) = [character(len=5) :: 'yaw', 'pitch', 'roll']
@@ -624,11 +621,7 @@ program satellite_dynamics
      ! tier, through its constructor: discretized with it on its instants
      ! and chain, and each block begun from the lumped spacecraft's
      ! solution there
-     if (predicted) then
-        call lumped_prediction(lumped_spacecraft, restrictions, prolongations)
-        residual = continuous_residual(of=residual, coarser=lumped_spacecraft, restrictions=restrictions, &
-             &                         prolongations=prolongations)
-     end if
+     if (predicted) residual = composing_lumped_spacecraft(of=residual)
 
      ! the planet's and the spacecraft's records
      if (j == 1) then
@@ -1188,13 +1181,17 @@ contains
   ! norm the bus's, and each wheel's relative attitude conj(q_bus)
   ! q_wheel. The fields it shares with the parts' statement, the load's
   ! and the supply's, begin from the history of the same name and are
-  ! prolonged by name.
+  ! prolonged by name. Returns the parts' residual composing it as its
+  ! coarser tier, with those restrictions and prolongations, so that
+  ! the tier and its transfers are one object.
   !===================================================================!
 
-  subroutine lumped_prediction(predictor, by, onto)
-    type(continuous_residual)      , intent(out) :: predictor
-    type(restriction) , allocatable, intent(out) :: by(:)
-    type(prolongation), allocatable, intent(out) :: onto(:)
+  function composing_lumped_spacecraft(of) result(composed)
+    type(continuous_residual), intent(in) :: of
+    type(continuous_residual)             :: composed
+    type(continuous_residual)       :: predictor
+    type(restriction) , allocatable :: by(:)
+    type(prolongation), allocatable :: onto(:)
     type(spacecraft)            :: lumped_craft
     type(continuous_manifold)   :: lumped, dlumped
     type(energy_supply)         :: its_supply
@@ -1202,12 +1199,19 @@ contains
     type(rigid_body)            :: c, none(3)
     type(continuous_lagrangian) :: L_one
     type(continuous_field) :: tl, its_airspeed(3), its_turning(3), its_motors(3), h(3), its_power, its_unknowns(6)
-    type(continuous_field) :: its_stated(6), its_torques(3), w(3), alpha(3), q(4), dq(4), ddq(4), mean(3)
+    type(continuous_field) :: its_stated(6), its_torques(3), w(3), alpha(3), q(4), dq(4), ddq(4)
     type(continuous_field) :: qr(4), dqr(4), ddqr(4), qw(4), dqw(4), ddqw(4), cross_term(4), pqd(4), pqdd(4)
     type(continuous_field) :: turning_rate(4), spin, spun
     type(continuous_field), allocatable :: laws(:), data(:)
     real(dp) :: begun(7, 4), begun_rates(7, 4), h_0(3), mass, wq(3), e3(3), relative(4)
     character(len=4), parameter :: parameter_names(4) = [character(len=4) :: 'eta', 'eps1', 'eps2', 'eps3']
+    type(continuous_manifold)           :: material
+    type(rigid_body)                    :: on_material
+    type(placement)                     :: whole_tier
+    type(placement)       , allocatable :: placed_parts(:)
+    type(continuous_field), allocatable :: places(:), velocities(:), accelerations(:), xi(:)
+    type(continuous_field)              :: displaced(3), centred(3), still, frame(3, 3)
+    real(dp)                            :: r0(3)
     integer :: i, k
 
     ! the spacecraft at one body, and its start from the parts'
@@ -1304,35 +1308,48 @@ contains
     end do
     predictor = continuous_residual(L_one) + continuous_residual(lumped, laws) + continuous_residual(dlumped, data)
 
-    ! the lumped spacecraft's own fields restricted from the parts'
-    do i = 1, 3
-       mean(i) = (craft % mass() / mass) * b % u(i)
-       do k = 1, size(craft % wheels)
-          mean(i) = mean(i) + (craft % wheels(k) % mass / mass) * wheel_bodies(k) % u(i)
-       end do
+    ! the lumped spacecraft's translation restricted from the parts': the
+    ! projection onto its tier, r0 + u + (X - r0) about the whole's
+    ! centre r0, of the parts' places, velocities and accelerations, each
+    ! part placed over its own measure, rated by its velocities and
+    ! accelerations; the projection of a place is r0 + u
+    material = continuous_manifold(time=interval(ta, tb), space=region('spacecraft'))
+    allocate(placed_parts(1 + size(wheel_bodies)))
+    on_material     = b % pulled_back(onto=material)
+    placed_parts(1) = on_material % placed(on=material)
+    do k = 1, size(wheel_bodies)
+       on_material         = wheel_bodies(k) % pulled_back(onto=material)
+       placed_parts(1 + k) = on_material % placed(on=material)
     end do
-    by = [by_or_none(by), (restriction(of=c % u(i), from=mean(i)), i = 1, 3), &
+    allocate(places(size(placed_parts)), velocities(size(placed_parts)), accelerations(size(placed_parts)))
+    do k = 1, size(placed_parts)
+       places(k)        = placed_parts(k) % continuous_field
+       velocities(k)    = placed_parts(k) % velocity()
+       accelerations(k) = placed_parts(k) % acceleration()
+    end do
+    r0    = lumped_craft % centre()
+    still = continuous_field(material, [0.0_dp])
+    frame = still
+    do i = 1, 3
+       frame(i, i)  = continuous_field(material, [1.0_dp])
+       displaced(i) = material % pullback(c % u(i))
+       centred(i)   = displaced(i) + r0(i)
+    end do
+    whole_tier = placement(material, placed_parts(1) % region, centred, axes=frame, at=r0, in=displaced)
+    xi = whole_tier % projection(of=places, over=placed_parts)
+    by = [by_or_none(by), (restriction(of=c % u(i), from=omega % descent(of=xi(i) - r0(i), from=material)), i = 1, 3), &
          & restriction(of=c % eta, from=1.0_dp * b % eta), (restriction(of=c % eps(i), from=1.0_dp * b % eps(i)), i = 1, 3)]
-    do i = 1, 3
-       mean(i) = (craft % mass() / mass) * b % velocity(i)
-       do k = 1, size(craft % wheels)
-          mean(i) = mean(i) + (craft % wheels(k) % mass / mass) * wheel_bodies(k) % velocity(i)
-       end do
-    end do
-    by = [by, (restriction(of=c % velocity(i), from=mean(i)), i = 1, 3), &
+    xi = whole_tier % projection(of=velocities, over=placed_parts)
+    by = [by, (restriction(of=c % velocity(i), from=omega % descent(of=xi(i), from=material)), i = 1, 3), &
          & (restriction(of=c % velocity(i), from=1.0_dp * b % velocity(i)), i = 4, 7)]
-    do i = 1, 3
-       mean(i) = (craft % mass() / mass) * b % acceleration(i)
-       do k = 1, size(craft % wheels)
-          mean(i) = mean(i) + (craft % wheels(k) % mass / mass) * wheel_bodies(k) % acceleration(i)
-       end do
-    end do
-    by = [by, (restriction(of=c % acceleration(i), from=mean(i)), i = 1, 3), &
+    xi = whole_tier % projection(of=accelerations, over=placed_parts)
+    by = [by, (restriction(of=c % acceleration(i), from=omega % descent(of=xi(i), from=material)), i = 1, 3), &
          & (restriction(of=c % acceleration(i), from=1.0_dp * b % acceleration(i)), i = 4, 7), &
          & restriction(of=c % norm, from=1.0_dp * b % norm), restriction(of=c % norm_mu, from=1.0_dp * b % norm_mu), &
          & restriction(of=c % norm_nu, from=1.0_dp * b % norm_nu)]
+    composed = continuous_residual(of=of, coarser=predictor, restrictions=by, prolongations=onto)
 
-  end subroutine lumped_prediction
+  end function composing_lumped_spacecraft
 
   ! a part, prolonged from the lumped body c: its centre at r from the
   ! whole's in the body's axes, at the attitude q, its rate dq and its

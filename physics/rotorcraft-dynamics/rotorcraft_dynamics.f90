@@ -150,6 +150,14 @@
 !                   finite_element (by default) or isogeometric
 !      degree_<deg> of its shape functions; 0, 3 for a beam and a
 !                   plate and 2 for a solid
+!      laws         of the flexible blades: written (by default), the
+!                   strain energy of each kind written by hand
+!                   (operation_elasticity); generated, each kind a
+!                   hypothesis on the displacement of one placement of
+!                   the blade's box, its strain energy, mass, moments
+!                   and stress generated from Green's strain of the
+!                   placement (elastic_hypotheses), a beam's manifold
+!                   the box's with its section integrated out
 !      span_points  of a flexible blade along its span, 9; by
 !                   isogeometric, its span_points - 1 spans
 !      chord_cells  of a plate's or a solid's chord, 2
@@ -201,13 +209,27 @@
 !      newton_tolerance of Newton's method, 1e-13
 !      newton_chord the jacobian of a block's first step for its
 !                   steps after (yes), or formed at each step (no)
+!      newton_chord_across with the chord method, the jacobian last
+!                   formed for the next block's first step (yes), or
+!                   formed at each block's first step (no)
+!      newton_chord_halving with the chord method, the jacobian formed
+!                   again after a step that does not halve the
+!                   residual (yes), or only where the residual is
+!                   below half its digits (no)
 !      newton_order of the Halley-Chebyshev family, 1, Newton's
 !                   method; above one refused with the chord method
 !      newton_explicit with blocks of revolutions, the jacobian
 !                   stored as a matrix (yes), or a product alone (no)
 !      continued    with blocks of steps, each block starts from the
-!                   history's Taylor extrapolation (yes), or from the
+!                   history's extrapolation (yes), or from the
 !                   estimate (no)
+!      extrapolation of a continued block, its unknowns of time alone
+!                   through the history (history), or by Taylor's
+!                   polynomial of their rates (taylor), the top read
+!                   too (taylor_top)
+!      extrapolation_of_space of a continued block, its fields of space
+!                   the last instant's (copy), or through the history
+!                   (history)
 !      equilibrated with blocks of steps, the rows and the columns
 !                   of the dense LU scaled to a largest entry of one:
 !                   flexible (by default), where a blade is flexible;
@@ -552,14 +574,16 @@ program rotorcraft_dynamics
   use operation_manifold, only : continuous_manifold, discrete_manifold, interval, region, points, parameter
   use operation_expansion, only : expansion
   use operation_field   , only : continuous_field, discrete_field, integral, maximum, heaviside, united, union_at, &
-       &                         operator(+), operator(-), operator(*)
+       &                         operator(+), operator(-), operator(*), operator(/), exp
   use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
        &                           discrete_lagrangian, operator(+), operator(*), minimize_together, &
-       &                           joined_lagrangian, joined_residual
+       &                           joined_lagrangian, joined_residual, START_HISTORY, START_TAYLOR, &
+       &                           START_TAYLOR_TOP, START_COPY
   use operation_family  , only : family, dirk, bdf, adams, chain
   use operation_elasticity  , only : elastic_body, elastic_beam, elastic_plate, elastic_solid, &
        &                             BODY_BEAM, BODY_PLATE, BODY_SOLID
   use shelf                 , only : body_mesh
+  use elastic_hypotheses    , only : elastic_hypothesis
   use multibody_dynamics, only : rigid_body, mechanism, body_table, surface, spherical, revolute, &
        &                         cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors
   use rotorcraft_monitors, only : monitored, rotor_monitors
@@ -590,13 +614,16 @@ program rotorcraft_dynamics
   character(len=16)  :: blades(4), methods(4), scenario(4) = '', blocks
   character(len=:), allocatable :: meshes
   real(dp)           :: thickness(48) = 0.02_dp, yield, ks_weight, ks_bound, bounds(2), smoothness
+  real(dp)           :: chord_bounds(2), chord_smoothness
+  integer            :: thickness_designs = 0, design_iterations, span_strips, chord_strips
   real(dp), allocatable :: given(:,:)
   integer            :: revolutions, every, span_points, strips, degrees(4), chord_cells, thickness_cells
-  logical            :: sensitivities, optimize, lagrangian, pattern, each_blade, monitors
+  logical            :: sensitivities, optimize, lagrangian, pattern, each_blade, monitors, generated, chords
 
   ! the drivers: the hub's rate, the push rods' rate over it and the
   ! amplitudes of the custom scenario; the material of the blades
-  real(dp) :: speed, rod_rate, rod_amplitude(3), density, modulus, poisson
+  real(dp) :: speed, rod_rate, rod_amplitude(3), density, modulus, poisson, lift_coefficient
+  real(dp), parameter :: air_density = 1.225_dp
 
   ! the march's intervals in turn, each of its scheme, its order, its
   ! revolutions and its steps a revolution; and the start of the march
@@ -616,6 +643,7 @@ program rotorcraft_dynamics
   character(len=:), allocatable :: models
   integer :: j, ns, num_instants, sets, k
   logical :: optimizing, continued, scene_sent = .false.
+  integer :: extrapolation, extrapolation_of_space
   type(discrete_minimizer) :: M_h
   type(newton)             :: block_minimizer
   type(dense_direct)       :: direct
@@ -643,6 +671,11 @@ program rotorcraft_dynamics
           &of the blade at ' // trim(azimuth(k - 1)) // ' degrees; 0, 3 for a beam and a plate and 2 for a &
           &solid', low=0, applies='blade_' // trim(azimuth(k - 1)) // '=beam|plate|solid')
   end do
+  call setup % declare('laws', 'blades', 'written', [character(len=9) :: 'written', 'generated'], 'the laws &
+       &of the flexible blades. written: the strain energy of each kind written by hand (operation_elasticity); &
+       &generated: each kind a hypothesis on the displacement of one placement of the blade''s box, its strain &
+       &energy, mass, moments and stress generated from Green''s strain of the placement (elastic_hypotheses)', &
+       & applies=any_blade('beam|plate|solid'))
   call setup % declare('span_points', 'blades', 9, 'the points of a flexible blade along its span; by &
        &isogeometric, span_points - 1 spans', low=2, applies=any_blade('beam|plate|solid'))
   call setup % declare('chord_cells', 'blades', 2, 'the cells across the chord of a plate or a solid', low=1, &
@@ -698,6 +731,12 @@ program rotorcraft_dynamics
   call setup % declare('newton_chord', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the jacobian &
        &of a block''s first Newton step for the steps after it, formed again after a step the line search &
        &shortens; no: formed at every step')
+  call setup % declare('newton_chord_across', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'with the &
+       &chord method, yes: the jacobian last formed for the first step of the next block, formed again after a &
+       &step that does not halve the residual; no: formed at the first step of each block')
+  call setup % declare('newton_chord_halving', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'with the &
+       &chord method, yes: the jacobian formed again after a step that does not halve the residual; no: only &
+       &where the residual is below half its digits')
   call setup % declare('newton_order', 'solver', 1, 'the order of the Halley-Chebyshev family of the &
        &iteration: 1, Newton''s method; 2, Halley''s; the statement''s highest degree bounds it, and the chord &
        &method refuses an order above one', low=1, high=3)
@@ -705,8 +744,15 @@ program rotorcraft_dynamics
        &jacobian stored as a matrix; no: a product with no stored matrix, which GMRES iterates', &
        & applies='blocks=revolutions')
   call setup % declare('continued', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: each block &
-       &starts from the history''s Taylor extrapolation to its instants; no: from the program''s estimate, the &
+       &starts from the history''s extrapolation to its instants; no: from the program''s estimate, the &
        &rigid rotation', applies='blocks=steps')
+  call setup % declare('extrapolation', 'solver', 'history', [character(len=10) :: 'history', 'taylor', 'taylor_top'], &
+       & 'of a continued block, its unknowns of time alone: history, every component through the history''s &
+       &instants; taylor, the value and the rates below the top by Taylor''s polynomial of the rates above &
+       &them; taylor_top, the same reading the top rate', applies='blocks=steps')
+  call setup % declare('extrapolation_of_space', 'solver', 'copy', [character(len=7) :: 'copy', 'history'], &
+       & 'of a continued block, its fields of space: copy, the last instant''s; history, every component &
+       &through the history''s instants', applies='blocks=steps')
   call setup % declare('equilibrated', 'solver', 'flexible', [character(len=8) :: 'flexible', 'yes', 'no'], &
        & 'the rows, then the columns, of the dense LU scaled to a largest entry of one, for rows of different &
        &units: flexible, where a blade is flexible; yes, always; no, no global scaling. Schur factors are locally &
@@ -728,12 +774,19 @@ program rotorcraft_dynamics
   call setup % declare('ks_bound', 'functions', 0.25_dp, 'the bound of the von Mises ratio: the failure index &
        &is the ratio''s square over its square, its smooth maximum at most one where the stress is within &
        &its bound', low=0.0_dp, open_low=.true., applies=any_blade('beam|plate|solid'))
+  call setup % declare('lift_coefficient', 'scenarios', 0.0_dp, 'with the generated laws, the lift coefficient of &
+       &each beam and plate: the work of the pressure (1/2) rho_air (Omega r)^2 C_L on its flap, at rho_air = &
+       &1.225, across a plate''s chord as 3 (1 - eta)^2 from its leading edge, its centre at the quarter chord, &
+       &and along a beam its chord times that; 0, no lift', low=0.0_dp, applies='laws=generated')
   call setup % declare('ks_weight', 'functions', 100.0_dp, 'the weight of the smooth maximum of the failure &
        &index, which tends to the largest index as the weight grows', low=0.0_dp, open_low=.true., &
        & applies=any_blade('beam|plate|solid'))
   call setup % declare('strips', 'design', 1, 'the strips of each beam''s and plate''s span, the thickness of &
        &each a design coordinate; 1, the uniform blade, one thickness over the span', low=1, high=48, &
        & applies=any_blade('beam|plate'))
+  call setup % declare('chord_strips', 'design', 1, 'the strips across each plate''s chord, each strip of the &
+       &span divided into a row of them, the thickness of each a design coordinate, h1..h<strips x chord_strips> &
+       &across the chord first; strips x chord_strips at most 48', low=1, high=48, applies=any_blade('plate'))
   call setup % declare('each_blade', 'design', 'no', [character(len=3) :: 'no', 'yes'], 'with strips, no: the &
        &beams and the plates share their strips; yes: each has its own, and each flexible blade''s smooth &
        &maximum is reported and, to optimize, bounded alone', applies=any_blade('beam|plate'))
@@ -750,6 +803,17 @@ program rotorcraft_dynamics
        & low=0.0_dp, open_low=.true., applies='study=optimization')
   call setup % declare('smoothness', 'design', 1.0e-3_dp, 'the largest difference of adjacent strips of the &
        &same blade, in m', low=0.0_dp, applies='study=optimization')
+  call setup % declare('chords', 'design', 'no', [character(len=3) :: 'no', 'yes'], 'with strips and the &
+       &generated laws, yes: the chord of each beam''s strip a design coordinate too, c1..c<strips> or with &
+       &each_blade c<deg>_<k>, the planform of the blade; no: the chord fixed', applies='laws=generated')
+  call setup % declare('design_iterations', 'design', 50, 'to optimize, the most iterates of the design''s &
+       &iteration', low=1, applies='study=optimization')
+  call setup % declare('least_chord', 'design', 0.06_dp, 'the least chord of a strip, in m', low=0.0_dp, &
+       & open_low=.true., applies='chords=yes')
+  call setup % declare('greatest_chord', 'design', 0.121_dp, 'the greatest chord of a strip, in m', low=0.0_dp, &
+       & open_low=.true., applies='chords=yes')
+  call setup % declare('chord_smoothness', 'design', 1.0e-2_dp, 'the largest difference of the chords of &
+       &adjacent strips of the same blade, in m', low=0.0_dp, applies='chords=yes')
   call setup % declare('monitors', 'output', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the monitored &
        &quantities of each scenario, the shaft''s torque, power and force, the airframe''s force, the &
        &drivers'' power, the defects of the principle of virtual work and each pitch link''s and servo''s &
@@ -790,12 +854,19 @@ program rotorcraft_dynamics
   yield           = setup % number('yield')
   ks_bound        = setup % number('ks_bound')
   ks_weight       = setup % number('ks_weight')
-  strips          = setup % whole('strips')
+  span_strips     = setup % whole('strips')
+  chord_strips    = setup % whole('chord_strips')
+  strips          = span_strips * chord_strips
   each_blade      = setup % word('each_blade') == 'yes'
+  generated       = setup % word('laws') == 'generated'
   sensitivities   = setup % word('study') == 'sensitivity'
   optimize        = setup % word('study') == 'optimization'
   bounds          = [setup % number('least_thickness'), setup % number('greatest_thickness')]
   smoothness      = setup % number('smoothness')
+  chords          = setup % word('chords') == 'yes'
+  design_iterations = setup % whole('design_iterations')
+  chord_bounds    = [setup % number('least_chord'), setup % number('greatest_chord')]
+  chord_smoothness = setup % number('chord_smoothness')
   monitors        = setup % word('monitors') == 'yes'
   lagrangian      = setup % word('lagrangian') == 'yes'
   pattern         = setup % word('jacobian_pattern') == 'yes'
@@ -804,6 +875,7 @@ program rotorcraft_dynamics
 
   ! the drivers and the material of the blades
   speed         = setup % number('speed')
+  lift_coefficient = setup % number('lift_coefficient')
   rod_rate      = setup % number('rod_rate')
   given         = setup % points('rod_amplitude')
   rod_amplitude = given(1, :)
@@ -861,9 +933,26 @@ program rotorcraft_dynamics
   allocate(designs(0))
   if (strips > 0 .and. size(designed) > 0) then
      if (each_blade) then
-        designs = [((strip(designed(j), k), k = 1, strips), j = 1, sets)]
+        designs = [((strip('h', designed(j), k), k = 1, strips), j = 1, sets)]
      else
         designs = [(numbered('h', k), k = 1, strips)]
+     end if
+  end if
+  thickness_designs = size(designs)
+  ! with chords, the chord of every strip after the thicknesses, in
+  ! the same order: a beam's section is the box's, which the generated
+  ! laws integrate; a plate's chord is its mesh's
+  if (chord_strips > 1 .and. (any(blades == 'beam') .or. strips > 48)) error stop 'rotorcraft_dynamics: &
+       &chord_strips divide a plate''s chord, and a beam has none; strips x chord_strips at most 48'
+  if (chords) then
+     if (.not. generated) error stop 'rotorcraft_dynamics: chords vary the section the generated laws &
+          &integrate; laws = generated'
+     if (any(blades == 'plate')) error stop 'rotorcraft_dynamics: chords vary a beam''s section; a plate''s &
+          &chord is its mesh''s'
+     if (each_blade) then
+        designs = [designs, ((strip('c', designed(j), k), k = 1, strips), j = 1, sets)]
+     else
+        designs = [designs, (numbered('c', k), k = 1, strips)]
      end if
   end if
   ! a sensitivity or an optimization attaches its terms to the pins of
@@ -917,12 +1006,23 @@ program rotorcraft_dynamics
   ! Its dense factors take the square of the moment's unknowns.
   ! At 9 span points a moment has 22608 unknowns, 4.1 GB an instant.
   ! A revolution starts from the program's estimate, the rigid rotation.
-  ! The history's Taylor extrapolation estimates a step, not a revolution.
+  ! The history's extrapolation estimates a step, not a revolution.
   ! The setup's solver entries choose each of these: Newton's
-  ! tolerance, its chord method, its order and its stored jacobian; the
-  ! LU's equilibration, its least pivot and its block triangular form;
-  ! GMRES's restart and tolerance; and whether a step is continued.
+  ! tolerance, its chord method within and across blocks, its order and
+  ! its stored jacobian; the LU's equilibration, its least pivot and its
+  ! block triangular form; GMRES's restart and tolerance; and whether a
+  ! step is continued, and from which start.
   continued = trim(blocks) == 'steps' .and. setup % word('continued') == 'yes'
+  select case (setup % word('extrapolation'))
+  case ('taylor')
+     extrapolation = START_TAYLOR
+  case ('taylor_top')
+     extrapolation = START_TAYLOR_TOP
+  case default
+     extrapolation = START_HISTORY
+  end select
+  extrapolation_of_space = START_COPY
+  if (setup % word('extrapolation_of_space') == 'history') extrapolation_of_space = START_HISTORY
   if (trim(blocks) == 'steps') then
      select case (setup % word('equilibrated'))
      case ('flexible')
@@ -935,11 +1035,15 @@ program rotorcraft_dynamics
      direct % nested_dissection = setup % word('nested_dissection') == 'yes'
      direct % singular_tolerance = setup % number('singular_tolerance')
      block_minimizer = newton(elimination(direct), tolerance=setup % number('newton_tolerance'), &
-          &                   chord=setup % word('newton_chord') == 'yes')
+          &                   chord=setup % word('newton_chord') == 'yes', &
+          &                   chord_across_blocks=setup % word('newton_chord_across') == 'yes', &
+          &                   chord_halving=setup % word('newton_chord_halving') == 'yes')
   else
      block_minimizer = newton(gmres(gauss_seidel(1), restart=setup % whole('gmres_restart'), &
           &                         tolerance=setup % number('gmres_tolerance')), &
-          &                   tolerance=setup % number('newton_tolerance'), chord=setup % word('newton_chord') == 'yes')
+          &                   tolerance=setup % number('newton_tolerance'), chord=setup % word('newton_chord') == 'yes', &
+          &                   chord_across_blocks=setup % word('newton_chord_across') == 'yes', &
+          &                   chord_halving=setup % word('newton_chord_halving') == 'yes')
      block_minimizer % explicit = setup % word('newton_explicit') == 'yes'
   end if
   block_minimizer % higher_order_jacobian_product = setup % whole('newton_order')
@@ -955,7 +1059,8 @@ program rotorcraft_dynamics
         if (this_image() == 1) print '(a, a, a, a, a)', 'the march of the rotor, ', models, ' blades, ', &
              & trim(scenario(j)), ', the initial design'
         M_h = discrete_minimizer(R_h(j), block_minimizer)
-        call R_h(j) % minimize(estimates(:, j), solutions(:, j), continued=continued, by=M_h)
+        call R_h(j) % minimize(estimates(:, j), solutions(:, j), continued=continued, &
+             & start=extrapolation, start_of_space=extrapolation_of_space, by=M_h)
         call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), solutions(:, j), 'initial')
      end do
   end if
@@ -968,9 +1073,9 @@ program rotorcraft_dynamics
   ! the minimizer of every block: the march over the blocks, and the
   ! minimizer of a block, of the Lagrangian or of the residual stated
   if (lagrangian_stated) then
-     M_h = discrete_minimizer(L_h(1), block_minimizer)
+     M_h = discrete_minimizer(L_h(1), block_minimizer, design_iterations=design_iterations)
   else
-     M_h = discrete_minimizer(R_h(1), block_minimizer)
+     M_h = discrete_minimizer(R_h(1), block_minimizer, design_iterations=design_iterations)
   end if
   if (this_image() == 1) print '(a)', tree(M_h)
 
@@ -985,7 +1090,8 @@ program rotorcraft_dynamics
      do j = 1, ns
         scenario_estimates((j - 1) * k + 1:j * k) = estimates(:, j)
      end do
-     call minimize_together(L_h(1:ns), scenario_estimates, scenario_solutions, continued=continued, by=M_h)
+     call minimize_together(L_h(1:ns), scenario_estimates, scenario_solutions, continued=continued, &
+          & start=extrapolation, start_of_space=extrapolation_of_space, by=M_h)
      do j = 1, ns
         solutions(:, j) = scenario_solutions((j - 1) * k + 1:j * k)
      end do
@@ -997,9 +1103,11 @@ program rotorcraft_dynamics
         if (this_image() == 1) print '(a, a, a, a)', 'the march of the rotor, ', models, ' blades, ', &
              & trim(scenario(j))
         if (lagrangian_stated) then
-           call L_h(j) % minimize(estimates(:, j), solutions(:, j), continued=continued, by=M_h)
+           call L_h(j) % minimize(estimates(:, j), solutions(:, j), continued=continued, &
+                & start=extrapolation, start_of_space=extrapolation_of_space, by=M_h)
         else
-           call R_h(j) % minimize(estimates(:, j), solutions(:, j), continued=continued, by=M_h)
+           call R_h(j) % minimize(estimates(:, j), solutions(:, j), continued=continued, &
+                & start=extrapolation, start_of_space=extrapolation_of_space, by=M_h)
         end if
      end do
      do j = 1, ns
@@ -1065,9 +1173,9 @@ contains
     real(dp), allocatable       :: place(:)
     integer                     :: cells(3), body, nf
     type(continuous_field), allocatable :: extra(:)
-    type(continuous_field)      :: x(4), y(4), z(4), h(4), jets(4), level
+    type(continuous_field)      :: x(4), y(4), z(4), h(4), jets(4), level, chord_along(4), pressure
     type(continuous_field)      :: t, motion, lambda, nu, kappa, mu_ks, mu_bounds, mu_smooth, pieces(4)
-    type(continuous_field), allocatable :: stresses(:), thicknesses(:), limits(:)
+    type(continuous_field), allocatable :: stresses(:), coordinates_of_design(:), limits(:)
     type(continuous_residual)   :: r, g, b, d, stressed, within, smooth
     type(continuous_residual)   :: residuals(0:4)
     type(continuous_lagrangian) :: motion_lagrangian, statements(0:4)
@@ -1078,6 +1186,8 @@ contains
     type(rigid_body), allocatable :: part(:)
     type(rigid_body)            :: rigid(4)
     type(elastic_body)          :: elastic_blades(4)
+    type(elastic_hypothesis)    :: hypotheses(4)
+    type(continuous_field)      :: section
     real(dp)                    :: amplitude(3)
     type(points)                :: instants
     character(len=:), allocatable :: file
@@ -1146,7 +1256,7 @@ contains
     do s = 1, nf
        k    = flexible(s)
        body = kind_of(blades(k))
-       if (body == BODY_BEAM) then
+       if (body == BODY_BEAM .and. .not. generated) then
           area = region(interval(0.0_dp, tip - root))
        else
           area = region('blade')
@@ -1206,13 +1316,31 @@ contains
        if (strips > 0) then
           o = 0
           if (each_blade) o = (findloc(designed, k, 1) - 1) * strips
-          h(s) = omegas(s) % coordinate(designs(o + 1))
-          do j = 2, strips
-             h(s) = h(s) + (omegas(s) % coordinate(designs(o + j)) - omegas(s) % coordinate(designs(o + j - 1))) &
-                  & * heaviside(x(s) - real(j - 1, dp) * (tip - root) / real(strips, dp))
-          end do
+          if (chord_strips == 1) then
+             h(s) = omegas(s) % coordinate(designs(o + 1))
+             do j = 2, strips
+                h(s) = h(s) + (omegas(s) % coordinate(designs(o + j)) &
+                     & - omegas(s) % coordinate(designs(o + j - 1))) &
+                     & * heaviside(x(s) - real(j - 1, dp) * (tip - root) / real(strips, dp))
+             end do
+          else
+             h(s) = thickness_on_grid(omegas(s), x(s), y(s), o)
+          end if
        else
           h(s) = continuous_field(omegas(s), [thickness(1)])
+       end if
+       ! the chord along the span, of the same strips after the
+       ! thicknesses, or the setup's
+       chord_along(s) = continuous_field(omegas(s), [chord])
+       if (chords) then
+          o = thickness_designs
+          if (each_blade) o = o + (findloc(designed, k, 1) - 1) * strips
+          chord_along(s) = omegas(s) % coordinate(designs(o + 1))
+          do j = 2, strips
+             chord_along(s) = chord_along(s) + (omegas(s) % coordinate(designs(o + j)) &
+                  & - omegas(s) % coordinate(designs(o + j - 1))) &
+                  & * heaviside(x(s) - real(j - 1, dp) * (tip - root) / real(strips, dp))
+          end do
        end if
     end do
     ! Each blade lies along its cap's azimuth, with chord across it and
@@ -1230,15 +1358,42 @@ contains
                & turned([(root + tip) / 2.0_dp, 0.0_dp, height], k - 1), &
                & density * thickness(1) * (tip - root) * chord, plate(k - 1), angular_velocity=speed * ez)
           cycle
-       case ('beam')
-          elastic_blades(k) = elastic_beam(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), density, modulus, &
-               & poisson, chord, h(s))
-       case ('plate')
-          elastic_blades(k) = elastic_plate(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), y(s), density, &
-               & modulus, poisson, h(s))
-       case ('solid')
-          elastic_blades(k) = elastic_solid(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), y(s), z(s), &
-               & density, modulus, poisson)
+       case default
+          if (generated) then
+             ! the hypothesis of the kind on one placement of the box, the
+             ! laws generated (elastic_hypotheses); a solid's thickness is
+             ! its region's
+             section = continuous_field(omegas(s), [thickness(1)])
+             if (kind_of(blades(k)) /= BODY_SOLID) section = h(s)
+             hypotheses(k) = elastic_hypothesis(omegas(s), 'blade_' // trim(azimuth(k - 1)), kind_of(blades(k)), &
+                  & interval(0.0_dp, tip - root), chord_along(s), section, density, modulus, poisson)
+             elastic_blades(k) = hypotheses(k) % elastic(chord)
+
+             ! the work of the lift on the flap, a load the blade's mass
+             ! does not scale: the pressure of the air at the speed of
+             ! the section, its centre at the quarter chord, the leading
+             ! edge at y = c/2
+             if (lift_coefficient > 0.0_dp) then
+                if (kind_of(blades(k)) == BODY_SOLID) error stop 'rotorcraft_dynamics: the lift acts on a beam''s &
+                     &or a plate''s flap; a solid has no lift'
+                pressure = (0.5_dp * air_density * speed**2 * lift_coefficient) * (x(s) + root) * (x(s) + root)
+                if (kind_of(blades(k)) == BODY_PLATE) then
+                   pressure = pressure * (3.0_dp / chord**2) * (y(s) + chord / 2.0_dp) * (y(s) + chord / 2.0_dp)
+                else
+                   pressure = pressure * chord_along(s)
+                end if
+                elastic_blades(k) % energy = elastic_blades(k) % energy - pressure * elastic_blades(k) % w
+             end if
+          else if (trim(blades(k)) == 'beam') then
+             elastic_blades(k) = elastic_beam(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), density, &
+                  & modulus, poisson, chord, h(s))
+          else if (trim(blades(k)) == 'plate') then
+             elastic_blades(k) = elastic_plate(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), y(s), density, &
+                  & modulus, poisson, h(s))
+          else
+             elastic_blades(k) = elastic_solid(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), y(s), z(s), &
+                  & density, modulus, poisson)
+          end if
        end select
        call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
             & turned([root, 0.0_dp, height], k - 1), reshape([turned(ex, k - 1), turned(ey, k - 1), ez], [3, 3]))
@@ -1332,7 +1487,11 @@ contains
     do s = 1, nf
        k = flexible(s)
        masses(s) = integral(elastic_blades(k) % mass, over=omegas(s))
-       stresses  = elastic_blades(k) % stress(yield)
+       if (generated) then
+          stresses = hypotheses(k) % stress(yield)
+       else
+          stresses = elastic_blades(k) % stress(yield)
+       end if
        limits    = stresses
        do j = 1, size(stresses)
           stresses(j) = (1.0_dp / ks_bound**2) * stresses(j)
@@ -1398,8 +1557,8 @@ contains
           residuals(j) = residuals(j) + b
        end if
        if (size(designs) > 0) then
-          thicknesses = [(omegas(j) % coordinate(designs(i)), i = 1, size(designs))]
-          d = continuous_residual(omegas(j) % design(), [(thicknesses(i) - thickness(1 + mod(i - 1, strips)), &
+          coordinates_of_design = [(omegas(j) % coordinate(designs(i)), i = 1, size(designs))]
+          d = continuous_residual(omegas(j) % design(), [(coordinates_of_design(i) - design_start(i), &
                &                                         i = 1, size(designs))])
           residuals(j) = residuals(j) + d
        end if
@@ -1412,13 +1571,15 @@ contains
                 ! its own set at most smoothness apart, on the design of
                 ! the time of the revolutions
                 within = continuous_residual(omegas(j) % design(), &
-                     & [(bounds(1) - thicknesses(i), i = 1, size(designs)), &
-                     &  (thicknesses(i) - bounds(2), i = 1, size(designs))], inequality=.true.)
+                     & [(design_bound(i, 1) - coordinates_of_design(i), i = 1, size(designs)), &
+                     &  (coordinates_of_design(i) - design_bound(i, 2), i = 1, size(designs))], &
+                     & inequality=.true.)
                 smooth = continuous_residual(omegas(j) % design(), &
-                     & [((thicknesses(o + i) - thicknesses(o + i + 1) - smoothness, i = 1, strips - 1), &
-                     &   o = 0, size(designs) - strips, strips), &
-                     &  ((thicknesses(o + i + 1) - thicknesses(o + i) - smoothness, i = 1, strips - 1), &
-                     &   o = 0, size(designs) - strips, strips)], inequality=.true.)
+                     & [((coordinates_of_design(o + i) - coordinates_of_design(o + i + 1) &
+                     &    - design_smoothness(o + i), i = 1, strips - 1), o = 0, size(designs) - strips, strips), &
+                     &  ((coordinates_of_design(o + i + 1) - coordinates_of_design(o + i) &
+                     &    - design_smoothness(o + i), i = 1, strips - 1), o = 0, size(designs) - strips, strips)], &
+                     & inequality=.true.)
                 mu_bounds = within % multiplier('mu_bounds')
                 mu_smooth = smooth % multiplier('mu_smooth')
                 statements(j) = statements(j) + mu_bounds*within + mu_smooth*smooth
@@ -1746,7 +1907,8 @@ contains
                 names = designs
                 found = solutions(1) % fields(names)
                 found_thickness = found % value(1, :)
-                print '(a)', '   the thickness found, strip by strip, and the multiplier of the stress'
+                print '(a)', '   the thickness found, strip by strip, then with chords the chord, and the &
+                     &multiplier of the stress'
                 print '(8es16.8)', found_thickness
                 ! the multiplier of the bound over every blade, that of
                 ! the first blade's manifold, each manifold's being the
@@ -2460,8 +2622,7 @@ contains
     integer :: i
     if (size(designs) > 0) then
        omega = continuous_manifold(time=interval(0.0_dp, revolutions * 2.0_dp * pi / speed), space=space, &
-            &                      design=[(parameter(designs(i), thickness(1 + mod(i - 1, strips))), &
-            &                               i = 1, size(designs))])
+            &                      design=[(parameter(designs(i), design_start(i)), i = 1, size(designs))])
     else
        omega = continuous_manifold(time=interval(0.0_dp, revolutions * 2.0_dp * pi / speed), space=space)
     end if
@@ -2509,12 +2670,91 @@ contains
     write(name, '(a, i0)') prefix, k
   end function numbered
 
-  ! Name strip k by its blade's azimuth: h<deg>_<k>, with b the blade
-  ! index at b - 1 quarter turns (for example strip(2, 1) is h90_1).
-  function strip(b, k) result(name)
-    integer, intent(in) :: b, k
+  ! Name strip k by its blade's azimuth: <prefix><deg>_<k>, with b the
+  ! blade index at b - 1 quarter turns (for example strip('h', 2, 1) is
+  ! h90_1, its thickness, and strip('c', 2, 1) c90_1, its chord).
+  ! A plate's thickness on a grid of span_strips along its span and
+  ! chord_strips across its chord, h = sum over j, i of h_ji X_j(x)
+  ! Y_i(y), with X_j and Y_i the indicators of the strips, each a
+  ! difference of two logistic steps at its edges, of width a
+  ! twentieth of the strip: the plate's rotary inertia reads the
+  ! derivatives of h, which of a unit step would be a measure. The
+  ! coordinates of the grid follow designs from o + 1, across the chord
+  ! first.
+  function thickness_on_grid(omega, along, across, o) result(h)
+    type(continuous_manifold), intent(in) :: omega
+    type(continuous_field)   , intent(in) :: along, across
+    integer                  , intent(in) :: o
+    type(continuous_field) :: h, one, row, column
+    real(dp)               :: along_width, across_width
+    integer                :: j, i
+
+    one          = continuous_field(omega, [1.0_dp])
+    h            = continuous_field(omega, [0.0_dp])
+    along_width  = (tip - root) / real(span_strips, dp)
+    across_width = chord / real(chord_strips, dp)
+
+    do j = 1, span_strips
+       row = one
+       if (j > 1) row = rising(along - real(j - 1, dp) * along_width, along_width, one)
+       if (j < span_strips) row = row - rising(along - real(j, dp) * along_width, along_width, one)
+
+       do i = 1, chord_strips
+          column = one
+          if (i > 1) column = rising(across + chord / 2.0_dp - real(i - 1, dp) * across_width, across_width, one)
+          if (i < chord_strips) column = column - rising(across + chord / 2.0_dp - real(i, dp) * across_width, &
+               & across_width, one)
+
+          h = h + omega % coordinate(designs(o + (j - 1) * chord_strips + i)) * row * column
+       end do
+    end do
+  end function thickness_on_grid
+
+  ! the logistic step at zero of the signed distance s, rising over a
+  ! twentieth of the strip's width
+  function rising(s, width, one) result(step)
+    type(continuous_field), intent(in) :: s, one
+    real(dp)              , intent(in) :: width
+    type(continuous_field) :: step
+
+    step = one / (one + exp(s * (-20.0_dp / width)))
+  end function rising
+
+  function strip(prefix, b, k) result(name)
+    character(len=*), intent(in) :: prefix
+    integer         , intent(in) :: b, k
     character(len=8) :: name
-    write(name, '(a, a, a, i0)') 'h', trim(azimuth(b - 1)), '_', k
+    write(name, '(a, a, a, i0)') prefix, trim(azimuth(b - 1)), '_', k
   end function strip
+
+  ! the setup's value of design coordinate i, the thickness of its
+  ! strip or the chord, and its bounds and the largest difference of
+  ! its neighbours
+  real(dp) function design_start(i)
+    integer, intent(in) :: i
+    if (i <= thickness_designs) then
+       design_start = thickness(1 + mod(i - 1, strips))
+    else
+       design_start = chord
+    end if
+  end function design_start
+
+  real(dp) function design_bound(i, k)
+    integer, intent(in) :: i, k
+    if (i <= thickness_designs) then
+       design_bound = bounds(k)
+    else
+       design_bound = chord_bounds(k)
+    end if
+  end function design_bound
+
+  real(dp) function design_smoothness(i)
+    integer, intent(in) :: i
+    if (i <= thickness_designs) then
+       design_smoothness = smoothness
+    else
+       design_smoothness = chord_smoothness
+    end if
+  end function design_smoothness
 
 end program rotorcraft_dynamics

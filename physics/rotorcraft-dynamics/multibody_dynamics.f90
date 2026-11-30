@@ -1092,12 +1092,18 @@ contains
   ! over its space is the kinetic energy of its point at the rate Dp
   ! along the motion (rate_of), and of its turning, at the body's
   ! angular velocity and the rate of its own rotation, with the moments
-  ! of inertia its space does not resolve, less its strain energy and
-  ! its potential energy,
+  ! of inertia its space does not resolve turned by that rotation, less
+  ! its strain energy and its potential energy,
   !
-  !      m |Dp|^2/2 + w.J w/2 - W + m g.p,
+  !      m |Dp|^2/2 + w.R J0 R^T w/2 - W + m g.p,
   !
-  ! m its mass per unit of its measure and W its strain energy. Its
+  ! m its mass per unit of its measure, J0 its moments about its own
+  ! axes, R the rotation of its section about the axis it turns about
+  ! (a beam's twist, a plate's slope across the span) and W its strain
+  ! energy. The moments turn with the section, so that a section whose
+  ! moments differ, turning at an angle to the body's angular velocity,
+  ! meets the moment that pulls it toward the plane of the turning (the
+  ! propeller moment). Its
   ! Lagrangian pairs the rows of its deformation f, the stationarity of
   ! its density L along its region less D(dL/df_t), the outer
   ! derivatives read by the basis as fluxes, with a multiplier of its
@@ -1149,12 +1155,13 @@ contains
     type(rigid_body) :: carrier
     type(continuous_field) :: position(3), centre(3), p(3), rate, turning(3), body_rate(3), own(3), energy
     type(continuous_field) :: zero, inertia, coordinates(7), reactions(7), kinematics, rates, motion
+    type(continuous_field) :: section(3,3), cosine, sine
     type(continuous_field), allocatable :: rows(:)
     type(continuous_residual) :: law(3)
     type(elastic_body_lagrangian) :: L
     type(expression) :: form
-    logical :: stated, pulled
-    integer :: k, i, j, n
+    logical :: stated, pulled, known(3,3)
+    integer :: k, i, j, n, ia, ib, ic, ka, kb
 
     part % body = body
     part % root = root
@@ -1213,20 +1220,63 @@ contains
           if (body % turning(j) .and. axes(k, j) /= 0.0_dp) turning(k) = turning(k) + axes(k, j) * own(j)
        end do
     end do
-    ! the moments of inertia in the body's reference axes, J_ij the sum
-    ! of the moments about the axes k with a_ik a_jk nonzero
+    ! the moments of inertia of the section in its own axes, J0 those
+    ! about the axes it states as rotary, turned by the rotation of the
+    ! section about the one axis a it turns about: R J0 R^T, the axes
+    ! b and c following a in the order 1, 2, 3,
+    !
+    !      J_bb = J0_b cos^2 + J0_c sin^2,   J_cc = J0_b sin^2 + J0_c cos^2,
+    !      J_bc = (J0_b - J0_c) sin cos,
+    !
+    ! and in the body's reference axes J_ij, the sum of a_ik J_kl a_jl
+    known = .false.
+    do k = 1, 3
+       if (.not. body % rotary(k)) cycle
+       section(k, k) = body % moments(k)
+       known(k, k)   = .true.
+    end do
+    if (count(body % turning) > 1) error stop 'multibody_dynamics: an elastic part whose section turns &
+         &about two axes is not stated'
+    do ia = 1, 3
+       if (.not. body % turning(ia)) cycle
+       ib = modulo(ia, 3) + 1
+       ic = modulo(ib, 3) + 1
+       if (.not. (body % rotary(ib) .or. body % rotary(ic))) cycle
+       cosine = cos(body % rotation(ia))
+       sine   = sin(body % rotation(ia))
+       if (body % rotary(ib) .and. body % rotary(ic)) then
+          section(ib, ib) = body % moments(ib) * cosine * cosine + body % moments(ic) * sine * sine
+          section(ic, ic) = body % moments(ib) * sine * sine + body % moments(ic) * cosine * cosine
+          section(ib, ic) = (body % moments(ib) - body % moments(ic)) * sine * cosine
+       else if (body % rotary(ib)) then
+          section(ib, ib) = body % moments(ib) * cosine * cosine
+          section(ic, ic) = body % moments(ib) * sine * sine
+          section(ib, ic) = body % moments(ib) * sine * cosine
+       else
+          section(ib, ib) = body % moments(ic) * sine * sine
+          section(ic, ic) = body % moments(ic) * cosine * cosine
+          section(ib, ic) = body % moments(ic) * sine * cosine * (-1.0_dp)
+       end if
+       section(ic, ib) = section(ib, ic)
+       known(ib, ib) = .true.
+       known(ic, ic) = .true.
+       known(ib, ic) = .true.
+       known(ic, ib) = .true.
+    end do
     do i = 1, 3
        do j = i, 3
           stated = .false.
-          do k = 1, 3
-             if (.not. body % rotary(k)) cycle
-             if (axes(i, k) * axes(j, k) == 0.0_dp) cycle
-             if (stated) then
-                inertia = inertia + body % moments(k) * (axes(i, k) * axes(j, k))
-             else
-                inertia = body % moments(k) * (axes(i, k) * axes(j, k))
-                stated  = .true.
-             end if
+          do ka = 1, 3
+             do kb = 1, 3
+                if (.not. known(ka, kb)) cycle
+                if (axes(i, ka) * axes(j, kb) == 0.0_dp) cycle
+                if (stated) then
+                   inertia = inertia + section(ka, kb) * (axes(i, ka) * axes(j, kb))
+                else
+                   inertia = section(ka, kb) * (axes(i, ka) * axes(j, kb))
+                   stated  = .true.
+                end if
+             end do
           end do
           if (.not. stated) cycle
           if (i == j) then

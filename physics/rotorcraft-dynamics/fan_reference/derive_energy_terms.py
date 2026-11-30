@@ -15,7 +15,7 @@ stretched by the axial strain eps under the tension N0 = EA (eps + eps^2/2), at 
 Every term generated is matched to one named term, its coefficient exactly; a term left unmatched, or a named term not
 generated, stops the script. The named terms, the placements that generate each and their densities go to the json.
 
-    python3 -I calculus_terms.py <out.json>
+    python3 -I derive_energy_terms.py <out.json>
 """
 import json, sys
 import sympy as sp

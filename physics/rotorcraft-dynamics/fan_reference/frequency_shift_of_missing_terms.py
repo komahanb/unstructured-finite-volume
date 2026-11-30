@@ -1,6 +1,6 @@
-"""The size of each term the calculus generates (calculus_terms.py) that the program does not have, in the model of the
-program's complete terms (stretch_model, about the stretched equilibrium): the model with the term against the model
-without it, over the twelve speeds of the sweep.
+"""The size of each term the calculus generates (derive_energy_terms.py) that the program does not have, in the model of
+the program's complete terms (program_beam_model, about the stretched equilibrium): the model with the term against the
+model without it, over the twelve speeds of the sweep.
 
     rotary inertia of bending   (m33 v_xt^2 + m22 w_xt^2)/2 in T, with the flap's centrifugal term m22 Omega^2 w_x^2/2
     warping inertia             rho Gamma (phi_xt^2 + Omega^2 phi_x^2)/2 in T
@@ -10,17 +10,19 @@ without it, over the twelve speeds of the sweep.
     the linear placement        m22 Omega^2 phi^2/2 in T in place of the propeller moment, the kinetic energy of the
                                 placement the program states, linear in the twist
 
-    python3 -I term_sizes.py <fan dir> <out.json>
+    python3 -I frequency_shift_of_missing_terms.py <fan dir> <out.json>
+
+Imported, it gives the model with each term on or off (equilibrium, flap, lag, torsion_forms, torsion, flap_torsion);
+the importer's sys.argv[1] is then the fan directory, as for the models it reads.
 """
 import json, sys
 import numpy as np
 from scipy.linalg import eigh
 
-FAN, OUT = sys.argv[1:3]
-sys.argv = [sys.argv[0], FAN]
+FAN = sys.argv[1]                                                     # the directory of the models
 sys.path.insert(0, FAN)
-import stretch_model as sm                                            # noqa: E402
-from rotating_beam import assemble, assemble_free_slope, coupling, hermite, gauss, BEAM, OMEGA_REF   # noqa: E402
+import program_beam_model as sm                                       # noqa: E402
+from rotating_beam_model import assemble, assemble_free_slope, coupling, hermite, gauss, BEAM, OMEGA_REF   # noqa: E402
 
 b = BEAM
 L, m, m22, m33 = b['L'], b['m'], b['m22'], b['m33']
@@ -107,32 +109,35 @@ def flap_torsion(r, gyroscopic, ne=128):
 
 
 rel = lambda a, b: np.abs(np.asarray(a) - np.asarray(b)) / np.asarray(b)
-out = {}
-rows = []
-for r in RATIOS:
-    fl0, fl1 = flap(r, False), flap(r, True)
-    lg0, lg1, lgc = lag(r, False), lag(r, True), lag(r, False, coriolis=False)
-    t0, tw = torsion(r), torsion(r, warping_inertia=True)
-    tl = torsion(r, moment=-m22)                     # the linear placement's kinetic energy: -m22 in place of m33 - m22
-    g0, g1 = flap_torsion(r, False), flap_torsion(r, True)
-    rows.append({'ratio': r, 'rotary_flap': rel(fl1, fl0).max(), 'rotary_flap6': rel(fl1, fl0)[5],
-                 'rotary_lag1': rel(lg1, lg0)[0], 'rotary_lag2': rel(lg1, lg0)[1],
-                 'coriolis_lag1': rel(lg0, lgc)[0], 'coriolis_lag2': rel(lg0, lgc)[1],
-                 'warping_inertia': rel(tw, t0).max(), 'gyroscopic': rel(g1, g0).max(),
-                 'linear_placement_t1': (tl[0] - t0[0]) / t0[0], 'linear_placement_t2': (tl[1] - t0[1]) / t0[1]})
-    print('%.1f rotary: flap %.2e lag %.2e %.2e; warping inertia %.1e; gyroscopic %.1e; linear placement %+.3f%% %+.3f%%'
-          % (r, rows[-1]['rotary_flap'], rows[-1]['rotary_lag1'], rows[-1]['rotary_lag2'], rows[-1]['warping_inertia'],
-             rows[-1]['gyroscopic'], 100 * rows[-1]['linear_placement_t1'], 100 * rows[-1]['linear_placement_t2']))
-for k in rows[0]:
-    if k != 'ratio':
-        out[k] = {'greatest': max(abs(q[k]) for q in rows), 'at_ref': next(q[k] for q in rows if abs(q['ratio'] - 1.0) < 1e-9)}
-out['rows'] = rows
-# the gyroscopic pair acts most where flap 3 and torsion 1 cross, near Omega_ref: the speed of the crossing on the coupled
-# model's own mesh, and the split the pair makes there
-from scipy.optimize import brentq                                    # noqa: E402
-cross = brentq(lambda r: flap(r, False, ne=128)[2] - torsion(r, ne=128)[0], 0.8, 1.2, xtol=1e-10)
-split = rel(flap_torsion(cross, True), flap_torsion(cross, False)).max()
-out['gyroscopic_crossing'] = {'ratio': cross, 'greatest': split}
-print('flap 3 and torsion 1 cross at %.6f Omega_ref, where the gyroscopic pair moves a frequency by %.2e' % (cross, split))
-json.dump(out, open(OUT, 'w'), indent=1)
-print('wrote', OUT)
+
+if __name__ == '__main__':
+    OUT = sys.argv[2]
+    out = {}
+    rows = []
+    for r in RATIOS:
+        fl0, fl1 = flap(r, False), flap(r, True)
+        lg0, lg1, lgc = lag(r, False), lag(r, True), lag(r, False, coriolis=False)
+        t0, tw = torsion(r), torsion(r, warping_inertia=True)
+        tl = torsion(r, moment=-m22)                     # the linear placement's kinetic energy: -m22 in place of m33 - m22
+        g0, g1 = flap_torsion(r, False), flap_torsion(r, True)
+        rows.append({'ratio': r, 'rotary_flap': rel(fl1, fl0).max(), 'rotary_flap6': rel(fl1, fl0)[5],
+                     'rotary_lag1': rel(lg1, lg0)[0], 'rotary_lag2': rel(lg1, lg0)[1],
+                     'coriolis_lag1': rel(lg0, lgc)[0], 'coriolis_lag2': rel(lg0, lgc)[1],
+                     'warping_inertia': rel(tw, t0).max(), 'gyroscopic': rel(g1, g0).max(),
+                     'linear_placement_t1': (tl[0] - t0[0]) / t0[0], 'linear_placement_t2': (tl[1] - t0[1]) / t0[1]})
+        print('%.1f rotary: flap %.2e lag %.2e %.2e; warping inertia %.1e; gyroscopic %.1e; linear placement %+.3f%% %+.3f%%'
+              % (r, rows[-1]['rotary_flap'], rows[-1]['rotary_lag1'], rows[-1]['rotary_lag2'], rows[-1]['warping_inertia'],
+                 rows[-1]['gyroscopic'], 100 * rows[-1]['linear_placement_t1'], 100 * rows[-1]['linear_placement_t2']))
+    for k in rows[0]:
+        if k != 'ratio':
+            out[k] = {'greatest': max(abs(q[k]) for q in rows), 'at_ref': next(q[k] for q in rows if abs(q['ratio'] - 1.0) < 1e-9)}
+    out['rows'] = rows
+    # the gyroscopic pair acts most where flap 3 and torsion 1 cross, near Omega_ref: the speed of the crossing on the coupled
+    # model's own mesh, and the split the pair makes there
+    from scipy.optimize import brentq                                    # noqa: E402
+    cross = brentq(lambda r: flap(r, False, ne=128)[2] - torsion(r, ne=128)[0], 0.8, 1.2, xtol=1e-10)
+    split = rel(flap_torsion(cross, True), flap_torsion(cross, False)).max()
+    out['gyroscopic_crossing'] = {'ratio': cross, 'greatest': split}
+    print('flap 3 and torsion 1 cross at %.6f Omega_ref, where the gyroscopic pair moves a frequency by %.2e' % (cross, split))
+    json.dump(out, open(OUT, 'w'), indent=1)
+    print('wrote', OUT)

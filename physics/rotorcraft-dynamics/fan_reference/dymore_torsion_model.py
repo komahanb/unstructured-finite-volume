@@ -6,7 +6,7 @@ import numpy as np
 from scipy.linalg import eigh
 from scipy.optimize import fsolve
 sys.path.insert(0, sys.argv[1])
-from rotating_beam import assemble, assemble_free_slope, BEAM, OMEGA_REF
+from rotating_beam_model import assemble, assemble_free_slope, BEAM, OMEGA_REF
 
 c, h, E = 0.1, 0.01, 7e10
 GAMMA = c ** 3 * h ** 3 / 144.0

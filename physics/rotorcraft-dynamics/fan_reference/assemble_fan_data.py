@@ -1,9 +1,9 @@
-"""The fan of the benchmark strip for the page: the program's modes at each speed (fan_extract on each run's
-rotorcraft_ringing.jsonl), DYMORE's ten frequencies at each speed named by the independent model of DYMORE's terms
-(rank to rank, the ranks checked to agree and near crossings listed), and the independent model's branches with
-DYMORE's terms and with the program's torsion terms (warping held, trapeze, no propeller moment).
+"""The fan of the benchmark strip for the page: the program's modes at each speed (extract_natural_frequencies on each
+run's rotorcraft_ringing.jsonl), DYMORE's ten frequencies at each speed named by the independent model of DYMORE's terms
+(rank to rank, the ranks checked to agree and near crossings listed), and the independent model's branches with DYMORE's
+terms and with the program's torsion terms (warping held, trapeze, no propeller moment).
 
-    python3 -I fan_assemble.py <scratch fan dir> <runs.json> <out.json>
+    python3 -I assemble_fan_data.py <scratch fan dir> <runs.json> <out.json>
 
 runs.json maps each ratio (as text) to the directory of its run."""
 import json, os, sys
@@ -11,11 +11,11 @@ import numpy as np
 
 FAN = sys.argv[1]
 sys.path.insert(0, FAN)
-from fan_extract import ringing, modes, named, OMEGA_REF            # noqa: E402
-from rotating_beam import frequencies                                 # noqa: E402
-from fan_torsion import torsion                                       # noqa: E402
-import timoshenko                                                     # noqa: E402
-import stretch_model                                                  # noqa: E402
+from extract_natural_frequencies import ringing, modes, named, OMEGA_REF   # noqa: E402
+from rotating_beam_model import frequencies                                 # noqa: E402
+from dymore_torsion_model import torsion                                    # noqa: E402
+import dymore_bending_model                                                 # noqa: E402
+import program_beam_model                                                   # noqa: E402
 
 DYMORE = '/home/komahan/_git/tacs/examples/rotating_beam/dymore_freq.dat'
 runs = json.load(open(sys.argv[2]))
@@ -29,7 +29,7 @@ assert rows.shape[0] == 10 and len(ratios) == rows.shape[1], rows.shape
 def model_set(r):
     """DYMORE's terms: Timoshenko's bending (shear, rotary inertia), torsion with the propeller moment, no trapeze,
     no warping."""
-    f = timoshenko.frequencies(r)
+    f = dymore_bending_model.frequencies(r)
     out = [('flap %d' % (k + 1), 'flap', f['flap'][k]) for k in range(6)]
     out += [('lag %d' % (k + 1), 'lag', f['inplane'][k]) for k in range(2)]
     t = torsion(r, alpha=0.0, beta=1.0, warping=False)
@@ -40,7 +40,7 @@ def model_program(r, stretched=True):
     """The program's terms: Euler-Bernoulli bending without rotary inertia, torsion with the warping held at the
     root and the trapeze term, the section's moments not turned by the twist (no propeller moment, and no -m22 term
     either), all about the stretched equilibrium of Green's strain; stretched=False is the linear model."""
-    f = stretch_model.frequencies(r, stretched, gamma=0.0)
+    f = program_beam_model.frequencies(r, stretched, gamma=0.0)
     out = [('flap %d' % (k + 1), 'flap', f['flap'][k]) for k in range(6)]
     out += [('lag %d' % (k + 1), 'lag', f['inplane'][k]) for k in range(2)]
     out += [('torsion %d' % (k + 1), 'torsion', f['torsion'][k]) for k in range(2)]
@@ -66,7 +66,7 @@ for j, r in enumerate(ratios):
         model_prog.setdefault(nm, {'name': nm, 'kind': kind, 'pts': []})['pts'].append([r, float(f)])
     for nm, kind, f in model_program(r, stretched=False):
         model_lin.setdefault(nm, {'name': nm, 'kind': kind, 'pts': []})['pts'].append([r, float(f)])
-    for k, f in enumerate(stretch_model.torsion(r, alpha=1.0, beta=1.0)[:2]):
+    for k, f in enumerate(program_beam_model.torsion(r, alpha=1.0, beta=1.0)[:2]):
         model_fixed.setdefault('torsion %d' % (k + 1), {'name': 'torsion %d' % (k + 1), 'kind': 'torsion', 'pts': []})['pts'].append([r, float(f)])
 
 # a pair closer than the model's own miss is settled by the trend: each mode's relative miss at the speeds where it is

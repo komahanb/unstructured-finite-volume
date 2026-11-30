@@ -1,6 +1,6 @@
 """The fan of the rotating strip for the morning: the program with the section's moments turned by its twist (a scratch
 build, not installed) against DYMORE, and the two torsion modes term by term.
-    python3 -I fan_fix_figure.py <fan dir> <out.png> [<fan_fix json>]"""
+    python3 -I draw_fan_figure.py <fan dir> <out.png> [<fan_fix json>]"""
 import json, os, sys
 import numpy as np
 import matplotlib

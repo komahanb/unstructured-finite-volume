@@ -6,11 +6,12 @@
 #   r10h      twice the step (runs/b10h/setup.txt)
 #   r10k      ten times the initial rates (runs/b10k/setup.txt)
 #   r10_fine  65 span points (runs_fix/r10_fine/setup.txt)
-# The full record is discarded at its source (a link to /dev/null); the ringing record is left for fan_extract.
-#   run_checks_v43.sh OUT [BIN]
+# The full record is discarded at its source (a link to /dev/null); the ringing record is left for
+# extract_natural_frequencies.py.
+#   run_reference_speed_checks_v43.sh OUT [BIN]
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-out=${1:?usage: run_checks_v43.sh OUT [BIN]}
+out=${1:?usage: run_reference_speed_checks_v43.sh OUT [BIN]}
 bin=${2:-/home/komahan/rotor-service/programs/rotorcraft_dynamics}
 mkdir -p -- "$out" || exit 1
 one() {

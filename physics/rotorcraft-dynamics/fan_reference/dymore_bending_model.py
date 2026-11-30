@@ -10,7 +10,7 @@ import sys
 import numpy as np
 from scipy.linalg import eigh
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith('-') else '.')
-from rotating_beam import hermite, gauss, BEAM, OMEGA_REF, coupling, assemble_free_slope
+from rotating_beam_model import hermite, gauss, BEAM, OMEGA_REF, coupling, assemble_free_slope
 
 def two_field(ne, L, k):
     """The stiffness and mass of a displacement a and a rotation b, each Hermite with its root value clamped; k holds

@@ -8,7 +8,7 @@ its eigenvalues are those of the blade's semi-discrete law about its equilibrium
 step of the march. Each mode is named by the field that bears most of its kinetic energy: u axial,
 v lag, w flap, phi torsion.
 
-    python3 -I fan_extract.py rotorcraft_ringing.jsonl [--cut 1e-10] [--json out.json]
+    python3 -I extract_natural_frequencies.py rotorcraft_ringing.jsonl [--cut 1e-10] [--json out.json]
 """
 import argparse
 import gzip

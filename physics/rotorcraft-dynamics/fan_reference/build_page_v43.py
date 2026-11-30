@@ -1,24 +1,25 @@
 """Builds version 43 of the rotorcraft page from version 42 (the live page's read-back, which
-telemetry/pages/rotorcraft_dynamics.html equals): the Verification tab of the program installed 2026-11-30 09:51:32
-EST, with the closure of aa7592a, filled from fan_fix.json, the checks of run_checks_v43.sh (check_v43.py's json), the
-shares of the torsion terms (stretch_model, as gap_terms.py) and the closure's smoke tests; the program before the
-closure (fan.json) is drawn for reference in Figure 3. The tab's sources are verify_panel_v43.html, verify_v43.js and
-verify_v43.css; version 42's (verify_panel.html, verify.js, verify.css) are left as they are, for build_v42.py.
+telemetry/pages/rotorcraft_dynamics.html was at commit 7d65427): the Verification tab of the program installed
+2026-11-30 09:51:32 EST, with the closure of aa7592a, filled from fan_fix.json, the checks of
+run_reference_speed_checks_v43.sh (the json of check_reference_speed_v43.py), the shares of the torsion terms
+(program_beam_model, as torsion_gap_by_term.py) and the closure's smoke tests; the program before the closure (fan.json)
+is drawn for reference in Figure 3. The tab's sources are verify_panel_v43.html, verify_v43.js and verify_v43.css;
+version 42's (verify_panel.html, verify.js, verify.css) are left as they are, for build_page_v42.py.
 
-    python3 -I build_v43.py <v42.html> <checks_v43.json> <out.html>
+    python3 -I build_page_v43.py <v42.html> <checks_v43.json> <out.html>
 
 The page is read with or without the service's outer wrapper; the output is the inner page, the text to publish."""
 import json, os, re, sys
 
 FAN = os.path.dirname(os.path.abspath(__file__))
 src, checks_path, out = sys.argv[1:4]
-sys.argv = [sys.argv[0], FAN]                       # fan_torsion reads its directory from argv
+sys.argv = [sys.argv[0], FAN]                       # dymore_torsion_model reads its directory from argv
 sys.path.insert(0, FAN)
 import numpy as np                                  # noqa: E402
-from fan_torsion import torsion                     # noqa: E402
+from dymore_torsion_model import torsion            # noqa: E402
 from scipy.optimize import fsolve, brentq           # noqa: E402
-import rotating_beam, timoshenko                    # noqa: E402
-import stretch_model                                # noqa: E402
+import rotating_beam_model, dymore_bending_model    # noqa: E402
+import program_beam_model                           # noqa: E402
 
 INSTALLED = '2026-11-30 09:51:32 EST'
 INSTALLED_BEFORE = '2026-11-30 00:45:06 EST'
@@ -110,7 +111,7 @@ def dym_vs_model(nm):
 def match(matches, nm, r):
     return next(m for m in matches if m['name'] == nm and abs(m['ratio'] - r) < 1e-6)
 
-# ---- the checks at Omega_ref on the installed binary (check_v43.py)
+# ---- the checks at Omega_ref on the installed binary (check_reference_speed_v43.py)
 assert C['listed_against_sweep'][0] == 0.0, C['listed_against_sweep']
 step_check, rates_check = C['twice_the_step'][0], C['ten_times_the_rates'][0]
 left_least = min(p['least_left_out'] for p in F['program'] if p['least_left_out'] is not None)
@@ -121,21 +122,21 @@ assert abs(f3['re']) == named_greatest
 others_re = max(abs(m['re']) for r, m in named if m is not f3)
 least_share = min(m['share'] for r, m in named)
 
-# ---- the shares of the torsion terms in the model of the program's complete terms (as gap_terms.py)
+# ---- the shares of the torsion terms in the model of the program's complete terms (as torsion_gap_by_term.py)
 shares = {}
 for r in (0.1, 1.0, 1.2):
-    full = stretch_model.torsion(r, 1.0, 1.0)[0]
-    shares[r] = {'warp': full / stretch_model.torsion(r, 1.0, 1.0, warping=False)[0] - 1,
-                 'trap': full / stretch_model.torsion(r, 0.0, 1.0)[0] - 1,
-                 'both': full / stretch_model.torsion(r, 0.0, 1.0, warping=False)[0] - 1,
-                 'prop': full / stretch_model.torsion(r, 1.0, 0.0)[0] - 1, 'full': full,
-                 'neither': stretch_model.torsion(r, 0.0, 1.0, warping=False)[0]}
-gap_file = open(os.path.join(FAN, 'gap_terms.txt')).read()
+    full = program_beam_model.torsion(r, 1.0, 1.0)[0]
+    shares[r] = {'warp': full / program_beam_model.torsion(r, 1.0, 1.0, warping=False)[0] - 1,
+                 'trap': full / program_beam_model.torsion(r, 0.0, 1.0)[0] - 1,
+                 'both': full / program_beam_model.torsion(r, 0.0, 1.0, warping=False)[0] - 1,
+                 'prop': full / program_beam_model.torsion(r, 1.0, 0.0)[0] - 1, 'full': full,
+                 'neither': program_beam_model.torsion(r, 0.0, 1.0, warping=False)[0]}
+gap_file = open(os.path.join(FAN, 'torsion_gap_by_term.txt')).read()
 for r in (0.1, 1.0, 1.2):
     w = shares[r]
     line = ('complete-term model, torsion 1 at %.1f: warping restraint %+.3f%%, trapeze %+.3f%%, both %+.3f%%, propeller moment %+.3f%%'
             % (r, 100 * w['warp'], 100 * w['trap'], 100 * w['both'], 100 * w['prop']))
-    assert line in gap_file, line                    # the shares are gap_terms.txt's
+    assert line in gap_file, line                    # the shares are those of torsion_gap_by_term.txt
 # the accounting of torsion 1 at Omega_ref: program/complete, the two terms, the stretch, DYMORE's model/DYMORE
 t1 = match(M, 'torsion 1', 1.0)
 j10 = ratios.index(1.0)
@@ -149,7 +150,7 @@ assert abs(acc['prog'] + acc['stretch'] + acc['dym']) < 0.1 * acc['both']
 def fit_rise(program, guess):
     prog = {round(p['ratio'], 6): {m['name']: m['f'] for m in p['modes']} for p in program}
     rise = np.array([prog[1.0]['torsion %d' % k] / prog[0.1]['torsion %d' % k] for k in (1, 2)])
-    res = lambda q: (stretch_model.torsion(1.0, q[0], q[1])[:2] / stretch_model.torsion(0.1, q[0], q[1])[:2]) / rise - 1.0
+    res = lambda q: (program_beam_model.torsion(1.0, q[0], q[1])[:2] / program_beam_model.torsion(0.1, q[0], q[1])[:2]) / rise - 1.0
     q = fsolve(res, guess, xtol=1e-12)
     assert np.max(np.abs(res(q))) < 1e-9, res(q)
     return q
@@ -164,15 +165,15 @@ def rise_t1(matches, key):
 conv = []
 rel = lambda a, b, n: [abs(a[k] - b[k]) / b[k] for k in range(n)]
 for r in (0.1, 1.2):
-    a, b = timoshenko.frequencies(r, ne=64), timoshenko.frequencies(r, ne=128)
+    a, b = dymore_bending_model.frequencies(r, ne=64), dymore_bending_model.frequencies(r, ne=128)
     conv += rel(a['flap'], b['flap'], 6) + rel(a['inplane'], b['inplane'], 2)
     conv += rel(torsion(r, 0.0, 1.0, False, ne=64), torsion(r, 0.0, 1.0, False, ne=128), 2)
     for stretched in (True, False):
-        a, b = stretch_model.frequencies(r, stretched, ne=64, gamma=0.0), stretch_model.frequencies(r, stretched, ne=128, gamma=0.0)
+        a, b = program_beam_model.frequencies(r, stretched, ne=64, gamma=0.0), program_beam_model.frequencies(r, stretched, ne=128, gamma=0.0)
         conv += rel(a['flap'], b['flap'], 6) + rel(a['inplane'], b['inplane'], 2) + rel(a['torsion'], b['torsion'], 2)
     for args in ((1.0, 1.0, True), (1.0, 0.0, True), (1.0, 1.0, False), (0.0, 1.0, False), (0.0, 1.0, True)):
         al, be, wa = args
-        conv += rel(stretch_model.torsion(r, al, be, ne=256, warping=wa), stretch_model.torsion(r, al, be, ne=512, warping=wa), 2)
+        conv += rel(program_beam_model.torsion(r, al, be, ne=256, warping=wa), program_beam_model.torsion(r, al, be, ne=512, warping=wa), 2)
 print('model convergence, greatest relative change on doubling the elements: %.2e' % max(conv))
 near = [n for n in F['near'] if not n['safe']]
 assert len(near) == 1 and abs(near[0]['ratio'] - 0.4) < 1e-9, near
@@ -187,8 +188,8 @@ for p in F['program']:
 runs_table += '</tbody></table>'
 
 # ---- the stretch, the outlier and the shear (the models are those of version 42)
-B = rotating_beam.BEAM
-EPS_ROOT = B['m'] * (1.2 * rotating_beam.OMEGA_REF) ** 2 * B['L'] ** 2 / 2 / B['EA']
+B = rotating_beam_model.BEAM
+EPS_ROOT = B['m'] * (1.2 * rotating_beam_model.OMEGA_REF) ** 2 * B['L'] ** 2 / 2 / B['EA']
 herm32 = torsion(0.001, 0.0, 0.0, True, ne=32)[0] / torsion(0.001, 0.0, 0.0, True, ne=256)[0] - 1
 f3m = match(M, 'flap 3', 0.4)
 lin = {e['name']: dict((round(q[0], 6), q[1]) for q in e['pts']) for e in F['model_program_linear'] if not tors(e['name'])}
@@ -264,10 +265,10 @@ fill = {
                     % (nr['rows'][0], nr['rows'][1], nr['names'][0], nr['names'][1], pc(min(dev.values())), pc(max(dev.values()))),
     'lag_offset': '21.7 μm',
 }
-# ---- Table 1: the terms the calculus generates (calculus_terms.py), what each means, which code has it (the program's
-# column from its source, DYMORE's inferred from its table) and its size on the strip (gap_terms, term_sizes.py)
-CT = json.load(open(os.path.join(FAN, 'calculus_terms.json')))
-TS = json.load(open(os.path.join(FAN, 'term_sizes.json')))
+# ---- Table 1: the terms the calculus generates (derive_energy_terms.py), what each means, which code has it (the program's
+# column from its source, DYMORE's inferred from its table) and its size on the strip (torsion_gap_by_term.py, frequency_shift_of_missing_terms.py)
+CT = json.load(open(os.path.join(FAN, 'energy_terms.json')))
+TS = json.load(open(os.path.join(FAN, 'frequency_shift_of_missing_terms.json')))
 gen = {k: set(v['generated_by']) for k, v in CT['terms'].items()}
 BOTH, TURNED, TIMO = 'both placements', 'the turned section only; the linear placement gives +½<i>m</i><sub>22</sub>Ω²φ²', 'Timoshenko\'s placement only'
 def assert_calculus(cell, keys):

@@ -1,6 +1,6 @@
 #!/bin/bash
 # one benchmark speed on the patched program (the section's moments turned by its twist), in its own directory:
-#   run_fix.sh NN    (NN = 01 .. 12 but 10, the service's setup setups/rNN.txt)
+#   run_closure_sweep.sh NN    (NN = 01 .. 12 but 10, the service's setup setups/rNN.txt)
 # The volume is nearly full, so the full record is discarded at its source (a link to /dev/null), the ringing
 # record and the log are compressed as soon as the run ends, and a run whose expected ringing record would
 # leave less than FLOOR_MB free is skipped. Expected sizes are those of the installed program's records of the
@@ -12,7 +12,7 @@ declare -A EXPECT=([01]=38679 [02]=19354 [03]=12915 [04]=9690 [05]=7756 [06]=646
 case "$1" in
   10) echo "r10 refused: it is the finished closure run at the reference speed"; exit 2 ;;
   01|02|03|04|05|06|07|08|09|11|12) ;;
-  *) echo "usage: run_fix.sh NN (01..12 but 10)"; exit 2 ;;
+  *) echo "usage: run_closure_sweep.sh NN (01..12 but 10)"; exit 2 ;;
 esac
 avail=$(df --output=avail -k / | tail -1)
 need=$(( ${EXPECT[$1]} * 11 / 10 + FLOOR_MB * 1024 ))

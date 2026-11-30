@@ -1,11 +1,11 @@
 """The patched program (the section's moments turned by its twist) against the model of its complete terms and against
 the installed program, one run directory at a time.
-    python3 -I check_fix.py <fan dir> <run dir> [<run dir> ...]"""
+    python3 -I check_closure_sweep.py <fan dir> <run dir> [<run dir> ...]"""
 import json, os, sys
 FAN = sys.argv[1]
 sys.path.insert(0, FAN)
-from fan_extract import ringing, modes, named, OMEGA_REF   # noqa: E402
-import stretch_model                                       # noqa: E402
+from extract_natural_frequencies import ringing, modes, named, OMEGA_REF   # noqa: E402
+import program_beam_model                                  # noqa: E402
 
 F = json.load(open(os.path.join(FAN, 'fan.json')))
 installed = {round(p['ratio'], 6): {m['name']: m['f'] for m in p['modes']} for p in F['program']}
@@ -17,8 +17,8 @@ for path in sys.argv[2:]:
     ms, info = modes(rec)
     ns = {m['name']: m for m in named(ms)}
     r = round(rec['speed'] / OMEGA_REF, 6)
-    fixed = stretch_model.torsion(r, alpha=1.0, beta=1.0)[:2]
-    model = stretch_model.frequencies(r, True, gamma=0.0)['torsion'][:2]
+    fixed = program_beam_model.torsion(r, alpha=1.0, beta=1.0)[:2]
+    model = program_beam_model.frequencies(r, True, gamma=0.0)['torsion'][:2]
     largest_re = max(abs(m['damping']) for m in ns.values() if m['f'] <= 16.0)
     line = ['%.1f' % r]
     for k in (1, 2):

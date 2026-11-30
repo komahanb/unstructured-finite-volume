@@ -3,7 +3,7 @@ thicknesses, coloured by its von Mises stress, inside the outline of its airfoil
 install of 30 November 2026 added (the stress at the six points of each section, the loads of the air along the span and
 the pitch of each cap). Also the page's evaluator of the blade element reads the run's root and tip.
 
-    import integrate_post; s = integrate_post.apply(s)"""
+    import build_stress_views; s = build_stress_views.apply(s)"""
 
 
 def apply(s):

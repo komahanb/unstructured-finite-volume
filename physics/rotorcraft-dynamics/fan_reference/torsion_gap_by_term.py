@@ -1,19 +1,19 @@
 """The gap of the program's torsion to DYMORE before and after the closure, and the share of each torsion term in the
-model of the program's complete terms (stretch_model.torsion, alpha 1 and beta 1, 256 elements): each share is the
+model of the program's complete terms (program_beam_model.torsion, alpha 1 and beta 1, 256 elements): each share is the
 complete model against the same model without that term, the warping restraint removed with its root condition (the
-slope at the root free). Writes gap_terms.txt.
+slope at the root free). Writes torsion_gap_by_term.txt.
 
-    python3 -I gap_terms.py <fan dir> <out.txt>
+    python3 -I torsion_gap_by_term.py <fan dir> <out.txt>
 
-The first gap_terms.txt (2026-11-30, 03:40 EST) removed the warping term with the root's slope still clamped, which
-gave the restraint 1.210, 1.103 and 1.062 per cent at 0.1, 1.0 and 1.2 Omega_ref; with the slope free it is the
-figure below."""
+The first version of this output (gap_terms.txt, 2026-11-30, 03:40 EST) removed the warping term with the root's
+slope still clamped, which gave the restraint 1.210, 1.103 and 1.062 per cent at 0.1, 1.0 and 1.2 Omega_ref; with
+the slope free it is the figure below."""
 import json, os, sys
 
 FAN, OUT = sys.argv[1:3]
 sys.argv = [sys.argv[0], FAN]
 sys.path.insert(0, FAN)
-import stretch_model as sm                                            # noqa: E402
+import program_beam_model as sm                                           # noqa: E402
 
 lines = []
 for name, who in (('fan.json', 'installed'), ('fan_fix.json', 'closure')):

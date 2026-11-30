@@ -1,6 +1,6 @@
 """A test copy of a page: errors collected from the start, then a script that opens one view and writes the position
 of the element to shoot and every error to the end of the body.
-    python3 -I make_shot.py page.html out.html mode [dark]"""
+    python3 -I write_page_test_copy.py page.html out.html mode [dark]"""
 import sys
 page, out, mode = sys.argv[1:4]
 dark = len(sys.argv) > 4 and sys.argv[4] == 'dark'

@@ -2,21 +2,21 @@
 strip), its numbers filled from fan.json and the check runs, and the blade-element case of the Results tab updated to the
 service run that adds the pitch, loads and stress records.
 
-    python3 -I build_v42.py <v41.html> <fan.json> <out.html>"""
+    python3 -I build_page_v42.py <v41.html> <fan.json> <out.html>"""
 import html, json, os, re, sys
 
 FAN = os.path.dirname(os.path.abspath(__file__))
 sys.argv_saved = list(sys.argv)
 src, fan_path, out = sys.argv[1:4]
-sys.argv = [sys.argv[0], FAN]                       # fan_torsion reads its directory from argv
+sys.argv = [sys.argv[0], FAN]                       # dymore_torsion_model reads its directory from argv
 sys.path.insert(0, FAN)
 import numpy as np                                  # noqa: E402
-from fan_torsion import torsion                     # noqa: E402
+from dymore_torsion_model import torsion            # noqa: E402
 from scipy.optimize import fsolve                   # noqa: E402
-import rotating_beam, timoshenko                    # noqa: E402
-import stretch_model                                # noqa: E402
+import rotating_beam_model, dymore_bending_model    # noqa: E402
+import program_beam_model                           # noqa: E402
 from scipy.optimize import brentq                   # noqa: E402
-import integrate_post                               # noqa: E402
+import build_stress_views                           # noqa: E402
 
 INSTALLED = '2026-11-30 00:45:06 EST'
 REGRESSION = '/home/komahan/rotor-service/runs/20261130-004612-59553a'
@@ -62,14 +62,14 @@ retained_greatest = max(abs(m['re']) for p in F['program'] for m in p['modes'])
 # the torsion terms from the model
 t_low_w, t_low = torsion(0.1, 0.0, 1.0, True, ne=256)[0], torsion(0.1, 0.0, 1.0, False)[0]
 t_ref_wt, t_ref_w = torsion(1.0, 1.0, 1.0, True, ne=256)[0], torsion(1.0, 0.0, 1.0, True, ne=256)[0]
-B = rotating_beam.BEAM
+B = rotating_beam_model.BEAM
 t_ref_p, t_ref_np = torsion(1.0, 0.0, 1.0, False)[0], torsion(1.0, 0.0, B['m22'] / B['m33'], False)[0]   # (m33 - m22) against nothing
 prog = {round(p['ratio'], 6): {m['name']: m['f'] for m in p['modes']} for p in F['program']}
 pt, p1 = prog[1.0], prog[0.1]
 # the coefficients of the trapeze and propeller terms from the program's rise of its two torsion modes, 0.1 to 1.0,
 # the stretch included: the rise divides out the resolution of the root layer, present at rest
 rise = np.array([pt['torsion 1'] / p1['torsion 1'], pt['torsion 2'] / p1['torsion 2']])
-fit_res = lambda q: (stretch_model.torsion(1.0, q[0], q[1])[:2] / stretch_model.torsion(0.1, q[0], q[1])[:2]) / rise - 1.0
+fit_res = lambda q: (program_beam_model.torsion(1.0, q[0], q[1])[:2] / program_beam_model.torsion(0.1, q[0], q[1])[:2]) / rise - 1.0
 fit = fsolve(fit_res, [1.0, 0.2], xtol=1e-12)
 print('fit of alpha, beta to the rise 0.1 to 1.0: %.5f %.5f, relative residuals %s' % (fit[0], fit[1], fit_res(fit)))
 d1 = [m for m in M if m['name'] == 'torsion 1']
@@ -81,15 +81,15 @@ conv = []
 rel = lambda a, b, n: [abs(a[k] - b[k]) / b[k] for k in range(n)]
 for r in (0.1, 1.2):
     # DYMORE's terms: Timoshenko's bending and the torsion with the propeller moment, 64 elements against 128
-    a, b = timoshenko.frequencies(r, ne=64), timoshenko.frequencies(r, ne=128)
+    a, b = dymore_bending_model.frequencies(r, ne=64), dymore_bending_model.frequencies(r, ne=128)
     conv += rel(a['flap'], b['flap'], 6) + rel(a['inplane'], b['inplane'], 2)
     conv += rel(torsion(r, 0.0, 1.0, False, ne=64), torsion(r, 0.0, 1.0, False, ne=128), 2)
     # the program's terms, stretched and linear: 64 elements against 128 (torsion 256 against 512)
     for stretched in (True, False):
-        a, b = stretch_model.frequencies(r, stretched, ne=64, gamma=0.0), stretch_model.frequencies(r, stretched, ne=128, gamma=0.0)
+        a, b = program_beam_model.frequencies(r, stretched, ne=64, gamma=0.0), program_beam_model.frequencies(r, stretched, ne=128, gamma=0.0)
         conv += rel(a['flap'], b['flap'], 6) + rel(a['inplane'], b['inplane'], 2) + rel(a['torsion'], b['torsion'], 2)
     # the program's terms with the propeller moment, the dotted line of Figure 3
-    conv += rel(stretch_model.torsion(r, 1.0, 1.0, ne=256), stretch_model.torsion(r, 1.0, 1.0, ne=512), 2)
+    conv += rel(program_beam_model.torsion(r, 1.0, 1.0, ne=256), program_beam_model.torsion(r, 1.0, 1.0, ne=512), 2)
 print('model convergence, greatest relative change on doubling the elements: %.2e' % max(conv))
 near = [n for n in F['near'] if not n['safe']]
 assert len(near) == 1 and abs(near[0]['ratio'] - 0.4) < 1e-9, near
@@ -104,7 +104,7 @@ for p in F['program']:
 runs_table += '</tbody></table>'
 
 # the stretch and the outlier
-EPS_ROOT = B['m'] * (1.2 * rotating_beam.OMEGA_REF) ** 2 * B['L'] ** 2 / 2 / B['EA']
+EPS_ROOT = B['m'] * (1.2 * rotating_beam_model.OMEGA_REF) ** 2 * B['L'] ** 2 / 2 / B['EA']
 herm32 = torsion(0.001, 0.0, 0.0, True, ne=32)[0] / torsion(0.001, 0.0, 0.0, True, ne=256)[0] - 1
 f3 = next(m for p in F['program'] if abs(p['ratio'] - 0.4) < 1e-6 for m in p['modes'] if m['name'] == 'flap 3')
 f3m = next(m for m in M if abs(m['ratio'] - 0.4) < 1e-6 and m['name'] == 'flap 3')
@@ -200,7 +200,7 @@ be['tail'] = log[-len(be['tail']) - 7:]
 blob = json.dumps(cases, separators=(',', ':')).replace('</', '<\\/')
 s = s[:m.start(2)] + blob + s[m.end(2):]
 
-s = integrate_post.apply(s)
+s = build_stress_views.apply(s)
 once('The rotor is drawn as seen from the chosen frame: from a body\'s frame that body stands still', 'The rotor is drawn in the chosen frame: in a body\'s frame that body is still')
 open(out, 'w', encoding='utf-8').write(s)
 print('wrote', out, len(s))

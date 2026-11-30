@@ -10,14 +10,14 @@ an equilibrium of axial strain e0(x) the quadratic energy of a section is, to fi
 with N0 = EA (e0 + e0^2/2) the second Piola-Kirchhoff force, and the equilibrium d/dx[(1 + e0) N0] = -m Omega^2 (x + u0).
 The linear models of the page take e0 = 0 and N0 = T = m Omega^2 (L^2 - x^2)/2.
 
-    python3 -I stretch_model.py <fan dir> <fan.json>
+    python3 -I program_beam_model.py <fan dir> <fan.json>
 """
 import sys, json
 import numpy as np
 from scipy.linalg import eigh
 FAN = sys.argv[1]
 sys.path.insert(0, FAN)
-from rotating_beam import assemble, assemble_free_slope, coupling, BEAM, OMEGA_REF
+from rotating_beam_model import assemble, assemble_free_slope, coupling, BEAM, OMEGA_REF
 
 c, h, E = 0.1, 0.01, 7e10
 A = c * h

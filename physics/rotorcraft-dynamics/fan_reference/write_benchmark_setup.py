@@ -1,6 +1,6 @@
 """The benchmark's setup for rotorcraft_dynamics at one speed: one flexible beam at azimuth 0, clamped at the
 shaft, the strip of 0.1 m by 0.01 m and 2 m of aluminium, no air, no gravity, kicked so that it rings.
-    python3 -I make_setup.py ratio revolutions steps [kick] > setup.txt"""
+    python3 -I write_benchmark_setup.py ratio revolutions steps [kick] > setup.txt"""
 import sys
 ratio, revs, steps = float(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 perturbation = sys.argv[4] if len(sys.argv) > 4 else '1e-4'

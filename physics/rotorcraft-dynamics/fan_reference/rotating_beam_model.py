@@ -14,7 +14,7 @@ cubics carry w, v and u, phi on 64 elements of four Gauss points; the gyroscopic
 first-order system. Optionally the lag is Timoshenko's, of shear stiffness kG (the benchmark's
 21.67e6 N), by its shear angle as one more field. Frequencies over Omega_ref = 109.12 rad/s.
 
-    python3 -I rotating_beam.py [--json out.json]
+    python3 -I rotating_beam_model.py [--json out.json]
 """
 import argparse
 import json

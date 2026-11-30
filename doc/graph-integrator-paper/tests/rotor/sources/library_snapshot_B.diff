@@ -1,0 +1,28 @@
+--- a/src/operation_expression.f90 (59ca7ce)
++++ b/src/operation_expression.f90 (lib_snapshot_B, 28 November 13:15)
+@@ -1441,19 +1441,18 @@
+        do k = 1, x % order(i)
+           this = differentiated(this, 3, 0, [0], x % along(i), declared=.false.)
+        end do
+-       if (.not. (this % domain_declared .or. left_undeclared())) call this % derive_domain()
++       if (.not. (this % domain_declared .or. undeclared_asked())) call this % derive_domain()
+     case default
+        this = applied(subtree(x, x % first(i), resolved, declared), x % kind(i), x % order(i), x % coefficient(i))
+     end select
+ 
+   contains
+ 
+-    ! whether the subtree is left undeclared, an operand of a further
+-    ! differentiation
+-    logical function left_undeclared()
+-      left_undeclared = .false.
+-      if (present(declared)) left_undeclared = .not. declared
+-    end function left_undeclared
++    ! whether the caller asked for the subtree undeclared
++    logical function undeclared_asked()
++      undeclared_asked = .false.
++      if (present(declared)) undeclared_asked = .not. declared
++    end function undeclared_asked
+ 
+   end function subtree
+ 

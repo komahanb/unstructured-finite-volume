@@ -1,13 +1,19 @@
 The sources of the rotor binaries behind the review's runs, recorded on 30 November 2026 from the scratchpad's build
 trees before they were removed. Each tree's rotorcraft_dynamics.f90 is a commit's file with the diff here applied
 (patch -o out base diff; checked to give the tree's file exactly, md5 below); every other source of the program in
-each tree is a commit's file exactly.
+each tree is a commit's file exactly, and so is every source of each library, save the one file of
+library_snapshot_B.diff.
 
 - combined_B (rotor binary built 28 November 2026 15:52; cmp-identical to the service's program installed at
   15:53:48 EST that day, according to pitch/summary.txt): rotorcraft_dynamics.f90 = 10173b9 + combined_B_rotorcraft_dynamics.diff
   (md5 6ffccda06ce90b24ab2d955df8c131f8); multibody_dynamics.f90 of 769bc2f; van_der_pol_studies.f90 of 9fd5442;
   satellite_dynamics.f90 of 79c0c25; the library is lib_snapshot_B of session unstructured-finite-volume-26
-  (tests/B_build.txt), whose sources are that session's. Named by tests/rotor_B_checks.sh (the B_* runs),
+  (tests/B_build.txt), whose sources are those of 59ca7ce save src/operation_expression.f90 = 59ca7ce +
+  library_snapshot_B.diff (md5 a21efad2b7d9bacec9e2916f3bdabc33), its version of 13:15 that day, which differs by the
+  name of one internal function and one comment line. Checked on 30 November 2026: the library of 59ca7ce, built with
+  the flags of the snapshot's build log (gfortran-15 15.2.0, -O3), gives 221 of the snapshot's 222 object and module
+  files byte for byte, the 13:15 source compiles to the last, operation_expression.o, byte for byte, and the 112
+  members of the snapshot's libufvm.a equal its object files; the library of 10173b9 differs in 35 files. Named by tests/rotor_B_checks.sh (the B_* runs),
   tests/rotor/steps/run_steps.sh and tests/rotor/pitch/run_pitch.sh, which names its runs, among them
   hover_uniform_12_combined and hover_sens_12, the sources of figs/rotor/rotor_post.json.
 - combined_C (built 29 November 2026 14:56): rotorcraft_dynamics.f90 = 10173b9 + combined_C_rotorcraft_dynamics.diff
@@ -16,7 +22,8 @@ each tree is a commit's file exactly.
 - build_root (built 30 November 2026 00:30, the program installed at 00:45:06 EST, page v42):
   rotorcraft_dynamics.f90 = 7d65427 + build_root_rotorcraft_dynamics.diff (md5 7bc9ed8ca9822e38fa2203af102527c0), which
   restores the two local names 7d65427 renamed for the vocabulary check; multibody_dynamics.f90 of 7d65427; built
-  against the library of c388fc5.
+  against the library of c388fc5 (checked on 30 November 2026: its 112 archive members and 110 module files equal
+  those of c388fc5's library, built with the same flags, byte for byte).
 
 The service runs of 28 November 13:44 and 14:01 (service_aero_rate_0.005 and service_aero_rate_0.05) predate
 combined_B; tests/rotor_B_compare.py shows that combined_B gives the earlier local records (B_*) bit for bit.

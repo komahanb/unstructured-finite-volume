@@ -30,8 +30,9 @@ on 30 November 2026.
     binary).
   - rotor/*: blade element on both binaries, uniform 1 and 2 cm, 64 strips, the capped chord run, the power-ruling
     chord run; service_aero_rate_0.005 and service_aero_rate_0.05; info_005.json; B_* (the blade element, the
-    capped run and the 0.05 optimum on the rebuilt binary); steps (the step study); sources (the rotor sources of
-    the binaries, as diffs against commits, and sources.txt, which maps each binary to its runs).
+    capped run and the 0.05 optimum on the rebuilt binary); steps (the step study); sources (the rotor and library
+    sources of the binaries, as diffs against commits, and sources.txt, which maps each binary to its sources, its
+    library and its runs).
   - rotor/weight: the mass a watt costs and the density, read by figs/rotor/rotor_weight_runs.py.
   - rotor/pitch: the blade element reading the cap's pitch through the swashplate (28 November): summary.txt, the
     chains, the setups and multibody_host_pullback.diff. Its records are not stored, save those of the two runs

@@ -1,0 +1,23 @@
+	Command being timed: "/tmp/claude-1000/-home-komahan-git-Structural-Surrogate/20a15d70-2985-43d3-9d3d-3dfc78e1d110/scratchpad/ke_seq/physics/rotorcraft-dynamics/rotorcraft_dynamics setup.txt"
+	User time (seconds): 338.40
+	System time (seconds): 1.43
+	Percent of CPU this job got: 77%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 7:18.33
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 866808
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 289388
+	Voluntary context switches: 5
+	Involuntary context switches: 137547
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 15208
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

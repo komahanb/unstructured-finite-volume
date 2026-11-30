@@ -20,6 +20,11 @@ and committed on 2026-11-30. Run every script with python3 -I from any directory
   check. Those records are no longer stored. After the renaming of the scripts, assemble_fan_data.py on one run gave
   every entry of fan_fix.json that does not depend on the runs identically: DYMORE's named frequencies, the models'
   branches and the near crossings.
+- fan_generated.json: the modified program of commit 968c601 (the kinetic energy derived from the kinematic
+  description, not installed), from its sweep of the twelve speeds on the setups of runs_fix (runs_v44/rNN_generated
+  hold its modes). `python3 -I assemble_fan_data.py <this directory> <runs.json> <out.json>` gave it in 22 s on
+  2026-11-30, its runs.json naming the sweep's directories in the session's scratchpad; those records are not stored.
+  Page v44 sets it against fan_fix.json speed by speed.
 - torsion_gap_by_term.txt: the gap of the two torsion modes to DYMORE before and after the closure, and the share of
   each torsion term in the model of the complete terms, each that model against it without the term
   (torsion_gap_by_term.py). The warping restraint is removed with its root condition, the slope at the root free:
@@ -118,6 +123,15 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   writes version 43 byte for byte: inside the artifact service's wrapper, it is
   telemetry/pages/rotorcraft_dynamics.html at commit de39778. The text it publishes names two scripts by their old
   names (calculus_terms.py, term_sizes.py), as version 43 did.
+- build_page_v44.py: version 44 from version 43 (the live page's read-back, which
+  telemetry/pages/rotorcraft_dynamics.html was at commit de39778). The Verification tab is written again for readers
+  outside the project, in short subject-first sentences: its opening finding in the user's words, the terms of the two
+  beam models in section 2, and section 7 on the modified program of commit 968c601, with Table 2 from
+  check_generated_kinetic_energy.json, its sweep from fan_generated.json (the third view of Figure 2, and its lag shifts
+  against frequency_shift_of_missing_terms.lag at every speed) and its controls from runs_v44. The Guide's glossary
+  gains the tab's terms, and five strings of the other tabs lose the program's internal names.
+  `python3 -I build_page_v44.py <v43.html> <checks_v43.json> <check_generated_kinetic_energy.json> <out.html>`. Its
+  sources are verify_panel_v44.html and verify_v44.js, with verify_v43.css; version 43's are left for build_page_v43.py.
 
 ## Old names
 
@@ -163,8 +177,9 @@ The pages up to version 43 and the commits before the renaming use the old names
   modes.json, without the records; the installed binary, ~/rotor-service/programs/rotorcraft_dynamics, wrote them.
 - runs_v44/: the runs at Omega_ref of the build of commit 968c601 (r10_generated) and of its two negative controls,
   the placement linear in the twist (r10_linear_placement) and the rows that drop the term D_x D(dL/df_xt)
-  (r10_rows_before), each its setup, time, extract.txt and modes.json, without the records; and checks.txt, every check
-  of that commit with its numbers.
+  (r10_rows_before), each its setup, time, extract.txt and modes.json, without the records; the sweep of that build at
+  the other eleven speeds (r01_generated to r12_generated), on the setups of runs_fix, in the same form; and
+  checks.txt, every check of that commit with its numbers.
 - runs_fix.json and runs_local.json name the run directories here, so a rerun writes its records into them.
 - Not stored: ref/, PNG copies of TACS's fan plots, whose originals are in
   ~/_git/tacs/examples/rotating_beam; describe/, the program's description of its entries.

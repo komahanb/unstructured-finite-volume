@@ -1,0 +1,13 @@
+blade 0, speed 43.648 rad/s = 0.4 Omega_ref, kick 0.0001: rank 177 of 268 states, 960 instants, fit 2.50e-05
+  left out 14 below 16/rev, the least |Re|/|lam| among them 1.43e-01; the greatest kept 2.16e-04
+  flap 1        0.4394743 /rev   Re/|lam|  3.79e-07   halves  6.7e-07  2.6e-07   shares u 0.000 v 0.000 w 1.000 phi 0.000
+  lag 1         1.1963185 /rev   Re/|lam| -4.25e-07   halves  7.6e-07  4.2e-07   shares u 0.000 v 1.000 w 0.000 phi 0.000
+  flap 2        1.2579743 /rev   Re/|lam| -1.71e-06   halves  7.7e-05  7.3e-05   shares u 0.000 v 0.000 w 1.000 phi 0.000
+  flap 3        2.6699610 /rev   Re/|lam|  2.16e-04   halves  4.9e-03  4.3e-03   shares u 0.000 v 0.000 w 1.000 phi 0.000
+  torsion 1     4.3936159 /rev   Re/|lam| -1.62e-07   halves  5.8e-07  2.0e-06   shares u 0.000 v 0.000 w 0.000 phi 1.000
+  flap 4        4.7201011 /rev   Re/|lam|  6.24e-07   halves  2.0e-05  4.3e-06   shares u 0.000 v 0.000 w 1.000 phi 0.000
+  flap 5        7.4127247 /rev   Re/|lam| -2.12e-06   halves  6.6e-04  7.1e-04   shares u 0.000 v 0.000 w 1.000 phi 0.000
+  lag 2         7.4548247 /rev   Re/|lam|  7.38e-07   halves  5.2e-05  6.1e-05   shares u 0.000 v 1.000 w 0.000 phi 0.000
+  flap 6       10.7571579 /rev   Re/|lam|  3.08e-07   halves  3.7e-06  4.6e-06   shares u 0.000 v 0.000 w 1.000 phi 0.000
+  torsion 2    13.1390177 /rev   Re/|lam|  1.23e-07   halves  4.2e-06  3.4e-06   shares u 0.000 v 0.000 w 0.000 phi 1.000
+  flap 7       14.7589021 /rev   Re/|lam| -4.91e-07   halves  5.6e-05  2.4e-05   shares u 0.000 v 0.000 w 1.000 phi 0.000

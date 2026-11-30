@@ -81,6 +81,32 @@ module operation_minimization
   public :: default_minimizer, minimizer_of, system_solution, rows_evaluated
 
   !-------------------------------------------------------------------!
+  ! The rules of the iteration on a free design, each a choice of the
+  ! discrete minimizer, the first of each its default:
+  !
+  !      the penalty of the merit, at least twice its multiplier
+  !        PENALTY_AVERAGED     the mean of its last value and twice
+  !                             the multiplier (Powell's): it falls with
+  !                             a multiplier that falls and settles
+  !                             where the multipliers settle
+  !        PENALTY_RISING       at least its last value: it never falls
+  !      a refused step, taken again from the design accepted
+  !        REFUSAL_BY_RADIUS    at most half as long
+  !        REFUSAL_BY_SHIFT     at most half as long, the shift of the
+  !                             hessian raised fourfold from at least
+  !                             |dJ/ds| / (0.1 max(1, |s|))
+  !      the first hessian of the BFGS update, the identity times
+  !        BFGS_START_STEP      s.y / s.s, the curvature along the first
+  !                             step
+  !        BFGS_START_GRADIENT  y.y / s.y, the largest curvature the
+  !                             first step reads
+  !-------------------------------------------------------------------!
+
+  integer, parameter, public :: PENALTY_AVERAGED = 1, PENALTY_RISING = 2
+  integer, parameter, public :: REFUSAL_BY_RADIUS = 1, REFUSAL_BY_SHIFT = 2
+  integer, parameter, public :: BFGS_START_STEP = 1, BFGS_START_GRADIENT = 2
+
+  !-------------------------------------------------------------------!
   ! Type that models the state of a march: the data the blocks read and
   ! write (the tuples of every column at the instants and the stages,
   ! and the multipliers) as the minimand lays them out. The
@@ -499,6 +525,11 @@ module operation_minimization
      integer                        :: blocks = 0
      integer                        :: design_iterations = 50
      real(dp)                       :: design_tolerance  = 1.0e-10_dp
+     ! the rules of the iteration on a free design: the penalty of its
+     ! merit, a refused step and the first hessian of the BFGS update
+     integer                        :: design_penalty    = PENALTY_AVERAGED
+     integer                        :: design_refusal    = REFUSAL_BY_RADIUS
+     integer                        :: bfgs_start        = BFGS_START_STEP
      ! Whether the program stated the stop of the design, which the tree
      ! then prints
      logical                        :: design_stated = .false.
@@ -549,7 +580,12 @@ contains
   ! Creates the discrete minimizer of a minimand, with the minimizer
   ! stated for the rows of every block, or with none for the default,
   ! and the stop of a free design, design_iterations and
-  ! design_tolerance, each at its default where absent. With a
+  ! design_tolerance, and the rules of its iteration, design_penalty,
+  ! design_refusal and bfgs_start, each at its default where absent:
+  !
+  !      discrete_minimizer(L_h, design_iterations=100, design_penalty=PENALTY_RISING)
+  !
+  ! With a
   ! predictor, a minimand on the same instants and blocks, each block
   ! begins from the predictor's solution of that block, the predictor
   ! begun at the block from the data's history and solved by
@@ -578,7 +614,7 @@ contains
   !===================================================================!
 
   function discrete_minimizer_of(data, block, design_iterations, design_tolerance, predictor, predictor_minimizer, &
-       & restrictions, prolongations, monitors) result(this)
+       & restrictions, prolongations, monitors, design_penalty, design_refusal, bfgs_start) result(this)
 
     class(minimand) , intent(in)           :: data
     class(minimizer), intent(in), optional :: block
@@ -589,6 +625,7 @@ contains
     type(restriction), intent(in), optional :: restrictions(:)
     type(prolongation), intent(in), optional :: prolongations(:)
     type(monitor)   , intent(in), optional :: monitors(:)
+    integer         , intent(in), optional :: design_penalty, design_refusal, bfgs_start
     type(discrete_minimizer)               :: this
 
     integer, allocatable    :: from_part(:), from_vertex(:), to_part(:), to_vertex(:), read(:)
@@ -631,7 +668,23 @@ contains
        if (.not. (design_tolerance > 0.0_dp)) error stop 'operation_minimization: the tolerance of a design is positive'
        this % design_tolerance = design_tolerance
     end if
-    this % design_stated = present(design_iterations) .or. present(design_tolerance)
+    if (present(design_penalty)) then
+       if (design_penalty /= PENALTY_AVERAGED .and. design_penalty /= PENALTY_RISING) error stop &
+            & 'operation_minimization: the penalty of a design''s merit is PENALTY_AVERAGED or PENALTY_RISING'
+       this % design_penalty = design_penalty
+    end if
+    if (present(design_refusal)) then
+       if (design_refusal /= REFUSAL_BY_RADIUS .and. design_refusal /= REFUSAL_BY_SHIFT) error stop &
+            & 'operation_minimization: a refused step of a design is taken again by REFUSAL_BY_RADIUS or REFUSAL_BY_SHIFT'
+       this % design_refusal = design_refusal
+    end if
+    if (present(bfgs_start)) then
+       if (bfgs_start /= BFGS_START_STEP .and. bfgs_start /= BFGS_START_GRADIENT) error stop &
+            & 'operation_minimization: the BFGS update starts by BFGS_START_STEP or BFGS_START_GRADIENT'
+       this % bfgs_start = bfgs_start
+    end if
+    this % design_stated = present(design_iterations) .or. present(design_tolerance) .or. present(design_penalty) &
+         & .or. present(design_refusal) .or. present(bfgs_start)
     this % facts  = data % facts()
     this % blocks = data % num_blocks()
     allocate(from_part(0), from_vertex(0), to_part(0), to_vertex(0))
@@ -1706,7 +1759,12 @@ contains
        write(count, '(i0)') this % design_iterations
        text = '(design) at most ' // trim(count) // ' iterates, each a march at the design, tolerance '
        write(count, '(es9.2)') this % design_tolerance
-       text = text // trim(adjustl(count)) // ' of the first stationarity and of the first J' // new_line('a')
+       text = text // trim(adjustl(count)) // ' of the first stationarity and of the first J; the penalty '
+       text = text // trim(merge('averaged', 'rising  ', this % design_penalty == PENALTY_AVERAGED)) // ', a refusal by '
+       text = text // trim(merge('the radius          ', 'the radius and shift', this % design_refusal == REFUSAL_BY_RADIUS))
+       text = text // ', a BFGS update, where one, from the identity times '
+       text = text // merge('s.y / s.s', 'y.y / s.y', this % bfgs_start == BFGS_START_STEP)
+       text = text // new_line('a')
     end if
     write(count, '(i0)') this % blocks
     text = text // '(march) over ' // trim(count) // ' blocks, forward for the state, in reverse for the multipliers'

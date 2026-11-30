@@ -100,6 +100,7 @@ module operation_lagrangian
   use operation_minimizer               , only : minimizer, coarse_space, iterate_observer
   use operation_minimization            , only : minimand, march_state, block_facts, discrete_minimizer, minimizer_of
   use operation_minimization            , only : system_solution, rows_evaluated
+  use operation_minimization            , only : PENALTY_AVERAGED, REFUSAL_BY_SHIFT, BFGS_START_STEP
   use operation_residual_operator       , only : residual_operator, projection, stationarities, chain_block, lower_bounds
   use operation_residual_operator       , only : shared_execution
   use operation_execution               , only : execution_plan
@@ -2732,20 +2733,25 @@ contains
   ! multiplier of the step before: the hessian of the model is that of
   ! the Lagrangian J + mu . c. The merit of an iterate is J plus each
   ! violation times its penalty, at least twice the inequality's own
-  ! multiplier, zero while it has not been active (the next step's
-  ! linearization then restores it): the inequalities are of their own
-  ! units, and one penalty of the largest multiplier weighed the
-  ! rotor's smooth maximum of the stress, of multiplier 0.04, by the
-  ! 34.6 of its bounds on the thickness.
+  ! multiplier, the mean of its last value and twice the multiplier
+  ! (the minimizer's design_penalty, PENALTY_AVERAGED, Powell's), so
+  ! that a multiplier inflated by a shifted step leaves no penalty
+  ! whose curvature of the inequality the model omits, zero while it
+  ! has not been active (the next step's linearization then restores
+  ! it): the inequalities are of their own units, and one penalty of
+  ! the largest multiplier weighed the rotor's smooth maximum of the
+  ! stress, of multiplier 0.04, by the 34.6 of its bounds on the
+  ! thickness.
   !
   !      merit = J + p_1 max(0, c_1) + p_2 max(0, c_2) + ...,
   !              p_j >= 2 mu_j
   !
   ! A step that does not decrease the merit by a tenth of the decrease
   ! its model predicts is taken again from the design before it, at
-  ! most half as long, with the hessian shifted by sigma times the
-  ! identity, sigma raised fourfold from at least
-  ! |dJ/ds| / (0.1 max(1, |s|)), and with each violated inequality
+  ! most half as long (the minimizer's design_refusal,
+  ! REFUSAL_BY_RADIUS; by REFUSAL_BY_SHIFT, the hessian also shifted by
+  ! sigma times the identity, sigma raised fourfold from at least
+  ! |dJ/ds| / (0.1 max(1, |s|))), and with each violated inequality
   ! linearized to remove a quarter of the fraction of its violation the
   ! step before removed, c + A d <= (1 - theta) c; the shift does not
   ! shorten a step its active inequalities fix. A hessian that is not
@@ -4623,14 +4629,25 @@ contains
   end function constrains_design
 
   !===================================================================!
-  ! Returns each penalty of the merit, at least twice its multiplier
+  ! Returns each penalty of the merit, at least twice its multiplier and
+  ! its last value, or by the rule PENALTY_AVERAGED the mean of its last
+  ! value and twice the multiplier (Powell's), at least twice it: a
+  ! penalty that follows a falling multiplier down, and settles where
+  ! the multipliers settle
+  !
+  !      rising     p' = max(p, 2 mu)
+  !      averaged   p' = max(2 mu, (p + 2 mu) / 2)
   !===================================================================!
 
-  elemental real(dp) function merit_penalty(penalty, multiplier)
+  elemental real(dp) function merit_penalty(penalty, multiplier, rule)
 
-    real(dp), intent(in) :: penalty, multiplier
+    real(dp), intent(in)           :: penalty, multiplier
+    integer , intent(in), optional :: rule
 
     merit_penalty = max(penalty, 2.0_dp * multiplier)
+    if (present(rule)) then
+       if (rule == PENALTY_AVERAGED) merit_penalty = max(2.0_dp * multiplier, (penalty + 2.0_dp * multiplier) / 2.0_dp)
+    end if
 
   end function merit_penalty
 
@@ -4658,11 +4675,15 @@ contains
   !        a union          c = U(c_q), A = sum_q pi_q A_q
   !        gradient         -(kappa_1 + kappa_2 + ...), less each
   !                         functional's gradient times its multiplier
-  !        hessian          the expansion's, or the BFGS update's
+  !        hessian          the expansion's, or the BFGS update's from
+  !                         the minimizer's bfgs_start
+  !        penalty          each at least twice its multiplier, by the
+  !                         minimizer's design_penalty
   !        pins             a pinned coordinate's gradient zero, its
   !                         hessian the unit's, its column of A zero
   !        refused          back to the design accepted, the step at
-  !                         most half as long, the shift raised
+  !                         most half as long, by REFUSAL_BY_SHIFT the
+  !                         shift raised
   !        the step         quadratic_step under the inequalities
   !                         c + A d <= (1 - theta) max(c, 0)
   !        its length       at most the trust radius: a quarter of the
@@ -4707,18 +4728,24 @@ contains
     real(dp)              :: tolerance, stationarity, objective, accepted_objective, shift, reach, predicted, decrease
     real(dp)              :: reduction, radius, theta, relative, objective_tolerance, complementarity, least_mu
     real(dp)              :: law_tolerance
-    integer               :: n, j, k, i, p, iteration, quartering, most
+    integer               :: n, j, k, i, p, iteration, quartering, most, penalty_rule, refusal_rule, start_rule
     logical               :: with_accepted, refused, quasi, solvable, met
     character(len=700)    :: message
 
     ! the stop of the design, the discrete minimizer's or the defaults of
     ! one that states none
     if (present(converged)) converged = .true.
-    most     = defaults % design_iterations
-    relative = defaults % design_tolerance
+    most         = defaults % design_iterations
+    relative     = defaults % design_tolerance
+    penalty_rule = defaults % design_penalty
+    refusal_rule = defaults % design_refusal
+    start_rule   = defaults % bfgs_start
     if (present(by)) then
-       most     = by % design_iterations
-       relative = by % design_tolerance
+       most         = by % design_iterations
+       relative     = by % design_tolerance
+       penalty_rule = by % design_penalty
+       refusal_rule = by % design_refusal
+       start_rule   = by % bfgs_start
     end if
 
     ! the members, each iterate on one manifold and each part of a join
@@ -4920,7 +4947,7 @@ contains
              c         = accepted_c
              a         = accepted_a
              objective = accepted_objective
-             shift     = max(4.0_dp * shift, reach)
+             if (refusal_rule == REFUSAL_BY_SHIFT) shift = max(4.0_dp * shift, reach)
              reduction = reduction / 4.0_dp
           else if (decrease > 0.75_dp * predicted) then
              shift = shift / 4.0_dp
@@ -4934,7 +4961,7 @@ contains
           ! the change of its gradient, at the multipliers of that step
           if (quasi .and. with_accepted) then
              call bfgs_update(quasi_hessian, members(1) % one % points % expansion % at - accepted, &
-                  & gradient + matmul(transpose(a), mu) - accepted_gradient - matmul(transpose(accepted_a), mu))
+                  & gradient + matmul(transpose(a), mu) - accepted_gradient - matmul(transpose(accepted_a), mu), start_rule)
              hessian = quasi_hessian
           end if
           accepted           = members(1) % one % points % expansion % at
@@ -5005,7 +5032,7 @@ contains
        end if
        ! each penalty at least twice its multiplier, and the decrease of
        ! the merit the model predicts for the step
-       penalty   = merit_penalty(penalty, abs(mu))
+       penalty   = merit_penalty(penalty, abs(mu), penalty_rule)
        predicted = -(dot_product(gradient, step) + dot_product(step, matmul(hessian, step)) / 2.0_dp) &
             & + dot_product(penalty, violation(c) - violation(c + matmul(a, step)))
        ! the weight of each functional in the next reverse sweep, its
@@ -5604,16 +5631,19 @@ contains
   ! of the gradient, Powell's: where s.y < s.b s / 5, y is replaced by
   ! theta y + (1 - theta) b s, theta = 0.8 s.b s / (s.b s - s.y), so
   ! that b stays positive definite. A zero b is first the identity
-  ! times y.y / s.y, and is left zero where s.y is not positive.
+  ! times s.y / s.s, the curvature along the step, or by the rule
+  ! BFGS_START_GRADIENT y.y / s.y, the largest curvature the step reads,
+  ! and is left zero where s.y is not positive.
   !
   !      b' = b - (b s)(b s)^T / (s . b s) + r r^T / (s . r),
   !      r  = theta y + (1 - theta) b s
   !===================================================================!
 
-  pure subroutine bfgs_update(b, s, y)
+  pure subroutine bfgs_update(b, s, y, start)
 
     real(dp), intent(inout) :: b(:,:)
     real(dp), intent(in)    :: s(:), y(:)
+    integer , intent(in)    :: start
 
     real(dp) :: bs(size(s)), r(size(s)), sbs, sy, theta
     integer  :: i
@@ -5622,7 +5652,7 @@ contains
     if (all(b == 0.0_dp)) then
        if (.not. sy > 0.0_dp) return
        do i = 1, size(s)
-          b(i, i) = dot_product(y, y) / sy
+          b(i, i) = merge(sy / dot_product(s, s), dot_product(y, y) / sy, start == BFGS_START_STEP)
        end do
     end if
     bs  = matmul(b, s)

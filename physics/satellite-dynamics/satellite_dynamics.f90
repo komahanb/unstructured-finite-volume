@@ -171,6 +171,58 @@
 ! 210 km fail at 60 s where the scale 1 flies it unrefined (7800 s),
 ! and moved the bus's attitude by 3e-2 rad from the wheel itself.
 !
+! THE BURN'S STUDIES (study = sensitivity | burn) are posed on a
+! manifold of the whole flight whose design is the burn's thrust over
+! thrust_limit and its start and length over the duration. The burn's
+! thrust is its sin^2 at a phase clamped to the arc by two positive
+! parts (designed_burn), since a step whose jump moves with the design
+! has a measure for its derivative, which the library refuses. The
+! thrust and its rate vanish at either end, so that moving an end adds
+! no term of the boundary and the clamp's derivative is exact; the clamp
+! has no second derivative, so that the design iteration is BFGS's. The
+! functional is the work of the load over the flight, W = int P dt, P
+! the supply's power, by the scheme's own quadrature, the balance's
+! supplied (its trapezoids ripple as an end of the arc crosses the
+! instants, by as much as dW/ds near the perigee). sensitivity: W and
+! its derivatives along the thrust, the start and the length, by the
+! expansion of the motion along the design and by the reverse sweep,
+! minus the multipliers of the design's pins. burn: the least impulse,
+! the integral of the thrust, subject to W >= energy_gain, the thrust
+! within its limit, the length within burn_lengths and the arc within
+! the flight; the flight then flies the burn found.
+!
+! On an orbit of perigee 400 km and eccentricity 0.05, flown from apogee
+! over one period (5997.8 s, 600 steps, one body), the air removes
+! 7408 J. At a burn of 4 mN from 1500 s for 600 s the expansion and the
+! reverse sweep agree to 3e-11 along each coordinate. Over 800 s about
+! the perigee at 80 steps, central differences of the march's supplied
+! agree with both to 3e-10 along the thrust and the length, and to 4e-7
+! along the start, whose derivative there is small, 3.8e-2 J/s. An end
+! of the arc on a stage of the scheme (Hairer and Wanner's SDIRK(4) has
+! one at half the step) leaves W only once differentiable there, and
+! central differences across it err in proportion to their step.
+!
+! The design moves the burn to the perigee. With thrust_limit 5 mN,
+! begun at the limit from 1500 s for 600 s, the design iteration met the
+! conditions of Karush, Kuhn and Tucker at its iterate 76 (388 s): the
+! thrust at its limit, the start 2808.172 s, the length 376.656 s, the
+! middle 2996.500 s (the speed peaks at 2995.5 s), the impulse
+! 0.9416411 N s, the energy law's multiplier 0.950479 (the impulse a
+! joule costs, times the circular speed of the orbit's semi-major axis),
+! and the bound's 2.8e-4 (the impulse falls by 8.5e-5 N s per mN of a
+! higher limit). An independent integration of the centre of mass
+! (burn_reference/burn_timing.py: J2, the drag of one fitted area, the
+! thrust along the program's attitude) gives 0.9416379 N s, 376.655 s,
+! the middle 2996.382 s and 0.950481. Begun at 4 mN, the iteration moves
+! slowly along the split of the impulse between thrust and length, which
+! changes the work only through the curvature of the speed about the
+! perigee: at its cap of 100 iterates the thrust is 4.08 mN, the impulse
+! 9.3e-5 N s above and the work 0.10 J short. The spacecraft starts with
+! a pitch rate of 1.162e-4 rad/s beside the local vertical's, so that
+! its libration crosses zero at perigee; at the local vertical's rate
+! alone it pitches 4.1 deg there, and the reference then centres the
+! burn 131 s after the perigee, at 5.5 per cent more impulse.
+!
 ! Its records (satellite_dynamics.jsonl): the planet, its gravitational
 ! parameter, its equatorial radius, its J2, its rate of turning and its
 ! angle at the start, from which a page draws it; the spacecraft, its
@@ -196,7 +248,7 @@ program satellite_dynamics
   use operation_placement   , only : placement
   use operation_expansion   , only : expansion
   use operation_field       , only : continuous_field, discrete_field, restriction, prolongation, sqrt, exp, sin, &
-       &                             cos, heaviside, integral, operator(+), operator(-), operator(*), operator(/)
+       &                             cos, heaviside, max, integral, operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
   use operation_family      , only : chain
   use multibody_dynamics    , only : rigid_body, mechanism, central_gravity, revolute
@@ -244,6 +296,17 @@ program satellite_dynamics
   type(continuous_residual)   :: trimming
   logical :: predicted
   logical :: converged
+  ! the burn's study: its design the burn's thrust over the thrust's
+  ! limit and its start and length over the duration, the fractions,
+  ! each a coordinate of the design of a manifold of the whole flight
+  type(continuous_field)      :: burns(3), fractions(3), worked, impulse, mu_energy, mu_bounds, kappa
+  type(continuous_residual)   :: pins, shortfall, within
+  real(dp) :: burn_begun(3), burn_found(3) = 0.0_dp, thrust_limit = 0.0_dp, burn_lengths(2) = 0.0_dp
+  real(dp) :: impulse_scale = 0.0_dp, energy_scale = 0.0_dp, impulse_found = 0.0_dp, work_found = 0.0_dp
+  real(dp) :: energy_multiplier = 0.0_dp, bound_multipliers(6) = 0.0_dp, work_expanded(4) = 0.0_dp
+  real(dp) :: work_reversed(3) = 0.0_dp
+  logical  :: burn_designed = .false., burn_studied = .false., design_converged = .false.
+  character(len=*), parameter :: burn_names(3) = [character(len=11) :: 'burn_thrust', 'burn_start', 'burn_length']
   character(len=*), parameter :: design_names(3) = [character(len=5) :: 'yaw', 'pitch', 'roll']
   character(len=*), parameter :: torque_names(3) = [character(len=13) :: 'trim_torque_x', 'trim_torque_y', &
        &                                                                   'trim_torque_z']
@@ -387,6 +450,25 @@ program satellite_dynamics
        &extrapolated along time; lumped: at the march of the lumped spacecraft, the spacecraft one rigid body &
        &(tier I) begun from the history of its parts, the bus and the wheels placed on it', &
        & applies='reaction_wheels=yes,bodies=parts')
+  call setup % declare('study', 'design', 'flight', [character(len=11) :: 'flight', 'sensitivity', 'burn'], &
+       & 'flight: the flight of the controls stated; sensitivity: before it, the work of the load over the flight &
+       &and its derivatives along the burn''s thrust, start and length, by the expansion of the motion and by the &
+       &reverse sweep; burn: before it, the burn of the least impulse whose work and the air''s give the flight at &
+       &least energy_gain, its thrust within thrust_limit, its length within burn_lengths and its arc within the &
+       &flight, begun from the burn stated, and the flight then flies it. Either study is of a flight without &
+       &incidents, begun from a burn of some thrust and length')
+  call setup % declare('thrust_limit', 'design', 0.005_dp, 'the largest thrust of the burn, in N, and the scale of &
+       &its thrust as a coordinate of the design', low=0.0_dp, open_low=.true., applies='study=sensitivity|burn')
+  call setup % declare('burn_lengths', 'design', reshape([100.0_dp, 2000.0_dp], [2, 1]), 'the shortest and the &
+       &longest burn, in s', low=[0.0_dp, 0.0_dp], high=[huge(1.0_dp), huge(1.0_dp)], least=1, most=1, &
+       & applies='study=burn')
+  call setup % declare('energy_gain', 'design', 0.0_dp, 'the least energy the flight gains, in J: the work of the &
+       &load over it, the burn''s and the air''s; 0 recovers what the air removes', applies='study=burn')
+  call setup % declare('design_iterations', 'design', 100, 'the most iterates of the design', low=1, &
+       & applies='study=burn')
+  call setup % declare('design_tolerance', 'design', 1.0e-8_dp, 'the tolerance of the design''s conditions of &
+       &Karush, Kuhn and Tucker, relative to their first values', low=0.0_dp, open_low=.true., &
+       & applies='study=burn')
   call setup % receive('satellite_dynamics')
 
   ! the spacecraft: its panels and its bus from their control points,
@@ -577,6 +659,105 @@ program satellite_dynamics
        & setup % column('incidents', 'from'), setup % column('incidents', 'to'), duration, n)
   phases = schedule % phases()
 
+  ! THE BURN'S STUDY, on a manifold of the whole flight whose design is
+  ! the burn's thrust over the thrust's limit and its start and length
+  ! over the duration, begun at the burn stated, its thrust the burn's
+  ! sin^2 at a phase clamped to the arc (designed_burn). sensitivity:
+  ! the work of the load over the flight W, the design pinned, and its
+  ! derivatives by the expansion of the motion along the design and by
+  ! the reverse sweep, minus the pins' multipliers. burn: the least
+  ! impulse, the integral of the thrust, whose W is at least the
+  ! energy's gain, within the bounds, found by the design iteration of
+  ! BFGS, since the clamp's derivative is a step that reads the design
+  ! and no second derivative exists; the flight then flies it. The
+  ! impulse is in units of the burn stated, and W in units of its
+  ! impulse at the circular speed of the orbit's semi-major axis
+  if (setup % word('study') /= 'flight') then
+     if (phases > 1) error stop 'satellite_dynamics: a study of the burn is of a flight without incidents'
+     rows = setup % points('burn')
+     if (.not. (rows(1, 1) > 0.0_dp .and. rows(3, 1) > 0.0_dp)) error stop 'satellite_dynamics: a study of the &
+          &burn begins from a burn of some thrust and length'
+     thrust_limit = setup % number('thrust_limit')
+     burn_begun   = [rows(1, 1) / thrust_limit, rows(2, 1) / duration, rows(3, 1) / duration]
+     omega = continuous_manifold(time=interval(0.0_dp, duration), &
+          &                      design=[(parameter(trim(burn_names(k)), burn_begun(k)), k = 1, 3)])
+     domega    = omega % boundary(omega % coordinate('t'), 0.0_dp)
+     t         = omega % coordinate('t')
+     ta        = 0.0_dp
+     fractions = [(omega % coordinate(trim(burn_names(k))), k = 1, 3)]
+     burns     = [thrust_limit * fractions(1), duration * fractions(2), duration * fractions(3)]
+     torques   = [(0.0_dp * t + trim_torques(k), k = 1, 3)]
+     call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
+          &     load_unknowns, load_stated, vehicle=craft, name='spacecraft', start=resumed, &
+          &     start_rates=resumed_rates, momenta_0=initial_momenta, supplying=supply, trims=torques, burns=burns)
+     worked    = integral(supply_power, over=omega)
+     impulse = integral(designed_burn(t, burns), over=omega)
+     if (setup % word('study') == 'sensitivity') then
+        pins    = continuous_residual(omega % design(), [(fractions(k) - burn_begun(k), k = 1, 3)])
+        kappa   = pins % multiplier('kappa')
+        L       = worked + L + kappa * pins
+        omega_h = omega % discretize(time=points(n), design=expansion(order=1))
+     else
+        burn_lengths  = reshape(setup % points('burn_lengths'), [2])
+        impulse_scale = 0.5_dp * rows(1, 1) * rows(3, 1)
+        energy_scale  = impulse_scale * sqrt(planet % gravitational_parameter / radius)
+        shortfall = continuous_residual(omega % design(), [integral((setup % number('energy_gain') / duration &
+             &                          - supply_power) / energy_scale, over=omega)], inequality=.true.)
+        within    = continuous_residual(omega % design(), [0.0_dp - fractions(1), fractions(1) - 1.0_dp, &
+             &                          0.0_dp - fractions(2), fractions(2) + fractions(3) - 1.0_dp, &
+             &                          burn_lengths(1) / duration - fractions(3), &
+             &                          fractions(3) - burn_lengths(2) / duration], inequality=.true.)
+        mu_energy = shortfall % multiplier('mu_energy')
+        mu_bounds = within % multiplier('mu_bounds')
+        L         = integral(designed_burn(t, burns) / impulse_scale, over=omega) + L + mu_energy * shortfall &
+             &      + mu_bounds * within
+        omega_h   = omega % discretize(time=points(n), design=expansion(order=0))
+     end if
+     associate (L_h => L % discretize(omega_h, time=families % extension(n)))
+       estimate = motion_estimate(omega, t)
+       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
+            &                   design_iterations=setup % whole('design_iterations'), &
+            &                   design_tolerance=setup % number('design_tolerance'))
+       if (setup % word('study') == 'burn') call set_verbosity(1)
+       call L_h % minimize(estimate, solution, continued=.true., by=M_h, converged=design_converged)
+       call set_verbosity(0)
+     end associate
+     f_h = worked % at(solution)
+     work_found = f_h % value(1, 1)
+     f_h = impulse % at(solution)
+     impulse_found = f_h % value(1, 1)
+     if (setup % word('study') == 'sensitivity') then
+        ! along the burn's thrust in N, its start and its length in s
+        f_h = worked % at(solution)
+        work_expanded = f_h % value(1, 1:4) / [1.0_dp, thrust_limit, duration, duration]
+        f_h = solution % fields(['kappa'])
+        work_reversed = -f_h % value(1, 1:3) / [thrust_limit, duration, duration]
+        print '(a, es24.16, a, es24.16, a)', 'sensitivity: the work of the load ', work_found, ' J, the impulse ', &
+             & impulse_found, ' N s'
+        print '(a)', 'sensitivity: the work''s derivatives along the thrust (J/N), the start and the length (J/s), &
+             &by the expansion, then by the reverse sweep'
+        print '(a, 3es24.16)', '   expansion ', work_expanded(2:4)
+        print '(a, 3es24.16)', '   reverse   ', work_reversed
+     else
+        f_h = solution % fields(burn_names)
+        burn_found = [thrust_limit * f_h % value(1, 1), duration * f_h % value(1, 2), duration * f_h % value(1, 3)]
+        f_h = solution % fields(['mu_energy'])
+        energy_multiplier = f_h % value(1, 1)
+        f_h = solution % fields(['mu_bounds'])
+        bound_multipliers = f_h % value(1, 1:6)
+        print '(a, 3es24.16)', 'burn: the thrust (N), the start and the length (s) found', burn_found
+        print '(a, es24.16, a, es24.16, a)', 'burn: the impulse ', impulse_found, ' N s, the work of the load ', &
+             & work_found, ' J'
+        print '(a, es24.16)', 'burn: the middle of the arc (s)', burn_found(2) + 0.5_dp * burn_found(3)
+        print '(a, es24.16)', 'burn: the multiplier of the energy''s law', energy_multiplier
+        print '(a, 6es12.4)', 'burn: the multipliers of the bounds', bound_multipliers
+        if (.not. design_converged) print '(a)', 'burn: the design iteration ended at its most iterates short of &
+             &its tolerance; the burn flown is the last it accepted'
+        burn_designed = .true.
+     end if
+     burn_studied = .true.
+  end if
+
   ! THE FLIGHT, a phase at a time: the domain, the instants, and the
   ! spacecraft's Lagrangian with the virtual work of its load
   times = [((k - 1) * duration / (n - 1), k = 1, n)]
@@ -645,6 +826,7 @@ program satellite_dynamics
         call link % put('torque_y', trim_torques(2))
         call link % put('torque_z', trim_torques(3))
         call link % send()
+        if (burn_studied) call put_burn_study()
         print '(a, f9.2, a, 3f8.3, a)', 'the spacecraft: ', craft % mass(), ' kg, centre of mass', craft % centre(), ' m'
         axes = craft % inertia()
         print '(a, 3f12.3)', 'moments of inertia about x, y, z (kg m^2):', (axes(k, k), k = 1, 3)
@@ -965,7 +1147,8 @@ contains
   ! the turning of h with it, which tier II's hinges bear as reactions.
   ! The momenta are returned, for the wheels' speeds and their energy.
   subroutine state(omega, domega, flight, b, wheels, airspeed, turning, motors, momenta, supply_power, L, &
-       &           unknowns, stated, vehicle, name, start, start_rates, momenta_0, supplying, angles, trims)
+       &           unknowns, stated, vehicle, name, start, start_rates, momenta_0, supplying, angles, trims, &
+       &           burns)
     type(continuous_manifold)  , intent(inout) :: omega
     type(continuous_manifold)  , intent(in)    :: domega
     type(mechanism)            , intent(out)   :: flight
@@ -977,7 +1160,7 @@ contains
     character(len=*)           , intent(in)    :: name
     real(dp)                   , intent(in)    :: start(7, 4), start_rates(7, 4), momenta_0(3)
     type(energy_supply)        , intent(inout) :: supplying
-    type(continuous_field)     , intent(in), optional :: angles(3), trims(3)
+    type(continuous_field)     , intent(in), optional :: angles(3), trims(3), burns(3)
     type(continuous_field) :: coordinates(7, 4), velocities(7, 4)
     type(continuous_field) :: t, controls(4), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
     type(continuous_field) :: place(3), relative(3), sigma, zero(3), torque(3), against(3), storm, w_start(3), gyro(3)
@@ -996,6 +1179,8 @@ contains
     pulses(CONTROL_TORQUE_Y) = control_pulse(setup % points('torque_y'))
     pulses(CONTROL_TORQUE_Z) = control_pulse(setup % points('torque_z'))
     pulses(CONTROL_THRUST)   = control_pulse(setup % points('burn'))
+    ! the burn a study found, flown in place of the burn stated
+    if (burn_designed) pulses(CONTROL_THRUST) = control_pulse(reshape(burn_found, [3, 1]))
     ! each torquer's pulse beside its trimmed torque; a control stuck on
     ! at the amplitude of its pulse alone
     do i = 1, 4
@@ -1003,6 +1188,9 @@ contains
        if (present(trims) .and. i <= 3) controls(i) = controls(i) + trims(i)
        if (vehicle % stuck(i)) controls(i) = 0.0_dp * t + pulses(i) % amplitude
     end do
+    ! the burn of a study, its thrust, start and length fields of the
+    ! design
+    if (present(burns)) controls(CONTROL_THRUST) = designed_burn(t, burns)
 
     ! the bus at its centre of mass in the placing, and each wheel at its
     ! centre on a revolute joint to the bus about its axis, every body
@@ -1599,6 +1787,51 @@ contains
        error stop 'satellite_dynamics: a control stuck on at a zero amplitude changes nothing: state its pulse'
     end do
   end subroutine refuse_stuck_at_rest
+
+  ! THE BURN DESIGNED: the thrust A sin^2(pi phi) at the burn's phase
+  ! clamped to its arc, phi = (max(0, t - s) - max(0, t - s - l)) / l,
+  ! of its thrust A, start s and length l, fields of the design. It
+  ! equals the burn's pulse of the same numbers, whose step H(t - s)
+  ! the library cannot differentiate along s, the derivative of a step
+  ! along a coordinate its argument reads being a measure. The thrust
+  ! and its rate vanish at either end of the arc, so that moving an end
+  ! adds no term of the boundary, and the derivative along s and l is
+  ! that of the arc between them, where the clamp is the identity: the
+  ! clamp's derivative, a step, multiplies sin(pi phi) cos(pi phi),
+  ! which is zero beyond the arc
+  function designed_burn(t, burns) result(f)
+    type(continuous_field), intent(in) :: t, burns(3)
+    type(continuous_field) :: f, phase
+    phase = (max(0.0_dp, t - burns(2)) - max(0.0_dp, t - burns(2) - burns(3))) / burns(3)
+    f     = burns(1) * sin(pi * phase) * sin(pi * phase)
+  end function designed_burn
+
+  ! the burn's study, a record: the sensitivity's work and its
+  ! derivatives, or the burn found, its impulse, the work, the
+  ! multipliers and how the design iteration ended
+  subroutine put_burn_study()
+    call link % begin(trim(setup % word('study')))
+    call link % put('coordinates', [character(len=11) :: 'thrust', 'start', 'length'])
+    call link % put('thrust_limit', thrust_limit)
+    call link % put('work', work_found)
+    call link % put('impulse', impulse_found)
+    if (setup % word('study') == 'sensitivity') then
+       call link % put('burn', [thrust_limit * burn_begun(1), duration * burn_begun(2), duration * burn_begun(3)])
+       call link % put('work_expansion', work_expanded(2:4))
+       call link % put('work_reverse', work_reversed)
+    else
+       call link % put('burn', burn_found)
+       call link % put('middle', burn_found(2) + 0.5_dp * burn_found(3))
+       call link % put('burn_lengths', burn_lengths)
+       call link % put('energy_gain', setup % number('energy_gain'))
+       call link % put('impulse_scale', impulse_scale)
+       call link % put('energy_scale', energy_scale)
+       call link % put('mu_energy', energy_multiplier)
+       call link % put('mu_bounds', bound_multipliers)
+       call link % put('ended', trim(merge('tolerance    ', 'most_iterates', design_converged)))
+    end if
+    call link % send()
+  end subroutine put_burn_study
 
   ! the estimate of a phase from its first instant ta: the mechanism's
   ! guess, its bodies' motion resumed and continued, then the airspeed and

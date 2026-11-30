@@ -48,6 +48,9 @@ and committed on 2026-11-30. Run every script with python3 -I from any directory
 - frequency_shift_of_generated_kinetic_energy.json: the shift of every frequency that the terms of the derived kinetic
   energy cause in the model of the program's terms, at the twelve speeds (frequency_shift_of_generated_kinetic_energy.py).
   Page v44's model of the installed program's terms is fan_fix.json's model times these shifts.
+- program_setup_2026-11-30_174051.json: the rotor program's setup after the install of 17:40:51 EST, its
+  `rotorcraft_dynamics --describe` with the service's installed time and limits; program_setup through the service gave
+  the same entries. Page v44 records it as the page's own copy.
 - checks_v44.json and .txt: the checks of page v44 at Omega_ref on the program installed at 17:40:51 EST
   (check_reference_speed_v44.py on runs_v44/checks): the listed settings give the sweep's frequencies exactly, twice
   the step moves none by more than 7.8e-5 and ten times the initial rates by 4.0e-4, flap 3 most in both; the torsion
@@ -144,11 +147,13 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   EST, which derives both energies from the kinematic description: its sweep from fan_generated.json against the model
   of its terms (fan_fix.json's times frequency_shift_of_generated_kinetic_energy.json), the previous program in the
   third view of Figure 4 and in Table 2, the checks from checks_v44.json, Table 1 with a column for each program and
-  shear computed alone (DYMORE's models against Rayleigh beams), and the glossary.
+  shear computed alone (DYMORE's models against Rayleigh beams), and the glossary. The page's own copy of the program's
+  setup, which the Set up tab draws until the connector gives the live one, becomes the installed program's
+  (program_setup_2026-11-30_174051.json).
   `python3 -I build_page_v44.py <live.html> <checks_v44.json> <check_generated_kinetic_energy.json> <out.html>`. Its
   sources are verify_panel_v44.html and verify_v44.js, with verify_v43.css; version 43's are left for build_page_v43.py.
-  Published as version 50 (1796081023-e748); inside the service's wrapper, the published page is
-  telemetry/pages/rotorcraft_dynamics.html at the commit of version 44.
+  Published as version 51 (1796081570-1ce5); inside the service's wrapper, the published page is
+  telemetry/pages/rotorcraft_dynamics.html at the commit of that version.
 
 ## Old names
 

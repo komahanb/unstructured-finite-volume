@@ -432,7 +432,7 @@ ROWS = [
     ('Polar inertia', '½(%s + %s) %s²' % (m22h, m33h, ph('t')), 'the cross-section resists the rate of twist', BOTH, 'by hand', 'yes',
      'sets the torsion branches', ['polar']),
     ('Propeller moment', '−½(%s − %s)Ω²φ²' % (m33h, m22h), 'the centrifugal field pulls the chord toward the plane of rotation', TURNED,
-     'by hand since <span class="vf-src">aa7592a</span>, absent before', 'yes', '+%s in torsion 1' % pc2(shares[1.0]['prop']), ['propeller']),
+     'by hand, absent in the earlier build', 'yes', '+%s in torsion 1' % pc2(shares[1.0]['prop']), ['propeller']),
     ('Rotary inertia of bending', '½(%s %s² + %s %s²) + ½%sΩ² %s²' % (m33h, sb('v', 'xt'), m22h, sb('w', 'xt'), m22h, sb('w', 'x')),
      'the cross-section turns as the axis bends, and resists turning', 'both descriptions, the linear one adding ½%sΩ²%s²' % (m33h, sb('v', 'x')), 'absent',
      'yes in lag, not discernible in flap', '%s in lag 2, %s in lag 1, %s in flap' % (pc(TS['rotary_lag2']['at_ref']), pc(TS['rotary_lag1']['at_ref']),
@@ -610,7 +610,7 @@ for old, new in [
     ("'velocity in the spinning frame · kinetic energy, not declared generated', 'hand', ''", "'velocity on the rotating hub · kinetic energy, derived', 'gen', ''"),
     ("'kinetic energy density', 'hand', ''", "'kinetic energy density', 'gen', ''"),
     ("'the program: assembled from m, m₂₂, m₃₃ and the twist', 'hand', 'The defect sat here: before aa7592a the moments did not turn with the twist, so the propeller moment was missing.'",
-     "'derived by the installed program', 'gen', 'The previous program formed this energy by hand from m, m₂₂, m₃₃ and the twist. Before aa7592a its moments of inertia did not rotate with the twist, so the propeller moment was missing.'"),
+     "'derived by the installed program', 'gen', 'The previous program formed this energy by hand from m, m₂₂, m₃₃ and the twist. In the earlier build, its moments of inertia did not rotate with the twist, so the propeller moment was missing.'"),
     ("'δℒ = 0: the laws of motion', 'the program marches them in time'", "'δℒ = 0, the equations of motion', 'the program integrates them in time'"),
     ("'frequencies from the ringing', 'least squares on the march (section 3)'", "'frequencies from the free vibration', 'least squares on the time march (Section 3)'"),
     ("'about the spinning, stretched equilibrium'", "'about the rotating, extended equilibrium'"),
@@ -707,6 +707,18 @@ once("but a declaration of points has no open bound, so the program declares [0,
      "but an entry that lists several values can declare only closed bounds, so the program declares [0, ∞).")
 once("An open bound for points in the telemetry declaration would settle it.",
      "A strict lower bound for such entries in the declaration format would settle it.")
+# the page's own copy of the program's setup, which the Set up tab draws until the connector gives the live one: the
+# installed program's (its --describe, with the service's installed time and limits); the copy it replaces was recorded at
+# the install of 2026-11-29 19:30:41 EST and lacks the entries root, tip, gravity and kick
+sa = s.index('<script type="application/json" id="rotor-schema">') + len('<script type="application/json" id="rotor-schema">')
+sb = s.index('</script>', sa)
+recorded = json.loads(s[sa:sb])
+installed_setup = json.load(open(os.path.join(FAN, 'program_setup_2026-11-30_174051.json'), encoding='utf-8'))
+assert recorded['installed'] == '2026-11-29 19:30:41 EST' and installed_setup['installed'] == INSTALLED, recorded['installed']
+assert {e['name'] for e in installed_setup['entries']} - {e['name'] for e in recorded['entries']} == {'root', 'tip', 'gravity', 'kick'}
+text = json.dumps(installed_setup, ensure_ascii=False, separators=(',', ':'))
+assert '</' not in text
+s = s[:sa] + text + s[sb:]
 # the tab and its two graphs: no internal name or superseded term left in their text
 pa, pb = s.index('<section role="tabpanel" id="panel-verify"'), s.index('<section role="tabpanel" id="panel-guide"')
 ga, gb = s.index('// ===================== Figure 2: the expansion as a graph'), s.index('</script>', s.index('// ===================== Figure 1: the structural calculus'))

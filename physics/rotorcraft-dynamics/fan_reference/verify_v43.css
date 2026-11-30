@@ -1,0 +1,10 @@
+/* ---- version 43: Figure 3 draws the program before the closure as hollow triangles, and the leader of DYMORE's
+   model in the ink ---- */
+.ch .mk.hollow.s3, .pt.hollow.s3 { fill: var(--surface); stroke: var(--c3); stroke-width: 1.4; }
+.ch .line.sref { stroke: var(--ink-2); }
+#panel-verify table.vf-terms { min-width: 640px; }
+#panel-verify table.vf-terms th, #panel-verify table.vf-terms td { text-align: left; vertical-align: top; }
+#panel-verify table.vf-terms td:first-child { width: 42%; }
+#panel-verify table.vf-terms .eq { display: block; font-family: var(--serif); font-size: 14px; margin: 2px 0; }
+#panel-verify table.vf-terms .mean { display: block; color: var(--ink-2); }
+#panel-verify table.vf-terms tr.grp td { font-family: var(--sans); font-weight: 600; color: var(--ink-2); padding-top: 14px; }

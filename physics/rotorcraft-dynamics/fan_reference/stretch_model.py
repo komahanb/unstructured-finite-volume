@@ -45,19 +45,23 @@ def equilibrium(Om, b=BEAM, n=4001):
 _EQ = {}
 
 
-def torsion(ratio, alpha=1.0, beta=0.0, stretched=True, b=BEAM, ne=256):
+def torsion(ratio, alpha=1.0, beta=0.0, stretched=True, b=BEAM, ne=256, warping=True):
     """The program's torsion about the stretched equilibrium, the trapeze term scaled by alpha and the propeller moment
-    (m33 - m22) Omega^2 phi^2 by beta: the program's own terms are alpha 1, beta 0; the complete law alpha 1, beta 1."""
+    (m33 - m22) Omega^2 phi^2 by beta: the program's own terms before the closure of aa7592a are alpha 1, beta 0; the
+    complete law, the program's since that closure, alpha 1, beta 1. warping=False removes the warping restraint with
+    its root condition: no E Gamma term, and the slope at the root free."""
     Om = ratio * OMEGA_REF
     L, m = b['L'], b['m']
     if stretched:
         e0, N0 = _EQ.get(Om) or _EQ.setdefault(Om, equilibrium(Om, b))
     else:
         e0, N0 = (lambda s: 0.0), (lambda s: m * Om ** 2 * (L ** 2 - s ** 2) / 2.0)
-    Kt, Mt = assemble(ne, L, [lambda x, N, dN, d2N: (b['GJ'] * (1 + e0(x)) + alpha * N0(x) * Ip / A) * np.outer(dN, dN)
-                              + E * GAMMA * (1 + e0(x)) ** 2 * np.outer(d2N, d2N)
-                              + beta * (b['m33'] - b['m22']) * Om ** 2 * np.outer(N, N),
-                              lambda x, N, dN, d2N: (b['m22'] + b['m33']) * np.outer(N, N)])
+    restraint = GAMMA if warping else 0.0
+    Kt, Mt = (assemble if warping else assemble_free_slope)(
+        ne, L, [lambda x, N, dN, d2N: (b['GJ'] * (1 + e0(x)) + alpha * N0(x) * Ip / A) * np.outer(dN, dN)
+                + E * restraint * (1 + e0(x)) ** 2 * np.outer(d2N, d2N)
+                + beta * (b['m33'] - b['m22']) * Om ** 2 * np.outer(N, N),
+                lambda x, N, dN, d2N: (b['m22'] + b['m33']) * np.outer(N, N)])
     return np.sqrt(np.abs(eigh(Kt, Mt, eigvals_only=True))) / OMEGA_REF
 
 

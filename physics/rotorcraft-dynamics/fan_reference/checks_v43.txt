@@ -1,0 +1,6 @@
+the listed settings against the sweep r10: greatest change 0.0e+00 over 10 modes
+twice the step: greatest change 1.63e-05 over 10 modes
+ten times the initial rates: greatest change 1.59e-04 over 10 modes
+torsion 1 and 2 against the complete-term model, 33 span points: +0.0332% +0.0333%
+torsion 1 and 2 against the complete-term model, 65 span points: +0.0046% +0.0037%
+bending, 65 span points against 33: greatest change 4.21e-05 over 8 modes

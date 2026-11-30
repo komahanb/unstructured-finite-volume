@@ -1,7 +1,7 @@
-installed torsion 1 against DYMORE: 0.1 +1.231%, 1.0 +1.454%, 1.2 +1.543%
-installed torsion 2 against DYMORE: 0.1 +1.395%, 1.0 +3.338%, 1.2 +4.176%
+before    torsion 1 against DYMORE: 0.1 +1.231%, 1.0 +1.454%, 1.2 +1.543%
+before    torsion 2 against DYMORE: 0.1 +1.395%, 1.0 +3.338%, 1.2 +4.176%
 closure   torsion 1 against DYMORE: 0.1 +1.258%, 1.0 +3.903%, 1.2 +4.973%
 closure   torsion 2 against DYMORE: 0.1 +1.398%, 1.0 +3.620%, 1.2 +4.578%
-complete-term model, torsion 1 at 0.1: warping restraint +1.210%, trapeze +0.028%, both +1.239%, propeller moment +0.026% (each the complete model against it without that term; stretch_model.torsion, ne 256)
-complete-term model, torsion 1 at 1.0: warping restraint +1.103%, trapeze +2.661%, both +3.842%, propeller moment +2.415% (each the complete model against it without that term; stretch_model.torsion, ne 256)
-complete-term model, torsion 1 at 1.2: warping restraint +1.062%, trapeze +3.726%, both +4.894%, propeller moment +3.380% (each the complete model against it without that term; stretch_model.torsion, ne 256)
+complete-term model, torsion 1 at 0.1: warping restraint +1.256%, trapeze +0.028%, both +1.286%, propeller moment +0.026% (each the complete model against it without that term)
+complete-term model, torsion 1 at 1.0: warping restraint +1.147%, trapeze +2.661%, both +3.887%, propeller moment +2.415% (each the complete model against it without that term)
+complete-term model, torsion 1 at 1.2: warping restraint +1.105%, trapeze +3.726%, both +4.939%, propeller moment +3.380% (each the complete model against it without that term)

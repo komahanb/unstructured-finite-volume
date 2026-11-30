@@ -1,0 +1,289 @@
+{
+ "placements": {
+  "program": [
+   "stretch",
+   "bending",
+   "twist",
+   "warping",
+   "shear_of_stretch",
+   "tension_slope",
+   "trapeze",
+   "tension_curvature",
+   "translation",
+   "rotary",
+   "polar",
+   "warping_inertia",
+   "coriolis",
+   "gyroscopic",
+   "centrifugal_axis",
+   "softening_m22",
+   "rotary_centrifugal_flap",
+   "rotary_centrifugal_lag",
+   "warping_centrifugal"
+  ],
+  "turned": [
+   "stretch",
+   "bending",
+   "twist",
+   "warping",
+   "shear_of_stretch",
+   "tension_slope",
+   "trapeze",
+   "tension_curvature",
+   "translation",
+   "rotary",
+   "polar",
+   "warping_inertia",
+   "coriolis",
+   "gyroscopic",
+   "total_derivative",
+   "centrifugal_axis",
+   "propeller",
+   "rotary_centrifugal_flap",
+   "warping_centrifugal"
+  ],
+  "timoshenko": [
+   "stretch",
+   "bending",
+   "twist",
+   "warping",
+   "shear",
+   "shear_of_stretch",
+   "tension_slope",
+   "trapeze",
+   "tension_curvature",
+   "translation",
+   "rotary",
+   "polar",
+   "warping_inertia",
+   "coriolis",
+   "gyroscopic",
+   "total_derivative",
+   "centrifugal_axis",
+   "propeller",
+   "rotary_centrifugal_flap",
+   "warping_centrifugal"
+  ]
+ },
+ "terms": {
+  "stretch": {
+   "origin": "material",
+   "euler_bernoulli": "E*c*h*u_x**2*(epsilon + 1)**2/2",
+   "timoshenko": "E*c*h*u_x**2*(epsilon + 1)**2/2",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "bending": {
+   "origin": "material",
+   "euler_bernoulli": "E*c*h*(epsilon + 1)**2*(c**2*v_xx**2 + h**2*w_xx**2)/24",
+   "timoshenko": "E*c*h*(epsilon + 1)**2*(c**2*psi3_x**2 + h**2*psi2_x**2)/24",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "twist": {
+   "origin": "material",
+   "euler_bernoulli": "G*c*h**3*phi_x**2*(epsilon + 2)**2/24",
+   "timoshenko": "G*c*h**3*phi_x**2*(epsilon + 2)**2/24",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "warping": {
+   "origin": "material",
+   "euler_bernoulli": "E*c**3*h**3*phi_xx**2*(epsilon + 1)**2/288",
+   "timoshenko": "E*c**3*h**3*phi_xx**2*(epsilon + 1)**2/288",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "shear": {
+   "origin": "material",
+   "euler_bernoulli": null,
+   "timoshenko": "G*c*h*(epsilon**2*psi2**2 + epsilon**2*psi3**2 + 2*epsilon*psi2**2 + 2*epsilon*psi2*w_x + 2*epsilon*psi3**2 - 2*epsilon*psi3*v_x + psi2**2 + 2*psi2*w_x + psi3**2 - 2*psi3*v_x + v_x**2 + w_x**2)/2",
+   "generated_by": [
+    "timoshenko"
+   ]
+  },
+  "shear_of_stretch": {
+   "origin": "material",
+   "euler_bernoulli": "G*c*epsilon**2*h*(c**2*phi_x**2 + 12*v_x**2 + 12*w_x**2)/24",
+   "timoshenko": "G*c**3*epsilon**2*h*phi_x**2/24",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "tension_slope": {
+   "origin": "tension",
+   "euler_bernoulli": "E*c*epsilon*h*(epsilon + 2)*(u_x**2 + v_x**2 + w_x**2)/4",
+   "timoshenko": "E*c*epsilon*h*(epsilon + 2)*(u_x**2 + v_x**2 + w_x**2)/4",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "trapeze": {
+   "origin": "tension",
+   "euler_bernoulli": "E*c*epsilon*h*phi_x**2*(c**2 + h**2)*(epsilon + 2)/48",
+   "timoshenko": "E*c*epsilon*h*phi_x**2*(c**2 + h**2)*(epsilon + 2)/48",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "tension_curvature": {
+   "origin": "tension",
+   "euler_bernoulli": "E*c*epsilon*h*(epsilon + 2)*(c**2*h**2*phi_xx**2 + 12*c**2*v_xx**2 + 12*h**2*w_xx**2)/576",
+   "timoshenko": "E*c*epsilon*h*(epsilon + 2)*(c**2*h**2*phi_xx**2 + 12*c**2*psi3_x**2 + 12*h**2*psi2_x**2)/576",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "translation": {
+   "origin": "inertia",
+   "euler_bernoulli": "c*h*rho*(u_t**2 + v_t**2 + w_t**2)/2",
+   "timoshenko": "c*h*rho*(u_t**2 + v_t**2 + w_t**2)/2",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "rotary": {
+   "origin": "inertia",
+   "euler_bernoulli": "c*h*rho*(c**2*v_xt**2 + h**2*w_xt**2)/24",
+   "timoshenko": "c*h*rho*(c**2*psi3_t**2 + h**2*psi2_t**2)/24",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "polar": {
+   "origin": "inertia",
+   "euler_bernoulli": "c*h*phi_t**2*rho*(c**2 + h**2)/24",
+   "timoshenko": "c*h*phi_t**2*rho*(c**2 + h**2)/24",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "warping_inertia": {
+   "origin": "inertia",
+   "euler_bernoulli": "c**3*h**3*phi_xt**2*rho/288",
+   "timoshenko": "c**3*h**3*phi_xt**2*rho/288",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "coriolis": {
+   "origin": "coriolis",
+   "euler_bernoulli": "Omega*c*h*rho*(u*v_t - u_t*v)",
+   "timoshenko": "Omega*c*h*rho*(u*v_t - u_t*v)",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "gyroscopic": {
+   "origin": "coriolis",
+   "euler_bernoulli": "-Omega*c*h**3*rho*(phi*w_xt - phi_t*w_x)/12",
+   "timoshenko": "Omega*c*h**3*rho*(phi*psi2_t - phi_t*psi2)/12",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "total_derivative": {
+   "origin": "coriolis",
+   "euler_bernoulli": "Omega*c**3*h*rho*(phi*w_xt + phi_t*w_x)/24",
+   "timoshenko": "-Omega*c**3*h*rho*(phi*psi2_t + phi_t*psi2)/24",
+   "generated_by": [
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "centrifugal_axis": {
+   "origin": "centrifugal",
+   "euler_bernoulli": "Omega**2*c*h*rho*(u**2 + v**2)/2",
+   "timoshenko": "Omega**2*c*h*rho*(u**2 + v**2)/2",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "propeller": {
+   "origin": "centrifugal",
+   "euler_bernoulli": "-Omega**2*c*h*phi**2*rho*(c - h)*(c + h)/24",
+   "timoshenko": "-Omega**2*c*h*phi**2*rho*(c - h)*(c + h)/24",
+   "generated_by": [
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "softening_m22": {
+   "origin": "centrifugal",
+   "euler_bernoulli": "Omega**2*c*h**3*phi**2*rho/24",
+   "timoshenko": null,
+   "generated_by": [
+    "program"
+   ]
+  },
+  "rotary_centrifugal_flap": {
+   "origin": "centrifugal",
+   "euler_bernoulli": "Omega**2*c*h**3*rho*w_x**2/24",
+   "timoshenko": "Omega**2*c*h**3*psi2**2*rho/24",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  },
+  "rotary_centrifugal_lag": {
+   "origin": "centrifugal",
+   "euler_bernoulli": "Omega**2*c**3*h*rho*v_x**2/24",
+   "timoshenko": null,
+   "generated_by": [
+    "program"
+   ]
+  },
+  "warping_centrifugal": {
+   "origin": "centrifugal",
+   "euler_bernoulli": "Omega**2*c**3*h**3*phi_x**2*rho/288",
+   "timoshenko": "Omega**2*c**3*h**3*phi_x**2*rho/288",
+   "generated_by": [
+    "program",
+    "turned",
+    "timoshenko"
+   ]
+  }
+ },
+ "turned_less_program": {
+  "material": "0",
+  "tension": "0",
+  "inertia": "0",
+  "coriolis": "Omega*c**3*h*rho*(phi*w_xt + phi_t*w_x)/24",
+  "centrifugal": "-Omega**2*c**3*h*rho*(phi**2 + v_x**2)/24"
+ }
+}

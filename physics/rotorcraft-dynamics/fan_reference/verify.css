@@ -1,0 +1,47 @@
+/* ---- the Verification tab: a note on one study, its findings in boxes, its method collapsed at the end ---- */
+#panel-verify .vf-kicker { font-family: var(--sans); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 26px 0 4px; }
+#panel-verify h2.section-title { padding-top: 6px; }
+#panel-verify .vf-lede { font-size: 1.08rem; line-height: 1.6; color: var(--ink-2); border-left: 3px solid var(--accent); padding: 2px 0 2px 16px; margin: 18px 0 22px; max-width: 46rem; }
+#panel-verify .vf-meta { font-family: var(--sans); font-size: 13px; color: var(--muted); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 8px 0; margin: 0 0 8px; }
+#panel-verify .vf-meta code, #panel-verify .vf-src { font-family: var(--mono); font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+#panel-verify h3.vf-h { font-family: var(--display, var(--sans)); font-size: 19px; font-weight: 600; margin: 34px 0 10px; padding-top: 12px; border-top: 1px solid var(--rule); }
+#panel-verify p.body { max-width: 46rem; }
+#panel-verify .vf-find { border-left: 3px solid var(--ink-2); padding: 2px 0 2px 14px; margin: 18px 0; max-width: 46rem; }
+#panel-verify .vf-find > b:first-child { display: block; font-family: var(--sans); font-size: 15px; margin-bottom: 3px; color: var(--ink); }
+#panel-verify .vf-find.good { border-left-color: var(--good); }
+#panel-verify .vf-find.bad { border-left-color: var(--bad); }
+#panel-verify .vf-find.note { border-left-color: var(--accent); }
+#panel-verify .vf-find p { margin: 0.25rem 0; }
+#panel-verify .vf-pill { font-family: var(--sans); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; border: 1px solid currentColor; border-radius: 999px; padding: 1px 8px; white-space: nowrap; vertical-align: 1px; }
+#panel-verify .vf-pill.good { color: var(--good); } #panel-verify .vf-pill.bad { color: var(--bad); } #panel-verify .vf-pill.warn { color: var(--warn); }
+#panel-verify ul.vf-open { padding-left: 1.2rem; max-width: 46rem; } #panel-verify ul.vf-open li { margin: 0.45rem 0; }
+#panel-verify details.vf-method { margin: 34px 0 10px; border-top: 1px solid var(--rule); padding-top: 12px; }
+#panel-verify details.vf-method > summary { font-family: var(--sans); font-weight: 600; font-size: 16px; cursor: pointer; color: var(--ink); }
+#panel-verify details.vf-method h4 { font-family: var(--sans); font-size: 14px; font-weight: 600; margin: 18px 0 4px; }
+#panel-verify table.vf-t { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; margin: 8px 0; }
+#panel-verify table.vf-t th, #panel-verify table.vf-t td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--rule); }
+#panel-verify table.vf-t th { font-family: var(--sans); font-weight: 600; color: var(--ink-2); }
+#panel-verify table.vf-t td:first-child, #panel-verify table.vf-t th:first-child { text-align: left; }
+#panel-verify table.vf-t td.l { text-align: left; }
+#panel-verify .vf-eq { font-family: var(--serif); font-size: 1.02rem; margin: 10px 0 10px 18px; overflow-x: auto; }
+/* the fan plot's own marks: DYMORE neutral and hollow, the lines of n per revolution recessive */
+.ch .fan-ref circle, .fan-refpt { fill: none; stroke: var(--ink-2); stroke-width: 1.3; }
+.ch .fan-rev line { stroke: var(--grid); stroke-width: 1; }
+.ch .fan-rev text { fill: var(--muted); }
+.fan-revkey { stroke: var(--muted); stroke-width: 1; }
+.ch .line.thin { stroke-width: 1.2; }
+.ch .line.dash { stroke-dasharray: 6 4; }
+.line.dot, .ch .line.dot { stroke-dasharray: 1.5 3.5; stroke-width: 1.6; }
+.ch .mk.s1 { fill: var(--c1); } .ch .mk.s2 { fill: var(--c2); } .ch .mk.s3 { fill: var(--c3); }
+.ch .mk { stroke: var(--surface); stroke-width: 1.2; }
+.ch .zero { stroke: var(--ink-2); stroke-width: 1; }
+.ch .band { fill: var(--grid); opacity: 0.55; }
+#panel-verify .tip table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 4px; }
+#panel-verify .tip td, #panel-verify .tip th { padding: 1px 6px; text-align: right; }
+#panel-verify .tip td:nth-child(2), #panel-verify .tip th:nth-child(2) { text-align: left; }
+#panel-verify .tip .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: 0; }
+#panel-verify .vf-tabs { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; margin: 4px 0 8px; }
+#panel-verify .vf-tabs button { font: 600 12px var(--sans); color: var(--ink-2); background: transparent; border: 0; padding: 5px 11px; cursor: pointer; }
+#panel-verify .vf-tabs button + button { border-left: 1px solid var(--rule); }
+#panel-verify .vf-tabs button[aria-pressed="true"] { background: var(--bg); color: var(--ink); }
+.ch .vf-halo { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }

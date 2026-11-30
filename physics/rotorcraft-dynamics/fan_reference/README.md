@@ -28,6 +28,15 @@ python3 -I from any directory.
   its paths are those of the scratchpad run, to be edited before a rerun.
 - check_fix.py, compare_records.py, make_setup.py: checks of the records and the setups of the sweep.
 
+## The page
+
+- build_v42.py: version 42 of the rotorcraft page (artifact 66hxo7cbsbL6m3eXBFrhYY) from version 41's source, the
+  Verification tab filled from fan.json and the check runs, and the blade-element case of the Results tab from the
+  service run 20261130-004612-59553a. `python3 -I build_v42.py <v41.html> <fan.json> <out.html>`; version 41 is in
+  the artifact's history. verify_panel.html, verify.js and verify.css are the tab's sources; integrate_post.py adds
+  the stress, loads and pitch views of the Results tab; make_shot.py makes a test copy of a page for headless Chrome.
+  Two local names of build_v42.py were renamed for the vocabulary check, its syntax tree otherwise unchanged.
+
 ## Data
 
 - setups/: the setups of the sweep.

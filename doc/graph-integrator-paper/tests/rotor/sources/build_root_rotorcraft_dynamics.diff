@@ -1,0 +1,62 @@
+--- a/physics/rotorcraft-dynamics/rotorcraft_dynamics.f90 (7d65427)
++++ b/physics/rotorcraft-dynamics/rotorcraft_dynamics.f90 (build_root)
+@@ -673,7 +673,7 @@
+   real(dp), parameter :: air_density = 1.225_dp
+   ! gravity along -z, and the rate the flexible blades are given at the
+   ! first instant, zero for their equilibrium
+-  real(dp) :: gravity, perturbation
++  real(dp) :: gravity, kick
+ 
+   ! the air of the blade element: its pitch at three quarters of the
+   ! radius and its twist in degrees, the slope of the lift, the drag
+@@ -1026,7 +1026,7 @@
+   tip           = setup % number('tip')
+   if (.not. tip > root) error stop 'rotorcraft_dynamics: the tip lies beyond the root; tip > root'
+   gravity       = setup % number('gravity')
+-  perturbation  = setup % number('kick')
++  kick          = setup % number('kick')
+ 
+   ! the march's intervals, each after the one before it, and its start;
+   ! revolutions counts the revolutions of them all
+@@ -1345,7 +1345,7 @@
+     type(elastic_hypothesis)    :: hypotheses(4)
+     type(continuous_field)      :: section
+     type(continuous_field)      :: radius, rbar, pitch_at, sigma, inflow, attack, dynamic, lift_per, drag_per, lag_per
+-    type(continuous_field)      :: chord_axis(3), rise, perturbed_rate
++    type(continuous_field)      :: chord_axis(3), rise, kicked
+     type(continuous_field), allocatable :: rates(:)
+     type(rigid_body)            :: cap_on_blade
+     logical                     :: pulled_cap
+@@ -1622,10 +1622,10 @@
+        ! displacement and of a beam's twist, which vanish with their
+        ! slopes at the clamped root; none without a kick
+        if (allocated(rates)) deallocate(rates)
+-       if (perturbation > 0.0_dp) then
+-          perturbed_rate = (perturbation / (tip - root)**2) * x(s) * x(s)
+-          rates          = [(perturbed_rate, j = 1, size(elastic_blades(k) % unknowns))]
+-          if (size(rates) == 4) rates(4) = (1.0_dp / chord) * perturbed_rate
++       if (kick > 0.0_dp) then
++          kicked = (kick / (tip - root)**2) * x(s) * x(s)
++          rates  = [(kicked, j = 1, size(elastic_blades(k) % unknowns))]
++          if (size(rates) == 4) rates(4) = (1.0_dp / chord) * kicked
+        end if
+        if (pulled_cap) then
+           call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
+@@ -2263,7 +2263,7 @@
+     do s = 1, nf
+        if (blade_element) call loads_record(s, loads(s), solutions(1 + s), name, design)
+        call stress_record(s, sections(s), solutions(1 + s), name, design)
+-       if (perturbation > 0.0_dp) call ringing_record(s, solutions(1 + s), name, design)
++       if (kick > 0.0_dp) call ringing_record(s, solutions(1 + s), name, design)
+     end do
+ 
+     ! The monitored quantities (rotorcraft_monitors), fields of the
+@@ -3080,7 +3080,7 @@
+     call ring % put('laws', trim(merge('generated', 'written  ', generated)))
+     call ring % put('stored', trim(merge('coefficients', 'values      ', trim(methods(k)) == 'isogeometric')))
+     call ring % put('speed', speed)
+-    call ring % put('kick', perturbation)
++    call ring % put('kick', kick)
+     call ring % put('root', root)
+     call ring % put('tip', tip)
+     call ring % put('chord', chord)

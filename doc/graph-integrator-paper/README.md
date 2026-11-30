@@ -9,7 +9,8 @@ on 30 November 2026.
   der Pol control and the rotor blade under the loads of the air) and section11.html (the spacecraft's burn), the
   sources of its last two sections; fill.json, assemble.py and assemble11.py (python3 -I assemble.py <dir with
   gp/...>; written for the scratchpad layout), finish_005.py (the 0.005 kg/W run against the stress-blind reference
-  at the program's thickness) and final_fill.py. The earlier versions are in the artifact's history.
+  at the program's thickness) and final_fill.py. index.v15.html is the source of record: the scratchpad's gp/, which
+  assemble.py read, is not stored, and the earlier versions are in the artifact's history.
 - figs/: vdp_svg.py (Figure 1, from two van_der_pol_studies.jsonl of tests/vdp), planform_svg.py and
   planform_specs.json (Figure 2), burn_svg.py and burn.svg (the burn, from tests/sat). figs/rotor and figs/sat: the
   extraction scripts, the post-processed records (rotor_post.json, section.json, weight.json, weight_runs.json,
@@ -29,7 +30,8 @@ on 30 November 2026.
     binary).
   - rotor/*: blade element on both binaries, uniform 1 and 2 cm, 64 strips, the capped chord run, the power-ruling
     chord run; service_aero_rate_0.005 and service_aero_rate_0.05; info_005.json; B_* (the blade element, the
-    capped run and the 0.05 optimum on the rebuilt binary); steps (the step study).
+    capped run and the 0.05 optimum on the rebuilt binary); steps (the step study); sources (the rotor sources of
+    the binaries, as diffs against commits, and sources.txt, which maps each binary to its runs).
   - rotor/weight: the mass a watt costs and the density, read by figs/rotor/rotor_weight_runs.py.
   - rotor/pitch: the blade element reading the cap's pitch through the swashplate (28 November): summary.txt, the
     chains, the setups and multibody_host_pullback.diff. Its records are not stored, save those of the two runs

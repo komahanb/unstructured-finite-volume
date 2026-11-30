@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Headset Viewer</title>
+<!--
+  A time series of paraview drawings in a headset, by WebXR in its browser.
+
+  The page reads the manifest that series_to_gltf.py writes beside its frames, ?series=<directory>/series.json
+  (series.json beside the page when none is named), and plays the frames in the room: the drawing scaled to
+  60 cm, at the height of a table a metre in front of the viewer, its z axis up. &field=<name> opens on that
+  field; otherwise on the first field other than the cells' volume.
+
+  On the desktop the drawing turns by the mouse. In the headset:
+     right trigger         play or pause
+     left trigger          the next field
+     either grip, pressed  the drawing follows the hand until the grip is released
+     right stick, across   a frame back or forward, paused; slower or faster, playing
+     right stick, along    the drawing larger or smaller
+
+  WebXR opens in a secure context alone: https, or http://localhost. serve.py serves the page on localhost and
+  forwards the headset's localhost to it over USB (adb reverse), so that no certificate is needed.
+-->
+<style>
+:root {
+  --bg: #f6f6f4; --surface: #ffffff; --ink: #1d1f23; --muted: #5d636d; --line: #d9dbdf; --accent: #2f6db5;
+  --scene: #e9eaec;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171b; --surface: #1d2025; --ink: #e8e9ec; --muted: #a0a6b0; --line: #343840; --accent: #7fb0ec;
+    --scene: #101215;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171b; --surface: #1d2025; --ink: #e8e9ec; --muted: #a0a6b0; --line: #343840; --accent: #7fb0ec;
+  --scene: #101215;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+       display: flex; flex-direction: column; }
+header { padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--surface);
+         display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+header .source { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-left: auto; }
+label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+select, button, input[type=range] { font: inherit; font-size: 13px; }
+select, button { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px;
+                 padding: 5px 10px; min-height: 32px; }
+button { cursor: pointer; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.xr { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+button.xr:disabled { background: var(--surface); color: var(--muted); border-color: var(--line); cursor: default; }
+input[type=range] { width: min(240px, 40vw); accent-color: var(--accent); }
+main { position: relative; flex: 1; min-height: 320px; background: var(--scene); }
+main canvas { display: block; width: 100%; height: 100%; }
+.note { position: absolute; left: 16px; bottom: 12px; right: 16px; color: var(--muted); font-size: 13px; pointer-events: none; }
+.legend { position: absolute; right: 16px; top: 12px; background: var(--surface); border: 1px solid var(--line);
+          border-radius: 8px; padding: 8px 10px; font-size: 12px; min-width: 160px; }
+.legend .bar { height: 10px; border-radius: 3px; margin: 6px 0 2px; }
+.legend .ends { display: flex; justify-content: space-between; color: var(--muted); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Headset viewer</h1>
+  <span class="source" id="source">loading the manifest…</span>
+  <div class="controls">
+    <label>Field <select id="field"></select></label>
+    <button id="play" type="button">Play</button>
+    <label>Frame <input id="frame" type="range" min="0" max="0" value="0"></label>
+    <span id="time" class="source"></span>
+    <button id="xr" class="xr" type="button" disabled>VR unavailable</button>
+  </div>
+</header>
+<main id="stage">
+  <div class="legend" id="legend" hidden><div id="legend-name"></div><div class="bar" id="legend-bar"></div>
+    <div class="ends"><span id="legend-lo"></span><span id="legend-hi"></span></div></div>
+  <p class="note" id="note"></p>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function () {
+  'use strict';
+  const T = THREE, byId = id => document.getElementById(id);
+  const note = text => { byId('note').textContent = text; };
+
+  // ---- the series ----
+  const manifestUrl = new URLSearchParams(location.search).get('series') || 'series.json';
+  const base = new URL(manifestUrl, location.href);
+  const st = { m: null, frames: [], k: 0, field: 0, playing: false, fps: 12, clock: 0, loaded: 0 };
+
+  // ---- the scene: the room in metres, y up ----
+  const host = byId('stage');
+  const renderer = new T.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.xr.enabled = true;
+  renderer.xr.setReferenceSpaceType('local-floor');
+  host.prepend(renderer.domElement);
+  const scene = new T.Scene();
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  scene.background = new T.Color(css('--scene') || '#101215');
+  scene.add(new T.HemisphereLight(0xffffff, 0x8090a0, 0.55));
+  const sun = new T.DirectionalLight(0xffffff, 0.5);
+  sun.position.set(1.5, 3, 2);
+  scene.add(sun);
+
+  // the stage, where the viewer finds the drawing: a metre in front, at the height of a table
+  const HOME = new T.Vector3(0, 1.0, -1.0), SIZE = 0.6;
+  const stage = new T.Group();
+  stage.position.copy(HOME);
+  scene.add(stage);
+  // the drawing in its own coordinates: z up turned to the room's y up, scaled and centred by the manifest
+  const drawing = new T.Group();
+  drawing.rotation.x = -Math.PI / 2;
+  stage.add(drawing);
+  const material = new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.6, metalness: 0.05,
+                                                 side: T.DoubleSide });
+  const mesh = new T.Mesh(new T.BufferGeometry(), material);
+  drawing.add(mesh);
+
+  const camera = new T.PerspectiveCamera(50, 1, 0.01, 100);
+  camera.position.set(0.75, 1.55, -0.05);
+  const controls = new T.OrbitControls(camera, renderer.domElement);
+  controls.target.copy(HOME);
+  controls.update();
+
+  function resize() {
+    const w = host.clientWidth, h = host.clientHeight;
+    if (!w || !h || renderer.xr.isPresenting) return;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(host);
+
+  // ---- the label in the room: the field, the instant, the state of the play ----
+  const labelCanvas = document.createElement('canvas');
+  labelCanvas.width = 1024; labelCanvas.height = 128;
+  const labelTexture = new T.CanvasTexture(labelCanvas);
+  const label = new T.Mesh(new T.PlaneGeometry(0.8, 0.1), new T.MeshBasicMaterial({ map: labelTexture, transparent: true }));
+  label.position.set(0, 0.5, 0);
+  stage.add(label);
+  function writeLabel() {
+    const g = labelCanvas.getContext('2d'), f = field();
+    g.clearRect(0, 0, 1024, 128);
+    g.fillStyle = 'rgba(16,18,21,0.78)';
+    g.fillRect(0, 0, 1024, 128);
+    g.fillStyle = '#e8e9ec';
+    g.font = '600 44px system-ui, sans-serif';
+    g.fillText(f ? f.name + (f.components > 1 ? ' (magnitude)' : '') : 'no field', 28, 56);
+    g.font = '36px system-ui, sans-serif';
+    g.fillStyle = '#a0a6b0';
+    const n = st.m ? st.m.frames.length : 0, t = st.m && n ? st.m.frames[st.k].time : 0;
+    g.fillText('t = ' + sig(t, 5) + '   frame ' + (st.k + 1) + ' of ' + n + (st.loaded < n ? ' (' + st.loaded + ' loaded)' : '') +
+               (st.playing ? '   playing' : '   paused'), 28, 104);
+    labelTexture.needsUpdate = true;
+  }
+  const sig = (x, p) => (x === 0 ? '0' : Math.abs(x) >= 1e-3 && Math.abs(x) < 1e5 ? String(+x.toPrecision(p)) : x.toExponential(p - 1));
+
+  // ---- the colours: diverging through grey about zero for a signed field, sequential otherwise ----
+  const DIVERGING = [[0.13, 0.40, 0.67], [0.40, 0.66, 0.81], [0.82, 0.82, 0.82], [0.94, 0.54, 0.38], [0.70, 0.09, 0.17]];
+  const SEQUENTIAL = [[0.27, 0.00, 0.33], [0.23, 0.32, 0.55], [0.13, 0.57, 0.55], [0.37, 0.79, 0.38], [0.99, 0.91, 0.14]];
+  function field() { return st.m && st.m.fields.length ? st.m.fields[st.field] : null; }
+  function scaleOf(f) {
+    if (f.min < 0 && f.max > 0 && f.components === 1) { const a = Math.max(-f.min, f.max); return { map: DIVERGING, lo: -a, hi: a }; }
+    return { map: SEQUENTIAL, lo: f.min, hi: f.max > f.min ? f.max : f.min + 1 };
+  }
+  function at(map, s) {
+    const x = Math.min(1, Math.max(0, s)) * (map.length - 1), i = Math.min(map.length - 2, Math.floor(x)), u = x - i;
+    return map[i].map((c, k) => c + (map[i + 1][k] - c) * u);
+  }
+  function paint(g) {
+    const f = field(), key = f ? f.attribute : '';
+    if (g.userData.painted === key) return;
+    const n = g.attributes.position.count;
+    let col = g.attributes.color;
+    if (!col) { col = new T.BufferAttribute(new Float32Array(3 * n), 3); g.setAttribute('color', col); }
+    const a = f ? g.attributes[f.attribute.toLowerCase()] || g.attributes[f.attribute] : null;
+    const s = f ? scaleOf(f) : null;
+    for (let i = 0; i < n; i++) {
+      let rgb = [0.7, 0.7, 0.72];
+      if (a) {
+        let v = a.getX(i);
+        if (a.itemSize > 1) { v = 0; for (let c = 0; c < a.itemSize; c++) v += a.array[a.itemSize * i + c] ** 2; v = Math.sqrt(v); }
+        rgb = at(s.map, (v - s.lo) / (s.hi - s.lo));
+      }
+      col.setXYZ(i, rgb[0], rgb[1], rgb[2]);
+    }
+    col.needsUpdate = true;
+    g.userData.painted = key;
+  }
+  function legend() {
+    const f = field();
+    byId('legend').hidden = !f;
+    if (!f) return;
+    const s = scaleOf(f);
+    byId('legend-name').textContent = f.name + (f.components > 1 ? ' (magnitude)' : '') + ', over every instant';
+    byId('legend-bar').style.background = 'linear-gradient(to right,' +
+      s.map.map(c => 'rgb(' + c.map(x => Math.round(255 * x)).join(',') + ')').join(',') + ')';
+    byId('legend-lo').textContent = sig(s.lo, 4);
+    byId('legend-hi').textContent = sig(s.hi, 4);
+  }
+
+  // ---- showing a frame ----
+  function show(k) {
+    if (!st.m) return;
+    const n = st.m.frames.length;
+    st.k = ((k % n) + n) % n;
+    const g = st.frames[st.k];
+    if (g) { paint(g); mesh.geometry = g; }
+    byId('frame').value = st.k;
+    byId('time').textContent = 't = ' + sig(st.m.frames[st.k].time, 5);
+    writeLabel();
+  }
+  function setField(i) {
+    if (!st.m || !st.m.fields.length) return;
+    st.field = ((i % st.m.fields.length) + st.m.fields.length) % st.m.fields.length;
+    byId('field').value = st.field;
+    legend();
+    show(st.k);
+  }
+  function setPlaying(p) {
+    st.playing = p;
+    byId('play').textContent = p ? 'Pause' : 'Play';
+    writeLabel();
+  }
+
+  // ---- loading: the manifest, then the frames in order, in the background ----
+  fetch(base).then(r => { if (!r.ok) throw new Error(r.status + ' ' + r.statusText); return r.json(); }).then(m => {
+    st.m = m;
+    byId('source').textContent = m.source + ': ' + m.frames.length + ' frames, at most ' + m.triangles_most + ' triangles a frame' +
+      Object.entries(m.undrawn || {}).map(([k, n]) => '; ' + n + ' ' + k + ' cells not drawn').join('');
+    const sel = byId('field');
+    m.fields.forEach((f, i) => { const o = document.createElement('option'); o.value = i; o.textContent = f.name; sel.appendChild(o); });
+    byId('frame').max = m.frames.length - 1;
+    // SIZE across the drawing's largest extent, its centre at the stage
+    const lo = new T.Vector3(...m.bounds.min), hi = new T.Vector3(...m.bounds.max), size = hi.clone().sub(lo);
+    const s = SIZE / Math.max(size.x, size.y, size.z, 1e-12), c = lo.clone().add(hi).multiplyScalar(0.5);
+    drawing.scale.setScalar(s);
+    mesh.position.copy(c).multiplyScalar(-1);
+    const asked = new URLSearchParams(location.search).get('field');
+    const first = m.fields.findIndex(f => (asked ? f.name === asked : f.name !== 'volume'));
+    setField(Math.max(0, first));
+    const loader = new T.GLTFLoader();
+    const next = k => {
+      if (k >= m.frames.length) { note(''); writeLabel(); return; }
+      loader.load(new URL(m.frames[k].file, base).href, gltf => {
+        let g = null;
+        gltf.scene.traverse(o => { if (!g && o.isMesh) g = o.geometry; });
+        st.frames[k] = g;
+        st.loaded = k + 1;
+        if (k === st.k || k === 0) show(st.k);
+        else if (k % 10 === 0) writeLabel();
+        note('Loaded ' + (k + 1) + ' of ' + m.frames.length + ' frames.');
+        next(k + 1);
+      }, undefined, e => note('Frame ' + m.frames[k].file + ' did not load: ' + (e.message || e)));
+    };
+    next(0);
+  }).catch(e => {
+    byId('source').textContent = 'no series';
+    note('The manifest ' + base.href + ' did not load (' + e.message + '). Name it with ?series=<directory>/series.json.');
+  });
+
+  // ---- the desktop's controls ----
+  byId('field').onchange = e => setField(+e.target.value);
+  byId('play').onclick = () => setPlaying(!st.playing);
+  byId('frame').oninput = e => { setPlaying(false); show(+e.target.value); };
+
+  // ---- entering the headset ----
+  const xrButton = byId('xr');
+  let session = null;
+  if (!window.isSecureContext) {
+    xrButton.textContent = 'VR needs https or localhost';
+  } else if (!navigator.xr) {
+    xrButton.textContent = 'VR unavailable here';
+  } else {
+    navigator.xr.isSessionSupported('immersive-vr').then(ok => {
+      if (!ok) { xrButton.textContent = 'VR unavailable here'; return; }
+      xrButton.disabled = false;
+      xrButton.textContent = 'Enter VR';
+    });
+  }
+  xrButton.onclick = () => {
+    if (session) { session.end(); return; }
+    navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] }).then(s => {
+      session = s;
+      s.addEventListener('end', () => { session = null; xrButton.textContent = 'Enter VR'; controls.enabled = true; resize(); });
+      controls.enabled = false;
+      xrButton.textContent = 'Exit VR';
+      return renderer.xr.setSession(s);
+    }).catch(e => note('The headset did not start: ' + e.message));
+  };
+
+  // ---- the hands: each controller a short ray, its trigger and its grip ----
+  const hands = [0, 1].map(i => {
+    const c = renderer.xr.getController(i);
+    const ray = new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(0, 0, 0), new T.Vector3(0, 0, -0.25)]),
+                           new T.LineBasicMaterial({ color: 0x9fb8d8 }));
+    c.add(ray);
+    c.userData.hand = '';
+    c.addEventListener('connected', e => { c.userData.hand = e.data.handedness; c.userData.source = e.data; });
+    c.addEventListener('disconnected', () => { c.userData.hand = ''; c.userData.source = null; });
+    c.addEventListener('selectstart', () => {
+      if (c.userData.hand === 'left') setField(st.field + 1);
+      else setPlaying(!st.playing);
+    });
+    // the drawing follows the hand while the grip is pressed, and remains where the hand releases it
+    c.addEventListener('squeezestart', () => { if (stage.parent === scene) c.attach(stage); });
+    c.addEventListener('squeezeend', () => { if (stage.parent === c) scene.attach(stage); });
+    scene.add(c);
+    return c;
+  });
+
+  // ---- the loop: every frame of the display, as the headset requires ----
+  let last = performance.now(), stepWait = 0;
+  renderer.setAnimationLoop(now => {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    // the right stick: across, frames or speed; along, the size
+    hands.forEach(c => {
+      const g = c.userData.source && c.userData.source.gamepad;
+      if (!g || c.userData.hand !== 'right' || g.axes.length < 4) return;
+      const x = g.axes[2], y = g.axes[3];
+      if (Math.abs(y) > 0.2) stage.scale.multiplyScalar(Math.exp(-0.8 * y * dt));
+      if (Math.abs(x) > 0.5) {
+        if (st.playing) st.fps = Math.min(60, Math.max(1, st.fps * Math.exp(1.2 * x * dt)));
+        else if ((stepWait -= dt) <= 0) { show(st.k + Math.sign(x)); stepWait = 0.18; }
+      } else stepWait = 0;
+    });
+    if (st.playing && st.m && st.loaded) {
+      st.clock += dt * st.fps;
+      if (st.clock >= 1) {
+        const steps = Math.floor(st.clock);
+        st.clock -= steps;
+        // play within the frames loaded, from the first again at the end
+        let k = st.k + steps;
+        if (k >= st.loaded) k = st.loaded < st.m.frames.length ? st.loaded - 1 : k % st.m.frames.length;
+        show(k);
+      }
+    }
+    renderer.render(scene, camera);
+  });
+})();
+</script>
+</body>
+</html>

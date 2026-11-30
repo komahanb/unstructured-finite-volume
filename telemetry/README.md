@@ -124,3 +124,11 @@ and of `engineering/` use it, and it uses neither: a program compiles
   it was at the page's publication, and its results from the records.
   `rotorcraft_dynamics.html` and `van_der_pol_studies.html` are the
   pages as published.
+
+## The headset
+
+`headset/` plays a program's drawings, the `.vtu` files of
+`view_paraview_writer`, in a headset's browser by WebXR: a converter to
+glTF frames, a page and a server on localhost forwarded over USB. It
+reads the drawings alone, and neither the service nor the programs. See
+`headset/README.md`.

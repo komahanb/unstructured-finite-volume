@@ -1111,8 +1111,10 @@ contains
   !
   ! At the root, where the program states its conditions, the part's
   ! clamp is zero at each level, its fields, their rates and their
-  ! accelerations; it begins at rest in the body's axes, and its
-  ! estimate is zero.
+  ! accelerations; it begins at rest in the body's axes, or with the
+  ! rates of its fields a caller passes as initial_rates, one for each
+  ! unknown in its order, each zero with its clamp at the root, and
+  ! its estimate is zero.
   !
   ! On a manifold of its own, of the body's time, the part reads the
   ! body by pullbacks of its coordinates, their velocities and their
@@ -1132,7 +1134,7 @@ contains
   ! and each unknown is pulled back once.
   !===================================================================!
 
-  subroutine elastic(this, omega, body, b, root, axes, host_pullback)
+  subroutine elastic(this, omega, body, b, root, axes, host_pullback, initial_rates)
 
     class(mechanism)         , intent(inout)        :: this
     type(continuous_manifold), intent(inout)        :: omega
@@ -1140,6 +1142,7 @@ contains
     type(rigid_body)         , intent(in)           :: b
     real(dp)                 , intent(in)           :: root(3), axes(3,3)
     type(rigid_body)         , intent(in), optional :: host_pullback
+    type(continuous_field)   , intent(in), optional :: initial_rates(:)
 
     type(elastic_part) :: part
     type(mechanism) :: frame
@@ -1274,14 +1277,24 @@ contains
     ! at the first instant at rest in the body's axes and not
     ! accelerated there, so that its law of motion gives its
     ! equilibrium in the turning body, stretched and bent by the
-    ! turning and by gravity; its clamp zero at the root at each level,
-    ! the fields, their rates and their accelerations; the estimate
-    ! zero, and that of each pullback the body's estimate on the time
-    ! of the part's manifold, at every point of its space as at the
-    ! first, where the pullback is the body's unknown
-    do k = 1, n
-       this % initial = [this % initial, body % unknowns(k) % derivative([frame % t])]
-    end do
+    ! turning and by gravity, or with initial_rates, moving at them and
+    ! not accelerated, so that it rings about that equilibrium; its clamp
+    ! zero at the root at each level, the fields, their rates and their
+    ! accelerations; the estimate zero, and that of each pullback the
+    ! body's estimate on the time of the part's manifold, at every
+    ! point of its space as at the first, where the pullback is the
+    ! body's unknown
+    if (present(initial_rates)) then
+       if (size(initial_rates) /= n) error stop 'multibody_dynamics: an elastic part''s initial rates are one &
+            &for each unknown'
+       do k = 1, n
+          this % initial = [this % initial, body % unknowns(k) % derivative([frame % t]) - initial_rates(k)]
+       end do
+    else
+       do k = 1, n
+          this % initial = [this % initial, body % unknowns(k) % derivative([frame % t])]
+       end do
+    end if
     do k = 1, n
        this % initial = [this % initial, body % unknowns(k) % derivative([frame % t, frame % t])]
     end do

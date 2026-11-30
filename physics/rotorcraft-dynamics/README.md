@@ -116,15 +116,18 @@ where `setup.txt` states the same setup, an entry a line,
 | blades | `chord_cells` | of a plate's or a solid's chord | 2 |
 | blades | `thickness_cells` | of a solid's thickness | 1 |
 | blades | `thickness` | a list of thicknesses, each above zero: the first for a rigid blade and a solid; the k-th begins strip k of every beam and plate, a strip beyond the list at 2 cm | 2 cm |
+| blades | `root`, `tip` | the radii of the blades' root, where each flexible blade is clamped to its cap, and of their tip, in m; `root = 0` clamps each blade at the shaft, as the rotating beams of the benchmarks | 0.44, 2.0 (HART-II) |
 | scenarios | `speed` | the hub's rate of turning, in rad/s; the bodies the table turns with the shaft start at it | 109.12 |
 | scenarios | `rod_rate` | the rate of the push rods' sine over the hub's | 0.25 |
 | scenarios | `collective`, `longitudinal`, `lateral`, `custom` | `yes` marches the scenario, each on manifolds of its own, in this order; the first states the mass to optimize; one at least | `yes`, `no`, `no`, `no` |
 | scenarios | `rod_amplitude` | with `custom`, the push rods' three amplitudes at 90, 180 and 270 degrees, in m | 0.05 each |
+| scenarios | `gravity` | the acceleration of gravity along -z, in m/s^2; 0 for the turning blades alone | 9.81 |
 | march | `intervals` | the intervals of the march in turn, a row each, as many as the march has: its scheme (`bdf`, `adams` or `dirk`), the scheme's order (bdf and adams 1 to 6, dirk 2 to 4), its revolutions of the hub and its steps a revolution, each after the one before it; on a command line `intervals=bdf 2 1 12, dirk 3 1 24` | `bdf 2 1 360` |
 | march | `start` | the instants near t = 0 whose history is shorter than their scheme reads: `lower_orders`, the scheme at the order the history admits; `dirk`, a DIRK of the scheme's order, at least two | `lower_orders` |
 | march | `blocks` | `steps`, each step a block solved alone; `revolutions`, each revolution a block, its instants divided among the images where there are several and the blades are rigid | `steps` |
+| march | `kick` | the rate given the flexible blades at the first instant, in m/s: `kick (x/L)^2` along each axis of a blade and `(kick/c)(x/L)^2` in rad/s of a beam's twist, x from the root, L the span and c the root's chord; 0, each blade starts at rest at its equilibrium in the turning cap; above 0 the blades ring about it and the run writes `rotorcraft_ringing.jsonl` | 0 |
 | material | `density`, `modulus`, `poisson` | of the blades, in kg/m^3 and Pa; a rigid blade's mass reads the density | 2500, 70e9, 0.3 |
-| solver | `newton_tolerance`, `newton_chord`, `newton_order` | Newton's tolerance on each block, its chord method, and the order of the Halley-Chebyshev family, above one refused with the chord method | 1e-13, `yes`, 1 |
+| solver | `newton_tolerance`, `newton_chord`, `newton_order` | Newton's tolerance on each block, its chord method, and the order of its corrections (1, Newton's method; 2, Chebyshev's), above one refused with the chord method | 1e-13, `yes`, 1 |
 | solver | `continued`, `equilibrated`, `singular_tolerance`, `block_triangular` | with blocks of steps: a block started from the history's Taylor extrapolation; the dense LU's rows and columns scaled (`flexible`, where a blade is flexible, `yes` or `no`), its least pivot and its block triangular form | `yes`, `flexible`, spacing(1.0), `no` |
 | solver | `newton_explicit`, `gmres_restart`, `gmres_tolerance` | with blocks of revolutions: the jacobian stored as a matrix, and GMRES's restart and tolerance | `yes`, 60, 1e-10 |
 | functions | `yield` | the yield stress, in Pa | 350e6 |
@@ -164,6 +167,20 @@ scenario and, where designs are compared, `initial` or `optimized`:
 | `body` | one a body: at every instant the displacement `u` of its centre, its velocity `v` and its acceleration `a`, in the ground's axes; its Euler parameters `e`, eta then eps; its angular velocity `w` and its rate `dw`, in its own axes; its kinetic and potential energies `T` and `V`; where the solution is a Lagrangian's, `motion_multiplier`, the multiplier of each of its motion's seven rows, its adjoint; and where the design is expanded, `u_along_<d>` and `e_along_<d>` along each design coordinate |
 | `joint` | one a joint: at every instant its force `f` on its first body, in the ground's axes, its rate of work `P`, -lambda dc/dt summed over its conditions that read time explicitly, and the reaction `l` of each condition |
 | `field` | one a flexible blade: its azimuth, model, method and degree, the body it is fixed to, its root and its axes; the coordinates of its region and the positions of its points and of the nodes of the quadrature at one instant; `stored`, `coefficients` by splines and `values` by finite elements; for each field `u`, `v`, `w` and, of a beam, `phi`, at every instant, its values at the nodes, `nodes_<f>`, and what its method stores at the points, `points_<f>`; where the design is expanded, both along each design coordinate, `nodes_<f>_along_<d>` and `points_<f>_along_<d>`; and where the solution is a Lagrangian's, `points_deformation_<f>`, the multiplier of the rows of each field at the points, its adjoint, stored as the fields are |
+| `pitch` | each cap's pitch in degrees over the instants, the arcsine of the rise of its chord axis out of the plane of the hub, at a stride that writes at most 721 instants, with the hub's angle |
+| `loads` | with `aerodynamics = blade_element`, one a flexible beam: at the nodes of the quadrature of one instant, in order from the root, the radius and the pitch, the angle of attack and the inflow angle in degrees, the lift on the flap, the drag and the load on the lag in N/m, each the least, the mean and the greatest over the instants |
+| `stress` | one a flexible blade: at the nodes of one instant, von Mises' stress at each point of the section where its failure index is formed (a beam's six, a plate's two), the greatest and the mean over the instants and every value at the instant of the greatest, with that instant's angle and the points' places across the chord and through the thickness |
+
+With `kick` above zero the run also writes `rotorcraft_ringing.jsonl`,
+one record a flexible blade and a scenario: the setup's geometry and
+material, the instants, the positions of the points, and for each field
+`u`, `v`, `w` and, of a beam, `phi`, what its method stores at the
+points at every instant, with its first and second rates, `<f>_t` and
+`<f>_tt`, at every digit. At each instant after the first the blade's
+law of motion relates the three, so that a least-squares fit of
+the accelerations on the stored values and their rates gives the law
+about the equilibrium, and its eigenvalues the natural frequencies,
+whatever the step of the march: the fan plot of the benchmarks.
 
 The design's iterates and the solver's lines remain in the program's
 log. From the records of the scene, the bodies, the joints and the

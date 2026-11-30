@@ -26,7 +26,8 @@
 ! rotor_bodies.txt states them at rest.
 !
 ! Each blade extends along its cap's azimuth, 0, 90, 180 or 270
-! degrees, with span 1.56 from radius 0.44 and chord 0.121. The
+! degrees, with span 1.56 from radius 0.44 and chord 0.121, or a
+! beam's chord strip by strip as the setup's chord states it. The
 ! material has density = 2500, modulus = 70e9 and poisson = 0.3.
 ! The setup's blade_0, blade_90, blade_180 and blade_270 give the
 ! model of the blade at each azimuth, rigid, beam, plate or solid, in
@@ -133,6 +134,37 @@
 ! while the first states mass and the inequalities on thickness alone
 ! (minimize_together, the scenarios' joins iterated together).
 !
+! THE AIR. With aerodynamics = blade_element each flexible beam bears
+! the loads of the hover blade element and momentum theory, of low
+! cost and of low fidelity (Leishman, Principles of Helicopter
+! Aerodynamics, ch. 3): on each annulus the inflow ratio lambda =
+! (sigma a / 16) (sqrt(1 + 32 theta rbar / (sigma a)) - 1), sigma = 4
+! c / (pi R) the local solidity of the four blades and theta = pitch +
+! twist (rbar - 0.75) the setting's pitch, to which blade_pitch = cap
+! adds the pitch the swashplate gives the cap, the arcsine of the rise
+! of the cap's chord axis out of the plane of the hub; the angle of
+! attack alpha = theta - lambda / rbar, the lift L' = (1/2) rho_air
+! (Omega r)^2 c a alpha on the flap and, on the lag against the
+! rotation, the drag D' = (1/2) rho_air (Omega r)^2 c (d0 + d1 alpha +
+! d2 alpha^2) with the lift's backward tilt L' lambda / rbar. The
+! thrust, the integral of L', and the power, Omega times the integral
+! of r (L' lambda / rbar + D'), over the span and the revolutions, are
+! functions of the design and the coordinates alone. To optimize, the
+! mean thrust of each flexible beam is at least thrust, and with
+! power_rate the objective is the mass and the power at that rate, the
+! integral of m + power_rate P over the revolutions, so that the chord
+! the design chooses trades the power against the mass.
+! aero_reference/ bemt_chord.py computes the same loads independently.
+! The lift is stated as work along the flap, so that with the cap's
+! pitch in it its variation in the cap's Euler parameters adds a
+! moment to the cap's rows. The linkage fixes the cap's pitch by its
+! kinematics alone and absorbs that moment in its reactions: the
+! motion, the stress, the thrust and the power do not read it, whereas
+! the forces reported for the pitch links and the servos include it.
+! With hover = yes, the hover marched first states the objective, and
+! collective, longitudinal and lateral after it add their bounds on
+! the stress and the thrust, a design of several points.
+!
 ! THE SETUP is declared entry by entry (telemetry_link, command): its
 ! group on the page, its kind, its default, its bounds or choices and
 ! its meaning. rotorcraft_dynamics --describe writes the entries as
@@ -166,6 +198,12 @@
 !                   thickness(1) for a rigid blade and a solid;
 !                   thickness(k) initializes strip k of every beam
 !                   and plate, a strip beyond the list at 0.02
+!      chord        a list of chords, each above zero, 0.121:
+!                   chord(1) for a rigid blade, a plate, a solid
+!                   and a beam of the written laws; chord(k) is
+!                   strip k of every beam of the generated laws,
+!                   and with chords its start, a strip beyond the
+!                   list at 0.121
 !   scenarios
 !      speed        the hub's rate of turning, 109.12 rad/s; the
 !                   bodies the table turns with the shaft start at
@@ -173,13 +211,14 @@
 !      rod_rate     the rate of the push rods' sine over the hub's,
 !                   0.25: in one revolution a rod rises from zero to
 !                   its amplitude
-!      collective, longitudinal, lateral, custom
-!                   yes or no, yes, no, no and no by default: the push
-!                   rods' amplitudes, 0.05 each, or 0.025, 0.025 and
-!                   0.05, or 0.025, 0.05 and 0.025, or rod_amplitude
-!                   at 90, 180 and 270 degrees; each of yes is stated
-!                   on manifolds of its own and marched in turn, in
-!                   this order, one at least
+!      hover, collective, longitudinal, lateral, custom
+!                   yes or no, no, yes, no, no and no by default: the
+!                   push rods still, or their amplitudes 0.05 each, or
+!                   0.025, 0.025 and 0.05, or 0.025, 0.05 and 0.025, or
+!                   rod_amplitude at 90, 180 and 270 degrees; each of
+!                   yes is stated on manifolds of its own and marched
+!                   in turn, in this order, the first stating the
+!                   objective; one at least
 !      rod_amplitude the three amplitudes of custom, in m, 0.05 each
 !   march, cut into intervals in turn, each of its own scheme, order,
 !   revolutions and steps
@@ -216,8 +255,8 @@
 !                   again after a step that does not halve the
 !                   residual (yes), or only where the residual is
 !                   below half its digits (no)
-!      newton_order of the Halley-Chebyshev family, 1, Newton's
-!                   method; above one refused with the chord method
+!      newton_order of Newton's corrections: 1, Newton's method, 2,
+!                   Chebyshev's; above one refused with the chord method
 !      newton_explicit with blocks of revolutions, the jacobian
 !                   stored as a matrix (yes), or a product alone (no)
 !      continued    with blocks of steps, each block starts from the
@@ -573,8 +612,9 @@ program rotorcraft_dynamics
   use util_verbosity    , only : set_verbosity
   use operation_manifold, only : continuous_manifold, discrete_manifold, interval, region, points, parameter
   use operation_expansion, only : expansion
+  use operation_expression, only : expression, jet_form, FIRST_COORDINATE
   use operation_field   , only : continuous_field, discrete_field, integral, maximum, heaviside, united, union_at, &
-       &                         operator(+), operator(-), operator(*), operator(/), exp
+       &                         operator(+), operator(-), operator(*), operator(/), exp, sqrt
   use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
        &                           discrete_lagrangian, operator(+), operator(*), minimize_together, &
        &                           joined_lagrangian, joined_residual, START_HISTORY, START_TAYLOR, &
@@ -603,18 +643,25 @@ program rotorcraft_dynamics
   real(dp), parameter :: pi = acos(-1.0_dp)
   real(dp), parameter :: ex(3) = [1.0_dp, 0.0_dp, 0.0_dp], ey(3) = [0.0_dp, 1.0_dp, 0.0_dp], &
        &                 ez(3) = [0.0_dp, 0.0_dp, 1.0_dp], origin(3) = 0.0_dp
-  real(dp), parameter :: root = 0.44_dp, tip = 2.0_dp, chord = 0.121_dp, height = 0.9_dp
+  real(dp), parameter :: height = 0.9_dp
+  ! the radii of the blades' root, where a flexible blade is clamped to
+  ! its cap, and of their tip, from the setup
+  real(dp) :: root = 0.44_dp, tip = 2.0_dp
 
   ! the setup, each entry declared once, and the records of the run
   ! (telemetry_link); the scenarios in the order they are marched
   type(command)      :: setup
-  type(downlink)     :: link
-  character(len=12), parameter :: scenarios(4) = [character(len=12) :: 'collective', 'longitudinal', 'lateral', &
-       &                                           'custom']
-  character(len=16)  :: blades(4), methods(4), scenario(4) = '', blocks
+  type(downlink)     :: link, ring
+  logical            :: ring_opened = .false.
+  character(len=12), parameter :: scenarios(5) = [character(len=12) :: 'hover', 'collective', 'longitudinal', &
+       &                                           'lateral', 'custom']
+  character(len=16)  :: blades(4), methods(4), scenario(5) = '', blocks
   character(len=:), allocatable :: meshes
-  real(dp)           :: thickness(48) = 0.02_dp, yield, ks_weight, ks_bound, bounds(2), smoothness
+  real(dp)           :: thickness(64) = 0.02_dp, yield, ks_weight, ks_bound, bounds(2), smoothness
   real(dp)           :: chord_bounds(2), chord_smoothness
+  ! the chord of each strip of a beam of the generated laws, the first
+  ! the chord of every other blade
+  real(dp)           :: strip_chords(64) = 0.121_dp, chord = 0.121_dp
   integer            :: thickness_designs = 0, design_iterations, span_strips, chord_strips
   real(dp), allocatable :: given(:,:)
   integer            :: revolutions, every, span_points, strips, degrees(4), chord_cells, thickness_cells
@@ -622,8 +669,18 @@ program rotorcraft_dynamics
 
   ! the drivers: the hub's rate, the push rods' rate over it and the
   ! amplitudes of the custom scenario; the material of the blades
-  real(dp) :: speed, rod_rate, rod_amplitude(3), density, modulus, poisson, lift_coefficient
+  real(dp) :: speed, rod_rate, rod_scale, rod_amplitude(3), density, modulus, poisson, lift_coefficient
   real(dp), parameter :: air_density = 1.225_dp
+  ! gravity along -z, and the rate the flexible blades are given at the
+  ! first instant, zero for their equilibrium
+  real(dp) :: gravity, perturbation
+
+  ! the air of the blade element: its pitch at three quarters of the
+  ! radius and its twist in degrees, the slope of the lift, the drag
+  ! polar; to optimize, the least thrust of each flexible beam, the
+  ! rate of the power in the objective and the tolerance of the design
+  logical  :: blade_element, pitch_of_cap, design_converged = .true.
+  real(dp) :: pitch, twist, lift_slope, drag_polar(3), thrust_required, power_rate, design_tolerance
 
   ! the march's intervals in turn, each of its scheme, its order, its
   ! revolutions and its steps a revolution; and the start of the march
@@ -638,6 +695,8 @@ program rotorcraft_dynamics
   type(discrete_field), allocatable :: estimates(:,:), solutions(:,:), scenario_estimates(:), scenario_solutions(:)
   type(mechanism)         :: rotors(size(scenario))
   type(continuous_field)  :: masses(4, size(scenario)), kss(4, size(scenario))
+  type(continuous_field)  :: thrusts(4, size(scenario)), powers(4, size(scenario))
+  type(continuous_field)  :: loads(4, size(scenario)), sections(4, size(scenario)), rises(4, size(scenario))
   integer, allocatable :: flexible(:), designed(:), np(:), tip_point(:)
   character(len=8), allocatable :: designs(:)
   character(len=:), allocatable :: models
@@ -685,15 +744,31 @@ program rotorcraft_dynamics
   call setup % declare('thickness', 'blades', reshape([0.02_dp], [1, 1]), 'the thickness in m, each above &
        &zero: its first point for a rigid blade and a solid; its k-th point begins strip k of every beam and &
        &plate, a strip beyond its points at 0.02', &
-       & low=[0.0_dp], high=[huge(1.0_dp)], least=1, most=48)
+       & low=[0.0_dp], high=[huge(1.0_dp)], least=1, most=64)
+  call setup % declare('chord', 'blades', reshape([0.121_dp], [1, 1]), 'the chord in m, each above zero: its &
+       &first point for a rigid blade, a plate, a solid and a beam of the written laws; its k-th point is strip k &
+       &of every beam of the generated laws, and with chords its start, a strip beyond its points at 0.121', &
+       & low=[0.0_dp], high=[huge(1.0_dp)], least=1, most=64)
+  call setup % declare('root', 'blades', 0.44_dp, 'the radius of the blades'' root in m, where each flexible &
+       &blade is clamped to its cap: HART-II''s 0.44; 0 clamps each blade at the shaft, as the rotating beams &
+       &of the benchmarks', low=0.0_dp)
+  call setup % declare('tip', 'blades', 2.0_dp, 'the radius of the blades'' tip in m, beyond the root: &
+       &HART-II''s 2.0', low=0.0_dp, open_low=.true.)
   call setup % declare('speed', 'scenarios', 109.12_dp, 'the hub''s rate of turning, in rad/s; the bodies the &
        &table turns with the shaft start at this rate', low=0.0_dp, open_low=.true.)
   call setup % declare('rod_rate', 'scenarios', 0.25_dp, 'the rate of the push rods'' sine over the hub''s rate: &
        &at 0.25 a rod rises from zero to its amplitude in one revolution', low=0.0_dp, open_low=.true.)
+  call setup % declare('rod_scale', 'scenarios', 1.0_dp, 'the scale of the push rods'' amplitudes in the &
+       &collective, longitudinal and lateral scenarios: 1, their amplitudes as stated, by which the collective &
+       &turns the caps by 18.1 degrees in a revolution, beyond the linear range of the blade element; a fraction, &
+       &such as 0.15, for manoeuvres of a few degrees', low=0.0_dp)
+  call setup % declare('hover', 'scenarios', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the push rods &
+       &still, the rotor in hover, marched before every other scenario, so that to optimize hover states the &
+       &objective and the manoeuvres that follow add their own bounds')
   call setup % declare('collective', 'scenarios', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the push &
        &rods at 90, 180 and 270 degrees move along z by 0.05 sin(w t) m each, w the push rods'' rate. Each &
-       &scenario of yes is stated on manifolds of its own and marched in turn, collective, longitudinal, &
-       &lateral and custom in this order, the first stating the mass to optimize; one at least')
+       &scenario of yes is stated on manifolds of its own and marched in turn, hover, collective, longitudinal, &
+       &lateral and custom in this order, the first stating the objective; one at least')
   call setup % declare('longitudinal', 'scenarios', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the push &
        &rods move by 0.025, 0.025 and 0.05 m at 90, 180 and 270 degrees')
   call setup % declare('lateral', 'scenarios', 'no', [character(len=3) :: 'no', 'yes'], 'yes: the push rods &
@@ -703,6 +778,8 @@ program rotorcraft_dynamics
   call setup % declare('rod_amplitude', 'scenarios', reshape([0.05_dp, 0.05_dp, 0.05_dp], [1, 3]), 'the &
        &amplitudes of the push rods at 90, 180 and 270 degrees in the custom scenario, in m', &
        & low=[-huge(1.0_dp)], high=[huge(1.0_dp)], least=3, most=3, applies='custom=yes')
+  call setup % declare('gravity', 'scenarios', 9.81_dp, 'the acceleration of gravity along -z, in m/s^2: &
+       &9.81 on the earth; 0 for the turning blades alone, as the benchmarks state them', low=0.0_dp)
   call setup % declare('intervals', 'march', 'bdf 2 1 360', 'the intervals of the march in turn, a row each: &
        &its scheme, the backward differences, Adams-Moulton, or a diagonally implicit Runge-Kutta tableau, stiffly &
        &accurate; the order of the scheme, bdf and adams of 1 to 6, dirk of 2 to 4; the revolutions of the hub; &
@@ -719,6 +796,14 @@ program rotorcraft_dynamics
        &each step a block solved alone. revolutions: each revolution a block, solved by GMRES with one &
        &Gauss-Seidel sweep, its instants divided among the images where there are several and the blades &
        &are rigid')
+  call setup % declare('kick', 'march', 0.0_dp, 'the rate given the flexible blades at the first instant, in &
+       &m/s: kick (x/L)^2 along each axis of a blade, x from its root and L its span, and of a beam''s twist &
+       &(kick/c) (x/L)^2 in rad/s, c its chord at the root. 0: each blade starts at rest at its equilibrium in &
+       &the turning cap. Above 0: the blades ring about that equilibrium, and the run writes each flexible &
+       &blade''s values at its points, the coefficients by isogeometric, and their first two rates at every &
+       &instant and every digit to rotorcraft_ringing.jsonl, the free vibration from which its natural &
+       &frequencies are read; 1e-4 rings within the linear range', low=0.0_dp, &
+       & applies=any_blade('beam|plate|solid'))
   call setup % declare('density', 'material', 2500.0_dp, 'the density of the blades, in kg/m^3', low=0.0_dp, &
        & open_low=.true.)
   call setup % declare('modulus', 'material', 70.0e9_dp, 'Young''s modulus of the blades, in Pa', low=0.0_dp, &
@@ -737,9 +822,9 @@ program rotorcraft_dynamics
   call setup % declare('newton_chord_halving', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'with the &
        &chord method, yes: the jacobian formed again after a step that does not halve the residual; no: only &
        &where the residual is below half its digits')
-  call setup % declare('newton_order', 'solver', 1, 'the order of the Halley-Chebyshev family of the &
-       &iteration: 1, Newton''s method; 2, Halley''s; the statement''s highest degree bounds it, and the chord &
-       &method refuses an order above one', low=1, high=3)
+  call setup % declare('newton_order', 'solver', 1, 'the order of the iteration''s corrections, each a &
+       &further solve against the same jacobian: 1, Newton''s method; 2, Chebyshev''s; the statement''s &
+       &highest degree bounds it, and the chord method refuses an order above one', low=1, high=3)
   call setup % declare('newton_explicit', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: the &
        &jacobian stored as a matrix; no: a product with no stored matrix, which GMRES iterates', &
        & applies='blocks=revolutions')
@@ -778,11 +863,45 @@ program rotorcraft_dynamics
        &each beam and plate: the work of the pressure (1/2) rho_air (Omega r)^2 C_L on its flap, at rho_air = &
        &1.225, across a plate''s chord as 3 (1 - eta)^2 from its leading edge, its centre at the quarter chord, &
        &and along a beam its chord times that; 0, no lift', low=0.0_dp, applies='laws=generated')
+  call setup % declare('aerodynamics', 'aerodynamics', 'lift_coefficient', [character(len=16) :: &
+       & 'lift_coefficient', 'blade_element'], 'the loads of the air on each flexible beam, with the generated &
+       &laws. lift_coefficient: the pressure of lift_coefficient alone, none where it is 0. blade_element: the &
+       &hover blade element and momentum theory, of low cost and of low fidelity: on each annulus the inflow ratio &
+       &$\lambda = (\sigma a/16)(\sqrt{1 + 32\theta\bar r/(\sigma a)} - 1)$, $\sigma = 4c/(\pi R)$ the local &
+       &solidity, $\theta$ the pitch of the setting and, with blade_pitch = cap, of the cap, the angle of attack &
+       &$\alpha = \theta - \lambda/\bar r$, the lift &
+       &$L'' = \tfrac12\rho(\Omega r)^2 c\,a\,\alpha$ on the flap and the drag $D'' = \tfrac12\rho(\Omega r)^2 c\,(d_0 &
+       &+ d_1\alpha + d_2\alpha^2)$ with the backward tilt of the lift $L''\lambda/\bar r$ on the lag; the thrust &
+       &$\int L''\,dr$ and the power $\Omega\int r(L''\lambda/\bar r + D'')\,dr$ of each flexible beam reported &
+       &(Leishman, Principles of Helicopter Aerodynamics, ch. 3)', applies='laws=generated')
+  call setup % declare('pitch', 'aerodynamics', 8.0_dp, 'the pitch of the blade element at three quarters of &
+       &the radius, in degrees: a setting, to which blade_pitch = cap adds the pitch of the cap', &
+       & applies='aerodynamics=blade_element')
+  call setup % declare('blade_pitch', 'aerodynamics', 'cap', [character(len=8) :: 'cap', 'setting'], 'the pitch &
+       &of the blade element. cap: the setting''s pitch and the pitch the swashplate gives the blade''s cap, read &
+       &from the cap''s turning, so that the push rods change the loads of the air; setting: the setting''s pitch &
+       &alone, the push rods moving the blades but not the loads of the air', applies='aerodynamics=blade_element')
+  call setup % declare('twist', 'aerodynamics', -8.0_dp, 'the linear twist of the blade element over the radius, &
+       &in degrees: the pitch at $\bar r = r/R$ is pitch + twist $(\bar r - 0.75)$', &
+       & applies='aerodynamics=blade_element')
+  call setup % declare('lift_slope', 'aerodynamics', 5.73_dp, 'the slope $a$ of the section''s lift, per &
+       &radian', low=0.0_dp, open_low=.true., applies='aerodynamics=blade_element')
+  call setup % declare('drag_polar', 'aerodynamics', reshape([0.0081_dp, -0.0216_dp, 0.4_dp], [1, 3]), 'the &
+       &section''s drag coefficient $d_0 + d_1\alpha + d_2\alpha^2$, $\alpha$ in radians, as $d_0$, $d_1$, $d_2$; &
+       &by default the NACA 0012''s', low=[-huge(1.0_dp)], high=[huge(1.0_dp)], least=3, most=3, &
+       & applies='aerodynamics=blade_element')
+  call setup % declare('thrust', 'aerodynamics', 0.0_dp, 'to optimize, the least thrust of each flexible beam, &
+       &its mean over the revolutions, in N; 0, no bound', low=0.0_dp, applies='aerodynamics=blade_element')
+  call setup % declare('power_rate', 'aerodynamics', 0.0_dp, 'to optimize, the mass a watt of the power costs, &
+       &in kg/W, such as the fuel of a mission per watt of its power: the objective is $\int (m + r_P P)\,dt$ over &
+       &the revolutions, so that the design trades the power against the mass; 0, the mass alone', low=0.0_dp, &
+       & applies='aerodynamics=blade_element')
   call setup % declare('ks_weight', 'functions', 100.0_dp, 'the weight of the smooth maximum of the failure &
        &index, which tends to the largest index as the weight grows', low=0.0_dp, open_low=.true., &
        & applies=any_blade('beam|plate|solid'))
   call setup % declare('strips', 'design', 1, 'the strips of each beam''s and plate''s span, the thickness of &
-       &each a design coordinate; 1, the uniform blade, one thickness over the span', low=1, high=48, &
+       &each a design coordinate; 1, the uniform blade, one thickness over the span. 32 or 64 strips on 33 &
+       &span_points fall evenly on the points of the span''s quadrature, two or one a strip', low=1, high=64, &
        & applies=any_blade('beam|plate'))
   call setup % declare('chord_strips', 'design', 1, 'the strips across each plate''s chord, each strip of the &
        &span divided into a row of them, the thickness of each a design coordinate, h1..h<strips x chord_strips> &
@@ -808,6 +927,10 @@ program rotorcraft_dynamics
        &each_blade c<deg>_<k>, the planform of the blade; no: the chord fixed', applies='laws=generated')
   call setup % declare('design_iterations', 'design', 50, 'to optimize, the most iterates of the design''s &
        &iteration', low=1, applies='study=optimization')
+  call setup % declare('design_tolerance', 'design', 1.0e-10_dp, 'to optimize, the tolerance of the design''s &
+       &iteration, relative to its first stationarity and to its first objective. Where the iteration ends at its &
+       &most iterates short of it, the run reports the last design it accepted, with ended = most_iterates', &
+       & low=0.0_dp, open_low=.true., applies='study=optimization')
   call setup % declare('least_chord', 'design', 0.06_dp, 'the least chord of a strip, in m', low=0.0_dp, &
        & open_low=.true., applies='chords=yes')
   call setup % declare('greatest_chord', 'design', 0.121_dp, 'the greatest chord of a strip, in m', low=0.0_dp, &
@@ -847,6 +970,10 @@ program rotorcraft_dynamics
   given = setup % points('thickness')
   thickness(1:size(given, 2)) = given(1, :)
   if (any(thickness <= 0.0_dp)) error stop 'rotorcraft_dynamics: each thickness is above zero'
+  given = setup % points('chord')
+  strip_chords(1:size(given, 2)) = given(1, :)
+  if (any(strip_chords <= 0.0_dp)) error stop 'rotorcraft_dynamics: each chord is above zero'
+  chord = strip_chords(1)
   span_points     = setup % whole('span_points')
   chord_cells     = setup % whole('chord_cells')
   thickness_cells = setup % whole('thickness_cells')
@@ -865,6 +992,7 @@ program rotorcraft_dynamics
   smoothness      = setup % number('smoothness')
   chords          = setup % word('chords') == 'yes'
   design_iterations = setup % whole('design_iterations')
+  design_tolerance  = setup % number('design_tolerance')
   chord_bounds    = [setup % number('least_chord'), setup % number('greatest_chord')]
   chord_smoothness = setup % number('chord_smoothness')
   monitors        = setup % word('monitors') == 'yes'
@@ -876,12 +1004,29 @@ program rotorcraft_dynamics
   ! the drivers and the material of the blades
   speed         = setup % number('speed')
   lift_coefficient = setup % number('lift_coefficient')
+  blade_element   = setup % word('aerodynamics') == 'blade_element'
+  pitch           = setup % number('pitch')
+  pitch_of_cap    = blade_element .and. setup % word('blade_pitch') == 'cap'
+  twist           = setup % number('twist')
+  lift_slope      = setup % number('lift_slope')
+  given           = setup % points('drag_polar')
+  drag_polar      = given(1, :)
+  thrust_required = setup % number('thrust')
+  power_rate      = setup % number('power_rate')
+  if (blade_element .and. .not. generated) error stop 'rotorcraft_dynamics: the blade element loads the beams &
+       &of the generated laws; laws = generated'
   rod_rate      = setup % number('rod_rate')
+  rod_scale     = setup % number('rod_scale')
   given         = setup % points('rod_amplitude')
   rod_amplitude = given(1, :)
   density       = setup % number('density')
   modulus       = setup % number('modulus')
   poisson       = setup % number('poisson')
+  root          = setup % number('root')
+  tip           = setup % number('tip')
+  if (.not. tip > root) error stop 'rotorcraft_dynamics: the tip lies beyond the root; tip > root'
+  gravity       = setup % number('gravity')
+  perturbation  = setup % number('kick')
 
   ! the march's intervals, each after the one before it, and its start;
   ! revolutions counts the revolutions of them all
@@ -1053,7 +1198,8 @@ program rotorcraft_dynamics
   if (optimizing .and. len_trim(meshes) > 0) then
      do j = 1, ns
         call stated(scenario(j), j == 1, R_h(j), L_h(j), lagrangian_stated, estimates(:, j), rotors(j), &
-             & masses(:, j), kss(:, j), time_h, initial=.true.)
+             & masses(:, j), kss(:, j), thrusts(:, j), powers(:, j), loads(:, j), sections(:, j), rises(:, j), &
+             & time_h, initial=.true.)
         if (.not. scene_sent) call scene_record(rotors(j))
         scene_sent = .true.
         if (this_image() == 1) print '(a, a, a, a, a)', 'the march of the rotor, ', models, ' blades, ', &
@@ -1061,21 +1207,24 @@ program rotorcraft_dynamics
         M_h = discrete_minimizer(R_h(j), block_minimizer)
         call R_h(j) % minimize(estimates(:, j), solutions(:, j), continued=continued, &
              & start=extrapolation, start_of_space=extrapolation_of_space, by=M_h)
-        call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), solutions(:, j), 'initial')
+        call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), thrusts(:, j), powers(:, j), &
+             & loads(:, j), sections(:, j), rises(:, j), solutions(:, j), 'initial')
      end do
   end if
   do j = 1, ns
      call stated(scenario(j), j == 1, R_h(j), L_h(j), lagrangian_stated, estimates(:, j), rotors(j), masses(:, j), &
-          & kss(:, j), time_h)
+          & kss(:, j), thrusts(:, j), powers(:, j), loads(:, j), sections(:, j), rises(:, j), time_h)
   end do
   if (.not. scene_sent) call scene_record(rotors(1))
 
   ! the minimizer of every block: the march over the blocks, and the
   ! minimizer of a block, of the Lagrangian or of the residual stated
   if (lagrangian_stated) then
-     M_h = discrete_minimizer(L_h(1), block_minimizer, design_iterations=design_iterations)
+     M_h = discrete_minimizer(L_h(1), block_minimizer, design_iterations=design_iterations, &
+          &                   design_tolerance=design_tolerance)
   else
-     M_h = discrete_minimizer(R_h(1), block_minimizer, design_iterations=design_iterations)
+     M_h = discrete_minimizer(R_h(1), block_minimizer, design_iterations=design_iterations, &
+          &                   design_tolerance=design_tolerance)
   end if
   if (this_image() == 1) print '(a)', tree(M_h)
 
@@ -1091,12 +1240,15 @@ program rotorcraft_dynamics
         scenario_estimates((j - 1) * k + 1:j * k) = estimates(:, j)
      end do
      call minimize_together(L_h(1:ns), scenario_estimates, scenario_solutions, continued=continued, &
-          & start=extrapolation, start_of_space=extrapolation_of_space, by=M_h)
+          & start=extrapolation, start_of_space=extrapolation_of_space, by=M_h, converged=design_converged)
+     if (this_image() == 1 .and. .not. design_converged) print '(a)', 'the design iteration ended at its most &
+          &iterates short of its tolerance; the design reported is the last it accepted'
      do j = 1, ns
         solutions(:, j) = scenario_solutions((j - 1) * k + 1:j * k)
      end do
      do j = 1, ns
-        call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), solutions(:, j), 'optimized')
+        call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), thrusts(:, j), powers(:, j), &
+             & loads(:, j), sections(:, j), rises(:, j), solutions(:, j), 'optimized')
      end do
   else
      do j = 1, ns
@@ -1111,10 +1263,12 @@ program rotorcraft_dynamics
         end if
      end do
      do j = 1, ns
-        call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), solutions(:, j))
+        call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), thrusts(:, j), powers(:, j), &
+             & loads(:, j), sections(:, j), rises(:, j), solutions(:, j))
      end do
   end if
   if (this_image() == 1) call link % close()
+  if (this_image() == 1 .and. ring_opened) call ring % close()
 
 contains
 
@@ -1151,7 +1305,8 @@ contains
   ! the design found.
   !===================================================================!
 
-  subroutine stated(name, first, R_h, L_h, lagrangian_stated, estimates, rotor, masses, kss, time_h, initial)
+  subroutine stated(name, first, R_h, L_h, lagrangian_stated, estimates, rotor, masses, kss, thrusts, powers, &
+       &            loads, sections, rises, time_h, initial)
 
     character(len=*)         , intent(in)  :: name
     logical                  , intent(in)  :: first
@@ -1160,7 +1315,8 @@ contains
     logical                  , intent(out) :: lagrangian_stated
     type(discrete_field)     , intent(out) :: estimates(:)
     type(mechanism)          , intent(out) :: rotor
-    type(continuous_field)   , intent(out) :: masses(4), kss(4)
+    type(continuous_field)   , intent(out) :: masses(4), kss(4), thrusts(4), powers(4)
+    type(continuous_field)   , intent(out) :: loads(4), sections(4), rises(4)
     type(discrete_manifold)  , intent(out) :: time_h
     logical                  , intent(in), optional :: initial
 
@@ -1188,6 +1344,13 @@ contains
     type(elastic_body)          :: elastic_blades(4)
     type(elastic_hypothesis)    :: hypotheses(4)
     type(continuous_field)      :: section
+    type(continuous_field)      :: radius, rbar, pitch_at, sigma, inflow, attack, dynamic, lift_per, drag_per, lag_per
+    type(continuous_field)      :: chord_axis(3), rise, perturbed_rate
+    type(continuous_field), allocatable :: rates(:)
+    type(rigid_body)            :: cap_on_blade
+    logical                     :: pulled_cap
+    type(continuous_field)      :: mu_thrust, lift_density(4), power_density(4), costs(4), shortfalls(4)
+    type(continuous_residual)   :: lifted
     real(dp)                    :: amplitude(3)
     type(points)                :: instants
     character(len=:), allocatable :: file
@@ -1200,16 +1363,18 @@ contains
     nf = size(flexible)
 
     select case (trim(name))
+    case ('hover')
+       amplitude = [0.0_dp, 0.0_dp, 0.0_dp]
     case ('collective')
-       amplitude = [0.05_dp, 0.05_dp, 0.05_dp]
+       amplitude = rod_scale * [0.05_dp, 0.05_dp, 0.05_dp]
     case ('longitudinal')
-       amplitude = [0.025_dp, 0.025_dp, 0.05_dp]
+       amplitude = rod_scale * [0.025_dp, 0.025_dp, 0.05_dp]
     case ('lateral')
-       amplitude = [0.025_dp, 0.05_dp, 0.025_dp]
+       amplitude = rod_scale * [0.025_dp, 0.05_dp, 0.025_dp]
     case ('custom')
        amplitude = rod_amplitude
     case default
-       error stop 'rotorcraft_dynamics: the scenario is collective, longitudinal, lateral or custom'
+       error stop 'rotorcraft_dynamics: the scenario is hover, collective, longitudinal, lateral or custom'
     end select
 
     ! THE MANIFOLDS. The time of the revolutions, omegas(0), bears the
@@ -1297,12 +1462,19 @@ contains
     ! THE BODIES: the table's, those of a rate turning with the shaft at
     ! the hub's speed about z, the others at rest, on the
     ! time of the revolutions
-    rotor = mechanism(t)
+    rotor = mechanism(t, gravity=[0.0_dp, 0.0_dp, -gravity])
     table = body_table('rotor_bodies.txt')
     allocate(part(size(table % name)))
     do k = 1, size(table % name)
        call rotor % body(omegas(0), part(k), trim(table % name(k)), table % centre(:, k), table % mass(k), &
             & table % inertia(:, :, k), angular_velocity=merge(speed, 0.0_dp, table % rate(k) /= 0.0_dp) * ez)
+    end do
+    ! the rise of each cap's chord axis out of the plane of the hub,
+    ! sin(theta) of its pitch theta as the hub turns about z alone, on
+    ! the time of the revolutions (pitch_record)
+    do k = 1, 4
+       chord_axis = part(table % row('cap_' // trim(azimuth(k - 1)))) % direction(turned(ey, k - 1))
+       rises(k)   = chord_axis(3)
     end do
 
     ! Build the thickness of each beam and plate along its span, on its
@@ -1330,8 +1502,16 @@ contains
           h(s) = continuous_field(omegas(s), [thickness(1)])
        end if
        ! the chord along the span, of the same strips after the
-       ! thicknesses, or the setup's
+       ! thicknesses, or the setup's: a beam's strip by strip, a step
+       ! only where a strip's chord differs from the one before it
        chord_along(s) = continuous_field(omegas(s), [chord])
+       if (.not. chords .and. kind_of(blades(k)) == BODY_BEAM) then
+          do j = 2, strips
+             if (strip_chords(j) == strip_chords(j - 1)) cycle
+             chord_along(s) = chord_along(s) + (strip_chords(j) - strip_chords(j - 1)) &
+                  & * heaviside(x(s) - real(j - 1, dp) * (tip - root) / real(strips, dp))
+          end do
+       end if
        if (chords) then
           o = thickness_designs
           if (each_blade) o = o + (findloc(designed, k, 1) - 1) * strips
@@ -1352,6 +1532,7 @@ contains
     ! to its cap.
     do k = 1, 4
        s = findloc(flexible, k, 1)
+       pulled_cap = .false.
        select case (trim(blades(k)))
        case ('rigid')
           call rotor % body(omegas(0), rigid(k), 'blade_' // trim(azimuth(k - 1)), &
@@ -1373,7 +1554,49 @@ contains
              ! does not scale: the pressure of the air at the speed of
              ! the section, its centre at the quarter chord, the leading
              ! edge at y = c/2
-             if (lift_coefficient > 0.0_dp) then
+             if (blade_element) then
+                ! the blade element of hover: the inflow of the annulus,
+                ! the angle of attack, the lift on the flap and, against
+                ! the rotation, the drag and the lift's backward tilt on
+                ! the lag; the thrust and the power over the span and
+                ! the revolutions
+                if (kind_of(blades(k)) /= BODY_BEAM) error stop 'rotorcraft_dynamics: the blade element loads a &
+                     &beam, its lift on the flap and its drag on the lag'
+                radius   = x(s) + root
+                rbar     = (1.0_dp / tip) * radius
+                pitch_at = (pi / 180.0_dp) * (pitch + twist * (rbar - 0.75_dp))
+                if (pitch_of_cap) then
+                   ! the pitch the swashplate gives the cap: the rise of
+                   ! the cap's chord axis, toward the leading edge, out of
+                   ! the plane of the hub, sin(theta) as the hub turns
+                   ! about z alone; theta by the arcsine's series to the
+                   ! fifth power, within 4e-6 rad at 15 degrees. The cap
+                   ! pulled back onto the blade's manifold here is the one
+                   ! the blade then reads (mechanism, elastic: host_pullback)
+                   cap_on_blade = part(table % row('cap_' // trim(azimuth(k - 1)))) % pulled_back(omegas(s))
+                   pulled_cap = .true.
+                   chord_axis = cap_on_blade % direction(turned(ey, k - 1))
+                   rise       = chord_axis(3)
+                   pitch_at   = pitch_at + rise * (1.0_dp + rise * rise * (1.0_dp / 6.0_dp &
+                        &       + (3.0_dp / 40.0_dp) * rise * rise))
+                end if
+                sigma    = (4.0_dp / (pi * tip)) * chord_along(s)
+                inflow   = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) * pitch_at * rbar &
+                     &     / sigma) - 1.0_dp)
+                attack   = pitch_at - inflow / rbar
+                dynamic  = (0.5_dp * air_density * speed**2) * radius * radius
+                lift_per = dynamic * chord_along(s) * (lift_slope * attack)
+                drag_per = dynamic * chord_along(s) * (drag_polar(1) + drag_polar(2) * attack &
+                     &     + drag_polar(3) * attack * attack)
+                lag_per  = lift_per * inflow / rbar + drag_per
+                elastic_blades(k) % energy = elastic_blades(k) % energy - lift_per * elastic_blades(k) % w &
+                     & + lag_per * elastic_blades(k) % v
+                lift_density(s)  = lift_per
+                power_density(s) = speed * radius * lag_per
+                ! the pitch, the angle of attack and the inflow angle, the
+                ! lift, the drag and the load on the lag (loads_record)
+                loads(s) = continuous_field(omegas(s), [pitch_at, attack, inflow / rbar, lift_per, drag_per, lag_per])
+             else if (lift_coefficient > 0.0_dp) then
                 if (kind_of(blades(k)) == BODY_SOLID) error stop 'rotorcraft_dynamics: the lift acts on a beam''s &
                      &or a plate''s flap; a solid has no lift'
                 pressure = (0.5_dp * air_density * speed**2 * lift_coefficient) * (x(s) + root) * (x(s) + root)
@@ -1395,8 +1618,24 @@ contains
                   & density, modulus, poisson)
           end if
        end select
-       call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
-            & turned([root, 0.0_dp, height], k - 1), reshape([turned(ex, k - 1), turned(ey, k - 1), ez], [3, 3]))
+       ! the rates the kick gives the blade at the first instant, of each
+       ! displacement and of a beam's twist, which vanish with their
+       ! slopes at the clamped root; none without a kick
+       if (allocated(rates)) deallocate(rates)
+       if (perturbation > 0.0_dp) then
+          perturbed_rate = (perturbation / (tip - root)**2) * x(s) * x(s)
+          rates          = [(perturbed_rate, j = 1, size(elastic_blades(k) % unknowns))]
+          if (size(rates) == 4) rates(4) = (1.0_dp / chord) * perturbed_rate
+       end if
+       if (pulled_cap) then
+          call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
+               & turned([root, 0.0_dp, height], k - 1), reshape([turned(ex, k - 1), turned(ey, k - 1), ez], &
+               & [3, 3]), host_pullback=cap_on_blade, initial_rates=rates)
+       else
+          call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
+               & turned([root, 0.0_dp, height], k - 1), reshape([turned(ex, k - 1), turned(ey, k - 1), ez], [3, 3]), &
+               & initial_rates=rates)
+       end if
     end do
 
     ! THE JOINTS, on the time of the revolutions
@@ -1487,11 +1726,24 @@ contains
     do s = 1, nf
        k = flexible(s)
        masses(s) = integral(elastic_blades(k) % mass, over=omegas(s))
+       ! the blade element's thrust and power, and to optimize the
+       ! objective of the mass and the power at its rate and the
+       ! shortfall of the thrust from its least, 1 - T / T_least, each
+       ! one integral over the span and the revolutions
+       if (blade_element) then
+          thrusts(s) = integral(lift_density(s), over=omegas(s))
+          powers(s)  = integral(power_density(s), over=omegas(s))
+          costs(s)   = integral(elastic_blades(k) % mass + power_rate * power_density(s), over=omegas(s))
+          if (thrust_required > 0.0_dp) shortfalls(s) = integral((1.0_dp / (march_time() * (tip - root))) &
+               & - (1.0_dp / (thrust_required * march_time())) * lift_density(s), over=omegas(s))
+       end if
        if (generated) then
           stresses = hypotheses(k) % stress(yield)
        else
           stresses = elastic_blades(k) % stress(yield)
        end if
+       ! the failure index at each point of the section (stress_record)
+       sections(s) = continuous_field(omegas(s), stresses)
        limits    = stresses
        do j = 1, size(stresses)
           stresses(j) = (1.0_dp / ks_bound**2) * stresses(j)
@@ -1589,7 +1841,19 @@ contains
              stressed = continuous_residual(omegas(j) % design(), pieces(j:j), inequality=.true.)
              mu_ks    = stressed % multiplier('mu_ks')
              statements(j) = motion_lagrangian + lambda*g + nu*b + mu_ks*stressed
-             if (first) statements(j) = masses(j) + statements(j)
+             ! the mean thrust of the beam at least thrust, scaled to one
+             if (blade_element .and. thrust_required > 0.0_dp) then
+                lifted    = continuous_residual(omegas(j) % design(), shortfalls(j:j), inequality=.true.)
+                mu_thrust = lifted % multiplier('mu_thrust')
+                statements(j) = statements(j) + mu_thrust*lifted
+             end if
+             if (first) then
+                if (blade_element .and. power_rate > 0.0_dp) then
+                   statements(j) = costs(j) + statements(j)
+                else
+                   statements(j) = masses(j) + statements(j)
+                end if
+             end if
           end if
           lagrangian_stated = .true.
        else if (size(designs) > 0 .and. sensitivities .and. .not. marched) then
@@ -1716,12 +1980,13 @@ contains
   ! and a record a monitored quantity, its value at every instant.
   !===================================================================!
 
-  subroutine reported(name, alone, rotor, masses, kss, solutions, design)
+  subroutine reported(name, alone, rotor, masses, kss, thrusts, powers, loads, sections, rises, solutions, design)
 
     character(len=*)      , intent(in) :: name
     logical               , intent(in) :: alone
     type(mechanism)       , intent(in) :: rotor
-    type(continuous_field), intent(in) :: masses(4), kss(4)
+    type(continuous_field), intent(in) :: masses(4), kss(4), thrusts(4), powers(4)
+    type(continuous_field), intent(in) :: loads(4), sections(4), rises(4)
     type(discrete_field)  , intent(in) :: solutions(:)
     character(len=*)      , intent(in), optional :: design
 
@@ -1731,7 +1996,7 @@ contains
     type(monitored)        :: watched
     real(dp), allocatable  :: e(:), p(:), work(:), a(:), b(:), c(:), hub_eps(:), found_thickness(:), v(:)
     real(dp), allocatable  :: mass(:), ks(:), blade_ks(:,:), kappa(:), multipliers(:)
-    real(dp), allocatable  :: angle(:), defect(:), blade_peak(:)
+    real(dp), allocatable  :: angle(:), defect(:), blade_peak(:), thrust_mean(:), power_mean(:), lifts(:)
     real(dp)               :: pairs, balance, frame, peak
     character(len=32), allocatable :: names(:)
     character(len=:), allocatable :: drawing, tip
@@ -1880,6 +2145,18 @@ contains
        ks         = measured % value(1, :)
        blade_peak = [(kss(s) % peak(solutions(1 + s)), s = 1, nf)]
        peak       = maxval(blade_peak)
+       ! the blade element's mean thrust and power of each flexible beam
+       if (blade_element) then
+          allocate(thrust_mean(nf), power_mean(nf))
+          do s = 1, nf
+             measured = thrusts(s) % at(solutions(1 + s))
+             thrust_mean(s) = measured % value(1, 1) / march_time()
+             measured = powers(s) % at(solutions(1 + s))
+             power_mean(s) = measured % value(1, 1) / march_time()
+          end do
+          print '(a, *(es24.16))', '   the mean thrust of each flexible beam, N        ', thrust_mean
+          print '(a, *(es24.16))', '   the mean power of each flexible beam, W         ', power_mean
+       end if
        print '(a, es24.16)', '   the blades'' mass over the revolutions, kg s     ', mass(1)
        print '(a, es24.16)', '   the smooth maximum of their failure index      ', ks(1)
        print '(a, es24.16)', '   the largest failure index at the nodes         ', peak
@@ -1894,6 +2171,10 @@ contains
           call link % put('mass', mass(1))
           call link % put('ks', ks(1))
           call link % put('peak', peak)
+          if (blade_element) then
+             call link % put('thrust', thrust_mean)
+             call link % put('power', power_mean)
+          end if
           if (each_blade) then
              call link % put('blades', [(azimuth(flexible(s) - 1), s = 1, nf)])
              call link % put('blade_ks', blade_ks(1, :))
@@ -1920,11 +2201,21 @@ contains
                    multipliers = [multipliers, found % value(1, 1)]
                 end do
                 print '(a, *(es24.16))', '   mu_ks ', multipliers
+                allocate(lifts(0))
+                if (blade_element .and. thrust_required > 0.0_dp) then
+                   do s = 1, nf
+                      found = solutions(1 + s) % fields(['mu_thrust'])
+                      lifts = [lifts, found % value(1, 1)]
+                   end do
+                   print '(a, *(es24.16))', '   mu_thrust ', lifts
+                end if
                 if (this_image() == 1) then
                    call scenario_record('design', name, design)
                    call link % put('coordinates', designs)
                    call link % put('thickness', found_thickness)
                    call link % put('mu_ks', multipliers)
+                   if (size(lifts) > 0) call link % put('mu_thrust', lifts)
+                   call link % put('ended', trim(merge('tolerance    ', 'most_iterates', design_converged)))
                    call link % send()
                 end if
              end if
@@ -1964,6 +2255,15 @@ contains
     call motion_records(rotor, solutions(1), name, design)
     do s = 1, nf
        call field_record(rotor, s, solutions(1 + s), name, design)
+    end do
+    ! the pitch of every cap; the loads of the air and the stress along
+    ! the span of every flexible blade, at the nodes; and where kicked,
+    ! its ringing at every digit
+    call pitch_record(rises, solutions(1), name, design)
+    do s = 1, nf
+       if (blade_element) call loads_record(s, loads(s), solutions(1 + s), name, design)
+       call stress_record(s, sections(s), solutions(1 + s), name, design)
+       if (perturbation > 0.0_dp) call ringing_record(s, solutions(1 + s), name, design)
     end do
 
     ! The monitored quantities (rotorcraft_monitors), fields of the
@@ -2295,16 +2595,11 @@ contains
     character(len=*)    , intent(in), optional :: design
 
     character(len=4), parameter :: suffix(4) = ['u   ', 'v   ', 'w   ', 'phi ']
-    ! two coordinates x formed by the same arithmetic are one place
-    ! where they differ by less than round_off (1 + |x|), far beneath
-    ! the distance between two nodes
-    real(dp), parameter :: round_off = 1.0e-12_dp
     character(len=32), allocatable :: fields_of(:), coordinates_of(:), short(:), adjoint(:), units(:)
     character(len=:), allocatable :: blade
     real(dp), allocatable :: points(:,:), nodes(:,:), at_points(:,:), at_nodes(:,:)
-    integer , allocatable :: chosen(:), slot_of(:), row_of(:), node_of(:,:)
-    integer :: k, body, nf_, j, c, m, i, n, part, columns, nn, column, f, q
-    real(dp) :: t
+    integer , allocatable :: slot_of(:), row_of(:), node_of(:,:)
+    integer :: k, body, nf_, j, c, m, i, part, columns, nn, column, f
 
     if (this_image() /= 1) return
     k     = flexible(s)
@@ -2338,11 +2633,8 @@ contains
           end associate
        end do
     end select
-    t = solution % node_position(1, 1)
-    chosen = pack([(n, n = 1, size(solution % node_face_weight))], &
-         & solution % node_position(1, :) == t .and. solution % node_face_weight > 0.0_dp)
-    nn = size(chosen)
-    nodes = solution % node_position(2:1 + body, chosen)
+    call node_places(s, solution, nodes, node_of)
+    nn = size(nodes, 2)
     call link % put('points', points)
     call link % put('nodes', nodes)
     call link % put('stored', merge('coefficients', 'values      ', trim(methods(k)) == 'isogeometric'))
@@ -2370,28 +2662,6 @@ contains
        if (row_of(j) == 0) error stop 'rotorcraft_dynamics: a blade''s field has no row at the nodes: ' &
             & // trim(fields_of(j))
     end do
-    ! the node of each instant at the place of each node of the first,
-    ! the nodes of nonzero weight in their faces read in order, the
-    ! instants increasing
-    allocate(node_of(nn, num_instants), source=0)
-    i = 1
-    do q = 1, size(solution % node_face_weight)
-       if (solution % node_face_weight(q) <= 0.0_dp) cycle
-       do while (i < num_instants .and. solution % node_position(1, q) > time_h % instant(i) &
-            & + round_off * (1.0_dp + abs(time_h % instant(i))))
-          i = i + 1
-       end do
-       if (abs(solution % node_position(1, q) - time_h % instant(i)) > round_off * (1.0_dp + abs(time_h % instant(i)))) &
-            & cycle
-       do m = 1, nn
-          if (all(abs(solution % node_position(2:1 + body, q) - nodes(:, m)) <= round_off * (1.0_dp + abs(nodes(:, m))))) then
-             if (node_of(m, i) == 0) node_of(m, i) = q
-             exit
-          end if
-       end do
-    end do
-    if (any(node_of == 0)) error stop 'rotorcraft_dynamics: an instant of a blade has no node at the place of a node &
-         &of the first'
     allocate(at_points(np(s), num_instants), at_nodes(nn, num_instants))
     do column = 0, columns
        do j = 1, nf_
@@ -2426,6 +2696,421 @@ contains
     call link % send()
 
   end subroutine field_record
+
+  !===================================================================!
+  ! THE NODES of the s-th flexible blade's solution: the places of the
+  ! nodes of one instant, those of nonzero weight in their faces at
+  ! the time of the first node, and the node of each instant at the
+  ! place of each of them, the nodes of nonzero weight in their faces
+  ! read in order, the instants increasing
+  !===================================================================!
+
+  subroutine node_places(s, solution, nodes, node_of)
+
+    integer              , intent(in)  :: s
+    type(discrete_field) , intent(in)  :: solution
+    real(dp), allocatable, intent(out) :: nodes(:,:)
+    integer , allocatable, intent(out) :: node_of(:,:)
+
+    ! two coordinates x formed by the same arithmetic are one place
+    ! where they differ by less than round_off (1 + |x|), far beneath
+    ! the distance between two nodes
+    real(dp), parameter   :: round_off = 1.0e-12_dp
+    integer , allocatable :: chosen(:)
+    integer               :: body, nn, i, m, n, q
+    real(dp)              :: t
+
+    body   = kind_of(blades(flexible(s)))
+    t      = solution % node_position(1, 1)
+    chosen = pack([(n, n = 1, size(solution % node_face_weight))], &
+         & solution % node_position(1, :) == t .and. solution % node_face_weight > 0.0_dp)
+    nn     = size(chosen)
+    nodes  = solution % node_position(2:1 + body, chosen)
+    allocate(node_of(nn, num_instants), source=0)
+    i = 1
+    do q = 1, size(solution % node_face_weight)
+       if (solution % node_face_weight(q) <= 0.0_dp) cycle
+       do while (i < num_instants .and. solution % node_position(1, q) > time_h % instant(i) &
+            & + round_off * (1.0_dp + abs(time_h % instant(i))))
+          i = i + 1
+       end do
+       if (abs(solution % node_position(1, q) - time_h % instant(i)) > round_off * (1.0_dp + abs(time_h % instant(i)))) &
+            & cycle
+       do m = 1, nn
+          if (all(abs(solution % node_position(2:1 + body, q) - nodes(:, m)) <= round_off * (1.0_dp + abs(nodes(:, m))))) then
+             if (node_of(m, i) == 0) node_of(m, i) = q
+             exit
+          end if
+       end do
+    end do
+    if (any(node_of == 0)) error stop 'rotorcraft_dynamics: an instant of a blade has no node at the place of a node &
+         &of the first'
+
+  end subroutine node_places
+
+  !===================================================================!
+  ! A field's components at every node of a solution, values(n, c),
+  ! each read on the jet at the node as the library reads a smooth
+  ! maximum there (operation_field, maximum_parts), so that the values
+  ! are exact at the nodes where the points store the coefficients of
+  ! splines. The slots of the jet the field reads are laid out as the
+  ! library's jet_slots lays them out (jet_slots_of)
+  !===================================================================!
+
+  function at_nodes(field, solution) result(values)
+
+    type(continuous_field), intent(in) :: field
+    type(discrete_field)  , intent(in) :: solution
+    real(dp), allocatable              :: values(:,:)
+
+    type(expression)      :: g
+    integer , allocatable :: slot(:)
+    real(dp), allocatable :: q(:), w(:), gd(:), designs(:)
+    integer               :: c, p, k
+
+    if (.not. (allocated(solution % node_jet) .and. allocated(solution % rule))) error stop &
+         & 'rotorcraft_dynamics: a field is read at the nodes of a solution that stores its jet there'
+    designs = solution % on % expansion % values()
+    allocate(values(size(solution % node_jet, 2), size(field % component)))
+    do c = 1, size(field % component)
+       g = jet_form(field % component(c))
+       if (allocated(solution % node_rule)) then
+          call jet_slots_of(g, solution % node_rule, slot)
+       else
+          call jet_slots_of(g, solution % rule, slot)
+       end if
+       if (allocated(q)) deallocate(q, w, gd)
+       allocate(q(0:size(slot) - 1), w(0:size(slot) - 1), gd(size(designs)))
+       do p = 1, size(values, 1)
+          do k = 0, size(slot) - 1
+             q(k) = solution % node_jet(slot(k), p, 1)
+          end do
+          call g % gradient_at(q, designs, values(p, c), w, solution % node_position(:, p), gd)
+       end do
+    end do
+
+  end function at_nodes
+
+  !===================================================================!
+  ! The slot of the rule's jet of each component an expression reads:
+  ! the value and the derivatives along the first coordinate of each
+  ! field, then its derivatives along each later coordinate, as the
+  ! library's jet_slots, which its module keeps private, lays them out
+  !===================================================================!
+
+  subroutine jet_slots_of(g, rule, slot)
+
+    type(expression)    , intent(in)  :: g, rule
+    integer, allocatable, intent(out) :: slot(:)
+
+    integer :: f, d, c, o, a
+
+    allocate(slot(0:g % num_components() - 1), source=0)
+    do f = 1, g % num_fields() - g % num_multipliers()
+       if (f > rule % num_fields() - rule % num_multipliers()) error stop 'rotorcraft_dynamics: a field read at &
+            &the nodes reads an unknown the solution does not store'
+       if (g % degree_of_field(f) > rule % degree_of_field(f)) error stop 'rotorcraft_dynamics: a field read at &
+            &the nodes reads a rate the solution does not store'
+       do d = 0, g % degree_of_field(f)
+          slot(g % offset_of_field(f) + d) = rule % offset_of_field(f) + d + 1
+       end do
+       do c = FIRST_COORDINATE + 1, g % num_coordinates()
+          if (c > rule % num_coordinates()) error stop 'rotorcraft_dynamics: a field read at the nodes reads a &
+               &coordinate the solution does not'
+          if (g % degree_along(c) > rule % degree_along(c) .or. g % mixed_degree(f) > rule % mixed_degree(f)) &
+               & error stop 'rotorcraft_dynamics: a field read at the nodes reads a derivative the solution does &
+               &not store'
+          do a = 0, g % mixed_degree(f)
+             do o = 1, g % degree_along(c)
+                slot(g % component_at(c, o, f, a)) = rule % component_at(c, o, f, a) + 1
+             end do
+          end do
+       end do
+    end do
+
+  end subroutine jet_slots_of
+
+  ! the order of places along the span, the nearest the root first
+  function along_span(x) result(order)
+    real(dp), intent(in) :: x(:)
+    integer, allocatable :: order(:)
+    integer :: i, j, t
+    order = [(i, i = 1, size(x))]
+    do i = 2, size(x)
+       t = order(i)
+       j = i - 1
+       do while (j >= 1)
+          if (x(order(j)) <= x(t)) exit
+          order(j + 1) = order(j)
+          j = j - 1
+       end do
+       order(j + 1) = t
+    end do
+  end function along_span
+
+  !===================================================================!
+  ! THE PITCH of each cap over the instants, in degrees: the arcsine of
+  ! the rise of its chord axis out of the plane of the hub, the angle
+  ! the blade element reads by its series, at a stride that writes at
+  ! most 721 instants. In hover the push rods are still, and each cap
+  ! keeps the pitch of its rest.
+  !===================================================================!
+
+  subroutine pitch_record(rises, solution, name, design)
+
+    type(continuous_field), intent(in) :: rises(4)
+    type(discrete_field)  , intent(in) :: solution
+    character(len=*)      , intent(in) :: name
+    character(len=*)      , intent(in), optional :: design
+
+    real(dp)              :: v(num_instants), pitches(num_instants, 4)
+    integer , allocatable :: picked(:)
+    integer               :: k, i, stride
+
+    do k = 1, 4
+       v = sampled(rises(k), solution)
+       pitches(:, k) = asin(max(-1.0_dp, min(1.0_dp, v))) * (180.0_dp / pi)
+    end do
+    if (this_image() /= 1) return
+    print '(a)', '   the pitch of each cap over the instants, in degrees: the least, the mean and the greatest'
+    do k = 1, 4
+       print '(3x, a, a4, 3es18.9)', 'cap_', azimuth(k - 1), minval(pitches(:, k)), &
+            & sum(pitches(:, k)) / num_instants, maxval(pitches(:, k))
+    end do
+    stride = max(1, ceiling(real(num_instants - 1, dp) / 720.0_dp))
+    picked = [(i, i = 1, num_instants, stride)]
+    call scenario_record('pitch', name, design)
+    call link % put('angle', [(speed * time_h % instant(picked(i)) * 180.0_dp / pi, i = 1, size(picked))])
+    call link % put('blades', [(azimuth(k - 1), k = 1, 4)])
+    do k = 1, 4
+       call link % put('pitch_' // trim(azimuth(k - 1)), pitches(picked, k))
+    end do
+    if (stride > 1) call link % put('stride', stride)
+    call link % send()
+
+  end subroutine pitch_record
+
+  !===================================================================!
+  ! THE LOADS of the air on the s-th flexible beam along its span, at
+  ! the nodes of the quadrature of one instant in order from the root:
+  ! the pitch theta, the angle of attack alpha and the inflow angle
+  ! lambda/rbar in degrees, and the lift on the flap L', the drag D'
+  ! and the load on the lag L' lambda/rbar + D' in N/m, each the least,
+  ! the mean and the greatest over the instants. With blade_pitch =
+  ! setting the three are one at every node; with cap they follow the
+  ! cap's pitch.
+  !===================================================================!
+
+  subroutine loads_record(s, loads, solution, name, design)
+
+    integer               , intent(in) :: s
+    type(continuous_field), intent(in) :: loads
+    type(discrete_field)  , intent(in) :: solution
+    character(len=*)      , intent(in) :: name
+    character(len=*)      , intent(in), optional :: design
+
+    character(len=8), parameter :: quantities(6) = [character(len=8) :: 'theta', 'alpha', 'inflow', 'lift', &
+         &                                           'drag', 'lag']
+    character(len=8), parameter :: units(6) = [character(len=8) :: 'deg', 'deg', 'deg', 'N/m', 'N/m', 'N/m']
+    real(dp), allocatable :: values(:,:), nodes(:,:), series(:), least(:), mean(:), greatest(:)
+    integer , allocatable :: node_of(:,:), order(:)
+    real(dp)              :: scale
+    integer               :: c, m, nn
+
+    values = at_nodes(loads, solution)
+    call node_places(s, solution, nodes, node_of)
+    if (this_image() /= 1) return
+    nn    = size(nodes, 2)
+    order = along_span(nodes(1, :))
+    allocate(least(nn), mean(nn), greatest(nn))
+    call scenario_record('loads', name, design)
+    call link % put('blade', trim(azimuth(flexible(s) - 1)))
+    call link % put('nodes', nodes(1, order))
+    call link % put('radius', nodes(1, order) + root)
+    call link % put('quantities', quantities)
+    call link % put('units', units)
+    do c = 1, size(quantities)
+       scale = merge(180.0_dp / pi, 1.0_dp, c <= 3)
+       do m = 1, nn
+          series      = scale * values(node_of(order(m), :), c)
+          least(m)    = minval(series)
+          mean(m)     = sum(series) / size(series)
+          greatest(m) = maxval(series)
+       end do
+       call link % put(trim(quantities(c)) // '_least', least)
+       call link % put(trim(quantities(c)) // '_mean', mean)
+       call link % put(trim(quantities(c)) // '_greatest', greatest)
+    end do
+    call link % send()
+
+  end subroutine loads_record
+
+  !===================================================================!
+  ! THE STRESS of the s-th flexible blade at the nodes of the
+  ! quadrature of one instant, at each point of the section where its
+  ! failure index is formed (elastic_hypotheses and operation_elasticity,
+  ! stress): von Mises' stress, yield sqrt(index), in Pa, the greatest
+  ! and the mean over the instants, and every value at the instant of
+  ! the greatest of all. A beam's six points lie at the corners and the
+  ! middles of the long sides of its section, a plate's two on its
+  ! faces, each across the chord and through the thickness as a
+  ! fraction of each from the middle; a solid's stress is at the node.
+  !===================================================================!
+
+  subroutine stress_record(s, sections, solution, name, design)
+
+    integer               , intent(in) :: s
+    type(continuous_field), intent(in) :: sections
+    type(discrete_field)  , intent(in) :: solution
+    character(len=*)      , intent(in) :: name
+    character(len=*)      , intent(in), optional :: design
+
+    real(dp), parameter   :: across(6)  = [0.5_dp, -0.5_dp, 0.5_dp, -0.5_dp, 0.0_dp, 0.0_dp]
+    real(dp), parameter   :: through(6) = [0.5_dp, 0.5_dp, -0.5_dp, -0.5_dp, 0.5_dp, -0.5_dp]
+    real(dp), allocatable :: values(:,:), nodes(:,:), greatest(:,:), mean(:,:), at_peak(:,:), section(:,:)
+    integer , allocatable :: node_of(:,:), order(:)
+    real(dp)              :: peak, largest
+    integer               :: body, nn, np_, c, m, i, at
+
+    values = at_nodes(sections, solution)
+    values = yield * sqrt(max(values, 0.0_dp))
+    call node_places(s, solution, nodes, node_of)
+    if (this_image() /= 1) return
+    body = kind_of(blades(flexible(s)))
+    nn   = size(nodes, 2)
+    np_  = size(values, 2)
+    if (body == BODY_BEAM) then
+       order = along_span(nodes(1, :))
+    else
+       order = [(m, m = 1, nn)]
+    end if
+    allocate(greatest(np_, nn), mean(np_, nn), at_peak(np_, nn))
+    do m = 1, nn
+       do c = 1, np_
+          greatest(c, m) = maxval(values(node_of(order(m), :), c))
+          mean(c, m)     = sum(values(node_of(order(m), :), c)) / num_instants
+       end do
+    end do
+    peak = -1.0_dp
+    at   = 1
+    do i = 1, num_instants
+       largest = maxval(values(node_of(:, i), :))
+       if (largest > peak) then
+          peak = largest
+          at   = i
+       end if
+    end do
+    do m = 1, nn
+       at_peak(:, m) = values(node_of(order(m), at), :)
+    end do
+    print '(a, a, a, es16.8, a, f9.2, a)', '   the greatest von Mises stress of the blade at ', &
+         & trim(azimuth(flexible(s) - 1)), ', Pa ', peak, ' at ', speed * time_h % instant(at) * 180.0_dp / pi, &
+         & ' degrees'
+    call scenario_record('stress', name, design)
+    call link % put('blade', trim(azimuth(flexible(s) - 1)))
+    call link % put('model', trim(blades(flexible(s))))
+    call link % put('nodes', nodes(:, order))
+    select case (body)
+    case (BODY_BEAM)
+       section = reshape([(across(c), through(c), c = 1, 6)], [2, 6])
+       call link % put('section', section)
+    case (BODY_PLATE)
+       section = reshape([0.0_dp, -0.5_dp, 0.0_dp, 0.5_dp], [2, 2])
+       call link % put('section', section)
+    end select
+    call link % put('yield', yield)
+    call link % put('greatest', greatest)
+    call link % put('mean', mean)
+    call link % put('peak', peak)
+    call link % put('peak_angle', speed * time_h % instant(at) * 180.0_dp / pi)
+    call link % put('at_peak', at_peak)
+    call link % send()
+
+  end subroutine stress_record
+
+  !===================================================================!
+  ! THE RINGING of the s-th flexible blade, which the kick sets ringing
+  ! about its equilibrium: at every instant, the values its method
+  ! stores at each point of one instant, the coefficients of splines by
+  ! isogeometric, of each field, and their first and second rates, at
+  ! every digit, to rotorcraft_ringing.jsonl, one record a blade and a
+  ! scenario. At each instant after the first the blade's law of motion
+  ! holds among the three, so that they are the data from which its
+  ! natural frequencies about its equilibrium are read.
+  !===================================================================!
+
+  subroutine ringing_record(s, solution, name, design)
+
+    integer             , intent(in) :: s
+    type(discrete_field), intent(in) :: solution
+    character(len=*)    , intent(in) :: name
+    character(len=*)    , intent(in), optional :: design
+
+    character(len=4), parameter :: suffix(4) = ['u   ', 'v   ', 'w   ', 'phi ']
+    character(len=3), parameter :: rate(0:2) = ['   ', '_t ', '_tt']
+    character(len=:), allocatable :: blade
+    real(dp), allocatable :: points(:,:), at(:,:)
+    integer :: k, body, nf_, j, c, f, slot, degree, o, i
+
+    if (this_image() /= 1) return
+    k     = flexible(s)
+    body  = kind_of(blades(k))
+    blade = 'blade_' // trim(azimuth(k - 1))
+    nf_   = merge(4, 3, body == BODY_BEAM)
+    if (.not. ring_opened) then
+       call ring % open('rotorcraft_ringing.jsonl')
+       ring_opened = .true.
+    end if
+    select type (on => solution % on)
+    type is (discrete_manifold)
+       allocate(points(body, np(s)))
+       do j = 1, np(s)
+          associate (x => on % position(on % point_of(1, j)))
+            points(:, j) = x(2:1 + body)
+          end associate
+       end do
+    end select
+    call ring % begin('ringing')
+    call ring % put('scenario', trim(name))
+    if (present(design)) call ring % put('design', design)
+    call ring % put('blade', trim(azimuth(k - 1)))
+    call ring % put('model', trim(blades(k)))
+    call ring % put('method', trim(methods(k)))
+    call ring % put('degree', degrees(k))
+    call ring % put('laws', trim(merge('generated', 'written  ', generated)))
+    call ring % put('stored', trim(merge('coefficients', 'values      ', trim(methods(k)) == 'isogeometric')))
+    call ring % put('speed', speed)
+    call ring % put('kick', perturbation)
+    call ring % put('root', root)
+    call ring % put('tip', tip)
+    call ring % put('chord', chord)
+    call ring % put('thickness', thickness(1))
+    call ring % put('density', density)
+    call ring % put('modulus', modulus)
+    call ring % put('poisson', poisson)
+    call ring % put('gravity', gravity)
+    call ring % put('instants', [(time_h % instant(i), i = 1, num_instants)])
+    call ring % put('points', points)
+    allocate(at(np(s), num_instants))
+    do j = 1, nf_
+       c = findloc(solution % name, blade // '_' // trim(suffix(j)), 1)
+       if (c == 0) error stop 'rotorcraft_dynamics: a blade''s solution has no component ' // blade // '_' // &
+            & trim(suffix(j))
+       slot   = solution % slot(c)
+       degree = 0
+       do f = 1, solution % rule % num_fields()
+          if (solution % rule % offset_of_field(f) + 1 == slot) degree = solution % rule % degree_of_field(f)
+       end do
+       do o = 0, min(2, degree)
+          do i = 1, num_instants
+             at(:, i) = solution % jet(slot + o, (i - 1) * np(s) + 1:i * np(s), 1)
+          end do
+          call ring % put(trim(suffix(j)) // trim(rate(o)), at)
+       end do
+    end do
+    call ring % send()
+
+  end subroutine ringing_record
 
   ! begins a record of a scenario's report: its kind, the scenario's
   ! name and, where designs are compared, the design
@@ -2628,6 +3313,11 @@ contains
     end if
   end function over_time
 
+  ! the time of the march, its revolutions at the hub's speed
+  real(dp) function march_time()
+    march_time = revolutions * 2.0_dp * pi / speed
+  end function march_time
+
   ! the kind of the elastic body of a flexible blade's model
   integer function kind_of(model)
     character(len=*), intent(in) :: model
@@ -2735,7 +3425,7 @@ contains
     if (i <= thickness_designs) then
        design_start = thickness(1 + mod(i - 1, strips))
     else
-       design_start = chord
+       design_start = strip_chords(1 + mod(i - thickness_designs - 1, strips))
     end if
   end function design_start
 

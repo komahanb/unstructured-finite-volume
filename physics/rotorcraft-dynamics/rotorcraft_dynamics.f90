@@ -188,8 +188,9 @@
 !                   hypothesis on the displacement of one placement of
 !                   the blade's box, its strain energy, mass, moments
 !                   and stress generated from Green's strain of the
-!                   placement (elastic_hypotheses), a beam's manifold
-!                   the box's with its section integrated out
+!                   placement and its kinetic energy from the rate of
+!                   the placement (elastic_hypotheses), a beam's
+!                   manifold the box's with its section integrated out
 !      span_points  of a flexible blade along its span, 9; by
 !                   isogeometric, its span_points - 1 spans
 !      chord_cells  of a plate's or a solid's chord, 2
@@ -733,7 +734,8 @@ program rotorcraft_dynamics
   call setup % declare('laws', 'blades', 'written', [character(len=9) :: 'written', 'generated'], 'the laws &
        &of the flexible blades. written: the strain energy of each kind written by hand (operation_elasticity); &
        &generated: each kind a hypothesis on the displacement of one placement of the blade''s box, its strain &
-       &energy, mass, moments and stress generated from Green''s strain of the placement (elastic_hypotheses)', &
+       &energy, mass, moments and stress generated from Green''s strain of the placement and its kinetic energy &
+       &from the rate of the placement (elastic_hypotheses)', &
        & applies=any_blade('beam|plate|solid'))
   call setup % declare('span_points', 'blades', 9, 'the points of a flexible blade along its span; by &
        &isogeometric, span_points - 1 spans', low=2, applies=any_blade('beam|plate|solid'))
@@ -1627,10 +1629,18 @@ contains
           rates          = [(perturbed_rate, j = 1, size(elastic_blades(k) % unknowns))]
           if (size(rates) == 4) rates(4) = (1.0_dp / chord) * perturbed_rate
        end if
+       ! a blade of the generated laws has its kinetic energy generated
+       ! from its placement too, by the integral of its strain energy
+       ! (multibody_dynamics, elastic, generated); the cap is pulled back
+       ! only for the blade element, a load of the generated laws
        if (pulled_cap) then
           call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
                & turned([root, 0.0_dp, height], k - 1), reshape([turned(ex, k - 1), turned(ey, k - 1), ez], &
-               & [3, 3]), host_pullback=cap_on_blade, initial_rates=rates)
+               & [3, 3]), host_pullback=cap_on_blade, initial_rates=rates, generated=hypotheses(k))
+       else if (generated) then
+          call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
+               & turned([root, 0.0_dp, height], k - 1), reshape([turned(ex, k - 1), turned(ey, k - 1), ez], [3, 3]), &
+               & initial_rates=rates, generated=hypotheses(k))
        else
           call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
                & turned([root, 0.0_dp, height], k - 1), reshape([turned(ex, k - 1), turned(ey, k - 1), ez], [3, 3]), &

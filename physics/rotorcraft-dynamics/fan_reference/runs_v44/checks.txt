@@ -1,0 +1,56 @@
+The kinetic energy of a generated beam, plate or solid generated from its placement (multibody_dynamics, elastic,
+generated), the beam's section twisted first and then turned by its slopes (elastic_hypotheses), and the rows of a
+part's deformation its density's stationarity along the region and the motion (multibody_dynamics, stationarity_of).
+Runs of 2026-11-30 in the session's scratchpad (ke_runs), against the program installed at 09:51:32 EST
+(~/rotor-service/programs/rotorcraft_dynamics). Library of c388fc5; -Og; gfortran-15.
+
+Builds
+  ke_seq     the twist-first placement, the generated kinetic energy and stationarity_of: the runs below
+  ke_final   the committed sources, which differ from ke_seq in comments and in the text of the entry laws;
+             on the short generated run (setup r10, intervals = bdf 2 1 24) both records equal ke_seq's byte for byte
+  ke         the exponential turn and the rows before stationarity_of (r10_rows_before)
+  ke_linear  the placement before this change, linear in the twist, and the rows before (r10_linear_placement)
+  ke_lib     the rows as the library's stationarity along [x, t], its plain time derivative in place of the
+             motion's rate: written and generated laws alike stop at the first instant, "dense_direct: factorisation
+             found a singular pivot"
+
+The benchmark at Omega_ref (setup r10, bdf 2 2 384, kick = 1e-4), each run's modes in this directory
+  r10_generated         ke_seq, 5:56 (alone) to about 7 min (four at once)
+  r10_linear_placement  ke_linear: torsion 1 -2.381 per cent from the installed program's, the softening
+                        m22 Omega^2 phi^2/2 of the linear placement in place of the propeller moment
+  r10_rows_before       ke: lag 2 +1.6e-7 from the installed program's, the rotary inertia of bending dropped by
+                        the rows before (they omit D_x D(dL/df_xt))
+  The installed program's run is runs_v43/r10. check_generated_kinetic_energy.py sets each mode's shift beside the
+  reference model's.
+
+Written laws
+  the benchmark's short run with laws = written (bdf 2 1 24): ke_seq and ke_final write both records of the
+    installed program byte for byte
+  service setup 20261130-100005-20645e (beam, written, finite_element, hover and collective): both records byte for
+    byte
+  service setup 20261130-100416-886361 (plate, written, finite_element, hover and collective): the records differ;
+    the greatest von Mises stress at 180 degrees 5.78778638E+07 in both, at 360 degrees 6.01484768E+07 installed
+    against 6.01440562E+07 (-7.35e-5). The written plate's density reads w_yt, the rate of its slope across the span
+    (operation_elasticity, elastic_plate: rotation(1) = w_y), whose term D_y D(dL/dw_yt) the rows before dropped.
+
+Generated laws (the six service setups of closure_smoke_tests.txt not listed above; exit 0 for both programs)
+  20261130-095915-787a67  plate, isogeometric, hover: von Mises 7.90506549E+07 against 7.90507996E+07
+  20261130-100102-45f2ba  beam, blade element, cap pitch: von Mises 7.65716625E+07 against 7.65922072E+07 and
+                          1.88560152E+08 against 1.88297070E+08; mean thrust 886.45659595168854 against
+                          886.45659595168740 N
+  20261130-100233-091a97  beam, no air, collective: von Mises 5.83798392E+07 against 5.83799027E+07 and
+                          6.06081635E+07 against 6.06108749E+07
+  20261130-100350-53d775  as 091a97 with the blade element at lift_slope 1e-9: the same digits as 091a97
+  hover with the blade element (runs_fix/regress/setup.txt, bdf 2 1 36): mean thrust 886.00033248896102 N, mean power
+    12802.483697932837 W and the blades' mass 0.33609053920013815 kg s unchanged in every digit; the tip of the blade
+    at 360 degrees, v 3.86177E-04 against 3.86190E-04 m, w 2.02963E-02 against 2.02946E-02 m and phi -3.45219E-05
+    against +5.29527E-05 rad (the exponential turn with the rows before: -4.19893E-05); von Mises 6.96498720E+07
+    against 6.98190224E+07 (+0.24 per cent). The change of sign of the tip's twist is not traced; the blade is bent,
+    which the benchmark's straight strip is not.
+  a generated solid (setup r10 with blade_0 = solid, span_points 5, chord_cells 2, thickness_cells 1, tip 0.5,
+    gravity 9.81, bdf 2 1 12), the new branch with nothing to integrate: exit 0 for both programs, von Mises
+    4.71725692E+06 in both, the caps' last values equal to 1e-15
+
+The placement's tiers (physics/placement, placement_tiers): the same output with the linear and the twist-first
+placements, the timing line aside: the second derivatives of the strain energy at rest, the mass and the moments of
+the section are those of the first order.

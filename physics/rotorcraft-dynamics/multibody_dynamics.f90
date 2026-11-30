@@ -210,8 +210,8 @@
 ! dL/dq - D(dL/dv) in each coordinate of the body it reads with the
 ! body's multiplier of motion, so that the body's law of that
 ! coordinate's acceleration gains it; the laws of the part's deformation are the
-! stationarity of that density along the region's coordinates less
-! D(dL/df_t), the outer derivatives read by the basis as fluxes. At the first instant it is at rest in the
+! stationarity of that density along the region's coordinates and along
+! the motion (stationarity_of), the outer derivatives read by the basis as fluxes. At the first instant it is at rest in the
 ! body's axes and not accelerated there: its data are its fields'
 ! rates and accelerations, and its law of motion gives its fields,
 ! the blade's equilibrium in the turning body, stretched and bent by
@@ -445,6 +445,7 @@ module multibody_dynamics
      procedure, private :: resume_stated, resume_designed
      generic :: resume => resume_stated, resume_designed
      procedure :: rate_of
+     procedure :: stationarity_of
      procedure :: estimate
      procedure :: initial_data
      procedure :: root_conditions
@@ -1089,11 +1090,34 @@ contains
   ! the space of its manifold, in the axes of the body it is fixed to,
   ! its point X + d at root + (X + d)_s e_s + (X + d)_c e_c + (X + d)_f
   ! e_f in the body's reference axes, which the body moves. Its density
-  ! over its space is the kinetic energy of its point at the rate Dp
-  ! along the motion (rate_of), and of its turning, at the body's
+  ! over its space is its kinetic energy less its strain energy W and
+  ! its potential energy.
+  !
+  ! Generated from a placement (elastic_hypotheses, passed as
+  ! generated), the kinetic energy and the weight are generated as its
+  ! strain energy was: every material point X of the placement, at its
+  ! place x(X) in the body's reference axes, moved by the body to p, its
+  ! kinetic energy at its rate Dp along the motion (rate_of) and its
+  ! potential energy, integrated against the mass over the coordinates
+  ! the part's space does not resolve, the integral of its strain
+  ! energy (operation_placement, integrate),
+  !
+  !      int (|Dp|^2/2 + g.p) dm - W.
+  !
+  ! The rates are the mechanism's, its velocities in place of the time
+  ! derivatives of the body's coordinates, as for a rigid body; so the
+  ! body's own kinetic_energy (material_body), the time derivative of
+  ! the placement, is not the one read here. The section's moments,
+  ! their turning by the twist and the slopes, the propeller moment, the
+  ! rotary inertia of the bending and the gyroscopic coupling of flap
+  ! and twist follow from the placement and its turn to the second
+  ! order, and their laws from the one stationarity along the region
+  ! and the motion (stationarity_of); none is written.
+  !
+  ! Written by hand (operation_elasticity), the kinetic energy is that
+  ! of its point at the rate Dp and of its turning, at the body's
   ! angular velocity and the rate of its own rotation, with the moments
-  ! of inertia its space does not resolve turned by that rotation, less
-  ! its strain energy and its potential energy,
+  ! of inertia its space does not resolve turned by that rotation,
   !
   !      m |Dp|^2/2 + w.R J0 R^T w/2 - W + m g.p,
   !
@@ -1105,14 +1129,15 @@ contains
   ! meets the moment that pulls it toward the plane of the turning (the
   ! propeller moment). Its
   ! Lagrangian pairs the rows of its deformation f, the stationarity of
-  ! its density L along its region less D(dL/df_t), the outer
-  ! derivatives read by the basis as fluxes, with a multiplier of its
-  ! own, named after the part, and adds the integral over its region of
-  ! dL/dq - D(dL/dv) to the motion of the body, paired with that body's
+  ! its density L along its region and along the motion
+  ! (stationarity_of), the outer derivatives read by the basis as
+  ! fluxes, with a multiplier of its own, named after the part, and
+  ! adds the integral over its region of dL/dq - D(dL/dv) to the
+  ! motion of the body, paired with that body's
   ! multiplier of motion, an exact zero in the row of a coordinate its
   ! density does not read,
   !
-  !      f   L_f - D(dL/df_t)                       <part>_deformation
+  !      f   E_f(L) along the region and time       <part>_deformation
   !      w   integral of dL/dq - D(dL/dv)           the body's motion
   !
   ! At the root, where the program states its conditions, the part's
@@ -1140,7 +1165,7 @@ contains
   ! and each unknown is pulled back once.
   !===================================================================!
 
-  subroutine elastic(this, omega, body, b, root, axes, host_pullback, initial_rates)
+  subroutine elastic(this, omega, body, b, root, axes, host_pullback, initial_rates, generated)
 
     class(mechanism)         , intent(inout)        :: this
     type(continuous_manifold), intent(inout)        :: omega
@@ -1149,6 +1174,7 @@ contains
     real(dp)                 , intent(in)           :: root(3), axes(3,3)
     type(rigid_body)         , intent(in), optional :: host_pullback
     type(continuous_field)   , intent(in), optional :: initial_rates(:)
+    class(placement)         , intent(in), optional :: generated
 
     type(elastic_part) :: part
     type(mechanism) :: frame
@@ -1156,11 +1182,13 @@ contains
     type(continuous_field) :: position(3), centre(3), p(3), rate, turning(3), body_rate(3), own(3), energy
     type(continuous_field) :: zero, inertia, coordinates(7), reactions(7), kinematics, rates, motion
     type(continuous_field) :: section(3,3), cosine, sine
-    type(continuous_field), allocatable :: rows(:)
+    type(continuous_field) :: place(3), coordinate
+    type(continuous_field), allocatable :: rows(:), unresolved(:)
     type(continuous_residual) :: law(3)
     type(elastic_body_lagrangian) :: L
     type(expression) :: form
     logical :: stated, pulled, known(3,3)
+    real(dp) :: axis(3)
     integer :: k, i, j, n, ia, ib, ic, ka, kb
 
     part % body = body
@@ -1196,99 +1224,128 @@ contains
        frame % deformation  = this % deformation
     end if
 
-    ! its point and where the body moves it; the kinetic energy of the
-    ! point and that of the turning
-    position = body % position()
-    do k = 1, 3
-       centre(k) = root(k) + axes(k, 1) * position(1) + axes(k, 2) * position(2) + axes(k, 3) * position(3)
-    end do
-    p = carrier % moved(centre)
-    rate   = frame % rate_of(p(1))
-    energy = rate * rate
-    do k = 2, 3
-       rate   = frame % rate_of(p(k))
-       energy = energy + rate * rate
-    end do
-    energy    = (body % mass / 2.0_dp) * energy
-    body_rate = carrier % angular_velocity()
-    do j = 1, 3
-       if (body % turning(j)) own(j) = body % rotation(j) % derivative([frame % t])
-    end do
-    do k = 1, 3
-       turning(k) = body_rate(k)
+    if (present(generated)) then
+       ! generated: the place x(X) of every material point of the
+       ! placement in the body's reference axes, moved by the body to p;
+       ! the kinetic energy of the point and its potential energy,
+       ! integrated against the mass over the coordinates the part's
+       ! space does not resolve, the integral of its strain energy
+       do k = 1, 3
+          axis     = 0.0_dp
+          axis(k)  = 1.0_dp
+          place(k) = generated % dot(continuous_field(generated % material, axis))
+       end do
+       do k = 1, 3
+          centre(k) = root(k) + axes(k, 1) * place(1) + axes(k, 2) * place(2) + axes(k, 3) * place(3)
+       end do
+       p      = carrier % moved(centre)
+       energy = combination(this % gravity, p)
+       do k = 1, 3
+          rate   = frame % rate_of(p(k))
+          energy = energy + 0.5_dp * (rate * rate)
+       end do
+       allocate(unresolved(0))
+       do k = 2, size(generated % region)
+          coordinate = generated % material_coordinate(k)
+          if (any([(body % coordinate(j) % coordinate == coordinate % coordinate, j = 1, size(body % coordinate))])) cycle
+          unresolved = [unresolved, coordinate]
+       end do
+       energy = generated % integrate(energy, along=unresolved) - body % energy
+    else
+       ! its point and where the body moves it; the kinetic energy of the
+       ! point and that of the turning
+       position = body % position()
+       do k = 1, 3
+          centre(k) = root(k) + axes(k, 1) * position(1) + axes(k, 2) * position(2) + axes(k, 3) * position(3)
+       end do
+       p = carrier % moved(centre)
+       rate   = frame % rate_of(p(1))
+       energy = rate * rate
+       do k = 2, 3
+          rate   = frame % rate_of(p(k))
+          energy = energy + rate * rate
+       end do
+       energy    = (body % mass / 2.0_dp) * energy
+       body_rate = carrier % angular_velocity()
        do j = 1, 3
-          if (body % turning(j) .and. axes(k, j) /= 0.0_dp) turning(k) = turning(k) + axes(k, j) * own(j)
+          if (body % turning(j)) own(j) = body % rotation(j) % derivative([frame % t])
        end do
-    end do
-    ! the moments of inertia of the section in its own axes, J0 those
-    ! about the axes it states as rotary, turned by the rotation of the
-    ! section about the one axis a it turns about: R J0 R^T, the axes
-    ! b and c following a in the order 1, 2, 3,
-    !
-    !      J_bb = J0_b cos^2 + J0_c sin^2,   J_cc = J0_b sin^2 + J0_c cos^2,
-    !      J_bc = (J0_b - J0_c) sin cos,
-    !
-    ! and in the body's reference axes J_ij, the sum of a_ik J_kl a_jl
-    known = .false.
-    do k = 1, 3
-       if (.not. body % rotary(k)) cycle
-       section(k, k) = body % moments(k)
-       known(k, k)   = .true.
-    end do
-    if (count(body % turning) > 1) error stop 'multibody_dynamics: an elastic part whose section turns &
-         &about two axes is not stated'
-    do ia = 1, 3
-       if (.not. body % turning(ia)) cycle
-       ib = modulo(ia, 3) + 1
-       ic = modulo(ib, 3) + 1
-       if (.not. (body % rotary(ib) .or. body % rotary(ic))) cycle
-       cosine = cos(body % rotation(ia))
-       sine   = sin(body % rotation(ia))
-       if (body % rotary(ib) .and. body % rotary(ic)) then
-          section(ib, ib) = body % moments(ib) * cosine * cosine + body % moments(ic) * sine * sine
-          section(ic, ic) = body % moments(ib) * sine * sine + body % moments(ic) * cosine * cosine
-          section(ib, ic) = (body % moments(ib) - body % moments(ic)) * sine * cosine
-       else if (body % rotary(ib)) then
-          section(ib, ib) = body % moments(ib) * cosine * cosine
-          section(ic, ic) = body % moments(ib) * sine * sine
-          section(ib, ic) = body % moments(ib) * sine * cosine
-       else
-          section(ib, ib) = body % moments(ic) * sine * sine
-          section(ic, ic) = body % moments(ic) * cosine * cosine
-          section(ib, ic) = body % moments(ic) * sine * cosine * (-1.0_dp)
-       end if
-       section(ic, ib) = section(ib, ic)
-       known(ib, ib) = .true.
-       known(ic, ic) = .true.
-       known(ib, ic) = .true.
-       known(ic, ib) = .true.
-    end do
-    do i = 1, 3
-       do j = i, 3
-          stated = .false.
-          do ka = 1, 3
-             do kb = 1, 3
-                if (.not. known(ka, kb)) cycle
-                if (axes(i, ka) * axes(j, kb) == 0.0_dp) cycle
-                if (stated) then
-                   inertia = inertia + section(ka, kb) * (axes(i, ka) * axes(j, kb))
-                else
-                   inertia = section(ka, kb) * (axes(i, ka) * axes(j, kb))
-                   stated  = .true.
-                end if
-             end do
+       do k = 1, 3
+          turning(k) = body_rate(k)
+          do j = 1, 3
+             if (body % turning(j) .and. axes(k, j) /= 0.0_dp) turning(k) = turning(k) + axes(k, j) * own(j)
           end do
-          if (.not. stated) cycle
-          if (i == j) then
-             energy = energy + (inertia / 2.0_dp) * turning(i) * turning(i)
-          else
-             energy = energy + inertia * turning(i) * turning(j)
-          end if
        end do
-    end do
+       ! the moments of inertia of the section in its own axes, J0 those
+       ! about the axes it states as rotary, turned by the rotation of the
+       ! section about the one axis a it turns about: R J0 R^T, the axes
+       ! b and c following a in the order 1, 2, 3,
+       !
+       !      J_bb = J0_b cos^2 + J0_c sin^2,   J_cc = J0_b sin^2 + J0_c cos^2,
+       !      J_bc = (J0_b - J0_c) sin cos,
+       !
+       ! and in the body's reference axes J_ij, the sum of a_ik J_kl a_jl
+       known = .false.
+       do k = 1, 3
+          if (.not. body % rotary(k)) cycle
+          section(k, k) = body % moments(k)
+          known(k, k)   = .true.
+       end do
+       if (count(body % turning) > 1) error stop 'multibody_dynamics: an elastic part whose section turns &
+            &about two axes is not stated'
+       do ia = 1, 3
+          if (.not. body % turning(ia)) cycle
+          ib = modulo(ia, 3) + 1
+          ic = modulo(ib, 3) + 1
+          if (.not. (body % rotary(ib) .or. body % rotary(ic))) cycle
+          cosine = cos(body % rotation(ia))
+          sine   = sin(body % rotation(ia))
+          if (body % rotary(ib) .and. body % rotary(ic)) then
+             section(ib, ib) = body % moments(ib) * cosine * cosine + body % moments(ic) * sine * sine
+             section(ic, ic) = body % moments(ib) * sine * sine + body % moments(ic) * cosine * cosine
+             section(ib, ic) = (body % moments(ib) - body % moments(ic)) * sine * cosine
+          else if (body % rotary(ib)) then
+             section(ib, ib) = body % moments(ib) * cosine * cosine
+             section(ic, ic) = body % moments(ib) * sine * sine
+             section(ib, ic) = body % moments(ib) * sine * cosine
+          else
+             section(ib, ib) = body % moments(ic) * sine * sine
+             section(ic, ic) = body % moments(ic) * cosine * cosine
+             section(ib, ic) = body % moments(ic) * sine * cosine * (-1.0_dp)
+          end if
+          section(ic, ib) = section(ib, ic)
+          known(ib, ib) = .true.
+          known(ic, ic) = .true.
+          known(ib, ic) = .true.
+          known(ic, ib) = .true.
+       end do
+       do i = 1, 3
+          do j = i, 3
+             stated = .false.
+             do ka = 1, 3
+                do kb = 1, 3
+                   if (.not. known(ka, kb)) cycle
+                   if (axes(i, ka) * axes(j, kb) == 0.0_dp) cycle
+                   if (stated) then
+                      inertia = inertia + section(ka, kb) * (axes(i, ka) * axes(j, kb))
+                   else
+                      inertia = section(ka, kb) * (axes(i, ka) * axes(j, kb))
+                      stated  = .true.
+                   end if
+                end do
+             end do
+             if (.not. stated) cycle
+             if (i == j) then
+                energy = energy + (inertia / 2.0_dp) * turning(i) * turning(i)
+             else
+                energy = energy + inertia * turning(i) * turning(j)
+             end if
+          end do
+       end do
 
-    ! less the strain energy, and the potential energy in gravity
-    energy = energy - body % energy + body % mass * combination(this % gravity, p)
+       ! less the strain energy, and the potential energy in gravity
+       energy = energy - body % energy + body % mass * combination(this % gravity, p)
+    end if
 
     this % parts = [this % parts, part]
 
@@ -1296,8 +1353,7 @@ contains
     ! the body's rows of motion
     allocate(rows(n))
     do k = 1, n
-       rows(k) = energy % stationarity(body % unknowns(k), body % coordinate) &
-            &  - frame % rate_of(energy % partial(body % unknowns(k) % derivative([frame % t])))
+       rows(k) = frame % stationarity_of(energy, body % unknowns(k), along=body % coordinate)
     end do
     zero        = continuous_field(omega, [0.0_dp])
     coordinates = [carrier % u, carrier % eta, carrier % eps]
@@ -1724,6 +1780,69 @@ contains
     d = e % total_derivative(this % t, rate_field, rate_order)
 
   end function rate_of
+
+  !===================================================================!
+  ! THE STATIONARITY OF A DENSITY in a field along the coordinates of
+  ! its region and along the motion: for each multi-index at which the
+  ! density reads the field, alpha = (beta, m) of orders beta along the
+  ! region and m along time, (-1)^(|beta| + m) times the derivative of
+  ! alpha of the partial in that component. The derivative along time
+  ! is the rate along the motion (rate_of), which reads q_t and v_t as
+  ! v and w; those along the region are the field's, outermost, read by
+  ! the basis as fluxes,
+  !
+  !      E_f(L) = sum over alpha of (-1)^(|beta| + m) D_x^beta D^m (dL/df_alpha).
+  !
+  ! The terms are those the density reads, whatever the Lagrangian:
+  ! the stationarity along the region (m = 0), -D(dL/df_t), and
+  ! D_x D(dL/df_xt) for a density that reads the rate of a slope, as a
+  ! section turning with its slope does. Invalid input: a density that
+  ! reads an acceleration of the field, beyond the rates of the motion,
+  ! or reads it along a coordinate neither of the region nor of time.
+  !===================================================================!
+
+  function stationarity_of(this, density, in, along) result(d)
+
+    class(mechanism)      , intent(in) :: this
+    type(continuous_field), intent(in) :: density, in, along(:)
+    type(continuous_field) :: d
+
+    type(continuous_field)              :: term
+    type(continuous_field), allocatable :: entries(:)
+    type(expression)                    :: form
+    integer, allocatable                :: indices(:,:)
+    integer                             :: j, c, time_coordinate
+
+    ! along the region, the library's stationarity
+    d = density % stationarity(in, along)
+    ! along time, each component the density reads at a rate
+    form            = jet_form(density % component(1))
+    indices         = form % read_indices(in % index(1))
+    time_coordinate = this % t % coordinate
+    if (time_coordinate > size(indices, 1)) return
+    do j = 1, size(indices, 2)
+       if (indices(time_coordinate, j) == 0) cycle
+       if (indices(time_coordinate, j) > 1) then
+          error stop 'multibody_dynamics: a density reads the rates of a field, not its accelerations'
+       end if
+       allocate(entries(0))
+       do c = 1, size(along)
+          entries = [entries, spread(along(c), 1, indices(along(c) % coordinate, j))]
+       end do
+       if (size(entries) + 1 /= sum(indices(:, j))) then
+          error stop 'multibody_dynamics: a density reads a field along the coordinates of its region and time'
+       end if
+       term = this % rate_of(density % partial(in % derivative([entries, this % t])))
+       if (size(entries) > 0) term = term % derivative(entries)
+       if (mod(size(entries), 2) == 0) then
+          d = d - term
+       else
+          d = d + term
+       end if
+       deallocate(entries)
+    end do
+
+  end function stationarity_of
 
   ! the sum of the terms as a balanced tree, each half summed apart, so
   ! that its depth is the logarithm of their number and not their number

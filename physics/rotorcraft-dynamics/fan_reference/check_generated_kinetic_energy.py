@@ -17,7 +17,8 @@ If the program generates and solves the terms, the two shifts agree. Writes the 
 
     python3 -I check_generated_kinetic_energy.py <this directory> <installed modes.json> <generated modes.json> <out.json>
 
-Imported, it gives named(path), the modes of a run by name; the importer's sys.argv[1] is then this directory.
+Imported, it gives named(path), the modes of a run by name, and flap_and_torsion(generated, ratio), the reference model's
+flap and torsion at any speed; the importer's sys.argv[1] is then this directory.
 """
 import json, os, sys
 import numpy as np
@@ -43,13 +44,14 @@ def named(path):
     return out
 
 
-def flap_and_torsion(generated):
-    """Flap and torsion of the reference model on one mesh at Omega_ref, solved together: with generated, the rotary
-    inertia of flap and its centrifugal term, the warping inertia and the gyroscopic pair m22 Omega (w_x phi_t - phi w_xt)
-    added. Each mode is named by the family that bears most of its kinetic energy."""
+def flap_and_torsion(generated, ratio=1.0):
+    """Flap and torsion of the reference model on one mesh at ratio times Omega_ref, solved together: with generated, the
+    rotary inertia of flap and its centrifugal term, the warping inertia and the gyroscopic pair
+    m22 Omega (w_x phi_t - phi w_xt) added. Each mode is named by the family that bears most of its kinetic energy, and
+    its frequency is given over Omega_ref."""
     b, m, m22, L = fs.b, fs.m, fs.m22, fs.L
     sm = fs.sm
-    Om = OMEGA_REF
+    Om = ratio * OMEGA_REF
     e0, N0 = fs.equilibrium(Om)
     g = 1.0 if generated else 0.0
     Kf, Mf = assemble(NE, L, [lambda x, N, dN, d2N: (b['EIf'] * (1 + e0(x)) ** 2 + N0(x) * sm.Iy / sm.A) * np.outer(d2N, d2N)

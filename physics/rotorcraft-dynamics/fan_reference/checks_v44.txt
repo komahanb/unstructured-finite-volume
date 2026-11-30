@@ -1,0 +1,6 @@
+the listed settings against the sweep r10: greatest change 0.0e+00 over 10 modes (flap 1)
+twice the step: greatest change 7.79e-05 over 10 modes (flap 3)
+ten times the initial rates: greatest change 3.96e-04 over 10 modes (flap 3)
+torsion 1 and 2 against the model of the installed terms, 33 span points: +0.0329% +0.0333%
+torsion 1 and 2 against the model of the installed terms, 65 span points: +0.0042% +0.0037%
+bending, 65 span points against 33: greatest change 4.23e-05 over 8 modes (flap 6)

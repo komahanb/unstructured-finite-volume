@@ -20,9 +20,10 @@ and committed on 2026-11-30. Run every script with python3 -I from any directory
   check. Those records are no longer stored. After the renaming of the scripts, assemble_fan_data.py on one run gave
   every entry of fan_fix.json that does not depend on the runs identically: DYMORE's named frequencies, the models'
   branches and the near crossings.
-- fan_generated.json: the modified program of commit 968c601 (the kinetic energy derived from the kinematic
-  description, not installed), from its sweep of the twelve speeds on the setups of runs_fix (runs_v44/rNN_generated
-  hold its modes). `python3 -I assemble_fan_data.py <this directory> <runs.json> <out.json>` gave it in 22 s on
+- fan_generated.json: the program of commit 968c601, installed at 17:40:51 EST on 2026-11-30 (the kinetic energy
+  derived from the kinematic description), from its sweep of the twelve speeds on the setups of runs_fix
+  (runs_v44/rNN_generated hold its modes). The installed binary writes the sweep's record at Omega_ref byte for byte
+  (runs_v44/checks/r10). `python3 -I assemble_fan_data.py <this directory> <runs.json> <out.json>` gave it in 22 s on
   2026-11-30, its runs.json naming the sweep's directories in the session's scratchpad; those records are not stored.
   Page v44 sets it against fan_fix.json speed by speed.
 - torsion_gap_by_term.txt: the gap of the two torsion modes to DYMORE before and after the closure, and the share of
@@ -39,10 +40,18 @@ and committed on 2026-11-30. Run every script with python3 -I from any directory
   much each term the program lacks moves the strip's frequencies, in the model of its complete terms
   (frequency_shift_of_missing_terms.py). Table 1 of page v43 is built from both.
 - check_generated_kinetic_energy.json and .txt: the build of commit 968c601, whose kinetic energy is generated from the
-  beam's placement as its strain energy is, against the installed program at Omega_ref, mode by mode; each shift beside
+  beam's placement as its strain energy is, against the program then installed (09:51:32 EST, the "installed" of the
+  json; page v44 calls it the previous program) at Omega_ref, mode by mode; each shift beside
   the shift that the model of the program's terms gives for the terms the generated kinetic energy adds
   (check_generated_kinetic_energy.py). Lag 2 falls by 3.383e-3 against the model's 3.384e-3; every mode agrees within
   1.3e-6 but flap 3 and torsion 1, which cross near Omega_ref (within 1.5e-5).
+- frequency_shift_of_generated_kinetic_energy.json: the shift of every frequency that the terms of the derived kinetic
+  energy cause in the model of the program's terms, at the twelve speeds (frequency_shift_of_generated_kinetic_energy.py).
+  Page v44's model of the installed program's terms is fan_fix.json's model times these shifts.
+- checks_v44.json and .txt: the checks of page v44 at Omega_ref on the program installed at 17:40:51 EST
+  (check_reference_speed_v44.py on runs_v44/checks): the listed settings give the sweep's frequencies exactly, twice
+  the step moves none by more than 7.8e-5 and ten times the initial rates by 4.0e-4, flap 3 most in both; the torsion
+  lies 0.033 per cent above the model of the installed terms at 33 span points and 0.004 at 65.
 - fan_fix.png: the figure, `python3 -I draw_fan_figure.py <this directory> <out.png> fan_fix.json`.
 - closure_smoke_tests.txt: the closure on setups the fan plot does not cover (plates, written laws, the collective).
 
@@ -91,7 +100,13 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   flap, lag, torsion_forms, torsion, flap_torsion); the importer's sys.argv[1] is then this directory.
 - check_generated_kinetic_energy.py: the check of the generated kinetic energy at Omega_ref, above.
   `python3 -I check_generated_kinetic_energy.py <this directory> runs_v43/r10/modes.json runs_v44/r10_generated/modes.json
-  <out.json>`, 9 s. Imported, it gives named(path), the modes of a run by name.
+  <out.json>`, 9 s. Imported, it gives named(path), the modes of a run by name, and flap_and_torsion(generated,
+  ratio), the model's coupled flap and torsion at any speed.
+- frequency_shift_of_generated_kinetic_energy.py: the shifts above at every speed.
+  `python3 -I frequency_shift_of_generated_kinetic_energy.py <this directory> <out.json>`.
+- check_reference_speed_v44.py: the checks of page v44 above, from the modes of the four runs of
+  run_reference_speed_checks_v43.sh with the installed binary.
+  `python3 -I check_reference_speed_v44.py <this directory> runs_v44/checks <out.json>`.
 - torsion_gap_by_term.py: the gap of the program's torsion to DYMORE before and after the closure, and the share of
   each torsion term (the warping restraint, the trapeze effect, the propeller moment) in the model of the program's
   complete terms.
@@ -123,15 +138,17 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   writes version 43 byte for byte: inside the artifact service's wrapper, it is
   telemetry/pages/rotorcraft_dynamics.html at commit de39778. The text it publishes names two scripts by their old
   names (calculus_terms.py, term_sizes.py), as version 43 did.
-- build_page_v44.py: version 44 from version 43 (the live page's read-back, which
-  telemetry/pages/rotorcraft_dynamics.html was at commit de39778). The Verification tab is written again for readers
-  outside the project, in short subject-first sentences: its opening finding in the user's words, the terms of the two
-  beam models in section 2, and section 7 on the modified program of commit 968c601, with Table 2 from
-  check_generated_kinetic_energy.json, its sweep from fan_generated.json (the third view of Figure 2, and its lag shifts
-  against frequency_shift_of_missing_terms.lag at every speed) and its controls from runs_v44. The Guide's glossary
-  gains the tab's terms, and five strings of the other tabs lose the program's internal names.
-  `python3 -I build_page_v44.py <v43.html> <checks_v43.json> <check_generated_kinetic_energy.json> <out.html>`. Its
+- build_page_v44.py: version 44 from the live page as another session left it (version 1796077158-0586, read at 18:13
+  EST on 2026-11-30; telemetry/pages/rotorcraft_dynamics.html at the commit before version 44). It merges that
+  session's two graphs, headings and styles, and restates the Verification tab for the program installed at 17:40:51
+  EST, which derives both energies from the kinematic description: its sweep from fan_generated.json against the model
+  of its terms (fan_fix.json's times frequency_shift_of_generated_kinetic_energy.json), the previous program in the
+  third view of Figure 4 and in Table 2, the checks from checks_v44.json, Table 1 with a column for each program and
+  shear computed alone (DYMORE's models against Rayleigh beams), and the glossary.
+  `python3 -I build_page_v44.py <live.html> <checks_v44.json> <check_generated_kinetic_energy.json> <out.html>`. Its
   sources are verify_panel_v44.html and verify_v44.js, with verify_v43.css; version 43's are left for build_page_v43.py.
+  Published as version 50 (1796081023-e748); inside the service's wrapper, the published page is
+  telemetry/pages/rotorcraft_dynamics.html at the commit of version 44.
 
 ## Old names
 
@@ -179,7 +196,8 @@ The pages up to version 43 and the commits before the renaming use the old names
   the placement linear in the twist (r10_linear_placement) and the rows that drop the term D_x D(dL/df_xt)
   (r10_rows_before), each its setup, time, extract.txt and modes.json, without the records; the sweep of that build at
   the other eleven speeds (r01_generated to r12_generated), on the setups of runs_fix, in the same form; and
-  checks.txt, every check of that commit with its numbers.
+  checks.txt, every check of that commit with its numbers; and checks/, the four checks of page v44 (r10, r10h, r10k,
+  r10_fine) that run_reference_speed_checks_v43.sh ran with the binary installed at 17:40:51 EST, in the same form.
 - runs_fix.json and runs_local.json name the run directories here, so a rerun writes its records into them.
 - Not stored: ref/, PNG copies of TACS's fan plots, whose originals are in
   ~/_git/tacs/examples/rotating_beam; describe/, the program's description of its entries.

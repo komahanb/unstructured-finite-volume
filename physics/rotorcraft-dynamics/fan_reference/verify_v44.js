@@ -1,10 +1,11 @@
-// ===================== the Verification tab: the Campbell diagram of DYMORE's rotating beam =====================
+// ===================== the Verification tab: the fan (Campbell) diagram of DYMORE's rotating strip =====================
 // The data (#fan-data) are DYMORE's ten frequencies at each speed, sorted and named by the model of DYMORE's terms; the
 // program's modes identified from each run's free vibration, named by the field that bears their kinetic energy; and the independent
-// models of each code's terms. Since version 43 the program is the one installed with the correction of aa7592a, and
-// Figure 3 also draws the program before it (program_before) on its model (model_program_before). Since version 44
-// Figure 2 also shows the modified program of Section 7, whose kinetic energy is derived from the blade's kinematic
-// description (matches_generated), against DYMORE. Every frequency is over Omega_ref = 109.12 rad/s.
+// models of each code's terms. Since version 44 the program is the one installed at 17:40:51 EST (commit 968c601), which
+// derives the kinetic energy from the blade's kinematic description as it derives the strain energy. Figure 4 also shows
+// the previous program, installed at 09:51:32 EST with the fix of aa7592a (matches_previous), against DYMORE, and Figure 5
+// draws the earlier build before that fix (program_before) on its model (model_program_before). Every frequency is over
+// Omega_ref = 109.12 rad/s.
 (function () {
   const byId = id => document.getElementById(id);
   const KIND = { flap: { c: 1, shape: 'circle' }, lag: { c: 2, shape: 'square' }, torsion: { c: 3, shape: 'triangle' } };
@@ -66,7 +67,7 @@
     return Object.values(by).filter(b => KIND[b.kind]).map(b => ({ ...b, pts: b.pts.sort((p, q) => p[0] - q[0]) }));
   }
 
-  // ---------------- Figure 1: the fan ----------------
+  // ---------------- Figure 3: the fan ----------------
   // The branches are labelled beside their last speed, in a strip of the frame beyond it; the rays are labelled outside
   // the frame, where they leave it, so that the two sets of labels never meet.
   function fan() {
@@ -132,12 +133,12 @@
     host.appendChild(det);
   }
 
-  // ---------------- Figure 2: the differences, one panel for each family, each on its own scale ----------------
-  // each view of Figure 2: the matches it reads, the difference it draws and the reference it names
+  // ---------------- Figure 4: the differences, one panel for each family, each on its own scale ----------------
+  // each view of Figure 4: the matches it reads, the difference it draws and the reference it names
   const REFS = {
     dymore: { matches: D => D.matches, key: 'diff', against: 'DYMORE', who: 'the program\'s' },
     model: { matches: D => D.matches, key: 'diff_model_program', against: 'the model of the program\'s terms', who: 'the program\'s' },
-    generated: { matches: D => D.matches_generated || [], key: 'diff', against: 'DYMORE', who: 'the modified program of Section 7, its' }
+    previous: { matches: D => D.matches_previous || [], key: 'diff', against: 'DYMORE', who: 'the previous program\'s' }
   };
   let diffRef = 'dymore';
   function diff() {
@@ -193,7 +194,7 @@
       const rs = D.dymore.ratios, r = rs[nearest(rs, sx, svgX(svg, ev))];
       cross.setAttribute('x1', sx(r)); cross.setAttribute('x2', sx(r));
       const ms = matches.filter(m => Math.abs(m.ratio - r) < 1e-6).sort((a, b) => FAMILIES.indexOf(kindOf(a.name)) - FAMILIES.indexOf(kindOf(b.name)) || a.name.localeCompare(b.name));
-      let h = '<b>Ω/Ω_ref = ' + r + ', ' + (diffRef === 'generated' ? 'the modified program of Section 7 ' : '') + 'against ' + against + '</b><table>';
+      let h = '<b>Ω/Ω_ref = ' + r + ', ' + (diffRef === 'previous' ? 'the previous program ' : '') + 'against ' + against + '</b><table>';
       ms.forEach(m => { h += '<tr><td></td><td><span class="sw s' + KIND[kindOf(m.name)].c + '"></span>' + esc(m.name) + '</td><td>' + pct(m[key]) + '</td></tr>'; });
       tip.innerHTML = h + '</table>';
       tipAt(plot, tip, ev);
@@ -201,9 +202,9 @@
     ov.addEventListener('pointerleave', () => { tip.style.display = 'none'; cross.setAttribute('x1', -99); cross.setAttribute('x2', -99); });
   }
 
-  // ---------------- Figure 3: torsion, term by term ----------------
+  // ---------------- Figure 5: torsion, term by term ----------------
   // Each code's points on the model of its terms: DYMORE's (open circles, dashed), the installed program's (filled
-  // triangles, solid: the model of its terms) and the program before the correction (hollow triangles, dotted: the same
+  // triangles, solid: the model of its terms) and the program before the fix (hollow triangles, dotted: the same
   // terms without the propeller moment); the three lines named at their ends, a crosshair at each speed, a table.
   function tor() {
     const host = byId('fan-tor');
@@ -212,7 +213,7 @@
     const D = data(), plot = host.querySelector('.plot');
     const W = 860, H = 360, LAB = 112, M = { l: 58, r: LAB, t: 36, b: 50 }, gapX = LAB + 58;
     const pw = (W - M.l - M.r - gapX) / 2, ph = H - M.t - M.b, X1 = 1.25, XL = Math.max(...D.dymore.ratios);
-    const svg = node('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'ch', role: 'img', 'aria-label': 'The first and second torsion frequencies against the rotor speed. DYMORE\'s values lie on the model of DYMORE\'s terms, the installed program\'s values on the model of its terms, and the values of the program before the correction on the same model without the propeller moment. A table of the numbers follows the figure.' }, plot);
+    const svg = node('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'ch', role: 'img', 'aria-label': 'The first and second torsion frequencies against the rotor speed. DYMORE\'s values lie on the model of DYMORE\'s terms, the installed program\'s values on the model of its terms, and the values of the program before the fix on the same model without the propeller moment. A table of the numbers follows the figure.' }, plot);
     fit(svg, W);
     const get = (list, nm) => ((list || []).find(e => e.name === nm) || { pts: [] }).pts;
     const at = (pts, r) => { const p = pts.find(q => Math.abs(q[0] - r) < 1e-6); return p ? p[1] : null; };
@@ -242,7 +243,7 @@
       path(lines.before, 'line dot s3');
       path(lines.prog, 'line thin s3');
       const labels = [];
-      [['dym', 'DYMORE', 'ref'], ['before', 'before the correction', 3], ['prog', 'installed', 3]].forEach(([key, label, c]) => {
+      [['dym', 'DYMORE', 'ref'], ['before', 'before the fix', 3], ['prog', 'installed', 3]].forEach(([key, label, c]) => {
         const v = at(lines[key], XL);
         if (v !== null) labels.push({ y0: sy(v), y: sy(v), text: label, c });
       });
@@ -262,7 +263,7 @@
         const d = at(dym, r), rel = v => (v === null || d === null ? '' : pct((v - d) / d));
         const row = (name, v, diff) => '<tr><td></td><td>' + name + '</td><td>' + f5(v) + '</td><td>' + diff + '</td></tr>';
         tip.innerHTML = '<b>' + esc(nm) + ', Ω/Ω_ref = ' + r + '</b><table><tr><th></th><th></th><th>ω/Ω_ref</th><th>against DYMORE</th></tr>' +
-          row('DYMORE', d, '') + row('the program, installed', at(prog, r), rel(at(prog, r))) + row('the program, before the correction', at(before, r), rel(at(before, r))) +
+          row('DYMORE', d, '') + row('the program, installed', at(prog, r), rel(at(prog, r))) + row('the program, before the fix', at(before, r), rel(at(before, r))) +
           row('model, DYMORE\'s terms', at(lines.dym, r), '') + row('model, the program\'s terms', at(lines.prog, r), '') + row('model, without the propeller moment', at(lines.before, r), '') + '</table>';
         tipAt(plot, tip, ev);
       });
@@ -276,11 +277,11 @@
     lg.innerHTML =
       '<span>' + key('<circle cx="13" cy="5" r="3.4" class="fan-refpt"/>', '<line x1="1" y1="5" x2="25" y2="5" class="line dash" style="stroke:var(--ink-2);fill:none;stroke-width:1.6"/>') + ' DYMORE, on the model of its terms</span>' +
       '<span>' + key(tri('s3'), '<line x1="1" y1="5" x2="25" y2="5" class="line s3" style="fill:none;stroke-width:2"/>') + ' the installed program, on the model of its terms</span>' +
-      '<span>' + key(tri('hollow s3'), '<line x1="1" y1="5" x2="25" y2="5" class="line dot s3" style="fill:none"/>') + ' the program before the correction, on that model without the propeller moment</span>';
+      '<span>' + key(tri('hollow s3'), '<line x1="1" y1="5" x2="25" y2="5" class="line dot s3" style="fill:none"/>') + ' the program before the fix, on that model without the propeller moment</span>';
     host.insertBefore(lg, plot);
     const det = document.createElement('details');
     det.className = 'tbl';
-    let t = '<summary>Table of the numbers</summary><div class="scroll"><table><thead><tr><th>mode</th><th>Ω/Ω_ref</th><th>DYMORE</th><th>program, installed</th><th>program, before the correction</th><th>model, DYMORE\'s terms</th><th>model, the program\'s terms</th><th>model, without the propeller moment</th></tr></thead><tbody>';
+    let t = '<summary>Table of the numbers</summary><div class="scroll"><table><thead><tr><th>mode</th><th>Ω/Ω_ref</th><th>DYMORE</th><th>program, installed</th><th>program, before the fix</th><th>model, DYMORE\'s terms</th><th>model, the program\'s terms</th><th>model, without the propeller moment</th></tr></thead><tbody>';
     rows.forEach(r => { t += '<tr><td style="text-align:left">' + esc(r[0]) + '</td><td>' + r[1] + '</td>' + r.slice(2).map(v => '<td>' + f5(v) + '</td>').join('') + '</tr>'; });
     det.innerHTML = t + '</tbody></table></div>';
     host.appendChild(det);

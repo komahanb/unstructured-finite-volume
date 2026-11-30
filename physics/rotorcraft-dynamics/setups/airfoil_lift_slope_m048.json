@@ -1,0 +1,15 @@
+{
+ "model": "euler",
+ "mach": 0.48,
+ "alpha_0": 4,
+ "plunge_motion": "locked",
+ "pitch_motion": "locked",
+ "instants": 101,
+ "final_time": 10,
+ "spans_around": 12,
+ "spans_out": 12,
+ "shape": "naca0012",
+ "average_from": 5,
+ "eps": 0.02,
+ "_note": "program airfoil (start_airfoil_run); run 20261128-130055-57f9f7; the lift slope of the NACA 0012 at the Mach number of 0.75 R (Omega 0.75 R / 343), against the blade element default 5.73 per rad"
+}

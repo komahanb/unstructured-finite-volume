@@ -1,0 +1,62 @@
+{
+ "blade_0": "beam",
+ "method_0": "isogeometric",
+ "blade_90": "rigid",
+ "blade_180": "rigid",
+ "blade_270": "rigid",
+ "laws": "generated",
+ "span_points": 33,
+ "thickness": [
+  [
+   0.02
+  ]
+ ],
+ "hover": "yes",
+ "collective": "yes",
+ "longitudinal": "yes",
+ "lateral": "yes",
+ "custom": "no",
+ "rod_scale": 0.15,
+ "intervals": [
+  [
+   "bdf",
+   2,
+   1,
+   36
+  ]
+ ],
+ "start": "lower_orders",
+ "ks_bound": 0.25,
+ "ks_weight": 100,
+ "strips": 32,
+ "study": "optimization",
+ "least_thickness": 0.01,
+ "greatest_thickness": 0.03,
+ "smoothness": 0.001,
+ "chords": "yes",
+ "least_chord": 0.04,
+ "greatest_chord": 0.2,
+ "chord_smoothness": 0.01,
+ "aerodynamics": "blade_element",
+ "pitch": 8.0,
+ "twist": -8.0,
+ "lift_slope": 5.73,
+ "drag_polar": [
+  [
+   0.0081
+  ],
+  [
+   -0.0216
+  ],
+  [
+   0.4
+  ]
+ ],
+ "blade_pitch": "cap",
+ "thrust": 886.0,
+ "power_rate": 0.005,
+ "design_iterations": 70,
+ "design_tolerance": 1e-06,
+ "monitors": "no",
+ "_note": "multipoint design: hover states the objective (mass + 0.005 kg/W power) and its thrust bound; collective, longitudinal and lateral at rod_scale 0.15 (the caps turned by up to 2.68, 2.65 and 1.60 degrees in the revolution) add their stress and thrust bounds; the blade element reads the cap's pitch (blade_pitch = cap). 36 steps a revolution, about 150 s an iterate on one image, so 70 iterates end within the service's 4 hours. Started on the service 28 November 15:57, run 20261128-155708-8721f8; its local twin runs the same setup to 200 iterates."
+}

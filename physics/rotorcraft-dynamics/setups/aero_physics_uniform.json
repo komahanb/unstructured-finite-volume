@@ -1,0 +1,56 @@
+{
+ "blade_0": "beam",
+ "method_0": "isogeometric",
+ "blade_90": "rigid",
+ "blade_180": "rigid",
+ "blade_270": "rigid",
+ "laws": "generated",
+ "span_points": 33,
+ "thickness": [
+  [
+   0.01
+  ]
+ ],
+ "collective": "no",
+ "custom": "yes",
+ "rod_amplitude": [
+  [
+   0
+  ],
+  [
+   0
+  ],
+  [
+   0
+  ]
+ ],
+ "intervals": [
+  [
+   "bdf",
+   2,
+   1,
+   12
+  ]
+ ],
+ "start": "lower_orders",
+ "ks_weight": 100,
+ "strips": 32,
+ "aerodynamics": "blade_element",
+ "pitch": 8.0,
+ "twist": -8.0,
+ "lift_slope": 5.73,
+ "drag_polar": [
+  [
+   0.0081
+  ],
+  [
+   -0.0216
+  ],
+  [
+   0.4
+  ]
+ ],
+ "monitors": "no",
+ "study": "physics",
+ "_note": "the blade element on the uniform blade (chord 0.121, thickness 1 cm, 32 strips): the program must report a mean thrust of 886.457 N and a power of 13127.4 W for the flexible beam (aero_reference, the same two Gauss points on 32 spans), and its largest failure index sets ks_bound for aero_chord_32_strips"
+}

@@ -1,0 +1,46 @@
+{
+ "blade_0": "beam",
+ "method_0": "isogeometric",
+ "blade_90": "rigid",
+ "blade_180": "rigid",
+ "blade_270": "rigid",
+ "laws": "generated",
+ "span_points": 33,
+ "thickness": [
+  [
+   0.02
+  ]
+ ],
+ "collective": "no",
+ "custom": "yes",
+ "rod_amplitude": [
+  [
+   0
+  ],
+  [
+   0
+  ],
+  [
+   0
+  ]
+ ],
+ "intervals": [
+  [
+   "bdf",
+   2,
+   1,
+   12
+  ]
+ ],
+ "start": "lower_orders",
+ "ks_bound": 0.1,
+ "ks_weight": 100,
+ "strips": 32,
+ "study": "optimization",
+ "least_thickness": 0.01,
+ "greatest_thickness": 0.03,
+ "smoothness": 0.001,
+ "design_iterations": 200,
+ "monitors": "no",
+ "_note": "run 20261128-124449-e82682; closed form (fully_stressed.py): root 1.842 cm, 18 strips above 1 cm, 0.3405 kg s a blade"
+}

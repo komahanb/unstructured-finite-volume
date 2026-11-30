@@ -1,0 +1,21 @@
+The installed closure (rotorcraft_dynamics of 2026-11-30 09:51:32 EST) against the pre-closure backup
+(rotorcraft_dynamics.pre_closure_2026-11-30) on the same setups, 12 steps of bdf 2; service runs in
+/home/komahan/rotor-service/runs/<id>, the backup's runs in this directory under the same id.
+
+20261130-095915-787a67  plate, generated, isogeometric, hover, lift_coefficient 0.5   exit 0 both; tip_v 1.5e-4, ks 1.3e-5
+20261130-100005-20645e  beam, written, finite_element, hover + collective           exit 0 both; collective tip_phi -3.632e-3 against +2.877e-4, ks 1.0e-3
+20261130-100102-45f2ba  beam, generated, isogeometric, blade_element, cap pitch     exit 0 both; collective tip_phi -3.874e-4 against -1.215e-4, ks 5.1e-3, thrust and power to 1e-15
+20261130-100233-091a97  beam, generated, isogeometric, no air, collective           exit 0 both; collective tip_phi -3.047e-3 against +2.413e-4, ks 3.8e-2, peak 7.7e-2
+20261130-100350-53d775  as 091a97 with blade_element, lift_slope 1e-9, cap pitch     exit 0 both; the same digits as 091a97
+20261130-100416-886361  plate, written, finite_element, hover + collective          exit 0 both; collective tip_w 1.1e-2, ks 1.4e-3
+20261130-101505-47fc23  beam, generated, finite_element, no air, collective         exit 1 BOTH binaries: ERROR STOP operation_manifold:
+                        points discretize the region of an interval; a region read from a geometry file is discretized by a mesh
+
+The cap reaches 18.11 degrees in the collective. Hand estimate of the static twist under the uniform propeller moment
+q = dm Omega^2 sin(2 theta)/2 = 25.26 N m/m: q L^2/(2 G J) = 3.54e-3 rad (J = c t^3/3) to 3.95e-3 rad (Saint-Venant, c/t 6.05),
+before warping restraint, the trapeze effect and the moment's own stiffness. With the blade element's air the closure's
+change in twist starts as without air (-3.1e-4 against -4.4e-4 at the first step) and shrinks to -2.7e-4 as the flap
+rises to 5 cm; not traced. Written (finite_element) and generated (isogeometric) beams differ by 19 per cent in the twist
+under the same moment, a ratio constant over the instants; not separated (the generated finite_element case fails at the guard).
+Beams and plates turn about one axis under both law sets (elastic_hypotheses.f90:392-400, src/operation_elasticity.f90:178-223),
+so the closure's error stop on several axes cannot fire; solids set no turning and do not enter the closure.

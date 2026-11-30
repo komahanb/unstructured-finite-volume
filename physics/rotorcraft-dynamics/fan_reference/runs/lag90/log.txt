@@ -1,0 +1,325 @@
+(design) at most 50 iterates, each a march at the design, tolerance 1.00E-10 of the first stationarity and of the first J; the penalty averaged, a refusal by the radius, a BFGS update, where one, from the identity times s.y / s.s
+(march) over 37 blocks, forward for the state, in reverse for the multipliers
+   [the rows of block b]
+   (newton) tolerance 1.00E-13, the chord method
+      [the jacobian of the rows]
+      (elimination) of the tying rows
+         [the rows that remain]
+         (dense direct) rows, then columns, scaled to a largest entry of one
+the march of the rotor, rigid, beam, rigid, rigid blades, hover
+block  dirk  instants 1..1  t =   0.0000E+00 ..   0.0000E+00  history 0 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   3.3936E+05
+    1   2.7691E+02   8.1596E-04   3.1616E+05   1.0000    2510     22993  sparse    yes         none        1   5.3546E-05   1.5779E-10  converged
+    2   7.6585E+00   2.2567E-05   2.0324E+00   1.0000    2510     22993  sparse    no          none        1   1.7259E-09   6.2328E-12  converged
+    3   7.5874E+00   2.2358E-05   3.0319E+00   0.5000    2510     22993  sparse    no          none        1   7.9569E-09   1.0390E-09  converged
+    4   1.0233E+00   3.0154E-06   1.5113E+00   1.0000    2510     32381  sparse    yes         none        1   4.5674E-09   6.0197E-10  converged
+    5   2.1837E-05   6.4349E-11   1.0533E-05   1.0000    2510     32381  sparse    no          none        1   1.2212E-14   1.1934E-14  converged
+block  bdf  instants 1..2  t =   0.0000E+00 ..   1.5995E-03  history 1 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   2.8323E+04
+    1   1.1492E+04   4.0575E-01   1.4234E+05   1.0000    5020     37456  sparse    yes         none        1   1.8832E-06   6.6488E-11  converged
+    2   5.1888E+03   1.8320E-01   6.7661E+04   1.0000    5020     37456  sparse    no          none        1   5.9477E-08   5.1755E-12  converged
+    3   3.8169E+02   1.3476E-02   2.9622E+03   1.0000    5020     37456  sparse    no          none        1   8.0911E-09   1.5593E-12  converged
+    4   2.9982E+01   1.0586E-03   1.4486E+02   1.0000    5020     37456  sparse    no          none        1   6.9768E-10   1.8279E-12  converged
+    5   2.8438E+00   1.0040E-04   1.4883E+01   1.0000    5020     37456  sparse    no          none        1   1.2342E-10   4.1164E-12  converged
+    6   2.8922E-01   1.0211E-05   1.2026E+00   1.0000    5020     37456  sparse    no          none        1   1.0138E-12   3.5650E-13  converged
+    7   2.5566E-02   9.0266E-07   1.3031E-01   1.0000    5020     37456  sparse    no          none        1   4.6347E-13   1.6024E-12  converged
+    8   2.0908E-03   7.3820E-08   9.4333E-03   1.0000    5020     37456  sparse    no          none        1   2.7036E-14   1.0575E-12  converged
+    9   1.9395E-04   6.8478E-09   9.1700E-04   1.0000    5020     37456  sparse    no          none        1   3.5541E-15   1.6999E-12  converged
+   10   1.9814E-05   6.9957E-10   8.0863E-05   1.0000    5020     37456  sparse    no          none        1   3.3679E-16   1.7364E-12  converged
+block  bdf  instants 1..3  t =   0.0000E+00 ..   3.1989E-03  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   2.2317E+04
+    1   8.1368E+02   3.6460E-02   1.3174E+05   1.0000    7530     48268  sparse    yes         none        1   1.2484E-07   5.5938E-12  converged
+    2   4.3999E+00   1.9715E-04   5.6797E+02   1.0000    7530     48268  sparse    no          none        1   2.2252E-09   2.7348E-12  converged
+    3   4.0812E-02   1.8287E-06   1.7990E+00   1.0000    7530     48268  sparse    no          none        1   1.5770E-11   3.5843E-12  converged
+    4   3.7191E-04   1.6665E-08   1.5201E-02   1.0000    7530     48268  sparse    no          none        1   1.7355E-13   4.2524E-12  converged
+    5   3.3423E-06   1.4977E-10   1.3148E-04   1.0000    7530     48268  sparse    no          none        1   1.2472E-15   3.3536E-12  converged
+block  bdf  instants 2..4  t =   1.5995E-03 ..   4.7984E-03  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   2.3596E+04
+    1   9.8662E+03   4.1813E-01   6.8706E+04   1.0000    7530     48268  sparse    no          none        1   1.9401E-07   8.2223E-12  converged
+    2   1.8950E+03   8.0308E-02   8.6646E+03   1.0000    7530     48268  sparse    no          none        1   1.9238E-08   1.9498E-12  converged
+    3   1.9906E+02   8.4363E-03   2.0528E+03   1.0000    7530     48268  sparse    no          none        1   9.1205E-09   4.8130E-12  converged
+    4   2.4333E+01   1.0312E-03   1.2494E+02   1.0000    7530     48268  sparse    no          none        1   5.3220E-10   2.6735E-12  converged
+    5   1.1217E+00   4.7536E-05   1.6004E+01   1.0000    7530     48268  sparse    no          none        1   1.0114E-10   4.1566E-12  converged
+    6   1.1253E-01   4.7692E-06   7.6212E-01   1.0000    7530     48268  sparse    no          none        1   9.3889E-12   8.3706E-12  converged
+    7   1.1673E-02   4.9471E-07   1.1150E-01   1.0000    7530     48268  sparse    no          none        1   5.3108E-13   4.7193E-12  converged
+    8   1.3009E-03   5.5131E-08   8.8012E-03   1.0000    7530     48268  sparse    no          none        1   5.5289E-14   4.7364E-12  converged
+    9   9.8653E-05   4.1809E-09   8.7633E-04   1.0000    7530     48268  sparse    no          none        1   4.8957E-15   3.7634E-12  converged
+   10   6.4981E-06   2.7539E-10   6.9909E-05   1.0000    7530     48268  sparse    no          none        1   5.3856E-16   5.4591E-12  converged
+block  bdf  instants 3..5  t =   3.1989E-03 ..   6.3978E-03  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.4053E+04
+    1   5.5961E+03   3.9820E-01   1.6779E+04   1.0000    7530     48268  sparse    no          none        1   2.7915E-07   1.9864E-11  converged
+    2   4.5144E+03   3.2123E-01   1.4138E+04   1.0000    7530     48268  sparse    no          none        1   5.7522E-08   1.0279E-11  converged
+    3   8.3623E-01   5.9504E-05   5.1752E+03   1.0000    7530     48046  sparse    yes         none        1   1.0219E-08   2.2637E-12  converged
+    4   6.0939E-04   4.3363E-08   1.1583E+00   1.0000    7530     48046  sparse    no          none        1   3.8104E-12   4.5566E-12  converged
+    5   3.0639E-07   2.1802E-11   3.4415E-04   1.0000    7530     48046  sparse    no          none        1   1.2613E-15   2.0698E-12  converged
+block  bdf  instants 4..6  t =   4.7984E-03 ..   7.9973E-03  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.4301E+04
+    1   1.4632E+03   1.0231E-01   1.2112E+04   1.0000    7530     48046  sparse    no          none        1   1.1431E-07   7.9933E-12  converged
+    2   1.1592E+03   8.1056E-02   6.8506E+03   1.0000    7530     48046  sparse    no          none        1   1.3345E-08   9.1205E-12  converged
+    3   6.4861E-02   4.5355E-06   1.2931E+03   1.0000    7530     48082  sparse    yes         none        1   2.6978E-09   2.3274E-12  converged
+    4   1.3045E-05   9.1218E-10   8.2504E-02   1.0000    7530     48082  sparse    no          none        1   3.8006E-13   5.8596E-12  converged
+block  bdf  instants 5..7  t =   6.3978E-03 ..   9.5968E-03  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.4569E+04
+    1   1.4327E+03   9.8338E-02   1.1985E+04   1.0000    7530     48082  sparse    no          none        1   1.0119E-07   6.9455E-12  converged
+    2   1.1503E+03   7.8954E-02   6.8837E+03   1.0000    7530     48082  sparse    no          none        1   2.3495E-08   1.6399E-11  converged
+    3   7.5803E-02   5.2030E-06   1.2994E+03   1.0000    7530     48267  sparse    yes         none        1   2.4740E-09   2.1508E-12  converged
+    4   1.6755E-05   1.1500E-09   9.0145E-02   1.0000    7530     48267  sparse    no          none        1   1.0619E-13   1.4009E-12  converged
+block  bdf  instants 6..8  t =   7.9973E-03 ..   1.1196E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.4850E+04
+    1   1.4071E+03   9.4748E-02   1.1864E+04   1.0000    7530     48267  sparse    no          none        1   8.8024E-08   5.9274E-12  converged
+    2   1.1415E+03   7.6866E-02   6.9372E+03   1.0000    7530     48267  sparse    no          none        1   1.1276E-08   8.0138E-12  converged
+    3   8.8637E-02   5.9687E-06   1.3019E+03   1.0000    7530     48259  sparse    yes         none        1   1.5842E-09   1.3879E-12  converged
+    4   2.1393E-05   1.4406E-09   9.8383E-02   1.0000    7530     48259  sparse    no          none        1   1.9482E-13   2.1979E-12  converged
+block  bdf  instants 7..9  t =   9.5968E-03 ..   1.2796E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.5137E+04
+    1   1.3812E+03   9.1247E-02   1.1772E+04   1.0000    7530     48259  sparse    no          none        1   6.4883E-08   4.2865E-12  converged
+    2   1.1339E+03   7.4910E-02   7.0178E+03   1.0000    7530     48259  sparse    no          none        1   1.9618E-08   1.4204E-11  converged
+    3   1.0304E-01   6.8073E-06   1.3030E+03   1.0000    7530     48269  sparse    yes         none        1   2.6667E-09   2.3518E-12  converged
+    4   2.6974E-05   1.7820E-09   1.0660E-01   1.0000    7530     48269  sparse    no          none        1   4.8837E-13   4.7396E-12  converged
+block  bdf  instants 8..10  t =   1.1196E-02 ..   1.4395E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.5420E+04
+    1   1.3558E+03   8.7924E-02   1.1732E+04   1.0000    7530     48269  sparse    no          none        1   5.6750E-08   3.6803E-12  converged
+    2   1.1276E+03   7.3128E-02   7.1305E+03   1.0000    7530     48269  sparse    no          none        1   1.5856E-08   1.1695E-11  converged
+    3   1.1844E-01   7.6810E-06   1.3024E+03   1.0000    7530     48047  sparse    yes         none        1   5.3234E-10   4.7209E-13  converged
+    4   3.3421E-05   2.1674E-09   1.1392E-01   1.0000    7530     48047  sparse    no          none        1   9.0725E-14   7.6599E-13  converged
+block  bdf  instants 9..11  t =   1.2796E-02 ..   1.5995E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.5693E+04
+    1   1.3315E+03   8.4847E-02   1.1761E+04   1.0000    7530     48047  sparse    no          none        1   4.4327E-08   2.8247E-12  converged
+    2   1.1226E+03   7.1537E-02   7.2779E+03   1.0000    7530     48047  sparse    no          none        1   9.4253E-09   7.0789E-12  converged
+    3   1.3426E-01   8.5556E-06   1.2999E+03   1.0000    7530     48268  sparse    yes         none        1   1.3584E-09   1.2100E-12  converged
+    4   4.0569E-05   2.5852E-09   1.1940E-01   1.0000    7530     48268  sparse    no          none        1   1.9539E-13   1.4553E-12  converged
+    5   2.9685E-07   1.8917E-11   2.2683E-05   1.0000    7530     48268  sparse    no          none        1   4.5812E-17   1.1292E-12  converged
+block  bdf  instants 10..12  t =   1.4395E-02 ..   1.7594E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.5947E+04
+    1   1.3088E+03   8.2069E-02   1.1868E+04   1.0000    7530     48268  sparse    no          none        1   3.2666E-08   2.0484E-12  converged
+    2   1.1186E+03   7.0145E-02   7.4592E+03   1.0000    7530     48268  sparse    no          none        1   4.9722E-09   3.7992E-12  converged
+    3   1.4992E-01   9.4008E-06   1.2956E+03   1.0000    7530     48069  sparse    yes         none        1   7.3365E-10   6.5585E-13  converged
+    4   4.8165E-05   3.0202E-09   1.2224E-01   1.0000    7530     48069  sparse    no          none        1   4.2343E-14   2.8244E-13  converged
+    5   2.8219E-07   1.7695E-11   2.5433E-05   1.0000    7530     48069  sparse    no          none        1   1.1721E-17   2.4335E-13  converged
+block  bdf  instants 11..13  t =   1.5995E-02 ..   1.9194E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6177E+04
+    1   1.2883E+03   7.9635E-02   1.2048E+04   1.0000    7530     48069  sparse    no          none        1   2.0377E-08   1.2596E-12  converged
+    2   1.1156E+03   6.8958E-02   7.6696E+03   1.0000    7530     48069  sparse    no          none        1   1.3731E-08   1.0658E-11  converged
+    3   1.6486E-01   1.0191E-05   1.2899E+03   1.0000    7530     48264  sparse    yes         none        1   8.6640E-10   7.7665E-13  converged
+    4   5.5902E-05   3.4556E-09   1.2188E-01   1.0000    7530     48264  sparse    no          none        1   1.9294E-13   1.1703E-12  converged
+    5   2.9621E-07   1.8310E-11   2.7256E-05   1.0000    7530     48264  sparse    no          none        1   3.2709E-17   5.8510E-13  converged
+block  bdf  instants 12..14  t =   1.7594E-02 ..   2.0793E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6376E+04
+    1   1.2706E+03   7.7587E-02   1.2287E+04   1.0000    7530     48264  sparse    no          none        1   3.7009E-08   2.2599E-12  converged
+    2   1.1133E+03   6.7984E-02   7.9005E+03   1.0000    7530     48264  sparse    no          none        1   2.9538E-09   2.3247E-12  converged
+    3   1.7856E-01   1.0903E-05   1.2835E+03   1.0000    7530     48271  sparse    yes         none        1   7.9682E-10   7.1570E-13  converged
+    4   6.3408E-05   3.8719E-09   1.1819E-01   1.0000    7530     48271  sparse    no          none        1   5.6164E-14   3.1454E-13  converged
+    5   2.1564E-07   1.3168E-11   2.7847E-05   1.0000    7530     48271  sparse    no          none        1   4.8252E-17   7.6098E-13  converged
+block  bdf  instants 13..15  t =   1.9194E-02 ..   2.2392E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6540E+04
+    1   1.2562E+03   7.5953E-02   1.2564E+04   1.0000    7530     48271  sparse    no          none        1   7.5287E-08   4.5519E-12  converged
+    2   1.1120E+03   6.7230E-02   8.1406E+03   1.0000    7530     48271  sparse    no          none        1   2.8725E-09   2.2866E-12  converged
+    3   1.9053E-01   1.1520E-05   1.2772E+03   1.0000    7530     48270  sparse    yes         none        1   1.0090E-09   9.0742E-13  converged
+    4   7.0286E-05   4.2496E-09   1.1162E-01   1.0000    7530     48270  sparse    no          none        1   6.2957E-14   3.3043E-13  converged
+    5   1.9290E-07   1.1663E-11   2.7106E-05   1.0000    7530     48270  sparse    no          none        1   1.6140E-17   2.2963E-13  converged
+block  bdf  instants 14..16  t =   2.0793E-02 ..   2.3992E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6662E+04
+    1   1.2455E+03   7.4750E-02   1.2851E+04   1.0000    7530     48270  sparse    no          none        1   4.0293E-08   2.4182E-12  converged
+    2   1.1113E+03   6.6697E-02   8.3772E+03   1.0000    7530     48270  sparse    no          none        1   8.6316E-09   6.9301E-12  converged
+    3   2.0036E-01   1.2025E-05   1.2718E+03   1.0000    7530     48271  sparse    yes         none        1   4.1458E-10   3.7304E-13  converged
+    4   7.6143E-05   4.5698E-09   1.0332E-01   1.0000    7530     48271  sparse    no          none        1   2.2190E-13   1.1075E-12  converged
+    5   1.6512E-07   9.9098E-12   2.5255E-05   1.0000    7530     48271  sparse    no          none        1   5.9294E-17   7.7872E-13  converged
+block  bdf  instants 15..17  t =   2.2392E-02 ..   2.5591E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6741E+04
+    1   1.2385E+03   7.3980E-02   1.3124E+04   1.0000    7530     48271  sparse    no          none        1   3.9453E-08   2.3567E-12  converged
+    2   1.1113E+03   6.6381E-02   8.5969E+03   1.0000    7530     48271  sparse    no          none        1   6.7730E-09   5.4688E-12  converged
+    3   2.0768E-01   1.2406E-05   1.2681E+03   1.0000    7530     48071  sparse    yes         none        1   1.8838E-09   1.6952E-12  converged
+    4   8.0623E-05   4.8160E-09   9.5307E-02   1.0000    7530     48071  sparse    no          none        1   1.1072E-13   5.3314E-13  converged
+    5   1.6456E-07   9.8296E-12   2.2961E-05   1.0000    7530     48071  sparse    no          none        1   1.1944E-17   1.4815E-13  converged
+block  bdf  instants 16..18  t =   2.3992E-02 ..   2.7191E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6773E+04
+    1   1.2349E+03   7.3627E-02   1.3357E+04   1.0000    7530     48071  sparse    no          none        1   6.5794E-08   3.9226E-12  converged
+    2   1.1115E+03   6.6270E-02   8.7878E+03   1.0000    7530     48071  sparse    no          none        1   4.5293E-09   3.6676E-12  converged
+    3   2.1223E-01   1.2653E-05   1.2667E+03   1.0000    7530     48270  sparse    yes         none        1   7.1362E-10   6.4201E-13  converged
+    4   8.3445E-05   4.9750E-09   9.0189E-02   1.0000    7530     48270  sparse    no          none        1   3.4396E-13   1.6207E-12  converged
+    5   1.7989E-07   1.0725E-11   2.1364E-05   1.0000    7530     48270  sparse    no          none        1   1.2058E-17   1.4450E-13  converged
+block  bdf  instants 17..19  t =   2.5591E-02 ..   2.8790E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6757E+04
+    1   1.2345E+03   7.3671E-02   1.3532E+04   1.0000    7530     48270  sparse    no          none        1   3.8241E-08   2.2821E-12  converged
+    2   1.1118E+03   6.6350E-02   8.9391E+03   1.0000    7530     48270  sparse    no          none        1   1.0363E-08   8.3946E-12  converged
+    3   2.1384E-01   1.2761E-05   1.2677E+03   1.0000    7530     48292  sparse    yes         none        1   6.4242E-10   5.7781E-13  converged
+    4   8.4425E-05   5.0381E-09   9.0188E-02   1.0000    7530     48292  sparse    no          none        1   1.0713E-13   5.0100E-13  converged
+    5   1.4795E-07   8.8292E-12   2.1601E-05   1.0000    7530     48292  sparse    no          none        1   2.3517E-17   2.7855E-13  converged
+block  bdf  instants 18..20  t =   2.7191E-02 ..   3.0390E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6693E+04
+    1   1.2368E+03   7.4090E-02   1.3638E+04   1.0000    7530     48292  sparse    no          none        1   4.3888E-08   2.6291E-12  converged
+    2   1.1119E+03   6.6609E-02   9.0430E+03   1.0000    7530     48292  sparse    no          none        1   7.4517E-09   6.0250E-12  converged
+    3   2.1243E-01   1.2726E-05   1.2712E+03   1.0000    7530     48269  sparse    yes         none        1   6.1603E-10   5.5403E-13  converged
+    4   8.3497E-05   5.0019E-09   9.5656E-02   1.0000    7530     48269  sparse    no          none        1   6.3531E-14   2.9906E-13  converged
+    5   2.0994E-07   1.2577E-11   2.3811E-05   1.0000    7530     48269  sparse    no          none        1   7.7038E-18   9.2265E-14  converged
+block  bdf  instants 19..21  t =   2.8790E-02 ..   3.1989E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6582E+04
+    1   1.2416E+03   7.4872E-02   1.3666E+04   1.0000    7530     48269  sparse    no          none        1   4.9619E-08   2.9923E-12  converged
+    2   1.1118E+03   6.7045E-02   9.0939E+03   1.0000    7530     48269  sparse    no          none        1   6.7473E-09   5.4346E-12  converged
+    3   2.0807E-01   1.2548E-05   1.2767E+03   1.0000    7530     48270  sparse    yes         none        1   3.3354E-10   3.0001E-13  converged
+    4   8.0721E-05   4.8679E-09   1.0479E-01   1.0000    7530     48270  sparse    no          none        1   1.1043E-13   5.3072E-13  converged
+    5   2.3912E-07   1.4420E-11   2.6993E-05   1.0000    7530     48270  sparse    no          none        1   2.5774E-17   3.1930E-13  converged
+block  bdf  instants 20..22  t =   3.0390E-02 ..   3.3589E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6427E+04
+    1   1.2487E+03   7.6016E-02   1.3619E+04   1.0000    7530     48270  sparse    no          none        1   5.3471E-08   3.2550E-12  converged
+    2   1.1115E+03   6.7662E-02   9.0894E+03   1.0000    7530     48270  sparse    no          none        1   6.1894E-09   4.9566E-12  converged
+    3   2.0090E-01   1.2230E-05   1.2835E+03   1.0000    7530     48268  sparse    yes         none        1   5.4566E-10   4.9093E-13  converged
+    4   7.6274E-05   4.6432E-09   1.1494E-01   1.0000    7530     48268  sparse    no          none        1   1.5193E-13   7.5624E-13  converged
+    5   1.7039E-07   1.0372E-11   2.9932E-05   1.0000    7530     48268  sparse    no          none        1   3.3689E-17   4.4168E-13  converged
+block  bdf  instants 21..23  t =   3.1989E-02 ..   3.5188E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6231E+04
+    1   1.2584E+03   7.7529E-02   1.3500E+04   1.0000    7530     48268  sparse    no          none        1   6.9553E-08   4.2851E-12  converged
+    2   1.1114E+03   6.8470E-02   9.0303E+03   1.0000    7530     48268  sparse    no          none        1   8.9055E-09   7.0768E-12  converged
+    3   1.9119E-01   1.1779E-05   1.2909E+03   1.0000    7530     48271  sparse    yes         none        1   7.5341E-10   6.7792E-13  converged
+    4   7.0437E-05   4.3396E-09   1.2378E-01   1.0000    7530     48271  sparse    no          none        1   1.9388E-13   1.0141E-12  converged
+    5   1.5732E-07   9.6926E-12   3.1779E-05   1.0000    7530     48271  sparse    no          none        1   2.4638E-17   3.4979E-13  converged
+block  bdf  instants 22..24  t =   3.3589E-02 ..   3.6788E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.6000E+04
+    1   1.2707E+03   7.9423E-02   1.3322E+04   1.0000    7530     48271  sparse    no          none        1   7.1934E-08   4.4959E-12  converged
+    2   1.1117E+03   6.9480E-02   8.9199E+03   1.0000    7530     48271  sparse    no          none        1   1.2490E-08   9.8291E-12  converged
+    3   1.7927E-01   1.1205E-05   1.2980E+03   1.0000    7530     48257  sparse    yes         none        1   1.3710E-09   1.2332E-12  converged
+    4   6.3564E-05   3.9728E-09   1.2974E-01   1.0000    7530     48257  sparse    no          none        1   2.1354E-13   1.1912E-12  converged
+    5   1.4424E-07   9.0153E-12   3.2116E-05   1.0000    7530     48257  sparse    no          none        1   2.7430E-17   4.3153E-13  converged
+block  bdf  instants 23..25  t =   3.5188E-02 ..   3.8387E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.5739E+04
+    1   1.2859E+03   8.1701E-02   1.3099E+04   1.0000    7530     48257  sparse    no          none        1   1.2552E-07   7.9749E-12  converged
+    2   1.1127E+03   7.0695E-02   8.7650E+03   1.0000    7530     48257  sparse    no          none        1   4.2261E-09   3.2865E-12  converged
+    3   1.6558E-01   1.0520E-05   1.3040E+03   1.0000    7530     48268  sparse    yes         none        1   5.6629E-10   5.0895E-13  converged
+    4   5.6048E-05   3.5611E-09   1.3200E-01   1.0000    7530     48268  sparse    no          none        1   7.5406E-14   4.5541E-13  converged
+    5   1.9562E-07   1.2429E-11   3.0890E-05   1.0000    7530     48268  sparse    no          none        1   4.1220E-17   7.3545E-13  converged
+block  bdf  instants 24..26  t =   3.6788E-02 ..   3.9986E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.5456E+04
+    1   1.3038E+03   8.4353E-02   1.2851E+04   1.0000    7530     48268  sparse    no          none        1   8.7417E-08   5.6558E-12  converged
+    2   1.1145E+03   7.2106E-02   8.5743E+03   1.0000    7530     48268  sparse    no          none        1   1.0002E-08   7.6719E-12  converged
+    3   1.5059E-01   9.7433E-06   1.3082E+03   1.0000    7530     48267  sparse    yes         none        1   1.0498E-09   9.4197E-13  converged
+    4   4.8292E-05   3.1244E-09   1.3040E-01   1.0000    7530     48267  sparse    no          none        1   1.3870E-13   9.2104E-13  converged
+    5   1.6606E-07   1.0744E-11   2.8317E-05   1.0000    7530     48267  sparse    no          none        1   3.2718E-17   6.7751E-13  converged
+block  bdf  instants 25..27  t =   3.8387E-02 ..   4.1586E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.5160E+04
+    1   1.3242E+03   8.7347E-02   1.2598E+04   1.0000    7530     48267  sparse    no          none        1   3.8157E-08   2.5169E-12  converged
+    2   1.1172E+03   7.3693E-02   8.3589E+03   1.0000    7530     48267  sparse    no          none        1   6.3147E-09   4.7687E-12  converged
+    3   1.3485E-01   8.8949E-06   1.3102E+03   1.0000    7530     48268  sparse    yes         none        1   1.2422E-09   1.1119E-12  converged
+    4   4.0667E-05   2.6825E-09   1.2528E-01   1.0000    7530     48268  sparse    no          none        1   1.0185E-13   7.5532E-13  converged
+    5   2.6972E-07   1.7792E-11   2.4782E-05   1.0000    7530     48268  sparse    no          none        1   6.3265E-17   1.5557E-12  converged
+block  bdf  instants 26..28  t =   3.9986E-02 ..   4.3185E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.4860E+04
+    1   1.3467E+03   9.0630E-02   1.2361E+04   1.0000    7530     48268  sparse    no          none        1   5.8421E-08   3.9315E-12  converged
+    2   1.1208E+03   7.5426E-02   8.1309E+03   1.0000    7530     48268  sparse    no          none        1   1.0432E-08   7.7463E-12  converged
+    3   1.1890E-01   8.0013E-06   1.3098E+03   1.0000    7530     48047  sparse    yes         none        1   7.8326E-10   6.9883E-13  converged
+    4   3.3495E-05   2.2541E-09   1.1738E-01   1.0000    7530     48047  sparse    no          none        1   1.4068E-13   1.1832E-12  converged
+block  bdf  instants 27..29  t =   4.1586E-02 ..   4.4785E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.4565E+04
+    1   1.3709E+03   9.4124E-02   1.2159E+04   1.0000    7530     48047  sparse    no          none        1   4.8194E-08   3.3089E-12  converged
+    2   1.1254E+03   7.7269E-02   7.9025E+03   1.0000    7530     48047  sparse    no          none        1   9.5481E-09   6.9647E-12  converged
+    3   1.0332E-01   7.0938E-06   1.3072E+03   1.0000    7530     48268  sparse    yes         none        1   1.1600E-09   1.0307E-12  converged
+    4   2.7023E-05   1.8553E-09   1.0772E-01   1.0000    7530     48268  sparse    no          none        1   1.0482E-13   1.0145E-12  converged
+block  bdf  instants 28..30  t =   4.3185E-02 ..   4.6384E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.4286E+04
+    1   1.3961E+03   9.7726E-02   1.2006E+04   1.0000    7530     48268  sparse    no          none        1   7.1826E-08   5.0279E-12  converged
+    2   1.1312E+03   7.9182E-02   7.6850E+03   1.0000    7530     48268  sparse    no          none        1   1.7306E-08   1.2396E-11  converged
+    3   8.8703E-02   6.2093E-06   1.3028E+03   1.0000    7530     48270  sparse    yes         none        1   2.3017E-09   2.0348E-12  converged
+    4   2.1414E-05   1.4990E-09   9.7396E-02   1.0000    7530     48270  sparse    no          none        1   3.3131E-13   3.7350E-12  converged
+block  bdf  instants 29..31  t =   4.4785E-02 ..   4.7984E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.4031E+04
+    1   1.4215E+03   1.0131E-01   1.1913E+04   1.0000    7530     48270  sparse    no          none        1   7.6110E-08   5.4244E-12  converged
+    2   1.1381E+03   8.1116E-02   7.4875E+03   1.0000    7530     48270  sparse    no          none        1   3.3633E-08   2.3660E-11  converged
+    3   7.5621E-02   5.3896E-06   1.2974E+03   1.0000    7530     48085  sparse    yes         none        1   3.5618E-09   3.1294E-12  converged
+    4   1.6756E-05   1.1942E-09   8.7503E-02   1.0000    7530     48085  sparse    no          none        1   3.7039E-13   4.8979E-12  converged
+block  bdf  instants 30..32  t =   4.6384E-02 ..   4.9583E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.3811E+04
+    1   1.4463E+03   1.0472E-01   1.1881E+04   1.0000    7530     48085  sparse    no          none        1   1.3832E-07   1.0015E-11  converged
+    2   1.1464E+03   8.3006E-02   7.3165E+03   1.0000    7530     48085  sparse    no          none        1   1.5576E-08   1.0769E-11  converged
+    3   6.4609E-02   4.6782E-06   1.2917E+03   1.0000    7530     48044  sparse    yes         none        1   3.5714E-09   3.1154E-12  converged
+    4   1.3068E-05   9.4622E-10   7.8935E-02   1.0000    7530     48044  sparse    no          none        1   2.0488E-13   3.1711E-12  converged
+block  bdf  instants 31..33  t =   4.7984E-02 ..   5.1183E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.3632E+04
+    1   1.4694E+03   1.0779E-01   1.1905E+04   1.0000    7530     48044  sparse    no          none        1   8.8702E-08   6.5068E-12  converged
+    2   1.1556E+03   8.4767E-02   7.1751E+03   1.0000    7530     48044  sparse    no          none        1   2.8440E-08   1.9355E-11  converged
+    3   5.6072E-02   4.1132E-06   1.2865E+03   1.0000    7530     48271  sparse    yes         none        1   3.1651E-09   2.7391E-12  converged
+    4   1.0293E-05   7.5508E-10   7.2274E-02   1.0000    7530     48271  sparse    no          none        1   3.1217E-13   5.5672E-12  converged
+block  bdf  instants 32..34  t =   4.9583E-02 ..   5.2782E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.3502E+04
+    1   1.4897E+03   1.1033E-01   1.1971E+04   1.0000    7530     48271  sparse    no          none        1   1.3217E-07   9.7887E-12  converged
+    2   1.1651E+03   8.6286E-02   7.0634E+03   1.0000    7530     48271  sparse    no          none        1   2.2995E-08   1.5436E-11  converged
+    3   5.0153E-02   3.7144E-06   1.2824E+03   1.0000    7530     48262  sparse    yes         none        1   3.8976E-09   3.3454E-12  converged
+    4   8.3592E-06   6.1910E-10   6.7704E-02   1.0000    7530     48262  sparse    no          none        1   4.3910E-13   8.7552E-12  converged
+block  bdf  instants 33..35  t =   5.1183E-02 ..   5.4382E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.3425E+04
+    1   1.5058E+03   1.1217E-01   1.2063E+04   1.0000    7530     48262  sparse    no          none        1   1.2353E-07   9.2013E-12  converged
+    2   1.1739E+03   8.7441E-02   6.9793E+03   1.0000    7530     48262  sparse    no          none        1   3.3235E-08   2.2071E-11  converged
+    3   4.6621E-02   3.4728E-06   1.2798E+03   1.0000    7530     48078  sparse    yes         none        1   1.8380E-08   1.5657E-11  converged
+    4   7.1364E-06   5.3159E-10   6.5058E-02   1.0000    7530     48078  sparse    no          none        1   3.2547E-13   6.9812E-12  converged
+block  bdf  instants 34..36  t =   5.2782E-02 ..   5.5981E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.3403E+04
+    1   1.5168E+03   1.1317E-01   1.2162E+04   1.0000    7530     48078  sparse    no          none        1   4.1937E-07   3.1290E-11  converged
+    2   1.1810E+03   8.8113E-02   6.9187E+03   1.0000    7530     48078  sparse    no          none        1   2.2737E-08   1.4990E-11  converged
+    3   4.4949E-02   3.3537E-06   1.2788E+03   1.0000    7530     48270  sparse    yes         none        1   2.4202E-08   2.0494E-11  converged
+    4   6.4941E-06   4.8453E-10   6.3990E-02   1.0000    7530     48270  sparse    no          none        1   1.0447E-12   2.3241E-11  converged
+block  bdf  instants 35..37  t =   5.4382E-02 ..   5.7581E-02  history 2 instants
+ step          |F|     |F|/|F0|          |dq|   factor    rows  nonzeros  jacobian  factorised  halley   cycles          |r|     |r|/|r0|  linear solve
+    0   1.3436E+04
+    1   1.5217E+03   1.1325E-01   1.2248E+04   1.0000    7530     48270  sparse    no          none        1   6.3513E-07   4.7271E-11  converged
+    2   1.1853E+03   8.8215E-02   6.8773E+03   1.0000    7530     48270  sparse    no          none        1   4.1472E-08   2.7255E-11  converged
+    3   4.4594E-02   3.3190E-06   1.2794E+03   1.0000    7530     48271  sparse    yes         none        1   5.9381E-10   5.0100E-13  converged
+    4   6.2979E-06   4.6873E-10   6.4174E-02   1.0000    7530     48271  sparse    no          none        1   2.3752E-14   5.3263E-13  converged
+the march with its expansions and its adjoint took      8.164 s; resident memory 570 MB
+the rotor, rigid, beam, rigid, rigid blades, hover, 37 instants:
+   angle   bodies' energy   hub eps3 - sin(w t/2)    the tip of the blade at 90: u, v, w, phi
+     0.0  2.47435753E+05     0.000E+00   1.22427E-03  -3.44070E-06  -2.07895E-14   4.21587E-10
+    30.0  2.47203081E+05     1.213E-13   1.22427E-03  -3.44070E-06  -2.10743E-14   3.94497E-10
+    60.0  2.47193611E+05    -4.857E-14   1.22427E-03  -3.44070E-06  -2.23726E-14   2.34755E-10
+    90.0  2.47191606E+05    -6.872E-14   1.22427E-03  -3.44069E-06  -2.70909E-14  -1.74674E-11
+   120.0  2.47189844E+05     0.000E+00   1.22427E-03  -3.44069E-06  -3.84334E-14  -2.17806E-10
+   150.0  2.47188090E+05     0.000E+00   1.22427E-03  -3.44069E-06  -5.83228E-14  -3.74862E-10
+   180.0  2.47186336E+05     0.000E+00   1.22427E-03  -3.44069E-06  -8.46260E-14  -4.56971E-10
+   210.0  2.47184583E+05     0.000E+00   1.22427E-03  -3.44069E-06  -1.10694E-13  -3.83571E-10
+   240.0  2.47182830E+05     0.000E+00   1.22427E-03  -3.44069E-06  -1.27273E-13  -2.14106E-10
+   270.0  2.47181078E+05    -6.872E-14   1.22427E-03  -3.44070E-06  -1.26784E-13  -8.29206E-12
+   300.0  2.47179326E+05    -4.863E-14   1.22427E-03  -3.44069E-06  -1.05462E-13   2.22408E-10
+   330.0  2.47177574E+05    -2.509E-14   1.22427E-03  -3.44069E-06  -6.49563E-14   3.91757E-10
+   360.0  2.47175823E+05    -1.067E-24   1.22427E-03  -3.44069E-06  -1.30431E-14   4.39389E-10
+   the blades' mass over the revolutions, kg s       3.1093475677023591E-01
+   the smooth maximum of their failure index        5.1522975554508477E-01
+   the largest failure index at the nodes           5.4002793502983593E-01
+   the pitch of each cap over the instants, in degrees: the least, the mean and the greatest
+   cap_0     -7.834952569E-07  -3.811598533E-07   0.000000000E+00
+   cap_90    -7.834952511E-07  -3.811598510E-07   0.000000000E+00
+   cap_180   -7.834952404E-07  -3.811598522E-07   8.912698446E-15
+   cap_270   -7.834952607E-07  -3.811598581E-07   1.148925452E-14
+   the greatest von Mises stress of the blade at 90, Pa   6.43007689E+07 at     10.00 degrees

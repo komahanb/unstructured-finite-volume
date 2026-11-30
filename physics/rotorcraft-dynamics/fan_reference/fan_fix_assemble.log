@@ -1,0 +1,35 @@
+settled at 0.4: rows [7, 8] are lag 2 / flap 5; by the trend: deviation 0.0007% as named against 0.2715% swapped
+speeds 12 program speeds 12 matches 120
+near crossing at 0.1: rows [5, 6] (flap 4 / torsion 1), gap 4.87%, the model misses by 0.214%: named safely
+near crossing at 0.2: rows [5, 6] (flap 4 / torsion 1), gap 1.75%, the model misses by 0.203%: named safely
+near crossing at 0.3: rows [5, 6] (torsion 1 / flap 4), gap 2.92%, the model misses by 0.189%: named safely
+near crossing at 0.3: rows [7, 8] (flap 5 / lag 2), gap 3.59%, the model misses by 0.316%: named safely
+near crossing at 0.4: rows [7, 8] (lag 2 / flap 5), gap 0.14%, the model misses by 0.298%: by the trend: deviation 0.0007% as named against 0.2715% swapped
+near crossing at 0.5: rows [7, 8] (lag 2 / flap 5), gap 4.48%, the model misses by 0.278%: named safely
+near crossing at 0.8: rows [9, 10] (flap 6 / torsion 2), gap 3.06%, the model misses by 0.362%: named safely
+near crossing at 0.9: rows [4, 5] (flap 3 / torsion 1), gap 3.54%, the model misses by 0.060%: named safely
+near crossing at 0.9: rows [9, 10] (torsion 2 / flap 6), gap 1.49%, the model misses by 0.343%: named safely
+near crossing at 1.0: rows [4, 5] (torsion 1 / flap 3), gap 4.05%, the model misses by 0.058%: named safely
+near crossing at 1.1: rows [6, 7] (flap 4 / lag 2), gap 2.23%, the model misses by 0.112%: named safely
+near crossing at 1.2: rows [1, 2] (flap 1 / lag 1), gap 3.89%, the model misses by 0.122%: named safely
+near crossing at 1.2: rows [6, 7] (lag 2 / flap 4), gap 2.89%, the model misses by 0.109%: named safely
+flap 1     program vs DYMORE up to +0.065%; vs the model of its own terms up to +0.018%
+flap 2     program vs DYMORE up to +0.071%; vs the model of its own terms up to +0.013%
+flap 3     program vs DYMORE up to +0.149%; vs the model of its own terms up to -0.061%
+flap 4     program vs DYMORE up to +0.278%; vs the model of its own terms up to +0.013%
+flap 5     program vs DYMORE up to +0.447%; vs the model of its own terms up to +0.013%
+flap 6     program vs DYMORE up to +0.656%; vs the model of its own terms up to +0.014%
+lag 1      program vs DYMORE up to +0.339%; vs the model of its own terms up to +0.016%
+lag 2      program vs DYMORE up to +1.492%; vs the model of its own terms up to +0.002%
+torsion 1  program vs DYMORE up to +4.973%; vs the model of its own terms up to +3.415%
+torsion 2  program vs DYMORE up to +4.578%; vs the model of its own terms up to +0.422%
+flap 1     the model of DYMORE's terms against DYMORE up to 0.032%
+flap 2     the model of DYMORE's terms against DYMORE up to 0.046%
+flap 3     the model of DYMORE's terms against DYMORE up to 0.114%
+flap 4     the model of DYMORE's terms against DYMORE up to 0.214%
+flap 5     the model of DYMORE's terms against DYMORE up to 0.343%
+flap 6     the model of DYMORE's terms against DYMORE up to 0.502%
+lag 1      the model of DYMORE's terms against DYMORE up to 0.122%
+lag 2      the model of DYMORE's terms against DYMORE up to 0.040%
+torsion 1  the model of DYMORE's terms against DYMORE up to 0.058%
+torsion 2  the model of DYMORE's terms against DYMORE up to 0.058%

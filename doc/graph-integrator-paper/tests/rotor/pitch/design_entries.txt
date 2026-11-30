@@ -1,0 +1,1 @@
+custom=no hover=yes collective=yes longitudinal=yes lateral=yes blade_pitch=cap rod_scale=0.15 intervals=bdf_2_1_36 study=optimization least_thickness=0.01 greatest_thickness=0.03 smoothness=0.001 chords=yes least_chord=0.04 greatest_chord=0.2 chord_smoothness=0.01 thrust=886 power_rate=0.005 design_tolerance=1e-6

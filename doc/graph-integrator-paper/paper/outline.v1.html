@@ -1,0 +1,629 @@
+<title>Graph Structured Time Integration and Sensitivity Analysis for Physics Constrained Design Optimizations</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Manrope:wght@500;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+  /* Layout: the manuscript in outline, one reading column in the voice of the review page, so the two read as one series.
+     Each manuscript section is a numbered block with its question, its paragraphs as topic sentences, its figures and tables,
+     the work it credits, and its gains beside its losses. Hues: green where evidence exists or the method wins, amber where a
+     result is pending, red where something must be built or the method loses, blue for a fact read from code or a record. */
+  :root {
+    --bg: #fbfbfa;
+    --panel: #f1f2f0;
+    --ink: #17181a;
+    --ink-2: #4a4c50;
+    --ink-3: #75777c;
+    --rule: #dcdedb;
+    --code: #2a78d6;
+    --win: #2f7d32;
+    --warn: #a86400;
+    --loss: #b3261e;
+    --display: "Manrope", "Segoe UI", system-ui, sans-serif;
+    --body: "Newsreader", Georgia, "Times New Roman", serif;
+    --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #151617; --panel: #1e2022; --ink: #eceeed; --ink-2: #c0c3c4; --ink-3: #8f9396; --rule: #33363a;
+      --code: #5a9ded; --win: #6cc070; --warn: #e0a040; --loss: #ef7a72; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #151617; --panel: #1e2022; --ink: #eceeed; --ink-2: #c0c3c4; --ink-3: #8f9396; --rule: #33363a;
+    --code: #5a9ded; --win: #6cc070; --warn: #e0a040; --loss: #ef7a72; color-scheme: dark;
+  }
+  body {
+    background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 1.1rem; line-height: 1.6;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 2.5rem 4rem;
+  }
+  main { max-width: 46rem; margin: 0 auto; }
+  .wide { max-width: 64rem; width: 100%; margin-inline: auto; }
+  h1, h2, h3, h4 { font-family: var(--display); text-wrap: balance; line-height: 1.2; letter-spacing: -0.01em; }
+  h1 { font-size: clamp(1.8rem, 4.4vw, 2.6rem); font-weight: 800; margin: 0.5rem 0 0.7rem; }
+  h2 { font-size: 1.4rem; font-weight: 800; margin: 3rem 0 0.6rem; }
+  h3 { font-size: 1.06rem; font-weight: 700; margin: 1.6rem 0 0.3rem; }
+  h4 { font-size: 0.95rem; font-weight: 700; margin: 1.2rem 0 0.2rem; }
+  p { margin: 0.6rem 0; }
+  .kicker { font-family: var(--display); font-size: 0.76rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; }
+  .authors { font-family: var(--display); font-size: 0.95rem; color: var(--ink-2); margin: 0.2rem 0; }
+  .lede { font-size: 1.22rem; color: var(--ink-2); }
+  .meta { font-family: var(--display); font-size: 0.8rem; color: var(--ink-3); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 0.6rem 0; margin: 1.1rem 0 0; display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; }
+  .note { font-size: 0.95rem; color: var(--ink-2); }
+  .src { font-family: var(--mono); font-size: 0.78rem; color: var(--code); overflow-wrap: anywhere; }
+  .win { color: var(--win); }
+  .loss { color: var(--loss); }
+  a { color: var(--code); }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--code); outline-offset: 2px; }
+  .pill { display: inline-block; font-family: var(--display); font-size: 0.68rem; font-weight: 700; padding: 0.06rem 0.5rem; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; vertical-align: 0.1em; }
+  .pill.ok { color: var(--win); } .pill.pend { color: var(--warn); } .pill.build { color: var(--loss); } .pill.info { color: var(--code); } .pill.mute { color: var(--ink-3); }
+  .tag { font-family: var(--display); font-size: 0.72rem; font-weight: 700; color: var(--ink-3); letter-spacing: 0.02em; white-space: nowrap; }
+  .tag.u { color: var(--ink); } .tag.w { color: var(--win); } .tag.p { color: var(--warn); }
+  .legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.1rem; font-size: 0.9rem; color: var(--ink-2); margin: 1rem 0; }
+  .legend span { display: inline-flex; gap: 0.4rem; align-items: baseline; }
+
+  /* decisions */
+  .decisions { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: 1rem; counter-reset: d; }
+  .decisions > li { border: 1px solid var(--rule); border-radius: 10px; padding: 0.9rem 1.1rem; background: var(--bg); }
+  .decisions h3 { margin: 0 0 0.3rem; display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; }
+  .decisions h3 .dn { font-family: var(--mono); font-size: 0.8rem; color: var(--code); }
+  .decisions ul { padding-left: 1.1rem; margin: 0.4rem 0; }
+  .decisions li li { margin: 0.3rem 0; }
+  .rec { font-size: 0.98rem; border-top: 1px dashed var(--rule); padding-top: 0.45rem; margin-top: 0.5rem; }
+  .rec b { font-family: var(--display); font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); margin-right: 0.3rem; }
+
+  /* changes */
+  .changes { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: 0.7rem; }
+  .changes > li { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 0.2rem 0.9rem; border-top: 1px solid var(--rule); padding-top: 0.6rem; }
+  .changes .what { font-family: var(--display); font-weight: 800; font-size: 0.9rem; }
+  .changes .was { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--rule); }
+  .changes .now { margin-top: 0.2rem; }
+
+  /* the manuscript */
+  .ms { border-top: 2px solid var(--ink); margin-top: 3rem; padding-top: 0.6rem; }
+  .ms-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 0.8rem; }
+  .ms-head .rn { font-family: var(--display); font-weight: 800; font-size: 1.4rem; color: var(--ink-3); min-width: 2.2rem; }
+  .ms-head h2 { margin: 0; flex: 1 1 18rem; }
+  .ms-head .len { font-family: var(--display); font-size: 0.78rem; color: var(--ink-3); }
+  .sub { margin-top: 1.6rem; }
+  .sub > h3 { display: flex; flex-wrap: wrap; gap: 0.3rem 0.7rem; align-items: baseline; margin-top: 0; }
+  dl.out { display: grid; grid-template-columns: 7.2rem minmax(0, 1fr); gap: 0.35rem 0.9rem; margin: 0.6rem 0 0; }
+  dl.out dt { font-family: var(--display); font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); padding-top: 0.32rem; }
+  dl.out dd { margin: 0; min-width: 0; }
+  dl.out dd ol, dl.out dd ul { margin: 0; padding-left: 1.15rem; }
+  dl.out dd li { margin: 0.3rem 0; }
+  .pt { font-style: italic; }
+  .pt::before { content: "\201C"; } .pt::after { content: "\201D"; }
+  .para-tag { font-family: var(--display); font-size: 0.72rem; font-weight: 800; color: var(--ink-3); letter-spacing: 0.03em; margin-right: 0.35rem; font-style: normal; }
+  .items { list-style: none; padding: 0 !important; display: grid; gap: 0.5rem; }
+  .items > li { border-left: 3px solid var(--rule); padding: 0.15rem 0 0.15rem 0.75rem; margin: 0 !important; }
+  .items > li.ok { border-left-color: var(--win); } .items > li.pend { border-left-color: var(--warn); } .items > li.build { border-left-color: var(--loss); }
+  .items .lbl { font-family: var(--display); font-weight: 800; font-size: 0.86rem; margin-right: 0.35rem; }
+  .items .cap { font-size: 1rem; }
+  .items .src { display: block; margin-top: 0.1rem; }
+  ul.gl { list-style: none; padding-left: 0 !important; }
+  ul.gl li { padding-left: 1.1rem; position: relative; }
+  ul.gl li::before { position: absolute; left: 0; font-family: var(--display); font-weight: 800; }
+  ul.gl.g li::before { content: "+"; color: var(--win); }
+  ul.gl.l li::before { content: "\2212"; color: var(--loss); }
+  .abstract { background: var(--panel); border-radius: 10px; padding: 0.9rem 1.15rem; font-size: 1.03rem; }
+  .abstract .slot { font-family: var(--mono); font-size: 0.82rem; color: var(--warn); }
+  .eq { overflow-x: auto; overflow-y: hidden; margin: 0.4rem 0; }
+
+  .scroll { overflow-x: auto; margin: 1rem 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+  caption { caption-side: top; text-align: left; font-family: var(--display); font-size: 0.84rem; font-weight: 700; color: var(--ink-2); padding-bottom: 0.4rem; }
+  th, td { text-align: left; padding: 0.42rem 0.55rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-family: var(--display); font-weight: 700; font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+  td.slot { color: var(--warn); font-family: var(--mono); font-size: 0.78rem; }
+  tr.sub td { font-family: var(--display); font-size: 0.76rem; font-weight: 700; color: var(--ink-3); letter-spacing: 0.04em; background: var(--panel); }
+
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .fig { margin: 1.2rem 0; }
+  .fig figcaption { font-family: var(--display); font-size: 0.84rem; font-weight: 700; color: var(--ink-2); margin-bottom: 0.5rem; }
+  .fig svg { display: block; width: 100%; height: auto; max-width: 40rem; }
+  .fig .cell { fill: var(--panel); stroke: var(--rule); stroke-width: 1; }
+  .fig .cell.on { fill: var(--bg); stroke: var(--ink-3); stroke-width: 1.4; }
+  .fig .ax { font-family: var(--display); font-size: 12px; font-weight: 800; fill: var(--ink-3); letter-spacing: 0.06em; }
+  .fig .ct { font-family: var(--display); font-size: 14px; font-weight: 800; fill: var(--ink); }
+  .fig .cs { font-family: var(--body); font-size: 13px; fill: var(--ink-2); }
+  .fig .cm { font-family: var(--display); font-size: 11px; font-weight: 700; fill: var(--ink-3); }
+  .fig .cw { font-family: var(--display); font-size: 11px; font-weight: 700; fill: var(--win); }
+  .fig .cp { font-family: var(--display); font-size: 11px; font-weight: 700; fill: var(--warn); }
+
+  .plan { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8rem; margin: 1rem 0; }
+  .plan > div { border-top: 3px solid var(--rule); padding-top: 0.5rem; min-width: 0; }
+  .plan > div.m { border-top-color: var(--ink); } .plan > div.s { border-top-color: var(--warn); } .plan > div.x { border-top-color: var(--ink-3); }
+  .plan h4 { margin: 0 0 0.3rem; }
+  .plan ul { padding-left: 1.05rem; margin: 0; font-size: 0.96rem; }
+  .plan li { margin: 0.3rem 0; }
+
+  details { margin: 1rem 0; }
+  summary { cursor: pointer; font-family: var(--display); font-weight: 700; font-size: 0.92rem; }
+  hr { border: none; border-top: 1px solid var(--rule); margin: 3rem 0 1rem; }
+  @media (max-width: 680px) {
+    body { font-size: 1.04rem; }
+    dl.out { grid-template-columns: 1fr; }
+    dl.out dt { padding-top: 0.6rem; }
+    .changes > li { grid-template-columns: 1fr; }
+    .plan { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+<script>
+  window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]], displayMath: [["\\[", "\\]"]] }, svg: { fontCache: "global" } };
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+
+<main>
+  <header>
+    <div class="kicker">Manuscript in outline · AIAA SciTech Forum · emerging methods, algorithms and software architecture for MDO</div>
+    <h1>Graph Structured Time Integration and Sensitivity Analysis for Physics Constrained Design Optimizations</h1>
+    <p class="authors">Komahan Boopathy · author list and affiliations to be confirmed</p>
+    <div class="meta">
+      <span>Outline, version 1 · 28 November 2026</span>
+      <span>Manuscript due 30 November 2026, 09:30 EST</span>
+      <span>Three optimization applications</span>
+      <span>American English for every line that enters the paper</span>
+    </div>
+  </header>
+
+  <p class="lede">This page is the manuscript in outline. It follows the five sections agreed on 28 November and the three applications chosen after them. Each section states its question, its paragraphs as topic sentences, its figures and tables in order of first mention with their sources, the work it credits, its losses beside its gains, its length and its status. Five decisions come first. Four still wait on the author, and the rotor's, D3, was settled on 28 November in favor of hover alone <span class="tag u">[user]</span>.</p>
+
+  <div class="legend" aria-label="Legend">
+    <span><span class="pill ok">exists</span> evidence recorded, text to write</span>
+    <span><span class="pill pend">pending</span> a run or a decision outstanding</span>
+    <span><span class="pill build">to build</span> figure, listing or study not yet made</span>
+    <span><span class="tag u">[user]</span> the author's view</span>
+    <span><span class="tag w">[welcomed]</span> my addition, adopted</span>
+    <span><span class="tag p">[proposed]</span> my addition, not yet confirmed</span>
+  </div>
+
+  <!-- ===================================================== DECISIONS -->
+  <h2 id="decisions">Five decisions for the author, four open</h2>
+  <ol class="decisions">
+    <li>
+      <h3><span class="dn">D1</span> The names of the three applications</h3>
+      <p>The arc named three types, design, control and trajectory, and defined each by what it releases <span class="tag p">[proposed]</span>. That definition was never confirmed, and under it the burn is not a trajectory problem, since it releases no boundary state and no final time. Three framings fit the applications.</p>
+      <ul>
+        <li><b>Design, control and trajectory</b>, the three words of the author's frame <span class="tag u">[user]</span>. The rotor blade is the design, the Van der Pol oscillator the control <span class="tag w">[welcomed]</span>, and the burn the trajectory, since its timing places the thrust along the orbit <span class="tag p">[proposed]</span>.</li>
+        <li><b>What varies, and where.</b> The rotor's strips are a sizing in space, the oscillator's intervals a sizing in time <span class="tag w">[welcomed]</span>, and the burn's start and length a shape in time <span class="tag p">[proposed]</span>.</li>
+        <li><b>Both.</b> The names of the first framing in the abstract and the text, and the axes of the second as the columns of Table 1, so that the paper shows one construction on two axes and its first shape.</li>
+      </ul>
+      <figure class="fig" aria-label="The three applications on the axes of what varies and where">
+        <figcaption>What varies, and where. The second framing, with the fourth cell empty</figcaption>
+        <svg viewBox="0 0 640 300" role="img" aria-label="A two by two grid. Columns are space and time. Rows are sizing and shape. Sizing in space contains the rotor blade in hover, sizing in time the Van der Pol control, shape in time the burn, and shape in space is future work.">
+          <text class="ax" x="250" y="22" text-anchor="middle">SPACE</text>
+          <text class="ax" x="510" y="22" text-anchor="middle">TIME</text>
+          <text class="ax" x="58" y="105" text-anchor="middle">SIZING</text>
+          <text class="ax" x="58" y="225" text-anchor="middle">SHAPE</text>
+          <rect class="cell on" x="120" y="34" width="260" height="120" rx="8"/>
+          <rect class="cell on" x="390" y="34" width="240" height="120" rx="8"/>
+          <rect class="cell" x="120" y="164" width="260" height="120" rx="8"/>
+          <rect class="cell on" x="390" y="164" width="240" height="120" rx="8"/>
+          <text class="ct" x="136" y="64">Rotor blade</text>
+          <text class="cs" x="136" y="88">32 thickness and 32 chord strips</text>
+          <text class="cs" x="136" y="107">along the span</text>
+          <text class="cw" x="136" y="138">HOVER · CONVERGED</text>
+          <text class="ct" x="406" y="64">Van der Pol control</text>
+          <text class="cs" x="406" y="88">20 control values, one per</text>
+          <text class="cs" x="406" y="107">interval along the horizon</text>
+          <text class="cw" x="406" y="138">CONVERGED · WELCOMED</text>
+          <text class="ct" x="136" y="194" style="fill: var(--ink-3)">Future work</text>
+          <text class="cs" x="136" y="218">a boundary in space, such as</text>
+          <text class="cs" x="136" y="237">a section or a planform outline</text>
+          <text class="cm" x="136" y="268">NOT IN THIS PAPER</text>
+          <text class="ct" x="406" y="194">Spacecraft burn</text>
+          <text class="cs" x="406" y="218">the start and the length of the</text>
+          <text class="cs" x="406" y="237">burn's support, with its thrust</text>
+          <text class="cw" x="406" y="268">CONVERGED · PROPOSED LABEL</text>
+        </svg>
+      </figure>
+      <p class="rec"><b>Recommendation</b>Both. Until the author chooses, the abstract and Table 1 name no type.</p>
+    </li>
+
+    <li>
+      <h3><span class="dn">D2</span> Where the verification of the traversals goes</h3>
+      <p>The draft's verification, namely derivatives to degree four by three methods and gradients and Hessians across a DIRK–BDF interface with a negative control, lived in the oscillator's section. Once the oscillator becomes the control application, it loses its place. The choices are a short subsection IV.A ahead of the three applications <span class="tag p">[proposed]</span>, a part of the oscillator's subsection, or an appendix.</p>
+      <p class="rec"><b>Recommendation</b>A subsection IV.A of about one page. The claims of any degree and of orthogonal schemes rest on it, and the applications check only first and second degrees.</p>
+    </li>
+
+    <li>
+      <h3><span class="dn">D3</span> The rotor's result <span class="pill ok">decided</span></h3>
+      <p>The author chose hover alone on 28 November, in the words “I don't want to deal with multiple scenarios. Let us just pick hover” <span class="tag u">[user]</span>. The result is the single-point hover design of chord and thickness, which converged in 20 iterates and, when power rules, matches the chords of an independent blade-element optimum to 0.34 μm. The multipoint design over three maneuvers leaves the paper for future work.</p>
+      <p class="rec"><b>Consequence</b>The figure of the multipoint history, the multipoint rows of Table 6 and the multipoint planform of Fig. 7 leave the outline, the burn's figure becomes Fig. 8, and the abstract's rotor sentence is written. In hover the blade's response is steady, so the rotor shows the graph at the size of a mechanism, with a design matched to an independent reference, rather than a transient. Section I no longer cites transient loads, and the losses of IV.C state the point.</p>
+    </li>
+
+    <li>
+      <h3><span class="dn">D4</span> A second scheme for the burn</h3>
+      <p>The burn was designed with one scheme at one step, DIRK(4) at 600 steps an orbit, so it does not show the integrator deciding a design. The same design flown with BDF(2) and with the blend of BDF(2) and BDF(3) at the same steps would measure whether, and by how much, the optimum moves when only the scheme changes, in two runs of about 6.5 minutes each. The energy law integrates the power of the thrust and the air, so a scheme's energy defect never enters it, and a scheme can move the optimum only through the trajectory it computes. Neither the direction nor the size of the shift is predicted here. The review page's estimate of an error of two orders of magnitude assumed a law on the change of energy, which would be a different problem.</p>
+      <p class="rec"><b>Recommendation</b>Run both. Whatever the shift turns out to be, it measures how much the scheme decides the design, which is the claim an MDO audience will weigh most.</p>
+    </li>
+
+    <li>
+      <h3><span class="dn">D5</span> One symbol per meaning</h3>
+      <p>The applications introduce letters that clash with the core. The inflow ratio would be \(\lambda\), the multipliers' letter. Solidity and stress would share \(\sigma\), and Earth's gravitational parameter would be the inequality multipliers' \(\mu\). The lift slope and the semi-major axis would share \(a\), the eccentricity and an edge \(e\), the thrust and the final time \(T\), and the step and the thickness \(h\). The nomenclature plan below resolves each <span class="tag p">[proposed]</span>.</p>
+      <p class="rec"><b>Recommendation</b>Approve the plan before Section II is drafted, since every later equation inherits it.</p>
+    </li>
+  </ol>
+
+  <h3>The order of work to the deadline</h3>
+  <div class="plan">
+    <div class="m">
+      <h4>Must, by the evening of 29 November</h4>
+      <ul>
+        <li>Decisions D1 to D5</li>
+        <li>Sections II and III, Listing 1, Figures 1 to 4 and 6</li>
+        <li>Sections IV.B to IV.D from the review page's Sections 10 and 11</li>
+        <li>Abstract, conclusion, references, the acknowledgment of AI use</li>
+        <li>A pinned gradient check of chord and thickness coordinates of the hover blade at 12 steps</li>
+      </ul>
+    </div>
+    <div class="s">
+      <h4>Should</h4>
+      <ul>
+        
+        <li>The second-scheme burn (D4)</li>
+        <li>Commit the isolated composition study, so that Table 4 can be produced again</li>
+      </ul>
+    </div>
+    <div class="x">
+      <h4>Stretch</h4>
+      <ul>
+        <li>Adaptive placement of the instants, flown again on the current tableaux</li>
+        <li>Line counts for Table 2</li>
+        <li>The burn program installed in the service, on the author's word</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ===================================================== CHANGES -->
+  <h2 id="changes">What changed since the agreed arc</h2>
+  <p>The arc of 28 November (Section 6 of the review page) set the five sections, and they remain as set. Every application has changed since, by the author's choices of that afternoon, and the outline follows the later choices. Each change below gives what the arc planned and what replaces it.</p>
+  <ul class="changes">
+    <li><span class="what">Van der Pol</span><div><div class="was">A trajectory problem, the initial state released as two design coordinates, with a terminal band of inequalities.</div><div class="now">The optimal control of CasADi's benchmark of direct single shooting, twenty control values as design coordinates <span class="tag w">[welcomed]</span>. The trajectory problem leaves the paper.</div></div></li>
+    <li><span class="what">Rotor</span><div><div class="was">Least mass of the thickness strips under the aggregated failure constraint, a tighter bound still to find, with numbers from marches of 144 and 12 steps.</div><div class="now">Chord and thickness under the loads of hover blade-element theory, the objective mass plus weighted power, a thrust bound and the aggregated failure bound, converged and checked against an independent reference. A multipoint design over three maneuvers was tried and set aside for hover alone (D3) <span class="tag u">[user]</span>. The 144-step and 12-step numbers of the arc leave the paper.</div></div></li>
+    <li><span class="what">Spacecraft</span><div><div class="was">The amplitudes of torquer or wheel pulses toward a target attitude, or the energy each scheme destroys over a long flight.</div><div class="now">The burn's thrust, start and length that restore the energy the air removes over one orbit, at least impulse, converged and checked against an independent integration. The energy defects of four schemes become an optional demonstration (Table 7).</div></div></li>
+    <li><span class="what">Types</span><div><div class="was">Design, control and trajectory, defined by what each releases.</div><div class="now">An open decision (D1). The abstract and Table 1 name no type until it is made.</div></div></li>
+    <li><span class="what">Verification</span><div><div class="was">The oscillator's own demonstration of order, startup, windows, Taylor degrees and adaptive placement.</div><div class="now">A proposed subsection IV.A (D2) with the derivatives to degree four and the DIRK–BDF composition. Adaptive placement moves to future work, since its figures were recorded before the tableaux changed on 31 October.</div></div></li>
+    <li><span class="what">Abstract</span><div><div class="was">A satellite sentence on an energy defect, and slots for the rotor and the types.</div><div class="now">One sentence for each of the three applications with its headline result, the rotor's from the hover design.</div></div></li>
+    <li><span class="what">Synthesis</span><div><div class="was">The losses beside the gains.</div><div class="now">The same, with each example's scheme and step stated, and no claim that the integrator decides a design unless D4 runs.</div></div></li>
+  </ul>
+  <h3>Claims checked against the code</h3>
+  <p>The outline adopts the code's reading wherever the draft disagreed with it (Section 2 of the review page), so that no sentence planned here repeats a corrected statement.</p>
+  <ul class="note">
+    <li>The solver runs a forward block sweep and a reverse sweep with transposed blocks, and the reverse sweep runs when the laws are paired with multipliers. Section II states the traversals as the algorithm. <span class="src">src/operation_minimization.f90</span></li>
+    <li>No interface-map component exists. A window is a choice of family for each step, and the coupling across its boundary is the ordinary history incidence. The paper states this instead of "explicit interface maps".</li>
+    <li>A cyclic block graph is refused, not condensed, so periodic problems enter as terminal conditions.</li>
+    <li>The transposed Jacobian is formed again at the converged block state, not reused, and partial derivatives come from the jets of the expression graphs. Only Adams–Moulton exists among the Adams families.</li>
+    <li>Orders 5 and 6 start with DIRK(4), and the reference of the composition study builds its own BDF coefficients.</li>
+  </ul>
+
+  <!-- ===================================================== THESIS -->
+  <h2 id="thesis">The thesis and the three applications</h2>
+  <p class="pt">When one Lagrangian for the physics, the sensitivity analysis, and the optimization is implemented as a graph whose edges bear the temporal scheme, solving, differentiating, and optimizing a time-dependent problem become traversals of one structure, and posing an optimization problem becomes typing its terms.</p>
+  <p class="note">The principle and the frame are the author's <span class="tag u">[user]</span>. The sentence is my revision of the arc's <span class="tag p">[proposed]</span>.</p>
+
+  <div class="wide scroll">
+    <table>
+      <caption>The three applications, a draft of Table 1 without its type column (D1)</caption>
+      <thead><tr><th>Application</th><th>Released coordinates</th><th>Objective</th><th>Constraints</th><th>Scheme</th><th>Independent reference</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>Van der Pol oscillator, CasADi's benchmark of direct single shooting</td><td>20 control values, one for each interval of 0.5 over a horizon of 10</td><td>\(\int (q^2 + \dot q^2 + u^2)\,\mathrm dt\)</td><td>\(\lvert u \rvert \le 1\), and in a second problem a smooth floor on the velocity</td><td>DIRK(4), step 0.05</td><td>Fourth-order Runge–Kutta, forward sensitivities and SLSQP, written without the framework</td><td><span class="pill ok">exists</span></td></tr>
+        <tr><td>Flexible blade of the four-bladed rotor with its swashplate mechanism</td><td>32 thickness strips from 1 to 3 cm and 32 chord strips from 4 to 20 cm</td><td>Mean of mass plus weighted power over a revolution</td><td>Thrust at least that of the uniform blade, aggregated failure index, smoothness between strips</td><td>BDF(2) after lower orders, 12 steps a revolution in hover</td><td>Closed-form hover blade-element momentum theory on the program's quadrature, and the fully stressed taper of a rotating bar</td><td><span class="pill ok">exists</span></td></tr>
+        <tr><td>Spacecraft on an eccentric orbit with the oblateness and the air</td><td>The burn's thrust, start and length</td><td>Impulse of the burn</td><td>Net work of the burn and the air over the orbit at least zero, thrust at most 5 mN</td><td>DIRK(4), 600 steps an orbit</td><td>Two-body integration with the oblateness and a fitted drag, and SLSQP</td><td><span class="pill ok">exists</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ===================================================== FRONT MATTER -->
+  <section class="ms" id="front">
+    <div class="ms-head"><span class="rn">·</span><h2>Front matter · Abstract and Nomenclature</h2><span class="len">about one page</span></div>
+
+    <div class="sub">
+      <h3>Abstract <span class="pill pend">draft, two slots</span></h3>
+      <p class="note">About two hundred words, no abbreviations, one sentence for each application with its headline result. It names no type of optimization until D1.</p>
+      <div class="abstract">
+        <p>Gradient-based design of physical systems over time requires derivatives consistent with the time-discrete response. This paper follows one principle, that the physics, the sensitivity analysis, and the optimization are conditions of stationarity of one Lagrangian, implemented as a graph. Its vertices are the unknowns of each step and stage, and its incidences bear the coefficients of each step's scheme, so that the temporal discretization is orthogonal to the physical laws. The solution is a forward traversal, the adjoint is the reverse traversal with transposed blocks, and derivatives of higher degree follow from Taylor expansions on the same traversals. A design coordinate is a pinned coordinate whose reaction is its gradient, releasing the pin turns sensitivity analysis into optimization, and a cost or constraint is a term of the Lagrangian. Three applications each exercise one type of optimization <span class="slot">[their names, after D1]</span>. The optimal control of a Van der Pol oscillator on a published benchmark reproduces an independent optimum to eight digits. Sizing the chord and thickness of a flexible rotor blade in hover yields 2.48 percent less power than the uniform blade, with chords within 0.34 μm of an independent blade-element optimum. Optimizing the start and length of a thruster burn that restores the orbital energy lost to drag moves the burn to the perigee, within 3.4 parts in a million of the impulse of an independent integration.</p>
+      </div>
+    </div>
+
+    <div class="sub">
+      <h3>Nomenclature <span class="pill pend">plan, D5</span> <span class="tag p">[proposed]</span></h3>
+      <dl class="out">
+        <dt>Core</dt>
+        <dd>\(t\) time, \(t_k\) instant, \(h_k\) step, \(t_f\) final time, \(q\) state, \(z\) design coordinates, \(u(t)\) control built from \(z\), \(J\) objective, \(R_b\) residual of block \(b\), \(\lambda_b\) its multiplier, \(g\) inequality constraints, \(\mu\) their multipliers, \(\kappa = -\,\mathrm dJ/\mathrm dz\) reaction of a pin, \(L\) Lagrangian, \(w_{kj}\) weight of the incidence of block \(j\) on block \(k\), \(q^{(r)}\) Taylor column of degree \(r\), \(\zeta\) the step times an eigenvalue of the test equation.</dd>
+        <dt>Rotor</dt>
+        <dd>\(r\) radial station, \(R\) radius, \(\Omega\) rotor speed, \(c_i\) chord and \(d_i\) thickness of strip \(i\), \(\theta\) pitch, \(\nu\) inflow ratio, \(\sigma\) solidity, \(C_{l\alpha}\) lift slope, \(\delta_0, \delta_1, \delta_2\) drag polar, \(\rho\) air density, \(T\) thrust, \(P\) power, \(r_P\) mass per watt, \(m\) mass, \(\phi\) failure index.</dd>
+        <dt>Spacecraft</dt>
+        <dd>\(A\) thrust amplitude, \(t_s\) start, \(\ell\) length, \(I\) impulse, \(W\) net work of the burn and the air, \(a\) semi-major axis, \(e\) eccentricity, \(v\) speed, \(GM_\oplus\) Earth's gravitational parameter, \(C_D S\) drag coefficient times reference area.</dd>
+        <dt>Resolved</dt>
+        <dd>\(\lambda\) for multipliers only, \(\sigma\) for solidity only (stress enters through \(\phi\)), \(\mu\) for inequality multipliers only, \(a\) for the semi-major axis only, \(e\) for the eccentricity only (edges are named by their blocks), \(T\) for the thrust only, \(h\) for the step only. The design takes the draft's \(z\), which frees \(\nu\) from the oscillator's damping coefficient.</dd>
+        <dt>Title</dt>
+        <dd>As the author wrote it. A copy editor would hyphenate the compound modifiers, Graph-Structured and Physics-Constrained, and AIAA titles usually take the singular Optimization. A suggestion only.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <!-- ===================================================== I -->
+  <section class="ms" id="s1">
+    <div class="ms-head"><span class="rn">I</span><h2>Introduction and Motivation</h2><span class="len">about 2.5 pages</span><span class="pill ok">taxonomy drafted</span></div>
+    <dl class="out">
+      <dt>Question</dt>
+      <dd>Why should the physics, the sensitivity analysis and the optimization of a time-dependent design problem be one object, and why a graph?</dd>
+      <dt>Paragraphs</dt>
+      <dd><ol>
+        <li><span class="para-tag">NEED</span><span class="pt">Gradient-based design of aerospace systems over time, from rotor blades to the maneuvers of spacecraft, requires derivatives of the objective and the constraints that are consistent with the time-discrete response.</span> The integrator is usually chosen once and its adjoint derived for it, so that changing the scheme means new derivative code.</li>
+        <li><span class="para-tag">PRINCIPLE</span><span class="pt">The present work follows one principle, that the physics, the sensitivity analysis, and the optimization are conditions of stationarity of a single Lagrangian.</span> A light touch on Euler's rule read as stationarity and on Lagrange's scalar, with the graph as the structure that handles complexity <span class="tag u">[user]</span>. Graph Structure × {Physics, Sensitivity Analysis, Optimization} is shown as one graph used three ways (Figure 1).</li>
+        <li><span class="para-tag">CLASS 1</span><span class="pt">The first class represents a computational model as a graph and computes its derivatives over that graph.</span> Component frameworks, the unifying derivatives equation, graph traversals, automated adjoints from a model graph [1–16].</li>
+        <li><span class="para-tag">CLASS 2</span><span class="pt">The second class differentiates time integrators.</span> Discrete adjoints per class of method, libraries, the small satellite over a year of operation, general linear methods on the graph with first derivatives [17–24].</li>
+        <li><span class="para-tag">CLASS 3</span><span class="pt">The third class differentiates the program that performs the integration.</span> Recorded solves, integrators differentiated for training, Taylor coefficients of implicit functions [25–30].</li>
+        <li><span class="para-tag">CLASS 4</span><span class="pt">The fourth class starts from a variational principle or from an optimal control problem.</span> Variational integrators, discrete mechanics and optimal control, the author's discrete adjoints of flexible multibody dynamics with their weighted scheme diagrams, optimal control software [31–36].</li>
+        <li><span class="para-tag">NEAREST</span><span class="pt">The applications closest to the present examples are the small satellite, a two-point design of a power turbine for tiltrotors, and the time-domain structural optimization of a wing under gust loads.</span> [22, 37, 38]</li>
+        <li><span class="para-tag">GAP</span><span class="pt">To the authors' knowledge, a single Lagrangian for the physics, the sensitivity analysis, and the optimization of time-dependent problems, implemented as one graph whose incidences bear the coefficients of the scheme chosen for each step, has not been reported.</span> The author's claim, scoped as written <span class="tag u">[user]</span>.</li>
+        <li><span class="para-tag">CONTRIBUTIONS</span>One sentence with three parts, the Lagrangian as a graph and its traversals, the architecture that separates what the graph shares from what the models provide, and three applications that each exercise one type of optimization. A roadmap ends with Section V.</li>
+      </ol></dd>
+      <dt>Figures</dt>
+      <dd><ul class="items">
+        <li class="build"><span class="lbl">Fig. 1</span><span class="cap">The concept, with laws on the vertices, scheme weights on the edges, pins on the design coordinates, and the three uses of one graph</span><span class="src">adapt Fig. 1 of the draft (RiE9hiUTMAwxznJgWjtGRT)</span></li>
+      </ul></dd>
+      <dt>Credit</dt>
+      <dd>The four classes and the 38 citations of Section 7 of the lineage page, by number and never by name in the text. Similar work is listed and does not set the scope <span class="tag u">[user]</span>.</dd>
+      <dt>Gains</dt>
+      <dd><ul class="gl g"><li>The paper is framed in the construction's own terms and is not ranked against other tools.</li></ul></dd>
+      <dt>Losses</dt>
+      <dd><ul class="gl l"><li>Scheme-agnostic first derivatives already exist in prior work [23], and the second class states it.</li></ul></dd>
+      <dt>To change</dt>
+      <dd>The lineage page's contribution sentence names "a long-duration satellite system" and leaves the types to confirm. Both change with the burn and with D1.</dd>
+    </dl>
+  </section>
+
+  <!-- ===================================================== II -->
+  <section class="ms" id="s2">
+    <div class="ms-head"><span class="rn">II</span><h2>Mathematics (the Lagrangian)</h2><span class="len">about 4 pages, recurrences in Appendix A</span><span class="pill ok">evidence in code and draft</span></div>
+    <dl class="out">
+      <dt>Question</dt>
+      <dd>What object is solved, differentiated and optimized?</dd>
+      <dt>A · Problem</dt>
+      <dd>Laws as residuals \(R(\dot q, q, z, t) = 0\), ordinary or differential-algebraic, with initial data, an objective \(J\) with integral and terminal parts, and constraints \(g \le 0\). The index the examples reach is to be stated.</dd>
+      <dt>B · Discrete Lagrangian</dt>
+      <dd>
+        <div class="eq">\[ L = J_h + \sum_b \lambda_b \cdot R_b + \kappa \cdot (z - z_0) + \mu \cdot g \]</div>
+        The blocks \(b\) are the unknowns of each step and stage, and the coefficients of the scheme enter \(R_b\) through the history.</dd>
+      <dt>C · The graph</dt>
+      <dd>Vertices are blocks, edges are history incidences weighted by \(w_{kj}\) for the scheme chosen at each step, and acyclicity gives a block lower-triangular Jacobian (Figures 2 and 3).</dd>
+      <dt>D · Three uses</dt>
+      <dd>Stationarity in \(\lambda\) gives the physics, by Newton's method on each block in the forward order. Stationarity in \(q\) gives the adjoint, with transposed blocks in the reverse order. Stationarity in the pinned \(z\) gives \(\kappa = -\,\mathrm dJ/\mathrm dz\), and releasing the pin gives the conditions of optimality. The tangent is the forward traversal with linearized blocks.</dd>
+      <dt>E · Higher degrees</dt>
+      <dd>Taylor columns \(q^{(r)}\) along design directions, each solved with the Jacobian of its block, and multipliers of every order from the reverse traversal. Any degree by construction, implemented to six, exercised to four.</dd>
+      <dt>F · Composition</dt>
+      <dd>The temporal discretization as data on the edges, with the laws untouched. Chains with their startup, variable-step coefficients, and the blend of BDF(2) and BDF(3), whose boundary locus has the closed form \(\operatorname{Re}\zeta(\theta) = \tfrac23(1-\cos\theta)^3 \ge 0\), so that it is A-stable for constant steps. Pins on the instants are named as a capability, and their use for placement is future work.</dd>
+      <dt>G · Applications</dt>
+      <dd>Table 1, the three applications with their released coordinates, the terms they type, their constraints and their schemes, with the type column after D1.</dd>
+      <dt>Figures and tables</dt>
+      <dd><ul class="items">
+        <li class="build"><span class="lbl">Fig. 2</span><span class="cap">Graph of a DIRK(2) start chained to BDF(2), with the weight of each incidence</span><span class="src">adapt Figs. 2 and 3 of the draft</span></li>
+        <li class="build"><span class="lbl">Fig. 3</span><span class="cap">Block lower-triangular Jacobian with the forward and reverse orders of its traversals</span><span class="src">adapt Fig. 6 of the draft; may merge with Fig. 2</span></li>
+        <li class="pend"><span class="lbl">Table 1</span><span class="cap">The three applications as optimization problems</span><span class="src">the draft on this page; type column after D1</span></li>
+      </ul></dd>
+      <dt>Credit</dt>
+      <dd>The unifying derivatives equation and graph traversals [8–10], schemes as coefficient data through general linear methods [23], and Taylor coefficients of implicit functions [29, 30].</dd>
+      <dt>Gains</dt>
+      <dd><ul class="gl g"><li>Derivatives exact to the computed response for any composition tried.</li><li>Hessians and higher degrees from the same traversals.</li><li>One Lagrangian for analysis and design, switched by a pin.</li></ul></dd>
+      <dt>Losses</dt>
+      <dd><ul class="gl l"><li>Acyclic block graphs only, so that periodicity enters as terminal conditions and not as cycles.</li><li>The placement of the instants is not differentiated, and enrichment is missing for DIRK(4), BDF(6) and Newmark.</li><li>The blend's stability on varying steps is unknown.</li></ul></dd>
+    </dl>
+  </section>
+
+  <!-- ===================================================== III -->
+  <section class="ms" id="s3">
+    <div class="ms-head"><span class="rn">III</span><h2>Architecture (what the graph shares and what the models provide)</h2><span class="len">about 2.5 pages</span><span class="pill build">listing and figure to build</span></div>
+    <dl class="out">
+      <dt>Question</dt>
+      <dd>What is written once, and what does each model write?</dd>
+      <dt>Paragraphs</dt>
+      <dd><ol>
+        <li><span class="para-tag">SHARED</span><span class="pt">The graph shares the incidences and their visit lists, the driver of the forward, tangent, Taylor, and reverse traversals, the schemes as coefficient data, the minimizer, checkpointing, and the distribution of blocks among images.</span> The minimizer's Hessian, a quasi-Newton update or the exact one, is a setup entry.</li>
+        <li><span class="para-tag">PROVIDED</span><span class="pt">Each model provides its laws as expression graphs, compiled into forward, reverse, and Taylor sweeps, its objective and constraints as terms, its pinned coordinates, and the scheme of each window as setup data.</span></li>
+        <li><span class="para-tag">TYPING</span><span class="pt">Posing an application is typing its terms (Listing 1).</span> The control is a sum of steps that reads only the time and the design, so it adds no law and no derivative code. The rotor adds mass and weighted power with its thrust and failure bounds. The burn is a pulse whose value and rate vanish at both edges, built with a phase clamped by two positive parts, so that moving an edge adds no boundary term, since the library refuses a step whose jump moves with the design.</li>
+        <li><span class="para-tag">SERVICE</span><span class="pt">Every application is a setup of an installed program and runs from the service without new code.</span> The oscillator and the rotor are installed, and the burn program awaits the author's word.</li>
+      </ol></dd>
+      <dt>Figures and tables</dt>
+      <dd><ul class="items">
+        <li class="build"><span class="lbl">Fig. 4</span><span class="cap">Layers of the architecture, from the incidence graph through relations, views, the driver, fields, families and the minimizer to Newton's method</span><span class="src">src/ of unstructured-finite-volume, with the import check script</span></li>
+        <li class="build"><span class="lbl">Listing 1</span><span class="cap">Terms typed for the three applications</span><span class="src">physics/van_der_pol (control_intervals) · physics/rotorcraft-dynamics/rotorcraft_dynamics.f90 · physics/satellite-dynamics/satellite_dynamics.f90 (designed_burn), worktree ufv-applications</span></li>
+        <li class="build"><span class="lbl">Table 2</span><span class="cap">What the author of a physics, of a scheme and of a design writes</span><span class="src">to write; line counts against the 2017 per-family adjoint code optional</span></li>
+      </ul></dd>
+      <dt>Credit</dt>
+      <dd>Components against laws in the framework lineage [10–12], graph compilation with automated adjoints [14], and derived partial derivatives [15, 16].</dd>
+      <dt>Gains</dt>
+      <dd><ul class="gl g"><li>No derivative code specific to a scheme, across orders, tableaux, blends and chains.</li><li>An application is a setup, so each result in Section IV can be produced again from the service.</li></ul></dd>
+      <dt>Losses</dt>
+      <dd><ul class="gl l"><li>The transposed Jacobian is formed again rather than reused, and no cost is measured.</li><li>Dense quasi-Newton matrices and an unprotected Newton step.</li><li>The design iteration's shift can grow and never relax, as on the floored control at half the step.</li><li>The failing suites must pass before submission.</li></ul></dd>
+    </dl>
+  </section>
+
+  <!-- ===================================================== IV -->
+  <section class="ms" id="s4">
+    <div class="ms-head"><span class="rn">IV</span><h2>Demonstrations and Optimization Applications</h2><span class="len">about 8 pages</span><span class="pill ok">three converged</span> <span class="pill pend">D4</span></div>
+    <p><b>Question.</b> Does each traversal deliver what it claims, and can each type of optimization be posed by typing its terms? Each application follows one pattern, namely the problem and its terms, what I expected, the check against an independent reference, the optimum, and its losses beside its gains.</p>
+
+    <div class="sub" id="s4a">
+      <h3>A · Verification of the traversals <span class="tag p">[proposed placement, D2]</span> <span class="len">about 1 page</span></h3>
+      <dl class="out">
+        <dt>Expect</dt>
+        <dd>The reverse traversal agrees with the tangent to round-off and with central differences to their truncation error, at every degree.</dd>
+        <dt>Content</dt>
+        <dd>The objective of the oscillator and its derivatives \(g_0\) to \(g_4\) with respect to its damping coefficient, by the adjoint, the tangent and central differences, for SDIRK(4) at a step of 0.02 over a horizon of 1. Then gradients and Hessians of a two-design problem across a DIRK–BDF interface against an independent reference, to about \(10^{-13}\), with the negative control that drops the coupling across the interface.</dd>
+        <dt>Tables</dt>
+        <dd><ul class="items">
+          <li class="ok"><span class="lbl">Table 3</span><span class="cap">Objective and derivatives of degree zero to four by three methods</span><span class="src">draft Table 2, reproduced with the installed program (review page, Section 2)</span></li>
+          <li class="pend"><span class="lbl">Table 4</span><span class="cap">Two-design composition across a DIRK–BDF interface against the independent reference, with the negative control</span><span class="src">draft Table 5 and Section 7.5; the study exists only in an isolated clone at commit c77368b</span></li>
+        </ul></dd>
+        <dt>Losses</dt>
+        <dd><ul class="gl l"><li>The startup decides the observed order of BDF(4).</li><li>The coupling across the interface must be retained, as the negative control shows.</li><li>The composition study must be committed before its numbers can be produced again.</li></ul></dd>
+        <dt>Corrections</dt>
+        <dd>No "explicit interface maps". The reference builds its own BDF coefficients, so the agreement covers them only indirectly. The slope of \(g_0\) also exceeds four.</dd>
+      </dl>
+    </div>
+
+    <div class="sub" id="s4b">
+      <h3>B · Van der Pol oscillator <span class="tag w">control as sizing in time [welcomed]</span> <span class="len">about 1.5 pages</span></h3>
+      <dl class="out">
+        <dt>Problem</dt>
+        <dd>\(\ddot q - (1 - q^2)\,\dot q + q = u(t)\) from \(q(0) = 1\), \(\dot q(0) = 0\) over \(t_f = 10\), with \(u = z_k\) on each of 20 equal intervals, \(\lvert z_k \rvert \le 1\), and \(J = \int_0^{t_f} (q^2 + \dot q^2 + u^2)\,\mathrm dt\). CasADi's example of direct single shooting [35]. A second problem adds a floor on the velocity, \(\dot q \ge -0.25\), as a smooth maximum over the march with a weight of 100.</dd>
+        <dt>Expect</dt>
+        <dd>The gradient matches forward sensitivities of an independent solution to the accuracy of the march, and the design iteration finds the same optimum.</dd>
+        <dt>Content</dt>
+        <dd>The pinned gradient at zero control and at the reference's optimum. The free optimum, with bounds only, by the quasi-Newton update and by the exact Hessian. The floored problem, where the quasi-Newton update stalls and the exact Hessian converges. The gap to the reference shrinks by a factor of 20.6 as the step halves, close to the factor of 16 of a fourth-order scheme, so it measures the time discretization and not the optimizer.</dd>
+        <dt>Figures and tables</dt>
+        <dd><ul class="items">
+          <li class="ok"><span class="lbl">Table 5</span><span class="cap">Control of the oscillator against the independent reference</span><span class="src">review page Table 6 · applications_review/tests · setups control_benchmark_free, control_benchmark_floor, control_pinned_zero, control_pinned_optimum · service run 20261128-140715-0d55e7</span></li>
+          <li class="ok"><span class="lbl">Fig. 5</span><span class="cap">Control and velocity of the free and floored optima</span><span class="src">review page Figure 1 · applications_review/figs</span></li>
+        </ul></dd>
+        <dt>Gains</dt>
+        <dd><ul class="gl g"><li>The benchmark's optimum to eight digits in 71 iterates, and the twenty values to \(1.3\times10^{-8}\).</li><li>The multiplier of the active bound matches the pin's reaction there, 0.05918 against 0.05914.</li><li>The control adds no law and no derivative code, and the choice of Hessian is a setup entry.</li></ul></dd>
+        <dt>Losses</dt>
+        <dd><ul class="gl l"><li>The quasi-Newton update stalls on the floored problem.</li><li>From zero control at half the step the exact Hessian also stalls, since its shift grows and never relaxes, so convergence from a poor start depends on the step.</li><li>The floored problem is not CasADi's, which bounds the velocity at the 20 edges only, and SLSQP failed on CasADi's own floored problem, so the paper claims no CasADi number for it.</li></ul></dd>
+      </dl>
+    </div>
+
+    <div class="sub" id="s4c">
+      <h3>C · Rotor blade <span class="tag">type after D1</span> <span class="len">about 2.5 pages</span></h3>
+      <dl class="out">
+        <dt>Model</dt>
+        <dd>The four-bladed rotor and swashplate mechanism of the author's earlier study, 26 bodies with the blades, hovering at 109.12 rad/s. Blade 0 is an isogeometric beam on 33 span points and the other three are rigid. The generated laws take Green's strain of the whole placement, so that centrifugal stiffening is part of the physics. BDF(2) after lower orders, 12 steps a revolution, in hover alone <span class="tag u">[user]</span>. The failure bound is the smooth maximum \(K\) of the failure index \(\phi\) over the quadrature points and the instants, an exponential mean of weight \(\eta\), lowered by its largest possible gap below the largest value it aggregates, \(K \le 1 - \ln(1/\chi_{\min})/\eta\), where \(\chi_{\min}\) is the smallest quadrature weight divided by their sum. The largest failure index at the quadrature points is then at most one for any design and any \(\eta\), and \(\eta = 300\) sets only how conservative the bound is, at most 0.034 in the index here <span class="tag p">[proposed]</span>.</dd>
+        <dt>Steps</dt>
+        <dd><ol>
+          <li><span class="para-tag">THICKNESS</span>Thickness alone, without the air, recovers the fully stressed taper of a rotating bar. With 32 strips the design is 1.2 percent lighter than the closed form, and the largest strip differs by 0.44 mm. Strips must divide the 64 Gauss points evenly, since 48 strips zigzagged.</li>
+          <li><span class="para-tag">AIR</span>Hover blade-element momentum theory on each annulus gives thrust and power equal to an independent evaluation on the same quadrature to every printed digit.</li>
+          <li><span class="para-tag">CHORD</span>Chord and thickness at one point. When power rules, at \(r_P = 0.05\) kg/W, the chords equal the reference's optimum to 0.34 μm. At the physical weighting, \(r_P = 0.005\) kg/W, the thrust and stress bounds are both active, the root strip widens to 14.7 cm against the stress-blind 11.8 cm, the chords agree from strip 9 to the tip within 0.46 mm, and the objective lies 0.013 percent above the stress-blind relaxation. The largest von Mises stress at the quadrature points is 87.0 MPa against the limit of 87.5 MPa.</li>
+          <li><span class="para-tag">STEADY</span>In hover the response is steady in the rotating frame. The tip of the flexible blade has the same deflection, to six digits, at each of the 13 printed angles of the revolution, from the first. The example therefore shows the graph at the size of a mechanism, 26 bodies with their joints, a flexible beam and 64 design coordinates, with derivatives through a march but no transient, which IV.B and IV.D supply. <span class="tag p">[proposed]</span></li>
+        </ol></dd>
+        <dt>Figures and tables</dt>
+        <dd><ul class="items">
+          <li class="build"><span class="lbl">Fig. 6</span><span class="cap">Rotor, swashplate mechanism and the strips of the flexible blade</span><span class="src">adapt from the author's 2019 study and rotor_bodies.txt</span></li>
+          <li class="ok"><span class="lbl">Table 6</span><span class="cap">Blade element against the reference, and the designs of thickness and of chord</span><span class="src">review page Table 7 and Section 10.2 · setups thickness_32_strips, aero_physics_uniform, aero_chord_power_ruling, aero_chord_32_strips · service run 20261128-140133-fa35e0 · shifted-bound runs applications_review/tests/rotor/weight/shift_300 and shift_300_c64 (the service run 20261128-134435-efe86c had the unshifted bound) · references bemt_chord.py and bemt_weighted.py</span></li>
+          <li class="ok"><span class="lbl">Fig. 7</span><span class="cap">Planforms and thicknesses of the designs against the reference</span><span class="src">review page Figure 2</span></li>
+          
+        </ul></dd>
+        <dt>Gains</dt>
+        <dd><ul class="gl g"><li>An independent reference at every step, a closed form for the thickness and the blade-element theory for the air.</li><li>The stress law changes the planform visibly at the physical weighting, so the coupling of structure and air decides the design.</li></ul></dd>
+        <dt>Losses</dt>
+        <dd><ul class="gl l"><li>One flexible blade against the four of the 2019 study.</li><li>The air does no aeroelastic work, since its loads depend on the chord and the radius and not on the motion.</li><li>The beam's section is the rectangle of chord and thickness, not an airfoil, and the lift slope of 5.73 is the conservative viscous figure, below the Euler airfoil's 7.0 to 7.3.</li><li>The design widens the root instead of thickening it, for a reason not yet tested.</li><li>The stress at the clamped root, which is not a quadrature point, lies 1.1 MPa above the largest sampled stress and 0.7 percent above the limit. The difference is the discretization error of a maximum on the boundary, and it fell to 0.5 MPa when the cells along the span were doubled, as a first-order error should.</li><li>Periodic trim lies outside the scope of acyclic graphs.</li><li>In hover the response is steady, so this example exercises no transient of the integrator.</li></ul></dd>
+        <dt>To settle</dt>
+        <dd>Run a pinned check of a few chord and thickness coordinates by expansion, reverse sweep and central differences at 12 steps, since the other applications each have one. Report the mean of \(m + r_P P\) over the revolution in kilograms, with the reason, since a design note integrates mass over space. Cite a retrievable record for every refinement statement.</dd>
+      </dl>
+    </div>
+
+    <div class="sub" id="s4d">
+      <h3>D · Spacecraft burn <span class="tag">type after D1</span> <span class="len">about 2.5 pages</span></h3>
+      <dl class="out">
+        <dt>Model</dt>
+        <dd>One rigid spacecraft with reaction wheels on an orbit of perigee altitude 400 km and eccentricity 0.05, from apogee, with the oblateness and an exponential atmosphere, over one orbit of 5997.788 s. DIRK(4) with 600 steps. The initial pitch rate makes the libration cross zero at perigee.</dd>
+        <dt>Problem</dt>
+        <dd>Minimize the impulse \(I = \int F\,\mathrm dt\) over the amplitude \(A \le 5\) mN, the start \(t_s\) and the length \(\ell\), subject to \(W \ge 0\), so that the burn restores the energy the air removes over the orbit. The thrust is \(F = A \sin^2(\pi\varphi)\) with the phase \(\varphi = \big(\max(0, t - t_s) - \max(0, t - t_s - \ell)\big)/\ell\).</dd>
+        <dt>Expect</dt>
+        <dd>The burn moves to the perigee, where the speed peaks. The expansion and the reverse sweep agree to round-off. The multiplier of the energy law states the impulse that a joule costs.</dd>
+        <dt>Content</dt>
+        <dd>The three derivatives by expansion, reverse sweep and central differences, with two findings: an edge on a stage instant makes central differences first order, and the trapezoid sum of the balance record is the wrong functional to difference. The optimum from the limit meets the conditions of Karush, Kuhn and Tucker at iterate 76 and agrees with the independent integration. The energy multiplier is the circular speed times the marginal impulse per joule, not the ratio of speeds, and the ratio of the second moments of the pulse, exactly 3, predicts the gap. From 4 mN the iteration moves slowly along the split of the impulse between thrust and length. The attitude decides where the burn goes.</dd>
+        <dt>Figures and tables</dt>
+        <dd><ul class="items">
+          <li class="ok"><span class="lbl">Table 7</span><span class="cap">Energy defects of four schemes on the same laws, idle and under load</span><span class="src">review page Table 3 · optional, a demonstration of orthogonal schemes</span></li>
+          <li class="ok"><span class="lbl">Table 8</span><span class="cap">Derivatives of the net work with respect to the burn's thrust, start and length by three methods</span><span class="src">review page Table 8 · applications_review/tests/sat/derivative_check_generic_ends, derivative_check_end_on_stage, sensitivity_full_orbit</span></li>
+          <li class="ok"><span class="lbl">Table 9</span><span class="cap">Optimum of the burn from two starts against the independent references</span><span class="src">review page Table 9 · setup burn_timing_orbit_keeping.json · tests/sat/design_from_limit, design_from_4mN, reference</span></li>
+          <li class="ok"><span class="lbl">Fig. 8</span><span class="cap">Net work against the burn's middle, and the middle and the thrust by iterate</span><span class="src">applications_review/figs/burn.svg, from figs/burn_svg.py</span></li>
+        </ul></dd>
+        <dt>Gains</dt>
+        <dd><ul class="gl g"><li>Shape coordinates in time with exact first derivatives and no smoothing of the pulse's edges.</li><li>Agreement with the independent integration in the start and the middle to 0.12 s, the impulse to 3.4 parts in a million, the energy multiplier to two parts in a million and the bound's multiplier to 0.4 percent.</li><li>The multipliers read as exchange rates, the impulse per joule and the impulse per millinewton of the limit.</li></ul></dd>
+        <dt>Losses</dt>
+        <dd><ul class="gl l"><li>Quasi-Newton only, since the positive part has no second derivative.</li><li>From 4 mN the iteration reaches its cap of 100 with the thrust at 4.08 mN and the impulse \(9.3\times10^{-5}\) N s above the optimum.</li><li>One scheme at one step (D4), and the burn program is not installed in the service.</li><li>With the local vertical's rate alone the libration reaches 4.1° at perigee and moves the optimum 131 s past it at 5.5 percent more impulse, so the design depends on the attitude model.</li></ul></dd>
+      </dl>
+    </div>
+
+    <div class="sub" id="s4e">
+      <h3>E · Synthesis <span class="len">about half a page</span></h3>
+      <dl class="out">
+        <dt>Table</dt>
+        <dd><ul class="items"><li class="pend"><span class="lbl">Table 10</span><span class="cap">The three applications with their types, released coordinates, schemes and steps, degree verified, results and losses</span><span class="src">to write after D1 and D4</span></li></ul></dd>
+        <dt>Close</dt>
+        <dd>A scope paragraph. The three applications show the traversals and the pins on an ordinary differential equation and two multibody systems with one scheme each. They do not show the integrator deciding a design unless D4 runs.</dd>
+      </dl>
+      <div class="scroll">
+        <table>
+          <caption>Draft rows of Table 10</caption>
+          <thead><tr><th>Application</th><th>Released</th><th>Scheme and steps</th><th>Degree checked</th><th>Result</th><th>Loss</th></tr></thead>
+          <tbody>
+            <tr><td>Van der Pol</td><td>20 control values</td><td>DIRK(4), step 0.05</td><td>First, against forward sensitivities; second used</td><td>Independent optimum to eight digits</td><td>Quasi-Newton stalls on the floor</td></tr>
+            <tr><td>Rotor blade</td><td>64 strip values</td><td>BDF(2), 12 steps</td><td>None yet on this problem, a pinned check of chord and thickness coordinates to run</td><td>Reference planform to 0.34 μm</td><td>One flexible blade, no aeroelastic work</td></tr>
+            <tr><td>Spacecraft burn</td><td>Thrust, start, length</td><td>DIRK(4), 600 steps</td><td>First, expansion against reverse to \(3\times10^{-11}\)</td><td>Burn at the perigee, impulse to 3.4 parts in a million</td><td>Slow split from 4 mN, one scheme</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================== V -->
+  <section class="ms" id="s5">
+    <div class="ms-head"><span class="rn">V</span><h2>Conclusion</h2><span class="len">about half a page</span><span class="pill build">to write last</span></div>
+    <dl class="out">
+      <dt>Summary</dt>
+      <dd>Past tense, no numbers. The principle, the Lagrangian as a graph, its three uses, the architecture, and what each application showed.</dd>
+      <dt>Future work</dt>
+      <dd>Network training on the graph. A multipoint design of the blade over maneuvers. The MDO examples of the repository. Optimization under uncertainty through the expectation of the same Lagrangian. Periodic problems as cycles, such as rotor trim. Flexible spacecraft, where the blend's damping of stiff modes should matter. Parallelism in time. Placement of the instants from the reactions of their pins, differentiated. If D1 takes the second framing, shape in space and topology in time as the remaining kinds.</dd>
+    </dl>
+  </section>
+
+  <!-- ===================================================== BACK MATTER -->
+  <section class="ms" id="back">
+    <div class="ms-head"><span class="rn">·</span><h2>Back matter · Appendix, Acknowledgments and References</h2><span class="len">about 3 pages</span></div>
+    <dl class="out">
+      <dt>Appendix A</dt>
+      <dd>The variable-step coefficients of the families and the Taylor recurrences of the blocks.</dd>
+      <dt>Appendix B</dt>
+      <dd>The closed form of hover blade-element momentum theory on each annulus, with inflow, angle of attack, lift, drag, thrust and power, and the clamped-phase pulse with the reason its edges add no boundary term.</dd>
+      <dt>Acknowledgments</dt>
+      <dd>Funding, to confirm, and the use of AI tools in the form AIAA requires.</dd>
+      <dt>References</dt>
+      <dd>The 43 of Section 7 of the lineage page, with its open items (the publication that describes the current ozone, two paper numbers to confirm). Then the hover blade-element text, an orbital-mechanics text for the oblateness and the gain of a burn at perigee, the author's 2017 and 2019 rotorcraft papers, and CasADi.</dd>
+    </dl>
+  </section>
+
+  <!-- ===================================================== REGISTER -->
+  <h2 id="register">Figures and tables in order of first mention</h2>
+  <div class="wide scroll">
+    <table>
+      <caption>Nineteen items, numbered as they first appear</caption>
+      <thead><tr><th>Item</th><th>Section</th><th>Caption</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>Fig. 1</td><td>I</td><td>The concept, with laws on the vertices, scheme weights on the edges, pins on the design coordinates, and the three uses of one graph</td><td><span class="pill build">to build</span></td></tr>
+        <tr><td>Fig. 2</td><td>II.C</td><td>Graph of a DIRK(2) start chained to BDF(2), with the weight of each incidence</td><td><span class="pill build">adapt</span></td></tr>
+        <tr><td>Fig. 3</td><td>II.C</td><td>Block lower-triangular Jacobian with the forward and reverse orders of its traversals</td><td><span class="pill build">adapt</span></td></tr>
+        <tr><td>Table 1</td><td>II.G</td><td>The three applications as optimization problems</td><td><span class="pill pend">D1</span></td></tr>
+        <tr><td>Fig. 4</td><td>III</td><td>Layers of the architecture</td><td><span class="pill build">to build</span></td></tr>
+        <tr><td>Listing 1</td><td>III</td><td>Terms typed for the three applications</td><td><span class="pill build">to extract</span></td></tr>
+        <tr><td>Table 2</td><td>III</td><td>What the author of a physics, of a scheme and of a design writes</td><td><span class="pill build">to write</span></td></tr>
+        <tr><td>Table 3</td><td>IV.A</td><td>Objective and derivatives of degree zero to four by three methods</td><td><span class="pill ok">exists</span></td></tr>
+        <tr><td>Table 4</td><td>IV.A</td><td>Two-design composition across a DIRK–BDF interface, with the negative control</td><td><span class="pill pend">commit study</span></td></tr>
+        <tr><td>Table 5</td><td>IV.B</td><td>Control of the oscillator against the independent reference</td><td><span class="pill ok">exists</span></td></tr>
+        <tr><td>Fig. 5</td><td>IV.B</td><td>Control and velocity of the free and floored optima</td><td><span class="pill ok">exists</span></td></tr>
+        <tr><td>Fig. 6</td><td>IV.C</td><td>Rotor, swashplate mechanism and the strips of the flexible blade</td><td><span class="pill build">to build</span></td></tr>
+        <tr><td>Table 6</td><td>IV.C</td><td>Blade element against the reference, and the designs of thickness and of chord</td><td><span class="pill ok">exists</span></td></tr>
+        <tr><td>Fig. 7</td><td>IV.C</td><td>Planforms and thicknesses of the designs against the reference</td><td><span class="pill ok">exists</span></td></tr>
+        
+        <tr><td>Table 7</td><td>IV.D</td><td>Energy defects of four schemes on the same laws, idle and under load</td><td><span class="pill ok">exists, optional</span></td></tr>
+        <tr><td>Table 8</td><td>IV.D</td><td>Derivatives of the net work with respect to the burn's thrust, start and length by three methods</td><td><span class="pill ok">exists</span></td></tr>
+        <tr><td>Table 9</td><td>IV.D</td><td>Optimum of the burn from two starts against the independent references</td><td><span class="pill ok">exists</span></td></tr>
+        <tr><td>Fig. 8</td><td>IV.D</td><td>Net work against the burn's middle, and the middle and the thrust by iterate</td><td><span class="pill ok">exists</span></td></tr>
+        <tr><td>Table 10</td><td>IV.E</td><td>The three applications with their types, schemes, degrees checked, results and losses</td><td><span class="pill pend">D1, D4</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <hr>
+  <details>
+    <summary>How this outline was built</summary>
+    <p class="note">The five sections and their questions come from the arc of 28 November (Section 6 of the review page, <a href="https://claude.ai/artifact/99dX2kT9zd9m7ZxVzYp4Kn" target="_blank" rel="noopener">The Graph Integrator Paper</a>). The applications come from its Sections 10 and 11, the taxonomy and the reference numbers from Section 7 of <a href="https://claude.ai/artifact/2qD3pYVRzErnmFwkCoTHeN" target="_blank" rel="noopener">The OpenMDAO Lineage</a>, and the corrections from Section 2 of the review page. Every number on this page is copied from those tables, which were built from the run records under applications_review in the worktree ufv-applications. Nothing was run for this page. The rotor's multipoint design was set aside on 28 November for hover alone <span class="tag u">[user]</span>, so the numbers of its runs do not appear. The draft at RiE9hiUTMAwxznJgWjtGRT was read and not changed.</p>
+  </details>
+</main>

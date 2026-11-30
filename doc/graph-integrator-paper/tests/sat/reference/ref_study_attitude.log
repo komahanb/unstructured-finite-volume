@@ -1,0 +1,10 @@
+fitted C_D A 9.976917 m^2; the drag work without the burn -7408.181235 J (program -7408.155973); energy change -7408.179731 J
+perigee (least radius) at 2995.60 s, greatest speed at 2995.50 s; the program's records: least altitude at 2998.89 s, greatest speed at 2998.89 s
+start: impulse 1.200000 N s, the energy law +0.174881 (in units of 8969.263 J)
+Newton at the thrust's limit: 30 iterates, last step 2.7e-06 s
+SLSQP from the burn stated: Optimization terminated successfully after 17 iterates: thrust 0.005000000 N, start 2808.054338 s, length 376.655144 s, middle 2996.381910 s, impulse 0.941637860 N s
+found: thrust 0.005000000 N, start 2808.054417 s, length 376.655144 s, middle 2996.381989 s
+impulse 0.941637860 N s (integrated 0.941637860), work -0.000000 J (burn 7408.166848, air -7408.166848)
+effective speed of the burn 7867.3205 m/s; circular speed of the semi-major axis 7474.3859 m/s; their ratio 0.950054843
+multipliers: energy law 0.950481092, thrust bound 3.536742e-04; stationarity residual 9.40e-09
+sweep of the start at (A, l) found: the work peaks at start 2807.242 s, middle 2995.570 s (quadratic through the 5 nearest of 25); range -710.039 to -0.002 J

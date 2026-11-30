@@ -1,0 +1,111 @@
+<div id="tip" hidden></div>
+<script>
+(function () {
+  var tip = document.getElementById('tip');
+  var NS = 'http://www.w3.org/2000/svg';
+  function fmt(v, d) {
+    if (v === null || v === undefined || !isFinite(v)) return '—';
+    var a = Math.abs(v);
+    if (a !== 0 && (a < 1e-3 || a >= 1e6)) return v.toExponential(Math.max(1, d - 1));
+    return String(Number(v.toPrecision(d)));
+  }
+  function place(x, y) {
+    var pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
+    var left = x + pad, top = y + pad;
+    if (left + w > window.innerWidth - 8) left = x - pad - w;
+    if (top + h > window.innerHeight - 8) top = y - pad - h;
+    tip.style.left = Math.max(8, left) + 'px';
+    tip.style.top = Math.max(8, top) + 'px';
+  }
+  function hide() { tip.hidden = true; }
+  function lineKey(cls) {
+    var s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '0 0 18 8'); s.setAttribute('class', 'lk'); s.setAttribute('aria-hidden', 'true');
+    var l = document.createElementNS(NS, 'line');
+    l.setAttribute('x1', '1'); l.setAttribute('x2', '17'); l.setAttribute('y1', '4'); l.setAttribute('y2', '4');
+    l.setAttribute('class', 'ln ' + cls);
+    s.appendChild(l);
+    return s;
+  }
+  document.querySelectorAll('.panel').forEach(function (panel) {
+    var svg = panel.querySelector('svg.chart'), node = panel.querySelector('script.pdata');
+    if (!svg || !node) return;
+    var data;
+    try { data = JSON.parse(node.textContent); } catch (e) { return; }
+    if (!data.series || !data.series.length) return;
+    var all = [];
+    data.series.forEach(function (s) { all = all.concat(s.x); });
+    var xs = Array.from(new Set(all)).sort(function (a, b) { return a - b; });
+    var maps = data.series.map(function (s) { var m = new Map(); s.x.forEach(function (x, i) { m.set(x, s.y[i]); }); return m; });
+    var xh = svg.querySelector('.xh');
+    function px(x) { return data.x0 + (data.x1 - data.x0) * (x - data.xd[0]) / (data.xd[1] - data.xd[0]); }
+    var idx = -1;
+    function render(i, cx, cy) {
+      idx = i;
+      var x = xs[i], p = px(x);
+      xh.setAttribute('x1', p); xh.setAttribute('x2', p); xh.setAttribute('visibility', 'visible');
+      tip.textContent = '';
+      var head = document.createElement('div');
+      head.className = 'tx';
+      head.textContent = data.xname + ' = ' + fmt(x, 5) + data.xunit;
+      tip.appendChild(head);
+      data.series.forEach(function (s, k) {
+        if (!maps[k].has(x)) return;
+        var row = document.createElement('div');
+        row.className = 'row';
+        row.appendChild(lineKey(s.cls));
+        var b = document.createElement('b');
+        b.textContent = fmt(maps[k].get(x), data.digits) + data.yunit;
+        row.appendChild(b);
+        var span = document.createElement('span');
+        span.textContent = s.label;
+        row.appendChild(span);
+        tip.appendChild(row);
+      });
+      tip.hidden = false;
+      place(cx, cy);
+    }
+    svg.addEventListener('pointermove', function (e) {
+      var ctm = svg.getScreenCTM();
+      if (!ctm) return;
+      var pt = svg.createSVGPoint();
+      pt.x = e.clientX; pt.y = e.clientY;
+      var v = pt.matrixTransform(ctm.inverse());
+      var best = 0, bd = Infinity;
+      xs.forEach(function (x, i) { var d = Math.abs(px(x) - v.x); if (d < bd) { bd = d; best = i; } });
+      render(best, e.clientX, e.clientY);
+    });
+    function leave() { xh.setAttribute('visibility', 'hidden'); hide(); }
+    svg.addEventListener('pointerleave', leave);
+    svg.addEventListener('blur', leave);
+    svg.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      var i = Math.min(xs.length - 1, Math.max(0, (idx < 0 ? 0 : idx) + (e.key === 'ArrowRight' ? 1 : -1)));
+      var r = svg.getBoundingClientRect();
+      render(i, r.left + r.width / 2, r.top + 16);
+    });
+  });
+  document.querySelectorAll('[data-tip]').forEach(function (el) {
+    function show(cx, cy) {
+      var parts = el.getAttribute('data-tip').split('|');
+      tip.textContent = '';
+      var row = document.createElement('div');
+      row.className = 'row';
+      var b = document.createElement('b');
+      b.textContent = parts[0];
+      row.appendChild(b);
+      var span = document.createElement('span');
+      span.textContent = parts.slice(1).join(' ');
+      row.appendChild(span);
+      tip.appendChild(row);
+      tip.hidden = false;
+      place(cx, cy);
+    }
+    el.addEventListener('pointermove', function (e) { show(e.clientX, e.clientY); });
+    el.addEventListener('pointerleave', hide);
+    el.addEventListener('focus', function () { var r = el.getBoundingClientRect(); show(r.left + r.width / 2, r.top); });
+    el.addEventListener('blur', hide);
+  });
+})();
+</script>

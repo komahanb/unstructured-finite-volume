@@ -1,0 +1,2 @@
+coll_cap_p rc 0 7.65 s
+coll_cap_m rc 0 7.44 s

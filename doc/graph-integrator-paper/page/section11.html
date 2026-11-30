@@ -1,0 +1,92 @@
+  <h2>11. The spacecraft's burn, a shape in time</h2>
+  <p>The third application is orbit keeping. Over one orbit the air removes energy from a spacecraft, and a burn of its thruster must return it with the least propellant. The design is the burn's thrust, its start and its length. The start and the end of the burn are the boundaries of the arc on which the thruster fires, so that moving them changes the shape of a domain in time. This is the third kind of design beside the rotor's sizing in space and the control's sizing in time. On an eccentric orbit a joule costs the least impulse where the spacecraft is fastest, at the perigee, which is the effect Oberth described. An independent integration checks where the optimum puts the burn.</p>
+
+  <h3>11.1 The burn and its law</h3>
+  <p>The spacecraft is that of the flight study: a bus and two panels of NURBS, a boom's tip mass toward the zenith and three reaction wheels, flown as one body of 603 kg in the Earth's gravity with J2 and an exponential atmosphere that turns with the Earth. Its orbit has its perigee at 400 km and an eccentricity of 0.05. It is flown from apogee over one period of 5997.8 s, in 600 steps of DIRK(4), and the air removes 7408 J over it. The thruster pushes along the body's x, through the centre of mass, so that a burn turns nothing. Its thrust is a pulse of sin² in time. The objective is the impulse, the integral of the thrust, and the law requires that the work of the load over the orbit, the burn's and the air's, be at least zero:</p>
+  \[ \min_{A,\,s,\,l}\; J = \int_0^T F\,dt \quad\text{subject to}\quad W = \int_0^T P\,dt \ge 0, \]
+  \[ 0 \le A \le 5\ \text{mN},\qquad 100 \le l \le 2000\ \text{s},\qquad 0 \le s,\quad s + l \le T. \]
+  <p>Here \(A\) is the thrust's peak, \(s\) the start, \(l\) the length, \(F\) the thrust and \(P\) the power of the load, the drag's and the thrust's. Both integrals are the scheme's own quadrature over the nodes of the march.</p>
+  <p>The program writes its pulse with steps, \(A \sin^2(\pi (t - s)/l)\,[H(t - s) - H(t - s - l)]\). The library refuses to differentiate a step along a coordinate its argument reads, since that derivative is a measure and not a function. The burn of a study is therefore written at a phase clamped to the arc by two positive parts,</p>
+  \[ F = A \sin^2(\pi\phi),\qquad \phi = \frac{\max(0,\, t - s) - \max(0,\, t - s - l)}{l}. \]
+  <p>It equals the program's pulse at the same numbers. The thrust and its rate vanish at both ends of the arc, so that moving an end adds no term of the boundary, and the derivative along \(s\) and \(l\) is the arc's own, where the clamp is the identity. The clamp's derivative is a step that reads the design, so that no second derivative exists, and the design iteration is BFGS. The design coordinates are fractions: the thrust over its limit, and the start and the length over the duration.</p>
+
+  <h3>11.2 The derivatives</h3>
+  <p>I expected the expansion of the motion and the reverse sweep to agree to rounding, and central differences of the forward march to agree with both to their own truncation. The check runs on a window of 800 s about the perigee at 80 steps, with a burn of 4 mN from 153.4567 s for 401.6789 s. The odd times keep the burn's ends off the stages of the scheme.</p>
+</main>
+
+<div class="wide scroll">
+  <table>
+    <caption>Table 8. The derivatives of the work of the load W, by the expansion, the reverse sweep and central differences of the march, run on 28 November</caption>
+    <thead><tr><th>Along</th><th>Expansion</th><th>Reverse sweep</th><th>Central difference</th><th>Agreement</th></tr></thead>
+    <tbody>
+      <tr class="sub"><td colspan="5">800 s about the perigee, 80 steps; W = 2387.79 J</td></tr>
+      <tr><td>Thrust, J/N</td><td class="num">1578006.608448</td><td class="num">1578006.608452</td><td class="num">1578006.608877</td><td class="num">2.7e-12; 2.7e-10</td></tr>
+      <tr><td>Start, J/s</td><td class="num">0.03797175121</td><td class="num">0.03797174846</td><td class="num">0.03797176414</td><td class="num">7.2e-8; 4.1e-7</td></tr>
+      <tr><td>Length, J/s</td><td class="num">15.74404125535</td><td class="num">15.74404125287</td><td class="num">15.74404124181</td><td class="num">1.6e-10; 7.0e-10</td></tr>
+      <tr class="sub"><td colspan="5">The whole orbit, 600 steps, at 4 mN from 1500 s for 600 s; W = 1568.52 J</td></tr>
+      <tr><td>Thrust, J/N</td><td class="num">2244182.16248</td><td class="num">2244182.16251</td><td class="num">·</td><td class="num">1.2e-11</td></tr>
+      <tr><td>Start, J/s</td><td class="num">0.531899277358</td><td class="num">0.531899277375</td><td class="num">·</td><td class="num">3.1e-11</td></tr>
+      <tr><td>Length, J/s</td><td class="num">15.2300656623</td><td class="num">15.2300656627</td><td class="num">·</td><td class="num">2.7e-11</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<main>
+  <p>The first agreement in each row is the reverse sweep against the expansion, and the second the central difference, of step 1 μN or 0.01 s, against the reverse sweep. The derivative along the start is small near the perigee, so that its relative agreement is the weakest of the three. In absolute terms it is 1.6×10<sup>−8</sup> J/s.</p>
+
+  <div class="finding w"><b>The three derivatives agree to the truncation of the differences.</b> The expansion and the reverse sweep agree to 3×10<sup>−11</sup> or better along every coordinate on the whole orbit. On the window, central differences of the forward march agree with them to 3×10<sup>−10</sup> along the thrust and 7×10<sup>−10</sup> along the length. The moving ends of the arc cost no accuracy, as the clamp promised.</div>
+
+  <div class="finding l"><b>An end of the arc on a stage makes the differences first order.</b> With the burn from 153.3 s for 401.7 s, the trailing end fell at 555.0 s, on the stage at half the step of Hairer and Wanner's SDIRK(4). There the march's W is only once differentiable in the end's time. The central differences along the start and the length then erred by the same 6.8×10<sup>−4</sup> J/s at a step of 0.01 s and by ten times that at 0.1 s. The expansion and the reverse sweep still agreed, to 3×10<sup>−8</sup> along the start and 10<sup>−10</sup> along the length. The kink spoils the differences, not the sensitivities.</div>
+
+  <div class="finding l"><b>The balance's trapezoids are the wrong functional to difference.</b> The balance record's work is the trapezoid rule of the power at the instants. It ripples as an end of the arc crosses an instant, and near the perigee the ripple's slope is as large as dW/ds itself: the first comparison against it put the derivative along the start at 0.041 J/s against the program's 0.076. The scheme's own integral, the record's "supplied", is the functional the study differentiates.</div>
+
+  <h3>11.3 The optimum</h3>
+  <p>I expected the thrust to rise to its limit, since a shorter burn about the perigee spends its impulse where the speed is higher. I expected the middle of the burn to sit where the speed along the body's x peaks, and the length to be set by the energy's law. The law is written in units of the impulse times the circular speed of the semi-major axis, 7474.4 m/s, and a joule at the burn costs the reciprocal of the burn's speed in impulse. Its multiplier should therefore be the ratio of the circular speed to the burn's mean speed along the thrust.</p>
+  <p>I wrote the reference for this check, without the framework. It integrates the centre of mass in the gravity of J2 with the drag and the thrust, by DOP853 of SciPy at a relative tolerance of 10<sup>−12</sup>, the thrust along the body's x interpolated from the program's attitude. Its one fitted constant is the drag area, 9.977 m², fitted so that the drag's work without a burn equals the program's. At the thrust's limit it solves \(\partial W/\partial s = 0\) and \(W = 0\) by Newton's method, then finds the multipliers of the active laws by least squares; SLSQP from the burn stated is its cross-check. A second run points the thrust along the local horizontal, as an exact nadir pointing would.</p>
+</main>
+
+<div class="wide scroll">
+  <table>
+    <caption>Table 9. The burn found by the program against the reference, one orbit at 600 steps, run on 28 November</caption>
+    <thead><tr><th>Quantity</th><th>Program, from 4 <span style="text-transform: none">mN</span></th><th>Program, from the limit</th><th>Reference, the program's attitude</th><th>Reference, nadir</th></tr></thead>
+    <tbody>
+      <tr><td>Thrust, mN</td><td class="num">4.0805</td><td class="num">5 (limit)</td><td class="num">5 (limit)</td><td class="num">5 (limit)</td></tr>
+      <tr><td>Start, s</td><td class="num">2764.318</td><td class="num">2808.172</td><td class="num">2808.054</td><td class="num">2807.056</td></tr>
+      <tr><td>Length, s</td><td class="num">461.581</td><td class="num">376.656</td><td class="num">376.655</td><td class="num">376.628</td></tr>
+      <tr><td>Middle, s</td><td class="num">2995.108</td><td class="num">2996.500</td><td class="num">2996.382</td><td class="num">2995.370</td></tr>
+      <tr><td>Impulse, N s</td><td class="num">0.9417341</td><td class="num">0.9416411</td><td class="num">0.9416379</td><td class="num">0.9415702</td></tr>
+      <tr><td>Work of the load W, J</td><td class="num">−0.105</td><td class="num">2.0×10<sup>−6</sup></td><td class="num">−9×10<sup>−11</sup></td><td class="num">−4×10<sup>−10</sup></td></tr>
+      <tr><td>Multiplier of the energy's law</td><td class="num">0.95077</td><td class="num">0.950479</td><td class="num">0.950481</td><td class="num">0.950277</td></tr>
+      <tr><td>Multiplier of the thrust's bound, N s per mN</td><td class="num">0 (inactive)</td><td class="num">8.46×10<sup>−5</sup></td><td class="num">8.49×10<sup>−5</sup></td><td class="num">5.80×10<sup>−5</sup></td></tr>
+      <tr><td>Iterates, end</td><td class="num">100, the cap</td><td class="num">76, KKT met</td><td class="num">Newton 30, SLSQP 17</td><td class="num">Newton 7, SLSQP 28</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="wide">
+  <figure class="fig">
+    <figcaption>Figure 3. Top: the work of the load over the orbit against the middle of the burn, at 5 mN for 376.7 s, the program's flights and the reference. Bottom: the middle of the burn over the first 20 design iterates, and the thrust over all of them, from the two starts. Hover on a point for its value</figcaption>
+    %%FIG_BURN%%
+  </figure>
+</div>
+
+<main>
+  <p>The first two expectations were confirmed. From the limit, the thrust ends at its limit with a positive multiplier, and the middle of the burn comes within about 1 s of the speed's peak at 2995.50 s in the program and in both references. The third was confirmed with a refinement: the multiplier exceeds the ratio of the speeds by 4.5×10<sup>−4</sup> of it, which the margin explains.</p>
+
+  <div class="finding w"><b>The design moves the burn to the perigee.</b> Begun at 1500 s for 600 s, its middle a fifth of an orbit before the perigee, the burn's middle is within 1 s of the reference's optimum by the tenth iterate from either start. From the limit, the design iteration met the conditions of Karush, Kuhn and Tucker at its iterate 76, with the thrust at its limit. The start, the length and the middle agree with the reference's to 0.12 s, 0.0005 s and 0.12 s, the impulse to 3.4×10<sup>−6</sup> of it, and the multipliers of the energy's law and of the thrust's bound to 1.9×10<sup>−6</sup> and 0.4 per cent. Over the sweep of the start, the program's flights and the reference agree to 0.07 J of a range of 710 J.</div>
+
+  <div class="finding w"><b>The multiplier of the energy's law is the exchange rate at the margin.</b> Its value, 0.950479 in the program and 0.950481 in the reference, exceeds the reference's ratio of the speeds, 0.950055, by 4.5×10<sup>−4</sup> of it. At the thrust's limit more impulse means a longer arc, and a longer sin² pulse adds its thrust away from the middle, where the spacecraft is slower. For a speed that falls quadratically about its peak, the thrust so added meets exactly three times the mean deficit of speed. The burn's mean speed in the reference is 1.775 m/s below the program's greatest speed, 7869.10 m/s, which predicts a marginal speed 3.55 m/s below the mean. The reference's multiplier implies 3.53 m/s.</div>
+
+  <p class="note">With \(u = (t - m)/l\) about the middle \(m\), the pulse weighs the speed by \(\cos^2(\pi u)\), and the thrust that a longer arc adds at a fixed middle by \(u \sin(2\pi u)\). Their second moments in \(u\) are \(1/12 - 1/(2\pi^2)\) and \(1/4 - 3/(2\pi^2)\), whose ratio is exactly 3.</p>
+
+  <div class="finding l"><b>The split of the impulse between thrust and length converges slowly.</b> At a fixed impulse and middle, trading thrust for length moves thrust away from the perigee, and the work falls only through the curvature of the speed there, by less than a joule. From the limit, the thrust falls 1.1 per cent below its limit within seven iterates and takes 67 more to return, while the design iteration's shift stays at 1.55 for 61 of them. From 4 mN, the thrust reaches 4.08 mN at the cap of 100 iterates, the impulse 9.3×10<sup>−5</sup> N s above the optimum and the work 0.10 J short of the law. Its shift relaxes from 0.386 to zero at iterate 47, which doubles the thrust's gain from 1.0 to 2.1 μN an iterate; at that pace the limit is about 430 iterates away. Section 10 reports the same unrelaxed shift for the floored control; here the shift slows the crawl but does not cause it.</div>
+
+  <p class="note">The deficit of the burn's mean speed below the greatest speed grows as the square of its length, from 1.775 m/s at 376.7 s to 2.666 m/s at 461.6 s, so that at equal impulse the burn's work falls by about 0.84 J of its 7408 J. At the marginal speed that is 1.07×10<sup>−4</sup> N s. The design from 4 mN exceeds the optimum by 1.06×10<sup>−4</sup> N s once its shortfall of 0.10 J is added, so that the split accounts for all of its excess.</p>
+
+  <div class="finding w"><b>The attitude decides where the burn goes.</b> Begun at apogee at the local vertical's rate, the spacecraft librates freely in the gravity gradient and is pitched 4.1° at the perigee. The thrust's projection on the velocity then peaks 130 s after the perigee. The reference with that attitude centres the burn at 3126.21 s, 131 s after the perigee, and needs 0.99333 N s, 5.5 per cent more. Of that, 5.3 per cent is the air, which removes 7800 J instead of 7408 J from the pitched spacecraft, and 0.2 per cent is the thrust's poorer alignment with the velocity. Begun with 1.162×10<sup>−4</sup> rad/s of pitch beside the local vertical's, the libration crosses zero at the perigee (0.005°), and the misalignment is nearly odd about it (+3.10° and −3.13° at ±300 s). A point mass would centre the burn on the perigee in both cases.</div>
+
+  <p class="note">The settled start is a choice of the setup. The linear periodic libration \(\theta = 2e\sin\nu/(3K - 1)\), with \(3K = 3(I_x - I_z)/I_y = 1.89\), gives 1.065×10<sup>−4</sup> rad/s at apogee. The value used, 9 per cent larger, puts the pitch at the perigee to 0.005° on the program's own flight. The libration is not exactly periodic: the pitch at the end of the orbit is 0.40°.</p>
+
+  <h3>11.4 From the service</h3>
+  <p>The study is one setup, physics/satellite-dynamics/setups/burn_timing_orbit_keeping.json, begun at the limit. With study = sensitivity, the same setup gives the work's derivatives at the burn it states. The reference is physics/satellite-dynamics/burn_reference/burn_timing.py, which reads the records of a flight without the burn.</p>
+  <p class="note">The service cannot run the study yet. Its installed satellite_dynamics predates the study, and the rebuilt program has not been installed. The rebuilt program links a newer library, which moves a flight's Euler parameters by up to 6×10<sup>−8</sup> and its supplied energy by 3×10<sup>−9</sup> of itself against the installed program's records of the same flight.</p>

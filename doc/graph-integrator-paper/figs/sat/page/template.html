@@ -1,0 +1,308 @@
+<title>Spacecraft Burn Timing</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Manrope:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+  /* One reading column of a working note; figures as grids of small panels that reflow to one column on a phone. */
+  :root {
+    --bg: #fbfbfa; --panel: #f1f2f0; --ink: #17181a; --ink-2: #4a4c50; --ink-3: #75777c; --rule: #dcdedb;
+    --code: #2a78d6; --win: #2f7d32; --warn: #a86400; --loss: #b3261e;
+    --grid: #e7e8e5; --axis: #c2c4c0;
+    --s0: #75777c; --s1: #257de0; --s2: #f47230;
+    --q0: #cce3fd; --q1: #9dc8f7; --q2: #6aabf1; --q3: #338ced; --q4: #2370cd; --q5: #1757ac; --q6: #0e3d7e; --qx: #dc3c3d;
+    --body: "Newsreader", "Iowan Old Style", Georgia, serif;
+    --display: "Manrope", "Segoe UI", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #151617; --panel: #1e2022; --ink: #eceeed; --ink-2: #c0c3c4; --ink-3: #8f9396; --rule: #33363a;
+      --code: #5a9ded; --win: #6cc070; --warn: #e0a040; --loss: #ef7a72;
+      --grid: #2a2d30; --axis: #474a4e;
+      --s0: #8f9396; --s1: #338ced; --s2: #e76624;
+      --q0: #0e3d7e; --q1: #1757ac; --q2: #2370cd; --q3: #338ced; --q4: #6aabf1; --q5: #9dc8f7; --q6: #cce3fd; --qx: #dc3c3d;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #151617; --panel: #1e2022; --ink: #eceeed; --ink-2: #c0c3c4; --ink-3: #8f9396; --rule: #33363a;
+    --code: #5a9ded; --win: #6cc070; --warn: #e0a040; --loss: #ef7a72;
+    --grid: #2a2d30; --axis: #474a4e;
+    --s0: #8f9396; --s1: #338ced; --s2: #e76624;
+    --q0: #0e3d7e; --q1: #1757ac; --q2: #2370cd; --q3: #338ced; --q4: #6aabf1; --q5: #9dc8f7; --q6: #cce3fd; --qx: #dc3c3d;
+    color-scheme: dark;
+  }
+  body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 1.1rem; line-height: 1.6;
+         padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+         padding-block: 2.5rem 4rem; }
+  .wrap { max-width: 50rem; margin: 0 auto; }
+  .wide { max-width: 64rem; margin-left: auto; margin-right: auto; }
+  h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.2; }
+  h1 { font-size: clamp(2rem, 5vw, 2.8rem); margin: 0.3rem 0 0.8rem; letter-spacing: -0.01em; }
+  h2 { font-size: 1.35rem; margin: 3rem 0 0.8rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+  p { margin: 0.8rem 0; max-width: 68ch; }
+  .kicker { font-family: var(--display); font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; }
+  .lede { font-size: 1.24rem; color: var(--ink-2); }
+  .meta { font-family: var(--display); font-size: 0.8rem; color: var(--ink-3); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 0.6rem 0; margin: 1.2rem 0 0; }
+  .src { font-family: var(--mono); font-size: 0.78rem; color: var(--code); overflow-wrap: anywhere; }
+  .finding { border-left: 3px solid var(--ink); padding: 0.15rem 0 0.15rem 1rem; margin: 1.3rem 0; }
+  .finding b:first-child { font-family: var(--display); font-size: 0.98rem; display: block; margin-bottom: 0.15rem; }
+  .finding.w { border-left-color: var(--win); } .finding.l { border-left-color: var(--loss); } .finding.c { border-left-color: var(--code); }
+  .pill { font-family: var(--display); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; border: 1px solid currentColor; border-radius: 999px; padding: 0.05rem 0.5rem; white-space: nowrap; }
+  .pill.ok { color: var(--win); } .pill.pend { color: var(--warn); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+  caption { caption-side: top; text-align: left; font-family: var(--display); font-size: 0.82rem; font-weight: 700; color: var(--ink-2); padding-bottom: 0.4rem; }
+  th, td { text-align: left; padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-family: var(--display); font-weight: 700; font-size: 0.72rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3); }
+  td.num, th.num { text-align: right; }
+  .summary th { text-transform: none; letter-spacing: 0; font-size: 0.78rem; }
+  .summary td:first-child { font-family: var(--display); font-size: 0.82rem; color: var(--ink-2); }
+  .fig { margin: 2rem 0; }
+  .fig figcaption { font-family: var(--display); font-size: 0.84rem; color: var(--ink-2); line-height: 1.5; margin-bottom: 0.6rem; max-width: 72ch; }
+  .fig figcaption b { color: var(--ink); }
+  .panels { display: grid; gap: 1.1rem 1.6rem; margin-top: 0.6rem; }
+  .panels.two { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+  .panel, .planform { min-width: 0; }
+  .ptitle { font-family: var(--display); font-size: 0.8rem; font-weight: 700; color: var(--ink); margin-bottom: 0.15rem; }
+  .planform { margin-top: 0.9rem; }
+  .legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1.1rem; font-family: var(--display); font-size: 0.78rem; font-weight: 600; color: var(--ink-2); margin: 0.4rem 0; }
+  .key { display: inline-flex; align-items: center; gap: 0.35rem; }
+  .lk { width: 22px; height: 10px; flex: none; overflow: visible; }
+  details.tv { margin-top: 0.7rem; }
+  details.tv summary, details.method summary { font-family: var(--display); font-size: 0.8rem; font-weight: 700; color: var(--code); cursor: pointer; }
+  details.tv table { margin-top: 0.5rem; font-size: 0.8rem; }
+  details.method { margin-top: 3rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
+  details.method summary { font-size: 0.95rem; }
+  summary:focus-visible, a:focus-visible, svg:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--code); outline-offset: 2px; }
+  a { color: var(--code); }
+  ul.open { padding-left: 1.2rem; } ul.open li { margin: 0.4rem 0; }
+  /* charts */
+  .chart { display: block; width: 100%; height: auto; overflow: visible; }
+  .chart.wide { min-width: 36rem; }
+  .chart .grid { stroke: var(--grid); stroke-width: 1; }
+  .chart .axis { stroke: var(--axis); stroke-width: 1; }
+  .chart .tick { font-family: var(--display); font-size: 11px; font-weight: 500; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .chart .alabel { font-family: var(--display); font-size: 11px; font-weight: 600; fill: var(--ink-2); }
+  .chart .btext { font-family: var(--display); font-size: 10px; font-weight: 600; fill: var(--ink-2); }
+  .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .ln.s0 { stroke: var(--s0); } .ln.s1 { stroke: var(--s1); } .ln.s2 { stroke: var(--s2); }
+  .s0f { fill: var(--s0); } .s1f { fill: var(--s1); } .s2f { fill: var(--s2); }
+  .dot { stroke: var(--bg); stroke-width: 2; }
+  .bound { fill: none; stroke: var(--ink-3); stroke-width: 1.2; stroke-dasharray: 5 4; }
+  .bound.s1 { stroke: var(--s1); stroke-opacity: 0.7; } .bound.s2 { stroke: var(--s2); stroke-opacity: 0.7; }
+  .xh { stroke: var(--ink-3); stroke-width: 1; }
+  .bar { stroke: none; } .bar:hover, .bar:focus { opacity: 0.75; }
+  .q0 { fill: var(--q0); } .q1 { fill: var(--q1); } .q2 { fill: var(--q2); } .q3 { fill: var(--q3); }
+  .q4 { fill: var(--q4); } .q5 { fill: var(--q5); } .q6 { fill: var(--q6); } .qx { fill: var(--qx); }
+  rect[data-tip]:hover { opacity: 0.7; }
+  .outline { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+  .face { fill: var(--bg); stroke-width: 2; } .face.s0 { stroke: var(--s0); } .face.s1 { stroke: var(--s1); } .face.s2 { stroke: var(--s2); }
+  @media (min-width: 68rem) { .fig.bleed { width: 64rem; margin-left: calc(50% - 32rem); } }
+  .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; margin: 0.5rem 0 0.4rem; }
+  .seg button { font-family: var(--display); font-size: 0.78rem; font-weight: 600; color: var(--ink-2); background: transparent; border: 0; padding: 0.35rem 0.75rem; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--rule); }
+  .seg button[aria-pressed="true"] { background: var(--panel); color: var(--ink); }
+  .render { position: relative; } .render img { display: block; width: 100%; height: auto; } .render .dk { display: none; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .render .lt { display: none; } :root:not([data-theme="light"]) .render .dk { display: block; } }
+  :root[data-theme="dark"] .render .lt { display: none; } :root[data-theme="dark"] .render .dk { display: block; }
+  .tag { position: absolute; transform: translate(-50%, -50%); font-family: var(--display); font-size: 0.72rem; font-weight: 600; line-height: 1.3; color: var(--ink-2); background: var(--bg); border: 1px solid var(--rule); border-radius: 6px; padding: 0.05rem 0.4rem; white-space: nowrap; pointer-events: none; }
+  @media (max-width: 40rem) { .tag { font-size: 0.6rem; padding: 0 0.25rem; } }
+  .roots { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem 1.2rem; margin-top: 0.9rem; }
+  .outline.s0 { stroke: var(--s0); } .outline.s1 { stroke: var(--s1); } .outline.s2 { stroke: var(--s2); }
+  #tip { position: fixed; z-index: 20; pointer-events: none; background: var(--panel); color: var(--ink); border: 1px solid var(--rule);
+         border-radius: 8px; padding: 0.45rem 0.65rem; font-family: var(--display); font-size: 0.78rem; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14); max-width: 22rem; }
+  #tip .tx { color: var(--ink-3); font-size: 0.72rem; margin-bottom: 0.2rem; }
+  #tip .row { display: flex; align-items: center; gap: 0.45rem; line-height: 1.5; }
+  #tip .row b { font-variant-numeric: tabular-nums; font-weight: 700; }
+  #tip .row span { color: var(--ink-2); }
+  #tip .lk { width: 18px; height: 8px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  .panels.one { grid-template-columns: 1fr; }
+  .panels.orbit { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+  @media (min-width: 40rem) { .panels.orbit > .panel:first-child { grid-row: span 2; } }
+  .arc { fill: var(--s1); fill-opacity: 0.1; }
+  .earth { fill: var(--panel); stroke: var(--axis); stroke-width: 1; }
+  .ln.ref { stroke: var(--ink-2); stroke-dasharray: 5 4; stroke-width: 1.6; }
+  circle[data-tip]:hover, circle[data-tip]:focus { stroke-width: 3; }
+</style>
+
+<header class="wrap">
+  <div class="kicker">Post-processing · a spacecraft's burn timing · one orbit · 600 steps of SDIRK(4)</div>
+  <h1>Spacecraft Burn Timing</h1>
+  <p class="lede">Where in its orbit should a spacecraft burn, and how hard, to restore the energy the air removes with the least impulse? This note draws the program's own records of the burn it found, of the two design iterations that found it, of a sweep of start times, and of the derivatives that steer the iteration, beside an independent integration of the centre of mass. Each section states what I expected, shows the figures, and reports what was confirmed and what was not.</p>
+  <div class="meta">Records of 28 November 2026 · <span class="src">satellite_dynamics</span> of the applications worktree, uncommitted, built against the frozen library of the rebuilt programs · the energy, the impulse and the attitude's convention are checked against the records before anything is drawn</div>
+</header>
+
+<main class="wrap">
+  <h2>1. The problem and the burn found</h2>
+  <p>The spacecraft, of 603.05 kg, is a bus, two solar panels, three reaction wheels and three point masses, one of them the thruster, which pushes along the body's x axis through the centre of mass. It flies one period of an orbit stated at the start with a perigee of 400 km, an eccentricity of 0.05 and an inclination of 51.6°, from the apogee, in the Earth's gravity with J2 and a thin atmosphere that turns with the Earth. The design is the burn's thrust, its start and its length. The thrust is F sin<sup>2</sup> of the burn's phase, so that the thrust and its rate vanish at either end. The objective is the least impulse, the integral of the thrust, subject to the work of the load over the orbit being at least zero, so that the burn restores the energy the air removes. The thrust is at most 5 mN and the length lies between 100 and 2000 s.</p>
+  <p>I expected the burn to straddle the perigee, where the speed is greatest and each newton-second does the most work, and to run at the thrust's limit, so that its impulse is concentrated where the speed peaks.</p>
+<!--FIG tab_summary-->
+
+  <h2>2. The burn on its orbit</h2>
+  <p>The program records the centre of mass, its velocity and the attitude at 601 instants of the period. Drawn in the orbit's own plane, the flight is a thin ring about the Earth, 1113 km above the equatorial radius at the start and 391 km at the perigee. The elements stated at the start give 400.0 km. Over the half revolution the osculating semi-major axis grows by 1.9 km, whereas the air could only shrink it, and by about 1.6 m, so I attribute the flown perigee of 390.8 km to J2.</p>
+<!--FIG fig_orbit-->
+  <div class="finding w"><b>The burn straddles the perigee.</b> The burn runs for 376.656 s, 6.3 per cent of the period, from 2808.172 s. Its middle, 2996.500 s, lies 1.0 s after the speed's peak, which a parabola through the records about the fastest one puts at 2995.51 s. The reference finds the middle at 2996.382 s and the peak at 2995.50 s.</div>
+
+  <h2>3. The burn and the energy</h2>
+  <p>The energy changes by the work of the load, the drag of the air and the thrust. I expected the air to remove its energy mostly near the perigee, where the air is densest, and the burn to return all of it in one arc.</p>
+<!--FIG fig_energy-->
+  <div class="finding c"><b>The panels turn edge-on to the air at the perigee.</b> The air's power is negligible at the apogee. About the perigee it has two humps, 6.80 W at 2908.9 s and 6.77 W at 3078.9 s, with a dip to 6.60 W at the perigee itself. With the settled libration the panels' plane contains the air's velocity at the perigee, so only the bus's drag area, the drag coefficient times the area, of 8.36 m<sup>2</sup> meets the air there, against 8.87 m<sup>2</sup> at 2908.9 s. A model of my own reproduces the recorded power to 0.04 per cent from 2400 to 3600 s; the last section gives it. Over the arc, 6.3 per cent of the orbit, the air removes 2525 J, 34 per cent of its 7408 J.</div>
+  <div class="finding w"><b>The burn restores the energy to the joule.</b> Without the burn the air removes 7408.21 J over the orbit. With the burn found, the program's record of the energy supplied over the orbit is −4.5×10<sup>−6</sup> J, so the energy law is active and the thrust does 7408.19 J, the air's work in that flight, 0.015 J less than without the burn. An independent quadrature of the thrust along the recorded attitude and velocity gives 7408.10 J, and the reference's burn does 7408.17 J.</div>
+  <div class="finding c"><b>The thrust runs at its limit.</b> The bound on the thrust is active, and its multiplier states that the impulse would fall by 8.456×10<sup>−5</sup> N s for each millinewton of a higher limit; the reference gives 8.488×10<sup>−5</sup> N s. The impulse is 0.9416411 N s by the program's quadrature, against F L/2 = 0.9416391 N s of the sin<sup>2</sup> pulse and 0.9416379 N s from the reference.</div>
+
+  <h2>4. Why the perigee</h2>
+  <p>The power of the thrust is its force times the speed along it, so a burn of fixed impulse does the most work where the speed is greatest. I expected the work over the orbit, for a burn of the found thrust and length, to peak where the burn is centred on the perigee and to fall toward the apogee.</p>
+<!--FIG fig_sweep-->
+  <div class="finding w"><b>The program and the reference agree on the whole sweep.</b> At each of the 25 starts the program's flight and the reference's integration of the centre of mass give the same work to 0.07 J of the 710 J by which a burn at the apogee falls short. The reference fits one drag area to the program's flight without the burn and thrusts along the program's recorded attitude, so it checks the orbit's mechanics and the optimization, not the program's drag.</div>
+  <div class="finding c"><b>The multiplier of the energy law is an exchange rate.</b> This reading is my own, not the program's. The multiplier, 0.950479, is the impulse a joule costs, times the circular speed of the orbit's semi-major axis, 7474.39 m/s. A joule of orbital energy therefore costs 1.2717×10<sup>−4</sup> N s at the margin, the reciprocal of 7863.8 m/s. That speed lies about 3.5 m/s below the thrust-weighted speed of the arc, 7867.3 m/s, since a longer arc adds its impulse at the ends, where the speed is lower.</div>
+
+  <h2>5. The two design iterations</h2>
+  <p>The design iteration is BFGS's, since the clamp of the burn's phase has no second derivative. Both runs begin from 1500 s for 600 s, one at the limit and one at 4 mN. I expected both to move the burn to the perigee within a few iterates and then to settle the length, and the run from 4 mN to raise its thrust to the limit.</p>
+<!--FIG fig_design-->
+  <div class="finding w"><b>The run from the limit converges.</b> It meets the conditions of Karush, Kuhn and Tucker at its iterate 76, in 388 s, with the stationarity at 1.18×10<sup>−8</sup> against the applied tolerance of 1.005×10<sup>−7</sup>. By iterate 8 the middle lies within 1 s of the speed's peak. The remaining 68 iterates move along the split of the impulse between thrust and length: the thrust dips to 4.95 mN by iterate 10 and returns to the limit only at the end.</div>
+  <div class="finding l"><b>The run from 4 mN crawls.</b> It also reaches the perigee by iterate 8, and then moves along the same split more slowly, from further away. At its cap of 100 iterates, after 500 s, the thrust is 4.0805 mN, the length 461.581 s, the impulse 9.3×10<sup>−5</sup> N s above the optimum's, and the stationarity 6.2×10<sup>−3</sup>. The split changes the work only through the curvature of the speed about the perigee, so the objective is nearly flat along it.</div>
+
+  <h2>6. The derivatives</h2>
+  <p>The iteration is steered by the derivatives of the work along the thrust, the start and the length. The program computes them by the expansion of the motion along the design and by the reverse sweep. I expected the two to agree to round-off, and central differences of the program's own flights to agree with both when the arc's ends fall between the stages of the scheme.</p>
+<!--FIG fig_derivatives-->
+  <div class="finding w"><b>The expansion and the reverse sweep agree.</b> Over 800 s about the perigee with a burn of 4 mN, they agree to 2.7×10<sup>−12</sup> along the thrust and 1.6×10<sup>−10</sup> along the length; along the start, whose derivative is only 0.038 J/s, the difference is 2.7×10<sup>−9</sup> J/s, or 7.2×10<sup>−8</sup> of it. Central differences agree to 2.7×10<sup>−10</sup>, 4.1×10<sup>−7</sup> and 7.0×10<sup>−10</sup> at the larger step.</div>
+  <div class="finding l"><b>An end on a stage defeats the central differences.</b> With the burn from 153.3 s for 401.7 s, the arc's end, 555.0 s, falls on the stage of Hairer and Wanner's SDIRK(4) at half the 10 s step, where the work is only once differentiable. Central differences along the start then differ from the reverse sweep by 8.9×10<sup>−3</sup> at a step of 0.01 s and 8.9×10<sup>−2</sup> at 0.1 s, and along the length by 4.3×10<sup>−5</sup> and 4.3×10<sup>−4</sup>: first order. The expansion and the reverse sweep still agree to 2.8×10<sup>−8</sup> and 1.2×10<sup>−10</sup>.</div>
+
+  <h2>7. The attitude</h2>
+  <p>The thrust acts along the body's x axis, so the attitude decides how much of it pushes along the velocity. The spacecraft points at the Earth and librates about the local vertical. I expected the libration to tilt the thrust by a few degrees at the perigee unless its phase is chosen.</p>
+<!--FIG fig_attitude-->
+  <div class="finding c"><b>The settled libration crosses zero at the perigee.</b> With a pitch rate of 1.162×10<sup>−4</sup> rad/s beside the local vertical's, the body librates between −6.97° and +6.64° over the orbit and pitches less than 0.01° at the perigee. Over the arc the thrust's axis and the velocity differ by at most 1.99°, the flight-path angle and the libration together. At the local vertical's rate alone the body pitches 4.14° at the perigee.</div>
+  <div class="finding c"><b>The unsettled flight is a different problem.</b> At the local vertical's rate alone the panels meet the air at 4.1° at the perigee, a drag area of 10.53 m<sup>2</sup> against the bus's 8.36 m<sup>2</sup>, and the air removes 7799.74 J over the orbit rather than 7408.21 J. For that flight the reference centres the burn 131.7 s after the perigee with an impulse of 0.993457 N s, 5.5 per cent more, so most of the extra impulse replaces the extra drag. Its split between thrust and length is not settled. An earlier version of the reference script, whose SLSQP began at 4 mN, reported success after 32 iterates at 3.924 mN for 506.3 s with a stationarity residual of 1.8×10<sup>−3</sup>, along the same nearly flat direction as the run from 4 mN in Section 5, so its middle and its impulse are the firmer numbers. These are the reference's results; the program was not run for that design.</div>
+
+  <h2>8. What this suggests</h2>
+  <p>For Section IV.D of the paper I would take three figures: Figure 1, the burn on its orbit, which states the problem at a glance; Figure 3, the sweep, which shows why the perigee and checks the program against an independent integration; and Figure 5, the derivatives, since its right panel shows in one picture why the derivatives must be those of the discrete flight: a detail of the time integration, an end on a stage, decides whether finite differences can be trusted, while the expansion and the reverse sweep are unaffected. Figure 4 serves the optimization's reader, and its crawl from 4 mN is a fair warning about BFGS on a nearly flat direction.</p>
+  <ul class="open">
+    <li><b>A second scheme.</b> One scheme and one step cannot test whether the integrator decides the design. A burn designed with a second scheme, two runs of about 6.5 minutes, would.</li>
+    <li><b>The crawl.</b> A clamp with a second derivative would admit Newton's iteration on the design and should remove the crawl along the split. I have not tried it.</li>
+    <li><b>The phase of the libration.</b> The burn's place depends on the libration's phase at the perigee, which sets both the thrust's alignment and the panels' drag. A design that also chooses the initial pitch rate would make the attitude part of the problem.</li>
+  </ul>
+
+  <details class="method">
+    <summary>How the numbers were computed</summary>
+    <p><b>Sources.</b> The runs are in <span class="src">applications_review/tests/sat</span>: the design from the limit and from 4 mN, the flights without the burn at the settled and the unsettled pitch rates, the sweep of 25 starts at 5 mN for 376.655144 s, the reference <span class="src">burn_reference/burn_timing.py</span> on both flights, and the two derivative checks with their twelve central-difference flights each. The extraction is <span class="src">figs/sat/sat_extract.py</span>, which writes <span class="src">sat_post.json</span>, and <span class="src">sat_svg.py</span> draws the figures from that file.</p>
+    <p><b>Checks before drawing.</b> The energy is the program's record of the energy supplied so far, by the scheme's own quadrature, not trapezoids of the power, which differ from it by up to 0.14 J in the sweep. The impulse is quoted as the program's quadrature, 0.9416411 N s, beside F L/2 = 0.9416391 N s. The Euler parameters are read as the rotation from the body's axes to the Earth's: with that reading the thrust along the body's x axis does 7408.10 J over the arc by my quadrature, linear in the records' attitude and velocity between instants, whereas the transposed reading gives −5720.52 J. The program's balance implies 7408.19 J: the air's work in the flight with the burn is the record without the burn plus the difference of trapezoids of the two flights' air power, the burn flight's being its recorded power less the thrust's. My quadrature therefore falls 0.09 J short, within the 0.14 J by which trapezoids miss the program's record in the sweep. The times of the speed's peak and of the least altitude are parabolas through the three records about the extreme one; the records themselves are 10.0 s apart and peak at the sample at 2998.9 s. The design log's first block is the trim's solve of two iterates and is skipped.</p>
+    <p><b>Attitude.</b> The pitch is the angle of the body's x axis above the local horizontal, positive away from the Earth, and the flight-path angle the same for the velocity. The angle between the thrust's axis and the velocity is measured against the velocity itself.</p>
+    <p><b>The air.</b> The model of the air's power is the density, 3×10<sup>−12</sup> kg/m<sup>3</sup> at 400 km falling with a scale height of 60 km, times half the cube of the speed relative to an atmosphere that turns with the Earth, times the drag area: the bus's 8.36 m<sup>2</sup> and the panels' 30.18 m<sup>2</sup>, 2.2 times their 13.72 m<sup>2</sup>, times the sine of the angle between their plane and the air's velocity. With the recorded attitude it reproduces the recorded power of both flights without the burn to 0.04 per cent from 2400 to 3600 s.</p>
+    <p><b>Derivatives.</b> Each central difference is (W(+h) − W(−h)) / 2h of the program's flights, W its record of the energy supplied over the flight, at two steps a coordinate; each relative difference is taken against the reverse sweep.</p>
+    <p>These numbers are the program's records, or plain reductions of them, beside an independent integration of the centre of mass and a model of the air. They test the mechanics of the orbit, the optimization, the derivatives and the air's power about the perigee, not the model of the air against the atmosphere, and the reference fits its drag area rather than reproducing the program's.</p>
+  </details>
+</main>
+<div id="tip" hidden></div>
+<script>
+(function () {
+  var tip = document.getElementById('tip');
+  var NS = 'http://www.w3.org/2000/svg';
+  function fmt(v, d) {
+    if (v === null || v === undefined || !isFinite(v)) return '—';
+    var a = Math.abs(v);
+    if (a !== 0 && (a < 1e-3 || a >= 1e6)) return v.toExponential(Math.max(1, d - 1));
+    return String(Number(v.toPrecision(d)));
+  }
+  function place(x, y) {
+    var pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
+    var left = x + pad, top = y + pad;
+    if (left + w > window.innerWidth - 8) left = x - pad - w;
+    if (top + h > window.innerHeight - 8) top = y - pad - h;
+    tip.style.left = Math.max(8, left) + 'px';
+    tip.style.top = Math.max(8, top) + 'px';
+  }
+  function hide() { tip.hidden = true; }
+  function lineKey(cls) {
+    var s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '0 0 18 8'); s.setAttribute('class', 'lk'); s.setAttribute('aria-hidden', 'true');
+    var l = document.createElementNS(NS, 'line');
+    l.setAttribute('x1', '1'); l.setAttribute('x2', '17'); l.setAttribute('y1', '4'); l.setAttribute('y2', '4');
+    l.setAttribute('class', 'ln ' + cls);
+    s.appendChild(l);
+    return s;
+  }
+  document.querySelectorAll('.panel').forEach(function (panel) {
+    var svg = panel.querySelector('svg.chart'), node = panel.querySelector('script.pdata');
+    if (!svg || !node) return;
+    var data;
+    try { data = JSON.parse(node.textContent); } catch (e) { return; }
+    if (!data.series || !data.series.length) return;
+    var all = [];
+    data.series.forEach(function (s) { all = all.concat(s.x); });
+    var xs = Array.from(new Set(all)).sort(function (a, b) { return a - b; });
+    var maps = data.series.map(function (s) { var m = new Map(); s.x.forEach(function (x, i) { m.set(x, s.y[i]); }); return m; });
+    var xh = svg.querySelector('.xh');
+    function px(x) { return data.x0 + (data.x1 - data.x0) * (x - data.xd[0]) / (data.xd[1] - data.xd[0]); }
+    var idx = -1;
+    function render(i, cx, cy) {
+      idx = i;
+      var x = xs[i], p = px(x);
+      xh.setAttribute('x1', p); xh.setAttribute('x2', p); xh.setAttribute('visibility', 'visible');
+      tip.textContent = '';
+      var head = document.createElement('div');
+      head.className = 'tx';
+      head.textContent = data.xname + ' = ' + fmt(x, 5) + data.xunit;
+      tip.appendChild(head);
+      data.series.forEach(function (s, k) {
+        if (!maps[k].has(x)) return;
+        var row = document.createElement('div');
+        row.className = 'row';
+        row.appendChild(lineKey(s.cls));
+        var b = document.createElement('b');
+        b.textContent = fmt(maps[k].get(x), data.digits) + data.yunit;
+        row.appendChild(b);
+        var span = document.createElement('span');
+        span.textContent = s.label;
+        row.appendChild(span);
+        tip.appendChild(row);
+      });
+      tip.hidden = false;
+      place(cx, cy);
+    }
+    svg.addEventListener('pointermove', function (e) {
+      var ctm = svg.getScreenCTM();
+      if (!ctm) return;
+      var pt = svg.createSVGPoint();
+      pt.x = e.clientX; pt.y = e.clientY;
+      var v = pt.matrixTransform(ctm.inverse());
+      var best = 0, bd = Infinity;
+      xs.forEach(function (x, i) { var d = Math.abs(px(x) - v.x); if (d < bd) { bd = d; best = i; } });
+      render(best, e.clientX, e.clientY);
+    });
+    function leave() { xh.setAttribute('visibility', 'hidden'); hide(); }
+    svg.addEventListener('pointerleave', leave);
+    svg.addEventListener('blur', leave);
+    svg.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      var i = Math.min(xs.length - 1, Math.max(0, (idx < 0 ? 0 : idx) + (e.key === 'ArrowRight' ? 1 : -1)));
+      var r = svg.getBoundingClientRect();
+      render(i, r.left + r.width / 2, r.top + 16);
+    });
+  });
+  document.querySelectorAll('[data-tip]').forEach(function (el) {
+    function show(cx, cy) {
+      var parts = el.getAttribute('data-tip').split('|');
+      tip.textContent = '';
+      var row = document.createElement('div');
+      row.className = 'row';
+      var b = document.createElement('b');
+      b.textContent = parts[0];
+      row.appendChild(b);
+      var span = document.createElement('span');
+      span.textContent = parts.slice(1).join(' ');
+      row.appendChild(span);
+      tip.appendChild(row);
+      tip.hidden = false;
+      place(cx, cy);
+    }
+    el.addEventListener('pointermove', function (e) { show(e.clientX, e.clientY); });
+    el.addEventListener('pointerleave', hide);
+    el.addEventListener('focus', function () { var r = el.getBoundingClientRect(); show(r.left + r.width / 2, r.top); });
+    el.addEventListener('blur', hide);
+  });
+})();
+</script>

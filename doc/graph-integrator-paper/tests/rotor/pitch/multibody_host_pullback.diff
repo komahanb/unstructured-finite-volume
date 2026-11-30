@@ -1,0 +1,55 @@
+--- multibody_dynamics.f90 (setup-speed, before)	2026-11-28 15:17:25.084175765 -0500
++++ combined_B/physics/rotorcraft-dynamics/multibody_dynamics.f90	2026-11-28 15:44:04.085901815 -0500
+@@ -1125,15 +1125,21 @@
+   !
+   !      q, v    0                                      <body>_kinematics, _rates
+   !      w       integral of dL/dq - D(dL/dv)           <body>_motion
++  !
++  ! A caller whose own laws on the part's manifold read the body's
++  ! motion pulls the body back first (rigid_body, pulled_back) and
++  ! passes it as host_pullback, so that the part reads the same pullbacks
++  ! and each unknown is pulled back once.
+   !===================================================================!
+ 
+-  subroutine elastic(this, omega, body, b, root, axes)
++  subroutine elastic(this, omega, body, b, root, axes, host_pullback)
+ 
+-    class(mechanism)         , intent(inout) :: this
+-    type(continuous_manifold), intent(inout) :: omega
+-    type(elastic_body)       , intent(in)    :: body
+-    type(rigid_body)         , intent(in)    :: b
+-    real(dp)                 , intent(in)    :: root(3), axes(3,3)
++    class(mechanism)         , intent(inout)        :: this
++    type(continuous_manifold), intent(inout)        :: omega
++    type(elastic_body)       , intent(in)           :: body
++    type(rigid_body)         , intent(in)           :: b
++    real(dp)                 , intent(in)           :: root(3), axes(3,3)
++    type(rigid_body)         , intent(in), optional :: host_pullback
+ 
+     type(elastic_part) :: part
+     type(mechanism) :: frame
+@@ -1163,19 +1169,11 @@
+     carrier = b
+     if (pulled) then
+        frame = mechanism(omega % coordinate('t'), this % gravity)
+-       do k = 1, 3
+-          carrier % u(k) = omega % pullback(b % u(k))
+-       end do
+-       carrier % eta = omega % pullback(b % eta)
+-       do k = 1, 3
+-          carrier % eps(k) = omega % pullback(b % eps(k))
+-       end do
+-       do k = 1, 7
+-          carrier % velocity(k) = omega % pullback(b % velocity(k))
+-       end do
+-       do k = 1, 7
+-          carrier % acceleration(k) = omega % pullback(b % acceleration(k))
+-       end do
++       if (present(host_pullback)) then
++          carrier = host_pullback
++       else
++          carrier = b % pulled_back(omega)
++       end if
+        frame % coordinate   = [carrier % u, carrier % eta, carrier % eps]
+        frame % velocity     = carrier % velocity
+        frame % acceleration = carrier % acceleration

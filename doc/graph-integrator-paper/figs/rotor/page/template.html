@@ -1,0 +1,352 @@
+<title>Rotor Blade in Hover</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Manrope:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+  /* One reading column of a working note; figures as grids of small panels that reflow to one column on a phone. */
+  :root {
+    --bg: #fbfbfa; --panel: #f1f2f0; --ink: #17181a; --ink-2: #4a4c50; --ink-3: #75777c; --rule: #dcdedb;
+    --code: #2a78d6; --win: #2f7d32; --warn: #a86400; --loss: #b3261e;
+    --grid: #e7e8e5; --axis: #c2c4c0;
+    --s0: #75777c; --s1: #257de0; --s2: #f47230;
+    --q0: #cce3fd; --q1: #9dc8f7; --q2: #6aabf1; --q3: #338ced; --q4: #2370cd; --q5: #1757ac; --q6: #0e3d7e; --qx: #dc3c3d;
+    --body: "Newsreader", "Iowan Old Style", Georgia, serif;
+    --display: "Manrope", "Segoe UI", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #151617; --panel: #1e2022; --ink: #eceeed; --ink-2: #c0c3c4; --ink-3: #8f9396; --rule: #33363a;
+      --code: #5a9ded; --win: #6cc070; --warn: #e0a040; --loss: #ef7a72;
+      --grid: #2a2d30; --axis: #474a4e;
+      --s0: #8f9396; --s1: #338ced; --s2: #e76624;
+      --q0: #0e3d7e; --q1: #1757ac; --q2: #2370cd; --q3: #338ced; --q4: #6aabf1; --q5: #9dc8f7; --q6: #cce3fd; --qx: #dc3c3d;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #151617; --panel: #1e2022; --ink: #eceeed; --ink-2: #c0c3c4; --ink-3: #8f9396; --rule: #33363a;
+    --code: #5a9ded; --win: #6cc070; --warn: #e0a040; --loss: #ef7a72;
+    --grid: #2a2d30; --axis: #474a4e;
+    --s0: #8f9396; --s1: #338ced; --s2: #e76624;
+    --q0: #0e3d7e; --q1: #1757ac; --q2: #2370cd; --q3: #338ced; --q4: #6aabf1; --q5: #9dc8f7; --q6: #cce3fd; --qx: #dc3c3d;
+    color-scheme: dark;
+  }
+  body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 1.1rem; line-height: 1.6;
+         padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+         padding-block: 2.5rem 4rem; }
+  .wrap { max-width: 50rem; margin: 0 auto; }
+  .wide { max-width: 64rem; margin-left: auto; margin-right: auto; }
+  h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.2; }
+  h1 { font-size: clamp(2rem, 5vw, 2.8rem); margin: 0.3rem 0 0.8rem; letter-spacing: -0.01em; }
+  h2 { font-size: 1.35rem; margin: 3rem 0 0.8rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+  p { margin: 0.8rem 0; max-width: 68ch; }
+  .kicker { font-family: var(--display); font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; }
+  .lede { font-size: 1.24rem; color: var(--ink-2); }
+  .meta { font-family: var(--display); font-size: 0.8rem; color: var(--ink-3); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 0.6rem 0; margin: 1.2rem 0 0; }
+  .src { font-family: var(--mono); font-size: 0.78rem; color: var(--code); overflow-wrap: anywhere; }
+  .finding { border-left: 3px solid var(--ink); padding: 0.15rem 0 0.15rem 1rem; margin: 1.3rem 0; }
+  .finding b:first-child { font-family: var(--display); font-size: 0.98rem; display: block; margin-bottom: 0.15rem; }
+  .finding.w { border-left-color: var(--win); } .finding.l { border-left-color: var(--loss); } .finding.c { border-left-color: var(--code); }
+  .pill { font-family: var(--display); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; border: 1px solid currentColor; border-radius: 999px; padding: 0.05rem 0.5rem; white-space: nowrap; }
+  .pill.ok { color: var(--win); } .pill.pend { color: var(--warn); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+  caption { caption-side: top; text-align: left; font-family: var(--display); font-size: 0.82rem; font-weight: 700; color: var(--ink-2); padding-bottom: 0.4rem; }
+  th, td { text-align: left; padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-family: var(--display); font-weight: 700; font-size: 0.72rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3); }
+  td.num, th.num { text-align: right; }
+  .summary th { text-transform: none; letter-spacing: 0; font-size: 0.78rem; }
+  .summary td:first-child { font-family: var(--display); font-size: 0.82rem; color: var(--ink-2); }
+  .fig { margin: 2rem 0; }
+  .fig figcaption { font-family: var(--display); font-size: 0.84rem; color: var(--ink-2); line-height: 1.5; margin-bottom: 0.6rem; max-width: 72ch; }
+  .fig figcaption b { color: var(--ink); }
+  .panels { display: grid; gap: 1.1rem 1.6rem; margin-top: 0.6rem; }
+  .panels.two { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+  .panel, .planform { min-width: 0; }
+  .ptitle { font-family: var(--display); font-size: 0.8rem; font-weight: 700; color: var(--ink); margin-bottom: 0.15rem; }
+  .planform { margin-top: 0.9rem; }
+  .legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1.1rem; font-family: var(--display); font-size: 0.78rem; font-weight: 600; color: var(--ink-2); margin: 0.4rem 0; }
+  .key { display: inline-flex; align-items: center; gap: 0.35rem; }
+  .lk { width: 22px; height: 10px; flex: none; overflow: visible; }
+  details.tv { margin-top: 0.7rem; }
+  details.tv summary, details.method summary { font-family: var(--display); font-size: 0.8rem; font-weight: 700; color: var(--code); cursor: pointer; }
+  details.tv table { margin-top: 0.5rem; font-size: 0.8rem; }
+  details.method { margin-top: 3rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
+  details.method summary { font-size: 0.95rem; }
+  summary:focus-visible, a:focus-visible, svg:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--code); outline-offset: 2px; }
+  a { color: var(--code); }
+  ul.open { padding-left: 1.2rem; } ul.open li { margin: 0.4rem 0; }
+  /* charts */
+  .chart { display: block; width: 100%; height: auto; overflow: visible; }
+  .chart.wide { min-width: 36rem; }
+  .chart .grid { stroke: var(--grid); stroke-width: 1; }
+  .chart .axis { stroke: var(--axis); stroke-width: 1; }
+  .chart .tick { font-family: var(--display); font-size: 11px; font-weight: 500; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .chart .alabel { font-family: var(--display); font-size: 11px; font-weight: 600; fill: var(--ink-2); }
+  .chart .btext { font-family: var(--display); font-size: 10px; font-weight: 600; fill: var(--ink-2); }
+  .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .ln.s0 { stroke: var(--s0); } .ln.s1 { stroke: var(--s1); } .ln.s2 { stroke: var(--s2); }
+  .ln.ref { stroke: var(--ink-3); stroke-width: 1.2; stroke-dasharray: 5 4; }
+  .s0f { fill: var(--s0); } .s1f { fill: var(--s1); } .s2f { fill: var(--s2); }
+  .dot { stroke: var(--bg); stroke-width: 2; }
+  .bound { fill: none; stroke: var(--ink-3); stroke-width: 1.2; stroke-dasharray: 5 4; }
+  .bound.s1 { stroke: var(--s1); stroke-opacity: 0.7; } .bound.s2 { stroke: var(--s2); stroke-opacity: 0.7; }
+  .xh { stroke: var(--ink-3); stroke-width: 1; }
+  .bar { stroke: none; } .bar:hover, .bar:focus { opacity: 0.75; }
+  .q0 { fill: var(--q0); } .q1 { fill: var(--q1); } .q2 { fill: var(--q2); } .q3 { fill: var(--q3); }
+  .q4 { fill: var(--q4); } .q5 { fill: var(--q5); } .q6 { fill: var(--q6); } .qx { fill: var(--qx); }
+  rect[data-tip]:hover { opacity: 0.7; }
+  .outline { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+  .face { fill: var(--bg); stroke-width: 2; } .face.s0 { stroke: var(--s0); } .face.s1 { stroke: var(--s1); } .face.s2 { stroke: var(--s2); }
+  @media (min-width: 68rem) { .fig.bleed { width: 64rem; margin-left: calc(50% - 32rem); } }
+  .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; margin: 0.5rem 0 0.4rem; }
+  .seg button { font-family: var(--display); font-size: 0.78rem; font-weight: 600; color: var(--ink-2); background: transparent; border: 0; padding: 0.35rem 0.75rem; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--rule); }
+  .seg button[aria-pressed="true"] { background: var(--panel); color: var(--ink); }
+  .render { position: relative; } .render img { display: block; width: 100%; height: auto; } .render .dk { display: none; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .render .lt { display: none; } :root:not([data-theme="light"]) .render .dk { display: block; } }
+  :root[data-theme="dark"] .render .lt { display: none; } :root[data-theme="dark"] .render .dk { display: block; }
+  .tag { position: absolute; transform: translate(-50%, -50%); font-family: var(--display); font-size: 0.72rem; font-weight: 600; line-height: 1.3; color: var(--ink-2); background: var(--bg); border: 1px solid var(--rule); border-radius: 6px; padding: 0.05rem 0.4rem; white-space: nowrap; pointer-events: none; }
+  @media (max-width: 40rem) { .tag { font-size: 0.6rem; padding: 0 0.25rem; } }
+  .roots { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem 1.2rem; margin-top: 0.9rem; }
+  .outline.s0 { stroke: var(--s0); } .outline.s1 { stroke: var(--s1); } .outline.s2 { stroke: var(--s2); }
+  #tip { position: fixed; z-index: 20; pointer-events: none; background: var(--panel); color: var(--ink); border: 1px solid var(--rule);
+         border-radius: 8px; padding: 0.45rem 0.65rem; font-family: var(--display); font-size: 0.78rem; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14); max-width: 22rem; }
+  #tip .tx { color: var(--ink-3); font-size: 0.72rem; margin-bottom: 0.2rem; }
+  #tip .row { display: flex; align-items: center; gap: 0.45rem; line-height: 1.5; }
+  #tip .row b { font-variant-numeric: tabular-nums; font-weight: 700; }
+  #tip .row span { color: var(--ink-2); }
+  #tip .lk { width: 18px; height: 8px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<header class="wrap">
+  <div class="kicker">Post-processing · a flexible blade in hover · chord and thickness · 12 steps a revolution</div>
+  <h1>Rotor Blade in Hover</h1>
+  <p class="lede">What does the design of chord and thickness do to the blade's stress, to the air along its span and to the march of one revolution? This note draws the program's own records for the uniform blade the designs start from and for the two optima, one where power rules and one at the physical weighting. Each section states what I expected, shows the figures, and reports what was confirmed and what was not.</p>
+  <div class="meta">Records of 28 November 2026 · service runs <span class="src">20261128-140133-fa35e0</span> (r<sub>P</sub> = 0.05 kg/W) and <span class="src">20261128-134435-efe86c</span> (r<sub>P</sub> = 0.005 kg/W), and the uniform blade marched on the same program · each re-evaluation reproduces the program's printed largest index, smooth maximum, thrust and power before anything is drawn</div>
+</header>
+
+<main class="wrap">
+  <h2>1. The three blades</h2>
+  <p>The rotor has four blades and turns at 109.12 rad/s in hover. Blade 0 is a flexible beam, isogeometric of degree 3 on 32 cells of its span, and the other three are rigid. The beam's section is a solid rectangle of chord c and thickness h, each constant on 32 strips of equal span from r = 0.44 m to the tip at 2 m. The air is hover blade-element momentum theory on each annulus. The design minimizes the mean over the revolution of the blade's mass plus r<sub>P</sub> times its power. The thrust must be at least 886 N and the smooth maximum of the failure index at most one. Each strip's chord lies between 4 and 20 cm and its thickness between 1 and 3 cm, and neighbouring strips differ by at most 1 cm of chord and 1 mm of thickness.</p>
+  <p>Two weightings are drawn. At r<sub>P</sub> = 0.05 kg/W the power rules, and the chords equal an independent blade-element optimum to 0.34 μm. At r<sub>P</sub> = 0.005 kg/W, the physical weighting, both the thrust and the stress bounds are active. Both start from the uniform blade, 12.1 cm by 2 cm.</p>
+  <div class="scroll">
+  <table class="summary">
+    <caption>The three blades, from the program's records</caption>
+    <thead><tr><th></th><th class="num">Uniform blade</th><th class="num">Optimum, r<sub>P</sub> = 0.05</th><th class="num">Optimum, r<sub>P</sub> = 0.005</th></tr></thead>
+    <tbody>
+      <tr><td>Mass of the flexible blade, kg</td><td class="num">9.438</td><td class="num">5.837</td><td class="num">5.301</td></tr>
+      <tr><td>Power of the blade, W</td><td class="num">13,127.39</td><td class="num">12,802.48 (−2.48%)</td><td class="num">12,874.48 (−1.93%)</td></tr>
+      <tr><td>Thrust of the blade, N</td><td class="num">886.457</td><td class="num">886.000</td><td class="num">886.000</td></tr>
+      <tr><td>Smooth maximum of the failure index</td><td class="num">0.7333</td><td class="num">0.5649</td><td class="num">1.0000</td></tr>
+      <tr><td>Largest index at the nodes</td><td class="num">0.8017</td><td class="num">0.6336</td><td class="num">1.0700</td></tr>
+      <tr><td>Chord at the root and at the tip, cm</td><td class="num">12.10, 12.10</td><td class="num">20.00, 7.91</td><td class="num">14.01, 8.64</td></tr>
+      <tr><td>Thickness, cm</td><td class="num">2.00 on every strip</td><td class="num">1.00 on every strip, the least allowed</td><td class="num">1.00 on every strip, the least allowed</td></tr>
+      <tr><td>Flap deflection of the tip, cm</td><td class="num">0.888</td><td class="num">2.030</td><td class="num">2.043</td></tr>
+      <tr><td>Objective J/T<sub>rev</sub>, start to end, kg</td><td class="num">·</td><td class="num">665.81 to 645.96 (−2.98%)</td><td class="num">75.075 to 69.673 (−7.20%)</td></tr>
+      <tr><td>Design iterates to the tolerance</td><td class="num">·</td><td class="num">20</td><td class="num">59</td></tr>
+      <tr><td>Multipliers of the thrust and stress bounds</td><td class="num">·</td><td class="num">56.14, 0</td><td class="num">5.979, 1.73×10<sup>−3</sup></td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h2>2. Where the stress acts</h2>
+  <p>The failure index is the program's: the square of the von Mises stress of Green's strain over the yield, divided by the square of the bound's fraction of it, 0.25, so that one means 87.5 MPa. It is quadratic in the stress, whereas the failure ratio of the 2019 AIAA Journal paper on this hub is the stress over 87.5 MPa, the square root of this index. A beam gives it at six points of each section, the four corners and the middles of the long sides. I expected the centrifugal tension to dominate at the root and to fall toward the tip, and the thinner optima to exchange some of that tension for flap bending.</p>
+<!--FIG fig_stress-->
+  <div class="finding c"><b>The root decides.</b> In all three blades the largest index at the nodes lies at the first node of the span, r = 0.443 m, at the corner y = +c/2 on the face z = −h/2, where flap bending adds tension to the centrifugal tension. By r = 1 m the index has fallen to 0.29 in the uniform blade and to 0.11 and 0.15 in the optima, and over the last 0.1 m of the span it stays below 0.004, since little mass lies outboard to pull on the section and little lift to bend it.</div>
+<!--FIG fig_planform-->
+  <div class="finding l"><b>One node exceeds the bound.</b> The smooth maximum of the physical optimum equals its bound of one, yet the index at the first node is 1.070, a von Mises stress of 90.5 MPa, 3.4 per cent above 87.5 MPa. The smooth maximum is a weighted mean of exponentials with weight 100, and such a mean lies below the largest value it smooths, the more so when that value is confined to a small part of the span, as here at the root. Only the first node exceeds the bound, the red band at the root in Figure 2.</div>
+<!--FIG fig_assembly-->
+  <div class="finding l"><b>The root face exceeds the first node.</b> The program evaluates its law at the nodes, and the first lies 3.4 mm from the root. The stored spline evaluated at the root face itself gives a larger index in all three blades: 1.098 against 1.070 in the physical optimum, a von Mises stress of 91.7 MPa against 90.5 MPa, 0.647 against 0.634 in the power-ruling optimum, and 0.809 against 0.802 in the uniform blade. Both the tension and the flap bending grow toward the root, the bending more, 37.3 against 36.4 MPa in the physical optimum. The bound reaches the face only through the nodes, so it does not see this. The face value is itself the discrete solution's: at the clamp the flap moment must fall at the rate of the blade's thrust, 886 N, which over those 3.4 mm adds 1.28 MPa of flap stress in the physical optimum, where the spline adds 0.84 MPa. A cubic's moment has one slope in each cell, 579 N in the first, so 32 cells do not resolve the moment at the clamp, and the converged value at the face may be higher still. The open circles of Figure 1 mark these values; Figures 2 and 2b colour the nodes only.</div>
+<!--FIG fig_section-->
+  <div class="finding c"><b>The six points find the section's largest.</b> In all three blades the index grows from the upper face to the lower, where the flap bending adds tension to the centrifugal tension: at the first node of the physical optimum from 0.023 at the corner y = −c/2 of the upper face to 1.070 at the corner y = +c/2 of the lower face. Over the whole rectangle the largest value lies at that corner, one of the six points, at the first node and at the root face alike. What the six points miss lies along the span, between the root face and the first node, not across the section. Across the chord the lower face varies by 10 per cent in the physical optimum, from 0.964 to 1.070, the share of the lag bending. In that optimum the layer above the bound is 0.41 mm deep at the first node and covers 9.1 cm of the 14.0 cm chord; at the root face it is 0.56 mm deep and covers 12.8 cm.</div>
+<!--FIG fig_parts-->
+  <div class="finding w"><b>Thinning exchanges tension for flap bending.</b> At the root node the uniform blade has 56.6 MPa of centrifugal tension and 20.1 MPa of flap bending. Both optima halve the thickness, to the least allowed 1 cm, and the centrifugal force at the root falls from 137 kN to 75 and 72 kN. In the physical optimum the tension falls only to 51.7 MPa, since the root section is smaller too, and the flap stress, which at a given moment grows as the inverse square of the thickness, rises to 36.4 MPa. With 2.2 MPa of lag bending they make 90.4 of the 90.5 MPa of the peak, and Green's quadratic terms at the corner add the rest. The power-ruling optimum puts its first 11 strips at the greatest chord of 20 cm, and the wider section lowers the two to 37.7 and 30.7 MPa, below the physical optimum's.</div>
+  <div class="finding c"><b>Lag bending and twist hardly matter.</b> Along the whole span lag bending reaches at most 2.53 MPa, the warping of the twist 0.078 MPa and its shear 0.200 MPa. The blade is designed by its tension and its flap bending.</div>
+
+  <h2>3. The air along the span</h2>
+  <p>In this model the loads depend on the chord, with the pitch and twist fixed, and not on the thickness or the deflection, so the air changes only with the planform. I expected the optima to narrow the chord toward the tip, to move the lift inboard at the same thrust, and to even out the angle of attack, as Leishman's optimum hovering rotor does with uniform inflow and one lift coefficient along the span (<i>Principles of Helicopter Aerodynamics</i>, ch. 3). With the fixed linear twist of −8°, the taper can approach that rotor only in part.</p>
+<!--FIG fig_air-->
+  <div class="finding w"><b>The optima unload the tip.</b> The uniform blade's lift grows to the tip, 1040 N/m at r = 2.0 m. Both optima taper the chord, to 7.9 and 8.6 cm at the tip, and the lift then peaks inboard, at 800 N/m at r = 1.805 m and 844 N/m at r = 1.854 m, the outer edges of strips 28 and 29, with the thrust at 886 N.</div>
+  <div class="finding w"><b>The angle of attack becomes more even.</b> Outboard of r = 0.8 m the uniform blade's angle of attack varies by 1.76°, from 4.70° at r = 0.81 m to 2.95° at the tip. The optima reduce the variation to 0.73° and 0.83°, and the power falls by 2.48 and 1.93 per cent.</div>
+  <div class="finding c"><b>The physical optimum widens its root strip.</b> Its root strip is 14.0 cm wide and the second 13.0 cm, against the taper. The chord then rises by exactly the smoothness bound of 1 cm a strip, to 16.0 cm at the fifth strip and a widest 17.6 cm at the eighth, and tapers to 8.6 cm at the tip. The peak lies in the root strip, so I read its extra width as the work of the stress bound, a reading this page does not test. Every strip of both optima lies at the least thickness of 1 cm.</div>
+
+  <h2>4. The two optimizations</h2>
+  <p>Each design iterate marches the revolution forward for the state and in reverse for the multipliers, and the iteration stops when the stationarity of the Lagrangian falls below its tolerance with every bound satisfied. I expected the first step to thin every strip, since the uniform blade is far from its stress bound, and the chords to settle over the remaining iterates.</p>
+<!--FIG fig_history-->
+  <div class="finding l"><b>The first step overshoots the stress bound.</b> At the physical weighting the first step thins every strip to 1.008 cm and the smooth maximum jumps from 0.733 to 1.264. The next iterates widen the root, from 12.0 cm at iterate 2 to 13.2 cm at iterate 5, and return the index to 1.0012 by iterate 4; from then on it stays within 0.9 per cent of the bound. The power-ruling run thins every strip to 1.87 cm at first, overshoots more gently, to 1.052 at iterate 4, and ends with the bound inactive at 0.565. On the way the thrust dips to 883.8 N at r<sub>P</sub> = 0.05 and to 885.1 N at r<sub>P</sub> = 0.005, and both runs end on 886.000 N.</div>
+  <div class="finding w"><b>Both runs meet their conditions.</b> The power-ruling run met the conditions of Karush, Kuhn and Tucker at iterate 20, with a stationarity of 1.55×10<sup>−5</sup> against 6.5×10<sup>−5</sup>, and the physical run at iterate 59, with 6.6×10<sup>−6</sup> against 8.6×10<sup>−6</sup>. The objective fell by 2.98 and 7.20 per cent, and at the physical weighting 6.36 points of the 7.20 came in the first step.</div>
+  <div class="finding c"><b>The thrust multiplier is an exchange rate.</b> By the envelope theorem, asking for one per cent more thrust would raise J/T<sub>rev</sub> by μ × 0.01 / T<sub>rev</sub> to first order, which is 1.04 kg at r<sub>P</sub> = 0.005 and 9.75 kg at r<sub>P</sub> = 0.05. The stress bound's multiplier at the physical weighting, 1.73×10<sup>−3</sup>, is small beside it: relaxing that bound by one per cent would save 0.3 g.</div>
+<!--FIG fig_evolution-->
+
+  <h2>5. The march of one revolution</h2>
+  <p>A march is 13 blocks: the first instant alone, then one block of BDF(1) and eleven of BDF(2). Each block is solved by Newton's method with a frozen Jacobian, which the program calls the chord method, a name unrelated to the blade's chord. The Jacobian formed at a block's first step serves its later steps and the next block's first step, and it is formed again after any step that does not halve the residual. I expected the first block to need the most steps, since it must find the loaded, spinning blade, and the rest to need few, since hover is steady in the rotating frame.</p>
+<!--FIG fig_march-->
+  <div class="finding c"><b>The first block needs the most Newton steps.</b> At the uniform blade the first block needs 17 Newton steps and four factorizations, and the blocks after it 7 to 12 steps each, 127 in all. At the optima the first block needs 17 steps at r<sub>P</sub> = 0.05 and 12 at r<sub>P</sub> = 0.005, where the block of BDF(1) needs 12 as well. The first block also shows the exchange of factorizations for steps: with 4 and 5 factorizations the residual falls at a constant rate and needs 17 steps, and with 7 it falls faster and needs 12.</div>
+  <div class="finding c"><b>A frozen Jacobian serves most blocks.</b> In the three marches drawn, 29 of the 33 blocks of BDF(2) factorize once, and the residual falls to between 5×10<sup>−10</sup> and 2×10<sup>−12</sup> of its start in 6 to 12 steps, about a decade a step. Over both optimizations every march takes between 116 and 127 Newton steps, and every design iterate adds three reverse sweeps of the 13 blocks, 39 reverse blocks.</div>
+  <div class="finding l"><b>The blade does not move.</b> In all three blades the tip's flap deflection is the same at the 13 instants to 1.1×10<sup>−11</sup> m: 0.888 cm for the uniform blade, 2.030 and 2.043 cm for the optima. Hover is steady in the rotating frame, so the march maintains the state found at the first instant, and nothing in this example tests the integrator on a transient.</div>
+
+  <h2>6. The derivatives</h2>
+  <p>The method's claim is that one reverse sweep gives the derivative of a function along every coordinate at once. At the uniform blade the program prints the derivatives of the mass and of the smooth maximum along each of the 64 coordinates, once by the expansion of the march and once by its reverse sweep. I expected the two to agree to many digits, since both differentiate the same discrete march exactly.</p>
+<!--FIG fig_derivatives-->
+  <div class="finding w"><b>The expansion and the reverse sweep agree to eleven digits.</b> Along all 64 coordinates their relative difference is at most 1.1×10<sup>−11</sup>, along the thickness of strip 31, and 1.5×10<sup>−12</sup> at the median. The derivatives of the mass, which is linear in the design, are the same 0.849 kg s per metre along every strip's thickness, as a uniform chord requires.</div>
+  <div class="finding c"><b>Only the root strip's growth lowers the smooth maximum.</b> Thickening strip 1 lowers it at 95.13 per metre, 0.095 for a millimetre, and widening it lowers it at 13.00 per metre. Every other strip raises it. Along the thickness the rise is largest next to the root, 16.05 per metre for strip 2, falls to 1.25 by strip 12 and grows again to 2.21 at the tip; along the chord it is 0.73 at strip 2, least at strip 4 with 0.17, and 0.53 at the tip. I read the growth toward the tip as the centrifugal tension that an outboard strip's mass adds at the root, together with the moment of its lift along the chord, and the decay from strip 2 as the stiffening of the blade near the root, which lessens the deflection by which the centrifugal tension relieves the root's flap moment. I have not separated these effects.</div>
+
+  <h2>7. The weight of the smooth maximum</h2>
+  <p>The bound of Section 2 is placed on the smooth maximum ks = (1/ρ) log ⟨e<sup>ρφ</sup>⟩, the mean taken over the six section points, the quadrature of the span and the instants, with the weight ρ = 100. It lies below the largest nodal index and approaches it as ρ grows. The author proposed making ρ a design coordinate, since its right value is not known before the run. This section measures the gap at each weight, examines whether the design iteration could choose ρ, and optimizes the stress-limited blade again at weights of 300, 1000 and 3000. I expected the gap to shrink like 1/ρ and the objective to rise by the stress multiplier times the rise of ks. Both were confirmed; the surprise is that the gap is set by the quadrature alone.</p>
+<!--FIG fig_weight-->
+  <div class="finding w"><b>The gap is known before the run.</b> On the three stored blades and on every blade optimized again, the largest nodal index exceeds ks by 7.007/ρ for weights of 300 and more, and by 7.002/100 at the program's weight. The constant is ln(1/w), where w = 9.06×10<sup>−4</sup> is the share in the mean of one section point at an outer Gauss node, the point where each peak lies; it depends on the quadrature, not on the design. A tolerance τ on the index therefore needs ρ = 7.0/τ, about 700 for one per cent.</div>
+  <div class="finding l"><b>Released, the weight would hide the peak.</b> The derivative of ks along ρ is KL(p‖w)/ρ<sup>2</sup>, p being the shares of the exponentials, so it is positive wherever the index varies, and neither the mass nor the power depends on ρ. With the bound active, the stationarity condition of ρ has no root, and the design iteration would lower ρ toward zero, where ks becomes the mean index, 0.127 on the stress-limited blade. This reading of the proposal is my own.</div>
+  <div class="finding c"><b>A sharper weight costs iterates, not mass.</b> Optimized again at ρ = 300, 1000 and 3000, the blade leaves its largest nodal index 1.2, 0.35 and 0.12 per cent above the allowable stress, against 3.4 per cent at 100. Its objective rises by 25, 35 and 38 parts per million, near the multiplier's first-order estimate of 20, 27 and 29, as the root chord widens from 140.1 to 143.9, 145.3 and 145.7 mm at the least thickness. The design iteration needs 60 iterates at 300, as at 100, but 210 at 1000 and 200 at 3000.</div>
+  <div class="finding l"><b>No weight reaches the root face.</b> The face is not a node, so ks does not see it. At the three weights it remains 2.5, 1.6 and 1.4 per cent above the allowable stress.</div>
+  <div class="finding c"><b>The derivative along the weight gives a closer aggregate.</b> The derivative of ρ ks along ρ, ks + ρ ∂ks/∂ρ, is the index averaged with the shares p, the induced exponential aggregate of Kennedy and Hicken (2015). On the original optimum it lies 2.7×10<sup>−4</sup> below the peak, against 7.0×10<sup>−2</sup> for ks. Using it would change the program.</div>
+
+  <h2>8. What this suggests</h2>
+  <p>For Section IV.C of the paper I would take four figures: Figure 1, the stress along the span before and after the design; the chord and thickness panels of Figure 4, the design itself; Figure 5, the two optimizations, since the paper is about the optimization; and Figure 8, the derivative check, the rotor's remaining Must item. Figure 2 is the most legible picture of where the stress acts, and Figure 2b, the paper's own convention of 2019 with the blade in its hub, the most recognizable. Figure 7 serves the reader who wonders what the march does in hover, and its plain reply is that it maintains a steady state found at the first instant.</p>
+  <ul class="open">
+    <li><b>The peak above the bound.</b> Section 7 lowers it with the weight alone: at ρ = 300 the largest nodal index is 1.023. A bound lowered by 7.0/ρ, which the setup alone can state, should lower it to one at the nodes; I have not run it. The root face, 1.050 at ρ = 300, needs the law evaluated there, which the program does not do, and a finer first cell, since 32 cubic cells do not resolve the moment at the clamp.</li>
+    <li><b>Views of my own choosing.</b> The VTK files of Figure 2b open in ParaView, one multiblock file per design, with the index at the nodes, its square root as in 2019, the von Mises stress, the axial stress, the tension, the index of the spline at every point and the deflection.</li>
+    <li><b>A transient.</b> A case that moves, within one scenario, would show the integrator at work. Hover cannot.</li>
+    <li><b>The figures for the paper.</b> The same numbers can be drawn as vector figures in the paper's style from the one file the page reads.</li>
+  </ul>
+
+  <details class="method">
+    <summary>How the numbers were computed</summary>
+    <p><b>Sources.</b> The two optima are the service's runs <span class="src">20261128-140133-fa35e0</span> and <span class="src">20261128-134435-efe86c</span>, on the program installed at 13:43 on 28 November. The uniform blade was marched once locally with the build of 13:40, which reproduces the first iterate of the physical run to every printed digit, a thrust of 886.45665562 N and a smooth maximum of 0.73334725608. Figure 8 alone comes from the program installed at 15:53, in a run of 9377.67 s at the uniform blade with the sensitivity study along the 64 coordinates. That program reads the blade's pitch from the swashplate's cap, and at the uniform blade its thrust, smooth maximum and largest index differ from the run above by 6.7, 5.5 and 4.1 parts in 10<sup>8</sup>; no other figure uses it. Figure 9's runs at weights of 300, 1000 and 3000 ran locally on the program of 13:43, three at once on four cores, which lengthens each run's elapsed time; each reproduces the physical run's first objective to 17 digits.</p>
+    <p><b>Stress.</b> Each run's record stores the coefficients of the degree-3 spline of u, v, w and φ on 32 cells of the span at each of the 13 instants. From them the beam's displacement (u − y v<sub>x</sub> − z w<sub>x</sub> − y z φ<sub>x</sub>, v − z φ, w + y φ) gives Green's strain, and the failure index is ((E E<sub>11</sub>)<sup>2</sup> + 3 (2G)<sup>2</sup> (E<sub>12</sub><sup>2</sup> + E<sub>13</sub><sup>2</sup>)) / Y<sup>2</sup> / 0.25<sup>2</sup> at the six points of the section, exactly the program's law in <span class="src">physics/body/elastic_hypotheses.f90</span>, evaluated at the program's nodes, four Gauss points in each cell. Figures 1 to 3 show it only at those nodes and points, drawn one strip at a time, except the open circles of Figure 1, the same law evaluated from the spline at the root face. Figure 2b interpolates linearly between the nodes of a strip. Near the tip the stretch of the reference line alone, E u<sub>x</sub>, is negative, about −8 MPa in the optima, and Green's ½ w<sub>x</sub><sup>2</sup> of the flap slope offsets it, so that the tension at the free end is 0.2 MPa; Figure 3 therefore draws the tension with Green's terms.</p>
+    <p><b>Air.</b> The lift, drag, angle of attack and inflow are the hover blade-element formulas of <span class="src">aero_reference/bemt_chord.py</span>, with the setup's pitch of 8° at three quarters of the radius and twist of −8°. At the program's nodes their integrals reproduce its thrust and power; Figure 4 draws them at nine points across each strip, edges included, with that strip's chord, so that a boundary appears once with each neighbour's chord.</p>
+    <p><b>The assembly.</b> <span class="src">rotor_vtk.py</span> writes the VTK files by hand, from the scene and body records of the physical run and the TACS case's meshes in <span class="src">deterministic-optimization/data/mesh</span>, corner nodes only. The bodies' records agree between the runs to 2×10<sup>−9</sup>, so one assembly serves the three blades. Two checks precede the drawing: the outer face of the cap of blade 0 lies at x = 0.44 m, where the beam's root is, and the records turn that root to (0, 0.44, 0.9) m in a quarter of the revolution, within 3×10<sup>−5</sup> m. The root face's index from these files equals the extraction's to every digit, though the two codes evaluate the law separately. <span class="src">rotor_render.py</span> draws the views with ParaView 5.10 offscreen.</p>
+    <div class="scroll">
+    <table>
+      <caption>The re-evaluations against the program's printed values: relative differences, except the spline's absolute error</caption>
+      <thead><tr><th>Blade</th><th class="num">Spline at the nodes, absolute, m</th><th class="num">Largest index</th><th class="num">Smooth maximum</th><th class="num">Thrust</th><th class="num">Power</th></tr></thead>
+      <tbody>
+        <tr><td>Uniform blade</td><td class="num">5.2×10<sup>−18</sup></td><td class="num">2.0×10<sup>−13</sup></td><td class="num">5.4×10<sup>−10</sup></td><td class="num">5.1×10<sup>−16</sup></td><td class="num">2.1×10<sup>−15</sup></td></tr>
+        <tr><td>Optimum, r<sub>P</sub> = 0.05</td><td class="num">1.0×10<sup>−17</sup></td><td class="num">8.4×10<sup>−14</sup></td><td class="num">6.9×10<sup>−10</sup></td><td class="num">1.4×10<sup>−15</sup></td><td class="num">8.5×10<sup>−16</sup></td></tr>
+        <tr><td>Optimum, r<sub>P</sub> = 0.005</td><td class="num">1.0×10<sup>−17</sup></td><td class="num">7.1×10<sup>−15</sup></td><td class="num">6.8×10<sup>−10</sup></td><td class="num">6.4×10<sup>−16</sup></td><td class="num">2.8×10<sup>−16</sup></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p>The smooth maximum agrees to about 7×10<sup>−10</sup> rather than to the last digit. The index differs between the 13 instants by up to 2×10<sup>−8</sup>, and the re-evaluation weights the instants equally, so a different weighting of the instants in the program can account for the difference; I have not confirmed that it does.</p>
+    <p><b>A physical check.</b> At every node inboard of r = 1.8 m the tension at the centroid times the section equals the centrifugal force of the blade outboard, ρ<sub>s</sub> Ω<sup>2</sup> ∫ c h r dr: to 0.05 per cent along the uniform blade, and to 4 per cent along the optima, whose sections jump at the boundaries of the strips while the spline's strain is continuous. At the root the force is 137, 75 and 72 kN. Toward the free end, where the outboard force vanishes, the tension of 0.2 MPa at the last node is the weak boundary condition's residue. This check uses nothing of the program's beyond the stored displacement.</p>
+    <p><b>Histories and marches.</b> The design iterates, their objective, constraints, multipliers and designs, the Newton table of every block and the reverse blocks are read from each run's log. The extraction is <span class="src">applications_review/figs/rotor/rotor_extract.py</span>, which writes <span class="src">rotor_post.json</span>, and the figures are drawn from that file by <span class="src">rotor_svg.py</span>.</p>
+    <p>These numbers are the program's own values, or re-evaluations of its laws at its nodes that agree with its printed values to the digits above. They are not an independent check of the beam theory or of the blade-element model. The independent blade-element optimum and the closed-form taper of a rotating bar on the review page do that.</p>
+  </details>
+</main>
+<div id="tip" hidden></div>
+<script>
+(function () {
+  var tip = document.getElementById('tip');
+  var NS = 'http://www.w3.org/2000/svg';
+  function fmt(v, d) {
+    if (v === null || v === undefined || !isFinite(v)) return '—';
+    var a = Math.abs(v);
+    if (a !== 0 && (a < 1e-3 || a >= 1e6)) return v.toExponential(Math.max(1, d - 1));
+    return String(Number(v.toPrecision(d)));
+  }
+  function place(x, y) {
+    var pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
+    var left = x + pad, top = y + pad;
+    if (left + w > window.innerWidth - 8) left = x - pad - w;
+    if (top + h > window.innerHeight - 8) top = y - pad - h;
+    tip.style.left = Math.max(8, left) + 'px';
+    tip.style.top = Math.max(8, top) + 'px';
+  }
+  function hide() { tip.hidden = true; }
+  function lineKey(cls) {
+    var s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '0 0 18 8'); s.setAttribute('class', 'lk'); s.setAttribute('aria-hidden', 'true');
+    var l = document.createElementNS(NS, 'line');
+    l.setAttribute('x1', '1'); l.setAttribute('x2', '17'); l.setAttribute('y1', '4'); l.setAttribute('y2', '4');
+    l.setAttribute('class', 'ln ' + cls);
+    s.appendChild(l);
+    return s;
+  }
+  document.querySelectorAll('.panel').forEach(function (panel) {
+    var svg = panel.querySelector('svg.chart'), node = panel.querySelector('script.pdata');
+    if (!svg || !node) return;
+    var data;
+    try { data = JSON.parse(node.textContent); } catch (e) { return; }
+    if (!data.series || !data.series.length) return;
+    var all = [];
+    data.series.forEach(function (s) { all = all.concat(s.x); });
+    var xs = Array.from(new Set(all)).sort(function (a, b) { return a - b; });
+    var maps = data.series.map(function (s) { var m = new Map(); s.x.forEach(function (x, i) { m.set(x, s.y[i]); }); return m; });
+    var xh = svg.querySelector('.xh');
+    function px(x) {
+      if (data.logx) return data.x0 + (data.x1 - data.x0) * (Math.log10(x) - Math.log10(data.xd[0])) / (Math.log10(data.xd[1]) - Math.log10(data.xd[0]));
+      return data.x0 + (data.x1 - data.x0) * (x - data.xd[0]) / (data.xd[1] - data.xd[0]);
+    }
+    var idx = -1;
+    function render(i, cx, cy) {
+      idx = i;
+      var x = xs[i], p = px(x);
+      xh.setAttribute('x1', p); xh.setAttribute('x2', p); xh.setAttribute('visibility', 'visible');
+      tip.textContent = '';
+      var head = document.createElement('div');
+      head.className = 'tx';
+      head.textContent = data.xname + ' = ' + fmt(x, 5) + data.xunit;
+      tip.appendChild(head);
+      data.series.forEach(function (s, k) {
+        if (!maps[k].has(x)) return;
+        var row = document.createElement('div');
+        row.className = 'row';
+        row.appendChild(lineKey(s.cls));
+        var b = document.createElement('b');
+        b.textContent = fmt(maps[k].get(x), data.digits) + data.yunit;
+        row.appendChild(b);
+        var span = document.createElement('span');
+        span.textContent = s.label;
+        row.appendChild(span);
+        tip.appendChild(row);
+      });
+      tip.hidden = false;
+      place(cx, cy);
+    }
+    svg.addEventListener('pointermove', function (e) {
+      var ctm = svg.getScreenCTM();
+      if (!ctm) return;
+      var pt = svg.createSVGPoint();
+      pt.x = e.clientX; pt.y = e.clientY;
+      var v = pt.matrixTransform(ctm.inverse());
+      var best = 0, bd = Infinity;
+      xs.forEach(function (x, i) { var d = Math.abs(px(x) - v.x); if (d < bd) { bd = d; best = i; } });
+      render(best, e.clientX, e.clientY);
+    });
+    function leave() { xh.setAttribute('visibility', 'hidden'); hide(); }
+    svg.addEventListener('pointerleave', leave);
+    svg.addEventListener('blur', leave);
+    svg.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      var i = Math.min(xs.length - 1, Math.max(0, (idx < 0 ? 0 : idx) + (e.key === 'ArrowRight' ? 1 : -1)));
+      var r = svg.getBoundingClientRect();
+      render(i, r.left + r.width / 2, r.top + 16);
+    });
+  });
+  document.querySelectorAll('[data-tip]').forEach(function (el) {
+    function show(cx, cy) {
+      var parts = el.getAttribute('data-tip').split('|');
+      tip.textContent = '';
+      var row = document.createElement('div');
+      row.className = 'row';
+      var b = document.createElement('b');
+      b.textContent = parts[0];
+      row.appendChild(b);
+      var span = document.createElement('span');
+      span.textContent = parts.slice(1).join(' ');
+      row.appendChild(span);
+      tip.appendChild(row);
+      tip.hidden = false;
+      place(cx, cy);
+    }
+    el.addEventListener('pointermove', function (e) { e.stopPropagation(); show(e.clientX, e.clientY); });
+    el.addEventListener('pointerleave', hide);
+    el.addEventListener('focus', function () { var r = el.getBoundingClientRect(); show(r.left + r.width / 2, r.top); });
+    el.addEventListener('blur', hide);
+  });
+})();
+</script>

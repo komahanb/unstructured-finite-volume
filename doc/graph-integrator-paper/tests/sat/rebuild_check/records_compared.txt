@@ -1,0 +1,4 @@
+sens records 87 87 differing 0 []
+flight records 606 606 differing 0 []
+
+[exited with code 0]

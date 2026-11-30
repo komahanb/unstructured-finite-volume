@@ -1,0 +1,102 @@
+  <h2>10. The two applications</h2>
+  <p>On 28 November the author chose two applications for the paper, each of one optimization type. The first is the optimal control of the Van der Pol oscillator on CasADi's benchmark, which is a sizing in time. The second is the design of the rotor blade under the loads of the air, which is a sizing in space. Both now run from the service, where they were installed the same day. This section reports what each produced against a reference written without the framework, and where each failed.</p>
+
+  <h3>10.1 Control as sizing in time</h3>
+  <p>CasADi's example of direct single shooting drives the oscillator \(\dot x_1 = (1 - x_2^2)\,x_1 - x_2 + u\), \(\dot x_2 = x_1\) from \(x(0) = (0, 1)\) over \(T = 10\). The control is constant over each of \(N = 20\) equal intervals, with \(-1 \le u \le 1\), and the cost is \(J = \int_0^T (x_1^2 + x_2^2 + u^2)\,\mathrm dt\). In the program's terms \(q = x_2\), \(\dot q = x_1\) and \(\nu = 1\). The program builds the control from the right, as a sum of steps,</p>
+  \[ u(t) = w_N + \sum_{k=1}^{N-1} (w_k - w_{k+1})\,H(t_k - t), \qquad H(a) = 1 \text{ for } a \ge 0, \]
+  <p>so that every step of the march that ends at the edge \(t_k\) reads \(w_k\), for DIRK and BDF alike. The twenty values are design coordinates, exactly as the rotor's strips are, laid along time instead of along the span. The step function reads only the time and the design, never the state, so the control adds no law to the Lagrangian, and the program writes no derivative for it.</p>
+  <p>The reference is my own, written for this check without the framework. It uses fourth-order Runge–Kutta with 200 steps an interval, forward sensitivities and SciPy's SLSQP. I expected the program's gradient to match it to the accuracy of the march, and its design iteration to find the same optimum. I was less sure of the path constraint. CasADi bounds \(x_1 \ge -0.25\) at the twenty edges, whereas the program bounds the smooth maximum of \(-0.25 - \dot q\) over the whole march, with a weight of 100, and those exponentials are steep.</p>
+</main>
+
+<div class="wide scroll">
+  <table>
+    <caption>Table 6. The control against the independent reference, by DIRK(4) at a step of 0.05, run on 28 November</caption>
+    <thead><tr><th>Check</th><th>Program</th><th>Reference</th><th>Agreement</th></tr></thead>
+    <tbody>
+      <tr class="sub"><td colspan="4">Pinned: J and its gradient, the pins' reactions, from one reverse sweep</td></tr>
+      <tr><td>J at \(w = 0\)</td><td class="num">36.0968243</td><td class="num">36.0968221</td><td class="num">6.1e-8</td></tr>
+      <tr><td>Gradient at \(w = 0\), 20 entries</td><td class="num">reactions</td><td class="num">forward sensitivities</td><td class="num">6.0e-7 of the largest</td></tr>
+      <tr><td>J at the reference optimum</td><td class="num">2.93300695</td><td class="num">2.93300694</td><td class="num">2.7e-9</td></tr>
+      <tr class="sub"><td colspan="4">Free, bounds only, from \(w = 0\)</td></tr>
+      <tr><td>BFGS update</td><td class="num">J* = 2.9330069482, 71 iterates, 15.6 s</td><td class="num">2.9330069403</td><td class="num">w to 1.3e-8 <span class="pill ok">converged</span></td></tr>
+      <tr><td>Exact Hessian</td><td class="num">the same J*, 29 iterates</td><td class="num">·</td><td class="num">w to 1.3e-8 <span class="pill ok">converged</span></td></tr>
+      <tr class="sub"><td colspan="4">Free, with the smooth floor of the velocity</td></tr>
+      <tr><td>BFGS update, from \(w = 0\)</td><td class="num">J = 7.796 at the cap of 200</td><td class="num">3.6221433</td><td class="num"><span class="pill no">stalled</span></td></tr>
+      <tr><td>BFGS update, from the free optimum</td><td class="num">J = 3.802 at the cap of 200</td><td class="num">3.6221433</td><td class="num"><span class="pill no">stalled</span></td></tr>
+      <tr><td>Exact Hessian, from \(w = 0\)</td><td class="num">J* = 3.6221596, 157 iterates, 586 s on the service</td><td class="num">3.6221433</td><td class="num">4.5e-6 <span class="pill ok">converged</span></td></tr>
+      <tr><td>Exact Hessian, half the step, from the full step's optimum</td><td class="num">J* = 3.6221441, 5 iterates, 37 s</td><td class="num">3.6221433</td><td class="num">2.2e-7 <span class="pill ok">converged</span></td></tr>
+      <tr><td>Exact Hessian, half the step, from \(w = 0\)</td><td class="num">J = 6.849 at the cap of 200</td><td class="num">3.6221433</td><td class="num"><span class="pill no">stalled</span></td></tr>
+      <tr class="sub"><td colspan="4">The draft's verification study, after the change</td></tr>
+      <tr><td>\(g_0\) to \(g_4\) of Table 4</td><td class="num">1.65210922 … 0.22172798</td><td class="num">the draft's Table 4</td><td class="num">every digit</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="wide">
+  <figure class="fig">
+    <figcaption>Figure 1. The control and the velocity of the two optima, from the program's records; hover on a point for its value</figcaption>
+    %%FIG_VDP%%
+  </figure>
+</div>
+
+<main>
+  <div class="finding w"><b>The benchmark's optimum is found to eight digits.</b> From a control of zero, the BFGS iteration reaches J* = 2.9330069482 in 71 iterates and 15.6 s. The reference gives 2.9330069403, and the step of 0.05 explains the difference. The twenty values agree to 1.3×10<sup>−8</sup>. The third rests on its upper bound, and its multiplier, 0.05918, matches the reaction that the pinned run reports there, 0.05914. The other reactions at the reference's optimum are below 7×10<sup>−5</sup>, which measures the gap between the optima of the two discretizations. The same setup run from the service took 14 s.</div>
+
+  <div class="finding l"><b>On the path constraint, the BFGS update stalls and the exact Hessian converges at the step of 0.05.</b> From zero, the BFGS iteration ends at its cap of 200 iterates with J = 7.796, after its shift has grown to 2.5×10<sup>6</sup>. Started at the free optimum, it gets within 5 per cent, at J = 3.802, and stalls again. With the exact Hessian, the expansion of order one along each value, the same Lagrangian converges from zero in 157 iterates to J* = 3.6221596. The service reproduced its J and w exactly, in 586 s. An independent SLSQP solution with the same smooth floor gives 3.6221433. The choice of Hessian is a setup entry, so the remedy needed no new code.</div>
+
+  <div class="finding w"><b>The gap to the reference is the error of the step.</b> At half the step, started from the optimum at the full step, the exact Hessian converges in 5 iterates and 37 s to J* = 3.6221441, which is 2.2×10<sup>−7</sup> from the reference against 4.5×10<sup>−6</sup> at the full step. The gap shrinks 20.6-fold as the step halves, close to the 16-fold of a fourth-order scheme, so it measures the time discretization and not the optimizer.</div>
+
+  <div class="finding l"><b>From zero at half the step, the exact Hessian stalls as well.</b> The run ends at its cap of 200 iterates with J = 6.849. Its shift grows to 1.1×10<sup>7</sup> by iterate 100 and never relaxes, so the last hundred iterates reduce the stationarity only from 61 to 60. Convergence from a poor start therefore depends on the step. The shift that never relaxes is the visible symptom, and its cause has not been examined.</div>
+
+  <p class="note">The floored problem is not CasADi's. The smooth maximum over the whole march is stricter than twenty bounds at the edges, and it lets the least velocity reach −0.274, an overshoot of 0.024 that a larger weight would shrink. SLSQP failed on CasADi's problem with the edge bounds, so this note claims no CasADi number for it. The runs with the exact Hessian ran three at a time, so their times are not comparable with the BFGS times.</p>
+
+  <h3>10.2 The rotor blade under the loads of the air</h3>
+  <p>The rotor of the flight study hovers at 109.12 rad/s. Blade 0 is a beam on its own manifold, isogeometric on 33 span points, and the other three blades are rigid. One revolution is marched by BDF(2) in twelve steps. The generated laws take Green's strain of the whole placement, so the centrifugal stiffening is part of the physics, not a correction. The design is the thickness of each of 32 strips along the span, from 1 to 3 cm. With chords, it also includes the chord of each strip, from 4 to 20 cm, with adjacent chords within 1 cm of each other.</p>
+  <p>Thickness alone came first, under the smooth maximum of the failure index at a tenth of the yield and without the air. I expected the fully stressed taper of a rotating bar, whose centrifugal stress has a closed form strip by strip.</p>
+
+  <div class="finding w"><b>Thickness alone recovers the fully stressed taper.</b> With 32 strips, the optimum has a mass of 0.34026 kg s for one blade over the revolution. The closed form at the nominal bound gives 0.34444, so the program's design is 1.2 per cent lighter, and the largest difference in any strip is 0.44 mm. The taper is monotone, with 17 strips above the floor of 1 cm. The closed form models only the axial stress at each strip's inner edge. The program's smooth maximum lets the peak index reach 1.028, and its mass lies between the closed form's at the nominal bound and at 2 per cent above it.</div>
+
+  <div class="finding l"><b>Strips must divide the quadrature's points evenly.</b> With 48 strips on the 64 Gauss points of the span, every third strip received two points and the others one. The multipliers alternated 2:1:1, and the thickness zigzagged in pairs, 1.485 and 1.490 cm, then 1.373 and 1.392 cm. I had expected two or three points in every strip, and a side review caught the mistake. With 32 strips, two points each, the taper is smooth. The cap on strips is now 64, one point each.</div>
+
+  <p>The air enters as the closed form of hover blade-element momentum theory on each annulus (Leishman, <i>Principles of Helicopter Aerodynamics</i>, ch. 3). The inflow is \(\lambda = (\sigma a/16)\,(\sqrt{1 + 32\theta\bar r/(\sigma a)} - 1)\), with the local solidity \(\sigma = 4c/(\pi R)\), and the angle of attack is \(\alpha = \theta - \lambda/\bar r\). The lift \(L' = \tfrac12\rho(\Omega r)^2 c\,a\,\alpha\) acts on the flap. The drag \(D' = \tfrac12\rho(\Omega r)^2 c\,(d_0 + d_1\alpha + d_2\alpha^2)\), together with the lift's backward tilt \(L'\lambda/\bar r\), acts on the lag. The pitch is 8° at three quarters of the radius with a twist of −8°, and the section is the NACA 0012's, with \(a = 5.73\) and \(d_0, d_1, d_2 = 0.0081, -0.0216, 0.400\). The thrust \(\int L'\,\mathrm dr\) and the power \(\Omega \int r\,(L'\lambda/\bar r + D')\,\mathrm dr\) are functionals of the design. The objective is \(\int (m + r_P P)\,\mathrm dt\) over the revolution, where \(r_P\) is the mass that a watt of power costs over a mission. The thrust must be at least 886 N, the uniform blade's.</p>
+  <p>I expected the program's thrust and power to equal an independent BEMT evaluated on the same quadrature, and the optimum to narrow the chord toward the tip, as an ideal hovering rotor does. Before the reference was solved, I did not expect a narrow root as well.</p>
+</main>
+
+<div class="wide scroll">
+  <table>
+    <caption>Table 7. The blade element against the reference on the program's quadrature, and the designs, run on 28 November</caption>
+    <thead><tr><th>Case</th><th>Program</th><th>Reference</th><th>Agreement</th></tr></thead>
+    <tbody>
+      <tr class="sub"><td colspan="4">The uniform blade, chord 12.1 cm</td></tr>
+      <tr><td>Thrust of the beam</td><td class="num">886.45665562 N</td><td class="num">886.456656 N</td><td class="num">every digit printed</td></tr>
+      <tr><td>Power of the beam</td><td class="num">13127.3855 W</td><td class="num">13127.3856 W</td><td class="num">every digit printed</td></tr>
+      <tr><td>Failure index at a quarter of the yield, 1 cm</td><td class="num">1.33</td><td class="num">·</td><td class="num"><span class="pill no">infeasible</span></td></tr>
+      <tr><td>The same, 2 cm, the start of the designs</td><td class="num">0.80</td><td class="num">·</td><td class="num"><span class="pill ok">feasible</span></td></tr>
+      <tr class="sub"><td colspan="4">Chord and thickness, 64 coordinates, thrust at least 886 N, from the uniform 2 cm blade</td></tr>
+      <tr><td>\(r_P = 0.05\) kg/W, power ruling</td><td class="num">power 12802.476 W (−2.48%), 20 iterates, 308 s on the service</td><td class="num">12802.48 W, the same planform</td><td class="num">chords to 0.34 μm <span class="pill ok">converged</span></td></tr>
+      %%ROW_005%%
+    </tbody>
+  </table>
+</div>
+
+<div class="wide">
+  <figure class="fig">
+    <figcaption>Figure 2. Planforms of the blade, top view, chord to scale about the pitch axis; filled, the program's designs; dashed, the reference's, which at 0.005 kg/W is the stress-blind relaxation; hover on a strip for its chord</figcaption>
+    %%FIG_PLANFORM%%
+  </figure>
+</div>
+
+<main>
+  <div class="finding w"><b>When power rules, the program finds the reference's planform for the same objective.</b> At 0.05 kg/W the power is a hundred times the mass in the objective. The design iteration met its conditions in 20 iterates on the service, as a local run did to every digit, with the thrust bound active and the thickness at its floor of 1 cm everywhere. Its chords equal the reference's optimum of the same objective under the same bounds and smoothness to 0.34 μm, 20 cm over the inboard eleven strips and then a taper to 7.9 cm at the tip. Evaluated at the program's chords, the reference gives 886.000002 N and 12802.4765 W, against the program's 886.000000 N and 12802.4764 W. The power's dependence on the chord, through the inflow and the solidity, is therefore consistent with the reference to the precision of the comparison.</div>
+
+  %%FINDING_005%%
+
+  <p class="note">The loads depend on the chord and the radius, not on the motion, so the air does no aeroelastic work. It is a load that the design shapes, not a coupling. The beam's section is the rectangle of the chord and the thickness, not an airfoil. The pitching and plunging airfoil program, run as an Euler solution of the NACA 0012 at Mach 0.48 (the blade's Mach number at three quarters of the radius) and 4°, gives a lift slope of about 7.0 to 7.3 per radian on its coarse grid, close to the Prandtl–Glauert value of 7.16. The blade element's 5.73 is therefore the conservative viscous figure. The lift slope is a setup entry.</p>
+
+  <h3>10.3 From the service</h3>
+  <p>Both applications are setups of installed programs. Each file below is a setup that the service accepts as it is, once its notes are removed.</p>
+  <ul class="open">
+    <li><b>Van der Pol.</b> control_benchmark_free, the benchmark with bounds only; control_benchmark_floor, the smooth floor with the exact Hessian; control_pinned_zero and control_pinned_optimum, the gradient checks.</li>
+    <li><b>Rotor.</b> thickness_32_strips, thickness alone; aero_physics_uniform, the blade element on the uniform blade; aero_chord_32_strips, chord and thickness at 0.005 kg/W; aero_chord_power_ruling, the same at 0.05 kg/W; airfoil_lift_slope_m048, the Euler airfoil.</li>
+  </ul>
+  <p class="note">The setups are in physics/van_der_pol/setups and physics/rotorcraft-dynamics/setups of the worktree ufv-applications, branch applications-2026-11-28, uncommitted. The references are control_reference/vdp_ocp_reference.py and vdp_floor_reference.py, and aero_reference/bemt_chord.py and bemt_weighted.py.</p>

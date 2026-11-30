@@ -1,0 +1,7 @@
+The rebuild against the memoized-sweep library of session unstructured-finite-volume-26 (28 November, 14:12 and 14:18):
+a copy of that session's scratchpad/combined, with lib replaced by its lib_snapshot_B (cmp-identical), multibody_dynamics.f90
+taken from its setup-speed tree (the index-based rate of a field, 35 lines; every other module identical across combined,
+setup-speed and this worktree), the current rotorcraft_dynamics.f90 and van_der_pol_studies.f90 of this worktree, a make clean,
+then make -o ../../lib/libufvm.a <program> (the -o stops the library's own rule, since combined has no src/). The plain recipe
+without make clean recompiles nothing and returns the old binary. Results: tests/rotor/B_* and tests/vdp/B_* reproduce the
+earlier records bit for bit (rotor_B_compare.py; the vdp controls by J, w and gradient).

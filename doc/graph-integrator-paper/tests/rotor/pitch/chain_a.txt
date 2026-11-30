@@ -1,0 +1,2 @@
+hover_cap rc 0 7.37 s
+hover_setting rc 0 6.87 s

@@ -1,0 +1,24 @@
+The blade element reads the cap's pitch (28 November 2026). Binary: combined_B build with host_pullback,
+cmp-identical to the service's programs/rotorcraft_dynamics installed 15:53:48 EST. Numbers copied from run.log.
+
+Hover, 12 steps, uniform 2 cm thickness and 12.1 cm chord:
+  hover_setting(_r)  T 886.45665561992405 N  P 13127.385526268872 W  ks 0.73334725608480966  peak 0.80172394912964517
+                     (bit-identical to the binary installed before, bet_uniform_0.02)
+  hover_cap(_r)      T 886.45659595079269 N  P 13127.384464437750 W  ks 0.73334721625464216  peak 0.80172398215467489
+                     (the cap's residual pitch, about 1e-8 rad, enters the loads)
+Collective at the 2019 amplitudes (rod_scale 1), 12 steps, blade_pitch = cap:
+  coll_cap           T 2850.1255895292879 N  P 69719.572855261489 W  ks 5.1104112732824074  peak 5.2053259778114835
+                     the cap's pitch reaches 18.114 deg at the end of the revolution
+  derivative of ks along strip 1's thickness: expansion -816.94974463208848, reverse -816.94974463213020 (coll_cap_sens,
+  2458 s), central difference at h = 1e-5 (coll_cap_p, coll_cap_m) -816.95026
+Scaled manoeuvres (rod_scale 0.15), 36 steps, blade_pitch = cap, uniform 2 cm and 12.1 cm (four_s015_36, 48 s):
+  hover         T  886.4566 N  P 13127.38 W  ks 0.73335  peak 0.80172
+  collective    T 1152.0520 N  P 18336.89 W  ks 0.99593  peak 1.08500   cap_0 pitch up to 2.677 deg
+  longitudinal  T 1103.3883 N  P 17364.56 W  ks 1.06479  peak 1.15923   cap_0 pitch up to 2.647 deg
+  lateral       T 1009.6307 N  P 15443.15 W  ks 0.95718  peak 1.05116   cap_0 pitch up to 1.603 deg
+The lift's moment: coll_s015_36_r (cap) against coll_s015_36_set (setting), same rods: every rigid body's u and e
+  equal to 2.1e-15; the joints' forces differ by up to 550 N (shaft_link_0, hub_driver, rod_driver_270), which mixes
+  the larger lift with the moment of the lift's variation in the cap's Euler parameters.
+Timing: design_time_36 (two iterates of the four-scenario design, 36 steps) 357 s.
+Service run 20261128-155708-8721f8 (setups/multipoint_hover_manoeuvres_36.json, 70 iterates); local twin design_local_36
+  (200 iterates) in the session scratchpad.

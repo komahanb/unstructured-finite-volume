@@ -1,0 +1,18 @@
+checks
+  supplied at the end: with the burn -4.465416e-06 J, without -7408.2075 J
+  impulse: F L/2 = 0.9416391 N s, record 0.9416411 N s
+  thrust work along body x: 7408.097 J (transposed rotation: -5720.519 J); the air removes 7408.208 J without the burn; the reference's burn work 7408.167 J
+  angle of body x to the velocity: largest 9.881 deg over the orbit, 1.989 deg over the arc
+  parabolas through the records: speed peak 2995.51 s, least altitude 2995.56 s
+  speed peak at 2998.9 s, least altitude at 2998.9 s; the burn's middle 2996.500 s; half the period 2998.894 s
+  pitch at the least altitude: settled 0.005 deg, unsettled 4.137 deg
+  design_from_limit: 76 iterates, last: impulse 0.9416411 N s, thrust 5.0000 mN, middle 2996.500 s, length 376.656 s, kkt 1.180e-08
+  design_from_4mN: 100 iterates, last: impulse 0.9417341 N s, thrust 4.0805 mN, middle 2995.108 s, length 461.581 s, kkt 6.221e-03
+  derivative_check_generic_ends thrust: expansion 2.7e-12, central differences h 1e-07: 5.8e-10, h 1e-06: 2.7e-10
+  derivative_check_generic_ends start: expansion 7.2e-08, central differences h 1e-03: 9.4e-07, h 1e-02: 4.1e-07
+  derivative_check_generic_ends length: expansion 1.6e-10, central differences h 1e-03: 3.0e-09, h 1e-02: 7.0e-10
+  derivative_check_end_on_stage thrust: expansion 2.1e-11, central differences h 1e-06: 3.0e-10, h 1e-05: 3.0e-10
+  derivative_check_end_on_stage start: expansion 2.8e-08, central differences h 1e-02: 8.9e-03, h 1e-01: 8.9e-02
+  derivative_check_end_on_stage length: expansion 1.2e-10, central differences h 1e-02: 4.3e-05, h 1e-01: 4.3e-04
+  the air: without the burn -7408.2075 J (trapezoids -7408.1560 J); with the burn -7408.1921 J, so the program's thrust does 7408.1921 J, against 7408.0972 J by the quadrature of the records
+written sat_post.json

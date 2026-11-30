@@ -1,0 +1,106 @@
+{
+ "id": "20261128-140715-0d55e7",
+ "program": "van_der_pol",
+ "state": "finished",
+ "started": 1795892835.7011878,
+ "ended": 1795893421.8885229,
+ "exit_code": 0,
+ "limit_s": 14400.0,
+ "instants": 201,
+ "scenarios": [
+  "optimization"
+ ],
+ "optimizing": false,
+ "arguments": {
+  "study": "optimization",
+  "nu": 1.0,
+  "q_0": 1.0,
+  "q_t_0": 0.0,
+  "final_time": 10.0,
+  "scheme": "dirk",
+  "order": 4,
+  "step": 0.05,
+  "primal_steps": [
+   [
+    0.04
+   ],
+   [
+    0.02
+   ],
+   [
+    0.01
+   ],
+   [
+    0.005
+   ]
+  ],
+  "derivative_steps": [
+   [
+    0.1
+   ],
+   [
+    0.05
+   ],
+   [
+    0.025
+   ]
+  ],
+  "reference_step": 0.003125,
+  "windows": [
+   [
+    "dirk",
+    4,
+    0.025,
+    0.5
+   ],
+   [
+    "dirk",
+    4,
+    0.02,
+    1.0
+   ],
+   [
+    "dirk",
+    4,
+    0.0125,
+    1.5
+   ]
+  ],
+  "start": "dirk",
+  "history": "across",
+  "derivatives": 4,
+  "difference_steps": [
+   [
+    1e-05
+   ],
+   [
+    1e-05
+   ],
+   [
+    0.0005
+   ],
+   [
+    0.005
+   ]
+  ],
+  "control_intervals": 20,
+  "control": [
+   [
+    0.0
+   ]
+  ],
+  "control_law": "free",
+  "control_least": -1.0,
+  "control_most": 1.0,
+  "velocity_floor_law": "at_least",
+  "velocity_floor": -0.25,
+  "floor_weight": 100.0,
+  "design_iterations": 200,
+  "hessian": "exact",
+  "design_tolerance": 1e-08,
+  "newton_tolerance": 1e-13
+ },
+ "installed": "2026-11-28 13:43:04 EST",
+ "images": 1,
+ "pid": 1788852
+}

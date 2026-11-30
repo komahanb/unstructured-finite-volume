@@ -1,0 +1,88 @@
+{
+ "ratio": 1.0,
+ "omega_ref": 109.12,
+ "installed": "runs_v43/r10/modes.json",
+ "generated": "runs_v44/r10_generated/modes.json",
+ "rows": [
+  {
+   "mode": "flap 1",
+   "installed": 1.0370774097898265,
+   "generated": 1.0370707101469607,
+   "program_shift": -6.4601184082997066e-06,
+   "model_shift": -6.578986581059818e-06,
+   "share": 0.9999999994126595
+  },
+  {
+   "mode": "lag 1",
+   "installed": 1.2590757548517675,
+   "generated": 1.2584889971094806,
+   "program_shift": -0.00046602258841523924,
+   "model_shift": -0.0004660443198550796,
+   "share": 0.9999969704935412
+  },
+  {
+   "mode": "flap 2",
+   "installed": 2.6187881072713344,
+   "generated": 2.618672148513634,
+   "program_shift": -4.427954952844719e-05,
+   "model_shift": -4.415438200567999e-05,
+   "share": 0.9999999499448521
+  },
+  {
+   "mode": "torsion 1",
+   "installed": 4.587583859955923,
+   "generated": 4.587542503314921,
+   "program_shift": -9.014906814580801e-06,
+   "model_shift": -5.346113563886427e-06,
+   "share": 0.9985993214778902
+  },
+  {
+   "mode": "flap 3",
+   "installed": 4.599403928364242,
+   "generated": 4.598891539677885,
+   "program_shift": -0.00011140328058545162,
+   "model_shift": -9.660915295909276e-05,
+   "share": 0.9961831362330177
+  },
+  {
+   "mode": "flap 4",
+   "installed": 7.125369076050187,
+   "generated": 7.124186454299094,
+   "program_shift": -0.00016597340270659626,
+   "model_shift": -0.00016485523583995417,
+   "share": 0.9999999211252801
+  },
+  {
+   "mode": "lag 2",
+   "installed": 7.786462875978686,
+   "generated": 7.760117682963362,
+   "program_shift": -0.003383460941758273,
+   "model_shift": -0.0033837514790791253,
+   "share": 0.9999901224098401
+  },
+  {
+   "mode": "flap 5",
+   "installed": 10.190589755630223,
+   "generated": 10.188033584040863,
+   "program_shift": -0.00025083647273187203,
+   "model_shift": -0.00024948993224240077,
+   "share": 0.9999999534725831
+  },
+  {
+   "mode": "torsion 2",
+   "installed": 13.414993321607316,
+   "generated": 13.414676556628475,
+   "program_shift": -2.3612757102958363e-05,
+   "model_shift": -2.3317701689720868e-05,
+   "share": 0.9999993204310678
+  },
+  {
+   "mode": "flap 6",
+   "installed": 13.81531093096683,
+   "generated": 13.810388657468678,
+   "program_shift": -0.000356291184667996,
+   "model_shift": -0.00035547099136851764,
+   "share": 0.9999994197561393
+  }
+ ]
+}

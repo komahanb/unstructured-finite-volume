@@ -1,19 +1,25 @@
-"""The terms the structural calculus generates for the strip, carried out symbolically. The placement is the program's
-beam (physics/body/elastic_hypotheses.f90), x = X + u(X) in the axes of the root,
+"""The terms the structural calculus generates for the strip, carried out symbolically. A placement of the strip's beam
+is x = X + u(X) in the axes of the root, y across the chord c and z across the thickness h; until commit 968c601 the
+program's beam (physics/body/elastic_hypotheses.f90) was
 
-    u = (u - y v_x - z w_x - y z phi_x,  v - z phi,  w + y phi),
+    u = (u - y v_x - z w_x - y z phi_x,  v - z phi,  w + y phi).
 
-y across the chord c and z across the thickness h. The strain is Green's of the whole placement, the strain energy the
-uniaxial W = E E11^2/2 + 2 G (E12^2 + E13^2) integrated over the section, and the kinetic energy rho |x_t + Omega e3 x x|^2/2
-of the same placement on the hub turning at Omega about z, each to second order about the spinning equilibrium, which is
-stretched by the axial strain eps under the tension N0 = EA (eps + eps^2/2), at the radius R. Three placements:
+The strain is Green's of the whole placement, the strain energy the uniaxial W = E E11^2/2 + 2 G (E12^2 + E13^2)
+integrated over the section, and the kinetic energy rho |x_t + Omega e3 x x|^2/2 of the same placement on the hub
+turning at Omega about z, each to second order about the spinning equilibrium, which is stretched by the axial strain
+eps under the tension N0 = EA (eps + eps^2/2), at the radius R. Four placements:
 
-    program      the hypothesis as the program states it, linear in the twist and the slopes;
+    program      the program's beam until commit 968c601, above, linear in the twist and the slopes;
     turned       the same section turned by its rotation (phi, -w_x, v_x) to second order, C = I + Theta + Theta^2/2;
-    timoshenko   the section turned by free rotations (phi, psi2, psi3) to second order (Timoshenko's hypothesis).
+    timoshenko   the section turned by free rotations (phi, psi2, psi3) to second order (Timoshenko's hypothesis);
+    twist_first  the section twisted by phi first and then turned by its slopes, C = R_z(v_x) R_y(-w_x) R_x(phi) to
+                 second order (the order of Hodges and Dowell, 1974): the program's beam since commit 968c601.
 
 Every term generated is matched to one named term, its coefficient exactly; a term left unmatched, or a named term not
 generated, stops the script. The named terms, the placements that generate each and their densities go to the json.
+About the straight strip twist_first generates the terms of turned, its total derivative in time twice as large, which
+leaves the equations unchanged; the two differ in a bent beam, at third order (turned tilts the section off the bent
+axis by phi (-w_x, v_x)/2). twist_first goes to the json under its own key, beside the three placements of page v43.
 
     python3 -I derive_energy_terms.py <out.json>
 """
@@ -66,12 +72,21 @@ ut, vt, wt, pt, q2t, q3t = (D[f]['_t'] for f in FIELDS)
 vxt, wxt, pxt = D['v']['_xt'], D['w']['_xt'], D['phi']['_xt']
 
 
+def turn(axis, angle):
+    """The rotation by angle about the axis-th coordinate axis, exp(angle e_axis^x), to second order."""
+    k = skew(sp.eye(3)[:, axis])
+    return sp.eye(3) + angle * k + angle ** 2 * k * k / 2
+
+
 def placement(kind):
     if kind == 'program':
         return sp.Matrix([R + s * (u - y * vx - z * wx - y * z * px), y + s * (v - z * p), z + s * (w + y * p)])
-    theta = s * (sp.Matrix([p, -wx, vx]) if kind == 'turned' else sp.Matrix([p, q2, q3]))
-    Th = skew(theta)
-    C = sp.eye(3) + Th + Th * Th / 2
+    if kind == 'twist_first':
+        C = (turn(2, s * vx) * turn(1, -s * wx) * turn(0, s * p)).applyfunc(upto2)
+    else:
+        theta = s * (sp.Matrix([p, -wx, vx]) if kind == 'turned' else sp.Matrix([p, q2, q3]))
+        Th = skew(theta)
+        C = sp.eye(3) + Th + Th * Th / 2
     r = sp.Matrix([R, 0, 0]) + s * sp.Matrix([u, v, w]) + C * sp.Matrix([0, y, z]) + C * sp.Matrix([-s * y * z * px, 0, 0])
     return r.applyfunc(upto2)
 
@@ -150,5 +165,21 @@ print('turned less program:', diff)
 assert diff['material'] == 0 and diff['tension'] == 0 and diff['inertia'] == 0
 assert sp.simplify(diff['centrifugal'] + m33 * Om ** 2 / 2 * (p ** 2 + vx ** 2)) == 0
 out['turned_less_program'] = {k: str(v) for k, v in diff.items()}
+# the section twisted first, then turned by its slopes: every term of the turned section, the total derivative in time
+# twice as large; under its own key, so that 'placements' and 'terms' remain those of page v43
+total_twist_first = m33 * Om * (wx * pt + p * wxt)
+e_first, e_turned = energies(placement('twist_first')), energies(placement('turned'))
+for origin, total in e_first.items():
+    named = sum(((total_twist_first if k == 'total_derivative' else TERMS[k][1]) for k in GENERATES['turned']
+                 if TERMS[k][0] == origin and TERMS[k][1] is not None), sp.Integer(0))
+    left = sp.simplify(sp.expand(total - named))
+    assert left == 0, ('twist_first', origin, left)
+first_less = {o: sp.factor(sp.simplify(e_first[o] - e_turned[o])) for o in e_first}
+assert all(first_less[o] == 0 for o in ('material', 'tension', 'inertia', 'centrifugal'))
+assert sp.simplify(first_less['coriolis'] - m33 * Om / 2 * (wx * pt + p * wxt)) == 0
+out['twist_first'] = {'generates': GENERATES['turned'], 'total_derivative': str(sp.factor(total_twist_first)),
+                      'less_turned': {k: str(v) for k, v in first_less.items()}}
+print('twist_first every term matched, the terms of turned with the total derivative', out['twist_first']['total_derivative'])
+print('twist_first less turned:', first_less)
 json.dump(out, open(sys.argv[1], 'w'), indent=1)
 print('wrote', sys.argv[1])

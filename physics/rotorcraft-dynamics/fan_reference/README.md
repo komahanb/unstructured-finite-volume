@@ -29,9 +29,15 @@ and committed on 2026-11-30. Run every script with python3 -I from any directory
   check_reference_speed_v43.py): the listed settings write service run 20261130-095149-f7b881's ringing record byte
   for byte, twice the step and ten times the initial rates, and 65 span points against 33.
 - energy_terms.json: every term of the strip's strain and kinetic energy that the structural calculus generates from
-  three placements (derive_energy_terms.py), each matched to a named term. frequency_shift_of_missing_terms.json: how
+  three placements (derive_energy_terms.py), each matched to a named term, and under its own key (twist_first) the
+  terms of the program's beam since commit 968c601. frequency_shift_of_missing_terms.json: how
   much each term the program lacks moves the strip's frequencies, in the model of its complete terms
   (frequency_shift_of_missing_terms.py). Table 1 of page v43 is built from both.
+- check_generated_kinetic_energy.json and .txt: the build of commit 968c601, whose kinetic energy is generated from the
+  beam's placement as its strain energy is, against the installed program at Omega_ref, mode by mode; each shift beside
+  the shift that the model of the program's terms gives for the terms the generated kinetic energy adds
+  (check_generated_kinetic_energy.py). Lag 2 falls by 3.383e-3 against the model's 3.384e-3; every mode agrees within
+  1.3e-6 but flap 3 and torsion 1, which cross near Omega_ref (within 1.5e-5).
 - fan_fix.png: the figure, `python3 -I draw_fan_figure.py <this directory> <out.png> fan_fix.json`.
 - closure_smoke_tests.txt: the closure on setups the fan plot does not cover (plates, written laws, the collective).
 
@@ -64,12 +70,13 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   branches.
 - draw_fan_figure.py: the fan plot and the two torsion modes term by term, as a PNG.
 - derive_energy_terms.py: every term of the strip's strain and kinetic energy that the structural calculus generates,
-  carried out symbolically (sympy) on three placements of the section: the program's beam as it stood until commit
-  968c601, linear in the twist and the slopes; the same section turned to second order; and Timoshenko's section,
-  turned by free rotations. The strain is Green's of the whole placement and the strain energy the uniaxial density
+  carried out symbolically (sympy) on four placements of the section: the program's beam as it stood until commit
+  968c601, linear in the twist and the slopes; the same section turned to second order; Timoshenko's section, turned
+  by free rotations; and the program's beam since 968c601, twisted first and then turned by its slopes, which
+  generates the terms of the turned section with its total derivative in time twice as large. The strain is Green's of the whole placement and the strain energy the uniaxial density
   integrated over the section; the kinetic energy is that of the same placement on the turning hub; each is taken to
   second order about the stretched equilibrium, and each term generated is matched to a named term, its coefficient
-  exactly. `python3 -I derive_energy_terms.py <out.json>`, 7 s.
+  exactly. `python3 -I derive_energy_terms.py <out.json>`, 10 s.
 - frequency_shift_of_missing_terms.py: how much each term that the calculus generates and the program of page v43
   lacks moves the strip's frequencies at the twelve speeds: the rotary inertia of bending, the warping inertia, the
   gyroscopic pair of flap and twist (also where flap 3 and torsion 1 cross) and the kinetic energy of the linear
@@ -77,6 +84,9 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   the term against it without. `python3 -I frequency_shift_of_missing_terms.py <this directory> <out.json>`, 3.5 min
   while other runs shared the processor. Imported, it gives those models with each term on or off (equilibrium,
   flap, lag, torsion_forms, torsion, flap_torsion); the importer's sys.argv[1] is then this directory.
+- check_generated_kinetic_energy.py: the check of the generated kinetic energy at Omega_ref, above.
+  `python3 -I check_generated_kinetic_energy.py <this directory> runs_v43/r10/modes.json runs_v44/r10_generated/modes.json
+  <out.json>`, 9 s. Imported, it gives named(path), the modes of a run by name.
 - torsion_gap_by_term.py: the gap of the program's torsion to DYMORE before and after the closure, and the share of
   each torsion term (the warping restraint, the trapeze effect, the propeller moment) in the model of the program's
   complete terms.
@@ -151,6 +161,10 @@ The pages up to version 43 and the commits before the renaming use the old names
   7d65427) wrote.
 - runs_v43/: the four checks of page v43 (r10, r10h, r10k, r10_fine), each its setup, time, extract.txt and
   modes.json, without the records; the installed binary, ~/rotor-service/programs/rotorcraft_dynamics, wrote them.
+- runs_v44/: the runs at Omega_ref of the build of commit 968c601 (r10_generated) and of its two negative controls,
+  the placement linear in the twist (r10_linear_placement) and the rows that drop the term D_x D(dL/df_xt)
+  (r10_rows_before), each its setup, time, extract.txt and modes.json, without the records; and checks.txt, every check
+  of that commit with its numbers.
 - runs_fix.json and runs_local.json name the run directories here, so a rerun writes its records into them.
 - Not stored: ref/, PNG copies of TACS's fan plots, whose originals are in
   ~/_git/tacs/examples/rotating_beam; describe/, the program's description of its entries.

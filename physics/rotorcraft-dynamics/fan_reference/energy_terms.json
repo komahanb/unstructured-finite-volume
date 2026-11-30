@@ -285,5 +285,36 @@
   "inertia": "0",
   "coriolis": "Omega*c**3*h*rho*(phi*w_xt + phi_t*w_x)/24",
   "centrifugal": "-Omega**2*c**3*h*rho*(phi**2 + v_x**2)/24"
+ },
+ "twist_first": {
+  "generates": [
+   "stretch",
+   "bending",
+   "twist",
+   "warping",
+   "shear_of_stretch",
+   "tension_slope",
+   "trapeze",
+   "tension_curvature",
+   "translation",
+   "rotary",
+   "polar",
+   "warping_inertia",
+   "coriolis",
+   "gyroscopic",
+   "total_derivative",
+   "centrifugal_axis",
+   "propeller",
+   "rotary_centrifugal_flap",
+   "warping_centrifugal"
+  ],
+  "total_derivative": "Omega*c**3*h*rho*(phi*w_xt + phi_t*w_x)/12",
+  "less_turned": {
+   "material": "0",
+   "tension": "0",
+   "inertia": "0",
+   "coriolis": "Omega*c**3*h*rho*(phi*w_xt + phi_t*w_x)/24",
+   "centrifugal": "0"
+  }
  }
 }

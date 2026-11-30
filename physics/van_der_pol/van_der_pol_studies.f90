@@ -87,7 +87,26 @@
 !                      reading the gradient and the Hessian from the
 !                      expansion of order one. F has no such point:
 !                      F = nu I(nu) with I > 0, and it falls without
-!                      bound as nu decreases.
+!                      bound as nu decreases. With control_intervals
+!                      N > 0 the design is a control instead: the law
+!                      q_tt - nu (1 - q^2) q_t + q = u, u constant over
+!                      each of N equal intervals of [0, T], its values
+!                      w_1..w_N the coordinates of the design, and
+!                      J = integral over [0, T] of q^2 + q_t^2 + u^2,
+!                      CasADi's benchmark of direct single shooting
+!                      (N = 20, T = 10, q_0 = 1, q_t_0 = 0, nu = 1,
+!                      -1 <= w_k <= 1). The control is the rotor's
+!                      strips laid along time: u = w_N + sum over k < N
+!                      of (w_k - w_(k+1)) H(t_k - t), built from the
+!                      right so that, with H(0) = 1, the step ending at
+!                      the edge t_k reads w_k, its own interval's.
+!                      control_law = free: each w_k within its bounds,
+!                      and with velocity_floor_law = at_least the
+!                      smooth maximum of the floor less q_t over the
+!                      march at most zero, the design iteration finds
+!                      w (BFGS, one reverse sweep an iterate); pinned:
+!                      each w_k pinned at its value of control, the
+!                      multiplier of its pin minus dJ/dw_k.
 !
 ! The setup. Each entry is declared once with its group, its default,
 ! its bounds and its meaning (telemetry_link). Each argument is
@@ -124,7 +143,7 @@ program van_der_pol_studies
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, &
+  use operation_field       , only : continuous_field, discrete_field, integral, maximum, heaviside, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
        &                             operator(*)
@@ -156,6 +175,13 @@ program van_der_pol_studies
   integer :: derivatives
   real(dp), allocatable :: difference_steps(:,:), primal_steps(:,:), derivative_steps(:,:)
   real(dp) :: reference_step
+
+  ! the control: its intervals, its values, its law and bounds, the
+  ! bound of the velocity and the stop of the design iteration
+  integer  :: control_intervals, design_iterations
+  real(dp), allocatable :: control_values(:,:)
+  real(dp) :: control_least, control_most, velocity_floor, floor_weight, design_tolerance
+  character(len=8) :: control_law, floor_law, hessian_law
 
   integer :: k
 
@@ -225,6 +251,43 @@ program van_der_pol_studies
        &1 on: $g_k$ is estimated from $g_{k-1}$ at $\nu_0 + \varepsilon$ and $\nu_0 - \varepsilon$. The last value &
        &is used for every higher $k$', &
        & low=[0.0_dp], high=[huge(1.0_dp)], least=1, most=6, applies='study=verification|windows')
+  call setup % declare('control_intervals', 'control', 0, 'with study = optimization, the intervals of a control. &
+       &0: the design is $\nu$, as above. N > 0: the oscillator is driven by a control $u(t)$, constant over each &
+       &of N equal intervals of $[0, T]$, its values $w_1, \dots, w_N$ the design, and the objective is $J = \int_0^T &
+       &(q^2 + \dot q^2 + u^2)\,dt$. CasADi''s benchmark of direct single shooting is N = 20 with $T = 10$, $q_0 = 1$, &
+       &$\dot q_0 = 0$, $\nu = 1$ and $-1 \le w_k \le 1$. The step must divide $T/N$, so that every edge of an &
+       &interval is an instant', low=0, high=200, applies='study=optimization')
+  call setup % declare('control', 'control', reshape([0.0_dp], [1, 1]), 'the values of the control, one an &
+       &interval, or one for every interval: where the control is free, the start of the design iteration; where &
+       &it is pinned, the control marched', low=[-huge(1.0_dp)], high=[huge(1.0_dp)], least=1, most=200, &
+       & applies='study=optimization')
+  call setup % declare('control_law', 'control', 'free', [character(len=8) :: 'free', 'pinned'], 'free: the &
+       &design iteration finds the control within its bounds. pinned: each value pinned at its value of control, &
+       &so that the run reports $J$ and, by the multipliers of the pins, every $dJ/dw_k$ from one reverse sweep', &
+       & applies='study=optimization')
+  call setup % declare('control_least', 'control', -1.0_dp, 'the least value of the control', &
+       & applies='study=optimization')
+  call setup % declare('control_most', 'control', 1.0_dp, 'the largest value of the control', &
+       & applies='study=optimization')
+  call setup % declare('velocity_floor_law', 'control', 'none', [character(len=8) :: 'none', 'at_least'], 'none: &
+       &no bound on the motion. at_least: the velocity $\dot q$ at least velocity_floor over the whole march, the &
+       &smooth maximum of velocity_floor $- \dot q$ at most zero; CasADi bounds it at the edges of the intervals &
+       &alone', applies='study=optimization')
+  call setup % declare('velocity_floor', 'control', -0.25_dp, 'the least velocity $\dot q$ allowed', &
+       & applies='velocity_floor_law=at_least')
+  call setup % declare('floor_weight', 'control', 100.0_dp, 'the weight of the smooth maximum of the bound of the &
+       &velocity, which tends to the largest value as the weight grows', low=0.0_dp, open_low=.true., &
+       & applies='velocity_floor_law=at_least')
+  call setup % declare('design_iterations', 'control', 100, 'the most iterates of the design iteration of a free &
+       &control. Where it ends there short of its tolerance, the run reports the last design it accepted, with &
+       &ended = most_iterates', low=1, applies='study=optimization')
+  call setup % declare('hessian', 'control', 'bfgs', [character(len=8) :: 'bfgs', 'exact'], 'the hessian of the &
+       &design iteration of a free control: bfgs, the damped BFGS update of its gradients, one reverse march an &
+       &iterate; exact, the expansion of order one along each control value, a tangent march for each beside the &
+       &reverse one, fewer iterates where the smooth floor is steep', applies='control_law=free')
+  call setup % declare('design_tolerance', 'control', 1.0e-8_dp, 'the tolerance of the design iteration of a free &
+       &control, relative to its first stationarity and to its first $J$', low=0.0_dp, open_low=.true., &
+       & applies='study=optimization')
   call setup % declare('newton_tolerance', 'solver', 1.0e-13_dp, 'the accuracy at which Newton''s method stops &
        &when it solves the nonlinear equations of each time step', low=0.0_dp, open_low=.true.)
   call setup % receive('van_der_pol_studies')
@@ -242,6 +305,17 @@ program van_der_pol_studies
   derivative_steps = setup % points('derivative_steps')
   reference_step   = setup % number('reference_step')
   tolerance        = setup % number('newton_tolerance')
+  control_intervals = setup % whole('control_intervals')
+  control_values    = setup % points('control')
+  control_law       = setup % word('control_law')
+  control_least     = setup % number('control_least')
+  control_most      = setup % number('control_most')
+  floor_law         = setup % word('velocity_floor_law')
+  velocity_floor    = setup % number('velocity_floor')
+  floor_weight      = setup % number('floor_weight')
+  design_iterations = setup % whole('design_iterations')
+  design_tolerance  = setup % number('design_tolerance')
+  hessian_law       = setup % word('hessian')
 
   ! the windows: one, of the scheme, outside the study of windows
   if (trim(study) == 'windows') then
@@ -273,7 +347,11 @@ program van_der_pol_studies
   case ('derivative_order')
      call derivative_order()
   case ('optimization')
-     call optimize()
+     if (control_intervals > 0) then
+        call control()
+     else
+        call optimize()
+     end if
   end select
 
   if (this_image() == 1) call link % close()
@@ -512,6 +590,180 @@ contains
     end if
     call link % send()
   end subroutine solve
+
+  ! The control: the oscillator driven by u, constant over each of the
+  ! control_intervals intervals of [0, T], its values w_1..w_N the
+  ! coordinates of the design, and J = integral of q^2 + q_t^2 + u^2.
+  ! u is built from the right, u = w_N + sum over k < N of
+  ! (w_k - w_(k+1)) H(t_k - t), so that, with H(0) = 1, the step that
+  ! ends at an edge t_k reads w_k, its own interval's. free: the bounds
+  ! of each w_k, and with velocity_floor_law = at_least the smooth
+  ! maximum of the floor less q_t at most zero, attached, and the
+  ! design iteration finds w; pinned: each w_k pinned at its value of
+  ! control, the multiplier kappa_k of its pin minus dJ/dw_k. Writes
+  ! the record control and the motion at the control.
+  subroutine control()
+
+    type(continuous_manifold)   :: manifold
+    type(discrete_manifold)     :: manifold_bar
+    type(continuous_field)      :: t, q, u, J, rate, rest, lambda_omega, lambda_ic, mu_bounds, mu_floor, kappa
+    type(continuous_field), allocatable :: w(:)
+    type(continuous_residual)   :: r_omega, r_ic, within, floored, pins
+    type(continuous_lagrangian) :: L
+    type(discrete_lagrangian)   :: L_bar
+    type(discrete_minimizer)    :: M_bar
+    type(discrete_field)        :: estimate, solution, J_bar, q_bar, rate_bar, u_bar, lambda_bar, found
+    character(len=8), allocatable :: names(:)
+    real(dp), allocatable :: position(:), start_of(:), w_found(:), gradient(:), mu_found(:), rates(:)
+    real(dp) :: T_end, span, mu_floor_found
+    logical  :: converged, is_free
+    integer  :: k, n, N_c
+
+    N_c   = control_intervals
+    is_free = trim(control_law) == 'free'
+    ! the design iteration's progress, a line an iterate, which the
+    ! service reads
+    if (this_image() == 1 .and. is_free) call set_verbosity(1)
+    T_end = ends(num_windows)
+    if (num_windows /= 1) error stop 'van_der_pol_studies: a control is marched in one window'
+    ! every edge of an interval an instant
+    span = T_end / real(N_c, dp)
+    if (abs(nint(span / steps(1)) * steps(1) - span) > 1.0e-9_dp * span) error stop 'van_der_pol_studies: the &
+         &step must divide T / control_intervals, so that every edge of an interval is an instant'
+    ! the values of control, one an interval or one for all
+    if (size(control_values, 2) == N_c) then
+       start_of = control_values(1, :)
+    else if (size(control_values, 2) == 1) then
+       start_of = [(control_values(1, 1), k = 1, N_c)]
+    else
+       error stop 'van_der_pol_studies: control has one value an interval, or one for every interval'
+    end if
+    allocate(names(N_c))
+    do k = 1, N_c
+       write(names(k), '(a, i0)') 'w', k
+    end do
+
+    ! the domain, its time and design, and the unknown motion, a
+    ! function of both
+    manifold = continuous_manifold(time=interval(0.0_dp, T_end), &
+         &                         design=[(parameter(trim(names(k)), start_of(k)), k = 1, N_c)])
+    t = manifold % coordinate('t')
+    w = [(manifold % coordinate(trim(names(k))), k = 1, N_c)]
+    q = manifold % unknown('q')
+
+    ! the control, strips along time built from the right
+    u = w(N_c)
+    do k = 1, N_c - 1
+       u = u + (w(k) - w(k + 1)) * heaviside(real(k, dp) * span - t)
+    end do
+
+    ! the driven law, the initial data and the objective
+    rate    = q % derivative([t])
+    r_omega = continuous_residual(manifold, [q % derivative([t, t]) - nu_0*(1.0_dp - q*q)*rate + q - u])
+    r_ic    = continuous_residual(manifold % boundary(t, 0.0_dp), [q - q_0, rate - q_t_0])
+    J       = integral(q*q + rate*rate + u*u, over=manifold % time())
+    lambda_omega = r_omega % multiplier('lambda_omega')
+    lambda_ic    = r_ic % multiplier('lambda_ic')
+    L = J + lambda_omega*r_omega + lambda_ic*r_ic
+
+    ! free: the bounds of the control and the floor of the velocity;
+    ! pinned: the pins of the control
+    if (is_free) then
+       within = continuous_residual(manifold % design(), [(control_least - w(k), k = 1, N_c), &
+            &                                             (w(k) - control_most, k = 1, N_c)], inequality=.true.)
+       mu_bounds = within % multiplier('mu_bounds')
+       L = L + mu_bounds*within
+       if (trim(floor_law) == 'at_least') then
+          floored = continuous_residual(manifold % design(), [maximum(continuous_field(manifold, &
+               & [velocity_floor - rate]), over=manifold, weight=floor_weight)], inequality=.true.)
+          mu_floor = floored % multiplier('mu_floor')
+          L = L + mu_floor*floored
+       end if
+    else
+       pins  = continuous_residual(manifold % design(), [(w(k) - start_of(k), k = 1, N_c)])
+       kappa = pins % multiplier('kappa')
+       L = L + kappa*pins
+    end if
+
+    ! the instants, the design unexpanded, the march of the windows
+    position     = instant_positions()
+    n            = size(position)
+    manifold_bar = manifold % discretize(time=points(n), design=expansion(order=merge(1, 0, is_free .and. &
+         &                                                                 trim(hessian_law) == 'exact')))
+    L_bar        = L % discretize(manifold_bar, time=marched_chain())
+    rest         = continuous_field(manifold, [q_0])
+    estimate     = rest % discretize(manifold_bar)
+    if (is_free) then
+       M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=tolerance), &
+            &                     design_iterations=design_iterations, design_tolerance=design_tolerance)
+    else
+       M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=tolerance))
+    end if
+    call L_bar % minimize(estimate, solution, by=M_bar, converged=converged)
+
+    ! J, the control found or marched and, pinned, every dJ/dw_k
+    J_bar   = J % at(solution)
+    found   = solution % fields(names)
+    w_found = found % value(1, :)
+    rate_bar = rate % at(solution)
+    allocate(rates(n))
+    do k = 1, n
+       rates(k) = rate_bar % value(k, 1)
+    end do
+    if (is_free) then
+       found    = solution % fields(['mu_bounds'])
+       mu_found = found % value(1, 1:2 * N_c)
+       mu_floor_found = 0.0_dp
+       if (trim(floor_law) == 'at_least') then
+          found = solution % fields(['mu_floor'])
+          mu_floor_found = found % value(1, 1)
+       end if
+    else
+       found    = solution % fields(['kappa'])
+       gradient = -found % value(1, 1:N_c)
+    end if
+    print '(a, i0, a, a, a, es24.16, a, l1)', 'control of ', N_c, ' intervals, ', trim(control_law), &
+         & ': J = ', J_bar % value(1, 1), '   converged ', converged
+    print '(a)', '   w, interval by interval'
+    print '(5es24.16)', w_found
+    if (.not. is_free) then
+       print '(a)', '   dJ/dw, interval by interval, minus the multipliers of the pins'
+       print '(5es24.16)', gradient
+    end if
+    print '(a, es24.16)', '   the least velocity at the instants ', minval(rates)
+
+    if (this_image() /= 1) return
+    call link % begin('control')
+    call link % put('intervals', N_c)
+    call link % put('law', trim(control_law))
+    call link % put('nu', nu_0)
+    call link % put('w', w_found)
+    call link % put('J', J_bar % value(1, 1))
+    call link % put('least_rate', minval(rates))
+    if (is_free) then
+       call link % put('ended', trim(merge('tolerance    ', 'most_iterates', converged)))
+       call link % put('mu_least', mu_found(1:N_c))
+       call link % put('mu_most', mu_found(N_c + 1:2 * N_c))
+       if (trim(floor_law) == 'at_least') call link % put('mu_floor', mu_floor_found)
+    else
+       call link % put('gradient', gradient)
+    end if
+    call link % send()
+
+    ! the motion, its rate, the control and the multiplier of the law at
+    ! every instant
+    q_bar      = solution % fields(['q'])
+    u_bar      = u % at(solution)
+    lambda_bar = solution % fields(['lambda_omega'])
+    call link % begin('motion')
+    call link % put('nu', nu_0)
+    call link % put('t', position)
+    call link % put('q', [(q_bar % value(k, 1), k = 1, n)])
+    call link % put('q_t', rates)
+    call link % put('u', [(u_bar % value(k, 1), k = 1, n)])
+    call link % put('lambda', [(lambda_bar % value(k, 1), k = 1, n)])
+    call link % send()
+  end subroutine control
 
   ! The optimization: the energy at nu_0 with the pin, then the pin
   ! removed, whose stationarity chooses nu; the motion written at both

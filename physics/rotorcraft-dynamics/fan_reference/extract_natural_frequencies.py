@@ -104,6 +104,29 @@ def named(ms, top=16.0, tol=1e-3):
     return out
 
 
+def results(path, cut=1e-10, top=16.0, tol=1e-3):
+    """The modes of each ringing record of a run, as main prints them and as the service gives them with a
+    run's results: for each flexible blade its speed, its kick, the fit's measures and its modes up to top/rev
+    named (named), each with halves, its distance in /rev from the nearest mode read from the first half of
+    the instants and from the second half alone."""
+    out = []
+    for rec in ringing(path):
+        ms, info = modes(rec, cut)
+        half = len(rec['instants']) // 2
+        ms1, _ = modes(rec, cut, 1, half)
+        ms2, _ = modes(rec, cut, half, None)
+        ns = named(ms, top, tol)
+        for m in ns:
+            m['halves'] = [min((abs(o['f'] - m['f']) for o in ms1), default=float('nan')),
+                           min((abs(o['f'] - m['f']) for o in ms2), default=float('nan'))]
+        left = [abs(m['damping']) for m in ms if m['f'] <= top and abs(m['damping']) > tol]
+        out.append({'blade': rec['blade'], 'scenario': rec.get('scenario'), 'speed': rec['speed'],
+                    'ratio': rec['speed'] / OMEGA_REF, 'kick': rec['kick'], 'info': info, 'modes': ns,
+                    'left_out': len(left), 'least_left_out': min(left) if left else None,
+                    'instants_t': [rec['instants'][0], rec['instants'][-1], len(rec['instants'])]})
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('path')
@@ -112,31 +135,21 @@ def main():
     ap.add_argument('--tol', type=float, default=1e-3)
     ap.add_argument('--json')
     a = ap.parse_args()
-    results = []
-    for rec in ringing(a.path):
-        ms, info = modes(rec, a.cut)
-        half = len(rec['instants']) // 2
-        ms1, _ = modes(rec, a.cut, 1, half)
-        ms2, _ = modes(rec, a.cut, half, None)
-        ns = named(ms, a.top, a.tol)
-        left = [abs(m['damping']) for m in ms if m['f'] <= a.top and abs(m['damping']) > a.tol]
+    out = results(a.path, a.cut, a.top, a.tol)
+    for r in out:
+        info, ns = r['info'], r['modes']
         print('blade %s, speed %.6g rad/s = %.4g Omega_ref, kick %.3g: rank %d of %d states, %d instants, fit %.2e'
-              % (rec['blade'], rec['speed'], rec['speed'] / OMEGA_REF, rec['kick'], info['rank'], info['states'],
-                 info['instants'], info['fit']))
+              % (r['blade'], r['speed'], r['ratio'], r['kick'], info['rank'], info['states'], info['instants'],
+                 info['fit']))
         print('  left out %d below %g/rev, the least |Re|/|lam| among them %.2e; the greatest kept %.2e'
-              % (len(left), a.top, min(left) if left else float('nan'), max(abs(m['damping']) for m in ns) if ns else float('nan')))
+              % (r['left_out'], a.top, r['least_left_out'] if r['left_out'] else float('nan'),
+                 max(abs(m['damping']) for m in ns) if ns else float('nan')))
         for m in ns:
-            near1 = min((abs(o['f'] - m['f']) for o in ms1), default=np.nan)
-            near2 = min((abs(o['f'] - m['f']) for o in ms2), default=np.nan)
             print('  %-10s %12.7f /rev   Re/|lam| %9.2e   halves %8.1e %8.1e   shares %s' % (
-                m['name'], m['f'], -m['damping'], near1, near2,
+                m['name'], m['f'], -m['damping'], m['halves'][0], m['halves'][1],
                 ' '.join('%s %.3f' % (k, v) for k, v in m['share'].items())))
-        results.append({'blade': rec['blade'], 'scenario': rec.get('scenario'), 'speed': rec['speed'],
-                        'ratio': rec['speed'] / OMEGA_REF, 'kick': rec['kick'], 'info': info, 'modes': ns,
-                        'left_out': len(left), 'least_left_out': min(left) if left else None,
-                        'instants_t': [rec['instants'][0], rec['instants'][-1], len(rec['instants'])]})
     if a.json:
-        json.dump(results, open(a.json, 'w'), indent=1)
+        json.dump(out, open(a.json, 'w'), indent=1)
 
 
 if __name__ == '__main__':

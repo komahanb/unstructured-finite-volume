@@ -584,6 +584,19 @@ table.bladegrid td[data-na="true"]::after { content: "—"; color: var(--muted);
 .bd-fig .bd-handle { fill: var(--surface); stroke: var(--c3); stroke-width: 2.2; pointer-events: none; }
 .bd-fig .bd-hit:focus-visible + .bd-handle { stroke-width: 3.6; }
 .bd-fig .bd-handle.active { fill: var(--c3); }
+.bd-fig .bd-hit.bd-free { cursor: move; }
+.bd-fig .bd-w { font-family: var(--mono); font-size: 11px; fill: var(--ink-2); pointer-events: none; }
+.bd-tools .bd-seg { display: inline-flex; }
+.bd-tools .bd-seg button { border-radius: 0; margin-left: -1px; padding-left: 10px; padding-right: 10px; }
+.bd-tools .bd-seg button:first-child { border-radius: 999px 0 0 999px; margin-left: 0; }
+.bd-tools .bd-seg button:last-child { border-radius: 0 999px 999px 0; }
+.bd-tools .bd-seg button[aria-pressed="true"] { color: var(--surface); background: var(--accent); border-color: var(--accent); }
+.bd-tools input { font: inherit; font-size: 13px; width: 5.2rem; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 2px 6px; }
+.bd-tools input:disabled { opacity: 0.5; }
+.bd-tools input:focus-visible { outline: 2px solid var(--motion); outline-offset: 1px; }
+.bd-nurbs textarea { display: block; width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: 12px; line-height: 1.45; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 8px; margin: 6px 0; resize: vertical; }
+.bd-nurbs textarea[aria-invalid="true"] { border-color: var(--bad); }
+.bd-nurbs .bd-save { margin-bottom: 4px; }
 .bd-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13.5px; margin: 6px 0 4px; }
 .bd-tools b { min-width: 1.4em; text-align: center; font-variant-numeric: tabular-nums; }
 .bd-readout { color: var(--ink-2); font-family: var(--mono); font-size: 12.5px; }
@@ -4978,10 +4991,13 @@ const results = (function () {
   // The program reads a beam's chord and thickness strip by strip: the k-th points of chord and thickness, over
   // strips equal parts of the span from the root at 0.44 m to the tip at 2.0 m, the chord by the generated laws
   // alone. The designer writes those strips, 32 of them. Its control points are this page's handle on the strips:
-  // a clamped quadratic B-spline of the span fraction on uniform knots, each point at its Greville abscissa, so
-  // that the curve is a function of the span. Moving a point adds its function, averaged over each strip, to the
-  // strips, and the strips are what is sent. The points are fitted to the strips by least squares whenever the
-  // setup changes elsewhere, so that the exact strips of a preset stay as they are until a point is moved.
+  // each of the chord and the thickness is a NURBS curve of the span fraction (designer_nurbs_core.js), m points of
+  // degree 1 to 3 on clamped knots, each point a place along the span, a value and a weight. The first point lies at
+  // the root and the last at the tip, and the places increase, so that the curve is a function of the span. Moving a
+  // point, or changing its weight, adds the change of the curve's mean over each strip to the strips, and the strips
+  // are what is sent. When the strips change elsewhere, the values of the points are fitted to them by least
+  // squares, their places and weights unchanged, so that the exact strips of a preset stay as they are until a
+  // point is moved.
   const BD = { root: rotorAero.G.root, tip: rotorAero.G.tip, n: 32, chord: rotorAero.G.chord, store: KEY + '-blades', previous: KEY + '-blade-previous' };
   BD.span = BD.tip - BD.root;
   const BD_ENTRIES = ['thickness', 'chord', 'strips', 'span_points', 'laws', 'twist'];
@@ -5008,63 +5024,136 @@ const results = (function () {
       return t * N;
     });
   }
-  // the clamped B-spline of m points on [0, 1], of degree min(2, m - 1): its knots, the values of its functions
-  // at u (Piegl and Tiller, The NURBS Book, algorithm A2.2) and the Greville abscissa of each point
-  function bsKnots(m) {
-    const p = Math.min(2, m - 1), K = [];
+  // ---- NURBS: the curve of the designer ----
+  // A curve cv = { p, K, x, y, w } of m control points (x_i, y_i) with weights w_i > 0, on a clamped knot vector K of
+  // degree p from 0 to 1 (Piegl and Tiller, The NURBS Book): x is the span fraction, 0 at the root and 1 at the tip,
+  // and y the chord or the thickness in m. The first point lies at the root and the last at the tip, and the x_i
+  // increase, so that x(u) increases and the curve is a function of the span: the derivative of a rational curve
+  // with positive weights is a positive combination of differences of its points. With unit weights and each point at
+  // its Greville abscissa, x(u) = u and the curve is the polynomial B-spline of the span fraction that the designer
+  // drew before v47.
+  // the uniform clamped knots of m points of degree p
+  function nbKnots(m, p) {
+    const K = [];
     for (let i = 0; i <= p; i++) K.push(0);
     for (let j = 1; j < m - p; j++) K.push(j / (m - p));
     for (let i = 0; i <= p; i++) K.push(1);
-    return { p, K };
+    return K;
   }
-  function bsBasis(u, m) {
-    const { p, K } = bsKnots(m), N = new Array(m).fill(0), left = [0], right = [0], v = [1];
-    let s = p;
-    while (s < m - 1 && u >= K[s + 1]) s++;
-    for (let j = 1; j <= p; j++) {
+  // the Greville abscissa of each point: the mean of its p knots
+  const nbGreville = (K, m, p) => Array.from({ length: m }, (_, i) => { let t = 0; for (let j = 1; j <= p; j++) t += K[i + j]; return t / p; });
+  // the knot span of u, K[s] <= u < K[s + 1], the last span at u = 1 (algorithm A2.1)
+  function nbSpan(u, p, K, m) {
+    if (u >= K[m]) return m - 1;
+    if (u <= K[p]) return p;
+    let lo = p, hi = m;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (u < K[mid]) hi = mid; else lo = mid; }
+    return lo;
+  }
+  // the q + 1 functions of degree q not zero on span s, at u (algorithm A2.2)
+  function nbFuns(u, s, q, K) {
+    const N = [1], left = [0], right = [0];
+    for (let j = 1; j <= q; j++) {
       left[j] = u - K[s + 1 - j]; right[j] = K[s + j] - u;
       let saved = 0;
-      for (let r = 0; r < j; r++) { const t = v[r] / (right[r + 1] + left[j - r]); v[r] = saved + right[r + 1] * t; saved = left[j - r] * t; }
-      v[j] = saved;
+      for (let r = 0; r < j; r++) { const t = N[r] / (right[r + 1] + left[j - r]); N[r] = saved + right[r + 1] * t; saved = left[j - r] * t; }
+      N[j] = saved;
     }
-    for (let j = 0; j <= p; j++) N[s - p + j] = v[j];
     return N;
   }
-  const bsGreville = m => { const { p, K } = bsKnots(m); return Array.from({ length: m }, (_, i) => { let t = 0; for (let j = 1; j <= p; j++) t += K[i + j]; return t / p; }); };
-  const bsValue = (cp, u) => bsBasis(u, cp.length).reduce((t, v, i) => t + v * cp[i], 0);
-  // the mean of each function over each of n strips: three Gauss points on each piece between knots, exact for
-  // the quadratics
-  const bsCache = new Map();
-  function bsMeans(n, m) {
-    const key = n + ':' + m;
-    if (bsCache.has(key)) return bsCache.get(key);
-    const { K } = bsKnots(m), inner = [...new Set(K)].filter(x => x > 0 && x < 1);
-    const G = [-Math.sqrt(0.6), 0, Math.sqrt(0.6)], W = [5 / 9, 8 / 9, 5 / 9];
-    const A = Array.from({ length: n }, (_, k) => {
-      const a = k / n, b = (k + 1) / n, cuts = [a, ...inner.filter(x => x > a && x < b), b], row = new Array(m).fill(0);
+  // the point of cv at u, its derivative and the functions of its span: C = A / W and C' = (A' - W' C) / W in the
+  // homogeneous coordinates, N'_i = p (N_i,p-1 / (K_i+p - K_i) - N_i+1,p-1 / (K_i+p+1 - K_i+1))
+  function nbAt(cv, u) {
+    const { p, K, x, y, w } = cv, m = x.length, s = nbSpan(u, p, K, m), N = nbFuns(u, s, p, K), L = nbFuns(u, s, p - 1, K);
+    let W = 0, Wd = 0, X = 0, Xd = 0, Y = 0, Yd = 0;
+    for (let j = 0; j <= p; j++) {
+      const i = s - p + j, da = K[i + p] - K[i], db = K[i + p + 1] - K[i + 1];
+      const d = p * ((j > 0 && da > 0 ? L[j - 1] / da : 0) - (j < p && db > 0 ? L[j] / db : 0));
+      const a = N[j] * w[i], b = d * w[i];
+      W += a; Wd += b; X += a * x[i]; Xd += b * x[i]; Y += a * y[i]; Yd += b * y[i];
+    }
+    const cx = X / W, cy = Y / W;
+    return { s, N, W, x: cx, y: cy, dx: (Xd - Wd * cx) / W, dy: (Yd - Wd * cy) / W };
+  }
+  // the parameter u at which x(u) = X, by bisection: x increases from 0 to 1
+  function nbU(cv, X) {
+    if (X <= 0) return 0;
+    if (X >= 1) return 1;
+    let lo = 0, hi = 1;
+    for (let it = 0; it < 64 && hi - lo > 1e-16; it++) { const mid = (lo + hi) / 2; if (nbAt(cv, mid).x < X) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  }
+  // the matrix of the strip means: row k lists the means over the k-th of n equal strips of each rational function
+  // R_i = w_i N_i / W, so that the curve's strip means are A y. The mean over a strip is n times the integral of
+  // R_i(u) x'(u) du between the parameters of its ends, on the pieces between knots, eight Gauss points each, exact
+  // for the polynomial case
+  const NB_G = [-0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498, 0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363];
+  const NB_W = [0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620, 0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763];
+  function nbMatrix(cv, n) {
+    const { p, K, w } = cv, m = cv.x.length, A = Array.from({ length: n }, () => new Array(m).fill(0));
+    const ub = Array.from({ length: n + 1 }, (_, k) => nbU(cv, k / n)), inner = [...new Set(K)].filter(v => v > 0 && v < 1);
+    for (let k = 0; k < n; k++) {
+      const a = ub[k], b = ub[k + 1], cuts = [a, ...inner.filter(v => v > a && v < b), b];
       for (let j = 0; j + 1 < cuts.length; j++) {
         const h = (cuts[j + 1] - cuts[j]) / 2, mid = (cuts[j + 1] + cuts[j]) / 2;
-        G.forEach((g, q) => bsBasis(mid + h * g, m).forEach((v, i) => { row[i] += W[q] * h * v; }));
+        if (!(h > 0)) continue;
+        for (let q = 0; q < 8; q++) {
+          const P = nbAt(cv, mid + h * NB_G[q]), f = NB_W[q] * h * P.dx * n / P.W;
+          for (let jj = 0; jj <= p; jj++) { const i = P.s - p + jj; A[k][i] += f * P.N[jj] * w[i]; }
+        }
       }
-      return row.map(v => v * n);
-    });
-    bsCache.set(key, A);
+    }
     return A;
   }
-  // the points whose strip means are nearest the strips s, by least squares: the normal equations, m at most 12
-  function bsFit(s, m) {
-    const A = bsMeans(s.length, m), M = Array.from({ length: m }, () => new Array(m + 1).fill(0));
+  const nbMeans = (cv, n) => nbMatrix(cv, n).map(row => row.reduce((t, a, i) => t + a * cv.y[i], 0));
+  // the values y whose strip means are nearest the strips s, the points' places and weights fixed: least squares by
+  // the normal equations, m at most 12
+  function nbFit(cv, s) {
+    const A = nbMatrix(cv, s.length), m = cv.x.length, M = Array.from({ length: m }, () => new Array(m + 1).fill(0));
     A.forEach((row, k) => row.forEach((a, i) => { if (!a) return; row.forEach((b, j) => { M[i][j] += a * b; }); M[i][m] += a * s[k]; }));
     for (let c = 0; c < m; c++) {
-      let p = c;
-      for (let r = c + 1; r < m; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
-      [M[c], M[p]] = [M[p], M[c]];
+      let piv = c;
+      for (let r = c + 1; r < m; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+      [M[c], M[piv]] = [M[piv], M[c]];
       for (let r = c + 1; r < m; r++) { const f = M[r][c] / M[c][c]; for (let j = c; j <= m; j++) M[r][j] -= f * M[c][j]; }
     }
-    const x = new Array(m).fill(0);
-    for (let r = m - 1; r >= 0; r--) { let t = M[r][m]; for (let j = r + 1; j < m; j++) t -= M[r][j] * x[j]; x[r] = t / M[r][r]; }
-    return x;
+    const y = new Array(m).fill(0);
+    for (let r = m - 1; r >= 0; r--) { let t = M[r][m]; for (let j = r + 1; j < m; j++) t -= M[r][j] * y[j]; y[r] = t / M[r][r]; }
+    return y;
   }
+  // a curve of m points of degree p on uniform knots, each point at its Greville abscissa with unit weight, fitted
+  // to the strips s
+  function nbUniform(m, p, s) {
+    const K = nbKnots(m, p), cv = { p, K, x: nbGreville(K, m, p), y: new Array(m).fill(0), w: new Array(m).fill(1) };
+    cv.y = nbFit(cv, s);
+    return cv;
+  }
+  // a curve read from its form in JSON, or the reason it is refused: the degree, the knots, the points as [r, value]
+  // in m from the root to the tip, the weights
+  function nbRead(o, p, what, root, tip, lo, hi) {
+    if (!o || typeof o !== 'object') throw new Error('the ' + what + ' curve is missing');
+    const P = o.points, W = o.weights === undefined ? (Array.isArray(P) ? P.map(() => 1) : []) : o.weights;
+    if (!Array.isArray(P) || P.length < p + 1 || P.length > 12) throw new Error('the ' + what + ' curve has ' + (p + 1) + ' to 12 points');
+    const m = P.length;
+    if (!P.every(q => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite))) throw new Error('each point of the ' + what + ' curve is [r, value], two numbers');
+    if (!Array.isArray(W) || W.length !== m || !W.every(v => Number.isFinite(v) && v > 0)) throw new Error('the ' + what + ' curve has one weight above zero for each point');
+    const K = o.knots === undefined ? nbKnots(m, p) : o.knots;
+    if (!Array.isArray(K) || K.length !== m + p + 1 || !K.every(Number.isFinite)) throw new Error('the ' + what + ' curve has m + p + 1 = ' + (m + p + 1) + ' knots');
+    for (let i = 1; i < K.length; i++) if (K[i] < K[i - 1]) throw new Error('the knots of the ' + what + ' curve do not decrease');
+    const k0 = K[0], k1 = K[K.length - 1];
+    if (!(k1 > k0)) throw new Error('the knots of the ' + what + ' curve span an interval');
+    for (let i = 0; i <= p; i++) if (K[i] !== k0 || K[K.length - 1 - i] !== k1) throw new Error('the knots of the ' + what + ' curve are clamped: the first ' + (p + 1) + ' equal, and the last ' + (p + 1));
+    const Kn = K.map(v => (v - k0) / (k1 - k0));
+    for (let i = p + 1; i < m; i++) if (!(Kn[i] > 0 && Kn[i] < 1)) throw new Error('each inner knot of the ' + what + ' curve lies strictly inside the knots\' interval');
+    for (let i = p + 1; i < m; i++) { let r = 1; while (i + r < m && Kn[i + r] === Kn[i]) r++; if (r > p) throw new Error('an inner knot of the ' + what + ' curve repeats at most ' + p + ' times, so that the curve is connected'); }
+    const span = tip - root;
+    if (Math.abs(P[0][0] - root) > 1e-9 || Math.abs(P[m - 1][0] - tip) > 1e-9) throw new Error('the first point of the ' + what + ' curve lies at the root, r = ' + root + ' m, and the last at the tip, r = ' + tip + ' m');
+    for (let i = 1; i < m; i++) if (!(P[i][0] > P[i - 1][0])) throw new Error('the radii of the ' + what + ' curve\'s points increase');
+    if (!P.every(q => q[1] >= lo && q[1] <= hi)) throw new Error('each value of the ' + what + ' curve lies between ' + lo + ' and ' + hi + ' m');
+    return { p, K: Kn, x: P.map((q, i) => i === 0 ? 0 : i === m - 1 ? 1 : (q[0] - root) / span), y: P.map(q => q[1]), w: W.slice() };
+  }
+  // the form in JSON of a curve: its knots, its points as [r, value] in m and its weights
+  const nbForm = (cv, root, span) => ({ knots: cv.K.map(v => +v.toFixed(9)), points: cv.x.map((f, i) => [+(root + f * span).toFixed(6), +cv.y[i].toFixed(6)]), weights: cv.w.map(v => +v.toFixed(6)) });
   // the hover blade element of the program on the undeformed beam (rotorAero) with the designer's chords, on the points
   // of the span's quadrature of the first beam: p + 1 Gauss-Legendre points on each of span_points - 1 spans
   function hoverLoads(s) {
@@ -5112,15 +5201,55 @@ const results = (function () {
   };
   const bdKeep = list => { try { localStorage.setItem(BD.store, JSON.stringify(list)); return true; } catch (e) { return false; } };
   let bdM = (() => { try { const v = +localStorage.getItem(KEY + '-blade-points'); return v >= 3 && v <= 12 ? v : 6; } catch (e) { return 6; } })();
-  let bdCp = null, bdSig = '', bdScale = null, bdActive = null, bdMsg = '', bdShown = '', bdFocus = null;
+  let bdP = (() => { try { const v = +localStorage.getItem(KEY + '-blade-degree'); return v >= 1 && v <= 3 ? v : 2; } catch (e) { return 2; } })();
+  let bdCp = null, bdSig = '', bdScale = null, bdActive = null, bdMsg = '', bdShown = '', bdFocus = null, bdJsonDirty = false;
   const bdSignature = () => JSON.stringify([setup.strips, entryOf('chord') ? setup.chord : null, setup.thickness]);
-  // the control points: those of the last move while the strips are still theirs, else fitted to the strips
-  function bdPoints() {
-    if (bdCp && bdSig === bdSignature() && bdCp.c.length === bdM) return bdCp;
+  const BD_CURVES = KEY + '-blade-curves', BD_GAP = 0.01;
+  // the degree of the curves: the chosen degree, at most one below the count of points
+  const bdDeg = () => Math.min(bdP, bdM - 1);
+  const bdFits = cv => !!cv && cv.p === bdDeg() && Array.isArray(cv.x) && Array.isArray(cv.y) && Array.isArray(cv.w) && Array.isArray(cv.K) &&
+    cv.x.length === bdM && cv.y.length === bdM && cv.w.length === bdM && cv.K.length === bdM + cv.p + 1;
+  // the curves stored with the signature of the strips they shaped, so that a reload finds them as they were
+  function bdKeepCurves() { try { localStorage.setItem(BD_CURVES, JSON.stringify({ sig: bdSig, c: bdCp.c, h: bdCp.h })); } catch (e) { /* storage unavailable */ } }
+  // new curves: each point at its Greville abscissa with weight 1, fitted to the strips
+  function bdReset() {
     const s = setupStrips();
-    bdCp = { c: bsFit(resample(s.c, BD.n), bdM), h: bsFit(resample(s.h, BD.n), bdM) };
+    bdCp = { c: nbUniform(bdM, bdDeg(), resample(s.c, BD.n)), h: nbUniform(bdM, bdDeg(), resample(s.h, BD.n)) };
     bdSig = bdSignature();
+    bdKeepCurves();
     return bdCp;
+  }
+  // the curves: those of the last change while the strips are still theirs; when the strips changed elsewhere, the
+  // same points at the same places with the same weights, their values fitted to the strips; otherwise new curves
+  function bdPoints() {
+    if (!bdCp) {
+      try { const v = JSON.parse(localStorage.getItem(BD_CURVES) || 'null'); if (v && bdFits(v.c) && bdFits(v.h)) { bdCp = { c: v.c, h: v.h }; bdSig = v.sig; } } catch (e) { bdCp = null; }
+    }
+    if (!bdCp || !bdFits(bdCp.c) || !bdFits(bdCp.h)) return bdReset();
+    const sig = bdSignature();
+    if (bdSig !== sig) {
+      const s = setupStrips();
+      bdCp.c.y = nbFit(bdCp.c, resample(s.c, BD.n));
+      bdCp.h.y = nbFit(bdCp.h, resample(s.h, BD.n));
+      bdSig = sig;
+      bdKeepCurves();
+    }
+    return bdCp;
+  }
+  // a blade's saved or pasted curves, when both are curves of the same 3 to 12 points and degree 1 to 3, else new
+  // curves
+  function bdUseCurves(cs) {
+    const isCurve = cv => !!cv && Number.isInteger(cv.p) && cv.p >= 1 && cv.p <= 3 && Array.isArray(cv.x) && cv.x.length >= 3 && cv.x.length <= 12 &&
+      cv.p <= cv.x.length - 1 && Array.isArray(cv.K) && cv.K.length === cv.x.length + cv.p + 1 && Array.isArray(cv.y) && cv.y.length === cv.x.length &&
+      Array.isArray(cv.w) && cv.w.length === cv.x.length && cv.w.every(v => finite(v) && v > 0) && cv.x.every(finite) && cv.y.every(finite);
+    if (cs && isCurve(cs.c) && isCurve(cs.h) && cs.c.x.length === cs.h.x.length && cs.c.p === cs.h.p) {
+      bdM = cs.c.x.length; bdP = cs.c.p;
+      try { localStorage.setItem(KEY + '-blade-points', String(bdM)); localStorage.setItem(KEY + '-blade-degree', String(bdP)); } catch (e) { /* storage unavailable */ }
+      bdCp = clone({ c: cs.c, h: cs.h });
+      bdSig = bdSignature();
+      bdKeepCurves();
+    } else bdReset();
+    bdJsonDirty = false;
   }
   // the strips written into the setup, with what a beam needs to receive them: 32 points of each, 32 strips, span
   // points on which the strips fall evenly, the generated laws where the chord varies along the span, a beam
@@ -5151,15 +5280,20 @@ const results = (function () {
   // the reason for a beam's method changed by bdWrite, in words
   const bdWhy = moved => moved.some(m => m.startsWith('<code>method_')) ? ' Under the generated laws the program stops at once on a beam by finite element, so each beam is written <code>isogeometric</code>.' : '';
   function bdCommit() { syncControls(); changed(); }
-  // a point moved to value: its function, averaged over each strip, added to the strips
-  function bdMove(which, i, value) {
-    const cp = bdPoints(), s = setupStrips(), lo = which === 'c' ? 0.02 : 0.002, hi = which === 'c' ? 0.5 : 0.08;
-    const c = resample(s.c, BD.n), h = resample(s.h, BD.n), v = Math.min(hi, Math.max(lo, value)), d = v - cp[which][i], A = bsMeans(BD.n, bdM);
-    const target = which === 'c' ? c : h;
-    for (let k = 0; k < BD.n; k++) target[k] = Math.max(lo / 4, target[k] + A[k][i] * d);
-    cp[which][i] = v;
+  // a point of a curve moved, or its weight changed: the strips change by the change of the curve's mean over each
+  // strip, so that a strip typed in the table keeps its difference from the curve. The ends stay at the root and the
+  // tip, and an inner point stays a hundredth of the span from its neighbours
+  function bdShift(which, i, to) {
+    const cp = bdPoints(), cv = cp[which], m = cv.x.length, s = setupStrips(), lo = which === 'c' ? 0.02 : 0.002, hi = which === 'c' ? 0.5 : 0.08;
+    const before = nbMeans(cv, BD.n);
+    if (to.y !== undefined && finite(to.y)) cv.y[i] = Math.min(hi, Math.max(lo, to.y));
+    if (to.x !== undefined && finite(to.x) && i > 0 && i < m - 1 && cv.x[i + 1] - cv.x[i - 1] > 2 * BD_GAP) cv.x[i] = Math.min(cv.x[i + 1] - BD_GAP, Math.max(cv.x[i - 1] + BD_GAP, to.x));
+    if (to.w !== undefined && finite(to.w)) cv.w[i] = Math.min(10, Math.max(0.1, to.w));
+    const after = nbMeans(cv, BD.n), c = resample(s.c, BD.n), h = resample(s.h, BD.n), target = which === 'c' ? c : h;
+    for (let k = 0; k < BD.n; k++) target[k] = Math.max(lo / 4, target[k] + after[k] - before[k]);
     const moved = bdWrite(c, h);
     bdSig = bdSignature();
+    bdKeepCurves();
     bdShown = 'drawn';
     if (moved.length) bdMsg = 'For the strips to reach a beam: ' + moved.join('; ') + '.' + bdWhy(moved);
     bdCommit();
@@ -5170,7 +5304,7 @@ const results = (function () {
     if (finite(d.twist) && entryOf('twist')) setup.twist = d.twist;
     const moved = bdWrite(d.c, d.h, before);
     if (before.twist !== setup.twist) moved.push('<code>twist</code> ' + esc(String(before.twist)) + ' → ' + esc(String(setup.twist)));
-    bdCp = null;
+    bdUseCurves(d.id ? null : d.curves);
     bdShown = d.id ? 'preset:' + d.id : 'saved:' + d.name;
     bdMsg = '<b>' + esc(label) + '</b> applied: the thickness' + (entryOf('chord') ? ' and the chord' : '') + ' of 32 strips' + (moved.length ? '; ' + moved.join('; ') : '') + '.' + bdWhy(moved);
     bdCommit();
@@ -5189,11 +5323,40 @@ const results = (function () {
     const input = byId('bd-name'), name = (input.value || '').trim().slice(0, 40);
     if (!name) { bdMsg = 'Name the blade to save it.'; bdDraw(); input.focus(); return; }
     const s = setupStrips(), list = bdSaved().filter(x => x.name !== name);
-    list.unshift({ name, c: resample(s.c, BD.n).map(round6), h: resample(s.h, BD.n).map(round6), twist: finite(setup.twist) ? setup.twist : -8, saved: new Date().toISOString().slice(0, 10) });
+    list.unshift({ name, c: resample(s.c, BD.n).map(round6), h: resample(s.h, BD.n).map(round6), twist: finite(setup.twist) ? setup.twist : -8, saved: new Date().toISOString().slice(0, 10), curves: clone(bdPoints()) });
     bdMsg = bdKeep(list.slice(0, 24)) ? '<b>' + esc(name) + '</b> is saved in this browser, beside the presets.' : 'This browser keeps nothing for this page (its storage is unavailable), so the blade is not saved.';
     if (bdMsg.startsWith('<b>')) bdShown = 'saved:' + name;
     input.value = '';
     bdDraw();
+  }
+  // the curves in their form in JSON, a point a line
+  function bdJsonText(cp) {
+    const f = cv => { const o = nbForm(cv, BD.root, BD.span); return '{\n  "knots": ' + JSON.stringify(o.knots) + ',\n  "points": [' + o.points.map(q => JSON.stringify(q)).join(',\n             ') + '],\n  "weights": ' + JSON.stringify(o.weights) + '\n }'; };
+    return '{\n "degree": ' + cp.c.p + ',\n "chord": ' + f(cp.c) + ',\n "thickness": ' + f(cp.h) + '\n}';
+  }
+  // curves pasted in their form in JSON: the strips become their means, as a preset's strips replace the blade's
+  function bdImport() {
+    const ta = byId('bd-json'), note = byId('bd-json-note');
+    let cs;
+    try {
+      if (!entryOf('chord')) throw new Error(BD_WAIT);
+      const o = JSON.parse(ta.value), p = o && o.degree;
+      if (!Number.isInteger(p) || p < 1 || p > 3) throw new Error('the degree is 1, 2 or 3');
+      cs = { c: nbRead(o.chord, p, 'chord', BD.root, BD.tip, 0.02, 0.5), h: nbRead(o.thickness, p, 'thickness', BD.root, BD.tip, 0.002, 0.08) };
+      if (cs.c.x.length !== cs.h.x.length) throw new Error('the two curves have the same count of points');
+    } catch (e) {
+      ta.setAttribute('aria-invalid', 'true');
+      note.textContent = 'Not used: ' + (e instanceof SyntaxError ? 'the text is not JSON (' + e.message + ')' : e.message) + '.';
+      return;
+    }
+    ta.removeAttribute('aria-invalid');
+    const before = clone(setup), moved = bdWrite(nbMeans(cs.c, BD.n), nbMeans(cs.h, BD.n), before);
+    bdFocus = null;
+    bdUseCurves(cs);
+    bdShown = 'drawn';
+    note.textContent = 'Used: the strips are the means of these curves.';
+    bdMsg = 'The NURBS curves of degree ' + cs.c.p + ' with ' + cs.c.x.length + ' points are applied: the strips are their means' + (moved.length ? '; ' + moved.join('; ') : '') + '.' + bdWhy(moved);
+    bdCommit();
   }
   // which blades receive the strips, in words: the program's rule for each model and each kind of laws
   function bdFollowers() {
@@ -5244,7 +5407,7 @@ const results = (function () {
   function designerRow() {
     return '<div class="bd" id="bd" role="group" aria-labelledby="bd-title">' +
       '<h3 id="bd-title">The blade: its chord and thickness along the span</h3>' +
-      '<p class="bd-lead">Start from a preset, or drag a control point to shape the blade. The program reads a beam\'s chord and thickness strip by strip, over 32 equal strips from the root at 0.44 m to the tip at 2.0 m; the curve of the control points sets those strips, and the strips are what the run receives. A blade saved here stays in this browser, beside the presets.</p>' +
+      '<p class="bd-lead">Start from a preset, or shape the blade by its control points. The program reads a beam\'s chord and thickness strip by strip, over 32 equal strips from the root at 0.44 m to the tip at 2.0 m. Each of the two is drawn here as a NURBS curve: drag a point up or down to change its value, along the span to move it, and raise its weight to pull the curve toward it. The strips follow the curve, and the strips are what the run receives. A blade saved here stays in this browser with its curves, beside the presets.</p>' +
       '<div class="bd-lib">' +
         '<span class="bd-k">Presets</span><div class="bd-chips" role="group" aria-label="Preset blades">' + BD_PRESETS.map(p => '<button type="button" data-bd-preset="' + p.id + '" aria-pressed="false">' + esc(p.name) + '</button>').join('') + '</div>' +
         '<span class="bd-k">Saved in this browser</span><div class="bd-chips" id="bd-saved" role="group" aria-label="Blades saved in this browser"></div>' +
@@ -5252,48 +5415,60 @@ const results = (function () {
       '</div>' +
       '<p class="bd-note" id="bd-note"></p>' +
       '<figure class="sch bd-fig"><div class="frame">' +
-        '<svg id="bd-chord" viewBox="0 0 720 250" role="group" aria-label="The blade viewed from above, the root at the left and the tip at the right: the chord of each strip shaded, the curve of the control points, and the chord of HART-II dashed. Drag a control point up or down, or focus it and press the arrow keys.">' +
+        '<svg id="bd-chord" viewBox="0 0 720 250" role="group" aria-label="The blade viewed from above, the root at the left and the tip at the right: the chord of each strip shaded, the curve of the control points, and the chord of HART-II dashed. Drag a control point, or focus it: the up and down arrows change its value, the left and right arrows move it along the span, and Page Up and Page Down change its weight.">' +
           '<g class="bd-axes"></g><g class="bd-bounds"></g><path class="bd-ref"/><path class="bd-planform"/><path class="bd-curve"/><polyline class="bd-poly"/><g class="bd-handles" data-bd-which="c"></g><text class="lbl bd-off" x="380" y="16" text-anchor="middle"></text></svg>' +
-        '<svg id="bd-thick" viewBox="0 0 720 200" role="group" aria-label="The thickness of each strip from the root to the tip, the curve of the control points, and the program\'s default thickness dashed. Drag a control point up or down, or focus it and press the arrow keys.">' +
+        '<svg id="bd-thick" viewBox="0 0 720 200" role="group" aria-label="The thickness of each strip from the root to the tip, the curve of the control points, and the program\'s default thickness dashed. Drag a control point, or focus it: the up and down arrows change its value, the left and right arrows move it along the span, and Page Up and Page Down change its weight.">' +
           '<g class="bd-axes"></g><g class="bd-bounds"></g><path class="bd-ref"/><path class="bd-planform"/><path class="bd-curve"/><polyline class="bd-poly"/><g class="bd-handles" data-bd-which="h"></g></svg>' +
-      '</div><figcaption><b>The blade designer.</b> Above, the blade viewed from above, the root at the left: the shaded strips are the chords the run receives, the line is the curve of the control points (amber), and the dashed rectangle is the 121 mm chord of HART-II. Below, the thickness of each strip, with the program\'s default of 20 mm dashed. Moving a point adds its B-spline, averaged over each strip, to the strips.</figcaption></figure>' +
-      '<div class="bd-tools"><span>Control points</span><button type="button" data-bd-m="-1" aria-label="fewer control points">−</button><b id="bd-m"></b><button type="button" data-bd-m="1" aria-label="more control points">+</button><span class="bd-readout" id="bd-readout" aria-live="polite"></span></div>' +
+      '</div><figcaption><b>The blade designer.</b> Above, the blade viewed from above, the root at the left: the shaded strips are the chords the run receives, the line is the curve of the control points (amber), and the dashed rectangle is the 121 mm chord of HART-II. Below, the thickness of each strip, with the program\'s default of 20 mm dashed. Moving a point, or changing its weight, adds the change of the curve\'s mean over each strip to the strips; a weight other than 1 is printed beside its point, and with Shift pressed while dragging, a point moves up and down alone.</figcaption></figure>' +
+      '<div class="bd-tools"><span>Control points</span><button type="button" data-bd-m="-1" aria-label="fewer control points">−</button><b id="bd-m"></b><button type="button" data-bd-m="1" aria-label="more control points">+</button>' +
+        '<span>Degree</span><span class="bd-seg" role="group" aria-label="the degree of the curves">' + [1, 2, 3].map(p => '<button type="button" data-bd-p="' + p + '" aria-pressed="false">' + p + '</button>').join('') + '</span>' +
+        '<label for="bd-weight">Weight</label><input type="number" id="bd-weight" step="0.1" min="0.1" max="10" disabled aria-describedby="bd-readout">' +
+        '<span class="bd-readout" id="bd-readout" aria-live="polite"></span></div>' +
       '<p class="bd-status" id="bd-status" aria-live="polite"></p>' +
       '<p class="bd-who" id="bd-who"></p>' +
       '<div class="bd-ledger-h"><b>The blade in numbers</b> <span class="bd-badge">browser preview</span></div>' +
       '<div class="bd-ledger" id="bd-ledger"></div>' +
       '<p class="bd-small" id="bd-aero-note"></p>' +
       '<details class="bd-table"><summary>The strips sent, root to tip</summary><div class="scroll" id="bd-strips"></div></details>' +
+      '<details class="bd-table bd-nurbs"><summary>The curves as NURBS</summary><p class="bd-small">Each curve in its form in JSON: its degree, its clamped knots, its control points as the radius r and the value, both in m, and the weight of each point. Copy it to keep the curves, or paste curves of the same form, from a CAD model for example, and use them: the strips become their means. The two curves share a degree, 1 to 3, and a count of points, 3 to 12; the first point of each lies at the root, ' + BD.root + ' m, and the last at the tip, ' + BD.tip + ' m.</p>' +
+      '<textarea id="bd-json" rows="14" spellcheck="false" aria-label="The curves as NURBS, in JSON" aria-describedby="bd-json-note"></textarea>' +
+      '<div class="bd-save"><button type="button" data-bd-json>Use these curves</button><button type="button" data-bd-json-reset>Show the current curves</button></div><p class="bd-small" id="bd-json-note" aria-live="polite"></p></details>' +
       '<p class="reason" id="bd-reason" hidden></p>' +
     '</div>';
   }
   // the scale of each drawing, frozen while a point is dragged so that the drawing does not move under the pointer
   function bdScales(s, cp) {
     if (bdActive && bdScale) return bdScale;
-    const cmax = Math.max(0.24, 1.12 * Math.max(...s.c, ...cp.c)), hmax = Math.max(0.03, 1.15 * Math.max(...s.h, ...cp.h));
+    const cmax = Math.max(0.24, 1.12 * Math.max(...s.c, ...cp.c.y)), hmax = Math.max(0.03, 1.15 * Math.max(...s.h, ...cp.h.y));
     bdScale = { kc: 2 * BDC.half / (Math.ceil(cmax / 0.04) * 0.04), kh: (BDH.base - BDH.top) / (Math.ceil(hmax / 0.01) * 0.01) };
     return bdScale;
   }
-  function bdHandles(holder, which, cp, xs, ys, label) {
-    if (holder.children.length !== 2 * cp.length) {
-      holder.innerHTML = cp.map((v, i) => '<circle class="bd-hit" r="15" tabindex="0" role="slider" data-i="' + i + '"/><circle class="bd-handle" r="6"/>').join('');
+  function bdHandles(holder, which, cv, xs, ys, label) {
+    const m = cv.y.length;
+    if (holder.children.length !== 3 * m) {
+      holder.innerHTML = cv.y.map((v, i) => '<circle class="bd-hit" r="15" tabindex="0" role="slider" data-i="' + i + '"/><circle class="bd-handle" r="6"/><text class="bd-w"></text>').join('');
     }
-    cp.forEach((v, i) => {
-      const hit = holder.children[2 * i], dot = holder.children[2 * i + 1], x = xs[i].toFixed(1), y = ys[i].toFixed(1);
+    cv.y.forEach((v, i) => {
+      const hit = holder.children[3 * i], dot = holder.children[3 * i + 1], wt = holder.children[3 * i + 2], x = xs[i].toFixed(1), y = ys[i].toFixed(1);
+      const end = i === 0 || i === m - 1, w = cv.w[i], r = BD.root + cv.x[i] * BD.span;
       [hit, dot].forEach(el => { el.setAttribute('cx', x); el.setAttribute('cy', y); });
       dot.classList.toggle('active', !!bdActive && bdActive.which === which && bdActive.i === i);
-      hit.setAttribute('aria-label', label + ', control point ' + (i + 1) + ' of ' + cp.length);
+      hit.classList.toggle('bd-free', !end);
+      wt.setAttribute('x', (xs[i] + 9).toFixed(1));
+      wt.setAttribute('y', (ys[i] - 9).toFixed(1));
+      wt.textContent = Math.abs(w - 1) > 1e-9 ? 'w ' + sig(w, 3) : '';
+      hit.setAttribute('aria-label', label + ', control point ' + (i + 1) + ' of ' + m + (i === 0 ? ', at the root' : i === m - 1 ? ', at the tip' : ''));
       hit.setAttribute('aria-valuenow', mm(v));
-      hit.setAttribute('aria-valuetext', mm(v) + ' mm');
+      hit.setAttribute('aria-valuetext', mm(v) + ' mm at r = ' + r.toFixed(3) + ' m, weight ' + sig(w, 3));
     });
   }
   function bdDraw() {
     const root = byId('bd');
     if (!root) return;
-    const s = setupStrips(), cp = bdPoints(), sc = bdScales(s, cp), hasChord = !!entryOf('chord'), gx = bsGreville(bdM);
-    const xs = gx.map(u => bdX(BD.root + u * BD.span)), L = (BDR - BDL) / s.n, X = k => (BDL + L * k).toFixed(1);
+    const s = setupStrips(), cp = bdPoints(), sc = bdScales(s, cp), hasChord = !!entryOf('chord');
+    const xsOf = cv => cv.x.map(f => bdX(BD.root + f * BD.span)), xc = xsOf(cp.c), xh = xsOf(cp.h), L = (BDR - BDL) / s.n, X = k => (BDL + L * k).toFixed(1);
     const yc = v => BDC.y0 - v / 2 * sc.kc, yc2 = v => BDC.y0 + v / 2 * sc.kc, yh = v => BDH.base - v * sc.kh;
-    const sample = cpv => Array.from({ length: 161 }, (_, i) => [BDL + (BDR - BDL) * i / 160, bsValue(cpv, i / 160)]);
+    const sample = cv => Array.from({ length: 161 }, (_, i) => { const P = nbAt(cv, i / 160); return [bdX(BD.root + P.x * BD.span), P.y]; });
     // the chord: the strips as received, the curve, the points
     const svgC = byId('bd-chord'), svgH = byId('bd-thick');
     let ax = '<line class="bd-axis" x1="' + BDL + '" x2="' + BDR + '" y1="' + BDC.y0 + '" y2="' + BDC.y0 + '" stroke-dasharray="2 4"/>';
@@ -5309,10 +5484,10 @@ const results = (function () {
     svgC.querySelector('.bd-planform').setAttribute('d', top + bot + 'Z');
     const cc = sample(cp.c);
     svgC.querySelector('.bd-curve').setAttribute('d', hasChord ? 'M' + cc.map(([x, v]) => x.toFixed(1) + ',' + yc(v).toFixed(1)).join('L') + 'M' + cc.map(([x, v]) => x.toFixed(1) + ',' + yc2(v).toFixed(1)).join('L') : '');
-    svgC.querySelector('.bd-poly').setAttribute('points', hasChord ? cp.c.map((v, i) => xs[i].toFixed(1) + ',' + yc(v).toFixed(1)).join(' ') : '');
+    svgC.querySelector('.bd-poly').setAttribute('points', hasChord ? cp.c.y.map((v, i) => xc[i].toFixed(1) + ',' + yc(v).toFixed(1)).join(' ') : '');
     const hc = svgC.querySelector('.bd-handles');
     hc.style.display = hasChord ? '' : 'none';
-    if (hasChord) bdHandles(hc, 'c', cp.c, xs, cp.c.map(yc), 'chord');
+    if (hasChord) bdHandles(hc, 'c', cp.c, xc, cp.c.y.map(yc), 'chord');
     svgC.querySelector('.bd-off').textContent = hasChord ? '' : 'The installed program fixes the chord at 121 mm; it is shaped here once the program declares the entry chord.';
     let bc = '';
     const ch = entryOf('chords');
@@ -5330,8 +5505,8 @@ const results = (function () {
     svgH.querySelector('.bd-planform').setAttribute('d', area + 'V' + BDH.base + 'Z');
     const hh = sample(cp.h);
     svgH.querySelector('.bd-curve').setAttribute('d', 'M' + hh.map(([x, v]) => x.toFixed(1) + ',' + yh(v).toFixed(1)).join('L'));
-    svgH.querySelector('.bd-poly').setAttribute('points', cp.h.map((v, i) => xs[i].toFixed(1) + ',' + yh(v).toFixed(1)).join(' '));
-    bdHandles(svgH.querySelector('.bd-handles'), 'h', cp.h, xs, cp.h.map(yh), 'thickness');
+    svgH.querySelector('.bd-poly').setAttribute('points', cp.h.y.map((v, i) => xh[i].toFixed(1) + ',' + yh(v).toFixed(1)).join(' '));
+    bdHandles(svgH.querySelector('.bd-handles'), 'h', cp.h, xh, cp.h.y.map(yh), 'thickness');
     let bh = '';
     if (optimizing() && setup.strips > 0) [[setup.least_thickness, 'least_thickness'], [setup.greatest_thickness, 'greatest_thickness']].forEach(([v, t]) => { if (finite(v)) bh += '<line class="bound" x1="' + BDL + '" x2="' + BDR + '" y1="' + yh(v).toFixed(1) + '" y2="' + yh(v).toFixed(1) + '"/><text x="' + BDR + '" y="' + (yh(v) - 4).toFixed(1) + '" text-anchor="end">' + t + ' ' + mm(v) + ' mm</text>'; });
     svgH.querySelector('.bd-bounds').innerHTML = bh;
@@ -5339,6 +5514,12 @@ const results = (function () {
     byId('bd-m').textContent = bdM;
     root.querySelector('[data-bd-m="-1"]').disabled = bdM <= 3;
     root.querySelector('[data-bd-m="1"]').disabled = bdM >= 12;
+    root.querySelectorAll('[data-bd-p]').forEach(b => { const p = +b.dataset.bdP; b.setAttribute('aria-pressed', String(p === bdDeg())); b.disabled = p > bdM - 1; });
+    const wIn = byId('bd-weight'), fcv = bdFocus && cp[bdFocus.which] && bdFocus.i < cp[bdFocus.which].x.length ? cp[bdFocus.which] : null;
+    wIn.disabled = !fcv;
+    if (!fcv) wIn.value = ''; else if (document.activeElement !== wIn) wIn.value = String(+fcv.w[bdFocus.i].toFixed(4));
+    const ta = byId('bd-json');
+    if (ta && !bdJsonDirty && document.activeElement !== ta) ta.value = bdJsonText(cp);
     root.querySelectorAll('[data-bd-preset]').forEach(b => {
       const p = BD_PRESETS.find(x => x.id === b.dataset.bdPreset), off = !bdReceivable(p.c);
       b.setAttribute('aria-pressed', String(bdShown === 'preset:' + p.id));
@@ -5391,8 +5572,11 @@ const results = (function () {
     else if (!bdActive) byId('bd-readout').textContent = bdM + ' control points; ' + s.n + (s.n === 1 ? ' strip' : ' strips') + ' sent';
   }
   function bdReadout(which, i) {
-    const cp = bdPoints(), u = bsGreville(bdM)[i];
-    byId('bd-readout').textContent = (which === 'c' ? 'chord' : 'thickness') + ' point ' + (i + 1) + ' of ' + bdM + ' at r = ' + (BD.root + u * BD.span).toFixed(3) + ' m: ' + mm(cp[which][i]) + ' mm';
+    const cv = bdPoints()[which];
+    if (!cv || i >= cv.x.length) return;
+    byId('bd-readout').textContent = (which === 'c' ? 'chord' : 'thickness') + ' point ' + (i + 1) + ' of ' + cv.x.length + ' at r = ' + (BD.root + cv.x[i] * BD.span).toFixed(3) + ' m: ' + mm(cv.y[i]) + ' mm, weight ' + sig(cv.w[i], 3);
+    const wIn = byId('bd-weight');
+    if (wIn && document.activeElement !== wIn) { wIn.disabled = false; wIn.value = String(+cv.w[i].toFixed(4)); }
   }
   // the events of the designer, attached once each time build() draws it
   function bdMount() {
@@ -5416,11 +5600,30 @@ const results = (function () {
       else if (t.dataset.bdM) {
         bdM = Math.min(12, Math.max(3, bdM + +t.dataset.bdM));
         try { localStorage.setItem(KEY + '-blade-points', String(bdM)); } catch (e) { /* storage unavailable */ }
-        bdCp = null; bdFocus = null;
+        bdFocus = null; bdJsonDirty = false;
+        bdReset();
+        bdMsg = 'The curves are fitted again to the strips with ' + bdM + ' points of degree ' + bdDeg() + ', each at its Greville abscissa with weight 1.';
         bdDraw();
       }
+      else if (t.dataset.bdP) {
+        bdP = +t.dataset.bdP;
+        try { localStorage.setItem(KEY + '-blade-degree', String(bdP)); } catch (e) { /* storage unavailable */ }
+        bdFocus = null; bdJsonDirty = false;
+        bdReset();
+        bdMsg = 'The curves are fitted again to the strips with degree ' + bdDeg() + ', each point at its Greville abscissa with weight 1.';
+        bdDraw();
+      }
+      else if (t.hasAttribute('data-bd-json')) bdImport();
+      else if (t.hasAttribute('data-bd-json-reset')) { bdJsonDirty = false; byId('bd-json').removeAttribute('aria-invalid'); byId('bd-json-note').textContent = ''; bdDraw(); }
     });
     byId('bd-name').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); bdSave(); } });
+    byId('bd-json').addEventListener('input', () => { bdJsonDirty = true; });
+    byId('bd-weight').addEventListener('input', ev => {
+      const v = Number(ev.target.value);
+      if (!bdFocus || !(finite(v) && v > 0)) return;
+      bdShift(bdFocus.which, bdFocus.i, { w: v });
+      bdReadout(bdFocus.which, bdFocus.i);
+    });
     // the strips typed one by one: the strips are the setup's, and the points are fitted to them again
     byId('bd-strips').addEventListener('input', ev => {
       const inp = ev.target;
@@ -5430,7 +5633,7 @@ const results = (function () {
       const s = setupStrips(), c = resample(s.c, BD.n), h = resample(s.h, BD.n);
       (inp.dataset.bdQ === 'c' ? c : h)[k] = v;
       const moved = bdWrite(c, h);
-      bdCp = null; bdShown = 'drawn';
+      bdShown = 'drawn';
       bdMsg = moved.length ? 'For the strips to reach a beam: ' + moved.join('; ') + '.' : '';
       bdCommit();
     });
@@ -5442,10 +5645,18 @@ const results = (function () {
         const y = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(m.inverse()).y, sc = bdScale;
         return which === 'c' ? 2 * (BDC.y0 - y) / sc.kc : (BDH.base - y) / sc.kh;
       };
+      // the span fraction under the pointer
+      const fracAt = ev => {
+        const m = svg.getScreenCTM();
+        if (!m) return undefined;
+        return (new DOMPoint(ev.clientX, ev.clientY).matrixTransform(m.inverse()).x - BDL) / (BDR - BDL);
+      };
       svg.addEventListener('pointerdown', ev => {
         const hit = ev.target.closest('.bd-hit');
         if (!hit || !svg.contains(hit)) return;
-        bdActive = { which, i: +hit.dataset.i, id: ev.pointerId };
+        // the offset of the pointer from the point, so that the point does not jump to the pointer
+        const cv0 = bdPoints()[which], i0 = +hit.dataset.i, v0 = valueAt(ev), f0 = fracAt(ev);
+        bdActive = { which, i: i0, id: ev.pointerId, dy: v0 === null ? 0 : v0 - cv0.y[i0], dx: f0 === undefined ? 0 : f0 - cv0.x[i0] };
         bdFocus = { which, i: bdActive.i };
         try { hit.setPointerCapture(ev.pointerId); } catch (e) { /* the moves over the drawing still reach it */ }
         hit.focus({ preventScroll: true });
@@ -5457,7 +5668,8 @@ const results = (function () {
         if (!bdActive || bdActive.which !== which || ev.pointerId !== bdActive.id) return;
         const v = valueAt(ev);
         if (v === null) return;
-        bdMove(which, bdActive.i, v);
+        const f = fracAt(ev);
+        bdShift(which, bdActive.i, ev.shiftKey || f === undefined ? { y: v - bdActive.dy } : { y: v - bdActive.dy, x: f - bdActive.dx });
         bdReadout(which, bdActive.i);
       });
       const release = ev => { if (bdActive && bdActive.which === which && ev.pointerId === bdActive.id) { bdActive = null; bdScale = null; bdDraw(); } };
@@ -5467,11 +5679,12 @@ const results = (function () {
       svg.addEventListener('keydown', ev => {
         const hit = ev.target.closest('.bd-hit');
         if (!hit) return;
-        const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[ev.key];
-        if (!step) return;
+        const i = +hit.dataset.i, cv = bdPoints()[which], big = ev.shiftKey ? 5 : 1, dy = (which === 'c' ? 0.001 : 0.0005) * big;
+        const act = { ArrowUp: { y: cv.y[i] + dy }, ArrowDown: { y: cv.y[i] - dy }, ArrowRight: { x: cv.x[i] + 0.005 * big }, ArrowLeft: { x: cv.x[i] - 0.005 * big },
+          PageUp: { w: cv.w[i] * 1.25 }, PageDown: { w: cv.w[i] / 1.25 } }[ev.key];
+        if (!act) return;
         ev.preventDefault();
-        const i = +hit.dataset.i, d = (which === 'c' ? 0.001 : 0.0005) * (ev.shiftKey ? 5 : 1);
-        bdMove(which, i, bdPoints()[which][i] + step * d);
+        bdShift(which, i, act);
         bdFocus = { which, i };
         bdReadout(which, i);
         const again = svg.querySelectorAll('.bd-hit')[i];

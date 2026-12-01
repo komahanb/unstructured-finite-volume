@@ -184,6 +184,13 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   them. `python3 -I build_page_v46.py <v45 page> <out page>`. Published as version 55 (1796104965-c1e7), after an
   interim version 54 of the same build with three speeds; inside the service's wrapper, the published page is
   telemetry/pages/rotorcraft_dynamics.html at the commit of that version.
+- build_page_v47.py: version 47 from version 55's read-back (v46). The blade designer's curves become NURBS
+  (designer_nurbs_core.js): a degree of 1 to 3, a weight for each point, points movable along the span, and a form
+  in JSON to paste or copy. check_nurbs_core.js checks the core: with unit weights at the Greville abscissae it
+  reproduces the B-spline of version 46 within 5.55e-15, its rational curves agree with a trapezoid rule and central
+  differences, and the quarter circle is exact. `node check_nurbs_core.js`;
+  `python3 -I build_page_v47.py <v46 page> <out page>`. Published as version 56 (1796105311-be26); inside the
+  service's wrapper, the published page is telemetry/pages/rotorcraft_dynamics.html at the commit of that version.
 
 ## Old names
 

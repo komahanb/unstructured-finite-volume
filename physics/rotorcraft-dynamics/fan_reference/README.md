@@ -8,7 +8,9 @@ src/. This directory contains the evidence behind the fan plot on the Verificati
 of commit aa7592a, J = R(phi) J0 R(phi)^T, which turns the moments of inertia of a beam's section with its twist; the
 independent models that check those frequencies; and the scripts that build the page. Made in the session's scratchpad
 and committed on 2026-11-30. Run every script with python3 -I from any directory. The scripts were renamed on
-2026-11-30 so that each name states what the script does; the section Old names maps the earlier names.
+2026-11-30 so that each name states what the script does; the section Old names maps the earlier names. The strip is
+clamped at the shaft, which the program admits up to commit 968c601; later commits clamp every blade at its cap's
+outer face (setups/, under Data).
 
 ## Results
 
@@ -186,7 +188,9 @@ The pages up to version 43 and the commits before the renaming use the old names
 
 ## Data
 
-- setups/: the setups of the sweep.
+- setups/: the setups of the sweep. Each clamps the strip at the shaft (root = 0), as DYMORE's strip is clamped.
+  The program of commit 968c601 is the last that admits them: from the next commit on, every blade is clamped at its
+  cap's outer face, 0.44 m, as on HART-II's hub, and a root of 0 is refused.
 - runs_fix/: for each of the twelve closure runs (r01 to r12), r10_fine (65 span points) and the two hover
   regressions (regress, regress2), its setup, bodies and time, and the plain log of each regression. The records
   are not stored. Any commit from aa7592a to de39778, built (the library and the rotor's sources are unchanged in

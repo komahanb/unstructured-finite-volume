@@ -152,7 +152,7 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   (program_setup_2026-11-30_174051.json).
   `python3 -I build_page_v44.py <live.html> <checks_v44.json> <check_generated_kinetic_energy.json> <out.html>`. Its
   sources are verify_panel_v44.html and verify_v44.js, with verify_v43.css; version 43's are left for build_page_v43.py.
-  Published as version 51 (1796081570-1ce5); inside the service's wrapper, the published page is
+  Published as version 52 (1796083344-a67a); inside the service's wrapper, the published page is
   telemetry/pages/rotorcraft_dynamics.html at the commit of that version.
 
 ## Old names

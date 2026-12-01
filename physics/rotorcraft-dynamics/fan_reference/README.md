@@ -191,6 +191,18 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   differences, and the quarter circle is exact. `node check_nurbs_core.js`;
   `python3 -I build_page_v47.py <v46 page> <out page>`. Published as version 56 (1796105311-be26); inside the
   service's wrapper, the published page is telemetry/pages/rotorcraft_dynamics.html at the commit of that version.
+- build_page_v48.py: version 48 from version 56's read-back (v47). The designer gains the section, a browser preview
+  (section_core.js, designer_section.js): a solid section between two NURBS curves along the chord, scaled to each
+  strip's chord and greatest thickness, with its area, centroid, second moments and Saint-Venant's torsion constant
+  from the warping on linear triangles, by Richardson's extrapolation from meshes of 48 by 8 and 96 by 16. Its
+  presets are the program's rectangle, an exact ellipse, NACA 0012 and NACA 23012 (section_presets.json, fitted by
+  `node fit_sections.js <directory> [more]`, which writes the fit of NACA 0012, 12 points a side, and with more that
+  of NACA 23012, 16 points a side; the presets are those fits rounded to seven decimals). `node check_section_core.js`
+  checks the rectangle against Saint-Venant's series and the ellipse against its closed forms. A run still receives
+  the rectangle, whose torsion constant the program takes as (1 - 0.63 t/c) c t^3/3 under the written laws and as the
+  thin strip's c t^3/3 under the generated laws. `python3 -I build_page_v48.py <v47 page> <out page>`. Published as
+  version 57 (1796105472-0a1a); inside the service's wrapper, the published page is
+  telemetry/pages/rotorcraft_dynamics.html at the commit of that version.
 
 ## Old names
 

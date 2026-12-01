@@ -1,0 +1,47 @@
+<section role="tabpanel" id="panel-fan" aria-labelledby="tab-fan" class="view" hidden>
+<p class="fs-kicker">Natural frequencies · rotating blade · one run a rotor speed</p>
+<h2 class="section-title">The fan plot of a blade</h2>
+<p class="fs-lede">The fan plot shows how the natural frequencies of a blade change with the rotor speed. This tab runs the program once for each speed, rings the blade with a small kick, and reads the blade's natural frequencies from that ringing. It opens on a recorded sweep of a blade with the HART-II planform, clamped at its cap's outer face.</p>
+
+<div class="seg fs-views" id="fs-views" role="group" aria-label="The sweep shown" hidden><button type="button" id="fs-view-recorded" aria-pressed="true">Recorded sweep</button><button type="button" id="fs-view-sweep" aria-pressed="false">Your sweep</button></div>
+<figure class="wide" id="fs-fig">
+<p class="fig-title" id="fs-title"></p>
+<div class="frame"><div class="plot"></div></div>
+<figcaption id="fs-caption"></figcaption>
+</figure>
+<details class="tbl" id="fs-table"><summary>Table of the numbers</summary><div class="scroll"><table></table></div></details>
+
+<h3 class="fs-h">Run a sweep</h3>
+<p class="body">A sweep is one run of the program at each speed. Every run is a hover of the rotor with the blade at 0° flexible and the other three rigid; the blade starts at its equilibrium in the turning cap with a small rate, the kick, and rings. The connector's service then identifies the blade's linear law about that equilibrium from the ringing and returns its natural frequencies. The service runs one program at a time, so the runs go in turn; the sweep is remembered in this browser and can be continued after the page is closed.</p>
+<div class="fields fs-fields">
+<div class="lab">The speeds<span class="entry">Ω/Ω_ref, Ω_ref = 109.12 rad/s</span></div>
+<div class="ctl"><input type="text" data-fs="speeds" aria-label="The speeds as fractions of the reference speed" spellcheck="false"><p class="hint">Fractions of HART-II's speed, separated by commas. The default is the benchmark's twelve speeds.</p></div>
+<div class="lab">The blade</div>
+<div class="ctl"><label><input type="radio" name="fs-blade" data-fs="blade" value="uniform"> uniform, from the fields below</label><label><input type="radio" name="fs-blade" data-fs="blade" value="setup"> as in Set up, its strips from the blade designer</label><p class="hint" id="fs-blade-note"></p></div>
+<div class="lab">The root<span class="entry">root</span></div>
+<div class="ctl"><span class="note">0.44 m, the caps' outer face, where each blade is clamped: fixed by the hub</span></div>
+<div class="lab">The tip<span class="entry">tip</span></div>
+<div class="ctl"><input type="number" class="fs-uniform" data-fs="tip" step="0.01" min="0.45" aria-label="tip"><span class="unit">m</span></div>
+<div class="lab">The chord and the thickness<span class="entry">chord, thickness</span></div>
+<div class="ctl"><input type="number" class="fs-uniform short" data-fs="chord" step="0.001" min="0" aria-label="chord"><span class="unit">m by</span><input type="number" class="fs-uniform short" data-fs="thickness" step="0.001" min="0" aria-label="thickness"><span class="unit">m, a solid rectangle</span></div>
+<div class="lab">The material<span class="entry">density, modulus, poisson</span></div>
+<div class="ctl"><input type="number" class="fs-uniform short" data-fs="density" step="10" min="0" aria-label="density"><span class="unit">kg/m³</span><input type="number" class="fs-uniform" data-fs="modulus" step="1e9" min="0" aria-label="Young's modulus"><span class="unit">Pa</span><input type="number" class="fs-uniform short" data-fs="poisson" step="0.01" min="-1" max="0.5" aria-label="Poisson's ratio"></div>
+<div class="lab">The laws and the mesh<span class="entry">laws, method_0, span_points</span></div>
+<div class="ctl"><select class="fs-uniform" data-fs="laws" aria-label="laws"><option value="generated">generated</option><option value="written">written</option></select><select class="fs-uniform" data-fs="method" aria-label="method"><option value="isogeometric">isogeometric</option><option value="finite_element">finite_element</option></select><input type="number" class="fs-uniform short" data-fs="span_points" step="1" min="2" aria-label="span points"><span class="unit">span points</span></div>
+<div class="lab">The march<span class="entry">intervals</span></div>
+<div class="ctl"><span class="unit">a step of</span><input type="number" data-fs="step" step="1e-5" min="0" aria-label="step"><span class="unit">s and at least</span><input type="number" class="short" data-fs="least" step="1" min="2" aria-label="least instants"><span class="unit">instants a run</span><p class="hint">bdf(2) at each speed, the steps of a revolution nearest the step and the revolutions that give the least instants: the benchmark's plan by default.</p></div>
+<div class="lab">The kick and gravity<span class="entry">kick, gravity</span></div>
+<div class="ctl"><input type="number" class="short" data-fs="kick" step="1e-5" min="0" aria-label="kick"><span class="unit">m/s, and</span><input type="number" class="short" data-fs="gravity" step="0.01" min="0" aria-label="gravity"><span class="unit">m/s² of gravity</span><p class="hint">1e-4 m/s rings within the linear range. Gravity is 0 by default, the turning blade alone, as the benchmarks state it.</p></div>
+</div>
+<div class="scroll"><table class="t fs-plan-t"><thead><tr><th class="n">Ω/Ω_ref</th><th class="n">Ω, rad/s</th><th class="n">revolutions</th><th class="n">steps a revolution</th><th class="n">instants</th><th class="n">estimate</th></tr></thead><tbody id="fs-plan"></tbody></table></div>
+<p class="fs-estimate" id="fs-estimate"></p>
+<p class="fs-why" id="fs-why" aria-live="polite"></p>
+<div class="runbar"><button type="button" class="btn" id="fs-run" disabled>Run the sweep</button><button type="button" class="btn quiet" id="fs-continue" hidden>Continue the sweep</button><button type="button" class="btn quiet" id="fs-stop" hidden>Stop</button><button type="button" class="btn quiet" id="fs-defaults">Defaults</button><progress id="fs-bar" hidden></progress><span id="fs-note" aria-live="polite"></span></div>
+
+<details class="fs-method">
+<summary>How the frequencies are read</summary>
+<p class="body">At every instant of a run the program writes the ringing blade's stored values and their first two rates, every digit, to <code>rotorcraft_ringing.jsonl</code>. About its equilibrium the blade's law is linear, <i>x</i>′ = <i>A x</i> + <i>b</i>, with <i>x</i> the values and their rates. The service fits <i>A</i> to the instants by least squares, on the subspace the ringing explores, and takes its eigenvalues: their imaginary parts are the natural frequencies of the blade's semi-discrete law, independent of the step of the march. Each mode is named by the motion that bears most of its kinetic energy (flap, lag, torsion or axial) and numbered within it. Each mode is also read from each half of the instants alone; the column halves of the table gives the larger distance of the two halves from the whole, a measure of how well the ringing determines the mode. The method is that of the Verification tab, Section 3.</p>
+<p class="body">The service, not the program, computes the eigenvalues: the framework's library has no eigenvalue solver, and the service reads the record with numpy (<code>extract_natural_frequencies.py</code>, the script of the Verification tab). The frequencies reach the page as <code>modes</code> in the results of each run.</p>
+<p class="body">These numbers are the program's natural frequencies for the blade as it is modelled. The section is the program's solid rectangle, so a blade of HART-II's planform has the frequencies of a solid strip of that size, not those of the HART-II blade, whose section and materials differ.</p>
+</details>
+</section>

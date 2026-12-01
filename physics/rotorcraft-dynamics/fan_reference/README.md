@@ -10,7 +10,9 @@ independent models that check those frequencies; and the scripts that build the 
 and committed on 2026-11-30. Run every script with python3 -I from any directory. The scripts were renamed on
 2026-11-30 so that each name states what the script does; the section Old names maps the earlier names. The strip is
 clamped at the shaft, which the program admits up to commit 968c601; later commits clamp every blade at its cap's
-outer face (setups/, under Data).
+outer face (setups/, under Data). Since version 46 the directory also contains the sources of the page's Fan plot tab
+and its recorded sweep, a blade of HART-II's planform clamped at its cap's outer face, with the model that checks
+that sweep.
 
 ## Results
 
@@ -76,6 +78,13 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   inertia.
 - dymore_torsion_model.py: the model of DYMORE's torsion terms, the strip's torsion with each speed term scaled (the
   trapeze effect by alpha, the propeller moment by beta), and the fit of alpha and beta to two frequencies.
+- hart_blade_model.py: the model of the program's terms for the blade of the Fan plot tab's recorded sweep, HART-II's
+  planform as a uniform beam of the program's default section (0.121 x 0.02 m) and material, clamped at its cap's
+  outer face, r = 0.44 m, to its tip at 2 m, under the generated laws. It is program_beam_model.py's beam with the
+  root moved out, the generated laws' torsion constant c t^3/3 and warping constant c^3 t^3/144, and the rotary terms
+  of the section turned by its slopes (968c601); it imports rotating_beam_model.py from its own directory.
+  `python3 -I hart_blade_model.py [fan_real_life.json]` prints each recorded frequency against it, without and with
+  the rotary terms, about 0.3 s a speed.
 
 ## Scripts
 
@@ -87,6 +96,10 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
 - assemble_fan_data.py: the data of the fan plot, the program's frequencies at the twelve speeds against DYMORE's ten
   (~/_git/tacs/examples/rotating_beam/dymore_freq.dat), each mode named by the independent models, with the models'
   branches.
+- assemble_real_fan.py: the recorded sweep of the Fan plot tab, fan_real_life.json, from runs_real_life.json and
+  setups_real_life.json (under Data): each speed's natural frequencies, the model of hart_blade_model.py on a grid of
+  speeds from 0 to 1.35 Omega_ref, the largest difference between the two, and the caption's sentences on the blade,
+  its torsion constant and the model. `OPENBLAS_NUM_THREADS=1 python3 -I assemble_real_fan.py [runs] [out]`.
 - draw_fan_figure.py: the fan plot and the two torsion modes term by term, as a PNG.
 - derive_energy_terms.py: every term of the strip's strain and kinetic energy that the structural calculus generates,
   carried out symbolically (sympy) on four placements of the section: the program's beam as it stood until commit
@@ -156,6 +169,21 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   sources are verify_panel_v44.html and verify_v44.js, with verify_v43.css; version 43's are left for build_page_v43.py.
   Published as version 52 (1796083344-a67a); inside the service's wrapper, the published page is
   telemetry/pages/rotorcraft_dynamics.html at the commit of that version.
+- build_page_v45.py: version 45 from version 52's read-back. The page's copy of the program's setup becomes the
+  program installed at 22:51:03 EST on 2026-11-30 (program_setup_2026-11-30_225103.json; commit 998632f, the root
+  fixed at the caps' outer face, 0.44 m), the Verification tab states that this program no longer runs the benchmark,
+  and the scene zooms by narrowing its field of view, so that a blade passing near the camera is not magnified into
+  a wedge. `python3 -I build_page_v45.py <live page> <out page>`. Published as version 53 (1796097765-07aa) with
+  commit ca9e53f.
+- build_page_v46.py: version 46 from version 53's read-back, the Fan plot tab. The tab sweeps the rotor speed through
+  the Rotorcraft connector, one run a speed, the blade at 0 degrees ringing from its equilibrium in the turning cap;
+  the connector's service fits the blade's linear law to the ringing record and returns its natural frequencies
+  (extract_natural_frequencies.py, `rotor.modes` of run_results), since the program has no eigen solver. Its sources
+  are fan_sweep_panel.html, fan_sweep.js and fan_sweep.css. It opens on the recorded sweep, fan_real_life.json, with
+  the frequencies of hart_blade_model.py dashed beneath it; every recorded frequency lies within 0.013 per cent of
+  them. `python3 -I build_page_v46.py <v45 page> <out page>`. Published as version 55 (1796104965-c1e7), after an
+  interim version 54 of the same build with three speeds; inside the service's wrapper, the published page is
+  telemetry/pages/rotorcraft_dynamics.html at the commit of that version.
 
 ## Old names
 
@@ -208,5 +236,10 @@ The pages up to version 43 and the commits before the renaming use the old names
   checks.txt, every check of that commit with its numbers; and checks/, the four checks of page v44 (r10, r10h, r10k,
   r10_fine) that run_reference_speed_checks_v43.sh ran with the binary installed at 17:40:51 EST, in the same form.
 - runs_fix.json and runs_local.json name the run directories here, so a rerun writes its records into them.
+- runs_real_life.json, setups_real_life.json: the Fan plot tab's recorded sweep, twelve runs of the program installed
+  at 22:51:03 EST through the Rotorcraft connector's service, 0.1 to 1.2 Omega_ref, from 2026-11-30 23:07 to
+  2026-12-01 01:01 EST: each run's id, state, time, instants and the modes the service returned, and each setup sent.
+  The records are not stored here; the service stores each run's under ~/rotor-service/runs/<id>. fan_real_life.json
+  is assembled from the two by assemble_real_fan.py.
 - Not stored: ref/, PNG copies of TACS's fan plots, whose originals are in
   ~/_git/tacs/examples/rotating_beam; describe/, the program's description of its entries.

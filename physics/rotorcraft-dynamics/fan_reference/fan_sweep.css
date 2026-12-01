@@ -1,0 +1,26 @@
+/* ---- the Fan plot tab: one measure for its text and its figure, as the Verification tab's ---- */
+#panel-fan { --tw: 52rem; }
+#panel-fan > *, #panel-fan details.fs-method > * { max-width: var(--tw); box-sizing: border-box; }
+#panel-fan figure.wide { width: 100%; max-width: var(--tw); margin-inline: 0; }
+#panel-fan .fs-kicker { font-family: var(--sans); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); margin: 18px 0 4px; text-align: left; }
+#panel-fan h2.section-title { padding-top: 6px; }
+#panel-fan .fs-lede { font-size: 1.08rem; line-height: 1.6; color: var(--ink-2); border-left: 3px solid var(--accent); padding: 2px 0 2px 16px; margin: 18px 0 22px; }
+#panel-fan .fs-h { font-family: var(--display); font-weight: 600; font-size: 22px; margin: 34px 0 8px; }
+#panel-fan .fs-views { margin: 4px 0 0; }
+#panel-fan .ch .mk.s4 { fill: var(--c4); }
+#panel-fan .fs-fields { margin-top: 10px; }
+#panel-fan .fs-plan-t { margin: 6px 0 4px; }
+#panel-fan .fs-estimate { font-family: var(--sans); font-size: 14px; color: var(--ink-2); margin: 4px 0; text-align: left; }
+#panel-fan .fs-why { font-family: var(--sans); font-size: 13.5px; color: var(--bad); margin: 4px 0; text-align: left; }
+#panel-fan .tip table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 4px; }
+#panel-fan .tip th, #panel-fan .tip td { padding: 1px 6px; text-align: right; font-weight: 400; }
+#panel-fan .tip th { color: var(--ink-2); }
+#panel-fan .tip td:first-child, #panel-fan .tip th:first-child { text-align: left; }
+#panel-fan details.fs-method { margin: 34px 0 10px; border-top: 1px solid var(--rule); padding-top: 12px; }
+#panel-fan details.fs-method > summary { font-family: var(--sans); font-weight: 600; font-size: 16px; cursor: pointer; color: var(--ink); }
+#panel-fan input:disabled, #panel-fan select:disabled { opacity: 0.5; }
+#panel-fan .runbar progress { width: 12rem; }
+#panel-fan [hidden] { display: none !important; }
+#panel-fan input[data-fs="speeds"] { width: 30rem; max-width: 100%; }
+#panel-fan .fs-model { stroke-width: 1.2; opacity: 0.8; }
+#panel-fan .fan-modelkey { stroke: var(--ink-2); stroke-width: 1.4; stroke-dasharray: 6 4; fill: none; }

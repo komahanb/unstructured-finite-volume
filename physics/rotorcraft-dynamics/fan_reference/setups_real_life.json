@@ -1,0 +1,542 @@
+{
+ "0.1": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 10.912,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    1,
+    3839
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ },
+ "0.2": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 21.824,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    1,
+    1919
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ },
+ "0.3": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 32.736,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    1,
+    1280
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ },
+ "0.4": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 43.648,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    1,
+    960
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ },
+ "0.5": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 54.56,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    1,
+    768
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ },
+ "0.6": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 65.472,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    1,
+    640
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ },
+ "0.7": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 76.384,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    2,
+    548
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ },
+ "0.8": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 87.296,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    2,
+    480
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ },
+ "0.9": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 98.208,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    2,
+    427
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ },
+ "1.0": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 109.12,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    2,
+    384
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ },
+ "1.1": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 120.032,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    2,
+    349
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ },
+ "1.2": {
+  "blade_0": "beam",
+  "method_0": "isogeometric",
+  "degree_0": 0,
+  "blade_90": "rigid",
+  "blade_180": "rigid",
+  "blade_270": "rigid",
+  "laws": "generated",
+  "span_points": 33,
+  "chord": [
+   [
+    0.121
+   ]
+  ],
+  "thickness": [
+   [
+    0.02
+   ]
+  ],
+  "root": 0.44,
+  "tip": 2.0,
+  "density": 2500.0,
+  "modulus": 70000000000.0,
+  "poisson": 0.3,
+  "speed": 130.944,
+  "gravity": 0.0,
+  "hover": "yes",
+  "collective": "no",
+  "longitudinal": "no",
+  "lateral": "no",
+  "custom": "no",
+  "intervals": [
+   [
+    "bdf",
+    2,
+    2,
+    320
+   ]
+  ],
+  "kick": 0.0001,
+  "aerodynamics": "lift_coefficient",
+  "lift_coefficient": 0.0,
+  "strips": 1,
+  "monitors": "no"
+ }
+}

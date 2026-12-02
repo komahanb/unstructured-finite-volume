@@ -348,8 +348,8 @@ brackets:
   elements under the written laws, 33 span points, the bearing at 0.075 m with 400 N m/rad, the root at 0 and the tip
   at 2 m, a precone of 2.5°, 109 rad/s, hover with gravity 0, one revolution of 80 steps of BDF(2) from the
   equilibrium, and the blade element at a collective of 5.7745° with the setting's pitch, a twist of −8° and DLR's fit
-  (6.9146 per rad, α0 = −1.1°, the drag 0.01017, −0.00252, 0.2509). The monitors are off; every other entry is at
-  its default.
+  (6.9146 per rad, α0 = −1.1°, the drag 0.01017, −0.00252, 0.2509). The monitors were off at v51 (the next section
+  turns them on); every other entry is at its default.
 - **Hover at the test's thrust.** Each of the four beams bears 804.45106205455693 N and needs 12490.293879636534 W in
   both presets, since the blade element reads the planform and not the section: 3217.8 N and 49.96 kW for the rotor.
 - **The record of the checks.** `hart_checks.py` writes `hart_checks.txt`: the output of `hart_hover_check.py` and
@@ -358,17 +358,16 @@ brackets:
 
       python3 -I -B hart_checks.py [RUNS_DIR] > hart_checks.txt
 
-- **The air does not yet reach the hub.** With the monitors on (run 20261202-102335-a534f2), the airframe's vertical
-  force averages 1.6e-6 N and the drivers' power 1.053 W, whereas the blades bear 3218 N and need 49.96 kW. Without the
-  blade element (run 20261202-104032-573def) the same rotor gives −2.1e-6 N and 1.055 W. The shaft's vertical force
+- **The air did not yet reach the hub at v51.** With the monitors on (run 20261202-102335-a534f2), the airframe's
+  vertical force averages 1.6e-6 N and the drivers' power 1.053 W, whereas the blades bear 3218 N and need 49.96 kW.
+  Without the blade element (run 20261202-104032-573def) the same rotor gives −2.1e-6 N and 1.055 W. The shaft's vertical force
   changes from −8.68 N to 191.08 N while the airframe's does not, so that change stays inside the mechanism, and the
   shaft's torque is 0.0097 N m against the 458 N m that the blades' power implies. Since 7d65427 (2026-11-30) the
   blade element writes the lift and the drag as work on each blade's displacements relative to its cap, so the cap's
-  equations, and with them the hub, the shaft and the drivers, receive neither. Every run of the blade element shares
-  the defect. The planned fix writes the air's work as a force on the placement of each material point, cap and blade
-  together, frozen within a step, since a follower force is not the derivative of a scalar. Its acceptance numbers
-  are the airframe's 3218 N, the drivers' 49.96 kW and the shaft's 458 N m, with each blade's thrust, power and
-  frequencies unchanged. The presets leave the monitors off until then.
+  equations, and with them the hub, the shaft and the drivers, receive neither. Every run of the blade element shared
+  the defect. The next section closes it. The acceptance numbers named here at v51, the airframe's 3218 N, the
+  drivers' 49.96 kW and the shaft's 458 N m, omitted the precone's cosine and the deformed arm; the next section
+  replaces them.
 - **The model about the deformed equilibrium.** `hart_equilibrium_model.py` states every term of the program's beam of
   stations with exact derivatives, solves for the deformed equilibrium by Newton's method and linearizes about it,
   with the program's 37 points and 4 Gauss points a segment (`hart_equilibrium_model.txt`). At 109.0 rad/s it agrees
@@ -383,3 +382,66 @@ brackets:
 - **Page v51,** version 60 of the rotorcraft page (`fan_reference/build_page_v51.py`), places the two presets beside
   Reset Setup, gives the stations a table, and adds the HART-II tab, which reads its numbers from the files of this
   directory.
+
+## The hub's loads and page v52
+
+- **The closure.** The blade element's lift and load on the lag, and the pressure that `lift_coefficient` generates,
+  are a load on each beam's placement (`multibody_dynamics`, `elastic`, its argument `load`): a force per unit span
+  along the beam's axes, at its elastic axis, that turns with the cap. Its work on a virtual motion of the point, of
+  the cap and the beam together, joins the variation with the force frozen, by the principle of Lagrange and
+  d'Alembert, since a follower force is not the derivative of a scalar. The beam's rows gain l · ∂(X + d)/∂f, the
+  derivative of the former work term, and the cap's rows gain the integral of F · ∂p/∂q. The load's force and power
+  join neither the frame's force nor the drivers' power, which remain those of the joints to the frame and of the
+  drivers. Commit 7d65427 had written the air as work on the blade's displacements relative to its cap, so that the
+  cap, the hub, the shaft and the drivers received none; I made that error.
+- **The prediction.** `hart_hub_prediction.py` predicts the monitors from the records of run 20261202-102335-a534f2,
+  made before the closure: each blade's loads at the quadrature nodes and its deformation there. The frame's vertical
+  force is −cos 2.5° times the beams' thrust, −3214.741612 N. The air's torque about the shaft's axis is
+  459.177207 N m: 457.923152 from the load on the lag at the coned radius, 0.548526 from the stretch, 0.066221 from the
+  flap deflection and 0.639308 from the lift's moment through the lag deflection. The run before the closure monitored
+  0.009663 N m of torque without the air, so the shaft's torque predicted is 459.186870 N m, and the drivers' power
+  50051.37 W at 109 rad/s.
+- **The monitors against the prediction.** Service run 20261202-115011-69b139, DLR's preset with the monitors on,
+  gives the frame's vertical force −3214.742 N against the predicted −3214.741612 N, the shaft's torque 459.1868 N m
+  against 459.186870 N m, and the drivers' power 50051.37 W against 50051.37 W. The shaft bears −2999.637 N of the
+  vertical force and the servos at 90° and 270° −107.554 N and −107.553 N, which with the servo at 180°, 0.002 N, sum
+  to the frame's force. Service run 20261202-115147-348ce6, CAMRAD II's inputs, gives the same frame's force, torque
+  and power to their printed digits, with −2998.420 N on the shaft and −108.163 N and −108.162 N on the servos.
+- **What the closure leaves unchanged.** Each beam's fields agree with the run before the closure within 5e-14 of
+  their largest values, and each beam's thrust, 804.4510620545569 N, and power, 12490.293879636534 W, are identical to
+  every printed digit. The rotor without the blade element and the default setup print the same log line for line.
+  With `blade_pitch = cap` the monitors equal those of the setting's pitch, whereas before the closure the work of the
+  lift on the cap's pitch put −218 N on each pitch link. A kick of 1e-4 changes no field by more than 5.5e-14
+  relative, so the frequencies are unchanged. Four isogeometric beams under the generated laws with
+  `lift_coefficient = 0.5` and gravity monitor a hover frame force of 6291.765 N, against 10948.16 N before the
+  closure: the difference, 4656.395 N, is the four blades' generated lift, 4656.394 N, which ½ ρ (Ω r)² c times the
+  coefficient gives over 0.44 to 2 m. These runs are local, of the same build, and are not committed.
+- **The acceptance numbers corrected.** I named wrong numbers in the v51 section, the airframe's 3218 N, the drivers'
+  49.96 kW and the shaft's 458 N m: they omitted the precone's cosine and the deformed arm. The predicted numbers
+  above replace them. The beams' power, Ω times the integral of the load on the lag times the radius
+  along the coned span, is 49961.18 W, whereas the drivers' torque takes the arm from the shaft's axis, the coned
+  radius times cos 2.5° plus the deformation; the drivers' 50051.37 W exceed the beams' power by 0.18 per cent for
+  that reason.
+- **The install.** The program installed on 2026-12-02 at 11:49:28 EST is this build; the previous program is backed
+  up as `programs/rotorcraft_dynamics.pre_hub_loads_2026-12-02` beside the service. Service run
+  20261202-115011-69b139 reproduces a local run of the same build and setup byte for byte in its records, and line
+  for line in its log apart from the timing.
+- **The presets.** `hart2_rotor_setup.txt` and `hart2_rotor_radii_setup.txt` are the setups the service wrote for runs
+  20261202-115011-69b139 and 20261202-115147-348ce6, from the values the page sends, with the monitors on.
+  `hart_checks.py` asserts that each equals the committed file byte for byte, and records their monitors, the
+  prediction and the runs before the closure.
+- **The load turns with the cap's pitch.** The blade element resolves its lift and its load on the lag in axes that
+  do not pitch, normal to the coned span and along the rotation, whereas the closure applies them
+  along the cap's axes, which pitch with the cap. With the cap pitched by θ, the lift acquires sin θ of itself in the
+  plane of rotation, against the rotation, and the load on the lag sin θ of itself along the flap. HART-II's presets
+  do not see it: their caps pitch by less than 1e-6°, since the setting's pitch is the blade element's alone. Were
+  the swashplate to give the preset's 5.7745° as the cap's pitch, 10.06 per cent of the lift, 323.8 N, would act in
+  the plane, with a torque of 468.6 N m about the shaft against the rotor's 459.2 N m. Forward flight takes its cyclic
+  pitch from the swashplate, so this defect is closed before it.
+- **The section's speed at a precone.** The blade element takes the section's speed as Ω times the radius along the
+  coned span, whereas the section's distance from the shaft's axis is that radius times cos b; at 2.5° its dynamic
+  pressure is 0.19 per cent high. The preset's collective of 5.7745° gives the test's C_T/σ for the beams' thrust,
+  which the shaft receives times cos 2.5°.
+- **Before the closure, and unchanged by it.** The defects of the principle of virtual work, on the rates (mean
+  −1.218e4 W) and on the accelerations (mean 3.337e6 W/s), and the airframe's in-plane force of ±18.36 N once a
+  revolution predate the closure; it changes them by less than 0.5 per cent.

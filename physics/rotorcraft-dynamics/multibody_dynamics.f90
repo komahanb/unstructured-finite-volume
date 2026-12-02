@@ -269,7 +269,7 @@ module multibody_dynamics
   use operation_expression, only : expression, jet_form, FIRST_COORDINATE
   use view_paraview_writer, only : paraview_writer, time_series
   use util_factorisation  , only : dense_factorisation
-  use operation_elasticity, only : elastic_body, BODY_BEAM
+  use operation_elasticity, only : elastic_body, BODY_BEAM, BODY_PLATE, BODY_SOLID
   use operation_lagrangian, only : continuous_residual, continuous_lagrangian, operator(+), operator(*), sum
 
   implicit none
@@ -1177,6 +1177,31 @@ contains
   !      f   E_f(L) along the region and time       <part>_deformation
   !      w   integral of dL/dq - D(dL/dv)           the body's motion
   !
+  ! A LOAD on the part, passed as load, is a force l per unit of its
+  ! measure along its axes e_s, e_c and e_f, at the point X + d of its
+  ! reference line (of its reference surface for a plate) and not where
+  ! a stated section's offset moves it, so that a beam's load acts on
+  ! its elastic axis: a field of the part's manifold, such as the lift
+  ! and the drag of the air. It turns with the body and not with the
+  ! part's slopes; in the ground's axes, C the body's rotation,
+  !
+  !      F  =  C^T (l_s e_s + l_c e_c + l_f e_f),
+  !
+  ! a follower force, which no potential gives. By the principle of
+  ! Lagrange and d'Alembert its work on a virtual motion of the point
+  ! p where the body moves it, F . dp with the force fixed, joins the
+  ! variation (virtual_work). Its generalized force in the k-th
+  ! coordinate of the body is F . dp/dq_k, and in the deformation, C
+  ! a rotation so that F . C^T e = l . e on each axis, l . d(X + d)/df,
+  !
+  !      f   E_f(L) + l . d(X + d)/df                   <part>_deformation
+  !      w   integral of dL/dq - D(dL/dv) + F . dp/dq   the body's motion
+  !
+  ! so that the body, and the joints and the frame beyond it, bear the
+  ! load with the part. Its force and its power join neither the
+  ! frame's force nor the mechanism's power, which remain those of the
+  ! joints to the frame and of the drivers (rotorcraft_monitors).
+  !
   ! At the root, where the program states its conditions, the part's
   ! clamp is zero at each level, its fields, their rates and their
   ! accelerations; it begins at rest in the body's axes, or with the
@@ -1202,7 +1227,7 @@ contains
   ! and each unknown is pulled back once.
   !===================================================================!
 
-  subroutine elastic(this, omega, body, b, root, axes, host_pullback, initial_rates, generated)
+  subroutine elastic(this, omega, body, b, root, axes, host_pullback, initial_rates, generated, load)
 
     class(mechanism)         , intent(inout)        :: this
     type(continuous_manifold), intent(inout)        :: omega
@@ -1212,6 +1237,7 @@ contains
     type(rigid_body)         , intent(in), optional :: host_pullback
     type(continuous_field)   , intent(in), optional :: initial_rates(:)
     class(placement)         , intent(in), optional :: generated
+    type(continuous_field)   , intent(in), optional :: load(:)
 
     type(elastic_part) :: part
     type(mechanism) :: frame
@@ -1220,11 +1246,12 @@ contains
     type(continuous_field) :: zero, inertia, coordinates(7), reactions(7), kinematics, rates, motion
     type(continuous_field) :: section(3,3), cosine, sine
     type(continuous_field) :: place(3), coordinate
+    type(continuous_field) :: reference(3), placed(3), loaded(3), force(3), moved_axis(3), integrand
     type(continuous_field), allocatable :: rows(:), unresolved(:)
     type(continuous_residual) :: law(3)
     type(elastic_body_lagrangian) :: L
-    type(expression) :: form
-    logical :: stated, pulled, known(3,3)
+    type(expression) :: form, forms(3)
+    logical :: stated, pulled, known(3,3), begun
     real(dp) :: axis(3)
     integer :: k, i, j, n, ia, ib, ic, ka, kb
 
@@ -1406,13 +1433,61 @@ contains
     end do
     zero        = continuous_field(omega, [0.0_dp])
     coordinates = [carrier % u, carrier % eta, carrier % eps]
-    form        = jet_form(energy % component(1))
+    if (present(load)) then
+       if (size(load) /= 3) error stop 'multibody_dynamics: a load on an elastic part is a force along its &
+            &three axes'
+       ! the load's point X + d on the reference line, in the part's
+       ! axes, in the body's reference axes, and where the body moves it
+       reference = [body % coordinate(1) + body % u, body % v, body % w]
+       if (body % kind >= BODY_PLATE) reference(2) = body % coordinate(2) + body % v
+       if (body % kind == BODY_SOLID) reference(3) = body % coordinate(3) + body % w
+       do k = 1, 3
+          placed(k) = root(k) + axes(k, 1) * reference(1) + axes(k, 2) * reference(2) + axes(k, 3) * reference(3)
+       end do
+       loaded = carrier % moved(placed)
+       ! the force in the ground's axes, C^T (l_s e_s + l_c e_c + l_f e_f)
+       do j = 1, 3
+          moved_axis = carrier % direction(axes(:, j))
+          do k = 1, 3
+             if (j == 1) then
+                force(k) = load(1) * moved_axis(k)
+             else
+                force(k) = force(k) + load(j) * moved_axis(k)
+             end if
+          end do
+       end do
+       ! its generalized force in the deformation, l . d(X + d)/df
+       do j = 1, 3
+          forms(j) = jet_form(reference(j) % component(1))
+       end do
+       do k = 1, n
+          do j = 1, 3
+             if (forms(j) % highest_order_read(body % unknowns(k) % index(1)) < 0) cycle
+             rows(k) = rows(k) + load(j) * reference(j) % partial(body % unknowns(k))
+          end do
+       end do
+       do j = 1, 3
+          forms(j) = jet_form(loaded(j) % component(1))
+       end do
+    end if
+    form = jet_form(energy % component(1))
     do k = 1, 7
+       ! the density's reaction where it reads the coordinate or its
+       ! velocity, and the load's generalized force F . dp/dq_k
+       begun = .false.
+       if (form % highest_order_read(coordinates(k) % index(1)) >= 0 .or. &
+            & form % highest_order_read(carrier % velocity(k) % index(1)) >= 0) then
+          call accumulate(integrand, energy % partial(coordinates(k)) &
+               &                    - frame % rate_of(energy % partial(carrier % velocity(k))), begun)
+       end if
+       if (present(load)) then
+          do j = 1, 3
+             if (forms(j) % highest_order_read(coordinates(k) % index(1)) < 0) cycle
+             call accumulate(integrand, force(j) * loaded(j) % partial(coordinates(k)), begun)
+          end do
+       end if
        reactions(k) = zero
-       if (form % highest_order_read(coordinates(k) % index(1)) < 0 .and. &
-            & form % highest_order_read(carrier % velocity(k) % index(1)) < 0) cycle
-       reactions(k) = integral(energy % partial(coordinates(k)) &
-            &                  - frame % rate_of(energy % partial(carrier % velocity(k))), over=omega % space())
+       if (begun) reactions(k) = integral(integrand, over=omega % space())
     end do
     law(1) = continuous_residual(omega, rows)
     law(2) = continuous_residual(omega, reactions)

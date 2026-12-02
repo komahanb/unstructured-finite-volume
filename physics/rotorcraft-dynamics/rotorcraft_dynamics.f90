@@ -160,12 +160,17 @@
 ! integral of m + power_rate P over the revolutions, so that the chord
 ! the design chooses trades the power against the mass.
 ! aero_reference/ bemt_chord.py computes the same loads independently.
-! The lift is stated as work along the flap, so that with the cap's
-! pitch in it its variation in the cap's Euler parameters adds a
-! moment to the cap's rows. The linkage fixes the cap's pitch by its
-! kinematics alone and absorbs that moment in its reactions: the
-! motion, the stress, the thrust and the power do not read it, whereas
-! the forces reported for the pitch links and the servos include it.
+! The lift and the load on the lag are a load on each beam's
+! placement (multibody_dynamics, elastic), a force along the beam's
+! axes at its elastic axis that turns with the cap, whose work on a
+! virtual motion of the point, of the cap and the beam together, joins
+! the variation. The cap's rows bear it, and through the hub and the
+! shaft, and the pitch links, the swashplates and the servos, the
+! frame bears it: the monitored shaft torque and power, the airframe's
+! force and the drivers' power include the air (rotorcraft_monitors).
+! The drivers and the linkage fix every body's motion by their
+! kinematics, so that the air changes the reactions of the joints and
+! not the motion, the stress, the thrust or the power of a beam.
 ! With hover = yes, the hover marched first states the objective, and
 ! collective, longitudinal and lateral after it add their bounds on
 ! the stress and the thrust, a design of several points.
@@ -1485,6 +1490,7 @@ contains
     type(continuous_field)      :: radius, rbar, pitch_at, sigma, inflow, attack, dynamic, lift_per, drag_per, lag_per
     type(continuous_field)      :: chord_axis(3), rise, perturbed_rate
     type(continuous_field), allocatable :: rates(:)
+    type(continuous_field), allocatable :: air(:)
     type(rigid_body)            :: cap_on_blade
     logical                     :: pulled_cap
     type(continuous_field)      :: airfoil
@@ -1680,6 +1686,7 @@ contains
     do k = 1, 4
        s = findloc(flexible, k, 1)
        pulled_cap = .false.
+       if (allocated(air)) deallocate(air)
        select case (trim(blades(k)))
        case ('rigid')
           if (precone == 0.0_dp .and. .not. sectioned) then
@@ -1704,10 +1711,12 @@ contains
                   & interval(0.0_dp, tip - root), chord_along(s), section, density, modulus, poisson)
              elastic_blades(k) = hypotheses(k) % elastic(chord)
 
-             ! the work of the lift on the flap, a load the blade's mass
-             ! does not scale: the pressure of the air at the speed of
-             ! the section, its centre at the quarter chord, the leading
-             ! edge at y = c/2 (the blade element follows the laws)
+             ! the lift on the flap, a load the blade's mass does not
+             ! scale, on the blade's placement so that its cap bears it
+             ! too (multibody_dynamics, elastic): the pressure of the air
+             ! at the speed of the section, its centre at the quarter
+             ! chord, the leading edge at y = c/2 (the blade element
+             ! follows the laws)
              if (.not. blade_element .and. lift_coefficient > 0.0_dp) then
                 if (kind_of(blades(k)) == BODY_SOLID) error stop 'rotorcraft_dynamics: the lift acts on a beam''s &
                      &or a plate''s flap; a solid has no lift'
@@ -1717,7 +1726,7 @@ contains
                 else
                    pressure = pressure * chord_along(s)
                 end if
-                elastic_blades(k) % energy = elastic_blades(k) % energy - pressure * elastic_blades(k) % w
+                air = [continuous_field(omegas(s), [0.0_dp]), continuous_field(omegas(s), [0.0_dp]), pressure]
              end if
           else if (trim(blades(k)) == 'beam' .and. sectioned) then
              ! the section of the stations; with the control's spring the
@@ -1798,8 +1807,11 @@ contains
                 drag_per = airfoil * drag_per
              end if
              lag_per  = lift_per * inflow / rbar + drag_per
-             elastic_blades(k) % energy = elastic_blades(k) % energy - lift_per * elastic_blades(k) % w &
-                  & + lag_per * elastic_blades(k) % v
+             ! the lift on the flap and the load on the lag against the
+             ! rotation, a load on the beam's placement, so that its cap,
+             ! the hub, the shaft and the frame bear them (multibody_
+             ! dynamics, elastic)
+             air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, lift_per]
              lift_density(s)  = lift_per
              power_density(s) = speed * radius * lag_per
              ! the pitch, the angle of attack and the inflow angle, the
@@ -1825,16 +1837,18 @@ contains
        if (pulled_cap .and. generated) then
           call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
                & turned([root, 0.0_dp, height], k - 1), axes, host_pullback=cap_on_blade, initial_rates=rates, &
-               & generated=hypotheses(k))
+               & generated=hypotheses(k), load=air)
        else if (pulled_cap) then
           call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
-               & turned([root, 0.0_dp, height], k - 1), axes, host_pullback=cap_on_blade, initial_rates=rates)
+               & turned([root, 0.0_dp, height], k - 1), axes, host_pullback=cap_on_blade, initial_rates=rates, &
+               & load=air)
        else if (generated) then
           call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
-               & turned([root, 0.0_dp, height], k - 1), axes, initial_rates=rates, generated=hypotheses(k))
+               & turned([root, 0.0_dp, height], k - 1), axes, initial_rates=rates, generated=hypotheses(k), &
+               & load=air)
        else
           call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
-               & turned([root, 0.0_dp, height], k - 1), axes, initial_rates=rates)
+               & turned([root, 0.0_dp, height], k - 1), axes, initial_rates=rates, load=air)
        end if
     end do
 

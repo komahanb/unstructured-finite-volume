@@ -1,0 +1,39 @@
+the frequencies per revolution at 109.0 rad/s; in brackets the difference from the reference
+DLR, finite elements:   lag 1 0.782, flap 1 1.125, flap 2 2.835, torsion 1 3.845, lag 2 4.592, flap 3 5.168
+UMARC/I:                lag 1 0.783, flap 1 1.112, flap 2 2.843, torsion 1 3.844, lag 2 4.584, flap 3 5.189
+CAMRAD II, 400 N m/rad: lag 1 0.780, flap 1 1.110, torsion 1 3.650
+
+1. The program's configuration at span_points 33: from the shaft's axis, the bearing at 0.075 m, the control's
+   400 N m/rad at the bearing, a point at every station
+   mass moments, vs DLR                                    lag 1 0.7815 (-0.07%), flap 1 1.1048 (-1.80%), flap 2 2.7464 (-3.13%), torsion 1 3.4441 (-10.43%), lag 2 4.5765 (-0.34%), flap 3 5.0155 (-2.95%)
+   mass moments, vs UMARC/I                                lag 1 0.7815 (-0.20%), flap 1 1.1048 (-0.65%), flap 2 2.7464 (-3.40%), torsion 1 3.4441 (-10.40%), lag 2 4.5765 (-0.16%), flap 3 5.0155 (-3.34%)
+   mass moments, vs CAMRAD II                              lag 1 0.7815 (+0.19%), flap 1 1.1048 (-0.47%), torsion 1 3.4441 (-5.64%)
+   radii of gyration, vs DLR                               lag 1 0.7815 (-0.07%), flap 1 1.1048 (-1.80%), flap 2 2.7558 (-2.79%), torsion 1 3.6668 (-4.63%), lag 2 4.5766 (-0.34%), flap 3 5.0164 (-2.93%)
+   radii of gyration, vs UMARC/I                           lag 1 0.7815 (-0.20%), flap 1 1.1048 (-0.65%), flap 2 2.7558 (-3.07%), torsion 1 3.6668 (-4.61%), lag 2 4.5766 (-0.16%), flap 3 5.0164 (-3.33%)
+   radii of gyration, vs CAMRAD II                         lag 1 0.7815 (+0.19%), flap 1 1.1048 (-0.47%), torsion 1 3.6668 (+0.46%)
+   mass moments, no offset of the centre of mass, vs DLR   lag 1 0.7815 (-0.07%), flap 1 1.1048 (-1.80%), flap 2 2.8003 (-1.22%), torsion 1 3.3400 (-13.13%), lag 2 4.5769 (-0.33%), flap 3 5.0260 (-2.75%)
+   mass moments, a rigid control, vs DLR                   lag 1 0.7815 (-0.07%), flap 1 1.1048 (-1.80%), flap 2 2.7776 (-2.03%), torsion 1 4.1022 (+6.69%), lag 2 4.5771 (-0.32%), flap 3 5.0258 (-2.75%)
+   radii of gyration, a rigid control, vs DLR              lag 1 0.7815 (-0.07%), flap 1 1.1048 (-1.80%), flap 2 2.7796 (-1.96%), torsion 1 4.3768 (+13.83%), lag 2 4.5779 (-0.31%), flap 3 5.0306 (-2.66%)
+
+2. The points: span_points 33, 65 and 129, the spring's element a quarter of the spacing
+   mass moments, span_points 33, vs DLR                    lag 1 0.7815 (-0.07%), flap 1 1.1048 (-1.80%), flap 2 2.7464 (-3.13%), torsion 1 3.4441 (-10.43%), lag 2 4.5765 (-0.34%), flap 3 5.0155 (-2.95%)
+   mass moments, span_points 65, vs DLR                    lag 1 0.7814 (-0.08%), flap 1 1.1048 (-1.80%), flap 2 2.7465 (-3.12%), torsion 1 3.4455 (-10.39%), lag 2 4.5763 (-0.34%), flap 3 5.0154 (-2.95%)
+   mass moments, span_points 129, vs DLR                   lag 1 0.7814 (-0.08%), flap 1 1.1047 (-1.80%), flap 2 2.7466 (-3.12%), torsion 1 3.4463 (-10.37%), lag 2 4.5763 (-0.34%), flap 3 5.0154 (-2.95%)
+
+3. The control's stiffness that gives each reference's torsion, span_points 33
+   mass moments, DLR's torsion 3.845: 1049 N m/rad
+   mass moments, CAMRAD II's torsion 3.650: 611 N m/rad
+   radii of gyration, DLR's torsion 3.845: 555 N m/rad
+   radii of gyration, CAMRAD II's torsion 3.650: 389 N m/rad
+
+4. The blade clamped at the bearing, 96 elements from 0.075 m, a rigid control, and its variations
+   linear, pretwist, offsets                               lag 1 0.8168 (+4.46%), flap 1 1.1184 (-0.59%), flap 2 2.8188 (-0.57%), torsion 1 4.1784 (+8.67%), lag 2 4.7223 (+2.84%), flap 3 5.1433 (-0.48%)
+   step table                                              lag 1 0.8320 (+6.39%), flap 1 1.1260 (+0.08%), flap 2 2.8373 (+0.08%), torsion 1 4.1954 (+9.11%), lag 2 4.8065 (+4.67%), flap 3 5.1597 (-0.16%)
+   clamp at 0.0                                            lag 1 0.7814 (-0.08%), flap 1 1.1048 (-1.80%), flap 2 2.7776 (-2.03%), torsion 1 4.1022 (+6.69%), lag 2 4.5769 (-0.33%), flap 3 5.0257 (-2.75%)
+   clamp at 0.15                                           lag 1 0.8740 (+11.77%), flap 1 1.1347 (+0.86%), flap 2 2.8665 (+1.11%), torsion 1 4.2572 (+10.72%), lag 2 4.9394 (+7.56%), flap 3 5.2820 (+2.21%)
+   no pretwist                                             lag 1 0.8193 (+4.77%), flap 1 1.1166 (-0.74%), flap 2 2.8183 (-0.59%), torsion 1 4.1785 (+8.67%), lag 2 4.7471 (+3.38%), flap 3 5.1156 (-1.01%)
+   no offset of the centre of mass                         lag 1 0.8168 (+4.46%), flap 1 1.1184 (-0.59%), flap 2 2.8416 (+0.23%), torsion 1 4.0937 (+6.47%), lag 2 4.7222 (+2.84%), flap 3 5.1455 (-0.44%)
+   no tension-torsion                                      lag 1 0.8168 (+4.46%), flap 1 1.1184 (-0.59%), flap 2 2.8170 (-0.64%), torsion 1 4.0950 (+6.50%), lag 2 4.7222 (+2.84%), flap 3 5.1424 (-0.49%)
+   no Coriolis                                             lag 1 0.8187 (+4.70%), flap 1 1.1184 (-0.59%), flap 2 2.8188 (-0.57%), torsion 1 4.1784 (+8.67%), lag 2 4.7238 (+2.87%), flap 3 5.1434 (-0.48%)
+   collective 5 deg                                        lag 1 0.8081 (+3.34%), flap 1 1.1247 (-0.02%), flap 2 2.8163 (-0.66%), torsion 1 4.1766 (+8.62%), lag 2 4.7233 (+2.86%), flap 3 5.1426 (-0.49%)
+   48 elements                                             lag 1 0.8169 (+4.46%), flap 1 1.1184 (-0.59%), flap 2 2.8189 (-0.57%), torsion 1 4.1784 (+8.67%), lag 2 4.7224 (+2.84%), flap 3 5.1434 (-0.48%)

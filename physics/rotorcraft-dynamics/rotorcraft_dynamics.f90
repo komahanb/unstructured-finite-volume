@@ -205,6 +205,26 @@
 !                   strip k of every beam of the generated laws,
 !                   and with chords its start, a strip beyond the
 !                   list at 0.121
+!      section      of a beam of the written laws: rectangle (by
+!                   default), the solid rectangle of the chord and
+!                   the thickness; stations, the constants of a built
+!                   section tabulated along the span, linear between
+!                   the stations, with a point of the mesh at each
+!      stations     a row a station: its radius, the mass per unit
+!                   length, the stiffnesses of the axis, the flap,
+!                   the lag and the twist, the flapwise and edgewise
+!                   moments of the mass about the elastic axis, the
+!                   offset of the centre of mass toward the leading
+!                   edge and the pretwist; HART-II's by default
+!      bearing      the radius of the pitch bearing, 0.075: the arm
+!                   inside it is the hub's and does not pitch
+!      control_stiffness the pitch control's stiffness at the bearing,
+!                   400 N m/rad, the energy k phi^2 / 2 of the twist
+!                   there; 0, a rigid control
+!      root, tip    the radii of the blades' root, 0.44, the caps'
+!                   outer face, down to 0 for a beam of stations
+!                   whose arm from the hub is part of its span; and
+!                   of their tip, 2.0
 !   scenarios
 !      speed        the hub's rate of turning, 109.12 rad/s; the
 !                   bodies the table turns with the shaft start at
@@ -621,7 +641,7 @@ program rotorcraft_dynamics
        &                           joined_lagrangian, joined_residual, START_HISTORY, START_TAYLOR, &
        &                           START_TAYLOR_TOP, START_COPY
   use operation_family  , only : family, dirk, bdf, adams, chain
-  use operation_elasticity  , only : elastic_body, elastic_beam, elastic_plate, elastic_solid, &
+  use operation_elasticity  , only : elastic_body, elastic_beam, elastic_plate, elastic_solid, beam_section, &
        &                             BODY_BEAM, BODY_PLATE, BODY_SOLID
   use shelf                 , only : body_mesh
   use elastic_hypotheses    , only : elastic_hypothesis
@@ -655,6 +675,30 @@ program rotorcraft_dynamics
   real(dp), parameter :: cap_face = 0.44_dp
   ! the radii of the blades' root and of their tip, from the setup
   real(dp) :: root = cap_face, tip = 2.0_dp
+  ! HART-II's blade as DLR tabulates it (structprop-hart2 of the rotor
+  ! definition data), a row a station: the radius, the mass per unit
+  ! length, the stiffnesses of the axis, the flap, the lag and the
+  ! twist, the flapwise and the edgewise moments of the mass about the
+  ! elastic axis, the offset of the centre of mass toward the leading
+  ! edge, and the pretwist in degrees. Their sum is DLR's polar moment
+  ! at every station.
+  character(len=*), parameter :: hart_ii_stations = &
+       & '0.0 3.67 1.26e8 3000 14000 380 0.0004 0.0004 0.0 4.24; ' // &
+       & '0.075 3.67 1.26e8 3000 14000 380 0.0004 0.0004 0.0 4.24; ' // &
+       & '0.15 1.57 2.11e7 675 3390 380 0.000052 0.00029 0.0 4.24; ' // &
+       & '0.19 1.57 2.11e7 675 4420 442 0.000052 0.00029 0.0 4.24; ' // &
+       & '0.24 1.72 2.11e7 675 5370 500 0.000052 0.00041 0.0006 4.24; ' // &
+       & '0.29 1.71 2.05e7 594 5930 460 0.000045 0.00045 0.0018 4.24; ' // &
+       & '0.34 1.67 2.11e7 480 6610 390 0.000035 0.00046 0.0019 4.24; ' // &
+       & '0.39 1.47 1.87e7 400 5710 320 0.00003 0.00053 0.0044 4.24; ' // &
+       & '0.415 1.45 1.69e7 290 5710 280 0.000024 0.00069 0.0029 4.24; ' // &
+       & '0.44 0.95 1.17e7 250 5200 160 0.000017 0.00073 -0.0055 4.24; ' // &
+       & '2.0 0.95 1.17e7 250 5200 160 0.000017 0.00073 -0.0055 -2.0'
+  ! the section of the beams of the written laws, the rectangle or the
+  ! stations; the radius of the pitch bearing and the stiffness of the
+  ! control there
+  logical  :: sectioned
+  real(dp) :: bearing, control_stiffness
 
   ! the setup, each entry declared once, and the records of the run
   ! (telemetry_link); the scenarios in the order they are marched
@@ -759,9 +803,34 @@ program rotorcraft_dynamics
        &first point for a rigid blade, a plate, a solid and a beam of the written laws; its k-th point is strip k &
        &of every beam of the generated laws, and with chords its start, a strip beyond its points at 0.121', &
        & low=[0.0_dp], high=[huge(1.0_dp)], least=1, most=64)
-  call setup % declare('root', 'blades', cap_face, 'the radius of the blades'' root in m: the outer face of &
-       &the caps, where each blade is clamped to its cap, fixed by the hub at 0.44, HART-II''s root cut-out', low=cap_face, &
-       & high=cap_face)
+  call setup % declare('section', 'blades', 'rectangle', [character(len=9) :: 'rectangle', 'stations'], 'the &
+       &section of a beam of the written laws. rectangle: the solid rectangle of the chord and the thickness, of &
+       &density, modulus and poisson; stations: the constants of a built section tabulated along the span in &
+       &stations, linear between them, the beam''s mass at its centre of mass (operation_elasticity, beam_section)', &
+       & applies=any_blade('beam'))
+  call setup % declare('stations', 'blades', hart_ii_stations, 'the constants of the section along the span, a &
+       &row a station, the radii ascending: the radius in m; the mass per unit length in kg/m; the stiffness &
+       &of the axis in N, of the flap and of the lag in N m^2, about the chord and about the thickness, and of &
+       &the twist in N m^2; the flapwise and the edgewise moments of the mass per unit length about the elastic &
+       &axis, in kg m, about the chord and about the thickness; the offset of the centre of mass from the &
+       &elastic axis toward the leading edge, in m; and the pretwist, the angle of the principal axes, in &
+       &degrees, nose up. By default HART-II''s blade as DLR tabulates it (structprop-hart2), the hub''s arm &
+       &from the shaft''s axis to the pitch bearing at 0.075 m included', &
+       & columns=[character(len=12) :: 'radius', 'mass', 'axial', 'flap', 'lag', 'torsion', 'flapwise', 'edgewise', &
+       &          'offset', 'pretwist'], choices=[character(len=1) :: '', '', '', '', '', '', '', '', '', ''], &
+       & low=[0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, -huge(1.0_dp), -90.0_dp], &
+       & high=[huge(1.0_dp), huge(1.0_dp), huge(1.0_dp), huge(1.0_dp), huge(1.0_dp), huge(1.0_dp), huge(1.0_dp), &
+       &       huge(1.0_dp), huge(1.0_dp), 90.0_dp], least=2, most=100, applies='section=stations')
+  call setup % declare('bearing', 'blades', 0.075_dp, 'the radius of the pitch bearing in m, HART-II''s 0.075: &
+       &the arm inside it, from the root, belongs to the hub and does not pitch, so that it bears no moment of &
+       &inertia about the span', low=0.0_dp, applies='section=stations')
+  call setup % declare('control_stiffness', 'blades', 400.0_dp, 'the stiffness of the pitch control at the &
+       &bearing, in N m/rad, AFDD''s 400 for HART-II: the energy k phi^2 / 2 of the twist at the bearing, the &
+       &twist free at the root; 0 for a rigid control, the twist clamped at the root', low=0.0_dp, &
+       & applies='section=stations')
+  call setup % declare('root', 'blades', cap_face, 'the radius of the blades'' root in m, where each blade is &
+       &clamped to its cap: 0.44, the outer face of the caps and HART-II''s root cut-out; down to 0, the shaft''s &
+       &axis, for a beam of stations whose arm from the hub is part of its span', low=0.0_dp, high=cap_face)
   call setup % declare('tip', 'blades', 2.0_dp, 'the radius of the blades'' tip in m, beyond the root: &
        &HART-II''s 2.0', low=cap_face, open_low=.true.)
   call setup % declare('speed', 'scenarios', 109.12_dp, 'the hub''s rate of turning, in rad/s; the bodies the &
@@ -1044,6 +1113,29 @@ program rotorcraft_dynamics
   root          = setup % number('root')
   tip           = setup % number('tip')
   if (.not. tip > root) error stop 'rotorcraft_dynamics: the tip lies beyond the root; tip > root'
+  ! a beam of stations: of the written laws, Hermite's cubics with a
+  ! point at every station, no strips to design and no stress, since
+  ! the stations do not state the section's fibres
+  sectioned         = setup % word('section') == 'stations' .and. any(blades == 'beam')
+  bearing           = setup % number('bearing')
+  control_stiffness = setup % number('control_stiffness')
+  if (sectioned) then
+     associate (radii => setup % column('stations', 'radius'))
+       if (any(radii(2:) <= radii(:size(radii) - 1))) error stop 'rotorcraft_dynamics: the radii of the stations &
+            &ascend'
+     end associate
+     if (generated) error stop 'rotorcraft_dynamics: a beam of stations is of the written laws; laws = written'
+     if (any(blades == 'plate' .or. blades == 'solid')) error stop 'rotorcraft_dynamics: the stations state a &
+          &beam''s section; with a plate or a solid flexible, section = rectangle'
+     if (any(blades == 'beam' .and. methods /= 'finite_element')) error stop 'rotorcraft_dynamics: a beam of &
+          &stations has a point at every station, by Hermite''s cubics; method = finite_element'
+     if (strips > 1) error stop 'rotorcraft_dynamics: a beam of stations has no thickness to design; strips = 1'
+     if (sensitivities .or. optimize) error stop 'rotorcraft_dynamics: the stations do not state the section''s &
+          &fibres, so the stress the study bounds is not stated; study = physics'
+     if (control_stiffness > 0.0_dp .and. .not. (bearing > root .and. bearing < tip)) error stop &
+          & 'rotorcraft_dynamics: the control''s spring acts at the bearing, within the span; root < bearing < tip, &
+          &or control_stiffness = 0 for a rigid control'
+  end if
   gravity       = setup % number('gravity')
   perturbation  = setup % number('kick')
   if (shares .and. perturbation > 0.0_dp .and. any(blades == 'plate')) error stop 'rotorcraft_dynamics: shares &
@@ -1451,8 +1543,15 @@ contains
        end if
        ! the blade's mesh by its method, its points and its shape
        ! functions, C0 for a solid and C1 for a beam and a plate
-       ! (body_mesh, the shelf)
-       blade_mesh(s) = body_mesh(methods(k), body, root_corner(1:body), tip_corner(1:body), degrees(k), cells(1:body))
+       ! (body_mesh, the shelf); a beam of stations with a point at
+       ! every station
+       if (body == BODY_BEAM .and. sectioned) then
+          blade_mesh(s) = body_mesh(methods(k), body, root_corner(1:body), tip_corner(1:body), degrees(k), &
+               & cells(1:body), at=station_points())
+       else
+          blade_mesh(s) = body_mesh(methods(k), body, root_corner(1:body), tip_corner(1:body), degrees(k), &
+               & cells(1:body))
+       end if
        omegas(s) = over_time(area)
        if (size(designs) > 0) then
           omegas_h(s) = omegas(s) % discretize(time=instants, space=blade_mesh(s) % points, design=along_design)
@@ -1630,6 +1729,19 @@ contains
                 end if
                 elastic_blades(k) % energy = elastic_blades(k) % energy - pressure * elastic_blades(k) % w
              end if
+          else if (trim(blades(k)) == 'beam' .and. sectioned) then
+             ! the section of the stations; with the control's spring the
+             ! energy k phi^2 / 2 of the twist at the bearing, spread over
+             ! the element that ends there, and the twist free at the root
+             elastic_blades(k) = elastic_beam(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), &
+                  & stated_section(omegas(s), x(s)))
+             if (control_stiffness > 0.0_dp) then
+                elastic_blades(k) % energy = elastic_blades(k) % energy &
+                     & + (control_stiffness / (2.0_dp * spring_width())) &
+                     & * (heaviside(x(s) - (bearing - spring_width() - root)) - heaviside(x(s) - (bearing - root))) &
+                     & * elastic_blades(k) % phi * elastic_blades(k) % phi
+                elastic_blades(k) % clamp = [elastic_blades(k) % clamp(1:3), elastic_blades(k) % clamp(5:6)]
+             end if
           else if (trim(blades(k)) == 'beam') then
              elastic_blades(k) = elastic_beam(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), density, &
                   & modulus, poisson, chord, h(s))
@@ -1770,6 +1882,10 @@ contains
        end if
        if (generated) then
           stresses = hypotheses(k) % stress(yield)
+       else if (sectioned) then
+          ! the stations do not state the section's fibres: no stress,
+          ! and none reported
+          stresses = [continuous_field(omegas(s), [0.0_dp])]
        else
           stresses = elastic_blades(k) % stress(yield)
        end if
@@ -2189,9 +2305,13 @@ contains
           print '(a, *(es24.16))', '   the mean power of each flexible beam, W         ', power_mean
        end if
        print '(a, es24.16)', '   the blades'' mass over the revolutions, kg s     ', mass(1)
-       print '(a, es24.16)', '   the smooth maximum of their failure index      ', ks(1)
-       print '(a, es24.16)', '   the largest failure index at the nodes         ', peak
-       if (each_blade) then
+       if (sectioned) then
+          print '(a)', '   no failure index: the stations do not state the section''s fibres'
+       else
+          print '(a, es24.16)', '   the smooth maximum of their failure index      ', ks(1)
+          print '(a, es24.16)', '   the largest failure index at the nodes         ', peak
+       end if
+       if (each_blade .and. .not. sectioned) then
           do s = 1, nf
              print '(a, a, a, 2es24.16)', '   the smooth maximum and the largest of the blade at ', &
                   & azimuth(flexible(s) - 1), '  ', blade_ks(1, s), blade_peak(s)
@@ -2200,13 +2320,15 @@ contains
        if (this_image() == 1) then
           call scenario_record('functions', name, design)
           call link % put('mass', mass(1))
-          call link % put('ks', ks(1))
-          call link % put('peak', peak)
+          if (.not. sectioned) then
+             call link % put('ks', ks(1))
+             call link % put('peak', peak)
+          end if
           if (blade_element) then
              call link % put('thrust', thrust_mean)
              call link % put('power', power_mean)
           end if
-          if (each_blade) then
+          if (each_blade .and. .not. sectioned) then
              call link % put('blades', [(azimuth(flexible(s) - 1), s = 1, nf)])
              call link % put('blade_ks', blade_ks(1, :))
              call link % put('blade_peak', blade_peak)
@@ -2293,7 +2415,7 @@ contains
     call pitch_record(rises, solutions(1), name, design)
     do s = 1, nf
        if (blade_element) call loads_record(s, loads(s), solutions(1 + s), name, design)
-       call stress_record(s, sections(s), solutions(1 + s), name, design)
+       if (.not. sectioned) call stress_record(s, sections(s), solutions(1 + s), name, design)
        if (perturbation > 0.0_dp) call ringing_record(rotor, s, solutions(1 + s), name, design)
     end do
 
@@ -3433,6 +3555,112 @@ contains
   real(dp) function march_time()
     march_time = revolutions * 2.0_dp * pi / speed
   end function march_time
+
+  ! THE SECTION OF THE STATIONS along the span x of a beam on omega,
+  ! each constant linear between the stations; the trapeze constant
+  ! EI_f + EI_l, the polar moment the sum of the flapwise and the
+  ! edgewise, and the pretwist in radians. The arm inside the pitch
+  ! bearing belongs to the hub and does not pitch: it bears no moment
+  ! of inertia about the span and its mass lies on the elastic axis.
+  function stated_section(omega, x) result(section)
+    type(continuous_manifold), intent(inout) :: omega
+    type(continuous_field)   , intent(in)    :: x
+    type(beam_section) :: section
+    type(continuous_field) :: pitching
+    section % axial    = along_stations(omega, x, 'axial')
+    section % flap     = along_stations(omega, x, 'flap')
+    section % lag      = along_stations(omega, x, 'lag')
+    section % torsion  = along_stations(omega, x, 'torsion')
+    section % trapeze  = section % flap + section % lag
+    section % mass     = along_stations(omega, x, 'mass')
+    section % flapwise = along_stations(omega, x, 'flapwise')
+    section % edgewise = along_stations(omega, x, 'edgewise')
+    section % offset   = along_stations(omega, x, 'offset')
+    section % angle    = (pi / 180.0_dp) * along_stations(omega, x, 'pretwist')
+    if (bearing > root) then
+       pitching = heaviside(x - (bearing - root))
+       section % flapwise = section % flapwise * pitching
+       section % edgewise = section % edgewise * pitching
+       section % offset   = section % offset * pitching
+    end if
+    section % polar = section % flapwise + section % edgewise
+  end function stated_section
+
+  ! a column of the stations as a field of the span x from the root,
+  ! linear between the stations and constant beyond the first and the
+  ! last: at the radius r = root + x, the first station's value and,
+  ! at each station r_j, the change of the slope there times the ramp
+  ! (r - r_j) H(r - r_j), a straight line at a station within the root
+  function along_stations(omega, x, name) result(f)
+    type(continuous_manifold), intent(inout) :: omega
+    type(continuous_field)   , intent(in)    :: x
+    character(len=*)         , intent(in)    :: name
+    type(continuous_field) :: f
+    real(dp), allocatable :: r(:), v(:), slope(:)
+    real(dp) :: corner
+    integer :: j, n
+    r = setup % column('stations', 'radius')
+    v = setup % column('stations', name)
+    n = size(r)
+    allocate(slope(0:n), source=0.0_dp)
+    slope(1:n - 1) = (v(2:n) - v(1:n - 1)) / (r(2:n) - r(1:n - 1))
+    f = continuous_field(omega, [v(1)])
+    do j = 1, n
+       if (slope(j) == slope(j - 1)) cycle
+       corner = r(j) - root
+       if (corner >= tip - root) cycle
+       if (corner <= 0.0_dp) then
+          f = f + (slope(j) - slope(j - 1)) * (x - corner)
+       else
+          f = f + (slope(j) - slope(j - 1)) * ((x - corner) * heaviside(x - corner))
+       end if
+    end do
+  end function along_stations
+
+  ! the points of a beam of stations along its span from its root: the
+  ! stations within it, the bearing and, with the control's spring,
+  ! the start of the element that bears it, and between these points
+  ! evenly at most (tip - root) / (span_points - 1) apart
+  function station_points() result(at)
+    real(dp), allocatable :: at(:), marks(:), r(:)
+    real(dp) :: spacing, gap
+    integer :: j, m, cuts
+    spacing = (tip - root) / real(span_points - 1, dp)
+    r       = setup % column('stations', 'radius') - root
+    marks   = [0.0_dp, pack(r, r > 0.0_dp .and. r < tip - root), tip - root]
+    if (bearing > root .and. bearing < tip) then
+       marks = [marks, bearing - root]
+       if (control_stiffness > 0.0_dp) marks = [marks, bearing - root - spring_width()]
+    end if
+    marks = ascending(marks)
+    at = [marks(1)]
+    do j = 2, size(marks)
+       gap  = marks(j) - marks(j - 1)
+       cuts = max(1, ceiling(gap / spacing - 1.0e-9_dp))
+       at   = [at, (marks(j - 1) + gap * real(m, dp) / real(cuts, dp), m = 1, cuts - 1), marks(j)]
+    end do
+  end function station_points
+
+  ! the width of the element that bears the control's spring, ending
+  ! at the bearing: a quarter of the points' greatest spacing, within
+  ! half the arm
+  real(dp) function spring_width()
+    spring_width = min((tip - root) / real(4 * (span_points - 1), dp), (bearing - root) / 2.0_dp)
+  end function spring_width
+
+  ! the distinct values of a list, ascending
+  function ascending(values) result(sorted)
+    real(dp), intent(in)  :: values(:)
+    real(dp), allocatable :: sorted(:), left(:)
+    real(dp) :: least
+    left = values
+    allocate(sorted(0))
+    do while (size(left) > 0)
+       least  = minval(left)
+       sorted = [sorted, least]
+       left   = pack(left, left > least)
+    end do
+  end function ascending
 
   ! the kind of the elastic body of a flexible blade's model
   integer function kind_of(model)

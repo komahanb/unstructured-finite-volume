@@ -30,7 +30,9 @@ DLR's files are not committed. `hart_reference.json` transcribes their values, e
 ## HART-II against the program
 
 The program's values are its defaults (`--describe`, cbfa49e). "Preset" means that a page preset can set the value
-today. "Program" means that the program needs a change, which waits on the user's word.
+today. "Program" means that the program needs a change, which waits on the user's word. The beam of stations (below,
+2026-12-02) closes the rows of the attachment, the root region, the section, the mass moments, the offsets of the
+centre of mass and the structural pretwist.
 
 | Item | Literature | Source | Program today | Remedy |
 |---|---|---|---|---|
@@ -157,3 +159,90 @@ HART-I), or a section analysis. The other changes follow:
 **The acceptance test:** the fan plot at 109.0 rad/s against DLR's six frequencies, and against CAMRAD II's three with
 the control stiffness. A run with tabulated constants has no section geometry for stress points, so it would report no
 von Mises stress or failure index.
+
+## The beam of stations
+
+`section = stations` gives a beam of the written laws the constants of a built section, tabulated along the span, in
+place of the solid rectangle. It is the closure the section above calls for. The beam's Lagrangian reads the
+section's constants as fields of the span, whatever produced them. The default table is HART-II's `structprop-hart2`,
+so a HART-II blade needs `section = stations` and `root = 0`.
+
+- **The entries.** `stations` is a table, a row a station: the radius, the mass per unit length, EA, EI_flap, EI_lag,
+  GJ, the flapwise and the edgewise mass moments about the elastic axis, the offset of the centre of mass toward the
+  leading edge, and the pretwist in degrees. `bearing` is the radius of the pitch bearing, 0.075 m.
+  `control_stiffness` is the pitch control's stiffness there, 400 N m/rad; 0 means a rigid control. `root` now
+  reaches down to 0, the shaft's axis.
+- **The strain energy.** Each constant is linear between the stations. The curvatures turn with the pretwist θ:
+  κ_f = w″ cos θ − v″ sin θ and κ_l = v″ cos θ + w″ sin θ. The energy is
+  (1/2)[EA ε² + EA k_A² ε φ′² + EI_f κ_f² + EI_l κ_l² + GJ φ′²], with ε = u′ + (v′² + w′²)/2. The tension-torsion
+  constant EA k_A² = EI_f + EI_l is exact from DLR's values. The torsion is of the second order, so the twist's slope
+  is free at the root.
+- **The kinetic energy.** The mass is placed at the centre of mass, at the offset e along the chord turned by θ + φ.
+  The moments about the centre of mass are the polar moment minus m e², the flapwise moment, and the edgewise moment
+  minus m e². With m e² they return DLR's moments about the elastic axis. The polar moment is the sum of the flapwise
+  and the edgewise moments, as in DLR's table at every station.
+- **The arm and the control.** The arm inside the bearing belongs to the hub and does not pitch. It has no moments of
+  inertia about the span, and its centre of mass lies on the axis. The control is the energy k φ²/2 at the bearing,
+  spread over the element that ends there, a quarter of the points' greatest spacing. GJ follows the table across the
+  bearing, so the C1 basis meets no kink. A soft segment of GJ in its place converged slowly, because a C1 basis does
+  not resolve the kink of φ′ at its ends.
+- **The points.** The mesh has a point at every station, at the bearing and at the start of the spring's element.
+  The shelf's `body_mesh` takes a finite-element beam's points at listed places for this. Between them the points
+  are even, at most (tip − root)/(span_points − 1) apart.
+- **The limits.** A beam of stations is a finite-element beam of the written laws, with `strips = 1` and
+  `study = physics`. The stations state no fibres of the section, so a run reports no stress and no failure index,
+  and writes no stress record. The tension axis's offset of 0.3 mm from the elastic axis is not modelled.
+
+**The defaults reproduce the previous program's records.** Two setups ran on the previous program and on this one:
+the written beam by finite elements, and the generated beam by isogeometric analysis, each at 109.12 rad/s over one
+revolution of 40 steps. Their full records (66 records each) and ringing records are equal record by record. The
+only difference is the setup record's new entry, `section = rectangle`. The logs agree line by line apart from their
+timings.
+
+**Verification: the program agrees with an independent model within 0.18 per cent.** `hart_beam_model.py` is a
+linear model of the same blade, written for this comparison. Its first section uses the program's points, spring and
+arm. The program's frequencies come from its ringing record at 109.0 rad/s, 33 span points (37 points), and two
+revolutions of 320 steps, through `fan_reference/extract_natural_frequencies.py` (setup `hart2_in_vacuo_setup.txt`,
+record `hart_program_modes.txt`). The differences, program over model, in per cent:
+
+| Configuration | lag 1 | flap 1 | flap 2 | torsion 1 | lag 2 | flap 3 | flap 4 |
+|---|---|---|---|---|---|---|---|
+| Mass moments (default) | +0.115 | +0.056 | +0.063 | +0.177 | +0.016 | +0.038 | +0.033 |
+| Radii of gyration | +0.115 | +0.056 | +0.059 | +0.182 | +0.016 | +0.039 | +0.033 |
+| No offset of the centre of mass | +0.116 | +0.056 | +0.049 | +0.002 | +0.020 | +0.038 | +0.032 |
+| Rigid control | +0.115 | +0.057 | +0.052 | +0.147 | +0.015 | +0.039 | +0.033 |
+
+The model linearizes about the straight blade under its tension. The program linearizes about its deformed
+equilibrium, with a stretch of 2.1 mm and a lead of 8.4 mm at the tip. Without the offset, torsion agrees within
+0.002 per cent.
+
+**Validation against the published frequencies,** per revolution at 109.0 rad/s, the program's difference from each
+source in brackets:
+
+| Mode | Program, mass moments | Program, radii | DLR | UMARC/I | CAMRAD II, 400 N m/rad |
+|---|---|---|---|---|---|
+| lag 1 | 0.7824 | 0.7824 | 0.782 (+0.05%) | 0.783 (−0.08%) | 0.78 (+0.30%) |
+| flap 1 | 1.1054 | 1.1054 | 1.125 (−1.74%) | 1.112 (−0.59%) | 1.11 (−0.42%) |
+| flap 2 | 2.7481 | 2.7574 | 2.835 (−3.06%) | 2.843 (−3.34%) | not published |
+| torsion 1 | 3.4502 | 3.6735 | 3.845 (−10.27%; radii −4.46%) | 3.844 (−10.25%) | 3.65 (−5.48%; radii +0.64%) |
+| lag 2 | 4.5772 | 4.5773 | 4.592 (−0.32%) | 4.584 (−0.15%) | not published |
+| flap 3 | 5.0174 | 5.0184 | 5.168 (−2.91%) | 5.189 (−3.31%) | not published |
+
+- **Lag matches every source within 0.3 per cent.** Flap 1 matches CAMRAD II and UMARC/I within 0.6 per cent.
+- **DLR's radii of gyration reproduce CAMRAD II's three frequencies within 0.7 per cent.** With the radii, the
+  control stiffness that gives CAMRAD II's torsion of 3.65 is 389 N m/rad, against the published 400. With the mass
+  moments it would be 611 N m/rad. The radii's polar moment outboard is 12 per cent below the mass moments'
+  (0.000654 against 0.000747 kg m). AFDD removed the radii in 2008, after CAMRAD II's runs of 2003.
+- **Flap 2 and flap 3 are 3 per cent below DLR and UMARC/I, and flap 1 is 1.7 per cent below DLR.** DLR's flap modes
+  behave as if the blade were clamped in flap at the bearing. Clamped there, with each station's value up to the next
+  station, the model gives DLR's flap 1, 2 and 3 within 0.16 per cent. DLR's lag modes behave as if the arm
+  flexed from the shaft's axis: clamped at the bearing, lag 1 is 4.5 to 6.4 per cent high. The published data do not
+  state a hub that is stiff in flap and soft in lag, so the program does not assume one.
+- **DLR's torsion follows from neither inertia with the published control stiffness.** It needs 1049 N m/rad with
+  the mass moments, or 555 with the radii. The sources read do not state DLR's control stiffness.
+- **The default is DLR's table as published:** the mass moments, linear between the stations. Choosing the radii or a
+  control stiffness from the frequencies would tune the model to one source. The radii are a setup away, as the
+  `stations` rows with m km_e² and m km_z² for the flapwise and edgewise moments.
+
+    python3 -I hart_beam_model.py hart_reference.json > hart_beam_model.txt
+

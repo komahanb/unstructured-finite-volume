@@ -64,6 +64,27 @@
 !            + E (1 - 4.8 (h / c)^2 + 4.579 (h / c)^3) c^3 h^3 phi_xx^2 / 288,
 !      I_p = c h (c^2 + h^2) / 12,   I_4 = c h (c^4 + h^4) / 80 + c^3 h^3 / 72.
 !
+! A beam may instead read its section from tables along the span
+! (beam_section), the constants of a built section that a rectangle
+! of one material cannot give: its axial stiffness EA; its bending
+! stiffnesses EI_f about the chord and EI_l about the thickness; its
+! torsional stiffness GJ; its trapeze constant EA k_A^2, the integral
+! of E (y^2 + z^2) over the section, which is EI_f + EI_l about the
+! tension centre; its mass per unit length m and its moments about
+! the elastic axis, polar, flapwise and edgewise; the offset e of its
+! centre of mass toward the leading edge; and the angle theta of its
+! principal axes, its pretwist. Its bending axes turn by theta, and
+! its warping and fourth-order constants are zero,
+!
+!      W = (EA eps^2 + EA k_A^2 eps phi_x^2 + EI_f k_f^2 + EI_l k_l^2 + GJ phi_x^2) / 2,
+!      k_f = w_xx cos(theta) - v_xx sin(theta),   k_l = v_xx cos(theta) + w_xx sin(theta),
+!
+! so that its torsion is of the second order and the rate of its
+! twist is free at the clamp. Its point is its centre of mass, at e
+! along the chord turned by theta + phi and tilted by the slopes, and
+! its moments are about that centre: polar - m e^2, flapwise and
+! edgewise - m e^2.
+!
 ! A plate's and a solid's is Green's, E = (F^T F - I) / 2 with F =
 ! I + grad d, over the coordinates of the space: of a plate the strain
 ! of its middle surface, a and b over x and y and i over u, v and w,
@@ -100,17 +121,43 @@ module operation_elasticity
 
   use util_precision    , only : dp
   use operation_manifold, only : continuous_manifold
-  use operation_field   , only : continuous_field, operator(+), operator(-), operator(*), operator(/), operator(**)
+  use operation_field   , only : continuous_field, operator(+), operator(-), operator(*), operator(/), operator(**), &
+       & sin, cos
 
   implicit none
 
   private
   public :: elastic_body, elastic_beam, elastic_plate, elastic_solid
+  public :: beam_section
   public :: green_strain, first_piola
   public :: BODY_BEAM, BODY_PLATE, BODY_SOLID
 
   ! the kinds of a body, the dimension of its space
   integer, parameter :: BODY_BEAM = 1, BODY_PLATE = 2, BODY_SOLID = 3
+
+  !-------------------------------------------------------------------!
+  ! Type that models a beam's section by its constants along the span,
+  ! each a field of the span: the axial stiffness EA; the bending
+  ! stiffnesses about the chord (flap) and about the thickness (lag);
+  ! the torsional stiffness GJ; the trapeze constant EA k_A^2; the mass
+  ! per unit length and its moments about the elastic axis, about the
+  ! span (polar), the chord (flapwise) and the thickness (edgewise);
+  ! the offset of the centre of mass from the elastic axis along the
+  ! chord, toward the leading edge; and the angle of the principal axes
+  ! from the beam's axes, in radians, positive nose up
+  !-------------------------------------------------------------------!
+
+  type :: beam_section
+     type(continuous_field) :: axial, flap, lag, torsion, trapeze
+     type(continuous_field) :: mass, polar, flapwise, edgewise, offset, angle
+  end type beam_section
+
+  ! a beam of the solid rectangle of one material, or of a section
+  ! stated by its constants
+  interface elastic_beam
+     module procedure rectangular_beam
+     module procedure sectioned_beam
+  end interface elastic_beam
 
   !-------------------------------------------------------------------!
   ! Type that models an elastic body: its kind, its material, the
@@ -137,6 +184,9 @@ module operation_elasticity
      logical :: rotary(3) = .false., turning(3) = .false.
      ! the fields zero where it is fixed
      type(continuous_field), allocatable :: clamp(:)
+     ! the section of a beam stated by its constants, absent for the
+     ! rectangle
+     type(beam_section), allocatable :: section
    contains
      procedure :: position
      procedure :: gradient
@@ -151,7 +201,7 @@ contains
   ! name_u, name_v, name_w and name_phi of the manifold omega
   !===================================================================!
 
-  function elastic_beam(omega, name, x, density, modulus, poisson, chord, thickness) result(body)
+  function rectangular_beam(omega, name, x, density, modulus, poisson, chord, thickness) result(body)
 
     class(continuous_manifold), intent(inout) :: omega
     character(len=*)          , intent(in)    :: name
@@ -202,7 +252,57 @@ contains
 
     body % clamp = [body % u, body % v, body % w, body % phi, slope_v, slope_w, twist_rate]
 
-  end function elastic_beam
+  end function rectangular_beam
+
+  !===================================================================!
+  ! A BEAM along the span x of a section stated by its constants; its
+  ! unknowns name_u, name_v, name_w and name_phi of the manifold omega
+  !===================================================================!
+
+  function sectioned_beam(omega, name, x, section) result(body)
+
+    class(continuous_manifold), intent(inout) :: omega
+    character(len=*)          , intent(in)    :: name
+    type(continuous_field)    , intent(in)    :: x
+    type(beam_section)        , intent(in)    :: section
+    type(elastic_body) :: body
+
+    type(continuous_field) :: slope_v, slope_w, twist_rate, strain, cosine, sine, flap, lag, offset_square
+
+    call declared(body, omega, name, BODY_BEAM, [x], 0.0_dp, 0.0_dp, 0.0_dp)
+    body % phi      = omega % unknown(name // '_phi')
+    body % unknowns = [body % u, body % v, body % w, body % phi]
+    body % section  = section
+
+    ! the strain of the axis and the stretch of the fibres off it that
+    ! the twist's helices add; the curvatures about the principal axes,
+    ! turned by the section's angle
+    slope_v    = body % v % derivative([x])
+    slope_w    = body % w % derivative([x])
+    twist_rate = body % phi % derivative([x])
+    strain     = body % u % derivative([x]) + (slope_v * slope_v + slope_w * slope_w) / 2.0_dp
+    cosine     = cos(section % angle)
+    sine       = sin(section % angle)
+    flap       = body % w % derivative([x, x]) * cosine - body % v % derivative([x, x]) * sine
+    lag        = body % v % derivative([x, x]) * cosine + body % w % derivative([x, x]) * sine
+    body % energy = (section % axial * strain * strain + section % trapeze * strain * twist_rate**2 &
+         &           + section % flap * flap * flap + section % lag * lag * lag &
+         &           + section % torsion * twist_rate**2) / 2.0_dp
+    body % mass = section % mass
+
+    ! the moments about the centre of mass, about the span, the chord
+    ! and the thickness, turned by the angle and the twist
+    offset_square     = section % offset * section % offset
+    body % moments(1) = section % polar - section % mass * offset_square
+    body % moments(2) = section % flapwise
+    body % moments(3) = section % edgewise - section % mass * offset_square
+    body % rotary      = .true.
+    body % rotation(1) = section % angle + body % phi
+    body % turning(1)  = .true.
+
+    body % clamp = [body % u, body % v, body % w, body % phi, slope_v, slope_w]
+
+  end function sectioned_beam
 
   !===================================================================!
   ! A PLATE over the span x and the chord y, of the thickness h, a
@@ -314,15 +414,30 @@ contains
   !===================================================================!
   ! THE POSITION of the body's point in its axes, X + d: (x + u, v, w)
   ! of a beam, (x + u, y + v, w) of a plate, (x + u, y + v, z + w) of a
-  ! solid
+  ! solid; of a beam of a stated section its centre of mass, at the
+  ! offset e along the chord turned by the angle and the twist, theta +
+  ! phi, and tilted by the slopes,
+  !
+  !      (x + u - e (v_x c + w_x s), v + e c, w + e s),
+  !
+  ! c and s the cosine and sine of theta + phi
   !===================================================================!
 
   function position(body) result(p)
     class(elastic_body), intent(in) :: body
     type(continuous_field) :: p(3)
+    type(continuous_field) :: cosine, sine
     p = [body % coordinate(1) + body % u, body % v, body % w]
     if (body % kind >= BODY_PLATE) p(2) = body % coordinate(2) + body % v
     if (body % kind == BODY_SOLID) p(3) = body % coordinate(3) + body % w
+    if (body % kind == BODY_BEAM .and. allocated(body % section)) then
+       cosine = cos(body % rotation(1))
+       sine   = sin(body % rotation(1))
+       p(1) = p(1) - body % section % offset * (body % v % derivative([body % coordinate(1)]) * cosine &
+            &                                 + body % w % derivative([body % coordinate(1)]) * sine)
+       p(2) = p(2) + body % section % offset * cosine
+       p(3) = p(3) + body % section % offset * sine
+    end if
   end function position
 
   !===================================================================!
@@ -402,7 +517,8 @@ contains
   ! THE STRESS of the body, the von Mises function over yield^2: of a
   ! beam at the four corners of its section and at the middles of its
   ! long sides, six fields; of a plate at its faces z = -h/2 and h/2,
-  ! two; of a solid, one
+  ! two; of a solid, one. A section stated by its constants does not
+  ! state its fibres or their material, so its stress is not stated.
   !===================================================================!
 
   function stress(body, yield) result(f)
@@ -416,6 +532,8 @@ contains
     real(dp) :: shear, stiffness, lambda, mu
     integer  :: k, a, b
 
+    if (allocated(body % section)) error stop 'operation_elasticity: the stress of a beam of a section stated by &
+         &its constants is not stated, since the section does not state its fibres'
     shear = body % modulus / (2.0_dp * (1.0_dp + body % poisson))
     select case (body % kind)
     case (BODY_BEAM)

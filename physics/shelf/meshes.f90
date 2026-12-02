@@ -28,6 +28,9 @@ contains
     if (size(cells) /= body .or. size(lower_corner) /= body .or. size(upper_corner) /= body) then
        error stop 'shelf: the box of a body''s mesh has the dimension of the body: one for a beam, two for a plate, three for a solid'
     end if
+    if (present(at) .and. .not. (trim(method) == 'finite_element' .and. body == BODY_BEAM)) then
+       error stop 'shelf: the points listed in at are a beam''s by the finite element method'
+    end if
     select case (trim(method))
     case ('isogeometric')
        patch = spline_patch(lower_corner, upper_corner, degree, cells)
@@ -38,7 +41,14 @@ contains
        if (body == BODY_SOLID) then
           allocate(this % points, source=nodes(mesh(lower_corner, upper_corner, cells), degree))
        else if (body == BODY_BEAM) then
-          allocate(this % points, source=points(cells(1) + 1))
+          if (present(at)) then
+             if (abs(at(1) - lower_corner(1)) > 0.0_dp .or. abs(at(size(at)) - upper_corner(1)) > 0.0_dp) then
+                error stop 'shelf: the points of a beam''s line begin at its lower corner and end at its upper'
+             end if
+             allocate(this % points, source=points(at))
+          else
+             allocate(this % points, source=points(cells(1) + 1))
+          end if
        else
           allocate(this % points, source=corners(mesh(lower_corner, upper_corner, cells)))
        end if

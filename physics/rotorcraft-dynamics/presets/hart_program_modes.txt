@@ -1,0 +1,133 @@
+The program's frequencies of HART-II's blade in vacuo with section = stations at 109.0 rad/s: 33 span points (37
+points), two revolutions of 320 steps, kick 1e-4, gravity 0, root 0, laws written, method_0 finite_element, the
+other blades rigid. Each case is the extraction (fan_reference/extract_natural_frequencies.py, its /rev over
+109.12 rad/s), then each mode over the run's own speed, 109.0, against hart_beam_model.py's program() in the same
+configuration (python, hart_beam_model.txt section 1) and the published sets.
+
+== mass moments, the default
+blade 0, speed 109 rad/s = 0.9989 Omega_ref, kick 0.0001: rank 103 of 290 states, 640 instants, fit 4.83e-04
+  left out 9 below 16/rev, the least |Re|/|lam| among them 6.69e-02; the greatest kept 3.76e-06
+  lag 1         0.7815055 /rev   Re/|lam|  3.38e-06   halves  8.7e-06  2.7e-04   shares u 0.000 v 0.998 w 0.002 phi 0.000
+  flap 1        1.1041771 /rev   Re/|lam|  6.15e-07   halves  3.1e-06  1.3e-06   shares u 0.000 v 0.002 w 0.998 phi 0.000
+  flap 2        2.7451161 /rev   Re/|lam|  8.44e-08   halves  6.0e-07  4.0e-06   shares u 0.000 v 0.001 w 0.893 phi 0.106
+  torsion 1     3.4463827 /rev   Re/|lam| -1.86e-07   halves  6.8e-08  1.0e-06   shares u 0.000 v 0.000 w 0.069 phi 0.930
+  lag 2         4.5722029 /rev   Re/|lam|  2.88e-07   halves  1.4e-04  4.8e-05   shares u 0.000 v 0.954 w 0.046 phi 0.000
+  flap 3        5.0118921 /rev   Re/|lam|  1.18e-07   halves  1.2e-05  3.9e-05   shares u 0.000 v 0.044 w 0.952 phi 0.005
+  flap 4        7.7387460 /rev   Re/|lam| -6.13e-07   halves  1.4e-05  1.6e-05   shares u 0.000 v 0.006 w 0.991 phi 0.003
+  torsion 2     9.8037063 /rev   Re/|lam|  2.45e-08   halves  1.2e-07  3.0e-08   shares u 0.000 v 0.000 w 0.021 phi 0.979
+  flap 5       11.1129896 /rev   Re/|lam|  1.59e-06   halves  9.8e-06  9.3e-06   shares u 0.000 v 0.005 w 0.965 phi 0.030
+  lag 3        11.5282485 /rev   Re/|lam| -3.76e-06   halves  6.4e-05  1.1e-04   shares u 0.000 v 0.992 w 0.007 phi 0.001
+  flap 6       15.2047514 /rev   Re/|lam| -1.67e-07   halves  2.3e-05  2.4e-05   shares u 0.000 v 0.003 w 0.941 phi 0.056
+blade 0 at 109 rad/s, fit 4.83e-04, 11 modes
+  lag 1        0.78237 /rev   python  +0.115%   DLR  +0.047%   UMARC  -0.081%   CAMRAD  +0.303%
+  flap 1       1.10539 /rev   python  +0.056%   DLR  -1.743%   UMARC  -0.594%   CAMRAD  -0.415%
+  flap 2       2.74814 /rev   python  +0.063%   DLR  -3.064%   UMARC  -3.337%
+  torsion 1    3.45018 /rev   python  +0.177%   DLR -10.268%   UMARC -10.245%   CAMRAD  -5.475%
+  lag 2        4.57724 /rev   python  +0.016%   DLR  -0.322%   UMARC  -0.148%
+  flap 3       5.01741 /rev   python  +0.038%   DLR  -2.914%   UMARC  -3.307%
+  flap 4       7.74727 /rev   python  +0.033%
+  torsion 2    9.81450 /rev   python  +0.016%
+  flap 5      11.12522 /rev
+  lag 3       11.54094 /rev
+  flap 6      15.22149 /rev
+   the pitch of each cap over the instants, in degrees: the least, the mean and the greatest
+   cap_0     -7.834952912E-07  -3.911364777E-07   1.916853430E-14
+   cap_90    -7.834952810E-07  -3.911364789E-07   4.114368146E-15
+   cap_180   -7.834952898E-07  -3.911364766E-07   0.000000000E+00
+   cap_270   -7.834952459E-07  -3.911364776E-07   2.671471634E-14
+
+== radii of gyration, m km_e^2 and m km_z^2 in the stations
+blade 0, speed 109 rad/s = 0.9989 Omega_ref, kick 0.0001: rank 102 of 290 states, 640 instants, fit 4.88e-04
+  left out 8 below 16/rev, the least |Re|/|lam| among them 1.34e-02; the greatest kept 1.23e-05
+  lag 1         0.7815074 /rev   Re/|lam| -2.49e-06   halves  1.3e-04  6.7e-05   shares u 0.000 v 0.998 w 0.002 phi 0.000
+  flap 1        1.1041768 /rev   Re/|lam|  1.61e-07   halves  2.1e-06  3.8e-06   shares u 0.000 v 0.002 w 0.998 phi 0.000
+  flap 2        2.7543632 /rev   Re/|lam| -1.40e-08   halves  2.7e-06  3.8e-06   shares u 0.000 v 0.001 w 0.924 phi 0.075
+  torsion 1     3.6694472 /rev   Re/|lam| -4.49e-08   halves  1.2e-06  1.9e-07   shares u 0.000 v 0.000 w 0.049 phi 0.951
+  lag 2         4.5722282 /rev   Re/|lam|  1.11e-06   halves  1.7e-04  1.2e-05   shares u 0.000 v 0.954 w 0.046 phi 0.000
+  flap 3        5.0128373 /rev   Re/|lam|  2.26e-06   halves  2.6e-05  4.2e-05   shares u 0.000 v 0.044 w 0.951 phi 0.006
+  flap 4        7.7395004 /rev   Re/|lam|  4.45e-07   halves  7.0e-06  2.5e-05   shares u 0.000 v 0.006 w 0.992 phi 0.002
+  torsion 2    10.5178365 /rev   Re/|lam|  1.10e-08   halves  2.8e-07  4.9e-07   shares u 0.000 v 0.000 w 0.039 phi 0.961
+  flap 5       11.1399060 /rev   Re/|lam|  1.06e-06   halves  1.6e-05  1.0e-04   shares u 0.000 v 0.005 w 0.845 phi 0.150
+  lag 3        11.5285165 /rev   Re/|lam| -1.23e-05   halves  2.2e-04  2.9e-04   shares u 0.000 v 0.990 w 0.008 phi 0.002
+  flap 6       15.2282051 /rev   Re/|lam|  9.09e-07   halves  8.6e-06  2.4e-05   shares u 0.000 v 0.003 w 0.965 phi 0.033
+blade 0 at 109 rad/s, fit 4.88e-04, 11 modes
+  lag 1        0.78237 /rev   python  +0.115%   DLR  +0.047%   UMARC  -0.081%   CAMRAD  +0.304%
+  flap 1       1.10539 /rev   python  +0.056%   DLR  -1.743%   UMARC  -0.594%   CAMRAD  -0.415%
+  flap 2       2.75740 /rev   python  +0.059%   DLR  -2.737%   UMARC  -3.011%
+  torsion 1    3.67349 /rev   python  +0.182%   DLR  -4.461%   UMARC  -4.436%   CAMRAD  +0.643%
+  lag 2        4.57726 /rev   python  +0.016%   DLR  -0.321%   UMARC  -0.147%
+  flap 3       5.01836 /rev   python  +0.039%   DLR  -2.896%   UMARC  -3.289%
+  flap 4       7.74802 /rev   python  +0.033%
+  torsion 2   10.52942 /rev   python  +0.017%
+  flap 5      11.15217 /rev
+  lag 3       11.54121 /rev
+  flap 6      15.24497 /rev
+   the pitch of each cap over the instants, in degrees: the least, the mean and the greatest
+   cap_0     -7.834952717E-07  -3.911364769E-07   0.000000000E+00
+   cap_90    -7.834952797E-07  -3.911364771E-07   9.831320360E-15
+   cap_180   -7.834952836E-07  -3.911364771E-07   0.000000000E+00
+   cap_270   -7.834952750E-07  -3.911364792E-07   2.700219721E-14
+
+== no offset of the centre of mass, the offset column zero
+blade 0, speed 109 rad/s = 0.9989 Omega_ref, kick 0.0001: rank 92 of 290 states, 640 instants, fit 5.60e-04
+  left out 6 below 16/rev, the least |Re|/|lam| among them 4.08e-03; the greatest kept 8.15e-06
+  lag 1         0.7815162 /rev   Re/|lam|  1.12e-08   halves  3.0e-06  3.2e-07   shares u 0.000 v 0.998 w 0.002 phi 0.000
+  flap 1        1.1041754 /rev   Re/|lam|  4.00e-07   halves  1.3e-06  1.4e-07   shares u 0.000 v 0.002 w 0.998 phi 0.000
+  flap 2        2.7985645 /rev   Re/|lam| -4.39e-07   halves  1.7e-06  9.9e-07   shares u 0.000 v 0.001 w 0.999 phi 0.000
+  torsion 1     3.3363778 /rev   Re/|lam|  7.07e-08   halves  1.6e-07  2.1e-07   shares u 0.000 v 0.000 w 0.000 phi 1.000
+  lag 2         4.5727783 /rev   Re/|lam|  5.26e-08   halves  1.9e-06  4.5e-07   shares u 0.000 v 0.955 w 0.045 phi 0.000
+  flap 3        5.0224155 /rev   Re/|lam|  2.06e-07   halves  7.1e-07  6.3e-08   shares u 0.000 v 0.042 w 0.958 phi 0.000
+  flap 4        7.7535073 /rev   Re/|lam| -4.92e-07   halves  5.1e-06  6.2e-06   shares u 0.000 v 0.006 w 0.994 phi 0.000
+  torsion 2     9.6707849 /rev   Re/|lam|  5.78e-09   halves  1.5e-07  2.0e-07   shares u 0.000 v 0.000 w 0.000 phi 1.000
+  flap 5       11.1173339 /rev   Re/|lam|  1.13e-06   halves  2.4e-06  1.2e-06   shares u 0.000 v 0.005 w 0.995 phi 0.000
+  lag 3        11.5306070 /rev   Re/|lam|  7.02e-08   halves  4.3e-06  1.1e-06   shares u 0.000 v 0.993 w 0.007 phi 0.000
+  flap 6       15.2593647 /rev   Re/|lam|  8.15e-06   halves  1.0e-04  1.2e-04   shares u 0.000 v 0.003 w 0.997 phi 0.000
+blade 0 at 109 rad/s, fit 5.60e-04, 11 modes
+  lag 1        0.78238 /rev   python  +0.116%   DLR  +0.048%   UMARC  -0.080%   CAMRAD  +0.305%
+  flap 1       1.10539 /rev   python  +0.056%   DLR  -1.743%   UMARC  -0.594%   CAMRAD  -0.415%
+  flap 2       2.80165 /rev   python  +0.049%   DLR  -1.177%   UMARC  -1.455%
+  torsion 1    3.34005 /rev   python  +0.002%   DLR -13.133%   UMARC -13.110%   CAMRAD  -8.492%
+  lag 2        4.57781 /rev   python  +0.020%   DLR  -0.309%   UMARC  -0.135%
+  flap 3       5.02794 /rev   python  +0.038%   DLR  -2.710%   UMARC  -3.104%
+  flap 4       7.76204 /rev   python  +0.032%
+  torsion 2    9.68143 /rev   python  +0.002%
+  flap 5      11.12957 /rev
+  lag 3       11.54330 /rev
+  flap 6      15.27616 /rev
+   the pitch of each cap over the instants, in degrees: the least, the mean and the greatest
+   cap_0     -7.834952767E-07  -3.911364783E-07   2.154217479E-15
+   cap_90    -7.834952837E-07  -3.911364789E-07   0.000000000E+00
+   cap_180   -7.834952988E-07  -3.911364792E-07   2.670977676E-14
+   cap_270   -7.834952645E-07  -3.911364783E-07   0.000000000E+00
+
+== a rigid control, control_stiffness = 0
+blade 0, speed 109 rad/s = 0.9989 Omega_ref, kick 0.0001: rank 94 of 288 states, 640 instants, fit 5.25e-04
+  left out 7 below 16/rev, the least |Re|/|lam| among them 7.20e-03; the greatest kept 1.21e-06
+  lag 1         0.7815075 /rev   Re/|lam| -3.65e-08   halves  9.4e-08  1.5e-07   shares u 0.000 v 0.998 w 0.002 phi 0.000
+  flap 1        1.1041794 /rev   Re/|lam|  1.07e-06   halves  4.1e-07  1.0e-06   shares u 0.000 v 0.002 w 0.998 phi 0.000
+  flap 2        2.7759755 /rev   Re/|lam| -3.49e-08   halves  3.4e-08  1.4e-07   shares u 0.000 v 0.001 w 0.978 phi 0.020
+  torsion 1     4.1037131 /rev   Re/|lam|  4.50e-08   halves  5.4e-07  3.7e-07   shares u 0.000 v 0.000 w 0.039 phi 0.961
+  lag 2         4.5727606 /rev   Re/|lam|  8.57e-08   halves  3.2e-06  1.2e-06   shares u 0.000 v 0.955 w 0.043 phi 0.002
+  flap 3        5.0221784 /rev   Re/|lam|  3.01e-07   halves  1.2e-06  6.9e-06   shares u 0.000 v 0.042 w 0.943 phi 0.015
+  flap 4        7.7391498 /rev   Re/|lam|  2.22e-07   halves  4.2e-06  1.4e-06   shares u 0.000 v 0.006 w 0.992 phi 0.002
+  flap 5       11.0773025 /rev   Re/|lam|  5.36e-07   halves  8.1e-06  1.6e-05   shares u 0.000 v 0.004 w 0.960 phi 0.036
+  lag 3        11.5249365 /rev   Re/|lam|  2.76e-07   halves  3.8e-06  3.8e-06   shares u 0.000 v 0.980 w 0.006 phi 0.014
+  torsion 2    11.8596158 /rev   Re/|lam| -1.95e-08   halves  9.9e-07  1.8e-06   shares u 0.000 v 0.005 w 0.045 phi 0.950
+  flap 6       15.2154351 /rev   Re/|lam|  1.21e-06   halves  2.8e-05  2.9e-05   shares u 0.000 v 0.003 w 0.979 phi 0.018
+blade 0 at 109 rad/s, fit 5.25e-04, 11 modes
+  lag 1        0.78237 /rev   python  +0.115%   DLR  +0.047%   UMARC  -0.081%   CAMRAD  +0.304%
+  flap 1       1.10540 /rev   python  +0.057%   DLR  -1.743%   UMARC  -0.594%   CAMRAD  -0.415%
+  flap 2       2.77903 /rev   python  +0.052%   DLR  -1.974%   UMARC  -2.250%
+  torsion 1    4.10823 /rev   python  +0.147%   DLR  +6.846%   UMARC  +6.874%   CAMRAD +12.554%
+  lag 2        4.57779 /rev   python  +0.015%   DLR  -0.309%   UMARC  -0.135%
+  flap 3       5.02771 /rev   python  +0.039%   DLR  -2.715%   UMARC  -3.108%
+  flap 4       7.74767 /rev   python  +0.033%
+  flap 5      11.08950 /rev   python  +0.026%
+  lag 3       11.53762 /rev
+  torsion 2   11.87267 /rev
+  flap 6      15.23219 /rev
+   the pitch of each cap over the instants, in degrees: the least, the mean and the greatest
+   cap_0     -7.834952667E-07  -3.911364779E-07   1.843773815E-14
+   cap_90    -7.834952856E-07  -3.911364782E-07   8.586053403E-15
+   cap_180   -7.834953168E-07  -3.911364772E-07   0.000000000E+00
+   cap_270   -7.834952965E-07  -3.911364759E-07   1.223881457E-14

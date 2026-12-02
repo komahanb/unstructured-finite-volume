@@ -184,6 +184,32 @@
 ! force and the drivers' power include the air (rotorcraft_monitors).
 ! The load reads the motion, the cap's and the beam's, so that the air
 ! damps the beam's flap and lag.
+!
+! FORWARD FLIGHT. With advance_ratio mu > 0 the free stream blows along
+! +x at V = mu Omega R, so that a blade is aft at azimuth 0 and
+! advancing at 90 degrees, HART-II's convention, and the shaft tilts
+! aft by shaft_angle alpha_s: on the hub's axes the stream is V (cos
+! alpha_s, 0, sin alpha_s), up through the disc in descent. The air's
+! velocity at a section is the stream less the induced inflow lambda_i
+! Omega R down the shaft, and the velocity of the section's point is
+! taken from it as in hover. The induced inflow is the momentum theory
+! of forward flight over the disc (Glauert), lambda_i = C_T / (2
+! sqrt(mu_x^2 + lambda^2)), lambda = lambda_i - mu_z, mu_x = mu cos
+! alpha_s, mu_z = mu sin alpha_s, C_T of the thrust inflow_thrust,
+! uniform, or linear in the hub's plane as Drees states it, lambda_i (1
+! + k_x x / R + k_y y / R), k_x = (4/3) (1 - cos chi - 1.8 mu_x^2) / sin
+! chi, k_y = -2 mu_x, chi = arctan(mu_x / lambda) the skew of the wake
+! (Glauert 1926; Drees 1949; both in Leishman, Principles of Helicopter
+! Aerodynamics); x and y are the coordinates of the
+! section's point in the hub's plane, so that the inflow is fixed in
+! the stream while the blades turn through it. With sound_speed the
+! lift slope rises with the section's Mach number by Prandtl and
+! Glauert, a sqrt(1 - M_a^2) / sqrt(1 - M^2), M_a = slope_mach the Mach
+! number at which lift_slope is stated. The inflow angle is the
+! arctangent of U_P / U_T with the ratio halved twice, t / (1 + sqrt(1 +
+! t^2)), and the series to the fifth power of the quarter angle, within
+! 1.7e-7 rad up to 0.5 and 6.9e-6 rad up to 1, where U_T falls on the
+! retreating side.
 ! With hover = yes, the hover marched first states the objective, and
 ! collective, longitudinal and lateral after it add their bounds on
 ! the stress and the thrust, a design of several points.
@@ -254,6 +280,10 @@
 !      speed        the hub's rate of turning, 109.12 rad/s; the
 !                   bodies the table turns with the shaft start at
 !                   this rate
+!      advance_ratio the free stream's speed over the tip's, 0 in
+!                   hover; HART-II's 0.15
+!      shaft_angle  the shaft's tilt aft, 0 degrees; HART-II's 5.3 in
+!                   the tunnel, 4.5 after the tunnel's correction
 !      rod_rate     the rate of the push rods' sine over the hub's,
 !                   0.25: in one revolution a rod rises from zero to
 !                   its amplitude
@@ -266,6 +296,11 @@
 !                   in turn, in this order, the first stating the
 !                   objective; one at least
 !      rod_amplitude the three amplitudes of custom, in m, 0.05 each
+!      rod_motion   sine (by default), each rod by its amplitude times
+!                   sin(w t); or rise, each rod to its amplitude over
+!                   onset revolutions by the smoothstep of degree 7,
+!                   and still after it, a steady swashplate
+!      onset        the revolutions of the rise, 8
 !   march, cut into intervals in turn, each of its own scheme, order,
 !   revolutions and steps
 !      intervals    a row each, as many as the march has: its scheme,
@@ -672,7 +707,7 @@ program rotorcraft_dynamics
   use elastic_hypotheses    , only : elastic_hypothesis
   use multibody_dynamics, only : rigid_body, mechanism, body_table, surface, spherical, revolute, &
        &                         cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors, &
-       &                         term_variation
+       &                         term_variation, travel_driver
   use rotorcraft_monitors, only : monitored, rotor_monitors
   use view_bdf_loader   , only : bdf_surface
   use view_residual     , only : formula, tree
@@ -748,6 +783,10 @@ program rotorcraft_dynamics
   ! the drivers: the hub's rate, the push rods' rate over it and the
   ! amplitudes of the custom scenario; the material of the blades
   real(dp) :: speed, rod_rate, rod_scale, rod_amplitude(3), density, modulus, poisson, lift_coefficient
+  ! the push rods' motion, a sine or a rise to the scenario's amplitudes
+  ! that then stays, and the revolutions of the rise
+  character(len=8) :: rod_motion
+  real(dp)         :: onset
   real(dp), parameter :: air_density = 1.225_dp
   ! gravity along -z, and the rate the flexible blades are given at the
   ! first instant, zero for their equilibrium
@@ -762,6 +801,16 @@ program rotorcraft_dynamics
   ! the angle of zero lift of the blade element and the precone of the
   ! blades, in radians
   real(dp) :: zero_lift, precone
+  ! forward flight: the free stream's speed over the tip's, the shaft's
+  ! tilt aft in radians and the stream's velocity on the hub's axes; the
+  ! inflow of the blade element, on each annulus by the momentum theory
+  ! of hover or over the disc by that of forward flight, uniform or
+  ! linear in the hub's plane, the latter's mean induced ratio and its
+  ! gradients along x and y over the radius; the speed of sound and the
+  ! Mach number at which the lift slope is stated
+  character(len=8) :: inflow_model
+  real(dp) :: advance_ratio, shaft_angle, free_stream(3), inflow_mean, inflow_gradient(2)
+  real(dp) :: sound_speed, slope_mach
 
   ! the march's intervals in turn, each of its scheme, its order, its
   ! revolutions and its steps a revolution; and the start of the march
@@ -866,8 +915,26 @@ program rotorcraft_dynamics
        &with it; HART-II''s 2.5', low=-10.0_dp, high=10.0_dp)
   call setup % declare('speed', 'scenarios', 109.12_dp, 'the hub''s rate of turning, in rad/s; the bodies the &
        &table turns with the shaft start at this rate', low=0.0_dp, open_low=.true.)
+  call setup % declare('advance_ratio', 'scenarios', 0.0_dp, 'the free stream''s speed over the tip''s, $\mu = &
+       &V/(\Omega R)$: 0 in hover; HART-II''s 0.15. The stream blows along +x, so that a blade is aft at azimuth 0 &
+       &and advancing at 90 degrees, and it needs inflow = uniform or linear', low=0.0_dp, high=0.5_dp, &
+       & applies='aerodynamics=blade_element')
+  call setup % declare('shaft_angle', 'scenarios', 0.0_dp, 'the shaft''s tilt aft out of the normal to the free &
+       &stream, $\alpha_s$, in degrees: the stream on the hub''s axes is $V(\cos\alpha_s, 0, \sin\alpha_s)$, up &
+       &through the disc when the shaft tilts aft, as in descent; HART-II''s 5.3 in the tunnel, 4.5 after the &
+       &tunnel''s correction', low=-30.0_dp, high=30.0_dp, applies='aerodynamics=blade_element')
   call setup % declare('rod_rate', 'scenarios', 0.25_dp, 'the rate of the push rods'' sine over the hub''s rate: &
        &at 0.25 a rod rises from zero to its amplitude in one revolution', low=0.0_dp, open_low=.true.)
+  call setup % declare('rod_motion', 'scenarios', 'sine', [character(len=8) :: 'sine', 'rise'], 'the push &
+       &rods'' motion in each scenario of push rods. sine: each rod moves by its amplitude times sin(w t), w &
+       &rod_rate times the hub''s rate. rise: each rod rises to its amplitude over onset revolutions by the &
+       &smoothstep of degree 7, $35\tau^4 - 84\tau^5 + 70\tau^6 - 20\tau^7$, $\tau = t/T$, whose rate and &
+       &acceleration vanish at both ends, and stays there: a steady swashplate, its collective and cyclic &
+       &pitch', applies='collective=yes,longitudinal=yes,lateral=yes,custom=yes')
+  call setup % declare('onset', 'scenarios', 8.0_dp, 'the revolutions of the push rods'' rise with rod_motion = &
+       &rise; over 8 a step of the rods leaves 2.4e-4 of its change ringing in a mode of 0.785 per revolution &
+       &damped by 0.85 per cent, HART-II''s first lag in the air', low=0.0_dp, open_low=.true., &
+       & applies='rod_motion=rise')
   call setup % declare('rod_scale', 'scenarios', 1.0_dp, 'the scale of the push rods'' amplitudes in the &
        &collective, longitudinal and lateral scenarios: 1, their amplitudes as stated, by which the collective &
        &turns the caps by 18.1 degrees in a revolution, beyond the linear range of the blade element; a fraction, &
@@ -977,17 +1044,20 @@ program rotorcraft_dynamics
        & 'lift_coefficient', 'blade_element'], 'the loads of the air on each flexible beam. lift_coefficient: &
        &under the generated laws the pressure of lift_coefficient alone, none where it is 0, and none under the &
        &written laws. blade_element: the &
-       &blade element and momentum theory of hover, of low cost and of low fidelity, on a beam of either laws: on &
-       &each annulus the inflow ratio &
+       &blade element and momentum theory, of low cost and of low fidelity, on a beam of either laws: with &
+       &inflow = annulus, in hover, on each annulus the inflow ratio &
        &$\lambda = (\sigma a/16)(\sqrt{1 + 32(\theta - \alpha_0)\bar r/(\sigma a)} - 1)$, $\sigma = 4c/(\pi R)$ the &
-       &local solidity, $\theta$ the pitch of the setting and, with blade_pitch = cap, of the cap; the velocity &
-       &of the air relative to the section, the inflow $\lambda\Omega R$ down the shaft less the rate of the &
+       &local solidity, $\theta$ the pitch of the setting and, with blade_pitch = cap, of the cap; uniform or &
+       &linear over the disc in forward flight, as the entry inflow states; the velocity &
+       &of the air relative to the section, the free stream less the inflow $\lambda\Omega R$ down the shaft and &
+       &less the rate of the &
        &section''s point on the elastic axis, resolved on the cap''s axes into $U_T$ toward the leading edge and &
        &$U_P$ down through the section; the angle of attack $\alpha = \theta_s - \arctan(U_P/U_T)$, $\theta_s$ the &
        &pitch of the setting, the cap''s own pitch entering through its axes; the lift &
        &$L'' = \tfrac12\rho U^2 c\,a\,(\alpha - \alpha_0)$ across that velocity and the drag &
        &$D'' = \tfrac12\rho U^2 c\,(d_0 + d_1\alpha + d_2\alpha^2)$ along it, $U^2 = U_T^2 + U_P^2$ and $\alpha_0$ the &
-       &angle of zero lift, which give $(L''U_T - D''U_P)/U$ up the flap and $(L''U_P + D''U_T)/U$ on the lag; the &
+       &angle of zero lift, $a$ by Prandtl and Glauert where sound_speed is stated, which give $(L''U_T - &
+       &D''U_P)/U$ up the flap and $(L''U_P + D''U_T)/U$ on the lag; the &
        &thrust, the integral of the force along the shaft, and the power, $\Omega$ times the moment of the force &
        &about the shaft, of each flexible beam reported (Leishman, Principles of Helicopter Aerodynamics, ch. 3). &
        &The beam''s own twist enters neither the angle of attack nor the inflow. The airfoil begins at the caps'' &
@@ -1012,6 +1082,26 @@ program rotorcraft_dynamics
        &section''s drag coefficient $d_0 + d_1\alpha + d_2\alpha^2$, $\alpha$ in radians, as $d_0$, $d_1$, $d_2$; &
        &by default the NACA 0012''s', low=[-huge(1.0_dp)], high=[huge(1.0_dp)], least=3, most=3, &
        & applies='aerodynamics=blade_element')
+  call setup % declare('inflow', 'aerodynamics', 'annulus', [character(len=8) :: 'annulus', 'uniform', 'linear'], &
+       & 'the induced inflow of the blade element. annulus: the momentum theory of hover on each annulus, from &
+       &the section''s pitch, for hover alone. uniform: the momentum theory of forward flight over the disc &
+       &(Glauert), $\lambda_i = C_T/(2\sqrt{\mu_x^2 + \lambda^2})$, $\lambda = \lambda_i - \mu_z$, $\mu_x = \mu &
+       &\cos\alpha_s$, $\mu_z = \mu\sin\alpha_s$, $C_T = T/(\rho\pi R^2(\Omega R)^2)$ of the thrust &
+       &inflow_thrust. linear: that mean varied in the hub''s plane as Drees states it, $\lambda_i(1 + k_x x/R + &
+       &k_y y/R)$, $k_x = \tfrac43(1 - \cos\chi - 1.8\mu_x^2)/\sin\chi$, $k_y = -2\mu_x$, $\chi = &
+       &\arctan(\mu_x/\lambda)$ the skew of the wake, x and y the section''s point in the hub''s plane', &
+       & applies='aerodynamics=blade_element')
+  call setup % declare('inflow_thrust', 'aerodynamics', 3300.0_dp, 'the thrust that sets the inflow of uniform and &
+       &linear by momentum theory, in N; HART-II''s trimmed 3300', low=0.0_dp, open_low=.true., &
+       & applies='inflow=uniform|linear')
+  call setup % declare('sound_speed', 'aerodynamics', 0.0_dp, 'the speed of sound, in m/s, for the lift slope''s &
+       &rise with the section''s Mach number by Prandtl and Glauert, $a\sqrt{1 - M_a^2}/\sqrt{1 - M^2}$, $M$ the &
+       &section''s speed relative to the air over it and $M_a$ slope_mach; 0, the slope lift_slope at every Mach &
+       &number. Lim et al.''s hover tip Mach number for HART-II, 0.641, gives 340.1 at 218 m/s', low=0.0_dp, &
+       & applies='aerodynamics=blade_element')
+  call setup % declare('slope_mach', 'aerodynamics', 0.0_dp, 'the Mach number at which lift_slope is stated: &
+       &0.4808 for the fit of DLR''s C81 table at three quarters of HART-II''s tip Mach number', low=0.0_dp, &
+       & high=0.9_dp, applies='aerodynamics=blade_element')
   call setup % declare('thrust', 'aerodynamics', 0.0_dp, 'to optimize, the least thrust of each flexible beam, &
        &its mean over the revolutions, in N; 0, no bound', low=0.0_dp, applies='aerodynamics=blade_element')
   call setup % declare('power_rate', 'aerodynamics', 0.0_dp, 'to optimize, the mass a watt of the power costs, &
@@ -1146,6 +1236,8 @@ program rotorcraft_dynamics
   thrust_required = setup % number('thrust')
   power_rate      = setup % number('power_rate')
   rod_rate      = setup % number('rod_rate')
+  rod_motion    = setup % word('rod_motion')
+  onset         = setup % number('onset')
   rod_scale     = setup % number('rod_scale')
   given         = setup % points('rod_amplitude')
   rod_amplitude = given(1, :)
@@ -1156,6 +1248,22 @@ program rotorcraft_dynamics
   tip           = setup % number('tip')
   precone       = (pi / 180.0_dp) * setup % number('precone')
   if (.not. tip > root) error stop 'rotorcraft_dynamics: the tip lies beyond the root; tip > root'
+  ! forward flight: the free stream on the hub's axes, and the induced
+  ! inflow over the disc by momentum theory where it is not each
+  ! annulus's of hover
+  advance_ratio   = setup % number('advance_ratio')
+  shaft_angle     = (pi / 180.0_dp) * setup % number('shaft_angle')
+  inflow_model    = setup % word('inflow')
+  sound_speed     = setup % number('sound_speed')
+  slope_mach      = setup % number('slope_mach')
+  free_stream     = (advance_ratio * speed * tip) * [cos(shaft_angle), 0.0_dp, sin(shaft_angle)]
+  inflow_mean     = 0.0_dp
+  inflow_gradient = 0.0_dp
+  if (blade_element) then
+     if (advance_ratio > 0.0_dp .and. inflow_model == 'annulus') error stop 'rotorcraft_dynamics: the inflow of &
+          &each annulus is hover''s; in forward flight, inflow = uniform or linear'
+     if (inflow_model /= 'annulus') call disc_inflow(setup % number('inflow_thrust'))
+  end if
   ! a beam of stations: of the written laws, Hermite's cubics with a
   ! point at every station, no strips to design and no stress, since
   ! the stations do not state the section's fibres
@@ -1447,6 +1555,41 @@ contains
     end do
   end function any_blade
 
+  ! The induced inflow over the disc by the momentum theory of forward
+  ! flight (Glauert): the net ratio lambda, positive down through the
+  ! disc, that solves lambda + mu_z = C_T / (2 sqrt(mu_x^2 + lambda^2)),
+  ! by Newton's method from hover's sqrt(C_T / 2); its induced part the
+  ! mean; and with inflow = linear Drees's gradients along x and y over
+  ! the radius from the skew of the wake, chi = arctan(mu_x / lambda),
+  ! none in hover, where the skew vanishes. Invalid input: linear with
+  ! the net inflow up through the disc, where the skew passes 90 degrees
+  ! and Drees's gradients are not stated
+  subroutine disc_inflow(inflow_thrust)
+    real(dp), intent(in) :: inflow_thrust
+    real(dp) :: coefficient, along, through, ratio, step, skew
+    integer  :: k
+    coefficient = inflow_thrust / (air_density * pi * tip**2 * (speed * tip)**2)
+    along       = advance_ratio * cos(shaft_angle)
+    through     = advance_ratio * sin(shaft_angle)
+    ratio       = sqrt(coefficient / 2.0_dp)
+    do k = 1, 60
+       step  = (ratio + through - coefficient / (2.0_dp * sqrt(along**2 + ratio**2))) &
+            & / (1.0_dp + coefficient * ratio / (2.0_dp * (along**2 + ratio**2)**1.5_dp))
+       ratio = ratio - step
+       if (abs(step) <= 1.0e-15_dp * max(abs(ratio), 1.0e-3_dp)) exit
+    end do
+    if (abs(step) > 1.0e-12_dp) error stop 'rotorcraft_dynamics: the momentum theory of forward flight found no &
+         &inflow; state another inflow_thrust or shaft_angle'
+    inflow_mean = coefficient / (2.0_dp * sqrt(along**2 + ratio**2))
+    if (inflow_model == 'linear' .and. along > 0.0_dp) then
+       if (.not. ratio > 0.0_dp) error stop 'rotorcraft_dynamics: Drees''s linear inflow is stated for a net &
+            &inflow down through the disc; here the stream''s rise through it exceeds the induced inflow'
+       skew            = atan2(along, ratio)
+       inflow_gradient = [(4.0_dp / 3.0_dp) * (1.0_dp - cos(skew) - 1.8_dp * along**2) / sin(skew), &
+            &             -2.0_dp * along]
+    end if
+  end subroutine disc_inflow
+
   !===================================================================!
   ! ONE SCENARIO STATED on manifolds of its own: the time of the
   ! revolutions, which bears the bodies, the rigid blades and the
@@ -1510,6 +1653,10 @@ contains
     type(continuous_field)      :: on_line(3), placed_point(3), elastic_point(3), point_rate(3), cap_axes(3,3)
     type(continuous_field)      :: air_velocity(3), force_of_air(3), section_pitch, tangential, perpendicular
     type(continuous_field)      :: speed_ratio, inflow_angle, speed_squared, relative_speed, flap_per
+    type(continuous_field)      :: half_tangent, quarter_tangent, slope_of_lift
+    type(continuous_field)      :: fraction, squared, remaining, before_rest, profile, profile_rate
+    type(continuous_field)      :: profile_acceleration
+    real(dp)                    :: rise_time
     type(mechanism)             :: blade_frame
     real(dp)                    :: hub_root(3)
     type(continuous_field), allocatable :: rates(:)
@@ -1828,16 +1975,26 @@ contains
                 pitch_at = pitch_at + rise * (1.0_dp + rise * rise * (1.0_dp / 6.0_dp &
                      &   + (3.0_dp / 40.0_dp) * rise * rise))
              end if
-             ! the inflow ratio of the annulus from the pitch less the angle
-             ! of zero lift, the air moving down the shaft at lambda Omega R
-             sigma  = (4.0_dp / (pi * tip)) * chord_along(s)
-             inflow = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) &
-                  &   * (pitch_at - zero_lift) * rbar / sigma) - 1.0_dp)
-             ! the velocity of the air relative to the section, the air's
-             ! less the point's, and on the cap's axes its speeds toward the
-             ! leading edge and down through the section, U_T and U_P
+             if (inflow_model == 'annulus') then
+                ! the inflow ratio of the annulus from the pitch less the
+                ! angle of zero lift, the air moving down the shaft at lambda
+                ! Omega R
+                sigma  = (4.0_dp / (pi * tip)) * chord_along(s)
+                inflow = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) &
+                     &   * (pitch_at - zero_lift) * rbar / sigma) - 1.0_dp)
+             else
+                ! the induced inflow over the disc, uniform or linear in the
+                ! hub's plane at the section's point, fixed in the stream
+                ! while the blades turn through it
+                inflow = inflow_mean * (1.0_dp + (inflow_gradient(1) / tip) * elastic_point(1) &
+                     &   + (inflow_gradient(2) / tip) * elastic_point(2))
+             end if
+             ! the velocity of the air relative to the section, the free
+             ! stream's and the inflow's less the point's, and on the cap's
+             ! axes its speeds toward the leading edge and down through the
+             ! section, U_T and U_P
              do j = 1, 3
-                air_velocity(j) = (-1.0_dp) * point_rate(j)
+                air_velocity(j) = free_stream(j) - point_rate(j)
              end do
              air_velocity(3) = air_velocity(3) - (speed * tip) * inflow
              tangential    = (-1.0_dp) * (air_velocity(1) * cap_axes(1, 2) + air_velocity(2) * cap_axes(2, 2) &
@@ -1845,15 +2002,28 @@ contains
              perpendicular = (-1.0_dp) * (air_velocity(1) * cap_axes(1, 3) + air_velocity(2) * cap_axes(2, 3) &
                   &        + air_velocity(3) * cap_axes(3, 3))
              ! the inflow angle on the cap's axes, the arctangent of U_P /
-             ! U_T by its series to the fifth power, within 3e-5 rad below
-             ! 0.3, and the angle of attack, the section's pitch less it
-             speed_ratio  = perpendicular / tangential
-             inflow_angle = speed_ratio * (1.0_dp - speed_ratio * speed_ratio * (1.0_dp / 3.0_dp &
-                  &       - 0.2_dp * speed_ratio * speed_ratio))
+             ! U_T: the ratio halved twice, t / (1 + sqrt(1 + t^2)) the
+             ! tangent of half the angle, and four times the series to the
+             ! fifth power of the quarter angle, within 1.7e-7 rad up to 0.5
+             ! and 6.9e-6 rad up to 1; and the angle of attack, the
+             ! section's pitch less it
+             speed_ratio     = perpendicular / tangential
+             half_tangent    = speed_ratio / (1.0_dp + sqrt(1.0_dp + speed_ratio * speed_ratio))
+             quarter_tangent = half_tangent / (1.0_dp + sqrt(1.0_dp + half_tangent * half_tangent))
+             inflow_angle    = 4.0_dp * quarter_tangent * (1.0_dp - quarter_tangent * quarter_tangent &
+                  &          * (1.0_dp / 3.0_dp - 0.2_dp * quarter_tangent * quarter_tangent))
              attack        = section_pitch - inflow_angle
              speed_squared = tangential * tangential + perpendicular * perpendicular
              dynamic       = (0.5_dp * air_density) * speed_squared
-             lift_per      = dynamic * chord_along(s) * (lift_slope * (attack - zero_lift))
+             if (sound_speed > 0.0_dp) then
+                ! the lift slope at the section's Mach number, by Prandtl and
+                ! Glauert from the slope stated at slope_mach
+                slope_of_lift = (lift_slope * sqrt(1.0_dp - slope_mach**2)) &
+                     &        / sqrt(1.0_dp - (1.0_dp / sound_speed**2) * speed_squared)
+                lift_per      = dynamic * chord_along(s) * (slope_of_lift * (attack - zero_lift))
+             else
+                lift_per      = dynamic * chord_along(s) * (lift_slope * (attack - zero_lift))
+             end if
              drag_per      = dynamic * chord_along(s) * (drag_polar(1) + drag_polar(2) * attack &
                   &        + drag_polar(3) * attack * attack)
              if (root < cap_face) then
@@ -1951,13 +2121,34 @@ contains
               & rigid_link(part(cap), rigid(k)))
       end do
 
-      ! the push rods on the lower swashplate, driven along z
+      ! the push rods on the lower swashplate, driven along z by a sine,
+      ! or risen to their amplitudes by the smoothstep of degree 7 over
+      ! onset revolutions, T, and still after it: s, s' and s'' stated as
+      ! fields, the step at T read by the mechanism through them
+      if (rod_motion == 'rise') then
+         rise_time    = onset * 2.0_dp * pi / speed
+         fraction     = (1.0_dp / rise_time) * t
+         squared      = fraction * fraction
+         remaining    = 1.0_dp - fraction
+         before_rest  = 1.0_dp - heaviside(t - rise_time)
+         profile      = squared * squared * (35.0_dp - 84.0_dp * fraction + 70.0_dp * squared &
+              &       - 20.0_dp * squared * fraction) * before_rest + (1.0_dp - before_rest)
+         profile_rate = (140.0_dp / rise_time) * squared * fraction * remaining * remaining * remaining &
+              &       * before_rest
+         profile_acceleration = (420.0_dp / rise_time**2) * squared * remaining * remaining &
+              &               * (1.0_dp - 2.0_dp * fraction) * before_rest
+      end if
       do k = 1, 3
          rod = table % row('push_rod_' // trim(azimuth(k)))
          call rotor % joint(omegas(0), 'rod_swashplate_' // trim(azimuth(k)), &
               & spherical(part(rod), turned([0.4004_dp, 0.0_dp, 0.38_dp], k), lsp))
-         call rotor % joint(omegas(0), 'rod_driver_' // trim(azimuth(k)), &
-              & motion_driver(part(rod), amplitude(k) * ez, rod_rate * speed, t))
+         if (rod_motion == 'rise') then
+            call rotor % joint(omegas(0), 'rod_driver_' // trim(azimuth(k)), &
+                 & travel_driver(part(rod), amplitude(k) * ez, profile, profile_rate, profile_acceleration))
+         else
+            call rotor % joint(omegas(0), 'rod_driver_' // trim(azimuth(k)), &
+                 & motion_driver(part(rod), amplitude(k) * ez, rod_rate * speed, t))
+         end if
       end do
 
       ! the base plate fixed, the horns hinged to it and to each other

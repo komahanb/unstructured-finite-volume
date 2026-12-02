@@ -530,3 +530,54 @@ brackets:
   dynamics of a pitched cap with its steady test pending, the twist that waits and the presets' collective. The page
   rendered in headless Chrome without script errors for each recorded run and for a test copy with a run of the
   element before, and the read-back equals the built page byte for byte inside the service's wrapper.
+
+## Forward flight and a steady swashplate
+
+- **The free stream.** With `advance_ratio` μ > 0 the free stream blows along +x at μΩR, so that a blade is aft at
+  azimuth 0 and advancing at 90°, HART-II's convention, and the shaft tilts aft by `shaft_angle` α_s: on the hub's
+  axes the stream is μΩR (cos α_s, 0, sin α_s), up through the disc in descent. The blade element subtracts the
+  section's rate from the stream less the induced inflow, as in hover. The hub turns counter-clockwise about +z, so
+  that U_T = Ωr + μΩR sin ψ on a blade at azimuth ψ.
+- **The inflow.** `inflow = uniform` states Glauert's momentum theory over the disc at the thrust `inflow_thrust`,
+  λ_i = C_T / (2 √(μ_x² + λ²)) with λ = λ_i − μ_z, solved by Newton's method; `inflow = linear` multiplies it by
+  Drees's 1 + k_x x/R + k_y y/R at the section's point in the hub's plane, k_x = (4/3)(1 − cos χ − 1.8 μ_x²)/sin χ,
+  k_y = −2μ_x, χ = arctan(μ_x/λ) the skew of the wake, so that the inflow is larger downstream, at ψ = 0, and smaller
+  on the advancing side. At HART-II's μ = 0.15, α_s = 4.5° and 3300 N: C_T = 4.510815e-3, λ = 3.309986e-3,
+  λ_i = 1.507885e-2, χ = 88.732°, k_x = 1.25047, k_y = −0.29908. In hover the inflow of each annulus remains the
+  default, and the program refuses it in forward flight.
+- **Compressibility.** With `sound_speed` the lift slope rises with the section's Mach number by Prandtl and Glauert,
+  a √(1 − M_a²)/√(1 − M²), M_a = `slope_mach`, the Mach number at which `lift_slope` is stated: 0.4808, 0.75 times
+  the hover tip Mach number 0.641, for the preset's 6.9146 per rad.
+- **The arctangent, halved twice.** Forward flight takes U_T to small values on the retreating side, where the series
+  to the fifth power fails (an error of 4.6 rad at a ratio of 2). The element now halves the ratio twice,
+  t/(1 + √(1 + t²)), and takes four times the series of the quarter angle: within 1.7e-7 rad up to 0.5, 6.9e-6 rad up
+  to 1, 8.0e-5 rad at 2 and 6.5e-4 rad at 10. On DLR's preset in hover, one revolution of 80 steps, the fields agree
+  with service run 20261202-130430-f1592a within 3.7e-7 of their largest values; the beams' thrust is 3242.666517 N
+  against 3242.666260 N and the shaft's torque 461.900879 N m against 461.900858 N m.
+- **The element reproduced in forward flight.** `hart_forward_flight_check.py` states the element at every recorded
+  instant from the beams' deformation and its rates, the march's own differences, with the exact arctangent, and
+  compares the least, mean and greatest of each load with the record. On a run of DLR's preset at μ = 0.15,
+  α_s = 4.5°, `inflow = linear` at 3300 N, `sound_speed` 340.1 m/s and DLR's collective of 3.80° at 0.70R as 3.40° at
+  0.75R in the setting, three revolutions of 80 steps, the lift, drag, load up the flap and load on the lag agree
+  within 2.0e-5 to 5.5e-5 of their largest values and the angle of attack within 1.7e-4 (`hart_forward_flight_check.txt`).
+- **That run is not an operating point.** The free stream starts as a step, so the first lag mode rings: the tip's lag
+  deflection averages 5.1, 5.4 and 1.5 mm over the three revolutions. The airframe's force along z averages −4583 N
+  over the third revolution, while the inflow was solved for 3300 N, at no cyclic pitch. The blade element theory of
+  forward flight on a rigid blade without flapping, (σa/2)[(θ − α_0)(1/3 + μ²/2) − λ/2] with the root cut out at 0.44 m
+  and the twist, gives 4851 N at the same collective, slope and inflow. The trim of forward flight sets the collective
+  and the cyclic pitch.
+- **A steady swashplate.** `travel_driver(a, d, s, s′, s″)` moves the centre of a by d s(t) for a profile of time
+  stated with its rate and acceleration as fields, as `hinge_driver` states its angle. With `rod_motion = rise` the
+  push rods rise to the scenario's amplitudes over `onset` revolutions by the smoothstep of degree 7, whose rate and
+  acceleration vanish at both ends, and stay there. On rigid blades without the air or gravity, the custom scenario's
+  rods risen by 10 mm each over one revolution and still for another: the energy less its first value and the drivers'
+  work differ by −10.16, −2.498 and −0.619 J at 180, 360 and 720 steps a revolution, ratios 4.07 and 4.04, falling at
+  the second order, while the drivers' work converges, −6.78787, −6.78772 and −6.78768 J. In the hold the caps pitch
+  by 3.56988° within 1.2e-5°, each pitch link bears −344.03 N, and the servos at 90° and 270° bear 691.35 N each and
+  the servo at 180° none, the statics of three rods at 90°, 180° and 270° under a centred load.
+- **The torque without the air.** In still hover with rigid blades, without the air or gravity, the shaft's torque is
+  9.85e-3 N m and the drivers' power 1.07 W, the same to every printed digit from the program of c416ba4; the hold
+  above gains 0.061 J a revolution from it. Its source is untraced; it is the 0.0097 N m of the hover runs.
+- **Not yet installed.** The service runs the program of c416ba4. The onset of the free stream, the cyclic pitch of
+  the setting, the hub's moments, the steady test of `blade_pitch = cap` against the setting, and the trim are
+  next.

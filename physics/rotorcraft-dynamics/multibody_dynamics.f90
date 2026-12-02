@@ -62,6 +62,10 @@
 !      revolute_driver(a, e, w, t) a turns about e at the rate w, its
 !                                  centre fixed
 !      motion_driver(a, d, w, t)   the centre of a moves by d sin(w t)
+!      travel_driver(a, d, s, s', s'')
+!                                  the centre of a moves by d s(t), s a
+!                                  profile of time stated with its rate
+!                                  and its acceleration
 !      scissors(a, e, b)           b turns with a about the direction e
 !                                  of a: the component along e of the
 !                                  rotation between them zero, the
@@ -278,7 +282,7 @@ module multibody_dynamics
   public :: rigid_body, mechanism, body_table, surface, joint_conditions, central_gravity
   public :: rigid_body_lagrangian, elastic_body_lagrangian, joint_lagrangian
   public :: spherical, revolute, cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors
-  public :: hinge_driver
+  public :: hinge_driver, travel_driver
   public :: term_variation
 
   ! a body, and its number among the bodies of its mechanism: its
@@ -3026,6 +3030,30 @@ contains
        g % explicit(k) = -d(k) * rate
     end do
   end function motion_driver
+
+  ! the centre of a moved by d s(t), s a profile of time with its rate
+  ! s' and its acceleration s'' as fields, as a pulse states them: the
+  ! conditions u - d s; their partials in t, -d s' and -d s''; and the
+  ! rate of their explicit dependence on time at the first instant,
+  ! -d s'_0, zero for a profile that rises from rest
+  function travel_driver(a, d, profile, rate, acceleration, rate_at_start) result(g)
+    type(rigid_body)      , intent(in) :: a
+    real(dp)              , intent(in) :: d(3)
+    type(continuous_field), intent(in) :: profile, rate, acceleration
+    real(dp)              , intent(in), optional :: rate_at_start
+    type(joint_conditions) :: g
+    real(dp) :: rate0
+    integer  :: k
+    rate0 = 0.0_dp
+    if (present(rate_at_start)) rate0 = rate_at_start
+    g = joint_of([(a % u(k) - d(k) * profile, k = 1, 3)], a)
+    do k = 1, 3
+       g % rate(k, k)  = 1.0_dp
+       g % explicit(k) = -d(k) * rate0
+    end do
+    g % time_rate         = [((-d(k)) * rate, k = 1, 3)]
+    g % time_acceleration = [((-d(k)) * acceleration, k = 1, 3)]
+  end function travel_driver
 
   function scissors(a, e, b) result(g)
     type(rigid_body), intent(in) :: a, b

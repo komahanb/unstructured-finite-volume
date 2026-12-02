@@ -1,0 +1,17 @@
+C_T 4.510815e-03, lambda 3.309986e-03, induced 1.507885e-02, skew 88.732 deg, k_x 1.25047, k_y -0.29908
+run ff_smoke: advance ratio 0.15, shaft angle 4.5 deg, inflow linear, 241 instants of 7.205488e-04 s
+alpha  greatest  largest difference relative 3.44e-05
+alpha  least     largest difference relative 1.69e-04
+alpha  mean      largest difference relative 3.31e-05
+drag   greatest  largest difference relative 1.95e-05
+drag   least     largest difference relative 2.65e-05
+drag   mean      largest difference relative 2.20e-05
+flap   greatest  largest difference relative 2.94e-05
+flap   least     largest difference relative 5.29e-05
+flap   mean      largest difference relative 3.43e-05
+lag    greatest  largest difference relative 2.59e-05
+lag    least     largest difference relative 5.50e-05
+lag    mean      largest difference relative 3.97e-05
+lift   greatest  largest difference relative 2.94e-05
+lift   least     largest difference relative 5.29e-05
+lift   mean      largest difference relative 3.43e-05

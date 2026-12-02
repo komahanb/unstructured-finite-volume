@@ -135,42 +135,55 @@
 ! (minimize_together, the scenarios' joins iterated together).
 !
 ! THE AIR. With aerodynamics = blade_element each flexible beam bears
-! the loads of the hover blade element and momentum theory, of low
-! cost and of low fidelity (Leishman, Principles of Helicopter
-! Aerodynamics, ch. 3): on each annulus the inflow ratio lambda =
-! (sigma a / 16) (sqrt(1 + 32 theta rbar / (sigma a)) - 1), sigma = 4
-! c / (pi R) the local solidity of the four blades and theta = pitch +
-! twist (rbar - 0.75) the setting's pitch, to which blade_pitch = cap
-! adds the pitch the swashplate gives the cap, the arcsine of the rise
-! of the cap's chord axis out of the plane of the hub; the angle of
-! attack alpha = theta - lambda / rbar, the lift L' = (1/2) rho_air
-! (Omega r)^2 c a alpha on the flap and, on the lag against the
-! rotation, the drag D' = (1/2) rho_air (Omega r)^2 c (d0 + d1 alpha +
-! d2 alpha^2) with the lift's backward tilt L' lambda / rbar. The
-! thrust, the integral of L', and the power, Omega times the integral
-! of r (L' lambda / rbar + D'), over the span and the revolutions, are
-! functions of the design and the coordinates alone. With zero_lift
-! alpha_0 the lift is a (alpha - alpha_0) and theta - alpha_0 replaces
-! theta in lambda. The airfoil begins at the caps' outer face, 0.44,
-! HART-II's root cut-out: a beam of stations from inside it bears no
-! load of the air there. The blade element loads a beam of either
-! laws, the written and the generated. To optimize, the
+! the loads of the blade element with the inflow of hover's momentum
+! theory, of low cost and of low fidelity (Leishman, Principles of
+! Helicopter Aerodynamics, ch. 3). On each annulus the inflow ratio is
+! lambda = (sigma a / 16) (sqrt(1 + 32 theta rbar / (sigma a)) - 1),
+! sigma = 4 c / (pi R) the local solidity of the four blades and theta
+! = pitch + twist (rbar - 0.75) the section's pitch, to which
+! blade_pitch = cap adds the pitch the swashplate gives the cap, and
+! the air moves down the shaft at lambda Omega R. The velocity of the
+! air relative to a section is that velocity less the velocity of the
+! section's point on the elastic axis, the rate of its placement where
+! the cap and the beam move it, so that the turning, the precone and
+! the beam's own rates enter it. On the cap's axes it comes toward the
+! leading edge at U_T and down through the section at U_P, at the
+! inflow angle phi_i, the arctangent of U_P / U_T. The angle of attack
+! is alpha = theta - phi_i, theta here without the cap's pitch, which
+! turns the cap's axes and so enters alpha through phi_i. The lift L'
+! = (1/2) rho_air U^2 c a alpha acts across the relative velocity and
+! the drag D' = (1/2) rho_air U^2 c (d0 + d1 alpha + d2 alpha^2) along
+! it, U^2 = U_T^2 + U_P^2, so that on the cap's axes the load is (L'
+! U_T - D' U_P) / U up the flap and (L' U_P + D' U_T) / U on the lag
+! against the rotation, the same force whatever the cap's pitch. The
+! beam's own twist enters neither alpha nor the inflow: it waits for
+! the moment of the air about the elastic axis, without which the
+! twist that the turning gives a pretwisted beam would change the lift
+! alone. The thrust is the integral of the force along the shaft, and
+! the power Omega times the integral of minus the force's moment about
+! the shaft, over the span and the revolutions, functions of the
+! design and of the motion. With zero_lift alpha_0 the lift is a
+! (alpha - alpha_0) and theta - alpha_0 replaces theta in lambda. The
+! airfoil begins at the caps' outer face, 0.44, HART-II's root
+! cut-out: a beam of stations from inside it bears no load of the air
+! there. The blade element loads a beam of either laws, the written and
+! the generated. To optimize, the
 ! mean thrust of each flexible beam is at least thrust, and with
 ! power_rate the objective is the mass and the power at that rate, the
 ! integral of m + power_rate P over the revolutions, so that the chord
 ! the design chooses trades the power against the mass.
-! aero_reference/ bemt_chord.py computes the same loads independently.
-! The lift and the load on the lag are a load on each beam's
-! placement (multibody_dynamics, elastic), a force along the beam's
-! axes at its elastic axis that turns with the cap, whose work on a
-! virtual motion of the point, of the cap and the beam together, joins
-! the variation. The cap's rows bear it, and through the hub and the
-! shaft, and the pitch links, the swashplates and the servos, the
+! aero_reference/ bemt_chord.py computes the loads of the hover theory
+! in its small angles independently.
+! The loads on the flap and on the lag are a load on each beam's
+! placement (multibody_dynamics, elastic), a force along the cap's
+! axes at the beam's elastic axis that turns with the cap, whose work
+! on a virtual motion of the point, of the cap and the beam together,
+! joins the variation. The cap's rows bear it, and through the hub and
+! the shaft, and the pitch links, the swashplates and the servos, the
 ! frame bears it: the monitored shaft torque and power, the airframe's
 ! force and the drivers' power include the air (rotorcraft_monitors).
-! The drivers and the linkage fix every body's motion by their
-! kinematics, so that the air changes the reactions of the joints and
-! not the motion, the stress, the thrust or the power of a beam.
+! The load reads the motion, the cap's and the beam's, so that the air
+! damps the beam's flap and lag.
 ! With hover = yes, the hover marched first states the objective, and
 ! collective, longitudinal and lateral after it add their bounds on
 ! the stress and the thrust, a design of several points.
@@ -964,24 +977,29 @@ program rotorcraft_dynamics
        & 'lift_coefficient', 'blade_element'], 'the loads of the air on each flexible beam. lift_coefficient: &
        &under the generated laws the pressure of lift_coefficient alone, none where it is 0, and none under the &
        &written laws. blade_element: the &
-       &hover blade element and momentum theory, of low cost and of low fidelity, on a beam of either laws: on &
+       &blade element and momentum theory of hover, of low cost and of low fidelity, on a beam of either laws: on &
        &each annulus the inflow ratio &
        &$\lambda = (\sigma a/16)(\sqrt{1 + 32(\theta - \alpha_0)\bar r/(\sigma a)} - 1)$, $\sigma = 4c/(\pi R)$ the &
-       &local solidity, $\theta$ the pitch of the setting and, with blade_pitch = cap, of the cap, the angle of &
-       &attack $\alpha = \theta - \lambda/\bar r$, the lift &
-       &$L'' = \tfrac12\rho(\Omega r)^2 c\,a\,(\alpha - \alpha_0)$ on the flap and the drag $D'' = \tfrac12\rho(\Omega &
-       &r)^2 c\,(d_0 + d_1\alpha + d_2\alpha^2)$ with the backward tilt of the lift $L''\lambda/\bar r$ on the lag, &
-       &$\alpha_0$ the angle of zero lift; the thrust &
-       &$\int L''\,dr$ and the power $\Omega\int r(L''\lambda/\bar r + D'')\,dr$ of each flexible beam reported &
-       &(Leishman, Principles of Helicopter Aerodynamics, ch. 3). The airfoil begins at the caps'' outer face, &
-       &0.44, HART-II''s root cut-out', applies='laws=generated,' // any_blade('beam'))
+       &local solidity, $\theta$ the pitch of the setting and, with blade_pitch = cap, of the cap; the velocity &
+       &of the air relative to the section, the inflow $\lambda\Omega R$ down the shaft less the rate of the &
+       &section''s point on the elastic axis, resolved on the cap''s axes into $U_T$ toward the leading edge and &
+       &$U_P$ down through the section; the angle of attack $\alpha = \theta_s - \arctan(U_P/U_T)$, $\theta_s$ the &
+       &pitch of the setting, the cap''s own pitch entering through its axes; the lift &
+       &$L'' = \tfrac12\rho U^2 c\,a\,(\alpha - \alpha_0)$ across that velocity and the drag &
+       &$D'' = \tfrac12\rho U^2 c\,(d_0 + d_1\alpha + d_2\alpha^2)$ along it, $U^2 = U_T^2 + U_P^2$ and $\alpha_0$ the &
+       &angle of zero lift, which give $(L''U_T - D''U_P)/U$ up the flap and $(L''U_P + D''U_T)/U$ on the lag; the &
+       &thrust, the integral of the force along the shaft, and the power, $\Omega$ times the moment of the force &
+       &about the shaft, of each flexible beam reported (Leishman, Principles of Helicopter Aerodynamics, ch. 3). &
+       &The beam''s own twist enters neither the angle of attack nor the inflow. The airfoil begins at the caps'' &
+       &outer face, 0.44, HART-II''s root cut-out', applies='laws=generated,' // any_blade('beam'))
   call setup % declare('pitch', 'aerodynamics', 8.0_dp, 'the pitch of the blade element at three quarters of &
-       &the radius, in degrees: a setting, to which blade_pitch = cap adds the pitch of the cap', &
+       &the radius, in degrees: a setting, to which the cap''s own pitch adds through the cap''s axes', &
        & applies='aerodynamics=blade_element')
   call setup % declare('blade_pitch', 'aerodynamics', 'cap', [character(len=8) :: 'cap', 'setting'], 'the pitch &
-       &of the blade element. cap: the setting''s pitch and the pitch the swashplate gives the blade''s cap, read &
-       &from the cap''s turning, so that the push rods change the loads of the air; setting: the setting''s pitch &
-       &alone, the push rods moving the blades but not the loads of the air', applies='aerodynamics=blade_element')
+       &of the annulus''s inflow. cap: the setting''s pitch and the pitch the swashplate gives the blade''s cap, &
+       &read from the cap''s turning; setting: the setting''s pitch alone. In either the cap''s pitch enters the &
+       &angle of attack through the cap''s axes, on which the velocity of the air is resolved, so that the push &
+       &rods change the loads of the air', applies='aerodynamics=blade_element')
   call setup % declare('twist', 'aerodynamics', -8.0_dp, 'the linear twist of the blade element over the radius, &
        &in degrees: the pitch at $\bar r = r/R$ is pitch + twist $(\bar r - 0.75)$', &
        & applies='aerodynamics=blade_element')
@@ -1489,6 +1507,11 @@ contains
     type(continuous_field)      :: section
     type(continuous_field)      :: radius, rbar, pitch_at, sigma, inflow, attack, dynamic, lift_per, drag_per, lag_per
     type(continuous_field)      :: chord_axis(3), rise, perturbed_rate
+    type(continuous_field)      :: on_line(3), placed_point(3), elastic_point(3), point_rate(3), cap_axes(3,3)
+    type(continuous_field)      :: air_velocity(3), force_of_air(3), section_pitch, tangential, perpendicular
+    type(continuous_field)      :: speed_ratio, inflow_angle, speed_squared, relative_speed, flap_per
+    type(mechanism)             :: blade_frame
+    real(dp)                    :: hub_root(3)
     type(continuous_field), allocatable :: rates(:)
     type(continuous_field), allocatable :: air(:)
     type(rigid_body)            :: cap_on_blade
@@ -1751,14 +1774,38 @@ contains
              elastic_blades(k) = elastic_solid(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), y(s), z(s), &
                   & density, modulus, poisson)
           end if
-          ! the blade element of hover, on a beam of either laws: the
-          ! inflow of the annulus, the angle of attack, the lift on the
-          ! flap and, against the rotation, the drag and the lift's
-          ! backward tilt on the lag; the thrust and the power over the
-          ! span and the revolutions
+          ! the blade element on a beam of either laws, of the velocity of
+          ! the air relative to each section where the cap and the beam
+          ! move it: the inflow of the annulus, the angle of attack, the
+          ! lift across that velocity and the drag along it, on the cap's
+          ! axes; the thrust along the shaft and the drivers' power against
+          ! the air's moment about it, over the span and the revolutions
           if (blade_element) then
              if (kind_of(blades(k)) /= BODY_BEAM) error stop 'rotorcraft_dynamics: the blade element loads a &
                   &beam, its lift on the flap and its drag on the lag'
+             ! the cap pulled back onto the blade's manifold, which the air
+             ! reads here and the blade then reads (multibody_dynamics,
+             ! elastic: host_pullback), and the frame there, which forms the
+             ! rates of the blade's fields along the motion
+             cap_on_blade = part(table % row('cap_' // trim(azimuth(k - 1)))) % pulled_back(omegas(s))
+             pulled_cap   = .true.
+             blade_frame  = rotor % part_frame(omegas(s), cap_on_blade, elastic_blades(k) % unknowns)
+             ! the point of the elastic axis, X + d on the reference line,
+             ! where the cap moves it, its velocity and the cap's axes, each
+             ! in the ground's axes
+             axes     = blade_axes(k - 1)
+             hub_root = turned([root, 0.0_dp, height], k - 1)
+             on_line  = [elastic_blades(k) % coordinate(1) + elastic_blades(k) % u, elastic_blades(k) % v, &
+                  &      elastic_blades(k) % w]
+             do j = 1, 3
+                placed_point(j) = hub_root(j) + axes(j, 1) * on_line(1) + axes(j, 2) * on_line(2) &
+                     &          + axes(j, 3) * on_line(3)
+             end do
+             elastic_point = cap_on_blade % moved(placed_point)
+             do j = 1, 3
+                point_rate(j)  = blade_frame % rate_of(elastic_point(j))
+                cap_axes(:, j) = cap_on_blade % direction(axes(:, j))
+             end do
              if (root < cap_face) then
                 ! the airfoil from the caps' outer face: a section inside
                 ! it is read at that face, and its loads vanish
@@ -1767,56 +1814,74 @@ contains
              else
                 radius  = x(s) + root
              end if
-             rbar     = (1.0_dp / tip) * radius
-             pitch_at = (pi / 180.0_dp) * (pitch + twist * (rbar - 0.75_dp))
+             rbar          = (1.0_dp / tip) * radius
+             section_pitch = (pi / 180.0_dp) * (pitch + twist * (rbar - 0.75_dp))
+             pitch_at      = section_pitch
              if (pitch_of_cap) then
-                ! the pitch the swashplate gives the cap: the rise of
-                ! the cap's chord axis, toward the leading edge, out of
-                ! the plane of the hub, sin(theta) as the hub turns
-                ! about z alone; theta by the arcsine's series to the
-                ! fifth power, within 4e-6 rad at 15 degrees. The cap
-                ! pulled back onto the blade's manifold here is the one
-                ! the blade then reads (mechanism, elastic: host_pullback)
-                cap_on_blade = part(table % row('cap_' // trim(azimuth(k - 1)))) % pulled_back(omegas(s))
-                pulled_cap = .true.
-                chord_axis = cap_on_blade % direction(turned(ey, k - 1))
-                rise       = chord_axis(3)
-                pitch_at   = pitch_at + rise * (1.0_dp + rise * rise * (1.0_dp / 6.0_dp &
-                     &       + (3.0_dp / 40.0_dp) * rise * rise))
+                ! the pitch the swashplate gives the cap, which the annulus
+                ! reads: the cap turns about its span axis, which the
+                ! precone b raises out of the plane of the hub, so that its
+                ! chord axis rises out of that plane by sin(theta) cos b, as
+                ! the hub turns about z; theta by the arcsine's series to
+                ! the fifth power, within 4e-6 rad at 15 degrees
+                rise     = (1.0_dp / cos(precone)) * cap_axes(3, 2)
+                pitch_at = pitch_at + rise * (1.0_dp + rise * rise * (1.0_dp / 6.0_dp &
+                     &   + (3.0_dp / 40.0_dp) * rise * rise))
              end if
-             sigma    = (4.0_dp / (pi * tip)) * chord_along(s)
-             if (zero_lift /= 0.0_dp) then
-                ! the lift a (alpha - alpha_0) of a cambered section, the
-                ! inflow from the pitch less the angle of zero lift
-                inflow   = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) &
-                     &     * (pitch_at - zero_lift) * rbar / sigma) - 1.0_dp)
-                attack   = pitch_at - inflow / rbar
-                dynamic  = (0.5_dp * air_density * speed**2) * radius * radius
-                lift_per = dynamic * chord_along(s) * (lift_slope * (attack - zero_lift))
-             else
-                inflow   = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) * pitch_at * rbar &
-                     &     / sigma) - 1.0_dp)
-                attack   = pitch_at - inflow / rbar
-                dynamic  = (0.5_dp * air_density * speed**2) * radius * radius
-                lift_per = dynamic * chord_along(s) * (lift_slope * attack)
-             end if
-             drag_per = dynamic * chord_along(s) * (drag_polar(1) + drag_polar(2) * attack &
-                  &     + drag_polar(3) * attack * attack)
+             ! the inflow ratio of the annulus from the pitch less the angle
+             ! of zero lift, the air moving down the shaft at lambda Omega R
+             sigma  = (4.0_dp / (pi * tip)) * chord_along(s)
+             inflow = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) &
+                  &   * (pitch_at - zero_lift) * rbar / sigma) - 1.0_dp)
+             ! the velocity of the air relative to the section, the air's
+             ! less the point's, and on the cap's axes its speeds toward the
+             ! leading edge and down through the section, U_T and U_P
+             do j = 1, 3
+                air_velocity(j) = (-1.0_dp) * point_rate(j)
+             end do
+             air_velocity(3) = air_velocity(3) - (speed * tip) * inflow
+             tangential    = (-1.0_dp) * (air_velocity(1) * cap_axes(1, 2) + air_velocity(2) * cap_axes(2, 2) &
+                  &        + air_velocity(3) * cap_axes(3, 2))
+             perpendicular = (-1.0_dp) * (air_velocity(1) * cap_axes(1, 3) + air_velocity(2) * cap_axes(2, 3) &
+                  &        + air_velocity(3) * cap_axes(3, 3))
+             ! the inflow angle on the cap's axes, the arctangent of U_P /
+             ! U_T by its series to the fifth power, within 3e-5 rad below
+             ! 0.3, and the angle of attack, the section's pitch less it
+             speed_ratio  = perpendicular / tangential
+             inflow_angle = speed_ratio * (1.0_dp - speed_ratio * speed_ratio * (1.0_dp / 3.0_dp &
+                  &       - 0.2_dp * speed_ratio * speed_ratio))
+             attack        = section_pitch - inflow_angle
+             speed_squared = tangential * tangential + perpendicular * perpendicular
+             dynamic       = (0.5_dp * air_density) * speed_squared
+             lift_per      = dynamic * chord_along(s) * (lift_slope * (attack - zero_lift))
+             drag_per      = dynamic * chord_along(s) * (drag_polar(1) + drag_polar(2) * attack &
+                  &        + drag_polar(3) * attack * attack)
              if (root < cap_face) then
                 lift_per = airfoil * lift_per
                 drag_per = airfoil * drag_per
              end if
-             lag_per  = lift_per * inflow / rbar + drag_per
-             ! the lift on the flap and the load on the lag against the
-             ! rotation, a load on the beam's placement, so that its cap,
-             ! the hub, the shaft and the frame bear them (multibody_
-             ! dynamics, elastic)
-             air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, lift_per]
-             lift_density(s)  = lift_per
-             power_density(s) = speed * radius * lag_per
-             ! the pitch, the angle of attack and the inflow angle, the
-             ! lift, the drag and the load on the lag (loads_record)
-             loads(s) = continuous_field(omegas(s), [pitch_at, attack, inflow / rbar, lift_per, drag_per, lag_per])
+             ! the lift across the relative velocity and the drag along it,
+             ! on the cap's axes: up the flap (L' U_T - D' U_P) / U and on
+             ! the lag against the rotation (L' U_P + D' U_T) / U, a load on
+             ! the beam's placement, so that its cap, the hub, the shaft and
+             ! the frame bear it (multibody_dynamics, elastic)
+             relative_speed = sqrt(speed_squared)
+             flap_per = (lift_per * tangential - drag_per * perpendicular) / relative_speed
+             lag_per  = (lift_per * perpendicular + drag_per * tangential) / relative_speed
+             air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, flap_per]
+             ! the force in the ground's axes: the thrust its part along the
+             ! shaft, and the drivers' power Omega times minus its moment
+             ! about the shaft
+             do j = 1, 3
+                force_of_air(j) = flap_per * cap_axes(j, 3) - lag_per * cap_axes(j, 2)
+             end do
+             lift_density(s)  = force_of_air(3)
+             power_density(s) = (-speed) * (elastic_point(1) * force_of_air(2) - elastic_point(2) * force_of_air(1))
+             ! the pitch, the angle of attack and the inflow angle on the
+             ! plane of the hub, the lift, the drag and the loads on the lag
+             ! and up the flap (loads_record)
+             loads(s) = continuous_field(omegas(s), [pitch_at, attack, inflow_angle + (pitch_at - section_pitch), &
+                  &     lift_per, drag_per, lag_per, flap_per])
           end if
        end select
        ! the rates the kick gives the blade at the first instant, of each
@@ -1831,7 +1896,7 @@ contains
        ! a blade of the generated laws has its kinetic energy generated
        ! from its placement too, by the integral of its strain energy
        ! (multibody_dynamics, elastic, generated); the cap is pulled back
-       ! only for the blade element's pitch of the cap. The blade's axes
+       ! where the blade element reads it. The blade's axes
        ! turn with its azimuth and rise by the precone (blade_axes)
        axes = blade_axes(k - 1)
        if (pulled_cap .and. generated) then
@@ -3132,11 +3197,12 @@ contains
   ! THE LOADS of the air on the s-th flexible beam along its span, at
   ! the nodes of the quadrature of one instant in order from the root:
   ! the pitch theta, the angle of attack alpha and the inflow angle
-  ! lambda/rbar in degrees, and the lift on the flap L', the drag D'
-  ! and the load on the lag L' lambda/rbar + D' in N/m, each the least,
-  ! the mean and the greatest over the instants. With blade_pitch =
-  ! setting the three are one at every node; with cap they follow the
-  ! cap's pitch.
+  ! phi_i on the plane of the hub in degrees, the lift L' across the
+  ! relative velocity and the drag D' along it, and the loads on the
+  ! cap's axes, on the lag against the rotation and up the flap, in
+  ! N/m, each the least, the mean and the greatest over the instants.
+  ! In a steady hover the three are one at every node; they follow the
+  ! cap's pitch and the beam's motion.
   !===================================================================!
 
   subroutine loads_record(s, loads, solution, name, design)
@@ -3147,9 +3213,10 @@ contains
     character(len=*)      , intent(in) :: name
     character(len=*)      , intent(in), optional :: design
 
-    character(len=8), parameter :: quantities(6) = [character(len=8) :: 'theta', 'alpha', 'inflow', 'lift', &
-         &                                           'drag', 'lag']
-    character(len=8), parameter :: units(6) = [character(len=8) :: 'deg', 'deg', 'deg', 'N/m', 'N/m', 'N/m']
+    character(len=8), parameter :: quantities(7) = [character(len=8) :: 'theta', 'alpha', 'inflow', 'lift', &
+         &                                           'drag', 'lag', 'flap']
+    character(len=8), parameter :: units(7) = [character(len=8) :: 'deg', 'deg', 'deg', 'N/m', 'N/m', 'N/m', &
+         &                                      'N/m']
     real(dp), allocatable :: values(:,:), nodes(:,:), series(:), least(:), mean(:), greatest(:)
     integer , allocatable :: node_of(:,:), order(:)
     real(dp)              :: scale

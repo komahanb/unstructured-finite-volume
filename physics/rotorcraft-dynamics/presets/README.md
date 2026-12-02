@@ -456,3 +456,56 @@ brackets:
   digit, and its shaft bears 117.3611 N m against 0.0096 N m before. Its fields differ from the old run's by the
   programs installed between, the twist's correction among them; the program before the closure gives the same fields
   within 7.4e-12 relative.
+
+## The kinematic blade element and page v53
+
+- **The element.** The blade element now reads the velocity of the air relative to each section: the inflow λΩR down
+  the shaft less the rate of the section's point on the elastic axis. The mechanism's total time derivative
+  (`mechanism % rate_of`, on the frame that `part_frame` builds from the cap pulled back onto the beam's manifold)
+  gives that rate from the cap's motion, the beam's deformation and their rates. Resolved on the cap's axes, the
+  velocity gives U_T toward the leading edge and U_P down through the section. The inflow angle is the arctangent of
+  U_P/U_T, by its series to the fifth power, and the angle of attack the setting's pitch less that angle; the cap's
+  own pitch enters through its axes. The lift, ½ ρ U² c a (α − α_0), acts across the relative velocity and the drag
+  along it, which give (L′U_T − D′U_P)/U up the flap and (L′U_P + D′U_T)/U on the lag. The beams' thrust is the
+  integral of the force along the shaft, and their power Ω times the moment of the force about the shaft.
+- **What it closes.** The load no longer turns with the cap's pitch, since the lift lies across the relative velocity
+  whatever the cap's pitch. The section's speed is that of its point, the coned radius times cos b plus the
+  deformation, so the precone's excess of 0.19 per cent in the dynamic pressure is gone. The air damps the beam's
+  flap and lag, since the loads read their rates.
+- **The twist waits.** The beam's own twist enters neither the angle of attack nor the inflow. DLR's preset twists
+  the tip by 2.24°, from the propeller moment and the trapeze effect of the stations' pretwist, without the air's
+  moment about the elastic axis; in the angle of attack alone it would raise the force along the shaft by 44 per
+  cent. It joins the angle of attack together with that moment.
+- **The prediction.** `hart_kinematic_prediction.py` states the kinematic element at the deformation a run records.
+  From service run 20261202-115011-69b139 of DLR's preset by the program before it, the force along the shaft becomes
+  3242.647478 N against 3214.741612 N, +0.8681 per cent, and the air's torque about the shaft 461.893585 N m against
+  459.177207 N m, +0.5916 per cent. A local run of the same setup by the new program monitors the airframe's force
+  −3242.666189 N, +0.8686 per cent, and the shaft's torque 461.900858 N m, +0.5910 per cent; the differences from the
+  prediction, 0.019 N and 0.0024 N m, are the second-order change of the deformation under the new loads.
+- **The run against itself.** In that run the beams' thrust, 3242.666260 N, equals the force along the shaft that
+  `hart_hub_prediction.py` integrates from the run's own loads and deformation to every printed digit; their power,
+  50346.1377 W, is the drivers' power so predicted, 50346.1411 W, within 7e-8 relative; and the shaft's torque exceeds
+  the air's moment by 0.0097 N m, the torque without the air as before.
+- **The deformation's share.** At the recorded deformation, setting the stretch to zero lowers the force along the
+  shaft by 0.40 per cent, the lag deflection by 0.27 per cent and the flap deflection by 0.05 per cent; the rigid
+  blade, all three zero, gives 3219.240936 N, 0.72 per cent less. Small changes of the inflow angle weigh, since the
+  angle of attack less the angle of zero lift is 2 to 4 degrees: the lag deflection of −5.3 mm at the tip lowers U_P
+  through the precone by 0.1 per cent and raises the lift near the tip by 0.2 per cent.
+- **Hover against the independent quadrature.** `hart_hover_check.py` now also integrates the kinematic element on the
+  rigid blade coned by 2.5°: at the preset's 5.7745°, 804.810234 N along the shaft per blade, which is the rigid case
+  of `hart_kinematic_prediction.py`, 3219.240936 N for four blades, to every printed digit. At 5° it gives 677.449429 N
+  and the program's beam 682.503029 N; zeroing the stretch lowers the force by 0.41 per cent, the lag deflection by
+  0.20 per cent and the flap deflection by 0.13 per cent. The small-angle theory of hover, the element before, gives
+  677.591471 N, 0.02 per cent above the exact element on the rigid blade. The preset's collective of 5.7745° was the
+  small-angle theory's for the test's C_T/σ; on the beam the kinematic element gives 3242.67 N at it, 0.77 per cent
+  above 3217.80 N, and forward flight's trim sets its own collective.
+- **What the element leaves unchanged.** The rotor without the blade element, under `lift_coefficient` with the written
+  laws, with isogeometric beams under the generated laws, and with rigid blades, prints the same fields and monitors
+  to every digit. With `blade_pitch = cap` and the caps unpitched, the monitors equal those of the setting's pitch
+  within 6e-8 relative, as before. With Newton's full method the old and new programs converge in four iterates a
+  step, the last from about 2.6 to 1.2e-5, so that the jacobian includes the loads' dependence on the rates.
+- **A pitched cap in motion.** With `blade_pitch = cap` and the collective at `rod_scale = 0.1`, the caps pitch from 0
+  to 1.784° in a revolution. The thrust rises from 3241 N to 5659 N and the shaft's torque from 461.7 N m to
+  744.2 N m, both without overshoot. The element before overshot to 5749 N and fell to 5479 N, its flap undamped, and
+  its torque reached 1101.8 N m with the load turned by the cap. A steady pitch of the caps separates the turning
+  from the dynamics; it waits for a steady swashplate.

@@ -1,7 +1,8 @@
 """The loads the air gives the hub, predicted from a run's own records, to test the closure of the hub's loads: the
-lift and the load on the lag of each blade at the quadrature nodes (record loads) and its deformation there (record
-field), the load fixed in the cap's axes risen by the precone and acting on the elastic axis, as the program states
-it (multibody_dynamics, elastic, load).
+load up the flap and the load on the lag of each blade at the quadrature nodes (record loads) and its deformation there
+(record field), the load fixed in the cap's axes risen by the precone and acting on the elastic axis, as the program
+states it (multibody_dynamics, elastic, load). The hover element of the program before 2026-12-02 records no load up
+the flap: its lift is that load.
 
     python3 -I -B hart_hub_prediction.py RUN_DIR
 
@@ -12,9 +13,12 @@ r_h = root + (x + u) cos b - w sin b, so that the drivers' torque is the sum ove
 lag r_h - lift v sin b, and the frame's vertical force is minus the sum of the integrals of lift cos b. A run of the
 program before the closure gives the same deformation and loads, so its records predict what the closure monitors.
 
-The last line measures the defect that remains: the load turns with the cap's pitch, whereas the blade element states it
-in axes that do not pitch. Were the caps pitched by the setup's collective theta, sin theta of the lift would act in the
-plane of rotation, against it, with a torque of sin theta times the lift's moment about the shaft's axis.
+For a run of the hover element the last line measures its defect: the load turns with the cap's pitch, whereas that
+element states it in axes that do not pitch. Were the caps pitched by the setup's collective theta, sin theta of the
+lift would act in the plane of rotation, against it, with a torque of sin theta times the lift's moment about the
+shaft's axis. The kinematic element states the load on the cap's axes from the velocity of the air relative to the
+section, and for its runs the last line compares the beams' thrust and power, now the force along the shaft and the
+drivers' power against the air's moment, with the prediction.
 """
 import json
 import math
@@ -48,7 +52,8 @@ for blade in ('0', '90', '180', '270'):
     gauss = np.concatenate([a + (b - a) * (1 + abscissae) / 2 for a, b in zip(points[:-1], points[1:])])
     weights = np.concatenate([(b - a) / 2 * unit_weights for a, b in zip(points[:-1], points[1:])])
     assert np.allclose(gauss, nodes, atol=1e-12), 'the nodes of the loads are not 4 Gauss points a segment'
-    lift = np.array(loads['lift_mean'], dtype=float)
+    kinematic = 'flap_mean' in loads
+    lift = np.array(loads['flap_mean' if kinematic else 'lift_mean'], dtype=float)
     lag = np.array(loads['lag_mean'], dtype=float)
     # the deformation at the nodes at the last instant; the march is steady to its printed digits
     u = np.array(field['nodes_u'][-1], dtype=float)
@@ -67,7 +72,12 @@ print(f'the frame\'s vertical force predicted {-cosine * lift_integral:.6f} N, c
 print(f'the shaft\'s torque predicted {shaft_torque:.6f} N m: lag (root + x cos b) {terms[0]:.6f}, '
       f'lag u cos b {terms[1]:.6f}, -lag w sin b {terms[2]:.6f}, -lift v sin b {terms[3]:.6f}')
 print(f'the drivers\' power predicted {speed * shaft_torque:.4f} W')
-tilt = math.sin(math.radians(collective))
-print(f'the lift\'s moment about the shaft\'s axis {lift_moment:.4f} N m; were the caps pitched by the collective, '
-      f'{collective:g} deg, {100 * tilt:.2f} per cent of the lift, {tilt * lift_integral:.1f} N, would act in the plane, '
-      f'a torque of {tilt * lift_moment:.1f} N m')
+if kinematic:
+    print(f'the beams\' thrust against the force along the shaft predicted: {sum(thrust):.6f} N against '
+          f'{cosine * lift_integral:.6f} N; their power against the drivers\' power predicted: {sum(power):.4f} W '
+          f'against {speed * shaft_torque:.4f} W')
+else:
+    tilt = math.sin(math.radians(collective))
+    print(f'the lift\'s moment about the shaft\'s axis {lift_moment:.4f} N m; were the caps pitched by the collective, '
+          f'{collective:g} deg, {100 * tilt:.2f} per cent of the lift, {tilt * lift_integral:.1f} N, would act in the '
+          f'plane, a torque of {tilt * lift_moment:.1f} N m')

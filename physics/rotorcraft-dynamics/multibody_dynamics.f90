@@ -481,6 +481,7 @@ module multibody_dynamics
      procedure, private :: resume_stated, resume_designed
      generic :: resume => resume_stated, resume_designed
      procedure :: rate_of
+     procedure :: part_frame
      procedure :: stationarity_of
      procedure :: estimate
      procedure :: initial_data
@@ -1270,16 +1271,12 @@ contains
     pulled  = .not. b % u(1) % on % matches(omega % identity)
     carrier = b
     if (pulled) then
-       frame = mechanism(omega % coordinate('t'), this % gravity)
        if (present(host_pullback)) then
           carrier = host_pullback
        else
           carrier = b % pulled_back(omega)
        end if
-       frame % coordinate   = [carrier % u, carrier % eta, carrier % eps]
-       frame % velocity     = carrier % velocity
-       frame % acceleration = carrier % acceleration
-       frame % deformation  = body % unknowns
+       frame = this % part_frame(omega, carrier, body % unknowns)
     else
        frame = mechanism(this % t, this % gravity)
        frame % coordinate   = this % coordinate
@@ -2129,6 +2126,33 @@ contains
     d = e % total_derivative(this % t, rate_field, rate_order)
 
   end function rate_of
+
+  !===================================================================!
+  ! THE FRAME OF A PART on a manifold of its own, carried by a body
+  ! pulled back onto that manifold: the mechanism there whose
+  ! coordinates, velocities and accelerations are the carrier's and
+  ! whose deformation is the part's fields, so that its rate_of forms
+  ! the rate along the motion of any field of the part's manifold.
+  ! elastic forms the rates of the part's placement in it, and a caller
+  ! the rates of the fields it states on the part with the same frame,
+  ! such as the velocity of a blade's section that the air meets.
+  !===================================================================!
+
+  function part_frame(this, omega, carrier, deformation) result(frame)
+
+    class(mechanism)         , intent(in) :: this
+    type(continuous_manifold), intent(in) :: omega
+    type(rigid_body)         , intent(in) :: carrier
+    type(continuous_field)   , intent(in) :: deformation(:)
+    type(mechanism) :: frame
+
+    frame = mechanism(omega % coordinate('t'), this % gravity)
+    frame % coordinate   = [carrier % u, carrier % eta, carrier % eps]
+    frame % velocity     = carrier % velocity
+    frame % acceleration = carrier % acceleration
+    frame % deformation  = deformation
+
+  end function part_frame
 
   !===================================================================!
   ! THE STATIONARITY OF A DENSITY in a field along the coordinates of

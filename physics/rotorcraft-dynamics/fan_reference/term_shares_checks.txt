@@ -132,3 +132,12 @@ E 7e+10 Pa, nu 0.3, h 0.02 m, D 51282.1 N m; 256 nodes, in 64 fours across a cho
     The setups are the rotor service's runs 20261130-095915-787a67, -100005-20645e and -100416-886361 of the
     closure's smoke tests, and 787a67 with a solid blade and no lift. The triple pendulum gives the same 2217 lines
     on both builds, and blade_on_hub the same 463 lines but for its timing line.
+
+[8] The program offered for install, the build of this commit's code linked at 21:07 (its eight sources this
+    commit's, two of them differing only in comments; its library the committed src/'s), against 1bdfaf0's build,
+    with shares = no, on the setups of [7]; the logs without their timing lines, and the records key by key. The
+    entry shares applies to beams and solids alone, so that the plates' setup records do not echo it.
+    plate_gen: 205 lines of the log, 0 differing; 66 records, identical
+    beam_written: 395 lines of the log, 0 differing; 130 records, differing only in record 0 (setup) adds ['shares']
+    plate_written: 1128 lines of the log, 0 differing; 130 records, identical
+    solid_gen: 566 lines of the log, 0 differing; 66 records, differing only in record 0 (setup) adds ['shares']

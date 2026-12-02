@@ -88,7 +88,8 @@ differ.
   and finite elements 9.3e-5, and in a solid blade 7.2e-5. Before plates were refused, a plate's flap modes missed
   their laws by 3.6e-4 to 4.1e-3 at every rank of the fit: a plate's strain energy reads w_xy, which its solution does
   not store at the nodes and jet_slots gives no slot, and the twisting term so lost, D (1 - nu) w_xy^2, accounts for
-  each miss (check_plate_twisting.py). With shares = no the regression's setups give the same logs and records.
+  97 to 100 per cent of each miss (check_plate_twisting.py). With shares = no the regression's setups give the same
+  logs and records, on the build linked at 20:24 [7] and on the program offered for install [8].
 
 ## Models
 

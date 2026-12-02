@@ -266,6 +266,15 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   statements of the thin strip's constant for the runs of the installed program, change at the next install.
   `python3 -I build_page_v49.py <v48 page> <out page> <fan_real_life.json of v48>`. Published as version 58
   (1796170826-e301).
+- build_page_v50.py: version 50 from version 58's read-back (v49). The Fan plot tab gains a section, the stiffness of
+  each mode term by term: Figure 2 gives each term's share of the mode's stiffness, the uniform blade of the recorded
+  sweep against the blade of least mass that the program's optimization found from it, in the seven modes that both
+  designs have below 20/rev, with a table of every share, the findings and the method. Every number of its prose is
+  formatted from term_shares.json, term_shares_pairing.txt, term_shares_optimization.txt, term_shares_checks.txt and
+  the two setups, and the section states that a plate is refused (term_shares_checks.txt, [6]).
+  `python3 -I build_page_v50.py <v49 page> <out page> <commit of the shares entry>`. Published as version 59
+  (1796178067-d604) with commit cbfa49e; inside the service's wrapper, the published page is
+  telemetry/pages/rotorcraft_dynamics.html at the commit of that version.
 
 ## Old names
 

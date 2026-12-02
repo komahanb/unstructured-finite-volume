@@ -578,6 +578,33 @@ brackets:
 - **The torque without the air.** In still hover with rigid blades, without the air or gravity, the shaft's torque is
   9.85e-3 N m and the drivers' power 1.07 W, the same to every printed digit from the program of c416ba4; the hold
   above gains 0.061 J a revolution from it. Its source is untraced; it is the 0.0097 N m of the hover runs.
-- **Not yet installed.** The service runs the program of c416ba4. The onset of the free stream, the cyclic pitch of
-  the setting, the hub's moments, the steady test of `blade_pitch = cap` against the setting, and the trim are
-  next.
+- **The onset of forward flight.** With `onset` > 0 the free stream, the cyclic pitch and the induced inflow rise
+  together by the smoothstep of degree 7 over `onset` revolutions, the inflow from hover's √(C_T/2) over the disc, so
+  that the march begins from hover's equilibrium and no step excites the first lag mode, damped by 0.85 per cent at
+  0.785 per revolution. The rise's spectrum sets its length: of the forced response at a frequency 0.215 per
+  revolution from that mode's, the 1/rev forcing's, a rise of 8 revolutions leaves 0.135 ringing, 16 leave 2.9e-3
+  and 20 leave 5.8e-4; of a change of the mean load, 8 revolutions leave 2.6e-4.
+- **The cyclic pitch of the setting.** `cyclic_cosine` and `cyclic_sine` add θ_1c cos ψ + θ_1s sin ψ to the setting's
+  pitch, ψ = Ωt from the blade's azimuth at the start, aft at 0, HART-II's convention: θ = θ_0 + θ_1c cos ψ +
+  θ_1s sin ψ, ψ = 0 with blade 1 aft over the sting, measured at 0.70R, 3.80°, 1.92° and −1.34° in the baseline
+  case (Biedron and Lee-Rausch, Table 1, from DLR's test).
+- **Checks of the onset and the cyclic pitch.** DLR's preset in hover writes the same records as before them, byte for
+  byte after the setup, whose entries gain `cyclic_cosine`, `cyclic_sine` and `onset`. A run at μ = 0.15 with DLR's
+  cyclic pitch, rising over one revolution of two, is reproduced by `hart_forward_flight_check.py` within 2.0e-5 to
+  1.3e-4 of the loads' largest values, and the recorded pitch to 1.4e-15.
+- **The hub's moments.** The mechanism sums the moment of every joint to the frame about the ground's origin: about a
+  body's centre E Q/2, Q the reaction's generalized force on the Euler parameters and E = [−ε, ηI + ε^×], and the
+  moment of the force at the centre. The monitors `airframe moment x, y, z` take it about the hub's centre, where the
+  shaft's axis meets the plane of the caps, 0.9 m up. In hover its z equals the shaft's torque, mean 461.9009 N m to
+  every printed digit. On the still rotor with rigid blades and the hub's centre moved onto the axis, the moment
+  turning with the hub is (8.76352, 1.70801) N m, which Ω²(−I_yz, I_xz) of the table's bodies gives at the default
+  109.12 rad/s to every printed digit. The table's hub has its centre 2.24e-5 m off the axis and turns about it, so
+  that the bodies it bears whirl about the hub's axis: a force of 18.4 N and a moment of 9.1 N m turn with the hub on
+  DLR's preset, means over a revolution 0.04 N m, a property of the mechanism's tabulated hub and not of HART-II.
+- **The air's moment against the airframe's.** Over a period of a periodic motion the bodies' angular momentum
+  returns, so that the airframe's mean moment is minus the air's. Over the second revolution of the run above, one
+  revolution after a rise of one, the sums are 90, −58 and 22 N m about x, y and z, the flap and lag still moving
+  from the rise; the check is for the periodic state the trim reaches.
+- **Not yet installed.** The service runs the program of c416ba4. Next are the trim to DLR's 3300 N with the rolling
+  and pitching moments near zero, the beam's own twist in the angle of attack together with the air's moment about the
+  elastic axis, and the steady test of `blade_pitch = cap` against the setting.

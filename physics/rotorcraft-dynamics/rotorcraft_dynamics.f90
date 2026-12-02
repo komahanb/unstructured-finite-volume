@@ -209,7 +209,14 @@
 ! arctangent of U_P / U_T with the ratio halved twice, t / (1 + sqrt(1 +
 ! t^2)), and the series to the fifth power of the quarter angle, within
 ! 1.7e-7 rad up to 0.5 and 6.9e-6 rad up to 1, where U_T falls on the
-! retreating side.
+! retreating side. The setting's pitch at the blade's azimuth psi is
+! pitch + cyclic_cosine cos psi + cyclic_sine sin psi, HART-II's theta_0,
+! theta_1c and theta_1s, psi = Omega t and the blade's azimuth at the
+! start. With onset > 0 the free stream, the cyclic pitch and the
+! induced inflow, from hover's sqrt(C_T / 2) over the disc, rise
+! together by the smoothstep of degree 7 over onset revolutions, so that
+! the march begins from hover's equilibrium and the light damping of the
+! first lag mode is not excited by a step.
 ! With hover = yes, the hover marched first states the objective, and
 ! collective, longitudinal and lateral after it add their bounds on
 ! the stress and the thrust, a design of several points.
@@ -300,7 +307,10 @@
 !                   sin(w t); or rise, each rod to its amplitude over
 !                   onset revolutions by the smoothstep of degree 7,
 !                   and still after it, a steady swashplate
-!      onset        the revolutions of the rise, 8
+!      onset        the revolutions of the rise, 8: of the push rods
+!                   with rise, and of the free stream, the induced
+!                   inflow and the cyclic pitch of the blade element;
+!                   0, the free stream and the cyclic pitch at once
 !   march, cut into intervals in turn, each of its own scheme, order,
 !   revolutions and steps
 !      intervals    a row each, as many as the march has: its scheme,
@@ -695,7 +705,7 @@ program rotorcraft_dynamics
   use operation_expansion, only : expansion
   use operation_expression, only : expression, jet_form, FIRST_COORDINATE
   use operation_field   , only : continuous_field, discrete_field, integral, maximum, heaviside, united, union_at, &
-       &                         operator(+), operator(-), operator(*), operator(/), exp, sqrt
+       &                         operator(+), operator(-), operator(*), operator(/), exp, sqrt, sin, cos
   use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
        &                           discrete_lagrangian, operator(+), operator(*), minimize_together, &
        &                           joined_lagrangian, joined_residual, START_HISTORY, START_TAYLOR, &
@@ -811,6 +821,10 @@ program rotorcraft_dynamics
   character(len=8) :: inflow_model
   real(dp) :: advance_ratio, shaft_angle, free_stream(3), inflow_mean, inflow_gradient(2)
   real(dp) :: sound_speed, slope_mach
+  ! the setting's cyclic pitch, the coefficients of cos psi and sin psi
+  ! in radians, and the induced inflow of hover over the disc, from
+  ! which the inflow rises with the free stream
+  real(dp) :: cyclic(2), inflow_hover
 
   ! the march's intervals in turn, each of its scheme, its order, its
   ! revolutions and its steps a revolution; and the start of the march
@@ -931,10 +945,12 @@ program rotorcraft_dynamics
        &smoothstep of degree 7, $35\tau^4 - 84\tau^5 + 70\tau^6 - 20\tau^7$, $\tau = t/T$, whose rate and &
        &acceleration vanish at both ends, and stays there: a steady swashplate, its collective and cyclic &
        &pitch', applies='collective=yes,longitudinal=yes,lateral=yes,custom=yes')
-  call setup % declare('onset', 'scenarios', 8.0_dp, 'the revolutions of the push rods'' rise with rod_motion = &
-       &rise; over 8 a step of the rods leaves 2.4e-4 of its change ringing in a mode of 0.785 per revolution &
-       &damped by 0.85 per cent, HART-II''s first lag in the air', low=0.0_dp, open_low=.true., &
-       & applies='rod_motion=rise')
+  call setup % declare('onset', 'scenarios', 8.0_dp, 'the revolutions of the rise by the smoothstep of degree 7: &
+       &of the push rods with rod_motion = rise, and of the blade element''s free stream, cyclic pitch and induced &
+       &inflow, which rise together from hover''s, so that the march begins from hover''s equilibrium; over 8 a &
+       &step leaves 2.4e-4 of its change ringing in a mode of 0.785 per revolution damped by 0.85 per cent, &
+       &HART-II''s first lag in the air. 0: the free stream and the cyclic pitch at once, and no rise of the &
+       &rods', low=0.0_dp, applies='rod_motion=rise,aerodynamics=blade_element')
   call setup % declare('rod_scale', 'scenarios', 1.0_dp, 'the scale of the push rods'' amplitudes in the &
        &collective, longitudinal and lateral scenarios: 1, their amplitudes as stated, by which the collective &
        &turns the caps by 18.1 degrees in a revolution, beyond the linear range of the blade element; a fraction, &
@@ -1065,6 +1081,14 @@ program rotorcraft_dynamics
   call setup % declare('pitch', 'aerodynamics', 8.0_dp, 'the pitch of the blade element at three quarters of &
        &the radius, in degrees: a setting, to which the cap''s own pitch adds through the cap''s axes', &
        & applies='aerodynamics=blade_element')
+  call setup % declare('cyclic_cosine', 'aerodynamics', 0.0_dp, 'the cyclic pitch of the setting, the &
+       &coefficient of $\cos\psi$, in degrees: the setting''s pitch at the blade''s azimuth $\psi$ is pitch + &
+       &cyclic_cosine $\cos\psi$ + cyclic_sine $\sin\psi$, $\psi = 0$ with the blade aft; HART-II''s &
+       &$\theta_{1c}$, 1.92 in the baseline case', low=-20.0_dp, high=20.0_dp, &
+       & applies='aerodynamics=blade_element')
+  call setup % declare('cyclic_sine', 'aerodynamics', 0.0_dp, 'the cyclic pitch of the setting, the &
+       &coefficient of $\sin\psi$, in degrees, $\psi = 90$ on the advancing side; HART-II''s $\theta_{1s}$, &
+       &-1.34 in the baseline case', low=-20.0_dp, high=20.0_dp, applies='aerodynamics=blade_element')
   call setup % declare('blade_pitch', 'aerodynamics', 'cap', [character(len=8) :: 'cap', 'setting'], 'the pitch &
        &of the annulus''s inflow. cap: the setting''s pitch and the pitch the swashplate gives the blade''s cap, &
        &read from the cap''s turning; setting: the setting''s pitch alone. In either the cap''s pitch enters the &
@@ -1227,6 +1251,7 @@ program rotorcraft_dynamics
   lift_coefficient = setup % number('lift_coefficient')
   blade_element   = setup % word('aerodynamics') == 'blade_element'
   pitch           = setup % number('pitch')
+  cyclic          = (pi / 180.0_dp) * [setup % number('cyclic_cosine'), setup % number('cyclic_sine')]
   pitch_of_cap    = blade_element .and. setup % word('blade_pitch') == 'cap'
   twist           = setup % number('twist')
   zero_lift       = (pi / 180.0_dp) * setup % number('zero_lift')
@@ -1238,6 +1263,8 @@ program rotorcraft_dynamics
   rod_rate      = setup % number('rod_rate')
   rod_motion    = setup % word('rod_motion')
   onset         = setup % number('onset')
+  if (rod_motion == 'rise' .and. .not. onset > 0.0_dp) error stop 'rotorcraft_dynamics: the push rods rise &
+       &over onset revolutions; onset > 0'
   rod_scale     = setup % number('rod_scale')
   given         = setup % points('rod_amplitude')
   rod_amplitude = given(1, :)
@@ -1259,6 +1286,7 @@ program rotorcraft_dynamics
   free_stream     = (advance_ratio * speed * tip) * [cos(shaft_angle), 0.0_dp, sin(shaft_angle)]
   inflow_mean     = 0.0_dp
   inflow_gradient = 0.0_dp
+  inflow_hover    = 0.0_dp
   if (blade_element) then
      if (advance_ratio > 0.0_dp .and. inflow_model == 'annulus') error stop 'rotorcraft_dynamics: the inflow of &
           &each annulus is hover''s; in forward flight, inflow = uniform or linear'
@@ -1572,6 +1600,7 @@ contains
     along       = advance_ratio * cos(shaft_angle)
     through     = advance_ratio * sin(shaft_angle)
     ratio       = sqrt(coefficient / 2.0_dp)
+    inflow_hover = ratio
     do k = 1, 60
        step  = (ratio + through - coefficient / (2.0_dp * sqrt(along**2 + ratio**2))) &
             & / (1.0_dp + coefficient * ratio / (2.0_dp * (along**2 + ratio**2)**1.5_dp))
@@ -1654,9 +1683,8 @@ contains
     type(continuous_field)      :: air_velocity(3), force_of_air(3), section_pitch, tangential, perpendicular
     type(continuous_field)      :: speed_ratio, inflow_angle, speed_squared, relative_speed, flap_per
     type(continuous_field)      :: half_tangent, quarter_tangent, slope_of_lift
-    type(continuous_field)      :: fraction, squared, remaining, before_rest, profile, profile_rate
-    type(continuous_field)      :: profile_acceleration
-    real(dp)                    :: rise_time
+    type(continuous_field)      :: rod_levels(3), stream_levels(3), stream_rise, azimuth_angle
+    logical                     :: rising
     type(mechanism)             :: blade_frame
     real(dp)                    :: hub_root(3)
     type(continuous_field), allocatable :: rates(:)
@@ -1962,7 +1990,25 @@ contains
                 radius  = x(s) + root
              end if
              rbar          = (1.0_dp / tip) * radius
+             ! the rise of the free stream, the cyclic pitch and the inflow
+             ! from hover's over onset revolutions, or none
+             rising = onset > 0.0_dp .and. (advance_ratio > 0.0_dp .or. any(cyclic /= 0.0_dp))
+             if (rising) then
+                stream_levels = rise_of(omegas(s) % coordinate('t'), onset * 2.0_dp * pi / speed)
+                stream_rise   = stream_levels(1)
+             end if
+             ! the setting's pitch, with its cyclic pitch at the blade's
+             ! azimuth, Omega t from its azimuth at the start, aft at 0
              section_pitch = (pi / 180.0_dp) * (pitch + twist * (rbar - 0.75_dp))
+             if (any(cyclic /= 0.0_dp)) then
+                azimuth_angle = speed * omegas(s) % coordinate('t') + real(k - 1, dp) * (pi / 2.0_dp)
+                if (rising) then
+                   section_pitch = section_pitch + stream_rise * (cyclic(1) * cos(azimuth_angle) &
+                        &        + cyclic(2) * sin(azimuth_angle))
+                else
+                   section_pitch = section_pitch + cyclic(1) * cos(azimuth_angle) + cyclic(2) * sin(azimuth_angle)
+                end if
+             end if
              pitch_at      = section_pitch
              if (pitch_of_cap) then
                 ! the pitch the swashplate gives the cap, which the annulus
@@ -1988,13 +2034,18 @@ contains
                 ! while the blades turn through it
                 inflow = inflow_mean * (1.0_dp + (inflow_gradient(1) / tip) * elastic_point(1) &
                      &   + (inflow_gradient(2) / tip) * elastic_point(2))
+                if (rising) inflow = (1.0_dp - stream_rise) * inflow_hover + stream_rise * inflow
              end if
              ! the velocity of the air relative to the section, the free
              ! stream's and the inflow's less the point's, and on the cap's
              ! axes its speeds toward the leading edge and down through the
              ! section, U_T and U_P
              do j = 1, 3
-                air_velocity(j) = free_stream(j) - point_rate(j)
+                if (rising) then
+                   air_velocity(j) = free_stream(j) * stream_rise - point_rate(j)
+                else
+                   air_velocity(j) = free_stream(j) - point_rate(j)
+                end if
              end do
              air_velocity(3) = air_velocity(3) - (speed * tip) * inflow
              tangential    = (-1.0_dp) * (air_velocity(1) * cap_axes(1, 2) + air_velocity(2) * cap_axes(2, 2) &
@@ -2125,26 +2176,14 @@ contains
       ! or risen to their amplitudes by the smoothstep of degree 7 over
       ! onset revolutions, T, and still after it: s, s' and s'' stated as
       ! fields, the step at T read by the mechanism through them
-      if (rod_motion == 'rise') then
-         rise_time    = onset * 2.0_dp * pi / speed
-         fraction     = (1.0_dp / rise_time) * t
-         squared      = fraction * fraction
-         remaining    = 1.0_dp - fraction
-         before_rest  = 1.0_dp - heaviside(t - rise_time)
-         profile      = squared * squared * (35.0_dp - 84.0_dp * fraction + 70.0_dp * squared &
-              &       - 20.0_dp * squared * fraction) * before_rest + (1.0_dp - before_rest)
-         profile_rate = (140.0_dp / rise_time) * squared * fraction * remaining * remaining * remaining &
-              &       * before_rest
-         profile_acceleration = (420.0_dp / rise_time**2) * squared * remaining * remaining &
-              &               * (1.0_dp - 2.0_dp * fraction) * before_rest
-      end if
+      if (rod_motion == 'rise') rod_levels = rise_of(t, onset * 2.0_dp * pi / speed)
       do k = 1, 3
          rod = table % row('push_rod_' // trim(azimuth(k)))
          call rotor % joint(omegas(0), 'rod_swashplate_' // trim(azimuth(k)), &
               & spherical(part(rod), turned([0.4004_dp, 0.0_dp, 0.38_dp], k), lsp))
          if (rod_motion == 'rise') then
             call rotor % joint(omegas(0), 'rod_driver_' // trim(azimuth(k)), &
-                 & travel_driver(part(rod), amplitude(k) * ez, profile, profile_rate, profile_acceleration))
+                 & travel_driver(part(rod), amplitude(k) * ez, rod_levels(1), rod_levels(2), rod_levels(3)))
          else
             call rotor % joint(omegas(0), 'rod_driver_' // trim(azimuth(k)), &
                  & motion_driver(part(rod), amplitude(k) * ez, rod_rate * speed, t))
@@ -2751,7 +2790,7 @@ contains
     ! where it is, the mean, and the greatest and its angle, over the
     ! instants
     if (monitors) then
-       watched = rotor_monitors(rotor, speed)
+       watched = rotor_monitors(rotor, speed, [0.0_dp, 0.0_dp, height])
        allocate(v(num_instants))
        print '(a)', '   the monitored quantities over the instants: the least and its angle, the mean, the greatest &
             &and its angle'
@@ -3774,6 +3813,27 @@ contains
   ! its chord toward the leading edge and its normal, as columns: those
   ! of the hub turned to its azimuth, the span risen out of the hub's
   ! plane by the precone about the chord
+  ! the smoothstep of degree 7 over rise_time and one after it, 35
+  ! tau^4 - 84 tau^5 + 70 tau^6 - 20 tau^7 with tau = t / rise_time, whose
+  ! rate and acceleration vanish at both ends: the profile, its rate and
+  ! its acceleration as fields of the time t, the last two stated so that
+  ! no reader differentiates the step at the end
+  function rise_of(time, rise_time) result(levels)
+    type(continuous_field), intent(in) :: time
+    real(dp)              , intent(in) :: rise_time
+    type(continuous_field) :: levels(3)
+    type(continuous_field) :: fraction, squared, remaining, before_rest
+    fraction    = (1.0_dp / rise_time) * time
+    squared     = fraction * fraction
+    remaining   = 1.0_dp - fraction
+    before_rest = 1.0_dp - heaviside(time - rise_time)
+    levels(1)   = squared * squared * (35.0_dp - 84.0_dp * fraction + 70.0_dp * squared &
+         &      - 20.0_dp * squared * fraction) * before_rest + (1.0_dp - before_rest)
+    levels(2)   = (140.0_dp / rise_time) * squared * fraction * remaining * remaining * remaining * before_rest
+    levels(3)   = (420.0_dp / rise_time**2) * squared * remaining * remaining * (1.0_dp - 2.0_dp * fraction) &
+         &      * before_rest
+  end function rise_of
+
   function blade_axes(k) result(axes)
     integer, intent(in) :: k
     real(dp) :: axes(3,3)

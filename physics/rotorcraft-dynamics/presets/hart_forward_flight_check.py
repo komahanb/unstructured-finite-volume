@@ -13,10 +13,16 @@ section is the free stream V (cos a_s, 0, sin a_s), turned into the cap's axes, 
 Omega R along z and less that velocity; the induced inflow is the mean of Glauert's momentum theory, solved here
 again, times Drees's 1 + k_x x/R + k_y y/R at the point's coordinates in the hub's plane. U_T = -air . e_c and U_P =
 -air . e_f; the inflow angle is atan2 (exact), the angle of attack the section's pitch less it, the lift slope by
-Prandtl and Glauert, and the loads up the flap and on the lag (L U_T - D U_P)/U and (L U_P + D U_T)/U. The script
+Prandtl and Glauert, and the loads up the flap and on the lag (L U_T - D U_P)/U and (L U_P + D U_T)/U. The section's
+pitch is the setting's with the cyclic pitch cyclic_cosine cos psi + cyclic_sine sin psi. With onset > 0 the free
+stream, the cyclic pitch and the induced inflow, from hover's sqrt(C_T / 2), rise together by the smoothstep of degree
+7 over onset revolutions, s = 35 tau^4 - 84 tau^5 + 70 tau^6 - 20 tau^7, tau = t / T, and 1 after it. The script
 prints the largest difference of each quantity's least, mean and greatest over the instants from the program's
 record, relative to the quantity's largest value, the mean taken over all the instants, the first included, as the
-program takes it. The cap's own pitch, 1e-6 degrees in still push rods, is left out, so that the script applies to
+program takes it. Where the run monitors the airframe's moment, it also integrates the air's moment about the hub's
+centre (0, 0, 0.9 m) over the beams, by the quadrature of the nodes, at every instant of the last revolution; over a
+period of a periodic motion the bodies' angular momentum returns, so that the mean of the airframe's moment is minus
+the mean of the air's, and the march's departure from a period is the difference. The cap's own pitch, 1e-6 degrees in still push rods, is left out, so that the script applies to
 blade_pitch = setting.
 """
 import json
@@ -40,6 +46,18 @@ chord = float(setup['chord'][0][0] if isinstance(setup['chord'][0], list) else s
 mu, a_s = num('advance_ratio'), math.radians(num('shaft_angle'))
 sound, slope_mach = num('sound_speed'), num('slope_mach')
 thrust = num('inflow_thrust')
+onset = num('onset') if 'onset' in setup else 0.0
+cyclic = [math.radians(num(k)) if k in setup else 0.0 for k in ('cyclic_cosine', 'cyclic_sine')]
+rising = onset > 0 and (mu > 0 or any(c != 0 for c in cyclic))
+rise_time = onset * 2 * math.pi / omega
+
+
+def rise(t):
+    """The smoothstep of degree 7 over the rise and one after it."""
+    if not rising:
+        return 1.0
+    tau = min(t / rise_time, 1.0)
+    return tau**4 * (35 - 84 * tau + 70 * tau**2 - 20 * tau**3)
 steps = int(str(setup['intervals']).split()[3]) if isinstance(setup['intervals'], str) else int(float(setup['intervals'][0][3]))
 h_step = 2 * math.pi / omega / steps
 
@@ -56,10 +74,15 @@ kx = (4 / 3) * (1 - math.cos(chi) - 1.8 * mx**2) / math.sin(chi) if mx > 0 else 
 ky = -2 * mx
 if setup['inflow'] == 'uniform':
     kx = ky = 0.0
-print(f'C_T {ct:.6e}, lambda {lam:.6e}, induced {lam_i:.6e}, skew {math.degrees(chi):.3f} deg, k_x {kx:.5f}, k_y {ky:.5f}')
+lam_hover = math.sqrt(ct / 2)
+print(f'C_T {ct:.6e}, lambda {lam:.6e}, induced {lam_i:.6e}, skew {math.degrees(chi):.3f} deg, k_x {kx:.5f}, k_y {ky:.5f}'
+      + (f', hover {lam_hover:.6e}, rise over {onset:g} revolutions' if rising else ''))
 
 angle = np.radians(np.array(next(r for r in records if r['record'] == 'pitch')['angle'], dtype=float))
 es, ec, ef = np.array([math.cos(b), 0, math.sin(b)]), np.array([0.0, 1, 0]), np.array([-math.sin(b), 0, math.cos(b)])
+HUB_CENTRE = np.array([0.0, 0.0, 0.9])
+abscissae, unit_weights = np.polynomial.legendre.leggauss(4)
+air_moment = None
 largest_difference = {}
 for blade in ('0', '90', '180', '270'):
     field = next(r for r in records if r['record'] == 'field' and r['blade'] == blade)
@@ -77,34 +100,46 @@ for blade in ('0', '90', '180', '270'):
     airfoil = (x + root >= CAP_FACE).astype(float)
     radius = np.where(airfoil > 0, x + root, CAP_FACE)
     theta = np.radians(pitch + twist * (radius / tip - 0.75))
-    out = {k: [] for k in ('alpha', 'lift', 'drag', 'lag', 'flap')}
+    groups = x.reshape(-1, 4)
+    lengths = (groups[:, 3] - groups[:, 0]) / ((abscissae[3] - abscissae[0]) / 2)
+    weights = np.concatenate([h / 2 * unit_weights for h in lengths])
+    if air_moment is None:
+        air_moment = np.zeros((n, 3))
+    out = {k: [] for k in ('theta', 'alpha', 'lift', 'drag', 'lag', 'flap')}
     for i in range(n):
         psi = angle[i] + math.radians(float(blade))
+        risen = rise(i * h_step)
+        pitch_here = theta + risen * (cyclic[0] * math.cos(psi) + cyclic[1] * math.sin(psi))
         p = np.outer(np.ones_like(x), [root, 0.0, hgt]) + np.outer(x + q['u'][i], es) + np.outer(q['v'][i], ec) + np.outer(q['w'][i], ef)
         vel = omega * np.stack([-p[:, 1], p[:, 0], np.zeros_like(x)], 1) + np.outer(rates['u'][i], es) + np.outer(rates['v'][i], ec) + np.outer(rates['w'][i], ef)
-        free = mu * omega * tip * np.array([math.cos(a_s) * math.cos(psi), -math.cos(a_s) * math.sin(psi), math.sin(a_s)])
+        free = risen * mu * omega * tip * np.array([math.cos(a_s) * math.cos(psi), -math.cos(a_s) * math.sin(psi), math.sin(a_s)])
         xg = p[:, 0] * math.cos(psi) - p[:, 1] * math.sin(psi)
         yg = p[:, 0] * math.sin(psi) + p[:, 1] * math.cos(psi)
-        induced = lam_i * (1 + kx * xg / tip + ky * yg / tip)
+        induced = (1 - risen) * lam_hover + risen * lam_i * (1 + kx * xg / tip + ky * yg / tip)
         air = free[None, :] - vel
         air[:, 2] -= omega * tip * induced
         ut, up = -(air @ ec), -(air @ ef)
         u2 = ut**2 + up**2
         phi_i = np.arctan2(up, ut)
-        alpha = theta - phi_i
+        alpha = pitch_here - phi_i
         slope = a * math.sqrt(1 - slope_mach**2) / np.sqrt(1 - u2 / sound**2) if sound > 0 else a
         qd = 0.5 * AIR_DENSITY * u2
         lift = airfoil * qd * chord * slope * (alpha - alpha0)
         drag = airfoil * qd * chord * (d0 + d1 * alpha + d2 * alpha**2)
         U = np.sqrt(u2)
-        out['alpha'].append(alpha); out['lift'].append(lift); out['drag'].append(drag)
+        out['theta'].append(pitch_here * np.ones_like(x)); out['alpha'].append(alpha); out['lift'].append(lift); out['drag'].append(drag)
         out['flap'].append((lift * ut - drag * up) / U); out['lag'].append((lift * up + drag * ut) / U)
+        # the air's force on the cap's axes and its moment about the hub's centre, turned to the ground's axes
+        force = np.outer(out['flap'][-1], ef) - np.outer(out['lag'][-1], ec)
+        moment = (weights[:, None] * np.cross(p - HUB_CENTRE, force)).sum(0)
+        c, s_ = math.cos(psi), math.sin(psi)
+        air_moment[i] += [c * moment[0] - s_ * moment[1], s_ * moment[0] + c * moment[1], moment[2]]
     for k, series in out.items():
         arr = np.array(series)
-        scale = 180 / math.pi if k == 'alpha' else 1.0
+        scale = 180 / math.pi if k in ('alpha', 'theta') else 1.0
         for stat, value in (('least', arr.min(0)), ('greatest', arr.max(0)), ('mean', arr.mean(0))):
             rec = np.array(loads[k + '_' + stat], dtype=float)
-            if k == 'alpha' and np.max(np.abs(rec)) < 1.0:
+            if k in ('alpha', 'theta') and np.max(np.abs(rec)) < 1.0:
                 scale = 1.0
             mask = airfoil > 0
             diff = np.max(np.abs(value[mask] * scale - rec[mask])) / np.max(np.abs(rec[mask]))
@@ -113,3 +148,10 @@ print(f'run {run.name}: advance ratio {mu:g}, shaft angle {math.degrees(a_s):g} 
       f'{n} instants of {h_step:.6e} s')
 for (k, stat), d in sorted(largest_difference.items()):
     print(f'{k:6s} {stat:9s} largest difference relative {d:.2e}')
+watched = {r['name']: np.array(r['values'], dtype=float) for r in records if r['record'] == 'monitor'}
+if 'airframe moment x' in watched:
+    last = slice(n - steps, n)
+    for d, axis in enumerate('xyz'):
+        frame_mean = watched['airframe moment ' + axis][last].mean()
+        print(f'last revolution: the air\'s moment about {axis} {air_moment[last, d].mean():+.4f} N m, the airframe\'s '
+              f'{frame_mean:+.4f} N m, their sum {air_moment[last, d].mean() + frame_mean:+.4f} N m')

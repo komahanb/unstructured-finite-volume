@@ -424,8 +424,9 @@ module multibody_dynamics
      type(continuous_field) :: energy, power
      ! along each direction: the bodies' momentum's rate less gravity,
      ! the forces of the joints of two bodies, summed, and of the
-     ! joints to the frame
-     type(continuous_field) :: momentum(3), pairs(3), frame(3)
+     ! joints to the frame; and the moment of the joints to the frame
+     ! about the ground's origin, in the ground's axes
+     type(continuous_field) :: momentum(3), pairs(3), frame(3), frame_moment(3)
      type(continuous_field), allocatable :: initial(:)
      type(continuous_field), allocatable :: guess(:)
      ! the bodies, the velocities stated of each - of its centre and its
@@ -534,6 +535,7 @@ contains
     this % momentum = 0.0_dp * t
     this % pairs    = 0.0_dp * t
     this % frame    = 0.0_dp * t
+    this % frame_moment = 0.0_dp * t
     allocate(this % initial(0), this % guess(0), this % drawn(0), this % surfaces(0))
     allocate(this % root(0), this % parts(0), this % drawn_parts(0), this % part_surfaces(0))
     allocate(this % bodies(0), this % stated_velocity(6, 0), this % velocity_row(0), this % guess_row(0), &
@@ -785,6 +787,7 @@ contains
     type(joint_conditions)   , intent(in)    :: conditions
 
     type(continuous_field) :: reaction, mu, nu, force, c, rate, zero, kinematics(7), rates(7), motion(7)
+    type(continuous_field) :: arm(3), force_moment(3), turning(3)
     type(continuous_field), allocatable :: slope(:), guessed(:), reactions(:), initial(:)
     type(joint_lagrangian), allocatable :: grown(:)
     type(continuous_residual) :: levels
@@ -885,6 +888,24 @@ contains
              this % frame(d) = this % frame(d) + force
           end if
        end do
+       ! the moment of a joint to the frame about the ground's origin, in
+       ! the ground's axes: about the body's centre E Q / 2, Q the
+       ! reaction's generalized force on the Euler parameters and E =
+       ! [-eps, eta I + eps^x], so that a rotation delta pi does the work
+       ! Q . delta p = (E Q / 2) . delta pi; and the moment of the force at
+       ! the centre, (centre + u) x F. The generalized forces on the body
+       ! are those of its motion above, the frame's joint's last body
+       if (conditions % body(2) == 0) then
+          associate (b => this % bodies(conditions % body(1)))
+            turning      = cross(b % eps, motion(5:7))
+            arm          = [(b % centre(d) + b % u(d), d = 1, 3)]
+            force_moment = cross(arm, motion(1:3))
+            do d = 1, 3
+               this % frame_moment(d) = this % frame_moment(d) + 0.5_dp * ((-1.0_dp) * b % eps(d) * motion(4) &
+                    &                 + b % eta * motion(4 + d) + turning(d)) + force_moment(d)
+            end do
+          end associate
+       end if
        ! the power of the reaction, -reaction dc/dt, of a condition
        ! that reads time explicitly
        if (allocated(conditions % time_rate)) then
@@ -1941,7 +1962,7 @@ contains
     type(continuous_field)   , intent(in)    :: force(3), moment(3)
     type(continuous_lagrangian) :: L
 
-    type(continuous_field) :: w(3), rows(7)
+    type(continuous_field) :: w(3), rows(7), s(3), r(3), arm(3), force_moment(3)
     integer :: i, k
 
     ! the force in the rows of the displacement
@@ -1957,10 +1978,18 @@ contains
     end do
     L = this % body_lagrangians(b % number) % motion * continuous_residual(omega, rows)
 
-    ! its power on the motion, and its force among those from outside
+    ! its power on the motion, and its force among those from outside;
+    ! its moment among them about the ground's origin, the moment turned
+    ! from the body's axes, C^T M = M + 2 eta eps x M + 2 eps x (eps x
+    ! M), and the moment of the force at the centre
+    s            = cross(b % eps, moment)
+    r            = cross(b % eps, s)
+    arm          = [(b % centre(i) + b % u(i), i = 1, 3)]
+    force_moment = cross(arm, force)
     do i = 1, 3
        this % power    = this % power + force(i) * b % velocity(i) + moment(i) * w(i)
        this % frame(i) = this % frame(i) + force(i)
+       this % frame_moment(i) = this % frame_moment(i) + moment(i) + 2.0_dp * (b % eta * s(i) + r(i)) + force_moment(i)
     end do
 
   end function virtual_work

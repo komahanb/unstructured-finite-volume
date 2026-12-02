@@ -15,3 +15,30 @@ lag    mean      largest difference relative 3.97e-05
 lift   greatest  largest difference relative 2.94e-05
 lift   least     largest difference relative 5.29e-05
 lift   mean      largest difference relative 3.43e-05
+theta  greatest  largest difference relative 0.00e+00
+theta  least     largest difference relative 0.00e+00
+theta  mean      largest difference relative 9.90e-15
+
+C_T 4.510815e-03, lambda 3.309986e-03, induced 1.507885e-02, skew 88.732 deg, k_x 1.25047, k_y -0.29908, hover 4.749113e-02, rise over 1 revolutions
+run ff_moment: advance ratio 0.15, shaft angle 4.5 deg, inflow linear, 161 instants of 7.205488e-04 s
+alpha  greatest  largest difference relative 3.56e-05
+alpha  least     largest difference relative 1.29e-04
+alpha  mean      largest difference relative 6.45e-05
+drag   greatest  largest difference relative 1.96e-05
+drag   least     largest difference relative 2.64e-05
+drag   mean      largest difference relative 2.22e-05
+flap   greatest  largest difference relative 3.26e-05
+flap   least     largest difference relative 8.96e-05
+flap   mean      largest difference relative 3.88e-05
+lag    greatest  largest difference relative 2.65e-05
+lag    least     largest difference relative 1.23e-04
+lag    mean      largest difference relative 3.00e-05
+lift   greatest  largest difference relative 3.26e-05
+lift   least     largest difference relative 8.92e-05
+lift   mean      largest difference relative 3.87e-05
+theta  greatest  largest difference relative 0.00e+00
+theta  least     largest difference relative 0.00e+00
+theta  mean      largest difference relative 1.37e-15
+last revolution: the air's moment about x +254.4358 N m, the airframe's -164.3604 N m, their sum +90.0754 N m
+last revolution: the air's moment about y +51.5160 N m, the airframe's -109.6724 N m, their sum -58.1564 N m
+last revolution: the air's moment about z -175.2803 N m, the airframe's +197.5756 N m, their sum +22.2953 N m

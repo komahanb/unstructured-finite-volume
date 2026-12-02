@@ -20,6 +20,14 @@
 !      shaft force x, y, z    the hub driver's force on the hub, N
 !      airframe force x, y, z the force of every joint to the frame on
 !                             the bodies (multibody_dynamics, frame), N
+!      airframe moment x, y, z
+!                             the moment of every joint to the frame on
+!                             the bodies about the hub's centre, where
+!                             the shaft's axis meets the plane of the
+!                             caps, in the ground's axes (frame_moment
+!                             less the centre x the frame's force), N m:
+!                             x and y the rolling and pitching moments
+!                             a rotor balance trims, z the torque
 !      drivers' power         every driver's rate of work, W
 !      virtual work on rates  the reactions' work per unit time on the
 !                             part of the computed rate the conditions
@@ -45,7 +53,7 @@
 ! The pitch link at the blade of azimuth d is the body lower_link_<d +
 ! 30>, joined to its pitch horn by links_<d>; its axis is the shaft's
 ! in the reference configuration, so that the direction z of the body
-! is its axis as it moves. The hub's moments are not monitored.
+! is its axis as it moves.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -77,10 +85,10 @@ contains
   ! 0, 90, 180 and 270 degrees and the servos at 90, 180 and 270
   !===================================================================!
 
-  function rotor_monitors(rotor, speed) result(m)
+  function rotor_monitors(rotor, speed, centre) result(m)
 
     type(mechanism), intent(in) :: rotor
-    real(dp)       , intent(in) :: speed
+    real(dp)       , intent(in) :: speed, centre(3)
     type(monitored)             :: m
 
     character(len=1), parameter :: axis(3) = ['x', 'y', 'z']
@@ -98,6 +106,12 @@ contains
     do d = 1, 3
        call listed('airframe force ' // axis(d), 'N', rotor % frame(d))
     end do
+    call listed('airframe moment x', 'N m', rotor % frame_moment(1) &
+         & - (centre(2) * rotor % frame(3) - centre(3) * rotor % frame(2)))
+    call listed('airframe moment y', 'N m', rotor % frame_moment(2) &
+         & - (centre(3) * rotor % frame(1) - centre(1) * rotor % frame(3)))
+    call listed('airframe moment z', 'N m', rotor % frame_moment(3) &
+         & - (centre(1) * rotor % frame(2) - centre(2) * rotor % frame(1)))
     call listed('drivers'' power', 'W', rotor % power)
     call listed('virtual work on rates', 'W', rotor % defect(1))
     call listed('virtual work on accelerations', 'W/s', rotor % defect(2))

@@ -6,17 +6,51 @@ collective 5 deg,  64 pieces: thrust 677.591471 N, power 10508.494281 W per blad
 collective 5 deg, 256 pieces: thrust 677.591471 N, power 10508.494281 W per blade
 without the angle of zero lift: thrust 506.482326 N, power 8205.260975 W per blade
 C_T / sigma = 0.0571, 804.45 N per blade (3217.8 N the rotor): collective 5.7745 deg, power 12490.3 W per blade
+the kinematic element on the rigid blade coned by 2.5 deg, collective 5 deg: thrust along the shaft 677.449429 N, power 10516.991262 W per blade
+the kinematic element on the rigid blade coned by 2.5 deg, collective 5.7745 deg: thrust along the shaft 804.810234 N, power 12507.732927 W per blade
 
 == the precone's droop against a linear static solve: python3 -I -B hart_precone_static.py hart_reference.json
 precone 2.50 deg, 37 points: the tip droops -76.4043 mm below the coned axis (the program: -76.4667 mm at 2.5 deg)
 the drooped tip is 10.9072 mm above the hub plane, a cone of 0.312 deg
 
-== the program in hover, one beam (the values of hart2_hover_setup.txt), service run 20261202-100642-e4a49b, 17.9 s
+== the program in hover, one beam (the values of hart2_hover_setup.txt), the kinematic element, service run 20261202-130353-a40ade, 19.3 s, the program installed 2026-12-02 13:03:34 EST
+   the mean thrust of each flexible beam, N          6.8250302902756255E+02
+   the mean power of each flexible beam, W           1.0584708121275818E+04
+
+== the program in hover, one beam (the values of hart2_hover_setup.txt), the hover element before it, service run 20261202-100642-e4a49b, 17.9 s, the program installed 2026-12-02 10:06:05 EST
    the mean thrust of each flexible beam, N          6.7759147137737807E+02
    the mean power of each flexible beam, W           1.0508494280607498E+04
 
-== the presets, four beams, each run by the service from the values the page sends; the monitors: least, its
-   azimuth, mean, greatest, its azimuth
+== the presets by the kinematic element, four beams, each run by the service from the values the page sends; the monitors:
+   least, its azimuth, mean, greatest, its azimuth
+hart2_rotor_setup.txt, service run 20261202-130430-f1592a, 64.6 s, the program installed 2026-12-02 13:03:34 EST: its setup.txt is the committed file, byte for byte
+   the mean thrust of each flexible beam, N          8.1070238792576515E+02  8.1062410735029880E+02  8.1063074035371073E+02  8.1070902415346745E+02
+   the mean power of each flexible beam, W           1.2586946727814307E+04  1.2585919103666376E+04  1.2586122074802464E+04  1.2587149747138525E+04
+   shaft torque                  N m     4.618969E+02    36.0   4.619009E+02   4.619030E+02    22.5
+   shaft power                   W       5.034676E+04    36.0   5.034719E+04   5.034742E+04    22.5
+   shaft force x                 N      -1.802546E+01    81.0  -3.613195E-02   1.802218E+01   261.0
+   shaft force y                 N      -1.801346E+01   171.0   2.301878E-01   1.803418E+01   351.0
+   shaft force z                 N      -3.025640E+03    90.0  -3.025639E+03  -3.025637E+03   279.0
+   airframe force x              N      -1.835549E+01    81.0  -3.512948E-02   1.835549E+01   261.0
+   airframe force y              N      -1.835549E+01   171.0   2.238718E-01   1.835549E+01   351.0
+   airframe force z              N      -3.242667E+03     0.0  -3.242666E+03  -3.242666E+03   234.0
+   drivers' power                W       5.034676E+04    36.0   5.034719E+04   5.034742E+04    22.5
+
+hart2_rotor_radii_setup.txt, service run 20261202-130656-32d576, 64.7 s, the program installed 2026-12-02 13:03:34 EST: its setup.txt is the committed file, byte for byte
+   the mean thrust of each flexible beam, N          8.1070229505048178E+02  8.1062401449713730E+02  8.1063064751024922E+02  8.1070893128798616E+02
+   the mean power of each flexible beam, W           1.2586944975330925E+04  1.2585917351567603E+04  1.2586120322824088E+04  1.2587147994775954E+04
+   shaft torque                  N m     4.618968E+02    36.0   4.619008E+02   4.619029E+02    22.5
+   shaft power                   W       5.034675E+04    36.0   5.034719E+04   5.034741E+04    22.5
+   shaft force x                 N      -1.802541E+01    81.0  -3.614108E-02   1.802211E+01   261.0
+   shaft force y                 N      -1.801334E+01   171.0   2.302455E-01   1.803418E+01   351.0
+   shaft force z                 N      -3.024416E+03    90.0  -3.024415E+03  -3.024413E+03   279.0
+   airframe force x              N      -1.835549E+01    81.0  -3.512948E-02   1.835549E+01   261.0
+   airframe force y              N      -1.835549E+01   171.0   2.238718E-01   1.835549E+01   351.0
+   airframe force z              N      -3.242666E+03     0.0  -3.242666E+03  -3.242665E+03   234.0
+   drivers' power                W       5.034675E+04    36.0   5.034719E+04   5.034741E+04    22.5
+
+== the presets by the hover element, after the closure of the hub's loads, four beams, each run by the service from the values the page sends; the monitors:
+   least, its azimuth, mean, greatest, its azimuth
 hart2_rotor_setup.txt, service run 20261202-115011-69b139, 62.1 s, the program installed 2026-12-02 11:49:28 EST: its setup.txt is the committed file, byte for byte
    the mean thrust of each flexible beam, N          8.0445106205455693E+02  8.0445106205455693E+02  8.0445106205455693E+02  8.0445106205455693E+02
    the mean power of each flexible beam, W           1.2490293879636534E+04  1.2490293879636534E+04  1.2490293879636534E+04  1.2490293879636534E+04
@@ -42,6 +76,44 @@ hart2_rotor_radii_setup.txt, service run 20261202-115147-348ce6, 60.3 s, the pro
    airframe force y              N      -1.835749E+01   171.0   2.238488E-01   1.835749E+01   351.0
    airframe force z              N      -3.214742E+03     4.5  -3.214742E+03  -3.214741E+03   180.0
    drivers' power                W       5.005093E+04    36.0   5.005136E+04   5.005160E+04    22.5
+
+== the kinematic element predicted from the records of run 20261202-115011-69b139, by the hover element:
+   python3 -I -B hart_kinematic_prediction.py RUNS/20261202-115011-69b139
+run 20261202-115011-69b139: precone 2.5 deg, speed 109 rad/s, root 0 m, pitch 5.7745 deg
+the hover element of the run reproduced from the formulas: largest difference from the recorded loads up the flap and on the lag 2.16e-15 of their largest values
+the monitors of the run: airframe force z -3214.741612 N, shaft torque 459.186839 N m, the drivers' power 50051.3654 W
+the hover element at the recorded deformation: force along the shaft 3214.741612 N (the airframe -3214.741612 N), the drivers' torque 459.177207 N m, their power 50050.3156 W
+the kinematic element at the recorded deformation: force along the shaft 3242.647478 N (the airframe -3242.647478 N), the drivers' torque 461.893585 N m, their power 50346.4007 W
+the kinematic element changes the force along the shaft by +0.8681 per cent and the torque by +0.5916 per cent; cos^2 b - 1 = -0.1903 per cent
+with the beam's own twist in the angle of attack as well, the recorded twist reaching 2.238 deg at the tip, the force along the shaft would be 4627.808722 N (+43.9559 per cent) and the torque 696.788183 N m (+51.7471 per cent)
+the kinematic element, recorded: force along the shaft 3242.647478 N (+0.0000 per cent of the recorded deformation's), the drivers' torque 461.893585 N m (+0.0000 per cent)
+the kinematic element, u = 0: force along the shaft 3229.579861 N (-0.4030 per cent of the recorded deformation's), the drivers' torque 460.094611 N m (-0.3895 per cent)
+the kinematic element, v = 0: force along the shaft 3233.884564 N (-0.2702 per cent of the recorded deformation's), the drivers' torque 461.014275 N m (-0.1904 per cent)
+the kinematic element, w = 0: force along the shaft 3241.056943 N (-0.0491 per cent of the recorded deformation's), the drivers' torque 461.675933 N m (-0.0471 per cent)
+the kinematic element, rigid: force along the shaft 3219.240936 N (-0.7218 per cent of the recorded deformation's), the drivers' torque 458.999373 N m (-0.6266 per cent)
+
+== the run of the kinematic element against its own loads: python3 -I -B hart_hub_prediction.py RUNS/20261202-130430-f1592a
+run 20261202-130430-f1592a: precone 2.5 deg, speed 109 rad/s, root 0 m
+the beams' thrust 3242.6662597832 N, the quadrature of their lift 3245.7555003423 N
+the beams' power 50346.1376534217 W, over the speed 461.8911711323 N m
+the frame's vertical force predicted -3242.666260 N, cos b times the beams' thrust
+the shaft's torque predicted 461.891203 N m: lag (root + x cos b) 460.623397, lag u cos b 0.552120, -lag w sin b 0.061554, -lift v sin b 0.654131
+the drivers' power predicted 50346.1411 W
+the beams' thrust against the force along the shaft predicted: 3242.666260 N against 3242.666260 N; their power against the drivers' power predicted: 50346.1377 W against 50346.1411 W
+
+== the deformation's share at 5 degrees, one beam: python3 -I -B hart_kinematic_prediction.py RUNS/20261202-130353-a40ade
+run 20261202-130353-a40ade: precone 2.5 deg, speed 109 rad/s, root 0 m, pitch 5 deg
+the kinematic element of the run reproduced from the formulas: largest difference from the recorded loads up the flap and on the lag 2.31e-05 of their largest values
+the monitors of the run: airframe force z nan N, shaft torque nan N m, the drivers' power nan W
+the hover element at the recorded deformation: force along the shaft 676.946554 N (the airframe -676.946554 N), the drivers' torque 96.548548 N m, their power 10523.7918 W
+the kinematic element at the recorded deformation: force along the shaft 682.485324 N (the airframe -682.485324 N), the drivers' torque 97.105589 N m, their power 10584.5092 W
+the kinematic element changes the force along the shaft by +0.8182 per cent and the torque by +0.5770 per cent; cos^2 b - 1 = -0.1903 per cent
+with the beam's own twist in the angle of attack as well, the recorded twist reaching 1.824 deg at the tip, the force along the shaft would be 954.080554 N (+40.9388 per cent) and the torque 138.652593 N m (+43.6092 per cent)
+the kinematic element, recorded: force along the shaft 682.485324 N (+0.0000 per cent of the recorded deformation's), the drivers' torque 97.105589 N m (+0.0000 per cent)
+the kinematic element, u = 0: force along the shaft 679.698281 N (-0.4084 per cent of the recorded deformation's), the drivers' torque 96.730687 N m (-0.3861 per cent)
+the kinematic element, v = 0: force along the shaft 681.107553 N (-0.2019 per cent of the recorded deformation's), the drivers' torque 96.980170 N m (-0.1292 per cent)
+the kinematic element, w = 0: force along the shaft 681.610642 N (-0.1282 per cent of the recorded deformation's), the drivers' torque 96.986035 N m (-0.1231 per cent)
+the kinematic element, rigid: force along the shaft 677.449429 N (-0.7379 per cent of the recorded deformation's), the drivers' torque 96.486158 N m (-0.6379 per cent)
 
 == the loads the air gives the hub, predicted from the records of run 20261202-102335-a534f2, before the closure:
    python3 -I -B hart_hub_prediction.py RUNS/20261202-102335-a534f2

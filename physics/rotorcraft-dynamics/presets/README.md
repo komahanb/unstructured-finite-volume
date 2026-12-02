@@ -468,8 +468,9 @@ brackets:
   own pitch enters through its axes. The lift, ½ ρ U² c a (α − α_0), acts across the relative velocity and the drag
   along it, which give (L′U_T − D′U_P)/U up the flap and (L′U_P + D′U_T)/U on the lag. The beams' thrust is the
   integral of the force along the shaft, and their power Ω times the moment of the force about the shaft.
-- **What it closes.** The load no longer turns with the cap's pitch, since the lift lies across the relative velocity
-  whatever the cap's pitch. The section's speed is that of its point, the coned radius times cos b plus the
+- **What it closes.** By its statement the load no longer turns with the cap's pitch, since the lift lies across the
+  relative velocity whatever the cap's pitch; the steady test, caps pitched by the push rods and not moving, waits for
+  a steady swashplate. The section's speed is that of its point, the coned radius times cos b plus the
   deformation, so the precone's excess of 0.19 per cent in the dynamic pressure is gone. The air damps the beam's
   flap and lag, since the loads read their rates.
 - **The twist waits.** The beam's own twist enters neither the angle of attack nor the inflow. DLR's preset twists
@@ -509,3 +510,23 @@ brackets:
   744.2 N m, both without overshoot. The element before overshot to 5749 N and fell to 5479 N, its flap undamped, and
   its torque reached 1101.8 N m with the load turned by the cap. A steady pitch of the caps separates the turning
   from the dynamics; it waits for a steady swashplate.
+- **The install.** The program of c416ba4 was installed in the service on 2026-12-02 at 13:03:34 EST, the old one
+  backed up as `programs/rotorcraft_dynamics.pre_kinematic_2026-12-02`, with no service run active. The service's runs
+  of the two presets (20261202-130430-f1592a and 20261202-130656-32d576) and of the hover of one beam
+  (20261202-130353-a40ade) reproduce local runs of the same build and setups byte for byte in their records. Service
+  run 20261202-130912-40d3c8 repeats the setup of the recorded run of the blade element, 20261202-120704-5eb684, byte
+  for byte; run 20261202-130819-cd2c23 was sent with a station mistyped and is not cited. `hart_checks.py` records
+  these runs, the prediction from run 20261202-115011-69b139 and the check of run f1592a against its own loads.
+- **Page v53.** Version 62 of the page, built by `fan_reference/build_page_v53.py` from the live page of version 61.
+  Set up records the new program's declaration, whose meanings of `aerodynamics`, `blade_pitch` and `pitch` are
+  restated. The page's own evaluation of the blade element is now the program's element on the undeformed beam coned
+  by the precone, with the program's series of the arctangent: 804.810169 N a blade at the presets' collective,
+  against 804.810234 N from `hart_hover_check.py` with the exact arctangent. A run's thrust and power exceed it by the
+  deformation's share, 0.72 per cent of the rotor's thrust at DLR's preset and 0.071 per cent for the recorded run,
+  which the Functions view, Figure 5 of Set up and the verification table now name instead of a check of code
+  against code. Results draws the load up the flap and names the inflow angle φ. The loads check read
+  `window.rotorAero`, which the top-level `const` never defines, so it printed nothing before v53; it now states why
+  it does not check a record point by point. The HART-II tab states the prediction, the run against its own loads, the
+  dynamics of a pitched cap with its steady test pending, the twist that waits and the presets' collective. The page
+  rendered in headless Chrome without script errors for each recorded run and for a test copy with a run of the
+  element before, and the read-back equals the built page byte for byte inside the service's wrapper.

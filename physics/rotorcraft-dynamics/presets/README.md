@@ -246,3 +246,85 @@ source in brackets:
 
     python3 -I hart_beam_model.py hart_reference.json > hart_beam_model.txt
 
+## Precone, the angle of zero lift and the air on the beam of stations
+
+The second change completes HART-II's settings. `precone` rises every blade's span out of the hub's plane, and
+`zero_lift` gives the blade element a cambered section. The blade element now loads a beam of either laws, so a
+beam of stations bears the air.
+
+- **Precone.** In degrees, 0 by default; HART-II's is 2.5. A flexible blade's axes turn about its chord: the span
+  e1 = cos β e_r + sin β e_z, the normal e3 = −sin β e_r + cos β e_z, the chord unchanged (`blade_axes`). A rigid
+  blade's centre of mass and moments of inertia turn with the same axes, and so do the scene's boxes and marks.
+- **The angle of zero lift.** In degrees, 0 by default; HART-II's NACA 23012 gives −1.10 from DLR's C81 table at
+  Mach 0.48. The lift is a(α − α0), and θ − α0 replaces θ in the inflow.
+- **The blade element under the written laws.** It loads a beam of either laws. The airfoil begins at the caps'
+  outer face, 0.44 m, HART-II's root cut-out, so a beam of stations from the shaft bears no load of the air inside
+  it. The step at 0.44 m falls on a station. Under the written laws `lift_coefficient` has no effect, as before.
+- **The root.** A root inside 0.44 m is refused unless a beam of stations takes in the arm from the hub.
+- **A rigid blade in a run of stations** takes the stations' mass and moments rather than the rectangle's. They are
+  integrated from the root to the tip by Simpson's rule on each piece, exact for linear tables, and the arm inside
+  the bearing has no moment about the span. The offset of the centre of mass across the chord is left out. HART-II's
+  rigid blade weighs 2.41405 kg, its centre of mass 0.8166 m from the shaft along its span.
+
+**The defaults reproduce the previous program's records.** Three setups ran on the first build and on this one: the
+written and the generated beams of the first build's regression, and the generated beam with the blade element and
+the cap's pitch. Their records agree record by record and their logs line by line, apart from the new setup
+entries. HART-II in vacuo at 109.0 rad/s (`hart2_in_vacuo_setup.txt`) changes only through its rigid blades, which
+now weigh HART-II's 2.414 kg rather than the rectangle's 12.1 kg. The flexible blade's fields agree within 2e-8 of
+their largest values, and its frequencies within 4.5e-4 per cent.
+
+**The written beam bears the generated beam's loads.** The rectangle at 109.12 rad/s with a pitch of 8° and the
+cap's pitch gives the generated beam's thrust, 886.4565962729001 N, to every digit. Its power, 13127.38447016975 W,
+differs in the last digit.
+
+**HART-II in hover matches an independent quadrature to every printed digit.** The setup `hart2_hover_setup.txt`
+runs at 109.0 rad/s with a collective of 5° at 0.75 R, the setting's pitch, DLR's airfoil fit, the angle of zero lift
+and the precone. The program gives 677.5914713773781 N and 10508.494280607498 W per blade, and
+`hart_hover_check.py` gives 677.591471 N and 10508.494281 W. A collective of 5.77° gives the test's
+C_T/σ = 0.0571 (Lim et al. 2003) in hover: 804.45 N per blade, 3218 N for the rotor. The test flew at μ = 0.15 in
+descent, which the program does not model.
+
+**Precone lowers the frequencies by about 0.1 per cent.** At 2.5° (`hart2_precone_setup.txt`) the centrifugal load
+bends the blade back toward the hub's plane. The tip droops 76.467 mm below the coned axis, and a static solve of the
+reference model's terms gives 76.404 mm (`hart_precone_static.py`). The drooped tip is 10.9 mm above the hub's
+plane, a cone of 0.31°. The frequencies per revolution at 109.0 rad/s:
+
+| Mode | Mass moments, precone 0 | Mass moments, 2.5° | Change | Radii, precone 0 | Radii, 2.5° | Change |
+|---|---|---|---|---|---|---|
+| lag 1 | 0.7824 | 0.7814 | −0.121% | 0.7824 | 0.7815 | −0.112% |
+| flap 1 | 1.1054 | 1.1040 | −0.129% | 1.1054 | 1.1040 | −0.129% |
+| flap 2 | 2.7481 | 2.7449 | −0.118% | 2.7574 | 2.7540 | −0.122% |
+| torsion 1 | 3.4502 | 3.4498 | −0.010% | 3.6735 | 3.6733 | −0.006% |
+| lag 2 | 4.5772 | 4.5763 | −0.020% | 4.5773 | 4.5751 | −0.046% |
+| flap 3 | 5.0174 | 5.0111 | −0.126% | 5.0184 | 5.0119 | −0.128% |
+| flap 4 | 7.7472 | 7.7372 | −0.130% | 7.7480 | 7.7380 | −0.130% |
+
+The size of the change matches the centrifugal tension, which falls with cos²β because each point turns at the
+radius x cos β. The reference model linearizes about the straight blade, so it does not check the change itself.
+
+**The fan.** The program and the reference model ran at six speeds, 0.2, 0.4, 0.6, 0.8, 1.0 and 1.1 of 109.0 rad/s,
+on `hart2_in_vacuo_setup.txt` at each speed. They agree within 0.218 per cent, and the difference grows as Ω²,
+from 0.002 per cent at 21.8 rad/s. `hart_fan_reference.py` gives the model's frequencies, `hart_fan_table.py`
+compares them with each run's extraction (`hart_fan.txt`, `hart_fan.json`), and `hart_fan_plot.py` draws
+`hart_fan.png`.
+
+**Validation with the precone,** per revolution at 109.0 rad/s, the program's difference from each source in
+brackets:
+
+| Mode | DLR's table (mass moments) | CAMRAD II's inputs (radii) | DLR | UMARC/I | CAMRAD II, 400 N m/rad |
+|---|---|---|---|---|---|
+| lag 1 | 0.7814 | 0.7815 | 0.782 (−0.07%) | 0.783 (−0.20%) | 0.78 (+0.18%; radii +0.19%) |
+| flap 1 | 1.1040 | 1.1040 | 1.125 (−1.87%) | 1.112 (−0.72%) | 1.11 (−0.54%) |
+| flap 2 | 2.7449 | 2.7540 | 2.835 (−3.18%) | 2.843 (−3.45%) | not published |
+| torsion 1 | 3.4498 | 3.6733 | 3.845 (−10.28%; radii −4.47%) | 3.844 (−10.25%) | 3.65 (−5.48%; radii +0.64%) |
+| lag 2 | 4.5763 | 4.5751 | 4.592 (−0.34%) | 4.584 (−0.17%) | not published |
+| flap 3 | 5.0111 | 5.0119 | 5.168 (−3.04%) | 5.189 (−3.43%) | not published |
+
+- **CAMRAD II's inputs reproduce CAMRAD II's three published frequencies within 0.64 per cent.** The setup
+  `hart2_camrad_setup.txt` has DLR's radii of gyration, the 400 N m/rad of the control and the precone of 2.5°. The
+  measured torsion of the four blades, 3.62 to 3.77 per revolution with rotation (Lim et al. 2003, Table 2),
+  brackets its 3.673.
+- **DLR's table as published stays the default.** Its torsion, 3.450, lies 4.7 per cent below the least measured
+  blade. Lag, flap 1 and lag 2 do not depend on the choice.
+- **The gaps against DLR and UMARC/I in flap 2 and flap 3 remain,** 3 per cent, for the reason given in the first
+  build's findings.

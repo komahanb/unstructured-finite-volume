@@ -149,7 +149,12 @@
 ! d2 alpha^2) with the lift's backward tilt L' lambda / rbar. The
 ! thrust, the integral of L', and the power, Omega times the integral
 ! of r (L' lambda / rbar + D'), over the span and the revolutions, are
-! functions of the design and the coordinates alone. To optimize, the
+! functions of the design and the coordinates alone. With zero_lift
+! alpha_0 the lift is a (alpha - alpha_0) and theta - alpha_0 replaces
+! theta in lambda. The airfoil begins at the caps' outer face, 0.44,
+! HART-II's root cut-out: a beam of stations from inside it bears no
+! load of the air there. The blade element loads a beam of either
+! laws, the written and the generated. To optimize, the
 ! mean thrust of each flexible beam is at least thrust, and with
 ! power_rate the objective is the mass and the power at that rate, the
 ! integral of m + power_rate P over the revolutions, so that the chord
@@ -225,6 +230,8 @@
 !                   outer face, down to 0 for a beam of stations
 !                   whose arm from the hub is part of its span; and
 !                   of their tip, 2.0
+!      precone      the rise of every blade's span out of the hub's
+!                   plane about its root, 0 degrees; HART-II's 2.5
 !   scenarios
 !      speed        the hub's rate of turning, 109.12 rad/s; the
 !                   bodies the table turns with the shaft start at
@@ -734,6 +741,9 @@ program rotorcraft_dynamics
   ! rate of the power in the objective and the tolerance of the design
   logical  :: blade_element, pitch_of_cap, design_converged = .true.
   real(dp) :: pitch, twist, lift_slope, drag_polar(3), thrust_required, power_rate, design_tolerance
+  ! the angle of zero lift of the blade element and the precone of the
+  ! blades, in radians
+  real(dp) :: zero_lift, precone
 
   ! the march's intervals in turn, each of its scheme, its order, its
   ! revolutions and its steps a revolution; and the start of the march
@@ -833,6 +843,9 @@ program rotorcraft_dynamics
        &axis, for a beam of stations whose arm from the hub is part of its span', low=0.0_dp, high=cap_face)
   call setup % declare('tip', 'blades', 2.0_dp, 'the radius of the blades'' tip in m, beyond the root: &
        &HART-II''s 2.0', low=cap_face, open_low=.true.)
+  call setup % declare('precone', 'blades', 0.0_dp, 'the precone in degrees: every blade''s span rises out of &
+       &the hub''s plane by this angle about its root, the beam''s axes and a rigid blade''s placement turned &
+       &with it; HART-II''s 2.5', low=-10.0_dp, high=10.0_dp)
   call setup % declare('speed', 'scenarios', 109.12_dp, 'the hub''s rate of turning, in rad/s; the bodies the &
        &table turns with the shaft start at this rate', low=0.0_dp, open_low=.true.)
   call setup % declare('rod_rate', 'scenarios', 0.25_dp, 'the rate of the push rods'' sine over the hub''s rate: &
@@ -943,16 +956,20 @@ program rotorcraft_dynamics
        &1.225, across a plate''s chord as 3 (1 - eta)^2 from its leading edge, its centre at the quarter chord, &
        &and along a beam its chord times that; 0, no lift', low=0.0_dp, applies='laws=generated')
   call setup % declare('aerodynamics', 'aerodynamics', 'lift_coefficient', [character(len=16) :: &
-       & 'lift_coefficient', 'blade_element'], 'the loads of the air on each flexible beam, with the generated &
-       &laws. lift_coefficient: the pressure of lift_coefficient alone, none where it is 0. blade_element: the &
-       &hover blade element and momentum theory, of low cost and of low fidelity: on each annulus the inflow ratio &
-       &$\lambda = (\sigma a/16)(\sqrt{1 + 32\theta\bar r/(\sigma a)} - 1)$, $\sigma = 4c/(\pi R)$ the local &
-       &solidity, $\theta$ the pitch of the setting and, with blade_pitch = cap, of the cap, the angle of attack &
-       &$\alpha = \theta - \lambda/\bar r$, the lift &
-       &$L'' = \tfrac12\rho(\Omega r)^2 c\,a\,\alpha$ on the flap and the drag $D'' = \tfrac12\rho(\Omega r)^2 c\,(d_0 &
-       &+ d_1\alpha + d_2\alpha^2)$ with the backward tilt of the lift $L''\lambda/\bar r$ on the lag; the thrust &
+       & 'lift_coefficient', 'blade_element'], 'the loads of the air on each flexible beam. lift_coefficient: &
+       &under the generated laws the pressure of lift_coefficient alone, none where it is 0, and none under the &
+       &written laws. blade_element: the &
+       &hover blade element and momentum theory, of low cost and of low fidelity, on a beam of either laws: on &
+       &each annulus the inflow ratio &
+       &$\lambda = (\sigma a/16)(\sqrt{1 + 32(\theta - \alpha_0)\bar r/(\sigma a)} - 1)$, $\sigma = 4c/(\pi R)$ the &
+       &local solidity, $\theta$ the pitch of the setting and, with blade_pitch = cap, of the cap, the angle of &
+       &attack $\alpha = \theta - \lambda/\bar r$, the lift &
+       &$L'' = \tfrac12\rho(\Omega r)^2 c\,a\,(\alpha - \alpha_0)$ on the flap and the drag $D'' = \tfrac12\rho(\Omega &
+       &r)^2 c\,(d_0 + d_1\alpha + d_2\alpha^2)$ with the backward tilt of the lift $L''\lambda/\bar r$ on the lag, &
+       &$\alpha_0$ the angle of zero lift; the thrust &
        &$\int L''\,dr$ and the power $\Omega\int r(L''\lambda/\bar r + D'')\,dr$ of each flexible beam reported &
-       &(Leishman, Principles of Helicopter Aerodynamics, ch. 3)', applies='laws=generated')
+       &(Leishman, Principles of Helicopter Aerodynamics, ch. 3). The airfoil begins at the caps'' outer face, &
+       &0.44, HART-II''s root cut-out', applies='laws=generated,' // any_blade('beam'))
   call setup % declare('pitch', 'aerodynamics', 8.0_dp, 'the pitch of the blade element at three quarters of &
        &the radius, in degrees: a setting, to which blade_pitch = cap adds the pitch of the cap', &
        & applies='aerodynamics=blade_element')
@@ -965,6 +982,9 @@ program rotorcraft_dynamics
        & applies='aerodynamics=blade_element')
   call setup % declare('lift_slope', 'aerodynamics', 5.73_dp, 'the slope $a$ of the section''s lift, per &
        &radian', low=0.0_dp, open_low=.true., applies='aerodynamics=blade_element')
+  call setup % declare('zero_lift', 'aerodynamics', 0.0_dp, 'the section''s angle of zero lift $\alpha_0$, in &
+       &degrees: the lift is $a(\alpha - \alpha_0)$; 0, a symmetric section; HART-II''s NACA 23012, from DLR''s &
+       &C81 table at Mach 0.48, -1.10', low=-10.0_dp, high=10.0_dp, applies='aerodynamics=blade_element')
   call setup % declare('drag_polar', 'aerodynamics', reshape([0.0081_dp, -0.0216_dp, 0.4_dp], [1, 3]), 'the &
        &section''s drag coefficient $d_0 + d_1\alpha + d_2\alpha^2$, $\alpha$ in radians, as $d_0$, $d_1$, $d_2$; &
        &by default the NACA 0012''s', low=[-huge(1.0_dp)], high=[huge(1.0_dp)], least=3, most=3, &
@@ -1096,13 +1116,12 @@ program rotorcraft_dynamics
   pitch           = setup % number('pitch')
   pitch_of_cap    = blade_element .and. setup % word('blade_pitch') == 'cap'
   twist           = setup % number('twist')
+  zero_lift       = (pi / 180.0_dp) * setup % number('zero_lift')
   lift_slope      = setup % number('lift_slope')
   given           = setup % points('drag_polar')
   drag_polar      = given(1, :)
   thrust_required = setup % number('thrust')
   power_rate      = setup % number('power_rate')
-  if (blade_element .and. .not. generated) error stop 'rotorcraft_dynamics: the blade element loads the beams &
-       &of the generated laws; laws = generated'
   rod_rate      = setup % number('rod_rate')
   rod_scale     = setup % number('rod_scale')
   given         = setup % points('rod_amplitude')
@@ -1112,6 +1131,7 @@ program rotorcraft_dynamics
   poisson       = setup % number('poisson')
   root          = setup % number('root')
   tip           = setup % number('tip')
+  precone       = (pi / 180.0_dp) * setup % number('precone')
   if (.not. tip > root) error stop 'rotorcraft_dynamics: the tip lies beyond the root; tip > root'
   ! a beam of stations: of the written laws, Hermite's cubics with a
   ! point at every station, no strips to design and no stress, since
@@ -1136,6 +1156,9 @@ program rotorcraft_dynamics
           & 'rotorcraft_dynamics: the control''s spring acts at the bearing, within the span; root < bearing < tip, &
           &or control_stiffness = 0 for a rigid control'
   end if
+  if (root < cap_face .and. .not. sectioned) error stop 'rotorcraft_dynamics: a blade begins at the caps'' outer &
+       &face, 0.44, unless a flexible beam of stations takes in the arm from the hub; root = 0.44, or section = &
+       &stations with a beam'
   gravity       = setup % number('gravity')
   perturbation  = setup % number('kick')
   if (shares .and. perturbation > 0.0_dp .and. any(blades == 'plate')) error stop 'rotorcraft_dynamics: shares &
@@ -1464,6 +1487,8 @@ contains
     type(continuous_field), allocatable :: rates(:)
     type(rigid_body)            :: cap_on_blade
     logical                     :: pulled_cap
+    type(continuous_field)      :: airfoil
+    real(dp)                    :: axes(3,3), blade_centre(3), blade_mass, blade_inertia(3,3)
     type(continuous_field)      :: mu_thrust, lift_density(4), power_density(4), costs(4), shortfalls(4)
     type(continuous_residual)   :: lifted
     real(dp)                    :: amplitude(3)
@@ -1657,9 +1682,16 @@ contains
        pulled_cap = .false.
        select case (trim(blades(k)))
        case ('rigid')
-          call rotor % body(omegas(0), rigid(k), 'blade_' // trim(azimuth(k - 1)), &
-               & turned([(root + tip) / 2.0_dp, 0.0_dp, height], k - 1), &
-               & density * thickness(1) * (tip - root) * chord, plate(k - 1), angular_velocity=speed * ez)
+          if (precone == 0.0_dp .and. .not. sectioned) then
+             call rotor % body(omegas(0), rigid(k), 'blade_' // trim(azimuth(k - 1)), &
+                  & turned([(root + tip) / 2.0_dp, 0.0_dp, height], k - 1), &
+                  & density * thickness(1) * (tip - root) * chord, plate(k - 1), angular_velocity=speed * ez)
+          else
+             ! risen by the precone, or of the stations' mass and moments
+             call rigid_blade(k - 1, blade_centre, blade_mass, blade_inertia)
+             call rotor % body(omegas(0), rigid(k), 'blade_' // trim(azimuth(k - 1)), blade_centre, blade_mass, &
+                  & blade_inertia, angular_velocity=speed * ez)
+          end if
           cycle
        case default
           if (generated) then
@@ -1675,50 +1707,8 @@ contains
              ! the work of the lift on the flap, a load the blade's mass
              ! does not scale: the pressure of the air at the speed of
              ! the section, its centre at the quarter chord, the leading
-             ! edge at y = c/2
-             if (blade_element) then
-                ! the blade element of hover: the inflow of the annulus,
-                ! the angle of attack, the lift on the flap and, against
-                ! the rotation, the drag and the lift's backward tilt on
-                ! the lag; the thrust and the power over the span and
-                ! the revolutions
-                if (kind_of(blades(k)) /= BODY_BEAM) error stop 'rotorcraft_dynamics: the blade element loads a &
-                     &beam, its lift on the flap and its drag on the lag'
-                radius   = x(s) + root
-                rbar     = (1.0_dp / tip) * radius
-                pitch_at = (pi / 180.0_dp) * (pitch + twist * (rbar - 0.75_dp))
-                if (pitch_of_cap) then
-                   ! the pitch the swashplate gives the cap: the rise of
-                   ! the cap's chord axis, toward the leading edge, out of
-                   ! the plane of the hub, sin(theta) as the hub turns
-                   ! about z alone; theta by the arcsine's series to the
-                   ! fifth power, within 4e-6 rad at 15 degrees. The cap
-                   ! pulled back onto the blade's manifold here is the one
-                   ! the blade then reads (mechanism, elastic: host_pullback)
-                   cap_on_blade = part(table % row('cap_' // trim(azimuth(k - 1)))) % pulled_back(omegas(s))
-                   pulled_cap = .true.
-                   chord_axis = cap_on_blade % direction(turned(ey, k - 1))
-                   rise       = chord_axis(3)
-                   pitch_at   = pitch_at + rise * (1.0_dp + rise * rise * (1.0_dp / 6.0_dp &
-                        &       + (3.0_dp / 40.0_dp) * rise * rise))
-                end if
-                sigma    = (4.0_dp / (pi * tip)) * chord_along(s)
-                inflow   = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) * pitch_at * rbar &
-                     &     / sigma) - 1.0_dp)
-                attack   = pitch_at - inflow / rbar
-                dynamic  = (0.5_dp * air_density * speed**2) * radius * radius
-                lift_per = dynamic * chord_along(s) * (lift_slope * attack)
-                drag_per = dynamic * chord_along(s) * (drag_polar(1) + drag_polar(2) * attack &
-                     &     + drag_polar(3) * attack * attack)
-                lag_per  = lift_per * inflow / rbar + drag_per
-                elastic_blades(k) % energy = elastic_blades(k) % energy - lift_per * elastic_blades(k) % w &
-                     & + lag_per * elastic_blades(k) % v
-                lift_density(s)  = lift_per
-                power_density(s) = speed * radius * lag_per
-                ! the pitch, the angle of attack and the inflow angle, the
-                ! lift, the drag and the load on the lag (loads_record)
-                loads(s) = continuous_field(omegas(s), [pitch_at, attack, inflow / rbar, lift_per, drag_per, lag_per])
-             else if (lift_coefficient > 0.0_dp) then
+             ! edge at y = c/2 (the blade element follows the laws)
+             if (.not. blade_element .and. lift_coefficient > 0.0_dp) then
                 if (kind_of(blades(k)) == BODY_SOLID) error stop 'rotorcraft_dynamics: the lift acts on a beam''s &
                      &or a plate''s flap; a solid has no lift'
                 pressure = (0.5_dp * air_density * speed**2 * lift_coefficient) * (x(s) + root) * (x(s) + root)
@@ -1752,6 +1742,70 @@ contains
              elastic_blades(k) = elastic_solid(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), y(s), z(s), &
                   & density, modulus, poisson)
           end if
+          ! the blade element of hover, on a beam of either laws: the
+          ! inflow of the annulus, the angle of attack, the lift on the
+          ! flap and, against the rotation, the drag and the lift's
+          ! backward tilt on the lag; the thrust and the power over the
+          ! span and the revolutions
+          if (blade_element) then
+             if (kind_of(blades(k)) /= BODY_BEAM) error stop 'rotorcraft_dynamics: the blade element loads a &
+                  &beam, its lift on the flap and its drag on the lag'
+             if (root < cap_face) then
+                ! the airfoil from the caps' outer face: a section inside
+                ! it is read at that face, and its loads vanish
+                airfoil = heaviside(x(s) - (cap_face - root))
+                radius  = airfoil * (x(s) + root) + (1.0_dp - airfoil) * cap_face
+             else
+                radius  = x(s) + root
+             end if
+             rbar     = (1.0_dp / tip) * radius
+             pitch_at = (pi / 180.0_dp) * (pitch + twist * (rbar - 0.75_dp))
+             if (pitch_of_cap) then
+                ! the pitch the swashplate gives the cap: the rise of
+                ! the cap's chord axis, toward the leading edge, out of
+                ! the plane of the hub, sin(theta) as the hub turns
+                ! about z alone; theta by the arcsine's series to the
+                ! fifth power, within 4e-6 rad at 15 degrees. The cap
+                ! pulled back onto the blade's manifold here is the one
+                ! the blade then reads (mechanism, elastic: host_pullback)
+                cap_on_blade = part(table % row('cap_' // trim(azimuth(k - 1)))) % pulled_back(omegas(s))
+                pulled_cap = .true.
+                chord_axis = cap_on_blade % direction(turned(ey, k - 1))
+                rise       = chord_axis(3)
+                pitch_at   = pitch_at + rise * (1.0_dp + rise * rise * (1.0_dp / 6.0_dp &
+                     &       + (3.0_dp / 40.0_dp) * rise * rise))
+             end if
+             sigma    = (4.0_dp / (pi * tip)) * chord_along(s)
+             if (zero_lift /= 0.0_dp) then
+                ! the lift a (alpha - alpha_0) of a cambered section, the
+                ! inflow from the pitch less the angle of zero lift
+                inflow   = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) &
+                     &     * (pitch_at - zero_lift) * rbar / sigma) - 1.0_dp)
+                attack   = pitch_at - inflow / rbar
+                dynamic  = (0.5_dp * air_density * speed**2) * radius * radius
+                lift_per = dynamic * chord_along(s) * (lift_slope * (attack - zero_lift))
+             else
+                inflow   = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) * pitch_at * rbar &
+                     &     / sigma) - 1.0_dp)
+                attack   = pitch_at - inflow / rbar
+                dynamic  = (0.5_dp * air_density * speed**2) * radius * radius
+                lift_per = dynamic * chord_along(s) * (lift_slope * attack)
+             end if
+             drag_per = dynamic * chord_along(s) * (drag_polar(1) + drag_polar(2) * attack &
+                  &     + drag_polar(3) * attack * attack)
+             if (root < cap_face) then
+                lift_per = airfoil * lift_per
+                drag_per = airfoil * drag_per
+             end if
+             lag_per  = lift_per * inflow / rbar + drag_per
+             elastic_blades(k) % energy = elastic_blades(k) % energy - lift_per * elastic_blades(k) % w &
+                  & + lag_per * elastic_blades(k) % v
+             lift_density(s)  = lift_per
+             power_density(s) = speed * radius * lag_per
+             ! the pitch, the angle of attack and the inflow angle, the
+             ! lift, the drag and the load on the lag (loads_record)
+             loads(s) = continuous_field(omegas(s), [pitch_at, attack, inflow / rbar, lift_per, drag_per, lag_per])
+          end if
        end select
        ! the rates the kick gives the blade at the first instant, of each
        ! displacement and of a beam's twist, which vanish with their
@@ -1765,19 +1819,22 @@ contains
        ! a blade of the generated laws has its kinetic energy generated
        ! from its placement too, by the integral of its strain energy
        ! (multibody_dynamics, elastic, generated); the cap is pulled back
-       ! only for the blade element, a load of the generated laws
-       if (pulled_cap) then
+       ! only for the blade element's pitch of the cap. The blade's axes
+       ! turn with its azimuth and rise by the precone (blade_axes)
+       axes = blade_axes(k - 1)
+       if (pulled_cap .and. generated) then
           call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
-               & turned([root, 0.0_dp, height], k - 1), reshape([turned(ex, k - 1), turned(ey, k - 1), ez], &
-               & [3, 3]), host_pullback=cap_on_blade, initial_rates=rates, generated=hypotheses(k))
+               & turned([root, 0.0_dp, height], k - 1), axes, host_pullback=cap_on_blade, initial_rates=rates, &
+               & generated=hypotheses(k))
+       else if (pulled_cap) then
+          call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
+               & turned([root, 0.0_dp, height], k - 1), axes, host_pullback=cap_on_blade, initial_rates=rates)
        else if (generated) then
           call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
-               & turned([root, 0.0_dp, height], k - 1), reshape([turned(ex, k - 1), turned(ey, k - 1), ez], [3, 3]), &
-               & initial_rates=rates, generated=hypotheses(k))
+               & turned([root, 0.0_dp, height], k - 1), axes, initial_rates=rates, generated=hypotheses(k))
        else
           call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
-               & turned([root, 0.0_dp, height], k - 1), reshape([turned(ex, k - 1), turned(ey, k - 1), ez], [3, 3]), &
-               & initial_rates=rates)
+               & turned([root, 0.0_dp, height], k - 1), axes, initial_rates=rates)
        end if
     end do
 
@@ -2490,6 +2547,7 @@ contains
     type(body_table) :: table
     character(len=32), allocatable :: words(:), meshes_of(:), on(:), other(:), kinds(:), carriers(:), marks(:)
     real(dp), allocatable :: centres(:,:), masses_of(:), corners(:,:), roots(:,:), axes(:,:), places(:,:)
+    real(dp) :: tilted(3,3)
     character(len=32) :: letters
     integer :: b, j, k, i, c, n, row_of
 
@@ -2517,9 +2575,17 @@ contains
     do k = 1, 4
        words(k) = azimuth(k - 1)
        do i = 1, 8
-          corners(:, 8 * (k - 1) + i) = turned([merge(tip, root, btest(i - 1, 0)), &
-               & merge(chord, -chord, btest(i - 1, 1)) / 2.0_dp, &
-               & height + merge(1.0_dp, -1.0_dp, btest(i - 1, 2)) * thickness(1) / 2.0_dp], k - 1)
+          if (precone == 0.0_dp) then
+             corners(:, 8 * (k - 1) + i) = turned([merge(tip, root, btest(i - 1, 0)), &
+                  & merge(chord, -chord, btest(i - 1, 1)) / 2.0_dp, &
+                  & height + merge(1.0_dp, -1.0_dp, btest(i - 1, 2)) * thickness(1) / 2.0_dp], k - 1)
+          else
+             tilted = blade_axes(k - 1)
+             corners(:, 8 * (k - 1) + i) = turned([root, 0.0_dp, height], k - 1) &
+                  & + merge(tip - root, 0.0_dp, btest(i - 1, 0)) * tilted(:, 1) &
+                  & + (merge(chord, -chord, btest(i - 1, 1)) / 2.0_dp) * tilted(:, 2) &
+                  & + (merge(1.0_dp, -1.0_dp, btest(i - 1, 2)) * thickness(1) / 2.0_dp) * tilted(:, 3)
+          end if
        end do
        if (trim(blades(k)) == 'rigid') then
           carriers(2 * k - 1:2 * k) = 'blade_' // trim(azimuth(k - 1))
@@ -2527,7 +2593,12 @@ contains
           carriers(2 * k - 1:2 * k) = 'cap_' // trim(azimuth(k - 1))
        end if
        places(:, 2 * k - 1) = turned([root, 0.0_dp, height], k - 1)
-       places(:, 2 * k)     = turned([tip, 0.0_dp, height], k - 1)
+       if (precone == 0.0_dp) then
+          places(:, 2 * k)  = turned([tip, 0.0_dp, height], k - 1)
+       else
+          tilted = blade_axes(k - 1)
+          places(:, 2 * k)  = turned([root, 0.0_dp, height], k - 1) + (tip - root) * tilted(:, 1)
+       end if
        marks(2 * k - 1)     = 'root of blade_' // trim(words(k))
        marks(2 * k)         = 'tip of blade_' // trim(words(k))
     end do
@@ -3426,6 +3497,94 @@ contains
     inertia(3, 3) = mass * (span**2 + chord**2) / 12.0_dp
     if (mod(k, 2) == 1) inertia(1:2, 1:2) = reshape([inertia(2, 2), 0.0_dp, 0.0_dp, inertia(1, 1)], [2, 2])
   end function plate
+
+  ! the axes of the blade of the azimuth of k quarter turns, its span,
+  ! its chord toward the leading edge and its normal, as columns: those
+  ! of the hub turned to its azimuth, the span risen out of the hub's
+  ! plane by the precone about the chord
+  function blade_axes(k) result(axes)
+    integer, intent(in) :: k
+    real(dp) :: axes(3,3)
+    if (precone == 0.0_dp) then
+       axes = reshape([turned(ex, k), turned(ey, k), ez], [3, 3])
+    else
+       axes = reshape([cos(precone) * turned(ex, k) + sin(precone) * ez, turned(ey, k), &
+            &          -sin(precone) * turned(ex, k) + cos(precone) * ez], [3, 3])
+    end if
+  end function blade_axes
+
+  ! A RIGID BLADE of the azimuth of k quarter turns: its centre of mass,
+  ! its mass and its moments of inertia about that centre along its
+  ! axes (blade_axes). Where a beam of stations is flexible, the
+  ! stations' mass and moments integrated from the root to the tip by
+  ! Simpson's rule on each piece between them, exact for these
+  ! polynomials, the arm inside the bearing without moments about the
+  ! span as in the beam; the offset of the centre of mass across the
+  ! chord left out. Otherwise the plate of the chord and the thickness
+  subroutine rigid_blade(k, centre, mass, inertia)
+    integer , intent(in)  :: k
+    real(dp), intent(out) :: centre(3), mass, inertia(3,3)
+    real(dp) :: axes(3,3), principal(3), span, along, first, second, weight, radius, linear, pitching
+    real(dp), allocatable :: cuts(:), r(:)
+    integer :: i, j
+    axes = blade_axes(k)
+    span = tip - root
+    if (sectioned) then
+       r    = setup % column('stations', 'radius')
+       cuts = ascending([root, pack(r, r > root .and. r < tip), tip])
+       if (bearing > root .and. bearing < tip) cuts = ascending([cuts, bearing])
+       mass = 0.0_dp
+       first = 0.0_dp
+       second = 0.0_dp
+       principal = 0.0_dp
+       do i = 1, size(cuts) - 1
+          ! each piece lies on one side of the bearing, one of the cuts
+          pitching = merge(1.0_dp, 0.0_dp, cuts(i) >= bearing)
+          do j = 0, 2
+             weight   = merge(4.0_dp, 1.0_dp, j == 1) * (cuts(i + 1) - cuts(i)) / 6.0_dp
+             radius   = cuts(i) + real(j, dp) * (cuts(i + 1) - cuts(i)) / 2.0_dp
+             linear   = station_value('mass', radius)
+             mass     = mass + weight * linear
+             first    = first + weight * linear * (radius - root)
+             second   = second + weight * linear * (radius - root)**2
+             principal(2) = principal(2) + weight * pitching * station_value('flapwise', radius)
+             principal(3) = principal(3) + weight * pitching * station_value('edgewise', radius)
+          end do
+       end do
+       along = first / mass
+       principal = [principal(2) + principal(3), second - mass * along**2 + principal(2), &
+            &       second - mass * along**2 + principal(3)]
+    else
+       mass  = density * thickness(1) * span * chord
+       along = span / 2.0_dp
+       principal = [mass * (chord**2 + thickness(1)**2), mass * (span**2 + thickness(1)**2), &
+            &       mass * (span**2 + chord**2)] / 12.0_dp
+    end if
+    centre  = turned([root, 0.0_dp, height], k) + along * axes(:, 1)
+    inertia = 0.0_dp
+    do i = 1, 3
+       inertia = inertia + principal(i) * spread(axes(:, i), 2, 3) * spread(axes(:, i), 1, 3)
+    end do
+  end subroutine rigid_blade
+
+  ! a column of the stations at the radius r, linear between the
+  ! stations and constant beyond the first and the last
+  real(dp) function station_value(name, r)
+    character(len=*), intent(in) :: name
+    real(dp)        , intent(in) :: r
+    real(dp), allocatable :: radii(:), values(:)
+    integer :: j
+    radii  = setup % column('stations', 'radius')
+    values = setup % column('stations', name)
+    if (r <= radii(1)) then
+       station_value = values(1)
+    else if (r >= radii(size(radii))) then
+       station_value = values(size(values))
+    else
+       j = count(radii <= r)
+       station_value = values(j) + (values(j + 1) - values(j)) * (r - radii(j)) / (radii(j + 1) - radii(j))
+    end if
+  end function station_value
 
   ! the positions of the instants, in s: each interval's revolutions
   ! cut into its own equal steps, the last at the end of the march

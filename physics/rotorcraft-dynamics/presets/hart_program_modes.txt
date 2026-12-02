@@ -131,3 +131,52 @@ blade 0 at 109 rad/s, fit 5.25e-04, 11 modes
    cap_90    -7.834952856E-07  -3.911364782E-07   8.586053403E-15
    cap_180   -7.834953168E-07  -3.911364772E-07   0.000000000E+00
    cap_270   -7.834952965E-07  -3.911364759E-07   1.223881457E-14
+
+The precone: the same runs with precone = 2.5 (hart2_precone_setup.txt, hart2_camrad_setup.txt), each mode over
+109.0 against the run without precone and against the published sets. The reference model has no precone.
+
+== mass moments, precone 2.5 deg
+blade 0, speed 109 rad/s = 0.9989 Omega_ref, kick 0.0001: rank 122 of 290 states, 640 instants, fit 1.77e-04
+  left out 18 below 60/rev, the least |Re|/|lam| among them 1.06e-03; the greatest kept 4.50e-04
+  lag 1         0.7805628 /rev   Re/|lam| -5.31e-05   halves  1.1e-03  7.8e-04   shares u 0.000 v 0.998 w 0.002 phi 0.000
+  flap 1        1.1027480 /rev   Re/|lam| -7.47e-07   halves  2.0e-06  1.5e-05   shares u 0.002 v 0.002 w 0.996 phi 0.000
+  flap 2        2.7418720 /rev   Re/|lam|  3.07e-06   halves  8.5e-07  2.9e-07   shares u 0.002 v 0.001 w 0.893 phi 0.105
+  torsion 1     3.4460301 /rev   Re/|lam| -3.87e-07   halves  8.1e-06  3.8e-06   shares u 0.000 v 0.000 w 0.069 phi 0.931
+  lag 2         4.5712595 /rev   Re/|lam| -2.72e-06   halves  8.7e-05  4.0e-04   shares u 0.000 v 0.953 w 0.047 phi 0.000
+  flap 3        5.0055931 /rev   Re/|lam|  1.70e-05   halves  3.2e-04  1.9e-04   shares u 0.002 v 0.044 w 0.949 phi 0.005
+  flap 4        7.7286721 /rev   Re/|lam|  7.89e-07   halves  1.9e-04  1.6e-04   shares u 0.002 v 0.006 w 0.989 phi 0.003
+  torsion 2     9.8032509 /rev   Re/|lam|  1.39e-07   halves  1.1e-06  3.0e-06   shares u 0.000 v 0.000 w 0.021 phi 0.979
+  flap 5       11.0980750 /rev   Re/|lam| -2.28e-06   halves  2.9e-04  2.9e-04   shares u 0.002 v 0.005 w 0.962 phi 0.031
+  lag 3        11.5272723 /rev   Re/|lam|  2.14e-05   halves  7.6e-04  2.1e-04   shares u 0.000 v 0.992 w 0.008 phi 0.001
+  flap 6       15.1860647 /rev   Re/|lam| -1.31e-05   halves  1.4e-05  7.3e-05   shares u 0.002 v 0.003 w 0.940 phi 0.055
+  torsion 3    16.7141016 /rev   Re/|lam| -5.35e-07   halves  2.9e-06  6.6e-07   shares u 0.000 v 0.000 w 0.036 phi 0.964
+  lag 1       0.78142 /rev   precone 0  0.78237  -0.121%   DLR -0.074%   UMARC -0.202%   CAMRAD +0.182%
+  flap 1      1.10396 /rev   precone 0  1.10539  -0.129%   DLR -1.870%   UMARC -0.723%   CAMRAD -0.544%
+  flap 2      2.74489 /rev   precone 0  2.74814  -0.118%   DLR -3.178%   UMARC -3.451%
+  torsion 1   3.44982 /rev   precone 0  3.45018  -0.010%   DLR -10.278%   UMARC -10.254%   CAMRAD -5.484%
+  lag 2       4.57629 /rev   precone 0  4.57723  -0.020%   DLR -0.342%   UMARC -0.168%
+  flap 3      5.01110 /rev   precone 0  5.01743  -0.126%   DLR -3.036%   UMARC -3.428%
+  flap 4      7.73718 /rev   precone 0  7.74724  -0.130%
+
+== radii of gyration, precone 2.5 deg
+blade 0, speed 109 rad/s = 0.9989 Omega_ref, kick 0.0001: rank 120 of 290 states, 640 instants, fit 1.88e-04
+  left out 16 below 60/rev, the least |Re|/|lam| among them 1.49e-03; the greatest kept 1.44e-04
+  lag 1         0.7806317 /rev   Re/|lam|  4.90e-05   halves  5.9e-04  2.0e-04   shares u 0.000 v 0.998 w 0.002 phi 0.000
+  flap 1        1.1027509 /rev   Re/|lam|  2.71e-06   halves  2.3e-06  5.1e-05   shares u 0.002 v 0.002 w 0.996 phi 0.000
+  flap 2        2.7510005 /rev   Re/|lam|  1.92e-06   halves  1.2e-05  8.5e-06   shares u 0.002 v 0.001 w 0.923 phi 0.074
+  torsion 1     3.6692238 /rev   Re/|lam|  8.16e-07   halves  1.2e-05  6.6e-06   shares u 0.000 v 0.000 w 0.049 phi 0.951
+  lag 2         4.5701102 /rev   Re/|lam|  3.13e-05   halves  2.6e-03  6.0e-04   shares u 0.000 v 0.953 w 0.046 phi 0.000
+  flap 3        5.0063984 /rev   Re/|lam| -7.11e-06   halves  1.3e-04  2.8e-04   shares u 0.002 v 0.044 w 0.949 phi 0.006
+  flap 4        7.7294432 /rev   Re/|lam| -5.65e-06   halves  2.8e-05  1.4e-04   shares u 0.002 v 0.006 w 0.990 phi 0.002
+  torsion 2    10.5165047 /rev   Re/|lam| -2.55e-07   halves  1.1e-05  1.0e-05   shares u 0.000 v 0.000 w 0.040 phi 0.960
+  flap 5       11.1275275 /rev   Re/|lam| -3.87e-05   halves  5.7e-03  2.2e-03   shares u 0.002 v 0.005 w 0.837 phi 0.156
+  lag 3        11.5275378 /rev   Re/|lam|  4.03e-05   halves  1.2e-03  7.6e-05   shares u 0.000 v 0.990 w 0.008 phi 0.002
+  flap 6       15.2092233 /rev   Re/|lam| -3.54e-06   halves  2.6e-06  1.7e-04   shares u 0.002 v 0.003 w 0.962 phi 0.033
+  torsion 3    17.9695068 /rev   Re/|lam| -2.18e-07   halves  3.0e-05  3.5e-05   shares u 0.000 v 0.000 w 0.034 phi 0.966
+  lag 1       0.78149 /rev   precone 0  0.78237  -0.112%   DLR -0.065%   UMARC -0.193%   CAMRAD +0.191%
+  flap 1      1.10396 /rev   precone 0  1.10539  -0.129%   DLR -1.870%   UMARC -0.723%   CAMRAD -0.544%
+  flap 2      2.75403 /rev   precone 0  2.75740  -0.122%   DLR -2.856%   UMARC -3.129%
+  torsion 1   3.67326 /rev   precone 0  3.67349  -0.006%   DLR -4.466%   UMARC -4.442%   CAMRAD +0.637%
+  lag 2       4.57514 /rev   precone 0  4.57726  -0.046%   DLR -0.367%   UMARC -0.193%
+  flap 3      5.01191 /rev   precone 0  5.01836  -0.128%   DLR -3.020%   UMARC -3.413%
+  flap 4      7.73795 /rev   precone 0  7.74802  -0.130%

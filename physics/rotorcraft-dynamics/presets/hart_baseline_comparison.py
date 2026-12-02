@@ -1,6 +1,6 @@
 """HART-II's baseline case (BL): the program's trimmed run beside the published measurements and computations.
 
-    python3 -I -B hart_baseline_comparison.py RUN_DIR SERIES_JSON
+    python3 -I -B hart_baseline_comparison.py RUN_DIR SERIES_JSON [C81_TABLE]
 
 RUN_DIR is a run of the trimmed controls whose record holds every instant (at most 720 steps), and SERIES_JSON the
 file hart_forward_flight_check.py writes from it with its second argument. Over the last revolution the script
@@ -15,6 +15,10 @@ system's compliance, the model's spring at the pitch bearing. The script therefo
 controls and the tip's twist phi as they are, and the controls with the bearing's twist phi_b added (its mean to the
 collective, its first harmonic to the cyclic) with the tip's twist taken relative to the bearing, phi - phi_b.
 
+With C81_TABLE, DLR's NACA23012.C81 of the rotor definition data (read by hart_reference.py's c81), the script also
+states M^2 c_m at r/R = 0.87 with the table's C_m at the run's own angle of attack and Mach number, linear between the
+table's entries, the run itself unchanged: what the table would give in place of the constant C_m, to the first order.
+
 The published values below come from three sources. The trim is quoted from the text. The tip deformation and the
 airloads at 87 per cent are read by eye from the figures, at the azimuths given, and are approximate (about 0.1 deg,
 2 mm and 0.003 in M^2 c_n): no table of them was available.
@@ -26,7 +30,11 @@ airloads at 87 per cent are read by eye from the figures, at the azimuths given,
     2.51, 1.39, -1.16 deg (the radius not stated in the text); Fig. 4(a), measured M^2 c_n at 87 per cent; Fig. 4(b),
     measured M^2 c_m; Fig. 5(a), its part of 1 to 10 per revolution.
   Arun Kumar, Viswamurthy and Ganguli, "Correlation of helicopter rotor aeroelastic response with HART-II wind tunnel
-    test data" (2008): Figs. 11, 12 and 13, the measured tip flap, lag and elastic torsion.
+    test data" (2008): Figs. 11, 12 and 13, the measured tip flap, lag and elastic torsion, and in Figs. 11 and 13 the
+    predictions of UMARC/I (theirs, with a free wake, trimmed to the measured collective and zero first harmonic
+    flapping) and of the workshop's Teams A (CAMRAD II), B (DLR's S4) and C (HOST with METAR, MESIR, MENTHE and
+    ARHIS), their Table 5; read at every 22.5 degrees of azimuth, UMARC/I's smooth curve at every 45 degrees on the
+    torsion.
 """
 import json
 import math
@@ -57,6 +65,30 @@ TIP_TORSION = [(0, -1.0), (20, -1.0), (35, -0.85), (50, -0.85), (65, -0.75), (80
 TIP_FLAP_MM = [(3, -12), (18, -15), (33, -17), (48, -19), (63, -23), (78, -27), (93, -29), (108, -29), (123, -27),
                (138, -24), (153, -20), (168, -17), (183, -14), (198, -12), (213, -9), (228, -5), (243, -1), (258, 3),
                (273, 8), (288, 8), (303, 5), (318, 0), (333, -5), (348, -9)]
+CODES_TIP_TORSION = {
+    'UMARC/I': [(0, -0.35), (45, -0.12), (90, -0.30), (135, -0.75), (180, -1.20), (225, -1.10), (270, -0.75),
+                (315, -0.45)],
+    'Team A, CAMRAD II': [(0, -0.50), (22.5, -0.40), (45, -0.65), (67.5, -1.00), (90, -0.80), (112.5, -0.50),
+                          (135, -0.70), (157.5, -1.05), (180, -1.25), (202.5, -1.05), (225, -0.60), (247.5, -0.50),
+                          (270, -0.55), (292.5, -0.65), (315, -0.80), (337.5, -0.90)],
+    'Team B, S4': [(0, -2.00), (22.5, -2.20), (45, -2.30), (67.5, -2.33), (90, -2.45), (112.5, -2.75), (135, -2.78),
+                   (157.5, -2.70), (180, -2.85), (202.5, -2.65), (225, -2.12), (247.5, -1.97), (270, -1.93),
+                   (292.5, -1.93), (315, -1.87), (337.5, -1.83)],
+    'Team C, HOST': [(0, -1.00), (22.5, -0.97), (45, -1.00), (67.5, -1.02), (90, -1.00), (112.5, -1.02), (135, -1.25),
+                     (157.5, -1.50), (180, -1.62), (202.5, -1.50), (225, -1.30), (247.5, -0.85), (270, -0.65),
+                     (292.5, -0.68), (315, -0.80), (337.5, -0.90)],
+}
+CODES_TIP_FLAP_MM = {
+    'UMARC/I': [(0, -11), (22.5, -13), (45, -16), (67.5, -22), (90, -28), (112.5, -28), (135, -19), (157.5, -12),
+                (180, -7), (202.5, -5), (225, -1), (247.5, 5), (270, 12), (292.5, 14), (315, 8), (337.5, -1)],
+    'Team A, CAMRAD II': [(0, -16), (22.5, -14), (45, -16), (67.5, -22), (90, -24), (112.5, -24), (135, -22),
+                          (157.5, -17), (180, -11), (202.5, -12), (225, -9), (247.5, -5), (270, 2), (292.5, 4),
+                          (315, -1), (337.5, -9)],
+    'Team B, S4': [(0, -22), (22.5, -21), (45, -22), (67.5, -26), (90, -31), (112.5, -28), (135, -26), (157.5, -22),
+                   (180, -16), (202.5, -13), (225, -10), (247.5, -6), (270, -3), (292.5, -8), (315, -13), (337.5, -18)],
+    'Team C, HOST': [(0, -16), (22.5, -14), (45, -17), (67.5, -21), (90, -24), (112.5, -23), (135, -22), (157.5, -24),
+                     (180, -18), (202.5, -13), (225, -10), (247.5, -6), (270, -2), (292.5, -1), (315, -5), (337.5, -9)],
+}
 TIP_LAG_MM_MEAN = -37
 NORMAL_87 = [(0, 0.093), (75, 0.100), (90, 0.100), (110, 0.098), (130, 0.085), (160, 0.058), (180, 0.062),
              (210, 0.080), (240, 0.110), (255, 0.120), (270, 0.112), (340, 0.110)]
@@ -135,9 +167,10 @@ if bearing:
     for blade in blades:
         tip[blade + ' relative to the bearing'] = tip[blade] - bearing[blade]
 relative = {b: tip[b + ' relative to the bearing'] for b in blades} if bearing else {}
-for name, values, unit, published in (('tip elastic torsion', tip, 'deg', TIP_TORSION),
-                                      ('tip elastic torsion relative to the bearing', relative, 'deg', TIP_TORSION),
-                                      ('tip flap', flap, 'mm', TIP_FLAP_MM)):
+for name, values, unit, published, codes in (('tip elastic torsion', tip, 'deg', TIP_TORSION, CODES_TIP_TORSION),
+                                             ('tip elastic torsion relative to the bearing', relative, 'deg',
+                                              TIP_TORSION, {}),
+                                             ('tip flap', flap, 'mm', TIP_FLAP_MM, CODES_TIP_FLAP_MM)):
     if not values:
         continue
     print(f'\n{name}, {unit}, over the last revolution:')
@@ -154,6 +187,12 @@ for name, values, unit, published in (('tip elastic torsion', tip, 'deg', TIP_TO
     print(f'   measured, read from the figure: mean {pv.mean():+.3f}; least {pv.min():+.2f} at psi '
           f'{published[int(np.argmin(pv))][0]}, greatest {pv.max():+.2f} at psi {published[int(np.argmax(pv))][0]}; '
           + ', '.join(f'{n}/rev {amp:.3f} at {ph:.0f} deg' for n, (amp, ph) in enumerate(hp[1:], 1)))
+    for code, points in codes.items():
+        cp, cv = np.radians([p for p, _ in points]), np.array([v for _, v in points])
+        hc = harmonics(cp, cv, 2)
+        print(f'   {code}, read from the figure: mean {cv.mean():+.3f}; least {cv.min():+.2f} at psi '
+              f'{points[int(np.argmin(cv))][0]:g}, greatest {cv.max():+.2f} at psi {points[int(np.argmax(cv))][0]:g}; '
+              + ', '.join(f'{n}/rev {amp:.3f} at {ph:.0f} deg' for n, (amp, ph) in enumerate(hc[1:], 1)))
 together = np.concatenate([lag[b] for b in blades])
 print(f'\ntip lag back, mm: the beams together mean {together.mean():+.2f}, least {together.min():+.2f}, greatest '
       f'{together.max():+.2f}; measured, read from the figure, mean about {TIP_LAG_MM_MEAN} (Sa et al. note a constant '
@@ -173,5 +212,23 @@ print('   measured, read from Fig. 4(a): ' + ', '.join(f'{v:.3f} at {p}' for p, 
 print('   measured 1 to 10 per revolution, read from Fig. 5(a): ' + ', '.join(f'{v:+.3f} at {p}' for p, v in LOW_PASS_87))
 together = np.concatenate([moment[b] for b in blades])
 print(f'\nM^2 c_m at r/R = 0.87 about the quarter chord, C_m {moment_coefficient:g}: the beams together mean '
-      f'{together.mean():.5f}, from {together.min():.5f} to {together.max():.5f}; measured, read from Fig. 4(b), mean '
-      f'about {MOMENT_87_MEAN}, from about -0.0040 near psi 190 to about -0.0018')
+      f'{together.mean():.5f}, from {together.min():.5f} at psi {math.degrees(psi_all[np.argmin(together)]):.1f} to '
+      f'{together.max():.5f} at psi {math.degrees(psi_all[np.argmax(together)]):.1f}; measured, read from Fig. 4(b), '
+      f'mean about {MOMENT_87_MEAN}, from about -0.0040 near psi 190 to about -0.0018')
+if len(sys.argv) > 3:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import hart_reference  # noqa: E402  (its reader of a C81 table)
+    machs, angles, values = hart_reference.c81(sys.argv[3])[1]['cm']
+    values = np.array(values, dtype=float)
+
+    def table_moment(alpha, mach):
+        """The table's C_m at the angle alpha in radians and the Mach number, linear between its entries."""
+        return float(np.interp(math.degrees(alpha), angles, [np.interp(mach, machs, row) for row in values]))
+    tabled = []
+    for blade in blades:
+        alpha, u2 = np.array(data['blades'][blade]['station'][-steps:]).T[:2]
+        tabled.append(np.array([m2 * table_moment(a, math.sqrt(m2)) for a, m2 in zip(alpha, u2 / sound**2)]))
+    tabled = np.concatenate(tabled)
+    print(f'   by the C81 table at the run\'s own angle of attack and Mach number: mean {tabled.mean():.5f}, from '
+          f'{tabled.min():.5f} at psi {math.degrees(psi_all[np.argmin(tabled)]):.1f} to {tabled.max():.5f} at psi '
+          f'{math.degrees(psi_all[np.argmax(tabled)]):.1f}')

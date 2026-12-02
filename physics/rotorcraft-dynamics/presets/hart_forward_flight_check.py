@@ -26,7 +26,9 @@ record, relative to the quantity's largest value, the mean taken over all the in
 program takes it. Where the run monitors the airframe's moment, it also integrates the air's moment about the hub's
 centre (0, 0, 0.9 m) over the beams, by the quadrature of the nodes, at every instant of the last revolution; over a
 period of a periodic motion the bodies' angular momentum returns, so that the mean of the airframe's moment is minus
-the mean of the air's, and the march's departure from a period is the difference. The cap's own pitch, 1e-6 degrees in still push rods, is left out, so that the script applies to
+the mean of the air's, and the march's departure from a period is the difference. For a twisted run it states
+apart the beams' couples m e_s within the air's moment, whose part in the hub's plane the hover's symmetric beams
+cancel. The sums over the two revolutions before the last show whether the march has reached a period. The cap's own pitch, 1e-6 degrees in still push rods, is left out, so that the script applies to
 blade_pitch = setting.
 
 With a second argument the script also writes to that JSON file, at every instant and for each beam, the blade's
@@ -126,7 +128,7 @@ for blade in ('0', '90', '180', '270'):
     lengths = (groups[:, 3] - groups[:, 0]) / ((abscissae[3] - abscissae[0]) / 2)
     weights = np.concatenate([h / 2 * unit_weights for h in lengths])
     if air_moment is None:
-        air_moment = np.zeros((n, 3))
+        air_moment, couple_moment = np.zeros((n, 3)), np.zeros((n, 3))
     out = {k: [] for k in ('theta', 'alpha', 'lift', 'drag', 'lag', 'flap')}
     for i in range(n):
         psi = angle[i] + math.radians(float(blade))
@@ -165,9 +167,11 @@ for blade in ('0', '90', '180', '270'):
             torque[blade].append(np.sum(weights * airfoil * (qd * chord**2 * moment_coefficient - lead * lift)))
         force = np.outer(out['flap'][-1], ef) - np.outer(out['lag'][-1], ec)
         moment = (weights[:, None] * np.cross(p - HUB_CENTRE, force)).sum(0)
-        if twisted:
-            moment = moment + torque[blade][-1] * es
         c, s_ = math.cos(psi), math.sin(psi)
+        if twisted:
+            couple = torque[blade][-1] * es
+            moment = moment + couple
+            couple_moment[i] += [c * couple[0] - s_ * couple[1], s_ * couple[0] + c * couple[1], couple[2]]
         air_moment[i] += [c * moment[0] - s_ * moment[1], s_ * moment[0] + c * moment[1], moment[2]]
     for k, series in out.items():
         arr = np.array(series)
@@ -201,3 +205,15 @@ if 'airframe moment x' in watched:
         frame_mean = watched['airframe moment ' + axis][last].mean()
         print(f'last revolution: the air\'s moment about {axis} {air_moment[last, d].mean():+.4f} N m, the airframe\'s '
               f'{frame_mean:+.4f} N m, their sum {air_moment[last, d].mean() + frame_mean:+.4f} N m')
+    if twisted:
+        print('last revolution: the couples m e_s of the beams within the air\'s moment, about x '
+              + ', y '.join(f'{couple_moment[last, d].mean():+.4f}' for d in range(2))
+              + f', z {couple_moment[last, 2].mean():+.4f} N m')
+    earlier = []
+    for back in range(min(3, n // steps), 1, -1):
+        span = slice(n - back * steps, n - (back - 1) * steps)
+        earlier.append('(' + ', '.join(f'{air_moment[span, d].mean() + watched["airframe moment " + axis][span].mean():+.4f}'
+                                       for d, axis in enumerate('xyz')) + ')')
+    if earlier:
+        print(f'the sums over the {"two revolutions" if len(earlier) == 2 else "revolution"} before it, about x, y and z: '
+              + ' and '.join(earlier) + ' N m')

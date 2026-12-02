@@ -605,9 +605,9 @@ brackets:
   returns, so that the airframe's mean moment is minus the air's. Over the second revolution of the run above, one
   revolution after a rise of one, the sums are 90, −58 and 22 N m about x, y and z, the flap and lag still moving
   from the rise; the check is for the periodic state the trim reaches.
-- **Not yet installed.** The service runs the program of c416ba4. The next section states the beam's own twist in the
-  angle of attack together with the air's moment about the elastic axis; the trim follows it, and the steady test of
-  `blade_pitch = cap` against the setting remains.
+- **Not yet installed.** The service runs the program of c416ba4. The next sections state the beam's own twist in the
+  blade element and the trim with its comparison; the steady test of `blade_pitch = cap` against the setting
+  remains.
 
 ## The beam's twist in the blade element
 
@@ -640,3 +640,64 @@ brackets:
 - **What the twist leaves out.** C_m is a constant: the table's C_m changes with α and Mach, and at Mach 0.7 it falls
   to −0.078 at 8°. The section's pitch rate does not enter U_P, so the pitch damping of the three-quarter chord is
   absent, and the aerodynamics are quasi-steady, without a wake.
+
+## The trim and HART-II's baseline case
+
+- **The trim.** `hart_trim.py` marches the preset at the baseline's μ = 0.15, the shaft at its effective 4.5° and the
+  linear inflow of 3300 N, with `onset` over 8 revolutions and 3 after it at 80 steps a revolution. It chooses the
+  collective at 0.75R and the setting's cyclic pitch so that the thrust over the last revolution is 3300 N and the
+  airframe's moments about x and y vanish, within 3 N and 3 N m. Its first Jacobian is by differences of 0.5°, the
+  four marches side by side, and Broyden's rule updates it. Its logs are `hart_trim_log.jsonl` and
+  `hart_trim_twist_log.jsonl`.
+- **Without the twist.** From θ75 2.29°, θ1c 1.92° and θ1s −1.34°, one step reaches θ75 2.4007° (θ70 2.8007°), θ1c
+  1.2969° and θ1s −1.6445°, with 3301.02 N, moments of 0.08 and −0.02 N m and a shaft torque of 173.72 N m.
+- **With the twist.** With `elastic_twist = yes`, C_m −0.0078 and the axis's lead 0.00535 m, from θ75 3.77°, θ1c
+  1.06° and θ1s −0.60°, one step reaches θ75 3.7443° (θ70 4.1443°), θ1c 1.0791° and θ1s −0.4671°, with 3299.90 N,
+  moments of 0.03 and 0.00 N m and a torque of 175.05 N m. The trim ran the build before the annulus read the twist;
+  forward flight's linear inflow does not read the annulus, and the committed program writes that build's records of
+  the twisted run `ff_twist1` byte for byte, its setup line included.
+- **Against the published trims.** Biedron and Lee-Rausch (2008) give DLR's measured controls at 0.70R, 3.80°, 1.92°
+  and −1.34°, FUN3D/CAMRAD II's 3.47°, 1.77° and −0.97°, and OVERFLOW-2/CAMRAD II's 3.31°, 1.53° and −0.95°. The
+  twist raises the collective by 1.34° and θ1s by 1.18°, against a mean tip twist of −1.52° and a sine part of its
+  first harmonic of −1.15°.
+- **Where the root pitch is measured.** The sources do not say whether DLR's control angles include the control
+  system's compliance, the spring of 400 N m/rad at the bearing. Over the comparison run's last revolution the twist
+  at the bearing has a mean of −0.437° and a first harmonic of +0.055° cos ψ − 0.369° sin ψ; with it the controls
+  read 3.71°, 1.13° and −0.84°.
+- **The moment targets.** Sa et al. (2012) trim to a rolling moment of 20 N m, advancing side down, and a pitching
+  moment of −20 N m. The airframe's monitors give the frame's moment on the rotor, so that in the body's axes the
+  rotor's rolling moment is the monitor about x and its pitching moment minus the monitor about y, a mapping derived
+  and not yet checked by a run. By the twisted trim's Jacobian those targets move the controls by +0.013°, −0.075°
+  and −0.114°, at most 0.11°.
+- **The comparison run.** At the twisted trim's controls, 11 revolutions at 65 steps record every instant. Its last
+  revolution gives 3300.23 N, moments of −0.27 and +0.48 N m and a torque of 175.07 N m, within 0.33 N and 0.48 N m
+  of the trim's march at 80 steps. `hart_forward_flight_check.py` reproduces its element within 1.3e-4
+  (`hart_forward_flight_check.txt`).
+- **The moment balance.** The air's and the airframe's moments about z sum to +0.077, +0.059 and −0.025 N m over
+  revolutions 9, 10 and 11. About x and y they sum to +0.84, +2.40 and +3.47 N m and to −0.62, −0.90 and +1.11 N m,
+  while the beams' couples within the air's moment are constant at about +0.2 and −2.9 N m. The march has not
+  reached a period in the hub's plane, so those sums do not yet test the couples' part there; the trimmed moments
+  are uncertain by these few N m, about 0.02° of cyclic.
+- **The tip's deformation.** `hart_baseline_comparison.py` (record `hart_baseline_comparison.txt`) sets the run's last
+  revolution beside DLR's measurements and beside the codes of Arun Kumar et al. (2008), all read from their figures
+  and approximate. The tip flap has a mean of −16.6 mm against −12.1 mm measured, and a first harmonic of 17.1 mm at
+  280° against 16.0 mm at 281°; the codes' means span −7.8 mm (UMARC/I) to −17.8 mm (S4) and their first harmonics
+  10.4 to 17.7 mm. The tip's elastic torsion has a mean of −1.52°, or −1.08° relative to the bearing, against −0.60°
+  measured and −0.63° (UMARC/I), −0.74° (CAMRAD II), −1.07° (HOST) and −2.29° (S4). Its first harmonic is 1.16°
+  (0.79° relative to the bearing) against 0.24° measured and 0.15° to 0.50° by the codes, and its trough lies near
+  ψ 100°, whereas the measurement and every code trough near ψ 170° to 180°. The tip lags 3.5 mm forward against
+  about 37 mm forward measured; Sa et al. note a constant offset of about a third of the chord between every code
+  and the measurement.
+- **The airloads at 0.87R.** M²c_n has a mean of 0.077 against about 0.090 measured. Its least, 0.036 at ψ 89°,
+  falls where the measurement is about 0.100, and its part of 1 to 10 per revolution runs from −0.041 at ψ 89° to
+  +0.026 at ψ 349°, against −0.034 at 160° and +0.029 at 250° measured, a third harmonic of the wake that linear
+  inflow lacks. M²c_m by the constant C_m has a mean of −0.00246 against about −0.0026, but its least, −0.0033, lies
+  at ψ 89°, where the dynamic pressure peaks, whereas the measured least, about −0.0040, lies near ψ 190°. DLR's C81
+  table at the run's own angle of attack and Mach number gives a mean of −0.00264 and a least of −0.00325 at ψ 26°,
+  to the first order and at this station alone.
+- **A reading, not yet tested.** The tip's nose-down trough on the advancing side links these departures. The
+  constant C_m makes the moment follow the dynamic pressure, and with −eL′ it twists the advancing blade nose down;
+  the angle of attack there falls (−0.49° at 0.87R and ψ 89°), the advancing side's normal force with it, and θ1s
+  compensates. At the advancing tip, Mach 0.74, the table's C_m at small angles (−0.0043 at 0° and Mach 0.7) is
+  about half the constant. C_m(α, M) in the element is the closure within the lifting line; the wake's third
+  harmonic lies beyond it.

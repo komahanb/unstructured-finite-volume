@@ -51,6 +51,7 @@ the beams' power 49961.1755185461 W, over the speed 458.3594084270 N m
 the frame's vertical force predicted -3214.741612 N, cos b times the beams' thrust
 the shaft's torque predicted 459.177207 N m: lag (root + x cos b) 457.923152, lag u cos b 0.548526, -lag w sin b 0.066221, -lift v sin b 0.639308
 the drivers' power predicted 50050.3156 W
+the lift's moment about the shaft's axis 4657.7651 N m; were the caps pitched by the collective, 5.7745 deg, 10.06 per cent of the lift, 323.8 N, would act in the plane, a torque of 468.6 N m
 
 == before the closure, hart2_rotor_setup.txt with the monitors on; least, its azimuth, mean, greatest, its azimuth
 service run 20261202-102335-a534f2, the blade element, 58.6 s, the program installed 2026-12-02 10:06:05 EST; its setup differs from hart2_rotor_setup.txt in: none

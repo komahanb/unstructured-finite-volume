@@ -436,8 +436,9 @@ brackets:
   plane of rotation, against the rotation, and the load on the lag sin θ of itself along the flap. HART-II's presets
   do not see it: their caps pitch by less than 1e-6°, since the setting's pitch is the blade element's alone. Were
   the swashplate to give the preset's 5.7745° as the cap's pitch, 10.06 per cent of the lift, 323.8 N, would act in
-  the plane, with a torque of 468.6 N m about the shaft against the rotor's 459.2 N m. Forward flight takes its cyclic
-  pitch from the swashplate, so this defect is closed before it.
+  the plane, with a torque of 468.6 N m about the shaft against the rotor's 459.2 N m; the last line of
+  `hart_hub_prediction.py` prints this measure. Forward flight takes its cyclic pitch from the swashplate, so this
+  defect is closed before it.
 - **The section's speed at a precone.** The blade element takes the section's speed as Ω times the radius along the
   coned span, whereas the section's distance from the shaft's axis is that radius times cos b; at 2.5° its dynamic
   pressure is 0.19 per cent high. The preset's collective of 5.7745° gives the test's C_T/σ for the beams' thrust,
@@ -445,3 +446,13 @@ brackets:
 - **Before the closure, and unchanged by it.** The defects of the principle of virtual work, on the rates (mean
   −1.218e4 W) and on the accelerations (mean 3.337e6 W/s), and the airframe's in-plane force of ±18.36 N once a
   revolution predate the closure; it changes them by less than 0.5 per cent.
+- **Page v52,** version 61 of the rotorcraft page (`fan_reference/build_page_v52.py`, from the live page of v51),
+  states the closure in the HART-II tab's overview, Section 5 and what the study suggests, with the monitors beside
+  the prediction, the acceptance numbers corrected and the load's turning with the cap's pitch as the defect that
+  remains. The presets' notes and values name the monitors, and the caption of the blade element in Set up states
+  what the monitors receive and when the load turns with the caps. The recorded run of the blade element in Results is
+  service run 20261202-120704-5eb684 of the same setup by this program, its records as the service's `run_results`
+  gives them (`fan_reference/service_results.py`): its thrust and power are those of the run it replaces to every
+  digit, and its shaft bears 117.3611 N m against 0.0096 N m before. Its fields differ from the old run's by the
+  programs installed between, the twist's correction among them; the program before the closure gives the same fields
+  within 7.4e-12 relative.

@@ -11,6 +11,10 @@ root + (x + u) e_s + v e_c + w e_f. Its moment about the shaft's axis, (p x F)_z
 r_h = root + (x + u) cos b - w sin b, so that the drivers' torque is the sum over the blades of the integral of
 lag r_h - lift v sin b, and the frame's vertical force is minus the sum of the integrals of lift cos b. A run of the
 program before the closure gives the same deformation and loads, so its records predict what the closure monitors.
+
+The last line measures the defect that remains: the load turns with the cap's pitch, whereas the blade element states it
+in axes that do not pitch. Were the caps pitched by the setup's collective theta, sin theta of the lift would act in the
+plane of rotation, against it, with a torque of sin theta times the lift's moment about the shaft's axis.
 """
 import json
 import math
@@ -25,6 +29,7 @@ setup = next(r for r in records if r['record'] == 'setup')
 precone = math.radians(float(setup['precone']))
 speed = float(setup['speed'])
 root = float(setup['root'])
+collective = float(setup['pitch'])
 functions = next(r for r in records if r['record'] == 'functions')
 thrust = [float(t) for t in functions['thrust']]
 power = [float(p) for p in functions['power']]
@@ -32,6 +37,7 @@ power = [float(p) for p in functions['power']]
 abscissae, unit_weights = np.polynomial.legendre.leggauss(4)
 cosine, sine = math.cos(precone), math.sin(precone)
 lift_integral = 0.0
+lift_moment = 0.0
 terms = np.zeros(4)
 for blade in ('0', '90', '180', '270'):
     field = next(r for r in records if r['record'] == 'field' and r['blade'] == blade)
@@ -49,6 +55,7 @@ for blade in ('0', '90', '180', '270'):
     v = np.array(field['nodes_v'][-1], dtype=float)
     w = np.array(field['nodes_w'][-1], dtype=float)
     lift_integral += np.sum(weights * lift)
+    lift_moment += np.sum(weights * lift * (root + nodes * cosine))
     terms += [np.sum(weights * lag * (root + nodes * cosine)), np.sum(weights * lag * u * cosine),
               -np.sum(weights * lag * w * sine), -np.sum(weights * lift * v * sine)]
 
@@ -60,3 +67,7 @@ print(f'the frame\'s vertical force predicted {-cosine * lift_integral:.6f} N, c
 print(f'the shaft\'s torque predicted {shaft_torque:.6f} N m: lag (root + x cos b) {terms[0]:.6f}, '
       f'lag u cos b {terms[1]:.6f}, -lag w sin b {terms[2]:.6f}, -lift v sin b {terms[3]:.6f}')
 print(f'the drivers\' power predicted {speed * shaft_torque:.4f} W')
+tilt = math.sin(math.radians(collective))
+print(f'the lift\'s moment about the shaft\'s axis {lift_moment:.4f} N m; were the caps pitched by the collective, '
+      f'{collective:g} deg, {100 * tilt:.2f} per cent of the lift, {tilt * lift_integral:.1f} N, would act in the plane, '
+      f'a torque of {tilt * lift_moment:.1f} N m')

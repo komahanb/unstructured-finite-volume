@@ -1,0 +1,100 @@
+[1] The rotor: DLR's file properties, beside the program's default
+  blades                     DLR 4.0        program 4
+  radius, m                  DLR 2.0        program 2.0
+  root cut-out, m            DLR 0.44       program 0.44
+  blade bolt, m              DLR 0.15       program (none)
+  pitch bearing, m           DLR 0.075      program (none)
+  pitch arm, m               DLR 0.063      program (none)
+  chord, m                   DLR 0.121      program 0.121
+  linear twist, deg/R        DLR -8.0       program -8.0
+  radius of zero twist, m    DLR 1.5        program (none)
+  precone, deg               DLR 2.5        program 0.0
+  nominal speed, rad/s       DLR 109.0      program 109.12
+  tab length, m              DLR 0.0054     program (none)
+  tab thickness, m           DLR 0.0008     program (none)
+  solidity                   DLR 0.077      program (none)
+  blade mass, kg             DLR 2.24       program (none)
+  Lock number                DLR 8.06       program (none)
+  the program's zero of twist: pitch + twist (r/R - 0.75), so at 1.500 m; DLR 1.500 m
+  sense of rotation: DLR "counter clock wise (view from above)"; the program turns the hub at +speed about +z, gravity along -z, so counter-clockwise viewed from above
+  airfoil: DLR NACA23012mod (C81 table "NACA 23012 DLR  HART2"); the program's blade element a lift slope and a drag polar
+
+[2] AFDD's spreadsheet (sheet bld_inp), against DLR's files
+  change: 12/11/2002 JLim/AFDD Digitized input setup based on MBB technical Documentation.
+  change: 06/26/2003 JLim/AFDD fixed pre-twist, adjust root stiffness to match frequencies
+  change: 02/22/2008 JLim/AFDD remove the radii of gyration to avoid the redundancy
+  speed            109.0132   (DLR 109.0)
+  lock_number      5.25   (DLR 8.06)
+  blade_mass       2.24
+  precone          2.5
+  twist_at_75      0.0
+  twist            -8.0
+  pitch_bearing    0.075
+  control_spring   400.0
+  tab_length       0.005   (DLR 0.0054)
+  tab_thickness    0.001   (DLR 0.0008)
+  camrad_flap      1.11
+  camrad_lag       0.78
+  camrad_torsion   3.65
+  table 1, x_cg      the same at all 11 stations
+  table 1, x_ta      the same at all 11 stations
+  table 1, x_ea      the same at all 11 stations
+  table 2, EA        the same at all 11 stations
+  table 2, EI_flap   the same at all 11 stations
+  table 2, EI_lag    the same at all 11 stations
+  table 2, GJ        the same at all 11 stations
+  table 3, mass      the same at all 11 stations
+  table 3, edgewise  the same at all 11 stations
+  table 3, flapwise  the same at all 11 stations
+  table 3, polar     the same at all 11 stations
+  table 4, twist: 17 stations; 4.2 deg to 0.44 m, then -8 (r/R - 0.75) to within 0.000 deg (DLR: 4.24 to 0.44 m)
+
+[3] The section outboard of 0.44 m: HART-II against the program's solid rectangle, 0.121 by 0.020 m, 2500 kg/m^3, 7e+10 Pa, nu 0.3
+  mass      HART-II 0.95        program 6.05        ratio 6.37
+  EA        HART-II 1.17e+07    program 1.694e+08   ratio 14.5
+  EI_flap   HART-II 250         program 5646.67     ratio 22.6
+  EI_lag    HART-II 5200        program 206682      ratio 39.7
+  GJ        HART-II 160         program 7782.62     ratio 48.6
+  edgewise  HART-II 0.00073     program 0.0073815   ratio 10.1
+  flapwise  HART-II 1.7e-05     program 0.000201667 ratio 11.9
+  polar     HART-II 0.000747    program 0.00758317  ratio 10.2
+  x_cg      HART-II -0.0055     program 0           
+  x_ta      HART-II 0.0003      program 0           
+  x_ea      HART-II 0.00535     program 0           
+  the ratios a rectangle fixes: EI_lag/EI_flap = (c/t)^2, HART-II 20.80; EA/EI_flap = 12/t^2, HART-II t = 0.0160 m; GJ/EI_flap <= (1/3)/(1+nu) * 4 ... an isotropic rectangle of HART-II's EI_flap, EI_lag and EA would need
+  c 0.0730 m, t 0.0160 m, E 1.001e+10 Pa, and for its GJ, G 1.857e+09 Pa, so nu = E/(2G) - 1 = 1.693, beyond 0.5; its density 812.4 kg/m^3 gives a polar mass moment 0.000443 against 0.000747
+
+[4] The blade's mass from DLR's table (DLR: 2.24 kg) and its flap moment of inertia about the hub's centre
+  from 0.000 m: linear 2.4141 kg, I 2.5511 kg m^2; step 2.5018 kg, I 2.5542 kg m^2; midpoints 2.4140 kg, I 2.5510 kg m^2
+  from 0.075 m: linear 2.1388 kg, I 2.5506 kg m^2; step 2.2266 kg, I 2.5537 kg m^2; midpoints 2.1388 kg, I 2.5505 kg m^2
+  from 0.150 m: linear 1.9423 kg, I 2.5483 kg m^2; step 1.9513 kg, I 2.5501 kg m^2; midpoints 1.9423 kg, I 2.5482 kg m^2
+  the Lock number rho a c R^4 / I of the linear reading from the pitch bearing, I = 2.5506 kg m^2:
+    rho 1.225, a 5.730 (the program's air and lift slope): 5.33
+    rho 1.225, a 6.915 (the program's air, the fitted slope): 6.43
+  the program's blade: 9.438 kg, I 15.962 kg m^2, Lock number 0.851 (rho 1.225, a 5.73)
+  DLR's radii of gyration against the mass moments, outboard: m km_z^2 0.000651 against the edgewise 0.00073; m km_e^2 3.32e-06 against the flapwise 1.7e-05
+
+[5] The airfoil: DLR's NACA 23012 table fitted by the program's blade element, CL = a (alpha - alpha_0), CD = d0 + d1 alpha + d2 alpha^2
+  Mach 0.0000, -4 to +8 deg (13 rows): a 5.9934 /rad, CL(0) 0.1172, alpha_0 -1.121 deg, CL miss 0.0108; d0 0.00986 d1 -0.00259 d2 0.1669, CD miss 0.00035
+  Mach 0.3000, -4 to +8 deg (13 rows): a 6.2615 /rad, CL(0) 0.1214, alpha_0 -1.111 deg, CL miss 0.0143; d0 0.01011 d1 -0.00167 d2 0.1745, CD miss 0.00018
+  Mach 0.4808, -4 to +8 deg (13 rows): a 6.9146 /rad, CL(0) 0.1331, alpha_0 -1.103 deg, CL miss 0.0056; d0 0.01017 d1 -0.00252 d2 0.2509, CD miss 0.00026
+  Mach 0.4808, -2 to +6 deg (9 rows): a 6.9021 /rad, CL(0) 0.1340, alpha_0 -1.112 deg, CL miss 0.0056; d0 0.01027 d1 -0.00056 d2 0.1917, CD miss 0.00012
+  Mach 0.5000, -4 to +8 deg (13 rows): a 7.0002 /rad, CL(0) 0.1350, alpha_0 -1.105 deg, CL miss 0.0063; d0 0.01017 d1 -0.00267 d2 0.2673, CD miss 0.00032
+  the preset's: Mach 0.4808 = 0.75 x the hover tip Mach number 0.641 (Lim et al. 2003), -4 to +8 deg; the program's lift has no alpha_0
+
+[6] HART-I (DLR's structprop-hart1, stations in r/R of R = 2.0 m; each value constant over the cell between the midpoints, as the file states)
+  outboard mass     HART-I 0.95       HART-II 0.95
+  outboard EI_flap  HART-I 225        HART-II 250.0
+  outboard EI_lag   HART-I 6900       HART-II 5200.0
+  outboard GJ       HART-I 115        HART-II 160.0
+  outboard itheta   HART-I 0.000672   HART-II 0.000747
+  outboard chord 0.1210 m, CG 0.0055 m aft of the elastic axis, pitch axis 0.0052 m aft of it; twist 4.200 to -2.000 deg
+  its blade from 0, 0.075 and 0.15 m by the midpoints: 2.4426 kg, 2.2176 kg, 1.9926 kg
+  KP2 = (kp/R)^2 outboard 1.71e-05, so m kp^2 = 6.5e-05 kg m, against ITHETA 0.000672 kg m: a factor 10.3
+
+[7] The frequencies at the nominal speed, per revolution
+  dlr_finite_elements: lag 1 0.782, flap 1 1.125, flap 2 2.835, torsion 1 3.845, lag 2 4.592, flap 3 5.168
+  camrad_ii: lag 1 0.780, flap 1 1.110, torsion 1 3.650
+  torsion of the four blades, shake test: [3.48, 3.63, 3.61, 3.52] without rotation, [3.62, 3.77, 3.74, 3.66] with it
+  the program's uniform blade of 2 cm, 109.12 rad/s: flap 1 1.3160, lag 1 2.5709, flap 2 3.9110, flap 3 8.6563, torsion 1 9.6585, lag 2 15.4774
+  the program over DLR: lag 1 3.29, flap 1 1.17, flap 2 1.38, torsion 1 2.51, lag 2 3.37, flap 3 1.67

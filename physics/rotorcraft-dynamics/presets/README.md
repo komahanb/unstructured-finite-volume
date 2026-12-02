@@ -10,12 +10,12 @@ The first argument is the extracted directory of DLR's
 [rotor definition data](https://www.dlr.de/en/site/hart-ii/workshop-data-overview/rotor-definition)
 ([zip](https://www.dlr.de/en/site/hart-ii/workshop-data-overview/rotor-definition/rotor_definition_data.zip/@@download/file)).
 The second is AFDD's spreadsheet of the same zip, `hart2_blade_input_rel2.xls`, converted to CSV by LibreOffice.
-DLR's files are not copied here.
+DLR's files are not committed. `hart_reference.json` transcribes their values, each with its file.
 
 ## Sources
 
-- DLR's `properties`, `structprop-hart2`, `structprop-hart1`, `NACA23012.C81` and `root_geometry.eps`
-  (van der Wall, 3 July 2007).
+- DLR's `properties`, `structprop-hart2`, `structprop-hart1`, `NACA23012.C81`, `n23012.f` (its DATA statements, read
+  and not compiled) and `root_geometry.eps` (van der Wall, 3 July 2007).
 - AFDD's spreadsheet, sheet `bld_inp`. Its log records three changes: digitized from MBB's documentation (2002), "fixed
   pre-twist, adjust root stiffness to match frequencies" (2003), and "remove the radii of gyration" (2008).
 - Lim et al., [HART-II: Prediction of Blade-Vortex Interaction Loading](https://rotorcraft.arc.nasa.gov/Publications/files/Lim_ERF03.pdf),
@@ -41,7 +41,7 @@ today. "Program" means that the program needs a change, which waits on the user'
 | Linear twist and its zero | −8°/R, zero at 1.5 m | properties | `twist` −8, zero at 0.75 R | same |
 | Sense of rotation | counter-clockwise viewed from above | properties | +`speed` about +z, z up | same |
 | Speed | 109.0 rad/s; AFDD 109.0132 (1041 rpm) | properties, AFDD | `speed` 109.12 | preset |
-| Lift slope | 6.9146 per rad | NACA23012.C81, Mach 0.4808, −4° to 8° | `lift_slope` 5.73 | preset |
+| Lift slope | 6.9146 per rad | NACA23012.C81, Mach 0.4808, −4° to 8°; n23012.f gives 6.8978 | `lift_slope` 5.73 | preset |
 | Drag polar | 0.01017, −0.00252, 0.2509 | the same fit | NACA 0012's 0.0081, −0.0216, 0.4 | preset |
 | Zero-lift angle | −1.10° | the same fit | none: the lift is a α | program |
 | Air density | not stated in the sources read | | 1.225, fixed | open |
@@ -71,8 +71,13 @@ still be 0.000443 kg m, against 0.000747.
 | flap 3 | 5.168 | 8.6563 | 1.67 |
 
 All values are per revolution. HART-II's blade is soft in-plane, with lag 1 below one per revolution. The program's
-blade is stiff in-plane. CAMRAD II with the control stiffness gives flap 1.11, lag 0.78 and torsion 3.65 (Lim et al.,
-AFDD). The torsion measured by the shake test, then calculated with rotation, is 3.62 to 3.77 for the four blades.
+blade is stiff in-plane.
+
+**The published torsion targets disagree by 5 per cent.** DLR's finite elements give 3.845. CAMRAD II with the
+control stiffness of 400 N m/rad gives flap 1.11, lag 0.78 and torsion 3.65 (Lim et al., AFDD). The torsion measured
+by the shake test, then calculated with rotation, is 3.62 to 3.77 for the four blades. The sources read do not state
+whether DLR's model has the control stiffness. Kumar et al. label DLR's values "Experimental result" in their figures,
+whereas their text states that DLR computed them.
 
 ## The data, checked against itself
 
@@ -80,13 +85,18 @@ AFDD). The torsion measured by the shake test, then calculated with rotation, is
   stiffnesses, the mass and its three moments. AFDD's twist table follows 4.2° to 0.44 m and −8 (r/R − 0.75) beyond.
 - **The scalars differ in three places.** The speed is 109.0132 rad/s in AFDD's sheet and 109.0 in DLR's file. The
   Lock number is 5.25 against 8.06. The tab is 5.0 by 1.0 mm against 5.4 by 0.8 mm. Lim et al. state a 5.4 mm tab.
-- **The blade mass fits one interpretation.** The stepwise table, each station's value to the next, integrated from
-  the pitch bearing gives 2.2266 kg against DLR's 2.24 kg. Linear interpolation gives 2.1388 kg.
+- **One interpretation of the mass table comes closest to DLR's blade mass.** The stepwise table, each station's value
+  to the next, integrated from the pitch bearing gives 2.2266 kg against DLR's 2.24 kg. Linear interpolation gives
+  2.1388 kg.
 - **The Lock number fits AFDD's value.** The mass table, sea-level air and a lift slope of 5.73 give 5.33, near
   AFDD's 5.25. No interpretation tried reproduces DLR's 8.06.
 - **DLR's radii of gyration do not reproduce its mass moments.** Outboard, m km_e² is 3.32e-6 against a flapwise
   moment of 1.7e-5. AFDD removed these radii in 2008. The presets use the mass moments.
 - **HART-I's KP2 column is 10.3 times smaller than its ITHETA column implies.** The presets use ITHETA.
+- **The two airfoil sources agree in lift at the preset's Mach number.** At Mach 0.4808, n23012.f ("wind tunnel data
+  uncorrected") gives a slope of 6.8978 per rad against the C81 table's 6.9146, within 0.24 per cent, and a zero-lift
+  angle of −1.117° against −1.103°. Their d2 differ by 4.5 per cent. At Mach 0 their slopes differ by 4 per cent (6.2364
+  against 5.9934). The C81 table's header states no correction, so DLR's files do not say which source is corrected.
 - **The root region is tuned.** AFDD adjusted its stiffness to match frequencies in 2003. Its values are therefore
   not measurements.
 
@@ -117,7 +127,16 @@ EI_lag. GJ comes from the section's warping problem. The beam's Lagrangian would
 span, whatever produced them: the rectangle's closed form (the default, unchanged), a published table (HART-II,
 HART-I), or a section analysis. The other changes follow:
 
-1. **The section's moments as fields of the span**, with the offsets coupling flap, lag and torsion.
+1. **The section's constants as fields of the span**, with the offsets coupling flap, lag and torsion. The written beam
+   reads, beyond m, EA, EI_flap, EI_lag and GJ, the three mass moments, a tension-torsion constant (`polar`), a
+   fourth-order constant of the twist (`quartic`) and a warping constant (`warping`). They fall into three groups:
+   - **Published by DLR:** m, EA, EI_flap, EI_lag, GJ, the three mass moments, and the offsets of the CG, the tension
+     axis and the elastic axis.
+   - **Derived exactly from published values:** the tension-torsion constant. Its integral of E (y² + z²) about the
+     tension axis equals EI_flap + EI_lag, 5450 N m² outboard. It stiffens torsion under the blade's tension, so torsion
+     1 depends on it.
+   - **Not published, so each needs a stated default:** the fourth-order constant, the integral of E (y² + z²)², and
+     the warping constant E Γ.
 2. **The structural root separate from the aerodynamic root:** the beam from the hub, where DLR's tables begin, with
    the root region's constants; its torsion restrained at the pitch bearing (0.075 m) by the control stiffness, a law
    there; and the blade element from 0.44 m.
@@ -125,6 +144,15 @@ HART-I), or a section analysis. The other changes follow:
 4. **A zero-lift angle** in the blade element.
 5. **Each new entry defaults to today's behaviour**, so that the recorded sweep and pages v49 and v50 reproduce byte for
    byte.
+
+**Where the change goes depends on the laws.**
+- **The generated beam needs only physics/.** It keeps its material as scalars in `physics/body/elastic_hypotheses.f90`.
+  Its law reads the axial and the shear moduli alone, (E/2) e11² + 2G (e12² + e13²), integrated over the section, so
+  material fields over the section can extend it there.
+- **The written beam needs src/.** Its constants are computed from the chord and the thickness in
+  `src/operation_elasticity.f90`, so the change would touch src/.
+- **A HART-II preset that sets `laws = generated` stays out of src/.** The new entries, the root, precone and the
+  zero-lift angle belong in `rotorcraft_dynamics.f90`. Either path needs an install.
 
 **The acceptance test:** the fan plot at 109.0 rad/s against DLR's six frequencies, and against CAMRAD II's three with
 the control stiffness. A run with tabulated constants has no section geometry for stress points, so it would report no

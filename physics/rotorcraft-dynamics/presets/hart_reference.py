@@ -167,6 +167,24 @@ def c81(path):
     return lines[0][:30].strip(), out
 
 
+def fortran_tables(path):
+    """DLR's n23012.f, read and not compiled: its DATA statements FCA, FCW and FCM, 41 angles from -20 to 20 deg for
+    the Mach numbers 0.0 to 1.0 by 0.1, which the routine interpolates linearly (IMACH = INT(10 SMACH + 1)), in the
+    form of a C81 table."""
+    text = open(path, errors='replace').read().replace('\r', '')
+    head = [ln[1:].strip() for ln in text.split('\n')[:13] if ln[:1] in ('C', 'c')]
+    code = '\n'.join(ln[:72] for ln in text.split('\n') if ln[:1] not in ('C', 'c', '*', '!'))
+    blocks = {}
+    for m in re.finditer(r'DATA\s+(F(?:CA|CW|CM)\d+)\s*/(.*?)/', code, re.S):
+        body = re.sub(r'\n     \S', ' ', m.group(2))
+        blocks[m.group(1)] = floats(body)
+    assert len(blocks) == 33 and all(len(v) == 41 for v in blocks.values())
+    mach, alpha = np.round(np.arange(11) * 0.1, 10), np.arange(-20.0, 21.0)
+    out = {name: (mach, alpha, np.array([blocks['F%s%d' % (key, k + 1)] for k in range(11)]).T)
+           for name, key in (('cl', 'CA'), ('cd', 'CW'), ('cm', 'CM'))}
+    return head[0] if head else '', out
+
+
 def fit(table, mach, lo, hi):
     """At one Mach number, CL = a (alpha - alpha_0) and CD = d0 + d1 alpha + d2 alpha^2, alpha in radians, over lo to hi deg."""
     m, a, v = table['cl']
@@ -214,7 +232,7 @@ def main():
     name, table = c81(os.path.join(d, 'NACA23012.C81'))
     R = prop['radius']
     ref = dict(sources=dict(dlr='https://www.dlr.de/en/site/hart-ii/workshop-data-overview/rotor-definition',
-                            files=['properties', 'structprop-hart2', 'structprop-hart1', 'NACA23012.C81'] +
+                            files=['properties', 'structprop-hart2', 'structprop-hart1', 'NACA23012.C81', 'n23012.f'] +
                                   (['hart2_blade_input_rel2.xls'] if len(sys.argv) > 2 else [])),
                program=PROGRAM, program_modes=PROGRAM_MODES, papers=PAPERS)
 
@@ -305,9 +323,21 @@ def main():
         print('  Mach %.4f, %+.0f to %+.0f deg (%d rows): a %.4f /rad, CL(0) %.4f, alpha_0 %.3f deg, CL miss %.4f;'
               ' d0 %.5f d1 %.5f d2 %.4f, CD miss %.5f' % (f['mach'], lo, hi, f['rows'], f['lift_slope'], f['cl_at_zero'],
                                                           f['alpha_0_deg'], f['cl_miss'], *f['drag_polar'], f['cd_miss']))
+    label, ftab = fortran_tables(os.path.join(d, 'n23012.f'))
+    ffits = [fit(ftab, mach, -4.0, 8.0) for mach in (0.0, fit48['mach'])]
+    for f in ffits:
+        print('  n23012.f ("%s"), Mach %.4f, -4 to +8 deg: a %.4f /rad, CL(0) %.4f, alpha_0 %.3f deg, CL miss %.4f;'
+              ' d0 %.5f d1 %.5f d2 %.4f, CD miss %.5f' % (label, f['mach'], f['lift_slope'], f['cl_at_zero'], f['alpha_0_deg'],
+                                                        f['cl_miss'], *f['drag_polar'], f['cd_miss']))
+    f = ffits[1]
+    print('  the two sources at Mach %.4f: slopes %.4f and %.4f (%.2f per cent), zero-lift angles %.3f and %.3f deg, d2 %.4f'
+          ' and %.4f (%.1f per cent)' % (f['mach'], fit48['lift_slope'], f['lift_slope'],
+                                         100.0 * abs(f['lift_slope'] / fit48['lift_slope'] - 1.0), fit48['alpha_0_deg'],
+                                         f['alpha_0_deg'], fit48['drag_polar'][2], f['drag_polar'][2],
+                                         100.0 * abs(f['drag_polar'][2] / fit48['drag_polar'][2] - 1.0)))
     print('  the preset\'s: Mach %.4f = 0.75 x the hover tip Mach number %.3f (Lim et al. 2003), -4 to +8 deg;'
           ' the program\'s lift has no alpha_0' % (fit48['mach'], PAPERS['test']['hover_tip_mach']))
-    ref['hart2']['airfoil'] = dict(table=name, preset=fit48, fits=fits)
+    ref['hart2']['airfoil'] = dict(table=name, preset=fit48, fits=fits, fortran=dict(header=label, fits=ffits))
 
     print('\n[6] HART-I (DLR\'s structprop-hart1, stations in r/R of R = %.1f m; each value constant over the cell between'
           ' the midpoints, as the file states)' % R)

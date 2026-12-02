@@ -80,6 +80,9 @@
   Mach 0.4808, -4 to +8 deg (13 rows): a 6.9146 /rad, CL(0) 0.1331, alpha_0 -1.103 deg, CL miss 0.0056; d0 0.01017 d1 -0.00252 d2 0.2509, CD miss 0.00026
   Mach 0.4808, -2 to +6 deg (9 rows): a 6.9021 /rad, CL(0) 0.1340, alpha_0 -1.112 deg, CL miss 0.0056; d0 0.01027 d1 -0.00056 d2 0.1917, CD miss 0.00012
   Mach 0.5000, -4 to +8 deg (13 rows): a 7.0002 /rad, CL(0) 0.1350, alpha_0 -1.105 deg, CL miss 0.0063; d0 0.01017 d1 -0.00267 d2 0.2673, CD miss 0.00032
+  n23012.f ("WIND TUNNEL DATA UNCORRECTED"), Mach 0.0000, -4 to +8 deg: a 6.2364 /rad, CL(0) 0.1228, alpha_0 -1.128 deg, CL miss 0.0140; d0 0.01032 d1 0.00149 d2 0.1343, CD miss 0.00022
+  n23012.f ("WIND TUNNEL DATA UNCORRECTED"), Mach 0.4808, -4 to +8 deg: a 6.8978 /rad, CL(0) 0.1344, alpha_0 -1.117 deg, CL miss 0.0060; d0 0.01012 d1 -0.00098 d2 0.2396, CD miss 0.00027
+  the two sources at Mach 0.4808: slopes 6.9146 and 6.8978 (0.24 per cent), zero-lift angles -1.103 and -1.117 deg, d2 0.2509 and 0.2396 (4.5 per cent)
   the preset's: Mach 0.4808 = 0.75 x the hover tip Mach number 0.641 (Lim et al. 2003), -4 to +8 deg; the program's lift has no alpha_0
 
 [6] HART-I (DLR's structprop-hart1, stations in r/R of R = 2.0 m; each value constant over the cell between the midpoints, as the file states)

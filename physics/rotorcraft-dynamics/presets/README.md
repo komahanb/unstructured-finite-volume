@@ -606,8 +606,8 @@ brackets:
   revolution after a rise of one, the sums are 90, −58 and 22 N m about x, y and z, the flap and lag still moving
   from the rise; the check is for the periodic state the trim reaches.
 - **Not yet installed.** The service runs the program of c416ba4. The next sections state the beam's own twist in the
-  blade element and the trim with its comparison; the steady test of `blade_pitch = cap` against the setting
-  remains.
+  blade element, the table of its moment coefficient, and the trims with their comparisons; the steady test of
+  `blade_pitch = cap` against the setting remains.
 
 ## The beam's twist in the blade element
 
@@ -637,9 +637,52 @@ brackets:
 - **The air's couple in the moment balance.** `hart_forward_flight_check.py` adds the couple m e_s of each beam to
   the air's moment about the hub's centre. Over the second revolution of a twisted run like the one above the sums are
   −1.0, 0.9 and −2.8 N m about x, y and z; as before, the check is for the periodic state the trim reaches.
-- **What the twist leaves out.** C_m is a constant: the table's C_m changes with α and Mach, and at Mach 0.7 it falls
-  to −0.078 at 8°. The section's pitch rate does not enter U_P, so the pitch damping of the three-quarter chord is
-  absent, and the aerodynamics are quasi-steady, without a wake.
+- **What the twist leaves out.** By default C_m is a constant, whereas the table's C_m changes with α and Mach, and at
+  Mach 0.7 it falls to −0.078 at 8°; `moment_coefficient = table` reads the table (next section). The section's pitch
+  rate does not enter U_P, so the pitch damping of the three-quarter chord is absent, and the aerodynamics are
+  quasi-steady, without a wake.
+
+## The moment coefficient's table
+
+- **The entries.** `moment_coefficient = table` replaces the constant `pitching_moment` by `moment_table`, C_m(α, M)
+  about the quarter chord at the section's angle of attack and its Mach number M = U/a, a the `sound_speed`, which
+  must then be positive. A row of the table is an angle in degrees, the angles ascending, then C_m at the Mach numbers
+  0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7 and 0.8. C_m is linear in the angle between the rows and in the Mach number between
+  the columns, and constant beyond them, so that above Mach 0.8 the column of 0.8 applies. Both entries apply with
+  `elastic_twist = yes`, and the constant remains the default.
+- **DLR's table by default.** The default is DLR's NACA 23012 (`NACA23012.C81` of the HART-II rotor definition): its
+  rows from −4° to 16°, a degree apart, and the row of −16°, the file's next row below −4°. The program's 22 rows equal
+  the file's to every digit, by `hart_reference.py`'s reader. Between −16° and −4° the file has no rows, so that C_m
+  there is a straight line, at Mach 0.4 from −0.0075 at −4° to 0.105 at −16°.
+- **The table as positive parts.** The library's `max(c, a)` is c plus the positive part of a − c, whose derivative is
+  the step. It accepts a field of the state, whereas the step `heaviside` takes the coordinates and the design alone.
+  Along the angle each column is its first value plus, at each row, the change of its slope there times the ramp
+  max(0, α − α_i); along the Mach number the fill of each interval, (max(0, M − M_j) − max(0, M − M_{j+1})) /
+  (M_{j+1} − M_j), rises from 0 to 1 across it; and C_m = g_1(α) + Σ_j (g_{j+1}(α) − g_j(α)) fill_j(M). This equals
+  the bilinear interpolation clipped to the table's edges, to 3.6e-16 over 200000 points from −25° to 25° and Mach 0
+  to 1. The expression stores each shared subexpression once, so that the 22 ramps and the 8 fills are formed once.
+- **The moment in the record.** With the twist, the record of the loads gains the air's moment about the elastic axis,
+  `moment` in N m/m, which `hart_forward_flight_check.py` reproduces at every node with the clipped bilinear
+  interpolation, a form independent of the program's. Its series gains C_m at 0.87R as a fifth column, which
+  `hart_baseline_comparison.py` reads in place of the constant. `hart_kinematic_prediction.py` refuses a run of the
+  table.
+- **Unchanged without it.** Without the twist the records equal the earlier program's (c7aceb5) byte for byte, setup
+  lines included, in hover (DLR's preset) and in forward flight (the run of `ff_twist1` without the twist). With the
+  twist and the constant (`ff_twist1`) they differ only in the setup's `moment_coefficient` and the loads' `moment`,
+  and are equal without them.
+- **The table reproduced.** In the march of `ff_twist1` with the table (`ff_cm_table` in
+  `hart_forward_flight_check.txt`), the check reproduces the moment's least and mean at every node within 4.1e-5 of
+  their largest values, as it reproduces the constant's moment (5.6e-5) and the other loads (at most 1.2e-4). The
+  moment's greatest agrees within 6.1e-4, at one point: the tip of the beam at 90°, at the end of the rise, Mach 0.73
+  and α −2.1°. There the moment, +0.64 N m/m, is the difference of +4.01 from the lift and −3.37 from C_m, and the
+  table's dC_m/dM is 0.117, so that a Mach number 1.2e-5 of itself apart, the level of α's and the lift's differences
+  at that node, accounts for it.
+- **The cost.** The four marches side by side, `ff_twist1` takes 246.0 s with the table and 226.7 s with the
+  constant, with 902 and 899 Newton steps and 170 and 168 factorisations: 8.5 per cent more time, and the table's
+  kinks add almost no Newton work.
+- **Where the table is coarse.** Above Mach 0.7, the outer 6 per cent of the advancing side, C_m rests on the straight
+  line across the transonic interval from 0.7 to 0.8, where it changes steeply (at 0°, from −0.0043 to −0.0217).
+  Below −4° it rests on the line to the row of −16°.
 
 ## The trim and HART-II's baseline case
 
@@ -698,6 +741,6 @@ brackets:
 - **A reading, not yet tested.** The tip's nose-down trough on the advancing side links these departures. The
   constant C_m makes the moment follow the dynamic pressure, and with −eL′ it twists the advancing blade nose down;
   the angle of attack there falls (−0.49° at 0.87R and ψ 89°), the advancing side's normal force with it, and θ1s
-  compensates. At the advancing tip, Mach 0.74, the table's C_m at small angles (−0.0043 at 0° and Mach 0.7) is
-  about half the constant. C_m(α, M) in the element is the closure within the lifting line; the wake's third
-  harmonic lies beyond it.
+  compensates. At the advancing tip, Mach 0.74, the table's C_m lies between its columns of 0.7 and 0.8: −0.0032 at
+  −3° and −0.0060 at −2°, the angles the tip reaches there, against the constant's −0.0078, but −0.0109 at 0°. C_m(α,
+  M) in the element is the closure within the lifting line; the wake's third harmonic lies beyond it.

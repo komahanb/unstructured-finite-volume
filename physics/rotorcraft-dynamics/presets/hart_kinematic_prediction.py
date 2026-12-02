@@ -52,6 +52,9 @@ d0, d1, d2 = (float(v[0]) for v in setup['drag_polar'])
 strip_chords = np.array([float(c[0]) for c in setup['chord']])
 twisted_run = setup.get('elastic_twist') == 'yes'
 moment_coefficient = float(setup['pitching_moment']) if twisted_run else 0.0
+if twisted_run and setup.get('moment_coefficient') == 'table':
+    sys.exit('hart_kinematic_prediction.py: the run reads C_m from moment_table, which this script does not state; '
+             'hart_forward_flight_check.py reproduces it')
 lead = float(setup['axis_lead']) if twisted_run else 0.0
 
 

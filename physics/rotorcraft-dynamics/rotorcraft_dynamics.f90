@@ -162,11 +162,15 @@
 ! that the turning gives a pretwisted beam would change the lift alone.
 ! With elastic_twist = yes the twist phi, nose up, enters alpha = theta
 ! + phi - phi_i and the annulus's theta, and the air's moment about
-! the elastic axis, (1/2) rho_air U^2 c^2 C_m - e L', C_m =
-! pitching_moment about the quarter chord and e = axis_lead the axis's
-! lead of it, loads the twist and, through the beam's root, the cap,
-! its pitch link and the hub (multibody_dynamics, elastic: a beam's
-! moment about its span). The
+! the elastic axis, (1/2) rho_air U^2 c^2 C_m - e L', C_m the
+! section's moment coefficient about the quarter chord and e =
+! axis_lead the axis's lead of it, loads the twist and, through the
+! beam's root, the cap, its pitch link and the hub (multibody_dynamics,
+! elastic: a beam's moment about its span). C_m is pitching_moment, or
+! with moment_coefficient = table the table's C_m(alpha, M) at the
+! section's angle of attack and Mach number M = U / a, linear in each
+! between the rows and the columns and constant beyond them (by
+! default DLR's NACA 23012, its C81 table; moment_coefficient). The
 ! thrust is the integral of the force along the shaft, and
 ! the power Omega times the integral of minus the force's moment about
 ! the shaft, over the span and the revolutions, functions of the
@@ -713,7 +717,7 @@ program rotorcraft_dynamics
   use operation_expansion, only : expansion
   use operation_expression, only : expression, jet_form, FIRST_COORDINATE
   use operation_field   , only : continuous_field, discrete_field, integral, maximum, heaviside, united, union_at, &
-       &                         operator(+), operator(-), operator(*), operator(/), exp, sqrt, sin, cos
+       &                         operator(+), operator(-), operator(*), operator(/), exp, sqrt, sin, cos, max
   use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
        &                           discrete_lagrangian, operator(+), operator(*), minimize_together, &
        &                           joined_lagrangian, joined_residual, START_HISTORY, START_TAYLOR, &
@@ -772,6 +776,33 @@ program rotorcraft_dynamics
        & '0.415 1.45 1.69e7 290 5710 280 0.000024 0.00069 0.0029 4.24; ' // &
        & '0.44 0.95 1.17e7 250 5200 160 0.000017 0.00073 -0.0055 4.24; ' // &
        & '2.0 0.95 1.17e7 250 5200 160 0.000017 0.00073 -0.0055 -2.0'
+  ! HART-II's NACA 23012, its moment coefficient about the quarter chord
+  ! as DLR tabulates it (C81, NACA23012.C81 of the HART-II data): a row
+  ! an angle of attack in degrees, its rows from -4 to 16 degrees and
+  ! the row of -16, then C_m at the Mach numbers 0 and 0.2 to 0.8
+  character(len=*), parameter :: hart_ii_moments = &
+       & '-16 0.105 0.105 0.105 0.105 0.105 0.105 0.105 0.105; ' // &
+       & '-4 -0.0075 -0.0075 -0.0075 -0.0075 -0.0065 -0.0105 -0.018 0.0238; ' // &
+       & '-3 -0.0067 -0.0068 -0.007 -0.0072 -0.0073 -0.0089 -0.0124 0.0118; ' // &
+       & '-2 -0.0069 -0.007 -0.0072 -0.0073 -0.0071 -0.0073 -0.0097 0; ' // &
+       & '-1 -0.0071 -0.0073 -0.0074 -0.0075 -0.0077 -0.0081 -0.0067 -0.0107; ' // &
+       & '0 -0.0074 -0.0075 -0.0077 -0.0077 -0.0084 -0.0089 -0.0043 -0.0217; ' // &
+       & '1 -0.0079 -0.008 -0.0082 -0.0082 -0.0088 -0.0091 -0.003 -0.0311; ' // &
+       & '2 -0.0083 -0.0085 -0.0087 -0.0087 -0.0092 -0.0093 -0.0035 -0.0426; ' // &
+       & '3 -0.0089 -0.0091 -0.0093 -0.0093 -0.0093 -0.0079 -0.01 -0.055; ' // &
+       & '4 -0.0095 -0.0096 -0.0099 -0.0099 -0.0094 -0.0054 -0.0224 -0.0682; ' // &
+       & '5 -0.0092 -0.0093 -0.0096 -0.0096 -0.0085 -0.0003 -0.0387 -0.08; ' // &
+       & '6 -0.0088 -0.009 -0.0092 -0.0092 -0.0075 0.0037 -0.0554 -0.09; ' // &
+       & '7 -0.0081 -0.0083 -0.0085 -0.0084 -0.0039 0.002 -0.0669 -0.1027; ' // &
+       & '8 -0.0073 -0.0074 -0.0076 -0.0076 -0.0003 -0.0055 -0.0784 -0.113; ' // &
+       & '9 -0.0058 -0.0058 -0.006 -0.005 0.006 -0.0221 -0.0899 -0.1258; ' // &
+       & '10 -0.0042 -0.0041 -0.0037 -0.0014 0.0124 -0.04 -0.0989 -0.138; ' // &
+       & '11 -0.0017 -0.0012 -0.0001 0.0042 0.015 -0.0592 -0.1091 -0.15; ' // &
+       & '12 0.0019 0.0033 0.0048 0.0103 0.0038 -0.0759 -0.1181 -0.162; ' // &
+       & '13 0.0047 0.007 0.0086 0.0107 -0.0221 -0.0899 -0.1283 -0.175; ' // &
+       & '14 0.0027 0.0035 -0.0047 -0.022 -0.0567 -0.1027 -0.1398 -0.186; ' // &
+       & '15 -0.013 -0.0289 -0.0422 -0.0575 -0.0786 -0.113 -0.1501 -0.2; ' // &
+       & '16 -0.0498 -0.0597 -0.0684 -0.0791 -0.0967 -0.1245 -0.1616 -0.21'
   ! the section of the beams of the written laws, the rectangle or the
   ! stations; the radius of the pitch bearing and the stiffness of the
   ! control there
@@ -821,9 +852,13 @@ program rotorcraft_dynamics
   real(dp) :: zero_lift, precone
   ! the beam's twist in the angle of attack, with the air's moment about
   ! the elastic axis: the section's moment coefficient about the quarter
-  ! chord and the elastic axis's lead of the quarter chord, in m
-  logical  :: elastic_twist
+  ! chord and the elastic axis's lead of the quarter chord, in m; with
+  ! the table, its angles in degrees, its Mach numbers and its
+  ! coefficients, a row an angle and a column a Mach number
+  logical  :: elastic_twist, moment_tabulated
   real(dp) :: pitching_moment, axis_lead
+  real(dp), parameter   :: moment_machs(8) = [0.0_dp, 0.2_dp, 0.3_dp, 0.4_dp, 0.5_dp, 0.6_dp, 0.7_dp, 0.8_dp]
+  real(dp), allocatable :: moment_angles(:), moment_values(:,:)
   ! forward flight: the free stream's speed over the tip's, the shaft's
   ! tilt aft in radians and the stream's velocity on the hub's axes; the
   ! inflow of the blade element, on each annulus by the momentum theory
@@ -1125,10 +1160,24 @@ program rotorcraft_dynamics
        &lead of it, so that the lift behind the axis turns the section nose down; the moment reaches the cap, its &
        &pitch link and the hub. It needs the beam of stations, whose torsion, offsets and control spring are DLR''s. &
        &no: neither, the twist out of the loads', applies='aerodynamics=blade_element')
+  call setup % declare('moment_coefficient', 'aerodynamics', 'constant', [character(len=8) :: 'constant', &
+       & 'table'], 'the section''s moment coefficient about the quarter chord, $C_m$. constant: pitching_moment at &
+       &every angle of attack and Mach number; table: moment_table''s $C_m(\alpha, M)$ at the section''s angle of &
+       &attack and Mach number $M = U / a$, a the sound_speed', applies='elastic_twist=yes')
   call setup % declare('pitching_moment', 'aerodynamics', 0.0_dp, 'the section''s moment coefficient about the &
-       &quarter chord, $C_m$, nose up positive; HART-II''s NACA 23012, from DLR''s C81 table at Mach 0.4808 from &
-       &-4 to 8 degrees, -0.0078, within 0.0046 of the table', low=-0.5_dp, high=0.5_dp, &
-       & applies='elastic_twist=yes')
+       &quarter chord, $C_m$, nose up positive, with moment_coefficient = constant; HART-II''s NACA 23012, from &
+       &DLR''s C81 table at Mach 0.4808 from -4 to 8 degrees, -0.0078, within 0.0046 of the table', low=-0.5_dp, &
+       & high=0.5_dp, applies='elastic_twist=yes')
+  call setup % declare('moment_table', 'aerodynamics', hart_ii_moments, 'the section''s moment coefficient &
+       &about the quarter chord, $C_m$, nose up positive, a row an angle of attack, the angles ascending: the &
+       &angle in degrees, then $C_m$ at the Mach numbers 0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7 and 0.8. $C_m$ is linear &
+       &in the angle between the rows and in the Mach number between the columns, and constant beyond them, so &
+       &that above Mach 0.8 the column of 0.8 applies. By default HART-II''s NACA 23012 as DLR tabulates it (C81), &
+       &its rows from -4 to 16 degrees and the row of -16', &
+       & columns=[character(len=8) :: 'angle', 'mach_0', 'mach_0.2', 'mach_0.3', 'mach_0.4', 'mach_0.5', &
+       &          'mach_0.6', 'mach_0.7', 'mach_0.8'], choices=[character(len=1) :: '', '', '', '', '', '', '', &
+       &          '', ''], low=[-180.0_dp, spread(-1.0_dp, 1, 8)], high=[180.0_dp, spread(1.0_dp, 1, 8)], &
+       & least=2, most=64, applies='moment_coefficient=table')
   call setup % declare('axis_lead', 'aerodynamics', 0.0_dp, 'the elastic axis''s lead of the quarter chord, in &
        &m, toward the leading edge; HART-II''s 0.00535 outboard of 0.44 m (DLR''s structprop-hart2)', &
        & low=-0.1_dp, high=0.1_dp, applies='elastic_twist=yes')
@@ -1316,6 +1365,18 @@ program rotorcraft_dynamics
   inflow_model    = setup % word('inflow')
   sound_speed     = setup % number('sound_speed')
   slope_mach      = setup % number('slope_mach')
+  ! the moment coefficient of the twist's air, the constant or the
+  ! table's, a row an angle and a column a Mach number
+  moment_tabulated = elastic_twist .and. setup % word('moment_coefficient') == 'table'
+  if (moment_tabulated) then
+     given         = setup % points('moment_table')
+     moment_angles = given(1, :)
+     moment_values = transpose(given(2:, :))
+     if (any(moment_angles(2:) <= moment_angles(:size(moment_angles) - 1))) error stop 'rotorcraft_dynamics: &
+          &the angles of moment_table ascend'
+     if (.not. sound_speed > 0.0_dp) error stop 'rotorcraft_dynamics: the table of the moment coefficient reads &
+          &the Mach number; sound_speed > 0'
+  end if
   free_stream     = (advance_ratio * speed * tip) * [cos(shaft_angle), 0.0_dp, sin(shaft_angle)]
   inflow_mean     = 0.0_dp
   inflow_gradient = 0.0_dp
@@ -2139,8 +2200,15 @@ contains
              if (elastic_twist) then
                 ! the air's moment about the elastic axis, nose up: the
                 ! section's about the quarter chord, less the lift's there
-                ! behind the axis
-                moment_per = (dynamic * chord_along(s) * chord_along(s)) * pitching_moment - axis_lead * lift_per
+                ! behind the axis; the section's coefficient the constant
+                ! or the table's at the angle of attack and the Mach number
+                if (moment_tabulated) then
+                   moment_per = (dynamic * chord_along(s) * chord_along(s)) &
+                        &     * moment_coefficient(omegas(s), attack, (1.0_dp / sound_speed) * relative_speed) &
+                        &     - axis_lead * lift_per
+                else
+                   moment_per = (dynamic * chord_along(s) * chord_along(s)) * pitching_moment - axis_lead * lift_per
+                end if
                 if (root < cap_face) moment_per = airfoil * moment_per
                 air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, flap_per, moment_per]
              else
@@ -2156,9 +2224,15 @@ contains
              power_density(s) = (-speed) * (elastic_point(1) * force_of_air(2) - elastic_point(2) * force_of_air(1))
              ! the pitch, the angle of attack and the inflow angle on the
              ! plane of the hub, the lift, the drag and the loads on the lag
-             ! and up the flap (loads_record)
-             loads(s) = continuous_field(omegas(s), [pitch_at, attack, inflow_angle + (pitch_at - section_pitch), &
-                  &     lift_per, drag_per, lag_per, flap_per])
+             ! and up the flap, and with the twist the air's moment about the
+             ! elastic axis (loads_record)
+             if (elastic_twist) then
+                loads(s) = continuous_field(omegas(s), [pitch_at, attack, inflow_angle + (pitch_at - section_pitch), &
+                     &     lift_per, drag_per, lag_per, flap_per, moment_per])
+             else
+                loads(s) = continuous_field(omegas(s), [pitch_at, attack, inflow_angle + (pitch_at - section_pitch), &
+                     &     lift_per, drag_per, lag_per, flap_per])
+             end if
           end if
        end select
        ! the rates the kick gives the blade at the first instant, of each
@@ -3486,9 +3560,10 @@ contains
   ! phi_i on the plane of the hub in degrees, the lift L' across the
   ! relative velocity and the drag D' along it, and the loads on the
   ! cap's axes, on the lag against the rotation and up the flap, in
-  ! N/m, each the least, the mean and the greatest over the instants.
-  ! In a steady hover the three are one at every node; they follow the
-  ! cap's pitch and the beam's motion.
+  ! N/m, and with the twist the air's moment about the elastic axis,
+  ! nose up, in N m/m, each the least, the mean and the greatest over
+  ! the instants. In a steady hover the three are one at every node;
+  ! they follow the cap's pitch and the beam's motion.
   !===================================================================!
 
   subroutine loads_record(s, loads, solution, name, design)
@@ -3499,28 +3574,29 @@ contains
     character(len=*)      , intent(in) :: name
     character(len=*)      , intent(in), optional :: design
 
-    character(len=8), parameter :: quantities(7) = [character(len=8) :: 'theta', 'alpha', 'inflow', 'lift', &
-         &                                           'drag', 'lag', 'flap']
-    character(len=8), parameter :: units(7) = [character(len=8) :: 'deg', 'deg', 'deg', 'N/m', 'N/m', 'N/m', &
-         &                                      'N/m']
+    character(len=8), parameter :: quantities(8) = [character(len=8) :: 'theta', 'alpha', 'inflow', 'lift', &
+         &                                           'drag', 'lag', 'flap', 'moment']
+    character(len=8), parameter :: units(8) = [character(len=8) :: 'deg', 'deg', 'deg', 'N/m', 'N/m', 'N/m', &
+         &                                      'N/m', 'N m/m']
     real(dp), allocatable :: values(:,:), nodes(:,:), series(:), least(:), mean(:), greatest(:)
     integer , allocatable :: node_of(:,:), order(:)
     real(dp)              :: scale
-    integer               :: c, m, nn
+    integer               :: c, m, nn, nq
 
     values = at_nodes(loads, solution)
     call node_places(s, solution, nodes, node_of)
     if (this_image() /= 1) return
     nn    = size(nodes, 2)
+    nq    = size(values, 2)
     order = along_span(nodes(1, :))
     allocate(least(nn), mean(nn), greatest(nn))
     call scenario_record('loads', name, design)
     call link % put('blade', trim(azimuth(flexible(s) - 1)))
     call link % put('nodes', nodes(1, order))
     call link % put('radius', nodes(1, order) + root)
-    call link % put('quantities', quantities)
-    call link % put('units', units)
-    do c = 1, size(quantities)
+    call link % put('quantities', quantities(:nq))
+    call link % put('units', units(:nq))
+    do c = 1, nq
        scale = merge(180.0_dp / pi, 1.0_dp, c <= 3)
        do m = 1, nn
           series      = scale * values(node_of(order(m), :), c)
@@ -4163,6 +4239,64 @@ contains
        end if
     end do
   end function along_stations
+
+  ! the section's moment coefficient about the quarter chord at the
+  ! angle of attack alpha, in radians, and the Mach number m, from
+  ! moment_table: linear in each between its rows and its columns and
+  ! constant beyond them. Along the angle, column j is its first value
+  ! and, at each row alpha_i, the change of its slope there times the
+  ! ramp max(0, alpha - alpha_i), the slopes zero below the first row
+  ! and above the last,
+  !
+  !      g_j(alpha) = v_1j + sum_i (s_ij - s_(i-1)j) max(0, alpha - alpha_i);
+  !
+  ! along the Mach number, the fill of the interval from m_j to m_(j+1),
+  ! (max(0, m - m_j) - max(0, m - m_(j+1))) / (m_(j+1) - m_j), rises from
+  ! 0 to 1 across it, so that
+  !
+  !      C_m = g_1(alpha) + sum_j (g_(j+1)(alpha) - g_j(alpha)) fill_j(m),
+  !
+  ! each ramp formed once and read by every column (operation_field,
+  ! max: the positive part, whose derivative is the step)
+  function moment_coefficient(omega, alpha, m) result(c_m)
+    type(continuous_manifold), intent(inout) :: omega
+    type(continuous_field)   , intent(in)    :: alpha, m
+    type(continuous_field) :: c_m
+    type(continuous_field), allocatable :: angle_ramps(:), mach_ramps(:)
+    type(continuous_field) :: difference
+    real(dp), allocatable :: knots(:), slopes(:,:), changes(:,:)
+    integer :: i, j, na, nm
+    na    = size(moment_angles)
+    nm    = size(moment_machs)
+    knots = (pi / 180.0_dp) * moment_angles
+    allocate(slopes(0:na, nm), source=0.0_dp)
+    do j = 1, nm
+       slopes(1:na - 1, j) = (moment_values(2:na, j) - moment_values(1:na - 1, j)) / (knots(2:na) - knots(1:na - 1))
+    end do
+    changes = slopes(1:na, :) - slopes(0:na - 1, :)
+    allocate(angle_ramps(na), mach_ramps(nm))
+    do i = 1, na
+       angle_ramps(i) = max(0.0_dp, alpha - knots(i))
+    end do
+    do j = 1, nm
+       mach_ramps(j) = max(0.0_dp, m - moment_machs(j))
+    end do
+    ! the first column, then each column's difference from the one
+    ! before it, by the fill of their interval
+    c_m = continuous_field(omega, [moment_values(1, 1)])
+    do i = 1, na
+       if (changes(i, 1) /= 0.0_dp) c_m = c_m + changes(i, 1) * angle_ramps(i)
+    end do
+    do j = 1, nm - 1
+       difference = continuous_field(omega, [moment_values(1, j + 1) - moment_values(1, j)])
+       do i = 1, na
+          if (changes(i, j + 1) /= changes(i, j)) difference = difference + (changes(i, j + 1) - changes(i, j)) &
+               &                                                          * angle_ramps(i)
+       end do
+       c_m = c_m + difference * ((1.0_dp / (moment_machs(j + 1) - moment_machs(j))) &
+            &                  * (mach_ramps(j) - mach_ramps(j + 1)))
+    end do
+  end function moment_coefficient
 
   ! the points of a beam of stations along its span from its root: the
   ! stations within it, the bearing and, with the control's spring,

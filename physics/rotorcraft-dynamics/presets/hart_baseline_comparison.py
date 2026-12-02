@@ -17,7 +17,9 @@ collective, its first harmonic to the cyclic) with the tip's twist taken relativ
 
 With C81_TABLE, DLR's NACA23012.C81 of the rotor definition data (read by hart_reference.py's c81), the script also
 states M^2 c_m at r/R = 0.87 with the table's C_m at the run's own angle of attack and Mach number, linear between the
-table's entries, the run itself unchanged: what the table would give in place of the constant C_m, to the first order.
+table's entries, the run itself unchanged: for a run of the constant C_m, what the table would give in its place, to
+the first order; for a run of the table (moment_coefficient = table), a check of the run's own C_m, which the series
+gives in its fifth column.
 
 The published values below come from three sources. The trim is quoted from the text. The tip deformation and the
 airloads at 87 per cent are read by eye from the figures, at the azimuths given, and are approximate (about 0.1 deg,
@@ -51,6 +53,7 @@ data = json.loads(series_path.read_text())
 steps = int(data['steps'])
 sound, chord, density = float(data['sound_speed']), float(data['chord']), float(data['air_density'])
 moment_coefficient = float(data['pitching_moment'])
+tabulated = data.get('moment_coefficient') == 'table'
 
 CONTROLS = {  # theta_0 at r/R = 0.70, theta_1c, theta_1s, in degrees
     'measured (Biedron and Lee-Rausch, Table 1)': (3.80, 1.92, -1.34),
@@ -145,7 +148,9 @@ all_psi = []
 for blade, samples in data['blades'].items():
     psi = np.array(samples['psi'][-steps:]) % (2 * math.pi)
     station = np.array(samples['station'][-steps:])
-    alpha, u2, lift, drag = station.T
+    alpha, u2, lift, drag = station.T[:4]
+    # the run's own C_m at the station, a fifth column since the table; the constant before it
+    section_moment = station.T[4] if station.shape[1] > 4 else np.full_like(u2, moment_coefficient)
     all_psi.append(psi)
     tip[blade] = np.degrees(np.array(samples['tip_phi'][-steps:]))
     if samples.get('bearing_phi'):
@@ -153,7 +158,7 @@ for blade, samples in data['blades'].items():
     flap[blade] = 1000 * np.array(samples['tip_w'][-steps:])
     lag[blade] = -1000 * np.array(samples['tip_v'][-steps:])
     normal[blade] = (lift * np.cos(alpha) + drag * np.sin(alpha)) / (0.5 * density * sound**2 * chord)
-    moment[blade] = u2 / sound**2 * moment_coefficient
+    moment[blade] = u2 / sound**2 * section_moment
 blades = list(data['blades'])
 psi_all = np.concatenate(all_psi)
 if bearing:
@@ -211,7 +216,8 @@ for blade in blades:
 print('   measured, read from Fig. 4(a): ' + ', '.join(f'{v:.3f} at {p}' for p, v in NORMAL_87))
 print('   measured 1 to 10 per revolution, read from Fig. 5(a): ' + ', '.join(f'{v:+.3f} at {p}' for p, v in LOW_PASS_87))
 together = np.concatenate([moment[b] for b in blades])
-print(f'\nM^2 c_m at r/R = 0.87 about the quarter chord, C_m {moment_coefficient:g}: the beams together mean '
+print(f'\nM^2 c_m at r/R = 0.87 about the quarter chord, '
+      + ('C_m of the run\'s table' if tabulated else f'C_m {moment_coefficient:g}') + ': the beams together mean '
       f'{together.mean():.5f}, from {together.min():.5f} at psi {math.degrees(psi_all[np.argmin(together)]):.1f} to '
       f'{together.max():.5f} at psi {math.degrees(psi_all[np.argmax(together)]):.1f}; measured, read from Fig. 4(b), '
       f'mean about {MOMENT_87_MEAN}, from about -0.0040 near psi 190 to about -0.0018')

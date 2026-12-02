@@ -17,8 +17,11 @@ Prandtl and Glauert, and the loads up the flap and on the lag (L U_T - D U_P)/U 
 pitch is the setting's with the cyclic pitch cyclic_cosine cos psi + cyclic_sine sin psi. With onset > 0 the free
 stream, the cyclic pitch and the induced inflow, from hover's sqrt(C_T / 2), rise together by the smoothstep of degree
 7 over onset revolutions, s = 35 tau^4 - 84 tau^5 + 70 tau^6 - 20 tau^7, tau = t / T, and 1 after it. With
-elastic_twist = yes the beam's recorded twist phi joins the angle of attack, and the script integrates the air's
-moment about the elastic axis, (1/2) rho U^2 c^2 C_m - e L', over each beam, whose mean over the last revolution it
+elastic_twist = yes the beam's recorded twist phi joins the angle of attack, and the air's moment about the elastic
+axis, (1/2) rho U^2 c^2 C_m - e L', joins the loads compared with the record: C_m the setup's pitching_moment or,
+with moment_coefficient = table, moment_table's at the section's angle of attack and Mach number U / a, bilinear
+within the table's cell that holds the point and clipped to its edges. The script integrates that moment over each
+beam, whose mean over the last revolution it
 sets beside the control spring's moment at the bearing, k phi there, the spring that bears it; that moment, a couple
 along the cap's span axis e_s, joins the air's moment about the hub's centre. The script
 prints the largest difference of each quantity's least, mean and greatest over the instants from the program's
@@ -34,7 +37,7 @@ blade_pitch = setting.
 With a second argument the script also writes to that JSON file, at every instant and for each beam, the blade's
 azimuth, the tip's deformation u, v, w and phi, from the last piece's four nodes by the cubic through them (exact for
 the beam's cubic pieces), the twist at the pitch bearing where the setup states one, and the angle of attack, U^2, the
-lift and the drag at r/R = 0.87, interpolated between the nodes: the quantities HART-II measured, which
+lift, the drag and C_m at r/R = 0.87, interpolated between the nodes: the quantities HART-II measured, which
 hart_baseline_comparison.py sets beside the published values.
 """
 import json
@@ -62,7 +65,27 @@ sound, slope_mach = num('sound_speed'), num('slope_mach')
 thrust = num('inflow_thrust')
 twisted = setup.get('elastic_twist') == 'yes'
 moment_coefficient = num('pitching_moment') if twisted else 0.0
+tabulated = twisted and setup.get('moment_coefficient') == 'table'
+moment_table = np.array(setup['moment_table'], dtype=float) if tabulated else None
+MOMENT_MACHS = np.array([0.0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8])
 lead = num('axis_lead') if twisted else 0.0
+
+
+def section_moment(alpha, mach):
+    """C_m about the quarter chord at the angle of attack alpha in radians and the Mach number: the setup's constant,
+    or moment_table's, bilinear within the cell of the table that holds the point, the angle in degrees and the Mach
+    number each clipped to the table's edges."""
+    if not tabulated:
+        return np.full_like(alpha, moment_coefficient)
+    angles, values = moment_table[:, 0], moment_table[:, 1:]
+    a = np.clip(np.degrees(alpha), angles[0], angles[-1])
+    m = np.clip(mach, MOMENT_MACHS[0], MOMENT_MACHS[-1])
+    i = np.clip(np.searchsorted(angles, a, side='right') - 1, 0, len(angles) - 2)
+    j = np.clip(np.searchsorted(MOMENT_MACHS, m, side='right') - 1, 0, len(MOMENT_MACHS) - 2)
+    ta = (a - angles[i]) / (angles[i + 1] - angles[i])
+    tm = (m - MOMENT_MACHS[j]) / (MOMENT_MACHS[j + 1] - MOMENT_MACHS[j])
+    return ((1 - ta) * (1 - tm) * values[i, j] + ta * (1 - tm) * values[i + 1, j]
+            + (1 - ta) * tm * values[i, j + 1] + ta * tm * values[i + 1, j + 1])
 onset = num('onset') if 'onset' in setup else 0.0
 cyclic = [math.radians(num(k)) if k in setup else 0.0 for k in ('cyclic_cosine', 'cyclic_sine')]
 rising = onset > 0 and (mu > 0 or any(c != 0 for c in cyclic))
@@ -129,7 +152,7 @@ for blade in ('0', '90', '180', '270'):
     weights = np.concatenate([h / 2 * unit_weights for h in lengths])
     if air_moment is None:
         air_moment, couple_moment = np.zeros((n, 3)), np.zeros((n, 3))
-    out = {k: [] for k in ('theta', 'alpha', 'lift', 'drag', 'lag', 'flap')}
+    out = {k: [] for k in ('theta', 'alpha', 'lift', 'drag', 'lag', 'flap') + (('moment',) if twisted else ())}
     for i in range(n):
         psi = angle[i] + math.radians(float(blade))
         risen = rise(i * h_step)
@@ -153,6 +176,9 @@ for blade in ('0', '90', '180', '270'):
         U = np.sqrt(u2)
         out['theta'].append(pitch_here * np.ones_like(x)); out['alpha'].append(alpha); out['lift'].append(lift); out['drag'].append(drag)
         out['flap'].append((lift * ut - drag * up) / U); out['lag'].append((lift * up + drag * ut) / U)
+        cm = section_moment(alpha, U / sound) if tabulated else np.full_like(x, moment_coefficient)
+        if twisted:
+            out['moment'].append(airfoil * (qd * chord**2 * cm - lead * lift))
         if series_path:
             samples = measured.setdefault(blade, {'psi': [], 'tip_u': [], 'tip_v': [], 'tip_w': [], 'tip_phi': [],
                                                   'bearing_phi': [], 'station': []})
@@ -161,10 +187,10 @@ for blade in ('0', '90', '180', '270'):
                 samples['bearing_phi'].append(float(np.interp(num('bearing') - root, x, q['phi'][i])))
             for k in ('u', 'v', 'w', 'phi'):
                 samples['tip_' + k].append(float(np.polyval(np.polyfit(x[-4:], q[k][i][-4:], 3), tip - root)))
-            samples['station'].append([float(np.interp(STATION * tip - root, x, f)) for f in (alpha, u2, lift, drag)])
+            samples['station'].append([float(np.interp(STATION * tip - root, x, f)) for f in (alpha, u2, lift, drag, cm)])
         # the air's force on the cap's axes and its moment about the hub's centre, turned to the ground's axes
         if twisted:
-            torque[blade].append(np.sum(weights * airfoil * (qd * chord**2 * moment_coefficient - lead * lift)))
+            torque[blade].append(np.sum(weights * out['moment'][-1]))
         force = np.outer(out['flap'][-1], ef) - np.outer(out['lag'][-1], ec)
         moment = (weights[:, None] * np.cross(p - HUB_CENTRE, force)).sum(0)
         c, s_ = math.cos(psi), math.sin(psi)
@@ -174,6 +200,8 @@ for blade in ('0', '90', '180', '270'):
             couple_moment[i] += [c * couple[0] - s_ * couple[1], s_ * couple[0] + c * couple[1], couple[2]]
         air_moment[i] += [c * moment[0] - s_ * moment[1], s_ * moment[0] + c * moment[1], moment[2]]
     for k, series in out.items():
+        if k + '_mean' not in loads:
+            continue
         arr = np.array(series)
         scale = 180 / math.pi if k in ('alpha', 'theta') else 1.0
         for stat, value in (('least', arr.min(0)), ('greatest', arr.max(0)), ('mean', arr.mean(0))):
@@ -197,6 +225,7 @@ if series_path:
     series_path.write_text(json.dumps({'steps': steps, 'h_step': h_step, 'station': STATION, 'tip': tip,
                                        'sound_speed': sound, 'chord': chord, 'air_density': AIR_DENSITY,
                                        'pitching_moment': moment_coefficient, 'twisted': twisted,
+                                       'moment_coefficient': 'table' if tabulated else 'constant',
                                        'blades': measured}))
 watched = {r['name']: np.array(r['values'], dtype=float) for r in records if r['record'] == 'monitor'}
 if 'airframe moment x' in watched:

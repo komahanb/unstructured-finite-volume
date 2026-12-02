@@ -64,6 +64,31 @@ differ.
 - closure_smoke_tests.txt: the closure on setups the fan plot does not cover (plates, written laws, the collective),
   and the 19 per cent between the twists of the written and the generated beams under the same moment, separated term
   by term and closed on 2026-12-01: 1.00521 at 9 span points and 1.00074 at 33, from 1.18981.
+- term_shares.json and .txt: each mode's stiffness by the physical terms of the beam, for the uniform blade of 2 cm
+  (term_shares_setup_initial.txt, 32 strips) and the blade of least mass that the program's optimization found from it
+  (term_shares_setup_optimized.txt, the thicknesses of iterate 105, where the conditions of optimality hold to
+  2.4e-10; 15 strips at the least thickness, 1 cm, from strip 18 outward; the mass 37.4 per cent less), each ringing
+  at Omega_ref in a run with shares = yes by the build linked at 19:54 EST on 2026-12-01, whose record of the uniform
+  blade this commit's build reproduces key by key (term_shares_checks.txt, [1]), the modes up to 20/rev (`python3 -I
+  term_shares.py ... --names initial optimized --top 20`). The split L = T - V - V_g is exact in both, and each mode's
+  law from the second variation alone has a residual of 1.0e-5 or less, but the optimized blade's flap 5, a weak mode
+  beside its lag 2, 1.5e-3. The initial blade's frequencies equal those of one strip of 2 cm.
+- term_shares_pairing.txt: the pairing of the two designs' modes by name, checked (check_mode_pairing.py). Each mode
+  of the optimized blade has as many sign changes of its dominant field along the span as the initial blade's mode of
+  the same name, and the modal assurance criterion between the two, weighted by the nodes' weights, lies between 0.883
+  (flap 4) and 0.999 (lag 1). The optimized blade's flap 5 and torsion 2 lie below 20/rev, and the initial blade's
+  above.
+- term_shares_optimization.txt: the optimization that found the optimized blade, its setup, the first and last
+  iterates' J, the line of its conditions of optimality and its final report, verbatim from its log, with the stress
+  lines of the two ringing runs. Its smooth maximum of the failure index reaches its bound, 1.000, whereas the largest
+  index at the nodes is 1.028.
+- term_shares_checks.txt: the second variation checked beyond the two designs, on this commit's build. The uniform
+  blade's ringing record is the 19:54 build's, key by key. In gravity the split's defect is 2.0e-16 and each mode's
+  law from the second variation alone has a residual of 2.0e-6 or less; at 9 span points 1.5e-6, on the written laws
+  and finite elements 9.3e-5, and in a solid blade 7.2e-5. Before plates were refused, a plate's flap modes missed
+  their laws by 3.6e-4 to 4.1e-3 at every rank of the fit: a plate's strain energy reads w_xy, which its solution does
+  not store at the nodes and jet_slots gives no slot, and the twisting term so lost, D (1 - nu) w_xy^2, accounts for
+  each miss (check_plate_twisting.py). With shares = no the regression's setups give the same logs and records.
 
 ## Models
 
@@ -103,6 +128,24 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   stored values and their rates, to that record by least squares, so that the eigenvalues of A are the blade's,
   independent of the time step, and names each mode by the field that bears most of its kinetic energy (axial, lag,
   flap or torsion). `python3 -I extract_natural_frequencies.py rotorcraft_ringing.jsonl [--cut 1e-10] [--json out]`.
+  A run with shares = yes also records the second variation of each term of the blade's Lagrangian, L = T - V - V_g,
+  at the nodes of the first instant (multibody_dynamics, second_variation) and the blade's jet at those nodes at
+  every instant; each mode, a sum of the centred instants, then has its jet at the nodes as the same sum, and its
+  stiffness divides among the terms, the state (at rest, or the change by the deformation) and the pairs of rows of
+  the jet, signed, with the residual of the mode's law from the second variation alone as the check (stiffness;
+  `--shares 6` prints the six largest shares of each mode).
+- term_shares.py: each mode's stiffness by the physical terms of a beam (flap and lag bending, torsion, the
+  warping's restraint, extension, the tension on the slopes and on the twist rate, the spin's softening, the
+  propeller moment, the couplings), from runs with shares = yes, compared between designs mode by mode.
+  `python3 -I term_shares.py <ringing.jsonl> ... --names initial optimized [--top 20] [--json out]`.
+- check_mode_pairing.py: the pairing of two designs' modes by name, checked by the sign changes of each mode's
+  dominant field along the span and by the modal assurance criterion between the modes of the same name, weighted by
+  the nodes' weights. `python3 -I check_mode_pairing.py <this directory> <initial ringing.jsonl> <optimized
+  ringing.jsonl>`.
+- check_plate_twisting.py: the twisting term of a plate's bending energy, D (1 - nu) w_xy^2, which the second
+  variation at the nodes could not see before plates were refused, rebuilt from each mode's w_x at the four nodes
+  across each of two chord cells and set beside the residual of each mode's law. `python3 -I check_plate_twisting.py
+  <this directory> <plate ringing.jsonl>`.
 - assemble_fan_data.py: the data of the fan plot, the program's frequencies at the twelve speeds against DYMORE's ten
   (~/_git/tacs/examples/rotating_beam/dymore_freq.dat), each mode named by the independent models, with the models'
   branches.

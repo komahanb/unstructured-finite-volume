@@ -1,0 +1,10 @@
+nodes along the span: 128, from 0.0034 to 1.5566 m
+flap 1     initial   1.3160 /rev, 0 sign changes of w (imaginary part 1.2e-08);  optimized   1.3449 /rev, 0 sign changes;  MAC 0.9988
+lag 1      initial   2.5709 /rev, 0 sign changes of v (imaginary part 4.1e-08);  optimized   3.1460 /rev, 0 sign changes;  MAC 0.9991
+flap 2     initial   3.9110 /rev, 1 sign changes of w (imaginary part 7.0e-07);  optimized   3.3816 /rev, 1 sign changes;  MAC 0.9840
+flap 3     initial   8.6563 /rev, 2 sign changes of w (imaginary part 3.8e-07);  optimized   6.4109 /rev, 2 sign changes;  MAC 0.9439
+torsion 1  initial   9.6585 /rev, 0 sign changes of phi (imaginary part 5.0e-08);  optimized   7.2858 /rev, 0 sign changes;  MAC 0.9500
+lag 2      initial  15.4774 /rev, 1 sign changes of v (imaginary part 2.7e-06);  optimized  16.3625 /rev, 1 sign changes;  MAC 0.9972
+flap 4     initial  15.5998 /rev, 3 sign changes of w (imaginary part 3.6e-05);  optimized  10.7251 /rev, 3 sign changes;  MAC 0.8828
+flap 5     optimized only  16.3238 /rev, 4 sign changes of w
+torsion 2  optimized only  18.9650 /rev, 1 sign changes of phi

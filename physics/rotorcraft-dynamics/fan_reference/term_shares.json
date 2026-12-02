@@ -1,0 +1,438 @@
+{
+ "groups": [
+  "flap bending",
+  "lag bending",
+  "torsion",
+  "warping restraint",
+  "extension",
+  "tension on the flap slope",
+  "tension on the lag slope",
+  "tension on the twist rate",
+  "spin softening",
+  "propeller moment",
+  "couplings",
+  "other"
+ ],
+ "designs": [
+  {
+   "name": "initial",
+   "speed": 109.12,
+   "ratio": 1.0,
+   "info": {
+    "rank": 160,
+    "states": 266,
+    "instants": 640,
+    "fit": 8.286833149533363e-05,
+    "singular": [
+     184.61271400445793,
+     1.8913095202495947e-08
+    ],
+    "split_defect": 0.0
+   },
+   "modes": [
+    {
+     "name": "flap 1",
+     "f": 1.315996457757334,
+     "omega": 143.6015334704803,
+     "residual": 1.042141516082673e-06,
+     "halves": [
+      2.7236334565472475e-07,
+      4.4304195223610066e-07
+     ],
+     "shares": {
+      "flap bending": 0.11611308895593313,
+      "lag bending": 1.2909786535750034e-15,
+      "torsion": 5.7880887283479456e-08,
+      "warping restraint": 1.3479103243140971e-09,
+      "extension": 2.1627452101503833e-12,
+      "tension on the flap slope": 0.8836474229916037,
+      "tension on the lag slope": 3.0202896200720553e-16,
+      "tension on the twist rate": 1.0892885538542115e-09,
+      "spin softening": -6.255204905973292e-16,
+      "propeller moment": 6.149987538839818e-10,
+      "couplings": -3.2460051319911026e-10,
+      "other": 0.0002394274418152476
+     }
+    },
+    {
+     "name": "lag 1",
+     "f": 2.5708727279118393,
+     "omega": 280.5336320697399,
+     "residual": 2.1683240444353157e-07,
+     "halves": [
+      9.547220658490119e-08,
+      2.5153488625306863e-08
+     ],
+     "shares": {
+      "flap bending": 1.7198899884397826e-15,
+      "lag bending": 0.9016956406966405,
+      "torsion": 2.6509340718029777e-14,
+      "warping restraint": 8.167067465045194e-16,
+      "extension": 0.001554640061543794,
+      "tension on the flap slope": 2.105022510530302e-15,
+      "tension on the lag slope": 0.2452699731910386,
+      "tension on the twist rate": 5.105935399234572e-16,
+      "spin softening": -0.1504828363868595,
+      "propeller moment": 2.7915436573303944e-16,
+      "couplings": -2.2673822100087595e-08,
+      "other": 0.0019626051114267906
+     }
+    },
+    {
+     "name": "flap 2",
+     "f": 3.9110231323334457,
+     "omega": 426.7708442002256,
+     "residual": 4.4069042440249556e-07,
+     "halves": [
+      7.834741331258499e-07,
+      4.244862843449937e-07
+     ],
+     "shares": {
+      "flap bending": 0.4238344461576157,
+      "lag bending": 1.6647363488600196e-13,
+      "torsion": 3.932216818616595e-07,
+      "warping restraint": 3.304030169292341e-09,
+      "extension": 1.3382342269219102e-11,
+      "tension on the flap slope": 0.5754823415322644,
+      "tension on the lag slope": 2.0549934115139456e-14,
+      "tension on the twist rate": 6.3278576723378766e-09,
+      "spin softening": -1.6798817882870646e-14,
+      "propeller moment": 3.854613410929592e-09,
+      "couplings": -8.906663830228595e-10,
+      "other": 0.0006828064790504532
+     }
+    },
+    {
+     "name": "flap 3",
+     "f": 8.656307981050197,
+     "omega": 944.5763268921976,
+     "residual": 3.0235168936692603e-06,
+     "halves": [
+      2.6820129555460426e-05,
+      4.0148601733847045e-05
+     ],
+     "shares": {
+      "flap bending": 0.6757745617246629,
+      "lag bending": 1.345181442497467e-10,
+      "torsion": 2.4876179909943645e-06,
+      "warping restraint": 4.46899190713033e-08,
+      "extension": 8.848740631780402e-08,
+      "tension on the flap slope": 0.32322452817442754,
+      "tension on the lag slope": 4.211442931653677e-12,
+      "tension on the twist rate": 4.188878774535038e-08,
+      "spin softening": -1.5177567318185185e-11,
+      "propeller moment": 2.5568245070860202e-08,
+      "couplings": -5.151498346675375e-09,
+      "other": 0.000998226876506395
+     }
+    },
+    {
+     "name": "torsion 1",
+     "f": 9.658538335150162,
+     "omega": 1053.9397031315857,
+     "residual": 1.1673280718711263e-06,
+     "halves": [
+      6.820621978320673e-06,
+      4.620441600877712e-06
+     ],
+     "shares": {
+      "flap bending": 1.3677653888048404e-06,
+      "lag bending": 4.832620025684899e-14,
+      "torsion": 0.9541108522979965,
+      "warping restraint": 0.018236237264840444,
+      "extension": 1.518265605294562e-11,
+      "tension on the flap slope": 6.864044631661451e-07,
+      "tension on the lag slope": 1.615794361026877e-15,
+      "tension on the twist rate": 0.017453770146288905,
+      "spin softening": -2.7670163502540187e-15,
+      "propeller moment": 0.010149070117524226,
+      "couplings": 5.363534567080113e-10,
+      "other": 4.8015451914614e-05
+     }
+    },
+    {
+     "name": "lag 2",
+     "f": 15.47741081239584,
+     "omega": 1688.8950678486342,
+     "residual": 8.301278858929174e-06,
+     "halves": [
+      7.537226638554273e-05,
+      6.276011567152295e-05
+     ],
+     "shares": {
+      "flap bending": 2.8874458514896426e-09,
+      "lag bending": 0.9655753966399795,
+      "torsion": 4.945234296531999e-09,
+      "warping restraint": 3.855572561334203e-11,
+      "extension": 0.00030317720362047564,
+      "tension on the flap slope": 7.409839924540565e-10,
+      "tension on the lag slope": 0.036568184414495504,
+      "tension on the twist rate": 7.929906060236222e-11,
+      "spin softening": -0.004105083480128504,
+      "propeller moment": 4.814776767473982e-11,
+      "couplings": -1.4011946891348236e-08,
+      "other": 0.0016583304943135638
+     }
+    },
+    {
+     "name": "flap 4",
+     "f": 15.599817348976943,
+     "omega": 1702.252069120364,
+     "residual": 1.0263092159754285e-05,
+     "halves": [
+      4.6244885716362205e-06,
+      4.5291697000848785e-05
+     ],
+     "shares": {
+      "flap bending": 0.7953733973317219,
+      "lag bending": 3.197491295246539e-05,
+      "torsion": 5.389953999784348e-07,
+      "warping restraint": 4.887731057618482e-09,
+      "extension": 3.429177876678422e-06,
+      "tension on the flap slope": 0.20342768405252246,
+      "tension on the lag slope": 1.2137655181098428e-06,
+      "tension on the twist rate": 7.642465651454374e-09,
+      "spin softening": -1.366452187601758e-07,
+      "propeller moment": 4.254115102502538e-09,
+      "couplings": 8.399270299880097e-10,
+      "other": 0.0011618807849882843
+     }
+    }
+   ]
+  },
+  {
+   "name": "optimized",
+   "speed": 109.12,
+   "ratio": 1.0,
+   "info": {
+    "rank": 165,
+    "states": 266,
+    "instants": 640,
+    "fit": 4.821073167814969e-05,
+    "singular": [
+     184.37558640635046,
+     1.8584768838235272e-08
+    ],
+    "split_defect": 0.0
+   },
+   "modes": [
+    {
+     "name": "flap 1",
+     "f": 1.3449023701715597,
+     "omega": 146.7557466331206,
+     "residual": 8.174489066518272e-07,
+     "halves": [
+      3.9510741567383434e-08,
+      1.3668872766992024e-07
+     ],
+     "shares": {
+      "flap bending": 0.12037562809088444,
+      "lag bending": 5.3269237574428785e-15,
+      "torsion": 9.473079920414545e-09,
+      "warping restraint": 1.8075124300572721e-10,
+      "extension": 9.771363675104857e-12,
+      "tension on the flap slope": 0.8794595007988164,
+      "tension on the lag slope": 8.324269446679108e-16,
+      "tension on the twist rate": 2.7620727268912623e-10,
+      "spin softening": -1.949540431013546e-15,
+      "propeller moment": 1.732757084189797e-10,
+      "couplings": -3.5484477850376875e-10,
+      "other": 0.00016486135205452394
+     }
+    },
+    {
+     "name": "lag 1",
+     "f": 3.1459781643803213,
+     "omega": 343.2891372971807,
+     "residual": 9.01515472026567e-08,
+     "halves": [
+      1.8560103365317104e-07,
+      3.7341926883982524e-08
+     ],
+     "shares": {
+      "flap bending": 9.142805706630169e-14,
+      "lag bending": 0.927828102063008,
+      "torsion": 1.7705958344230316e-13,
+      "warping restraint": 9.625246108345471e-15,
+      "extension": 0.0011896004059882316,
+      "tension on the flap slope": 2.430598608832347e-13,
+      "tension on the lag slope": 0.1701445132804737,
+      "tension on the twist rate": 3.984099509813932e-15,
+      "spin softening": -0.10053035705358904,
+      "propeller moment": 2.350544314265901e-15,
+      "couplings": -9.558897662306334e-09,
+      "other": 0.0013681508624890897
+     }
+    },
+    {
+     "name": "flap 2",
+     "f": 3.3815537106702593,
+     "omega": 368.9951409083387,
+     "residual": 1.81182485893325e-06,
+     "halves": [
+      2.4458468677046596e-06,
+      4.182232803628949e-06
+     ],
+     "shares": {
+      "flap bending": 0.2653231951817824,
+      "lag bending": 7.98501889646348e-11,
+      "torsion": 6.434263233697846e-08,
+      "warping restraint": 3.798077824502001e-10,
+      "extension": 2.8294720525193675e-09,
+      "tension on the flap slope": 0.7343391454992865,
+      "tension on the lag slope": 1.4681494314688667e-11,
+      "tension on the twist rate": 2.422215912917104e-09,
+      "spin softening": -9.12756357698364e-12,
+      "propeller moment": 1.1336258281327392e-09,
+      "couplings": -1.402886926819166e-09,
+      "other": 0.0003375895286600108
+     }
+    },
+    {
+     "name": "flap 3",
+     "f": 6.410874341585715,
+     "omega": 699.5546081538332,
+     "residual": 1.7530829584548163e-06,
+     "halves": [
+      8.121899779922614e-05,
+      2.4509236702385806e-06
+     ],
+     "shares": {
+      "flap bending": 0.4949271356850765,
+      "lag bending": 5.567948873483258e-11,
+      "torsion": 6.927739180375841e-07,
+      "warping restraint": 6.898226552349508e-09,
+      "extension": 2.1607233726207862e-07,
+      "tension on the flap slope": 0.504502954112793,
+      "tension on the lag slope": 2.96743270260302e-12,
+      "tension on the twist rate": 2.3461816207504377e-08,
+      "spin softening": -3.254758829370346e-11,
+      "propeller moment": 1.3443308350519997e-08,
+      "couplings": -5.753323861973487e-10,
+      "other": 0.0005689581017573496
+     }
+    },
+    {
+     "name": "torsion 1",
+     "f": 7.285752053440265,
+     "omega": 795.0212640714018,
+     "residual": 1.1239552351623007e-07,
+     "halves": [
+      1.0500647400490948e-06,
+      6.199106792337261e-07
+     ],
+     "shares": {
+      "flap bending": 2.388657871828579e-07,
+      "lag bending": 9.39398049316475e-15,
+      "torsion": 0.9407777617382859,
+      "warping restraint": 0.008471424695362445,
+      "extension": 9.22145359281106e-12,
+      "tension on the flap slope": 2.5382045510972167e-07,
+      "tension on the lag slope": 4.789712163501557e-16,
+      "tension on the twist rate": 0.0321658495325035,
+      "spin softening": -1.4532982817238365e-15,
+      "propeller moment": 0.01857239473137872,
+      "couplings": 2.409608109574056e-10,
+      "other": 1.2076366036361441e-05
+     }
+    },
+    {
+     "name": "flap 4",
+     "f": 10.725070418379433,
+     "omega": 1170.3196840535638,
+     "residual": 2.7898072182507896e-06,
+     "halves": [
+      3.865061222185773e-06,
+      7.4634800171224924e-06
+     ],
+     "shares": {
+      "flap bending": 0.639336015836327,
+      "lag bending": 7.420302509443891e-10,
+      "torsion": 3.423009697733679e-08,
+      "warping restraint": 1.2904533278801162e-09,
+      "extension": 1.2275445773861068e-08,
+      "tension on the flap slope": 0.35993743051643684,
+      "tension on the lag slope": 1.797584081697922e-11,
+      "tension on the twist rate": 1.271739603345776e-09,
+      "spin softening": -4.148731311031193e-12,
+      "propeller moment": 3.484526618668432e-10,
+      "couplings": -5.216515978009428e-10,
+      "other": 0.0007265039968418616
+     }
+    },
+    {
+     "name": "flap 5",
+     "f": 16.323778255965006,
+     "omega": 1781.2506832909016,
+     "residual": 0.0014764135163017349,
+     "halves": [
+      0.0010680660779591733,
+      0.0004478925750426299
+     ],
+     "shares": {
+      "flap bending": 0.7398767122905494,
+      "lag bending": 0.0011436171781911244,
+      "torsion": 3.2739505320089584e-05,
+      "warping restraint": 8.381387240059045e-07,
+      "extension": 0.0013612279322925678,
+      "tension on the flap slope": 0.2567141471883347,
+      "tension on the lag slope": 3.598884734161621e-05,
+      "tension on the twist rate": 9.888107474960855e-07,
+      "spin softening": -4.549214488421856e-06,
+      "propeller moment": 1.529154622070095e-07,
+      "couplings": 3.8622341098351046e-08,
+      "other": 0.0008380977851838666
+     }
+    },
+    {
+     "name": "lag 2",
+     "f": 16.362536272449066,
+     "omega": 1785.4799580496422,
+     "residual": 1.2896940006359627e-06,
+     "halves": [
+      4.0648030108059174e-05,
+      1.4154366859031597e-05
+     ],
+     "shares": {
+      "flap bending": 2.451915800609983e-07,
+      "lag bending": 0.9716330856495413,
+      "torsion": 1.9174046344571256e-09,
+      "warping restraint": 4.8254640749784145e-11,
+      "extension": 0.00024761717703284297,
+      "tension on the flap slope": 8.50005337350466e-08,
+      "tension on the lag slope": 0.0304579467202535,
+      "tension on the twist rate": 5.710802002488621e-11,
+      "spin softening": -0.003671355193365327,
+      "propeller moment": 8.529486355037364e-12,
+      "couplings": 9.187867780098033e-09,
+      "other": 0.0013323642352594178
+     }
+    },
+    {
+     "name": "torsion 2",
+     "f": 18.965022592689056,
+     "omega": 2069.46326531423,
+     "residual": 2.510265057962822e-06,
+     "halves": [
+      1.933067305870395e-05,
+      2.2290949729608656e-05
+     ],
+     "shares": {
+      "flap bending": 7.161839887229199e-08,
+      "lag bending": 1.344174158387535e-12,
+      "torsion": 0.952146188109779,
+      "warping restraint": 0.01986380979901223,
+      "extension": 2.958559370624561e-09,
+      "tension on the flap slope": 2.491798187849096e-08,
+      "tension on the lag slope": 2.6248301775061445e-14,
+      "tension on the twist rate": 0.02523385261253734,
+      "spin softening": -4.982885813500622e-13,
+      "propeller moment": 0.002727907327823956,
+      "couplings": 6.649280980363678e-11,
+      "other": 2.8142588542534843e-05
+     }
+    }
+   ]
+  }
+ ]
+}

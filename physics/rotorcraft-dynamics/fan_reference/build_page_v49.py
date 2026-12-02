@@ -14,7 +14,7 @@ The page's copy of the program's setup is the installed program's, and stays so:
 root (rotorcraft_dynamics.f90) is corrected in the source, and its copy here follows at the next install, as do the
 blade designer's and the user's sweep's statements of the thin strip's torsion constant.
 
-    python3 -I build_page_v49.py <live page> <out page>
+    python3 -I build_page_v49.py <live page> <out page> <fan_real_life.json of v48>
 """
 import json
 import os

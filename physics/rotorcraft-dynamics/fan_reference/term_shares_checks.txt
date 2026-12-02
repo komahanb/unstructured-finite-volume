@@ -1,0 +1,134 @@
+The second variation (multibody_dynamics, second_variation) checked beyond the two designs of term_shares.json:
+the defect of the split L = T - V - V_g at the nodes and the residual of each mode's law from the second variation
+alone, as extract_natural_frequencies.py prints them (--shares 1, the lines of the shares left out). Each run rings
+at Omega_ref for two revolutions of 320 steps of bdf(2) after a kick of 1e-4 m/s, with shares = yes, on this
+commit's build, in the scratchpad on 2026-12-01, unless named otherwise. Then the regression with shares = no.
+
+[1] The uniform blade of term_shares.json (term_shares_setup_initial.txt) on this commit's build against the build
+    linked at 19:54, which made the runs of both designs.
+    the ringing records: 56 keys and 56; differing: none
+
+[2] The same blade in gravity, 9.81 m/s^2, so that V_g is not zero and the split is not exact by its absence.
+blade 0, speed 109.12 rad/s = 1 Omega_ref, kick 0.0001: rank 159 of 266 states, 640 instants, fit 9.43e-05
+  left out 14 below 16/rev, the least |Re|/|lam| among them 2.51e-02; the greatest kept 6.48e-07
+  the second variation: the defect of the split L = T - V - V_g 2.03e-16
+  flap 1        1.3159965 /rev   Re/|lam| -6.29e-08   halves  8.3e-10  7.8e-08   shares u 0.000 v 0.000 w 1.000 phi 0.000
+     its law's residual from the second variation 7.91e-07
+  lag 1         2.5708723 /rev   Re/|lam|  3.47e-08   halves  3.2e-07  1.1e-07   shares u 0.000 v 1.000 w 0.000 phi 0.000
+     its law's residual from the second variation 1.35e-07
+  flap 2        3.9110231 /rev   Re/|lam|  1.55e-07   halves  7.8e-07  7.4e-07   shares u 0.000 v 0.000 w 1.000 phi 0.000
+     its law's residual from the second variation 3.11e-07
+  flap 3        8.6563114 /rev   Re/|lam| -8.11e-09   halves  2.3e-05  3.2e-05   shares u 0.000 v 0.000 w 1.000 phi 0.000
+     its law's residual from the second variation 1.99e-06
+  torsion 1     9.6585407 /rev   Re/|lam|  8.69e-08   halves  1.6e-06  4.4e-06   shares u 0.000 v 0.000 w 0.000 phi 1.000
+     its law's residual from the second variation 9.52e-07
+  lag 2        15.4774762 /rev   Re/|lam| -6.48e-07   halves  5.2e-05  7.4e-06   shares u 0.000 v 1.000 w 0.000 phi 0.000
+     its law's residual from the second variation 2.01e-06
+  flap 4       15.5997938 /rev   Re/|lam| -5.55e-07   halves  4.1e-05  3.5e-05   shares u 0.000 v 0.000 w 1.000 phi 0.000
+     its law's residual from the second variation 1.85e-06
+
+[3] The same blade at 9 span points, the mesh along the span of the solid and the plate below.
+blade 0, speed 109.12 rad/s = 1 Omega_ref, kick 0.0001: rank 69 of 76 states, 640 instants, fit 3.34e-05
+  left out 6 below 16/rev, the least |Re|/|lam| among them 6.01e-02; the greatest kept 3.15e-07
+  the second variation: the defect of the split L = T - V - V_g 0.00e+00
+  flap 1        1.3160747 /rev   Re/|lam|  3.15e-07   halves  3.4e-07  4.3e-07   shares u 0.000 v 0.000 w 1.000 phi 0.000
+     its law's residual from the second variation 1.25e-06
+  lag 1         2.5708782 /rev   Re/|lam|  5.43e-08   halves  5.9e-08  4.3e-09   shares u 0.000 v 1.000 w 0.000 phi 0.000
+     its law's residual from the second variation 2.39e-07
+  flap 2        3.9114745 /rev   Re/|lam|  2.04e-07   halves  3.6e-08  2.1e-07   shares u 0.000 v 0.000 w 1.000 phi 0.000
+     its law's residual from the second variation 4.77e-07
+  flap 3        8.6616169 /rev   Re/|lam|  1.86e-07   halves  5.6e-05  3.7e-05   shares u 0.000 v 0.000 w 1.000 phi 0.000
+     its law's residual from the second variation 1.51e-06
+  torsion 1     9.7224018 /rev   Re/|lam|  3.64e-08   halves  1.8e-06  4.2e-07   shares u 0.000 v 0.000 w 0.000 phi 1.000
+     its law's residual from the second variation 1.10e-07
+  lag 2        15.4787823 /rev   Re/|lam| -2.69e-07   halves  6.6e-06  4.3e-07   shares u 0.000 v 1.000 w 0.000 phi 0.000
+     its law's residual from the second variation 5.39e-07
+  flap 4       15.6454839 /rev   Re/|lam|  6.22e-08   halves  1.7e-05  6.7e-06   shares u 0.000 v 0.000 w 1.000 phi 0.000
+     its law's residual from the second variation 2.22e-07
+
+[4] The same blade on the written laws and finite elements, 33 span points.
+blade 0, speed 109.12 rad/s = 1 Omega_ref, kick 0.0001: rank 68 of 256 states, 640 instants, fit 4.50e-04
+  left out 5 below 16/rev, the least |Re|/|lam| among them 7.47e-03; the greatest kept 1.12e-05
+  the second variation: the defect of the split L = T - V - V_g 0.00e+00
+  flap 1        1.3160615 /rev   Re/|lam| -1.99e-07   halves  5.0e-09  1.6e-07   shares u 0.000 v 0.000 w 1.000 phi 0.000
+     its law's residual from the second variation 1.01e-06
+  lag 1         2.5713958 /rev   Re/|lam|  9.82e-08   halves  4.8e-06  3.0e-07   shares u 0.000 v 1.000 w 0.000 phi 0.000
+     its law's residual from the second variation 4.50e-07
+  flap 2        3.9109095 /rev   Re/|lam|  1.53e-07   halves  8.7e-08  7.7e-08   shares u 0.000 v 0.000 w 1.000 phi 0.000
+     its law's residual from the second variation 3.16e-07
+  flap 3        8.6571562 /rev   Re/|lam| -3.51e-07   halves  1.1e-06  2.8e-07   shares u 0.000 v 0.000 w 1.000 phi 0.000
+     its law's residual from the second variation 7.97e-07
+  torsion 1     9.6549610 /rev   Re/|lam|  5.11e-08   halves  2.9e-06  2.8e-06   shares u 0.000 v 0.000 w 0.000 phi 1.000
+     its law's residual from the second variation 5.72e-07
+  lag 2        15.5904678 /rev   Re/|lam|  1.12e-05   halves  1.7e-04  2.3e-03   shares u 0.000 v 1.000 w 0.000 phi 0.000
+     its law's residual from the second variation 3.82e-05
+  flap 4       15.6066767 /rev   Re/|lam| -7.16e-07   halves  7.8e-06  5.1e-04   shares u 0.000 v 0.042 w 0.958 phi 0.000
+     its law's residual from the second variation 9.29e-05
+
+[5] A solid blade of the same planform and section, generated, isogeometric, 9 span points, 2 chord cells and one
+    thickness cell, without lift (the plate's setup of [6] with blade_0 = solid).
+blade 0, speed 109.12 rad/s = 1 Omega_ref, kick 0.0001: rank 101 of 648 states, 640 instants, fit 7.62e-03
+  left out 18 below 16/rev, the least |Re|/|lam| among them 1.05e-03; the greatest kept 3.40e-05
+  the second variation: the defect of the split L = T - V - V_g 0.00e+00
+  flap 1        1.3331752 /rev   Re/|lam| -9.34e-08   halves  2.2e-07  3.8e-07   shares u 0.000 v 0.000 w 1.000
+     its law's residual from the second variation 8.08e-07
+  lag 1         2.5885478 /rev   Re/|lam| -1.69e-05   halves  1.5e-06  3.5e-07   shares u 0.004 v 0.996 w 0.000
+     its law's residual from the second variation 3.39e-05
+  flap 2        4.1544292 /rev   Re/|lam|  1.40e-07   halves  2.4e-06  4.3e-07   shares u 0.001 v 0.000 w 0.999
+     its law's residual from the second variation 7.35e-07
+  flap 3       10.0468606 /rev   Re/|lam|  4.70e-06   halves  9.2e-04  1.7e-03   shares u 0.000 v 0.028 w 0.972
+     its law's residual from the second variation 6.68e-05
+  flap 4       10.7353662 /rev   Re/|lam|  7.04e-08   halves  1.0e-05  1.4e-06   shares u 0.003 v 0.000 w 0.997
+     its law's residual from the second variation 3.16e-06
+  lag 2        15.3392931 /rev   Re/|lam|  3.40e-05   halves  6.1e-05  9.5e-05   shares u 0.026 v 0.974 w 0.000
+     its law's residual from the second variation 7.20e-05
+
+[6] A plate blade, generated, isogeometric, 9 span points and 2 chord cells, without lift (the rotor service's run
+    20261130-095915-787a67 of the closure's smoke tests with gravity 0, no lift and the ringing above), on the build
+    linked at 19:54, before plates were refused. The lag modes' laws close, but the flap modes' miss by 3.6e-4 to
+    4.1e-3, a miss that grows with the frequency and does not move with the fit's rank. A plate's strain energy reads
+    w_xy, its derivative along the span and the chord, which its solution does not store at the nodes, and
+    jet_slots gives such a component no slot, so that the second variation lost the bending energy's twisting term,
+    D (1 - nu) w_xy^2. Rebuilt from each mode's w_x at the nodes, that term accounts for 97 per cent of the first
+    flap mode's miss and for the others' within 0.4 per cent (check_plate_twisting.py). This commit's build refuses
+    a plate with shares, at the setup.
+blade 0, speed 109.12 rad/s = 1 Omega_ref, kick 0.0001: rank 98 of 290 states, 640 instants, fit 9.11e-03
+  left out 18 below 16/rev, the least |Re|/|lam| among them 4.45e-03; the greatest kept 6.49e-06
+  the second variation: the defect of the split L = T - V - V_g 0.00e+00
+  flap 1        1.3199673 /rev   Re/|lam| -3.67e-06   halves  8.3e-06  9.0e-06   shares u 0.000 v 0.000 w 1.000
+     its law's residual from the second variation 3.62e-04
+  lag 1         2.5657488 /rev   Re/|lam|  2.44e-07   halves  9.0e-07  1.4e-06   shares u 0.003 v 0.997 w 0.000
+     its law's residual from the second variation 7.19e-07
+  flap 2        3.9291628 /rev   Re/|lam|  2.09e-07   halves  5.2e-07  4.7e-08   shares u 0.000 v 0.000 w 1.000
+     its law's residual from the second variation 7.88e-04
+  flap 3        8.7145417 /rev   Re/|lam| -6.49e-06   halves  2.0e-05  4.0e-05   shares u 0.000 v 0.000 w 1.000
+     its law's residual from the second variation 2.08e-03
+  lag 2        15.1515044 /rev   Re/|lam| -2.71e-08   halves  1.0e-05  9.3e-06   shares u 0.025 v 0.975 w 0.000
+     its law's residual from the second variation 5.08e-07
+  flap 4       15.7635152 /rev   Re/|lam| -6.47e-07   halves  5.2e-05  1.4e-05   shares u 0.000 v 0.000 w 1.000
+     its law's residual from the second variation 4.14e-03
+    ---- the fit at three cuts of its singular values, 1e-10 the default: its rank and the flap modes' residuals
+    cut 1e-08, rank 43: 1.3200 /rev 3.483e-04;  3.9292 /rev 7.886e-04;  8.7146 /rev 2.088e-03;  15.7635 /rev 4.144e-03
+    cut 1e-10, rank 98: 1.3200 /rev 3.617e-04;  3.9292 /rev 7.884e-04;  8.7145 /rev 2.080e-03;  15.7635 /rev 4.145e-03
+    cut 1e-12, rank 220: 1.3200 /rev 3.488e-04;  3.9292 /rev 7.884e-04;  8.7146 /rev 2.087e-03;  15.7635 /rev 4.143e-03
+    ---- check_plate_twisting.py
+E 7e+10 Pa, nu 0.3, h 0.02 m, D 51282.1 N m; 256 nodes, in 64 fours across a chord cell
+  flap 1        1.3200 /rev   the twisting term over k 3.491e-04   the law's residual 3.617e-04
+  lag 1         2.5657 /rev   the twisting term over k 2.033e-13   the law's residual 7.186e-07
+  flap 2        3.9292 /rev   the twisting term over k 7.878e-04   the law's residual 7.884e-04
+  flap 3        8.7145 /rev   the twisting term over k 2.088e-03   the law's residual 2.080e-03
+  lag 2        15.1515 /rev   the twisting term over k 7.204e-12   the law's residual 5.084e-07
+  flap 4       15.7635 /rev   the twisting term over k 4.140e-03   the law's residual 4.145e-03
+    ---- this commit's build
+    ERROR STOP rotorcraft_dynamics: shares divides the stiffness of a beam's or a solid's modes; a plate's strain energy reads w_xy, its derivative along the span and the chord, which its solution does not store at the nodes (multibody_dynamics, second_variation)
+
+[7] The regression with shares = no: the build before the second variation (commit 1bdfaf0's) against the build
+    linked at 20:24, whose code with shares = no is this commit's; the logs without their timing lines, and the
+    records key by key.
+    plate_gen: 205 lines of the log, 0 differing; 66 records, differing only in record 0 (setup) adds ['shares']
+    beam_written: 395 lines of the log, 0 differing; 130 records, differing only in record 0 (setup) adds ['shares']
+    plate_written: 1128 lines of the log, 0 differing; 130 records, differing only in record 0 (setup) adds ['shares']
+    solid_gen: 566 lines of the log, 0 differing; 66 records, differing only in record 0 (setup) adds ['shares']
+    The setups are the rotor service's runs 20261130-095915-787a67, -100005-20645e and -100416-886361 of the
+    closure's smoke tests, and 787a67 with a solid blade and no lift. The triple pendulum gives the same 2217 lines
+    on both builds, and blade_on_hub the same 463 lines but for its timing line.

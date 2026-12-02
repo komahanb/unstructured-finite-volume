@@ -140,6 +140,7 @@ where `setup.txt` states the same setup, an entry a line,
 | design | `smoothness` | to optimize, the largest difference of adjacent strips of the same blade | 1 mm |
 | output | `monitors` | the monitored quantities of each scenario: the shaft's torque, power and force, the airframe's force, the drivers' power, the defects of the principle of virtual work, and each pitch link's and servo's force, each with its least and greatest over the instants and its mean | `yes` |
 | output | `lagrangian` | the statement of each scenario, its Lagrangian L or its residual R on each manifold in turn, written as a formula, one equation a line, to `rotor_lagrangian.txt` | `no` |
+| output | `shares` | with `kick` above 0, each beam's and solid's ringing record also writes the second variation of each term of its Lagrangian, its kinetic, potential and gravitational energies, at the nodes of the first instant, and its jet at those nodes at every instant, from which the stiffness of each mode divides among the terms; about 24 MB more a blade and a scenario at 33 span points and 641 instants | `no` |
 | output | `meshes` | the directory of the bodies' surface meshes; none, no drawing | none |
 | output | `every` | the stride of the instants drawn | 10 |
 
@@ -181,6 +182,23 @@ law of motion relates the three, so that a least-squares fit of
 the accelerations on the stored values and their rates gives the law
 about the equilibrium, and its eigenvalues the natural frequencies,
 whatever the step of the march: the fan plot of the benchmarks.
+
+With `shares = yes` the record also writes the second variation of
+each term of the blade's Lagrangian, L = T - V - V_g, at the nodes of
+the first instant (multibody_dynamics, `second_variation`): the rows
+of the jet the terms read, named by their field and orders (`w_xt` the
+rate of `w_x`), the nodes' places and weights, the pairs of rows in
+which some node's Hessian is not zero, each term's Hessian in them at the
+equilibrium and at rest, and the blade's jet at those nodes in each
+row of its places at every instant. A mode is a sum of the centred
+instants, so that its jet at the nodes is the same sum of theirs, and
+its stiffness divides among the terms, signed, the kinetic energy's
+share the softening of the spin and the moment of the propeller
+(fan_reference/extract_natural_frequencies.py, term_shares.py). A
+plate is refused: its strain energy reads w_xy, its derivative along
+the span and the chord, which its solution does not store at the
+nodes, so that the twisting term would be lost from its stiffness
+(fan_reference/term_shares_checks.txt).
 
 The design's iterates and the solver's lines remain in the program's
 log. From the records of the scene, the bodies, the joints and the

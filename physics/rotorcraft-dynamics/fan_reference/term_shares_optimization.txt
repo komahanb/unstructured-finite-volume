@@ -1,0 +1,119 @@
+The optimization that found the optimized blade of term_shares.json: its setup, the first and last iterates' J (the
+blade's mass integrated over the one revolution, kg s), the line of its conditions of optimality and its final report, verbatim
+from its log. The setup is the rotor service's run 20261128-124449-e82682 with kick = 0 added; the build is commit
+1bdfaf0's, run in the scratchpad on 2026-12-01 in 2342 s. Then the stress lines of the two ringing runs of
+term_shares.json, verbatim from their logs.
+
+[setup]
+blade_0 = beam
+method_0 = isogeometric
+degree_0 = 0
+blade_90 = rigid
+method_90 = finite_element
+degree_90 = 0
+blade_180 = rigid
+method_180 = finite_element
+degree_180 = 0
+blade_270 = rigid
+method_270 = finite_element
+degree_270 = 0
+laws = generated
+span_points = 33
+chord_cells = 2
+thickness_cells = 1
+thickness = 0.02
+speed = 109.12
+rod_rate = 0.25
+collective = no
+longitudinal = no
+lateral = no
+custom = yes
+rod_amplitude = 0.0, 0.0, 0.0
+intervals = bdf 2 1 12
+start = lower_orders
+blocks = steps
+density = 2500.0
+modulus = 70000000000.0
+poisson = 0.3
+newton_tolerance = 1e-13
+newton_chord = yes
+newton_chord_across = yes
+newton_chord_halving = yes
+newton_order = 1
+newton_explicit = yes
+continued = yes
+extrapolation = history
+extrapolation_of_space = copy
+equilibrated = flexible
+singular_tolerance = 2.220446049250313e-16
+block_triangular = no
+nested_dissection = no
+gmres_restart = 60
+gmres_tolerance = 1e-10
+yield = 350000000.0
+ks_bound = 0.1
+lift_coefficient = 0.0
+ks_weight = 100.0
+strips = 32
+chord_strips = 1
+each_blade = no
+study = optimization
+least_thickness = 0.01
+greatest_thickness = 0.03
+smoothness = 0.001
+chords = no
+design_iterations = 200
+least_chord = 0.06
+greatest_chord = 0.121
+chord_smoothness = 0.01
+monitors = no
+lagrangian = no
+jacobian_pattern = no
+meshes = 
+every = 10
+kick = 0.0
+
+[log]
+design iterate 1  J =   5.4344485822177468E-01  c =  -1.0000
+design iterate 105  J =   3.4026141254492170E-01  c =  -9.16
+operation_lagrangian: the design iteration met the conditions of Karush, Kuhn and Tucker at its iterate 105: |dJ/ds + A^T mu| is  2.355E-10 against the tolerance  4.803E-10, the largest violation  8.500E-17, the least mu_k |A_k|  0.000E+00, the largest |mu_k c_k|  1.011E-15 against the tolerance of J  1.000E-10
+the rotor, beam, rigid, rigid, rigid blades, custom, 13 instants, the optimized design:
+   angle   bodies' energy   hub eps3 - sin(w t/2)    the tip of the blade at 0: u, v, w, phi
+     0.0  4.04046997E+05     0.000E+00   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21067E-09
+    30.0  4.02669003E+05     0.000E+00   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21100E-09
+    60.0  4.02295567E+05     8.327E-16   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21190E-09
+    90.0  4.02178751E+05     0.000E+00   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21329E-09
+   120.0  4.02127036E+05    -1.110E-16   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21466E-09
+   150.0  4.02091294E+05     0.000E+00   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21564E-09
+   180.0  4.02059309E+05     0.000E+00   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21599E-09
+   210.0  4.02028205E+05     0.000E+00   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21564E-09
+   240.0  4.01997361E+05     0.000E+00   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21465E-09
+   270.0  4.01966660E+05     3.109E-15   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21331E-09
+   300.0  4.01936090E+05     2.109E-15   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21196E-09
+   330.0  4.01905651E+05     0.000E+00   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21097E-09
+   360.0  4.01875346E+05     0.000E+00   6.11282E-04  -3.61043E-06  -6.74736E-04  -6.21061E-09
+   the blades' mass over the revolutions, kg s       3.4026141254492170E-01
+   the smooth maximum of their failure index        9.9999999999999323E-01
+   the largest failure index at the nodes           1.0279597639462610E+00
+   the thickness found, strip by strip, then with chords the chord, and the multiplier of the stress
+  1.91611212E-02  1.85346489E-02  1.79884483E-02  1.74630601E-02  1.69231157E-02  1.63855490E-02  1.58429372E-02  1.52989320E-02
+  1.47534796E-02  1.42077233E-02  1.36617049E-02  1.31151517E-02  1.25682047E-02  1.20211404E-02  1.14753109E-02  1.09355055E-02
+  1.03804345E-02  1.00000000E-02  1.00000000E-02  1.00000000E-02  1.00000000E-02  1.00000000E-02  1.00000000E-02  1.00000000E-02
+  1.00000000E-02  1.00000000E-02  1.00000000E-02  1.00000000E-02  1.00000000E-02  1.00000000E-02  1.00000000E-02  1.00000000E-02
+   mu_ks   1.4940160511293168E-01
+   the pitch of each cap over the instants, in degrees: the least, the mean and the greatest
+   cap_0     -7.834952653E-07  -3.616132002E-07   0.000000000E+00
+   cap_90    -7.834952362E-07  -3.616131868E-07   3.680831949E-15
+   cap_180   -7.834952466E-07  -3.616131990E-07   9.600752084E-15
+   cap_270   -7.834952800E-07  -3.616132045E-07   0.000000000E+00
+   the greatest von Mises stress of the blade at 0, Pa   3.54859227E+07 at    150.00 degrees
+
+[the ringing of the initial blade]
+   the smooth maximum of their failure index        3.8398582779462809E-01
+   the largest failure index at the nodes           4.1884112377771887E-01
+   the greatest von Mises stress of the blade at 0, Pa   5.66281940E+07 at    121.50 degrees
+
+[the ringing of the optimized blade]
+   the smooth maximum of their failure index        1.5302571474171850E-01
+   the largest failure index at the nodes           1.6152099131560185E-01
+   the greatest von Mises stress of the blade at 0, Pa   3.51659649E+07 at    559.12 degrees

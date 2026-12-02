@@ -626,7 +626,8 @@ program rotorcraft_dynamics
   use shelf                 , only : body_mesh
   use elastic_hypotheses    , only : elastic_hypothesis
   use multibody_dynamics, only : rigid_body, mechanism, body_table, surface, spherical, revolute, &
-       &                         cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors
+       &                         cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors, &
+       &                         term_variation
   use rotorcraft_monitors, only : monitored, rotor_monitors
   use view_bdf_loader   , only : bdf_surface
   use view_residual     , only : formula, tree
@@ -673,6 +674,7 @@ program rotorcraft_dynamics
   real(dp), allocatable :: given(:,:)
   integer            :: revolutions, every, span_points, strips, degrees(4), chord_cells, thickness_cells
   logical            :: sensitivities, optimize, lagrangian, pattern, each_blade, monitors, generated, chords
+  logical            :: shares
 
   ! the drivers: the hub's rate, the push rods' rate over it and the
   ! amplitudes of the custom scenario; the material of the blades
@@ -956,6 +958,14 @@ program rotorcraft_dynamics
        &of the jacobian of each scenario, a record: the laws and the unknowns each reads along the fields, and &
        &the entries of the linearization of the second block of the march (the first where it is the only &
        &one), each column with its unknown and its manifold')
+  call setup % declare('shares', 'output', 'no', [character(len=3) :: 'no', 'yes'], 'yes: with kick above 0, &
+       &each beam''s and solid''s ringing record also writes the second variation of each term of its Lagrangian, &
+       &its kinetic, potential and gravitational energies, at the nodes of the first instant (multibody_dynamics, &
+       &second_variation) and its jet at those nodes at every instant, from which the stiffness of each of its &
+       &modes is divided among the terms (extract_natural_frequencies.py); about 24 MB more a blade and a scenario &
+       &at 33 span points and 641 instants. A plate''s strain energy reads w_xy, its derivative along the span and &
+       &the chord, which its solution does not store at the nodes, and a plate is refused', &
+       & applies=any_blade('beam|solid'))
   call setup % declare('meshes', 'output', '', 'the directory of the bodies'' surface meshes, the case''s &
        &data/mesh; none, no drawing')
   call setup % declare('every', 'output', 10, 'the stride of the instants drawn', low=1)
@@ -1006,6 +1016,7 @@ program rotorcraft_dynamics
   monitors        = setup % word('monitors') == 'yes'
   lagrangian      = setup % word('lagrangian') == 'yes'
   pattern         = setup % word('jacobian_pattern') == 'yes'
+  shares          = setup % word('shares') == 'yes'
   meshes          = setup % word('meshes')
   every           = setup % whole('every')
 
@@ -1035,6 +1046,10 @@ program rotorcraft_dynamics
   if (.not. tip > root) error stop 'rotorcraft_dynamics: the tip lies beyond the root; tip > root'
   gravity       = setup % number('gravity')
   perturbation  = setup % number('kick')
+  if (shares .and. perturbation > 0.0_dp .and. any(blades == 'plate')) error stop 'rotorcraft_dynamics: shares &
+       &divides the stiffness of a beam''s or a solid''s modes; a plate''s strain energy reads w_xy, its derivative &
+       &along the span and the chord, which its solution does not store at the nodes (multibody_dynamics, &
+       &second_variation)'
 
   ! the march's intervals, each after the one before it, and its start;
   ! revolutions counts the revolutions of them all
@@ -2279,7 +2294,7 @@ contains
     do s = 1, nf
        if (blade_element) call loads_record(s, loads(s), solutions(1 + s), name, design)
        call stress_record(s, sections(s), solutions(1 + s), name, design)
-       if (perturbation > 0.0_dp) call ringing_record(s, solutions(1 + s), name, design)
+       if (perturbation > 0.0_dp) call ringing_record(rotor, s, solutions(1 + s), name, design)
     end do
 
     ! The monitored quantities (rotorcraft_monitors), fields of the
@@ -3053,10 +3068,25 @@ contains
   ! scenario. At each instant after the first the blade's law of motion
   ! holds among the three, so that they are the data from which its
   ! natural frequencies about its equilibrium are read.
+  !
+  ! With shares, the record also writes the second variation of each
+  ! term of the blade's Lagrangian at the nodes of the first instant
+  ! (multibody_dynamics, second_variation): the terms, the rows of the
+  ! jet the terms read named by their field and orders (w_xt the rate of
+  ! w_x), the places and the weights of the nodes, the pairs of rows a
+  ! <= b in which some node's Hessian is not zero, numbered from one,
+  ! and each term's Hessian in those pairs at each node, at the equilibrium
+  ! and at rest, a list over the pairs of the values at the nodes; and
+  ! the blade's jet at those nodes in each row of its places at every
+  ! instant, a list over the instants. Each mode is a sum of the centred
+  ! instants, so that its jet at the nodes is the same sum of theirs,
+  ! and its stiffness divides among the terms
+  ! (extract_natural_frequencies.py).
   !===================================================================!
 
-  subroutine ringing_record(s, solution, name, design)
+  subroutine ringing_record(rotor, s, solution, name, design)
 
+    type(mechanism)     , intent(in) :: rotor
     integer             , intent(in) :: s
     type(discrete_field), intent(in) :: solution
     character(len=*)    , intent(in) :: name
@@ -3064,9 +3094,14 @@ contains
 
     character(len=4), parameter :: suffix(4) = ['u   ', 'v   ', 'w   ', 'phi ']
     character(len=3), parameter :: rate(0:2) = ['   ', '_t ', '_tt']
+    character(len=1), parameter :: along(3) = ['x', 'y', 'z']
     character(len=:), allocatable :: blade
-    real(dp), allocatable :: points(:,:), at(:,:)
-    integer :: k, body, nf_, j, c, f, slot, degree, o, i
+    character(len=16), allocatable :: labels(:)
+    type(term_variation) :: variation
+    real(dp), allocatable :: points(:,:), at(:,:), nodes(:,:), hessian(:,:)
+    integer , allocatable :: node_of(:,:), pair(:,:)
+    logical , allocatable :: nonzero(:,:)
+    integer :: k, body, nf_, j, c, f, slot, degree, o, i, part, a, b, m, nh, nn
 
     if (this_image() /= 1) return
     k     = flexible(s)
@@ -3124,6 +3159,71 @@ contains
           call ring % put(trim(suffix(j)) // trim(rate(o)), at)
        end do
     end do
+    if (shares) then
+       part = 0
+       do j = 1, size(rotor % parts)
+          if (rotor % parts(j) % body % name == blade) part = j
+       end do
+       call node_places(s, solution, nodes, node_of)
+       variation = rotor % second_variation(part, at=solution, nodes=node_of(:, 1))
+       nh = size(variation % rows)
+       nn = size(node_of, 1)
+       allocate(labels(nh))
+       do a = 1, nh
+          labels(a) = trim(suffix(variation % unknowns(a)))
+          if (all(variation % orders(:, a) == 0)) cycle
+          labels(a) = trim(labels(a)) // '_'
+          do j = 2, size(variation % orders, 1)
+             labels(a) = trim(labels(a)) // repeat(along(j - 1), variation % orders(j, a))
+          end do
+          labels(a) = trim(labels(a)) // repeat('t', variation % orders(1, a))
+       end do
+       call ring % put('variation_terms', variation % terms)
+       call ring % put('variation_rows', labels)
+       call ring % put('variation_defect', variation % defect)
+       call ring % put('variation_places', nodes)
+       call ring % put('variation_weights', solution % node_face_weight(node_of(:, 1)))
+       ! the pairs of rows in which some node's Hessian is not zero
+       allocate(nonzero(nh, nh), source=.false.)
+       do b = 1, nh
+          do a = 1, b
+             nonzero(a, b) = any(variation % at_equilibrium(:, :, a, b) /= 0.0_dp) &
+                  &          .or. any(variation % at_rest(:, :, a, b) /= 0.0_dp)
+          end do
+       end do
+       allocate(pair(2, count(nonzero)))
+       m = 0
+       do b = 1, nh
+          do a = 1, b
+             if (.not. nonzero(a, b)) cycle
+             m = m + 1
+             pair(:, m) = [a, b]
+          end do
+       end do
+       call ring % put('variation_first', pair(1, :))
+       call ring % put('variation_second', pair(2, :))
+       allocate(hessian(nn, size(pair, 2)))
+       do i = 1, size(variation % terms)
+          do m = 1, size(pair, 2)
+             hessian(:, m) = variation % at_equilibrium(i, :, pair(1, m), pair(2, m))
+          end do
+          call ring % put('equilibrium_' // trim(variation % terms(i)), hessian)
+          do m = 1, size(pair, 2)
+             hessian(:, m) = variation % at_rest(i, :, pair(1, m), pair(2, m))
+          end do
+          call ring % put('rest_' // trim(variation % terms(i)), hessian)
+       end do
+       ! the jet at the nodes in each row of the places, at every instant
+       deallocate(at)
+       allocate(at(nn, num_instants))
+       do a = 1, nh
+          if (variation % orders(1, a) /= 0) cycle
+          do i = 1, num_instants
+             at(:, i) = solution % node_jet(variation % rows(a), node_of(:, i), 1)
+          end do
+          call ring % put('node_jets_' // trim(labels(a)), at)
+       end do
+    end if
     call ring % send()
 
   end subroutine ringing_record

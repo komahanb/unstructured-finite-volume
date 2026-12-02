@@ -8,7 +8,19 @@ its eigenvalues are those of the blade's semi-discrete law about its equilibrium
 step of the march. Each mode is named by the field that bears most of its kinetic energy: u axial,
 v lag, w flap, phi torsion.
 
+A run with shares = yes also records the second variation of each term of the blade's Lagrangian,
+L = T - V - V_g, at the nodes of the first instant (multibody_dynamics, second_variation), and the
+blade's jet at those nodes at every instant. A mode is a sum of the centred instants, so its jet at
+the nodes is the same sum of theirs, exactly; its stiffness k = q^H K q, K the block of the places in
+-L, then divides among the terms, the state (at rest, and the change by the deformation, the
+prestress) and the pairs of rows of the jet (stiffness). Each share is signed: the kinetic energy's
+block of the places is the softening of the spin and the moment of the propeller. By Hellmann and
+Feynman the shares are also the ratios of the frequency's derivatives in a factor on each term. The
+residual of the mode's law, |q^H (lam^2 M + lam G + K) q| / |k| from the second variation alone,
+checks the record against the fit.
+
     python3 -I extract_natural_frequencies.py rotorcraft_ringing.jsonl [--cut 1e-10] [--json out.json]
+        [--shares 6]
 """
 import argparse
 import gzip
@@ -34,9 +46,82 @@ def ringing(path):
     return out
 
 
-def modes(rec, cut=1e-10, first=1, last=None):
+def position_of(label):
+    """The row of the places a row of the second variation is the rate of, and whether it is a rate:
+    w_xt the rate of w_x, w_t of w."""
+    field, _, orders = label.partition('_')
+    if 't' not in orders:
+        return label, False
+    orders = orders.replace('t', '', 1)
+    return (field + '_' + orders if orders else field), True
+
+
+def variation(rec):
+    """The second variation of the terms of the blade's Lagrangian at the nodes of the first instant, as
+    the ringing record writes it with shares (rotorcraft_dynamics, ringing_record): the rows of the jet,
+    the terms, the nodes' weights, the pairs of rows (numbered from zero here), each term's Hessian in
+    them at the equilibrium and at rest, pairs x nodes, the blade's jet at the nodes in each row of the
+    places at every instant, instants x nodes, and the defect of the split; None without shares."""
+    if 'variation_rows' not in rec:
+        return None
+    terms = rec['variation_terms']
+    return {'rows': rec['variation_rows'], 'terms': terms,
+            'weights': np.array(rec['variation_weights'], dtype=float),
+            'pairs': np.array([rec['variation_first'], rec['variation_second']], dtype=int).T - 1,
+            'equilibrium': {t: np.array(rec['equilibrium_' + t], dtype=float) for t in terms},
+            'rest': {t: np.array(rec['rest_' + t], dtype=float) for t in terms},
+            'jets': {r: np.array(rec['node_jets_' + r], dtype=float) for r in rec['variation_rows']
+                     if not position_of(r)[1]},
+            'defect': rec.get('variation_defect')}
+
+
+# the sign of each term in the stiffness, the block of the places in -L, L = T - V - V_g
+SIGN = {'kinetic': -1.0, 'potential': 1.0, 'gravitational': 1.0}
+
+
+def stiffness(var, lam, c, sl):
+    """Each mode's stiffness k = q^H K q divided among the terms, the state and the pairs of rows, and
+    the residual of its law, |q^H (lam^2 M + lam G + K) q| / |k|, from the second variation alone: the
+    modes q = (x - mean)^T c of the centred instants sl, so that their jets at the nodes are the same
+    sums of the nodes' jets, a rate's row reading lam times its place's. M is the kinetic energy's block
+    of the rates, N its block of the rates by the places, G = N - N^T. A share is keyed term|state|a|b,
+    the state rest or deformation, the pair of rows a, b counted in both orders."""
+    w = var['weights']
+    jets = {r: (J[sl] - J[sl].mean(0)).T @ c for r, J in var['jets'].items()}      # nodes x modes
+    rows = [position_of(r) for r in var['rows']]
+    out = []
+    for n in range(c.shape[1]):
+        z = [jets[place][:, n] for place, _ in rows]
+        k, m, nq, nqt = 0.0, 0.0, 0.0j, 0.0j
+        parts = {}
+        for j, (a, b) in enumerate(var['pairs']):
+            rate_a, rate_b = rows[a][1], rows[b][1]
+            form = w * np.abs(z[a]) ** 2 if a == b else w * 2.0 * np.real(np.conj(z[a]) * z[b])
+            for t in var['terms']:
+                he, hr = var['equilibrium'][t][j], var['rest'][t][j]
+                if not (rate_a or rate_b):
+                    for state, h in (('rest', hr), ('deformation', he - hr)):
+                        value = SIGN[t] * float(form @ h)
+                        if value != 0.0:
+                            key = '%s|%s|%s|%s' % (t, state, var['rows'][a], var['rows'][b])
+                            parts[key] = parts.get(key, 0.0) + value
+                    k += SIGN[t] * float(form @ he)
+                elif rate_a and rate_b:
+                    m += float(form @ he)
+                else:
+                    v, p = (a, b) if rate_a else (b, a)
+                    nq += np.sum(w * he * np.conj(z[v]) * z[p])
+                    nqt += np.sum(w * he * np.conj(z[p]) * z[v])
+        residual = lam[n] ** 2 * m + lam[n] * (nq - nqt) + k
+        out.append({'k': k, 'm': m, 'residual': float(abs(residual) / abs(k)) if k else float('nan'),
+                    'shares': {key: value / k for key, value in sorted(parts.items(), key=lambda e: -abs(e[1]))}})
+    return out
+
+
+def modes(rec, cut=1e-10, first=1, last=None, shares=False):
     """The eigenvalues of the law about the equilibrium, read from the instants first..last-1, each with
-    its field's share of the kinetic energy; and the fit's measures."""
+    its field's share of the kinetic energy and, with shares where the record has the second variation,
+    the division of its stiffness among the terms (stiffness); and the fit's measures."""
     fields = [f for f in FIELDS if f in rec]
     q = np.hstack([np.array(rec[f], dtype=float) for f in fields])          # instants x (fields*points)
     qt = np.hstack([np.array(rec[f + '_t'], dtype=float) for f in fields])
@@ -67,6 +152,8 @@ def modes(rec, cut=1e-10, first=1, last=None):
     At = Ur.T @ Xt.T @ Wr / sr
     lam, y = np.linalg.eig(At)
     phi = (Ur @ y) / scale[:, None]                                          # modes in the stored values
+    var = variation(rec) if shares else None
+    stiff = stiffness(var, lam, Wr @ (y / sr[:, None]), sl) if var else None
     # the fit: the derivatives the projected law gives against those recorded, on the subspace
     fit = np.linalg.norm(Ur @ (At @ (Ur.T @ X.T)) - Xt.T) / np.linalg.norm(Xt.T)
     mass = {'u': rec['density'] * rec['chord'] * rec['thickness'], 'v': rec['density'] * rec['chord'] * rec['thickness'],
@@ -82,9 +169,14 @@ def modes(rec, cut=1e-10, first=1, last=None):
         out.append({'lambda': [lam[k].real, lam[k].imag], 'omega': lam[k].imag, 'f': lam[k].imag / OMEGA_REF,
                     'damping': -lam[k].real / abs(lam[k]), 'field': fields[int(np.argmax(share))],
                     'share': {fields[j]: float(share[j]) for j in range(len(fields))}})
+        if stiff:
+            out[-1]['stiffness'] = stiff[k]
     out.sort(key=lambda m: m['omega'])
-    return out, {'rank': r, 'states': X.shape[1], 'instants': X.shape[0], 'fit': float(fit),
-                 'singular': [float(v) for v in s[:r][[0, -1]]] if r else []}
+    info = {'rank': r, 'states': X.shape[1], 'instants': X.shape[0], 'fit': float(fit),
+            'singular': [float(v) for v in s[:r][[0, -1]]] if r else []}
+    if var:
+        info['split_defect'] = var['defect']
+    return out, info
 
 
 def named(ms, top=16.0, tol=1e-3):
@@ -111,7 +203,7 @@ def results(path, cut=1e-10, top=16.0, tol=1e-3):
     the instants and from the second half alone."""
     out = []
     for rec in ringing(path):
-        ms, info = modes(rec, cut)
+        ms, info = modes(rec, cut, shares=True)
         half = len(rec['instants']) // 2
         ms1, _ = modes(rec, cut, 1, half)
         ms2, _ = modes(rec, cut, half, None)
@@ -134,6 +226,7 @@ def main():
     ap.add_argument('--top', type=float, default=16.0)
     ap.add_argument('--tol', type=float, default=1e-3)
     ap.add_argument('--json')
+    ap.add_argument('--shares', type=int, default=0, help='print the largest shares of each mode\'s stiffness')
     a = ap.parse_args()
     out = results(a.path, a.cut, a.top, a.tol)
     for r in out:
@@ -144,10 +237,18 @@ def main():
         print('  left out %d below %g/rev, the least |Re|/|lam| among them %.2e; the greatest kept %.2e'
               % (r['left_out'], a.top, r['least_left_out'] if r['left_out'] else float('nan'),
                  max(abs(m['damping']) for m in ns) if ns else float('nan')))
+        if 'split_defect' in info:
+            print('  the second variation: the defect of the split L = T - V - V_g %.2e' % info['split_defect'])
         for m in ns:
             print('  %-10s %12.7f /rev   Re/|lam| %9.2e   halves %8.1e %8.1e   shares %s' % (
                 m['name'], m['f'], -m['damping'], m['halves'][0], m['halves'][1],
                 ' '.join('%s %.3f' % (k, v) for k, v in m['share'].items())))
+            if a.shares and 'stiffness' in m:
+                st = m['stiffness']
+                print('     its law\'s residual from the second variation %.2e; the stiffness by term, state and rows:'
+                      % st['residual'])
+                for key, value in list(st['shares'].items())[:a.shares]:
+                    print('       %+8.4f  %s' % (value, key))
     if a.json:
         json.dump(out, open(a.json, 'w'), indent=1)
 

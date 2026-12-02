@@ -226,6 +226,18 @@
 ! design; its stress (stress, operation_elasticity) the von Mises
 ! function of each kind.
 !
+! THE SECOND VARIATION of an elastic part (second_variation): the
+! terms of its density, L = T - V - V_g, its kinetic energy, the
+! body's potential energy and its potential energy in gravity, are
+! formed apart beside L, and at nodes of any solution the Hessian of
+! each in the rows of the part's jet, its places and their rates, at
+! the equilibrium and at rest. Contracted with a mode's jet at the
+! nodes, the block of the places in -L gives the mode's stiffness
+! divided among the terms; the block of the rates, its kinetic energy.
+! A term that reads a component the solution does not store at the
+! nodes, as a plate's strain energy reads w_xy, is refused rather than
+! lost from the Hessian.
+!
 ! A TABLE OF BODIES is read from a file of one body a line, a line
 ! that begins with # aside: the name, the name of a surface mesh, the
 ! mass, the centre of mass, the inertia about it in the order xx xy xz
@@ -252,9 +264,9 @@ module multibody_dynamics
   use relation_binary     , only : ragged
   use operation_manifold  , only : continuous_manifold, discrete_manifold, interval
   use operation_placement , only : placement
-  use operation_field     , only : continuous_field, discrete_field, integral, sin, cos, sqrt, &
+  use operation_field     , only : continuous_field, discrete_field, tuple_evaluation, integral, sin, cos, sqrt, &
        &                           operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_expression, only : expression, jet_form
+  use operation_expression, only : expression, jet_form, FIRST_COORDINATE
   use view_paraview_writer, only : paraview_writer, time_series
   use util_factorisation  , only : dense_factorisation
   use operation_elasticity, only : elastic_body, BODY_BEAM
@@ -267,6 +279,7 @@ module multibody_dynamics
   public :: rigid_body_lagrangian, elastic_body_lagrangian, joint_lagrangian
   public :: spherical, revolute, cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors
   public :: hinge_driver
+  public :: term_variation
 
   ! a body, and its number among the bodies of its mechanism: its
   ! coordinates, their velocities and accelerations in the order u1 u2
@@ -307,12 +320,35 @@ module multibody_dynamics
 
   ! an elastic part fixed to a body: the elastic body, its root and its
   ! axes - span, chord, thickness - in that body's reference axes, and
-  ! the body
+  ! the body; the time of its manifold; the terms of its Lagrangian
+  ! L = T - V - V_g, each a density on that manifold: its kinetic
+  ! energy T, the body's potential energy V (body % energy, its strain
+  ! energy less the work of the loads stated on it) and its potential
+  ! energy in gravity V_g; and L, the density its rows are the
+  ! stationarity of, formed as before and not from the terms
   type :: elastic_part
      type(elastic_body) :: body
      real(dp) :: root(3) = 0.0_dp, axes(3,3) = 0.0_dp
      type(rigid_body) :: base
+     type(continuous_field) :: t
+     type(continuous_field) :: kinetic, gravitational, lagrangian
   end type elastic_part
+
+  ! THE SECOND VARIATION of the terms of an elastic part's Lagrangian at
+  ! nodes of a solution (mechanism, second_variation): the terms' names;
+  ! the rows of the jet at the nodes that the terms read of the part's
+  ! unknowns, their places and their rates, each with its unknown's
+  ! number among the part's and its orders, in time first and then along
+  ! each of the body's coordinates; each term's Hessian in those rows at
+  ! each node, at the equilibrium and at rest; and the defect of the
+  ! split, the greatest |L - (T - V - V_g)| at the nodes over the
+  ! greatest |L|
+  type :: term_variation
+     character(len=16), allocatable :: terms(:)
+     integer          , allocatable :: rows(:), unknowns(:), orders(:,:)
+     real(dp)         , allocatable :: at_equilibrium(:,:,:,:), at_rest(:,:,:,:)
+     real(dp)                       :: defect = 0.0_dp
+  end type term_variation
 
   ! THE LAGRANGIAN OF A RIGID BODY: the rows of its coordinates, of
   ! their velocities, of their accelerations and of its norm's three
@@ -454,6 +490,7 @@ module multibody_dynamics
      procedure :: draw_with
      procedure :: draw_elastic_with
      procedure :: draw
+     procedure :: second_variation
      procedure, private, non_overridable :: joint_number
      procedure, private, non_overridable :: restate_velocities
      procedure, private, non_overridable :: record_owner
@@ -1179,7 +1216,7 @@ contains
     type(elastic_part) :: part
     type(mechanism) :: frame
     type(rigid_body) :: carrier
-    type(continuous_field) :: position(3), centre(3), p(3), rate, turning(3), body_rate(3), own(3), energy
+    type(continuous_field) :: position(3), centre(3), p(3), rate, turning(3), body_rate(3), own(3), energy, kinetic
     type(continuous_field) :: zero, inertia, coordinates(7), reactions(7), kinematics, rates, motion
     type(continuous_field) :: section(3,3), cosine, sine
     type(continuous_field) :: place(3), coordinate
@@ -1243,6 +1280,11 @@ contains
        do k = 1, 3
           rate   = frame % rate_of(p(k))
           energy = energy + 0.5_dp * (rate * rate)
+          if (k == 1) then
+             kinetic = 0.5_dp * (rate * rate)
+          else
+             kinetic = kinetic + 0.5_dp * (rate * rate)
+          end if
        end do
        allocate(unresolved(0))
        do k = 2, size(generated % region)
@@ -1250,6 +1292,9 @@ contains
           if (any([(body % coordinate(j) % coordinate == coordinate % coordinate, j = 1, size(body % coordinate))])) cycle
           unresolved = [unresolved, coordinate]
        end do
+       ! the terms, each integrated alone; the rows read energy
+       part % kinetic       = generated % integrate(kinetic, along=unresolved)
+       part % gravitational = generated % integrate(combination(-this % gravity, p), along=unresolved)
        energy = generated % integrate(energy, along=unresolved) - body % energy
     else
        ! its point and where the body moves it; the kinetic energy of the
@@ -1344,9 +1389,13 @@ contains
        end do
 
        ! less the strain energy, and the potential energy in gravity
+       part % kinetic       = energy
+       part % gravitational = body % mass * combination(-this % gravity, p)
        energy = energy - body % energy + body % mass * combination(this % gravity, p)
     end if
 
+    part % t          = frame % t
+    part % lagrangian = energy
     this % parts = [this % parts, part]
 
     ! its Lagrangian: the rows of its deformation, and its reactions in
@@ -1423,6 +1472,231 @@ contains
     end if
 
   end subroutine elastic
+
+  !===================================================================!
+  ! THE SECOND VARIATION of the terms of the n-th elastic part's
+  ! Lagrangian L = T - V - V_g (elastic_part) at nodes of a solution.
+  ! At each node, the Hessian of each term's density in the rows of the
+  ! solution's jet there that the terms read of the part's unknowns,
+  ! their places and their rates: at the equilibrium, the jet with the
+  ! part's rates and accelerations zero and its places as solved, and
+  ! at rest, every row of the part's jet zero. The rows of the other
+  ! unknowns, those of the body the part is fixed to or their
+  ! pullbacks, are as solved at both. The two Hessians differ by the
+  ! deformation; in the potential energy that difference is the
+  ! geometric stiffness of the prestress. Each row of a Hessian is the
+  ! gradient of the term's partial in one jet, read on the tuple as the
+  ! library reads a field there (prepared_on), so that a term's second
+  ! variation along a motion of the part, its jet z at the nodes, is
+  ! the sum over the nodes of the weight times z^T H z, and the
+  ! stiffness of a mode is the block of the places in -L, the kinetic
+  ! energy's with its sign reversed,
+  !
+  !      v = rotor % second_variation(n, at=solution, nodes=node_of(:, 1))
+  !      v % at_equilibrium(term, m, a, b)   the term's Hessian at nodes(m)
+  !                                          in the rows v % rows(a), (b)
+  !
+  ! Invalid input: a part the mechanism does not have, a solution that
+  ! does not store its jet at the nodes, a part whose unknowns are
+  ! differentiated along a coordinate its body does not have, a rule
+  ! that stores a component of a part's unknown the rows do not name,
+  ! or a term that reads a component the rule at the nodes does not
+  ! store: a derivative along several coordinates, as a plate's strain
+  ! energy reads w_xy, whose part of the Hessian would be lost.
+  !===================================================================!
+
+  function second_variation(this, n, at, nodes) result(v)
+
+    class(mechanism)    , intent(in) :: this
+    integer             , intent(in) :: n
+    type(discrete_field), intent(in) :: at
+    integer             , intent(in) :: nodes(:)
+    type(term_variation)             :: v
+
+    integer, parameter :: num_terms = 3
+    type(expression)                    :: rule
+    type(continuous_field)              :: terms(num_terms), jet, partial
+    type(continuous_field), allocatable :: along(:)
+    type(tuple_evaluation)              :: whole(0:num_terms), leaf
+    type(tuple_evaluation), allocatable :: first(:,:)
+    logical , allocatable :: read(:,:), chosen(:)
+    integer , allocatable :: rows(:), unknowns(:), orders(:,:), components(:), coordinates(:), at_row(:)
+    integer , allocatable :: row_orders(:)
+    real(dp), allocatable :: design(:), position(:), tuple(:), equilibrium(:), rest(:), derivatives(:)
+    real(dp)              :: value, terms_sum, largest
+    integer               :: k, f, d, c, a, o, i, j, m, nh, nb, states, width
+
+    if (n < 1 .or. n > size(this % parts)) error stop 'multibody_dynamics: the second variation is of a part the &
+         &mechanism has'
+    if (.not. allocated(at % node_jet)) error stop 'multibody_dynamics: the second variation is read at the nodes &
+         &of a solution that stores its jet there'
+    associate (part => this % parts(n), body => this % parts(n) % body)
+      if (allocated(at % node_rule)) then
+         rule = at % node_rule
+      else
+         rule = at % rule
+      end if
+      design      = at % on % expansion % values()
+      terms       = [part % kinetic, body % energy, part % gravitational]
+      v % terms   = [character(len=16) :: 'kinetic', 'potential', 'gravitational']
+      nb          = size(body % coordinate)
+      coordinates = [(body % coordinate(j) % coordinate, j = 1, nb)]
+
+      ! the rows of the part's unknowns in the rule, as the library lays
+      ! them out (jet_slots): of each unknown its value and its rates,
+      ! then its derivatives along each later coordinate at each order
+      ! in time they are mixed with; orders(1, :) in time, orders(1 + j,
+      ! :) along the body's j-th coordinate. Every component the rule
+      ! stores of a part's unknown is a row.
+      allocate(rows(0), unknowns(0), orders(1 + nb, 0), row_orders(1 + nb))
+      states = rule % num_fields() - rule % num_multipliers()
+      do k = 1, size(body % unknowns)
+         f = body % unknowns(k) % index(1)
+         do d = 0, rule % degree_of_field(f)
+            row_orders = 0
+            row_orders(1) = d
+            call add_row(rule % offset_of_field(f) + d + 1, k, row_orders)
+         end do
+         do c = FIRST_COORDINATE + 1, rule % num_coordinates()
+            j = findloc(coordinates, c, 1)
+            if (j == 0) error stop 'multibody_dynamics: a part''s unknown is differentiated along a coordinate its &
+                 &body does not have'
+            do a = 0, rule % mixed_degree(f)
+               do o = 1, rule % degree_along(c)
+                  row_orders = 0
+                  row_orders([1, 1 + j]) = [a, o]
+                  call add_row(rule % component_at(c, o, f, a) + 1, k, row_orders)
+               end do
+            end do
+         end do
+         if (f < states) then
+            width = rule % offset_of_field(f + 1) - rule % offset_of_field(f)
+         else
+            width = rule % num_components() - rule % offset_of_field(f)
+         end if
+         if (count(unknowns == k) /= width) error stop 'multibody_dynamics: a part''s unknown stores a component the &
+              &second variation does not name'
+      end do
+
+      ! each term prepared on the rule, and the rows of places and rates
+      ! of the part that it reads; L beside them, for the split. A term
+      ! that reads a component the rule does not lay out, a derivative
+      ! along several coordinates such as a plate's w_xy, which jet_slots
+      ! leaves without a slot, would lose that component's part of its
+      ! Hessian without a sign, and is refused.
+      allocate(read(num_terms, size(rows)), source=.false.)
+      do i = 0, num_terms
+         if (i == 0) then
+            whole(i) = part % lagrangian % prepared_on(rule)
+         else
+            whole(i) = terms(i) % prepared_on(rule)
+         end if
+         call whole(i) % form % read_components(components)
+         if (any(whole(i) % slot(components) < 1)) error stop 'multibody_dynamics: a term of the part''s &
+              &Lagrangian reads a component its solution does not store at the nodes, a derivative along several &
+              &coordinates such as a plate''s w_xy; its second variation would lose that component''s part'
+         if (i == 0) cycle
+         do m = 1, size(components)
+            a = findloc(rows, whole(i) % slot(components(m)), 1)
+            if (a > 0) read(i, a) = orders(1, a) <= 1
+         end do
+      end do
+      chosen       = any(read, dim=1)
+      at_row       = pack([(a, a = 1, size(rows))], chosen)
+      v % rows     = rows(at_row)
+      v % unknowns = unknowns(at_row)
+      v % orders   = orders(:, at_row)
+      nh           = size(at_row)
+
+      ! the partial of each term in the jet of each row it reads,
+      ! prepared on the rule; the jet at the row the layout gives it
+      allocate(first(num_terms, nh))
+      do a = 1, nh
+         allocate(along(0))
+         do o = 1, v % orders(1, a)
+            along = [along, part % t]
+         end do
+         do j = 1, nb
+            do o = 1, v % orders(1 + j, a)
+               along = [along, body % coordinate(j)]
+            end do
+         end do
+         if (size(along) == 0) then
+            jet = body % unknowns(v % unknowns(a))
+         else
+            jet = body % unknowns(v % unknowns(a)) % derivative(along)
+         end if
+         deallocate(along)
+         leaf = jet % prepared_on(rule)
+         call leaf % form % read_components(components)
+         if (size(components) /= 1) error stop 'multibody_dynamics: a jet of a part reads one component'
+         if (leaf % slot(components(1)) /= v % rows(a)) error stop 'multibody_dynamics: a jet of a part is not at &
+              &the row the layout of the rule gives it'
+         do i = 1, num_terms
+            if (.not. read(i, at_row(a))) cycle
+            partial    = terms(i) % partial(jet)
+            first(i, a) = partial % prepared_on(rule)
+         end do
+      end do
+
+      ! at each node the Hessians at the equilibrium and at rest, and
+      ! the split on the jet as solved
+      allocate(v % at_equilibrium(num_terms, size(nodes), nh, nh), v % at_rest(num_terms, size(nodes), nh, nh), &
+           & source=0.0_dp)
+      largest    = 0.0_dp
+      v % defect = 0.0_dp
+      do m = 1, size(nodes)
+         tuple       = at % node_jet(:, nodes(m), 1)
+         position    = at % node_position(:, nodes(m))
+         equilibrium = tuple
+         rest        = tuple
+         do a = 1, size(rows)
+            if (orders(1, a) >= 1) equilibrium(rows(a)) = 0.0_dp
+            rest(rows(a)) = 0.0_dp
+         end do
+         value     = whole(0) % value(tuple, position, design)
+         terms_sum = whole(1) % value(tuple, position, design) - whole(2) % value(tuple, position, design) &
+              &      - whole(3) % value(tuple, position, design)
+         largest    = max(largest, abs(value))
+         v % defect = max(v % defect, abs(value - terms_sum))
+         do i = 1, num_terms
+            do a = 1, nh
+               if (.not. read(i, at_row(a))) cycle
+               value = first(i, a) % value(equilibrium, position, design, derivatives)
+               call scattered(first(i, a), derivatives, v % at_equilibrium(i, m, a, :))
+               value = first(i, a) % value(rest, position, design, derivatives)
+               call scattered(first(i, a), derivatives, v % at_rest(i, m, a, :))
+            end do
+         end do
+      end do
+      if (largest > 0.0_dp) v % defect = v % defect / largest
+    end associate
+
+  contains
+
+    ! appends a row of the part's jet, its unknown and its orders, in
+    ! time first and then along each of the body's coordinates
+    subroutine add_row(row, unknown, orders_of_row)
+      integer, intent(in) :: row, unknown, orders_of_row(:)
+      rows     = [rows, row]
+      unknowns = [unknowns, unknown]
+      orders   = reshape([orders, orders_of_row], [1 + nb, size(rows)])
+    end subroutine add_row
+
+    ! the derivatives of a prepared partial, each in its row of the
+    ! tuple, set where that row is a row of the Hessian
+    subroutine scattered(prepared, derivatives, hessian_row)
+      type(tuple_evaluation), intent(in)    :: prepared
+      real(dp)              , intent(in)    :: derivatives(:)
+      real(dp)              , intent(inout) :: hessian_row(:)
+      integer :: kk, b
+      do kk = 1, size(derivatives)
+         b = findloc(v % rows, prepared % slot(kk - 1), 1)
+         if (b > 0) hessian_row(b) = derivatives(kk)
+      end do
+    end subroutine scattered
+
+  end function second_variation
 
   ! records the owner of the latest Lagrangian of a mechanism, its kind
   ! and its number among the owners of its kind, and the manifold the

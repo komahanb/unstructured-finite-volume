@@ -1,0 +1,53 @@
+initial: 109.12 rad/s = 1 Omega_ref; fit 8.29e-05, rank 160; the split L = T - V - V_g to 0.0e+00
+optimized: 109.12 rad/s = 1 Omega_ref; fit 4.82e-05, rank 165; the split L = T - V - V_g to 0.0e+00
+
+flap 1     initial   1.3160 /rev (residual 1.0e-06)  optimized   1.3449 /rev (residual 8.2e-07)
+   flap bending                   +11.61%    +12.04%
+   tension on the flap slope      +88.36%    +87.95%
+
+lag 1      initial   2.5709 /rev (residual 2.2e-07)  optimized   3.1460 /rev (residual 9.0e-08)
+   lag bending                    +90.17%    +92.78%
+   extension                       +0.16%     +0.12%
+   tension on the lag slope       +24.53%    +17.01%
+   spin softening                 -15.05%    -10.05%
+   other                           +0.20%     +0.14%
+
+flap 2     initial   3.9110 /rev (residual 4.4e-07)  optimized   3.3816 /rev (residual 1.8e-06)
+   flap bending                   +42.38%    +26.53%
+   tension on the flap slope      +57.55%    +73.43%
+   other                           +0.07%     +0.03%
+
+flap 3     initial   8.6563 /rev (residual 3.0e-06)  optimized   6.4109 /rev (residual 1.8e-06)
+   flap bending                   +67.58%    +49.49%
+   tension on the flap slope      +32.32%    +50.45%
+   other                           +0.10%     +0.06%
+
+torsion 1  initial   9.6585 /rev (residual 1.2e-06)  optimized   7.2858 /rev (residual 1.1e-07)
+   torsion                        +95.41%    +94.08%
+   warping restraint               +1.82%     +0.85%
+   tension on the twist rate       +1.75%     +3.22%
+   propeller moment                +1.01%     +1.86%
+
+lag 2      initial  15.4774 /rev (residual 8.3e-06)  optimized  16.3625 /rev (residual 1.3e-06)
+   lag bending                    +96.56%    +97.16%
+   tension on the lag slope        +3.66%     +3.05%
+   spin softening                  -0.41%     -0.37%
+   other                           +0.17%     +0.13%
+
+flap 4     initial  15.5998 /rev (residual 1.0e-05)  optimized  10.7251 /rev (residual 2.8e-06)
+   flap bending                   +79.54%    +63.93%
+   tension on the flap slope      +20.34%    +35.99%
+   other                           +0.12%     +0.07%
+
+flap 5     initial above 20/rev  optimized  16.3238 /rev (residual 1.5e-03)
+   flap bending                         -    +73.99%
+   lag bending                          -     +0.11%
+   extension                            -     +0.14%
+   tension on the flap slope            -    +25.67%
+   other                                -     +0.08%
+
+torsion 2  initial above 20/rev  optimized  18.9650 /rev (residual 2.5e-06)
+   torsion                              -    +95.21%
+   warping restraint                    -     +1.99%
+   tension on the twist rate            -     +2.52%
+   propeller moment                     -     +0.27%

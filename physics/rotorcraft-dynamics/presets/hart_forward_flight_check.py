@@ -1,6 +1,6 @@
 """The blade element of forward flight reproduced from a run's records, independently of the program's field algebra.
 
-    python3 -I -B hart_forward_flight_check.py RUN_DIR
+    python3 -I -B hart_forward_flight_check.py RUN_DIR [SERIES_JSON]
 
 At every instant the run records each beam's deformation at the quadrature's nodes (record field) and the hub's
 angle (record pitch); the record must hold every instant, a run of at most 720 steps. The rates of the deformation
@@ -16,7 +16,11 @@ again, times Drees's 1 + k_x x/R + k_y y/R at the point's coordinates in the hub
 Prandtl and Glauert, and the loads up the flap and on the lag (L U_T - D U_P)/U and (L U_P + D U_T)/U. The section's
 pitch is the setting's with the cyclic pitch cyclic_cosine cos psi + cyclic_sine sin psi. With onset > 0 the free
 stream, the cyclic pitch and the induced inflow, from hover's sqrt(C_T / 2), rise together by the smoothstep of degree
-7 over onset revolutions, s = 35 tau^4 - 84 tau^5 + 70 tau^6 - 20 tau^7, tau = t / T, and 1 after it. The script
+7 over onset revolutions, s = 35 tau^4 - 84 tau^5 + 70 tau^6 - 20 tau^7, tau = t / T, and 1 after it. With
+elastic_twist = yes the beam's recorded twist phi joins the angle of attack, and the script integrates the air's
+moment about the elastic axis, (1/2) rho U^2 c^2 C_m - e L', over each beam, whose mean over the last revolution it
+sets beside the control spring's moment at the bearing, k phi there, the spring that bears it; that moment, a couple
+along the cap's span axis e_s, joins the air's moment about the hub's centre. The script
 prints the largest difference of each quantity's least, mean and greatest over the instants from the program's
 record, relative to the quantity's largest value, the mean taken over all the instants, the first included, as the
 program takes it. Where the run monitors the airframe's moment, it also integrates the air's moment about the hub's
@@ -24,6 +28,12 @@ centre (0, 0, 0.9 m) over the beams, by the quadrature of the nodes, at every in
 period of a periodic motion the bodies' angular momentum returns, so that the mean of the airframe's moment is minus
 the mean of the air's, and the march's departure from a period is the difference. The cap's own pitch, 1e-6 degrees in still push rods, is left out, so that the script applies to
 blade_pitch = setting.
+
+With a second argument the script also writes to that JSON file, at every instant and for each beam, the blade's
+azimuth, the tip's deformation u, v, w and phi, from the last piece's four nodes by the cubic through them (exact for
+the beam's cubic pieces), the twist at the pitch bearing where the setup states one, and the angle of attack, U^2, the
+lift and the drag at r/R = 0.87, interpolated between the nodes: the quantities HART-II measured, which
+hart_baseline_comparison.py sets beside the published values.
 """
 import json
 import math
@@ -34,6 +44,8 @@ import numpy as np
 
 AIR_DENSITY, CAP_FACE = 1.225, 0.44
 run = Path(sys.argv[1])
+series_path = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+STATION = 0.87
 records = [json.loads(line) for line in open(run / 'rotorcraft_dynamics.jsonl')]
 setup = next(r for r in records if r['record'] == 'setup')
 num = lambda k: float(setup[k][0] if isinstance(setup[k], list) else setup[k])
@@ -46,6 +58,9 @@ chord = float(setup['chord'][0][0] if isinstance(setup['chord'][0], list) else s
 mu, a_s = num('advance_ratio'), math.radians(num('shaft_angle'))
 sound, slope_mach = num('sound_speed'), num('slope_mach')
 thrust = num('inflow_thrust')
+twisted = setup.get('elastic_twist') == 'yes'
+moment_coefficient = num('pitching_moment') if twisted else 0.0
+lead = num('axis_lead') if twisted else 0.0
 onset = num('onset') if 'onset' in setup else 0.0
 cyclic = [math.radians(num(k)) if k in setup else 0.0 for k in ('cyclic_cosine', 'cyclic_sine')]
 rising = onset > 0 and (mu > 0 or any(c != 0 for c in cyclic))
@@ -83,21 +98,28 @@ es, ec, ef = np.array([math.cos(b), 0, math.sin(b)]), np.array([0.0, 1, 0]), np.
 HUB_CENTRE = np.array([0.0, 0.0, 0.9])
 abscissae, unit_weights = np.polynomial.legendre.leggauss(4)
 air_moment = None
+torque = {b: [] for b in ('0', '90', '180', '270')}
+bearing_phi = {}
 largest_difference = {}
+measured = {}
 for blade in ('0', '90', '180', '270'):
     field = next(r for r in records if r['record'] == 'field' and r['blade'] == blade)
     loads = next(r for r in records if r['record'] == 'loads' and r['blade'] == blade)
     x = np.array(loads['nodes'], dtype=float).ravel()
     hgt = float(field['root'][2])
-    q = {k: np.array(field['nodes_' + k], dtype=float) for k in ('u', 'v', 'w')}
+    q = {k: np.array(field['nodes_' + k], dtype=float) for k in ('u', 'v', 'w', 'phi')}
     n = q['u'].shape[0]
     rates = {}
     for k, val in q.items():
+        if k == 'phi':
+            continue
         r_ = np.zeros_like(val)
         r_[1] = (val[1] - val[0]) / h_step
         r_[2:] = (3 * val[2:] - 4 * val[1:-1] + val[:-2]) / (2 * h_step)
         rates[k] = r_
     airfoil = (x + root >= CAP_FACE).astype(float)
+    if twisted:
+        bearing_phi[blade] = np.array([np.interp(float(setup['bearing']) - root, x, q['phi'][i]) for i in range(n)])
     radius = np.where(airfoil > 0, x + root, CAP_FACE)
     theta = np.radians(pitch + twist * (radius / tip - 0.75))
     groups = x.reshape(-1, 4)
@@ -121,7 +143,7 @@ for blade in ('0', '90', '180', '270'):
         ut, up = -(air @ ec), -(air @ ef)
         u2 = ut**2 + up**2
         phi_i = np.arctan2(up, ut)
-        alpha = pitch_here - phi_i
+        alpha = pitch_here - phi_i + (q['phi'][i] if twisted else 0.0)
         slope = a * math.sqrt(1 - slope_mach**2) / np.sqrt(1 - u2 / sound**2) if sound > 0 else a
         qd = 0.5 * AIR_DENSITY * u2
         lift = airfoil * qd * chord * slope * (alpha - alpha0)
@@ -129,9 +151,22 @@ for blade in ('0', '90', '180', '270'):
         U = np.sqrt(u2)
         out['theta'].append(pitch_here * np.ones_like(x)); out['alpha'].append(alpha); out['lift'].append(lift); out['drag'].append(drag)
         out['flap'].append((lift * ut - drag * up) / U); out['lag'].append((lift * up + drag * ut) / U)
+        if series_path:
+            samples = measured.setdefault(blade, {'psi': [], 'tip_u': [], 'tip_v': [], 'tip_w': [], 'tip_phi': [],
+                                                  'bearing_phi': [], 'station': []})
+            samples['psi'].append(psi)
+            if 'bearing' in setup:
+                samples['bearing_phi'].append(float(np.interp(num('bearing') - root, x, q['phi'][i])))
+            for k in ('u', 'v', 'w', 'phi'):
+                samples['tip_' + k].append(float(np.polyval(np.polyfit(x[-4:], q[k][i][-4:], 3), tip - root)))
+            samples['station'].append([float(np.interp(STATION * tip - root, x, f)) for f in (alpha, u2, lift, drag)])
         # the air's force on the cap's axes and its moment about the hub's centre, turned to the ground's axes
+        if twisted:
+            torque[blade].append(np.sum(weights * airfoil * (qd * chord**2 * moment_coefficient - lead * lift)))
         force = np.outer(out['flap'][-1], ef) - np.outer(out['lag'][-1], ec)
         moment = (weights[:, None] * np.cross(p - HUB_CENTRE, force)).sum(0)
+        if twisted:
+            moment = moment + torque[blade][-1] * es
         c, s_ = math.cos(psi), math.sin(psi)
         air_moment[i] += [c * moment[0] - s_ * moment[1], s_ * moment[0] + c * moment[1], moment[2]]
     for k, series in out.items():
@@ -148,6 +183,17 @@ print(f'run {run.name}: advance ratio {mu:g}, shaft angle {math.degrees(a_s):g} 
       f'{n} instants of {h_step:.6e} s')
 for (k, stat), d in sorted(largest_difference.items()):
     print(f'{k:6s} {stat:9s} largest difference relative {d:.2e}')
+if twisted:
+    spring = num('control_stiffness')
+    for blade in ('0', '90', '180', '270'):
+        m_air = np.array(torque[blade])[n - steps:].mean()
+        print(f'beam {blade:>3s}: the air\'s moment about the elastic axis, mean over the last revolution {m_air:+.5f} N m; '
+              f'the spring\'s k phi at the bearing {spring * bearing_phi[blade][n - steps:].mean():+.5f} N m')
+if series_path:
+    series_path.write_text(json.dumps({'steps': steps, 'h_step': h_step, 'station': STATION, 'tip': tip,
+                                       'sound_speed': sound, 'chord': chord, 'air_density': AIR_DENSITY,
+                                       'pitching_moment': moment_coefficient, 'twisted': twisted,
+                                       'blades': measured}))
 watched = {r['name']: np.array(r['values'], dtype=float) for r in records if r['record'] == 'monitor'}
 if 'airframe moment x' in watched:
     last = slice(n - steps, n)

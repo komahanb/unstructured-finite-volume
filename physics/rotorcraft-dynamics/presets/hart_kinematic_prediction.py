@@ -19,6 +19,11 @@ under the new loads is of the second order and is left out. Its last lines give 
 deformation with the stretch u, the lag deflection v and the flap deflection w set to zero in turn, and on the rigid
 blade, all three zero, which hart_hover_check.py integrates independently.
 
+A run with elastic_twist = yes is read with the beam's twist phi in the angle of attack and the air's moment about the
+elastic axis, m = (1/2) rho U^2 c^2 C_m - e L' per unit span, nose up. That moment is a couple along the cap's span
+axis e_s, so that its part about the shaft, m sin b, joins the drivers' torque with its sign changed; the comparison
+with the monitored shaft torque then tests the couple's work on the cap's turning.
+
 The script states the section's rate as the steady turning's alone; a run's records give the deformation at the last
 instant, so the loads it reproduces from a run of the kinematic element differ from the recorded means by the rates
 that remain of the march's start, a few parts in a hundred thousand.
@@ -45,6 +50,9 @@ pitch, twist = float(setup['pitch']), float(setup['twist'])
 a, alpha0 = float(setup['lift_slope']), math.radians(float(setup['zero_lift']))
 d0, d1, d2 = (float(v[0]) for v in setup['drag_polar'])
 strip_chords = np.array([float(c[0]) for c in setup['chord']])
+twisted_run = setup.get('elastic_twist') == 'yes'
+moment_coefficient = float(setup['pitching_moment']) if twisted_run else 0.0
+lead = float(setup['axis_lead']) if twisted_run else 0.0
 
 
 def chord_at(x):
@@ -84,8 +92,9 @@ def element(x, u, v, w, phi, kinematic, twisted=False):
         flap, lag = (lift * ut - drag * up) / speed, (lift * up + drag * ut) / speed
     else:
         flap, lag = lift, lift * angle + drag
+    moment = airfoil * (q * chord ** 2 * moment_coefficient - lead * lift) if twisted else np.zeros_like(x)
     along_shaft = flap * math.cos(b)
-    torque = px * lag - v * flap * math.sin(b)
+    torque = px * lag - v * flap * math.sin(b) - moment * math.sin(b)
     return flap, lag, along_shaft, torque
 
 
@@ -108,18 +117,19 @@ for blade in ('0', '90', '180', '270'):
     assert np.allclose(gauss, nodes, atol=1e-12)
     u, v, w, phi = (np.array(field['nodes_' + k][-1], dtype=float) for k in ('u', 'v', 'w', 'phi'))
     recorded_kinematic = 'flap_mean' in loads
-    flap, lag, along, torque = element(nodes, u, v, w, phi, kinematic=recorded_kinematic)
+    flap, lag, along, torque = element(nodes, u, v, w, phi, kinematic=recorded_kinematic, twisted=twisted_run)
     recorded_flap = np.array(loads['flap_mean' if recorded_kinematic else 'lift_mean'], dtype=float)
     largest = max(largest, np.abs(flap - recorded_flap).max() / max(np.abs(recorded_flap).max(), 1e-300),
                   np.abs(lag - loads['lag_mean']).max() / max(np.abs(loads['lag_mean']).max(), 1e-300))
     for kinematic in (False, True):
-        flap, lag, along, torque = element(nodes, u, v, w, phi, kinematic)
+        flap, lag, along, torque = element(nodes, u, v, w, phi, kinematic, twisted=twisted_run)
         totals[kinematic] += [np.sum(weights * along), np.sum(weights * torque)]
     flap, lag, along, torque = element(nodes, u, v, w, phi, True, twisted=True)
     totals['twisted'] += [np.sum(weights * along), np.sum(weights * torque)]
     tip_twist = max(tip_twist, abs(phi[-1]))
 
-print(f'run {run.name}: precone {setup["precone"]} deg, speed {omega:g} rad/s, root {root:g} m, pitch {pitch:g} deg')
+print(f'run {run.name}: precone {setup["precone"]} deg, speed {omega:g} rad/s, root {root:g} m, pitch {pitch:g} deg'
+      + (f'; the twist in the element, C_m {moment_coefficient:g}, the axis\'s lead {lead:g} m' if twisted_run else ''))
 print(f'the {"kinematic" if recorded_kinematic else "hover"} element of the run reproduced from the formulas: largest '
       f'difference from the recorded loads up the flap and on the lag {largest:.2e} of their largest values')
 drivers = monitors.get("drivers' power", float('nan'))
@@ -134,9 +144,10 @@ print(f'the kinematic element changes the force along the shaft by {100 * (new_a
       f'and the torque by {100 * (new_torque / old_torque - 1):+.4f} per cent; cos^2 b - 1 = '
       f'{100 * (math.cos(b) ** 2 - 1):+.4f} per cent')
 along, torque = totals['twisted']
-print(f'with the beam\'s own twist in the angle of attack as well, the recorded twist reaching {math.degrees(tip_twist):.3f} '
-      f'deg at the tip, the force along the shaft would be {along:.6f} N ({100 * (along / old_along - 1):+.4f} per cent) '
-      f'and the torque {torque:.6f} N m ({100 * (torque / old_torque - 1):+.4f} per cent)')
+if not twisted_run:
+    print(f'with the beam\'s own twist in the angle of attack as well, the recorded twist reaching {math.degrees(tip_twist):.3f} '
+          f'deg at the tip, the force along the shaft would be {along:.6f} N ({100 * (along / old_along - 1):+.4f} per cent) '
+          f'and the torque {torque:.6f} N m ({100 * (torque / old_torque - 1):+.4f} per cent)')
 shares = {}
 for blade in ('0', '90', '180', '270'):
     field = next((r for r in records if r['record'] == 'field' and r['blade'] == blade), None)
@@ -151,7 +162,7 @@ for blade in ('0', '90', '180', '270'):
     zero = np.zeros_like(u)
     for name, (p, q, r) in {'recorded': (u, v, w), 'u = 0': (zero, v, w), 'v = 0': (u, zero, w), 'w = 0': (u, v, zero),
                             'rigid': (zero, zero, zero)}.items():
-        flap, lag, along, torque = element(nodes, p, q, r, phi, True)
+        flap, lag, along, torque = element(nodes, p, q, r, phi, True, twisted=twisted_run)
         shares.setdefault(name, np.zeros(2))
         shares[name] += [np.sum(weights * along), np.sum(weights * torque)]
 base = shares['recorded']

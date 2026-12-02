@@ -141,7 +141,8 @@
 ! lambda = (sigma a / 16) (sqrt(1 + 32 theta rbar / (sigma a)) - 1),
 ! sigma = 4 c / (pi R) the local solidity of the four blades and theta
 ! = pitch + twist (rbar - 0.75) the section's pitch, to which
-! blade_pitch = cap adds the pitch the swashplate gives the cap, and
+! blade_pitch = cap adds the pitch the swashplate gives the cap and
+! elastic_twist = yes the beam's twist phi, and
 ! the air moves down the shaft at lambda Omega R. The velocity of the
 ! air relative to a section is that velocity less the velocity of the
 ! section's point on the elastic axis, the rate of its placement where
@@ -155,11 +156,18 @@
 ! the drag D' = (1/2) rho_air U^2 c (d0 + d1 alpha + d2 alpha^2) along
 ! it, U^2 = U_T^2 + U_P^2, so that on the cap's axes the load is (L'
 ! U_T - D' U_P) / U up the flap and (L' U_P + D' U_T) / U on the lag
-! against the rotation, the same force whatever the cap's pitch. The
-! beam's own twist enters neither alpha nor the inflow: it waits for
-! the moment of the air about the elastic axis, without which the
-! twist that the turning gives a pretwisted beam would change the lift
-! alone. The thrust is the integral of the force along the shaft, and
+! against the rotation, the same force whatever the cap's pitch. By
+! default the beam's own twist enters neither alpha nor the inflow,
+! since without the moment of the air about the elastic axis the twist
+! that the turning gives a pretwisted beam would change the lift alone.
+! With elastic_twist = yes the twist phi, nose up, enters alpha = theta
+! + phi - phi_i and the annulus's theta, and the air's moment about
+! the elastic axis, (1/2) rho_air U^2 c^2 C_m - e L', C_m =
+! pitching_moment about the quarter chord and e = axis_lead the axis's
+! lead of it, loads the twist and, through the beam's root, the cap,
+! its pitch link and the hub (multibody_dynamics, elastic: a beam's
+! moment about its span). The
+! thrust is the integral of the force along the shaft, and
 ! the power Omega times the integral of minus the force's moment about
 ! the shaft, over the span and the revolutions, functions of the
 ! design and of the motion. With zero_lift alpha_0 the lift is a
@@ -811,6 +819,11 @@ program rotorcraft_dynamics
   ! the angle of zero lift of the blade element and the precone of the
   ! blades, in radians
   real(dp) :: zero_lift, precone
+  ! the beam's twist in the angle of attack, with the air's moment about
+  ! the elastic axis: the section's moment coefficient about the quarter
+  ! chord and the elastic axis's lead of the quarter chord, in m
+  logical  :: elastic_twist
+  real(dp) :: pitching_moment, axis_lead
   ! forward flight: the free stream's speed over the tip's, the shaft's
   ! tilt aft in radians and the stream's velocity on the hub's axes; the
   ! inflow of the blade element, on each annulus by the momentum theory
@@ -1063,7 +1076,8 @@ program rotorcraft_dynamics
        &blade element and momentum theory, of low cost and of low fidelity, on a beam of either laws: with &
        &inflow = annulus, in hover, on each annulus the inflow ratio &
        &$\lambda = (\sigma a/16)(\sqrt{1 + 32(\theta - \alpha_0)\bar r/(\sigma a)} - 1)$, $\sigma = 4c/(\pi R)$ the &
-       &local solidity, $\theta$ the pitch of the setting and, with blade_pitch = cap, of the cap; uniform or &
+       &local solidity, $\theta$ the pitch of the setting and, with blade_pitch = cap, of the cap, and with &
+       &elastic_twist = yes the beam''s twist more; uniform or &
        &linear over the disc in forward flight, as the entry inflow states; the velocity &
        &of the air relative to the section, the free stream less the inflow $\lambda\Omega R$ down the shaft and &
        &less the rate of the &
@@ -1076,7 +1090,9 @@ program rotorcraft_dynamics
        &D''U_P)/U$ up the flap and $(L''U_P + D''U_T)/U$ on the lag; the &
        &thrust, the integral of the force along the shaft, and the power, $\Omega$ times the moment of the force &
        &about the shaft, of each flexible beam reported (Leishman, Principles of Helicopter Aerodynamics, ch. 3). &
-       &The beam''s own twist enters neither the angle of attack nor the inflow. The airfoil begins at the caps'' &
+       &The beam''s own twist enters the angle of attack and the annulus''s inflow with elastic_twist = yes, and &
+       &never the disc''s. The &
+       &airfoil begins at the caps'' &
        &outer face, 0.44, HART-II''s root cut-out', applies='laws=generated,' // any_blade('beam'))
   call setup % declare('pitch', 'aerodynamics', 8.0_dp, 'the pitch of the blade element at three quarters of &
        &the radius, in degrees: a setting, to which the cap''s own pitch adds through the cap''s axes', &
@@ -1102,6 +1118,20 @@ program rotorcraft_dynamics
   call setup % declare('zero_lift', 'aerodynamics', 0.0_dp, 'the section''s angle of zero lift $\alpha_0$, in &
        &degrees: the lift is $a(\alpha - \alpha_0)$; 0, a symmetric section; HART-II''s NACA 23012, from DLR''s &
        &C81 table at Mach 0.48, -1.10', low=-10.0_dp, high=10.0_dp, applies='aerodynamics=blade_element')
+  call setup % declare('elastic_twist', 'aerodynamics', 'no', [character(len=8) :: 'no', 'yes'], 'the beam''s &
+       &own twist in the blade element. yes: the twist $\phi$, nose up, enters the angle of attack, $\alpha = &
+       &\theta + \phi - \phi_i$, and the annulus''s pitch, and the air''s moment about the elastic axis loads it, &
+       &$\frac12\rho U^2 c^2 C_m - e L''$ per unit span, $C_m$ about the quarter chord and $e$ the elastic axis''s &
+       &lead of it, so that the lift behind the axis turns the section nose down; the moment reaches the cap, its &
+       &pitch link and the hub. It needs the beam of stations, whose torsion, offsets and control spring are DLR''s. &
+       &no: neither, the twist out of the loads', applies='aerodynamics=blade_element')
+  call setup % declare('pitching_moment', 'aerodynamics', 0.0_dp, 'the section''s moment coefficient about the &
+       &quarter chord, $C_m$, nose up positive; HART-II''s NACA 23012, from DLR''s C81 table at Mach 0.4808 from &
+       &-4 to 8 degrees, -0.0078, within 0.0046 of the table', low=-0.5_dp, high=0.5_dp, &
+       & applies='elastic_twist=yes')
+  call setup % declare('axis_lead', 'aerodynamics', 0.0_dp, 'the elastic axis''s lead of the quarter chord, in &
+       &m, toward the leading edge; HART-II''s 0.00535 outboard of 0.44 m (DLR''s structprop-hart2)', &
+       & low=-0.1_dp, high=0.1_dp, applies='elastic_twist=yes')
   call setup % declare('drag_polar', 'aerodynamics', reshape([0.0081_dp, -0.0216_dp, 0.4_dp], [1, 3]), 'the &
        &section''s drag coefficient $d_0 + d_1\alpha + d_2\alpha^2$, $\alpha$ in radians, as $d_0$, $d_1$, $d_2$; &
        &by default the NACA 0012''s', low=[-huge(1.0_dp)], high=[huge(1.0_dp)], least=3, most=3, &
@@ -1255,6 +1285,9 @@ program rotorcraft_dynamics
   pitch_of_cap    = blade_element .and. setup % word('blade_pitch') == 'cap'
   twist           = setup % number('twist')
   zero_lift       = (pi / 180.0_dp) * setup % number('zero_lift')
+  elastic_twist   = blade_element .and. setup % word('elastic_twist') == 'yes'
+  pitching_moment = setup % number('pitching_moment')
+  axis_lead       = setup % number('axis_lead')
   lift_slope      = setup % number('lift_slope')
   given           = setup % points('drag_polar')
   drag_polar      = given(1, :)
@@ -1296,6 +1329,9 @@ program rotorcraft_dynamics
   ! point at every station, no strips to design and no stress, since
   ! the stations do not state the section's fibres
   sectioned         = setup % word('section') == 'stations' .and. any(blades == 'beam')
+  if (elastic_twist .and. .not. (sectioned .and. setup % word('laws') == 'written')) error stop &
+       & 'rotorcraft_dynamics: the twist in the blade element needs the beam of stations, section = stations and &
+       &laws = written'
   bearing           = setup % number('bearing')
   control_stiffness = setup % number('control_stiffness')
   if (sectioned) then
@@ -1682,7 +1718,7 @@ contains
     type(continuous_field)      :: on_line(3), placed_point(3), elastic_point(3), point_rate(3), cap_axes(3,3)
     type(continuous_field)      :: air_velocity(3), force_of_air(3), section_pitch, tangential, perpendicular
     type(continuous_field)      :: speed_ratio, inflow_angle, speed_squared, relative_speed, flap_per
-    type(continuous_field)      :: half_tangent, quarter_tangent, slope_of_lift
+    type(continuous_field)      :: half_tangent, quarter_tangent, slope_of_lift, moment_per
     type(continuous_field)      :: rod_levels(3), stream_levels(3), stream_rise, azimuth_angle
     logical                     :: rising
     type(mechanism)             :: blade_frame
@@ -2024,10 +2060,17 @@ contains
              if (inflow_model == 'annulus') then
                 ! the inflow ratio of the annulus from the pitch less the
                 ! angle of zero lift, the air moving down the shaft at lambda
-                ! Omega R
+                ! Omega R; with elastic_twist the section's pitch is the
+                ! beam's twist more, as in the angle of attack, so that the
+                ! annulus's momentum and its blade element read one pitch
                 sigma  = (4.0_dp / (pi * tip)) * chord_along(s)
-                inflow = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) &
-                     &   * (pitch_at - zero_lift) * rbar / sigma) - 1.0_dp)
+                if (elastic_twist) then
+                   inflow = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) &
+                        &   * (pitch_at + elastic_blades(k) % phi - zero_lift) * rbar / sigma) - 1.0_dp)
+                else
+                   inflow = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) &
+                        &   * (pitch_at - zero_lift) * rbar / sigma) - 1.0_dp)
+                end if
              else
                 ! the induced inflow over the disc, uniform or linear in the
                 ! hub's plane at the section's point, fixed in the stream
@@ -2063,7 +2106,11 @@ contains
              quarter_tangent = half_tangent / (1.0_dp + sqrt(1.0_dp + half_tangent * half_tangent))
              inflow_angle    = 4.0_dp * quarter_tangent * (1.0_dp - quarter_tangent * quarter_tangent &
                   &          * (1.0_dp / 3.0_dp - 0.2_dp * quarter_tangent * quarter_tangent))
-             attack        = section_pitch - inflow_angle
+             if (elastic_twist) then
+                attack     = section_pitch + elastic_blades(k) % phi - inflow_angle
+             else
+                attack     = section_pitch - inflow_angle
+             end if
              speed_squared = tangential * tangential + perpendicular * perpendicular
              dynamic       = (0.5_dp * air_density) * speed_squared
              if (sound_speed > 0.0_dp) then
@@ -2089,7 +2136,16 @@ contains
              relative_speed = sqrt(speed_squared)
              flap_per = (lift_per * tangential - drag_per * perpendicular) / relative_speed
              lag_per  = (lift_per * perpendicular + drag_per * tangential) / relative_speed
-             air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, flap_per]
+             if (elastic_twist) then
+                ! the air's moment about the elastic axis, nose up: the
+                ! section's about the quarter chord, less the lift's there
+                ! behind the axis
+                moment_per = (dynamic * chord_along(s) * chord_along(s)) * pitching_moment - axis_lead * lift_per
+                if (root < cap_face) moment_per = airfoil * moment_per
+                air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, flap_per, moment_per]
+             else
+                air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, flap_per]
+             end if
              ! the force in the ground's axes: the thrust its part along the
              ! shaft, and the drivers' power Omega times minus its moment
              ! about the shaft

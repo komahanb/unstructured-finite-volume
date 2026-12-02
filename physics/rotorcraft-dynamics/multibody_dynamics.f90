@@ -1228,6 +1228,16 @@ contains
   ! frame's force nor the mechanism's power, which remain those of the
   ! joints to the frame and of the drivers (rotorcraft_monitors).
   !
+  ! On a beam the load may have a fourth component, a moment m per unit
+  ! length about the axis e_s, such as the air's moment about the
+  ! elastic axis. It does the work m delta phi on a virtual twist of the
+  ! section, and its moment m C^T e_s the work on a virtual turn of the
+  ! body, whose generalized force in the k-th coordinate is m e_s .
+  ! dw/dv_k, w the body's angular velocity in its axes (virtual_work):
+  !
+  !      f   ... + m dphi/df
+  !      w   ... + integral of m e_s . dw/dv
+  !
   ! At the root, where the program states its conditions, the part's
   ! clamp is zero at each level, its fields, their rates and their
   ! accelerations; it begins at rest in the body's axes, or with the
@@ -1273,6 +1283,8 @@ contains
     type(continuous_field) :: section(3,3), cosine, sine
     type(continuous_field) :: place(3), coordinate
     type(continuous_field) :: reference(3), placed(3), loaded(3), force(3), moved_axis(3), integrand
+    type(continuous_field) :: turning_rate(3)
+    type(expression) :: twist_form
     type(continuous_field), allocatable :: rows(:), unresolved(:)
     type(continuous_residual) :: law(3)
     type(elastic_body_lagrangian) :: L
@@ -1456,8 +1468,9 @@ contains
     zero        = continuous_field(omega, [0.0_dp])
     coordinates = [carrier % u, carrier % eta, carrier % eps]
     if (present(load)) then
-       if (size(load) /= 3) error stop 'multibody_dynamics: a load on an elastic part is a force along its &
-            &three axes'
+       if (size(load) /= 3 .and. .not. (size(load) == 4 .and. body % kind == BODY_BEAM)) error stop &
+            & 'multibody_dynamics: a load on an elastic part is a force along its three axes, and on a beam &
+            &also a moment about its span'
        ! the load's point X + d on the reference line, in the part's
        ! axes, in the body's reference axes, and where the body moves it
        reference = [body % coordinate(1) + body % u, body % v, body % w]
@@ -1488,6 +1501,15 @@ contains
              rows(k) = rows(k) + load(j) * reference(j) % partial(body % unknowns(k))
           end do
        end do
+       ! a beam's moment about its span, m dphi/df in the twist's row
+       if (size(load) == 4) then
+          twist_form = jet_form(body % phi % component(1))
+          do k = 1, n
+             if (twist_form % highest_order_read(body % unknowns(k) % index(1)) < 0) cycle
+             rows(k) = rows(k) + load(4) * body % phi % partial(body % unknowns(k))
+          end do
+          turning_rate = carrier % angular_velocity()
+       end if
        do j = 1, 3
           forms(j) = jet_form(loaded(j) % component(1))
        end do
@@ -1507,6 +1529,14 @@ contains
              if (forms(j) % highest_order_read(coordinates(k) % index(1)) < 0) cycle
              call accumulate(integrand, force(j) * loaded(j) % partial(coordinates(k)), begun)
           end do
+          ! the moment about the span on the body's turn, m e_s . dw/dv_k
+          if (size(load) == 4 .and. k >= 4) then
+             do j = 1, 3
+                if (axes(j, 1) == 0.0_dp) cycle
+                call accumulate(integrand, (axes(j, 1) * load(4)) * turning_rate(j) % partial(carrier % velocity(k)), &
+                     & begun)
+             end do
+          end if
        end if
        reactions(k) = zero
        if (begun) reactions(k) = integral(integrand, over=omega % space())

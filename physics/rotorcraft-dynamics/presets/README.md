@@ -605,6 +605,38 @@ brackets:
   returns, so that the airframe's mean moment is minus the air's. Over the second revolution of the run above, one
   revolution after a rise of one, the sums are 90, −58 and 22 N m about x, y and z, the flap and lag still moving
   from the rise; the check is for the periodic state the trim reaches.
-- **Not yet installed.** The service runs the program of c416ba4. Next are the trim to DLR's 3300 N with the rolling
-  and pitching moments near zero, the beam's own twist in the angle of attack together with the air's moment about the
-  elastic axis, and the steady test of `blade_pitch = cap` against the setting.
+- **Not yet installed.** The service runs the program of c416ba4. The next section states the beam's own twist in the
+  angle of attack together with the air's moment about the elastic axis; the trim follows it, and the steady test of
+  `blade_pitch = cap` against the setting remains.
+
+## The beam's twist in the blade element
+
+- **The entries.** `elastic_twist = yes` puts the beam's twist φ, nose up, into the angle of attack, α = θ + φ − φ_i,
+  and into the annulus's pitch, so that the annulus's momentum and its blade element read one pitch. The air's moment
+  about the elastic axis, m = ½ρU²c²C_m − eL′ per unit span, nose up, loads the twist: `pitching_moment` is C_m about
+  the quarter chord and `axis_lead` is e, the elastic axis's lead of the quarter chord. For HART-II C_m is −0.0078, a
+  line through DLR's C81 table at Mach 0.4808 from −4° to 8°, within 0.0046 of it, and e is 0.00535 m outboard
+  (structprop-hart2). The twist needs the beam of stations and the written laws. `elastic_twist = no`, the default,
+  leaves φ out of the loads as before.
+- **The moment on the beam and on its cap.** A beam's load in `elastic` may now have a fourth component, a moment m
+  about its span. It does the work m δφ on the twist, and its couple m e_s does work on the cap's turning, m e_s ·
+  ∂ω/∂v, so that the moment reaches the control spring, the cap, its pitch link and the hub.
+- **Unchanged without it.** With `elastic_twist = no` the records after the setup line equal the earlier program's
+  byte for byte, in hover (DLR's preset) and in forward flight (the run of the section above).
+- **The element reproduced.** In forward flight `hart_forward_flight_check.py` reproduces the twisted element at every
+  instant to 1.2e-4 of each quantity's largest value, as it reproduces the element without the twist (1.3e-4). In
+  hover `hart_kinematic_prediction.py` reproduces it to 4.6e-5, and the thrust to 0.0005 N.
+- **The couple on the cap's turning.** The couple about the coned span axis has a part m sin b about the shaft. In the
+  twisted hover the formulas give the drivers' torque as 361.8170 N m, 0.9774 N m of it from the couple, against the
+  monitor's 361.8267 N m. The gap, 0.0097 N m, is the torque without the air of the section above, so that the
+  couple's work is right to 1e-4 of its size; without the couple the gap would be 0.987 N m, and with its sign
+  changed 1.96 N m.
+- **What the twist does in hover.** At DLR's preset, 5.77° at 0.75R, the tip twists 1.23° nose down in place of
+  2.25° nose up. The air's moment about each elastic axis is −5.60 N m, of which the control spring bears −2.36 N m.
+  The thrust falls from 3242.7 N to 2526.0 N, and the shaft's torque from 461.90 N m to 361.83 N m.
+- **The air's couple in the moment balance.** `hart_forward_flight_check.py` adds the couple m e_s of each beam to
+  the air's moment about the hub's centre. Over the second revolution of a twisted run like the one above the sums are
+  −1.0, 0.9 and −2.8 N m about x, y and z; as before, the check is for the periodic state the trim reaches.
+- **What the twist leaves out.** C_m is a constant: the table's C_m changes with α and Mach, and at Mach 0.7 it falls
+  to −0.078 at 8°. The section's pitch rate does not enter U_P, so the pitch damping of the three-quarter chord is
+  absent, and the aerodynamics are quasi-steady, without a wake.

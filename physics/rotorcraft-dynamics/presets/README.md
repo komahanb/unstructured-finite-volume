@@ -160,6 +160,12 @@ HART-I), or a section analysis. The other changes follow:
 the control stiffness. A run with tabulated constants has no section geometry for stress points, so it would report no
 von Mises stress or failure index.
 
+**Status, 2026-12-02.** The beam of stations (the next section) closes item 1 with DLR's constants and the exact
+tension-torsion constant. It leaves out the fourth-order and the warping constants, since its torsion is of the second
+order, and the tension axis's offset of 0.3 mm. It also closes item 2, apart from the blade element's start at 0.44 m,
+and the pretwist of item 3. Commit 0ba7b08 closes that start, the precone of item 3 and item 4. Both meet item 5, and
+both are changes of the written beam, in the program installed on 2026-12-02 at 10:06:05 EST.
+
 ## The beam of stations
 
 `section = stations` gives a beam of the written laws the constants of a built section, tabulated along the span, in
@@ -280,9 +286,9 @@ differs in the last digit.
 **HART-II in hover matches an independent quadrature to every printed digit.** The setup `hart2_hover_setup.txt`
 runs at 109.0 rad/s with a collective of 5° at 0.75 R, the setting's pitch, DLR's airfoil fit, the angle of zero lift
 and the precone. The program gives 677.5914713773781 N and 10508.494280607498 W per blade, and
-`hart_hover_check.py` gives 677.591471 N and 10508.494281 W. A collective of 5.77° gives the test's
-C_T/σ = 0.0571 (Lim et al. 2003) in hover: 804.45 N per blade, 3218 N for the rotor. The test flew at μ = 0.15 in
-descent, which the program does not model.
+`hart_hover_check.py` gives 677.591471 N and 10508.494281 W. A collective of 5.7745° gives the test's
+C_T/σ = 0.0571 (Lim et al. 2003) in hover: 804.45 N per blade, 3217.8 N for the rotor; 5.77° gives 803.70 N. The
+test flew at μ = 0.15 in descent, which the program does not model.
 
 **Precone lowers the frequencies by about 0.1 per cent.** At 2.5° (`hart2_precone_setup.txt`) the centrifugal load
 bends the blade back toward the hub's plane. The tip droops 76.467 mm below the coned axis, and a static solve of the
@@ -303,8 +309,8 @@ The size of the change matches the centrifugal tension, which falls with cos²β
 radius x cos β. The reference model linearizes about the straight blade, so it does not check the change itself.
 
 **The fan.** The program and the reference model ran at six speeds, 0.2, 0.4, 0.6, 0.8, 1.0 and 1.1 of 109.0 rad/s,
-on `hart2_in_vacuo_setup.txt` at each speed. They agree within 0.218 per cent, and the difference grows as Ω²,
-from 0.002 per cent at 21.8 rad/s. `hart_fan_reference.py` gives the model's frequencies, `hart_fan_table.py`
+on `hart2_in_vacuo_setup.txt` at each speed. They agree within 0.218 per cent, at the highest speed, and within
+0.011 per cent at 21.8 rad/s. `hart_fan_reference.py` gives the model's frequencies, `hart_fan_table.py`
 compares them with each run's extraction (`hart_fan.txt`, `hart_fan.json`), and `hart_fan_plot.py` draws
 `hart_fan.png`.
 
@@ -328,3 +334,52 @@ brackets:
   blade. Lag, flap 1 and lag 2 do not depend on the choice.
 - **The gaps against DLR and UMARC/I in flap 2 and flap 3 remain,** 3 per cent, for the reason given in the first
   build's findings.
+
+## The presets and page v51
+
+- **The install.** The program installed on 2026-12-02 at 10:06:05 EST is the build of 0ba7b08; the previous program
+  is backed up as `programs/rotorcraft_dynamics.pre_hart_stations_2026-12-02` beside the service. Its history
+  includes 1bdfaf0 (the twist) and cbfa49e (`second_variation` and the shares of the terms), whose installs had
+  waited, so they are installed with it as well. A short run through the service reproduced a local run of the same
+  build record for record, 66 of 66.
+- **The presets.** `hart2_rotor_setup.txt` (DLR's table) and `hart2_rotor_radii_setup.txt` (CAMRAD II's inputs) are
+  the setups the service wrote for runs 20261202-102818-f8ea78 and 20261202-103344-878521, from the values the page
+  sends. They differ only in the stations' flapwise and edgewise columns. Each states four beams of stations by finite
+  elements under the written laws, 33 span points, the bearing at 0.075 m with 400 N m/rad, the root at 0 and the tip
+  at 2 m, a precone of 2.5°, 109 rad/s, hover with gravity 0, one revolution of 80 steps of BDF(2) from the
+  equilibrium, and the blade element at a collective of 5.7745° with the setting's pitch, a twist of −8° and DLR's fit
+  (6.9146 per rad, α0 = −1.1°, the drag 0.01017, −0.00252, 0.2509). The monitors are off; every other entry is at
+  its default.
+- **Hover at the test's thrust.** Each of the four beams bears 804.45106205455693 N and needs 12490.293879636534 W in
+  both presets, since the blade element reads the planform and not the section: 3217.8 N and 49.96 kW for the rotor.
+- **The record of the checks.** `hart_checks.py` writes `hart_checks.txt`: the output of `hart_hover_check.py` and
+  `hart_precone_static.py`, and the lines of the service's runs that page v51 quotes. It asserts that each run
+  finished and that each preset's `setup.txt` equals the committed file byte for byte.
+
+      python3 -I -B hart_checks.py [RUNS_DIR] > hart_checks.txt
+
+- **The air does not yet reach the hub.** With the monitors on (run 20261202-102335-a534f2), the airframe's vertical
+  force averages 1.6e-6 N and the drivers' power 1.053 W, whereas the blades bear 3218 N and need 49.96 kW. Without the
+  blade element (run 20261202-104032-573def) the same rotor gives −2.1e-6 N and 1.055 W. The shaft's vertical force
+  changes from −8.68 N to 191.08 N while the airframe's does not, so that change stays inside the mechanism, and the
+  shaft's torque is 0.0097 N m against the 458 N m that the blades' power implies. Since 7d65427 (2026-11-30) the
+  blade element writes the lift and the drag as work on each blade's displacements relative to its cap, so the cap's
+  equations, and with them the hub, the shaft and the drivers, receive neither. Every run of the blade element shares
+  the defect. The planned fix writes the air's work as a force on the placement of each material point, cap and blade
+  together, frozen within a step, since a follower force is not the derivative of a scalar. Its acceptance numbers
+  are the airframe's 3218 N, the drivers' 49.96 kW and the shaft's 458 N m, with each blade's thrust, power and
+  frequencies unchanged. The presets leave the monitors off until then.
+- **The model about the deformed equilibrium.** `hart_equilibrium_model.py` states every term of the program's beam of
+  stations with exact derivatives, solves for the deformed equilibrium by Newton's method and linearizes about it,
+  with the program's 37 points and 4 Gauss points a segment (`hart_equilibrium_model.txt`). At 109.0 rad/s it agrees
+  with the program within 0.0006 per cent in every frequency at precone 0 and within 0.011 per cent at 2.5°, and with
+  its static state within 4.5e-7 of the largest value in every field. It accounts for the reference model's
+  difference: the stretch gives 0.115 per cent in lag 1 and the deflections 0.170 per cent in torsion 1. It found one
+  term the reference model omits: the hub turns about its centre of mass, 22.7 micrometres off the shaft's axis,
+  which moves the frequencies by at most 0.00024 per cent. The runs it reads are not committed.
+
+      python3 -I -B hart_equilibrium_model.py RUNS > hart_equilibrium_model.txt
+
+- **Page v51,** version 60 of the rotorcraft page (`fan_reference/build_page_v51.py`), places the two presets beside
+  Reset Setup, gives the stations a table, and adds the HART-II tab, which reads its numbers from the files of this
+  directory.

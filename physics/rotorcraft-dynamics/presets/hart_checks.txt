@@ -1,0 +1,50 @@
+HART-II's checks, written by hart_checks.py from the output of the check scripts and the logs of the service's runs
+
+== the blade element against an independent quadrature: python3 -I -B hart_hover_check.py
+collective 5 deg,  16 pieces: thrust 677.591471 N, power 10508.494281 W per blade
+collective 5 deg,  64 pieces: thrust 677.591471 N, power 10508.494281 W per blade
+collective 5 deg, 256 pieces: thrust 677.591471 N, power 10508.494281 W per blade
+without the angle of zero lift: thrust 506.482326 N, power 8205.260975 W per blade
+C_T / sigma = 0.0571, 804.45 N per blade (3217.8 N the rotor): collective 5.7745 deg, power 12490.3 W per blade
+
+== the precone's droop against a linear static solve: python3 -I -B hart_precone_static.py hart_reference.json
+precone 2.50 deg, 37 points: the tip droops -76.4043 mm below the coned axis (the program: -76.4667 mm at 2.5 deg)
+the drooped tip is 10.9072 mm above the hub plane, a cone of 0.312 deg
+
+== the program in hover, one beam (the values of hart2_hover_setup.txt), service run 20261202-100642-e4a49b, 17.9 s
+   the mean thrust of each flexible beam, N          6.7759147137737807E+02
+   the mean power of each flexible beam, W           1.0508494280607498E+04
+
+== the presets, four beams, each run by the service from the values the page sends
+hart2_rotor_setup.txt, service run 20261202-102818-f8ea78, 58.6 s: its setup.txt is the committed file, byte for byte
+   the mean thrust of each flexible beam, N          8.0445106205455693E+02  8.0445106205455693E+02  8.0445106205455693E+02  8.0445106205455693E+02
+   the mean power of each flexible beam, W           1.2490293879636534E+04  1.2490293879636534E+04  1.2490293879636534E+04  1.2490293879636534E+04
+
+hart2_rotor_radii_setup.txt, service run 20261202-103344-878521, 58.2 s: its setup.txt is the committed file, byte for byte
+   the mean thrust of each flexible beam, N          8.0445106205455693E+02  8.0445106205455693E+02  8.0445106205455693E+02  8.0445106205455693E+02
+   the mean power of each flexible beam, W           1.2490293879636534E+04  1.2490293879636534E+04  1.2490293879636534E+04  1.2490293879636534E+04
+
+== the shaft's monitors: hart2_rotor_setup.txt with the monitors on; least, its azimuth, mean, greatest, its azimuth
+service run 20261202-102335-a534f2, the blade element, 58.6 s; its setup differs from hart2_rotor_setup.txt in: monitors = yes
+   the mean thrust of each flexible beam, N          8.0445106205455693E+02  8.0445106205455693E+02  8.0445106205455693E+02  8.0445106205455693E+02
+   shaft torque                  N m     5.636012E-03    36.0   9.662559E-03   1.174811E-02    22.5
+   shaft power                   W       6.143254E-01    36.0   1.053219E+00   1.280544E+00    22.5
+   shaft force x                 N      -1.802851E+01    81.0  -3.624017E-02   1.802562E+01   261.0
+   shaft force y                 N      -1.801795E+01   171.0   2.289416E-01   1.803619E+01   351.0
+   shaft force z                 N       1.910817E+02   333.0   1.910820E+02   1.910822E+02   126.0
+   airframe force x              N      -1.835749E+01    81.0  -3.543135E-02   1.835749E+01   261.0
+   airframe force y              N      -1.835749E+01   171.0   2.238489E-01   1.835749E+01   351.0
+   airframe force z              N      -1.641756E-04     0.0   1.576058E-06   1.601659E-04   180.0
+   drivers' power                W       6.143254E-01    36.0   1.053219E+00   1.280544E+00    22.5
+
+service run 20261202-104032-573def, no air: aerodynamics = lift_coefficient, under the written laws none, 68.8 s; its setup differs from hart2_rotor_setup.txt in: aerodynamics = lift_coefficient, monitors = yes
+   shaft torque                  N m     5.587267E-03    36.0   9.682264E-03   1.180133E-02   355.5
+   shaft power                   W       6.090121E-01    36.0   1.055367E+00   1.286345E+00   355.5
+   shaft force x                 N      -1.803405E+01    81.0  -3.474415E-02   1.803418E+01   261.0
+   shaft force y                 N      -1.803453E+01   171.0   2.194908E-01   1.803369E+01   351.0
+   shaft force z                 N      -8.677289E+00   360.0  -8.677135E+00  -8.676988E+00   180.0
+   airframe force x              N      -1.835488E+01    81.0  -3.542629E-02   1.835488E+01   261.0
+   airframe force y              N      -1.835488E+01   171.0   2.238171E-01   1.835488E+01   351.0
+   airframe force z              N      -1.685873E-04     0.0  -2.120688E-06   1.694231E-04   184.5
+   drivers' power                W       6.090121E-01    36.0   1.055367E+00   1.286345E+00   355.5
+

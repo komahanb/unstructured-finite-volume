@@ -1,0 +1,44 @@
+precone 0.0 deg: Newton |grad| 1.0e-09; derivative checks grad 7e-11, hess 2e-11, mass 2e-12, gyro 2e-06
+   first instant at the 37 points, max |model - program| / max |program|: u 3.6e-11, v 9.6e-11, w 4.1e-08, phi 4.4e-07
+precone 2.5 deg: Newton |grad| 2.4e-09; derivative checks grad 7e-11, hess 2e-11, mass 8e-13, gyro 2e-06
+   first instant at the 37 points, max |model - program| / max |program|: u 4.1e-09, v 1.5e-08, w 3.8e-10, phi 4.5e-07
+
+static tip (r = 2.0 m): model equilibrium; model first instant (the kick's rates); program first instant
+  precone 0.0 u    +2.0847569e-03  +2.0847722e-03  +2.0847722e-03   first vs program -0.0000%   equilibrium vs program -0.0007%
+  precone 0.0 v    +8.3645698e-03  +8.3619370e-03  +8.3619370e-03   first vs program +0.0000%   equilibrium vs program +0.0315%
+  precone 0.0 w    -1.7596139e-04  -1.7591791e-04  -1.7591791e-04   first vs program -0.0000%   equilibrium vs program +0.0247%
+  precone 0.0 phi  -1.3824210e-03  -1.3824060e-03  -1.3824053e-03   first vs program +0.0001%   equilibrium vs program +0.0011%
+  precone 2.5 u    +4.7450500e-04  +4.7452622e-04  +4.7452623e-04   first vs program -0.0000%   equilibrium vs program -0.0045%
+  precone 2.5 v    +1.1948645e-02  +1.1946119e-02  +1.1946119e-02   first vs program +0.0000%   equilibrium vs program +0.0211%
+  precone 2.5 w    -7.6466767e-02  -7.6466728e-02  -7.6466728e-02   first vs program +0.0000%   equilibrium vs program +0.0001%
+  precone 2.5 phi  -1.3736860e-03  -1.3736717e-03  -1.3736709e-03   first vs program +0.0001%   equilibrium vs program +0.0011%
+
+frequencies per rev (omega / 109.0); halves: the program fit's spread in /rev; shift = 2.5 deg over 0 deg
+mode         model 0    prog 0   diff %          halves | model 2.5  prog 2.5   diff %          halves | shift m% shift p%
+lag 1       0.782368  0.782367  +0.0001 2.2e-05 1.9e-04 |  0.781505  0.781422  +0.0106 1.1e-03 7.8e-04 |  -0.1103  -0.1208
+flap 1      1.105392  1.105392  -0.0001 3.4e-06 4.2e-06 |  1.103967  1.103962  +0.0005 2.0e-06 1.5e-05 |  -0.1289  -0.1294
+flap 2      2.748139  2.748139  -0.0000 2.7e-07 1.5e-06 |  2.744884  2.744891  -0.0002 8.5e-07 2.9e-07 |  -0.1184  -0.1182
+torsion 1   3.450177  3.450178  -0.0000 5.0e-07 9.3e-07 |  3.449827  3.449824  +0.0001 8.1e-06 3.8e-06 |  -0.0102  -0.0103
+lag 2       4.577223  4.577229  -0.0001 2.0e-04 1.1e-04 |  4.576375  4.576292  +0.0018 8.7e-05 4.0e-04 |  -0.0185  -0.0205
+flap 3      5.017403  5.017432  -0.0006 2.6e-05 3.3e-05 |  5.011101  5.011104  -0.0001 3.2e-04 1.9e-04 |  -0.1256  -0.1261
+flap 4      7.747237  7.747240  -0.0000 3.4e-07 4.0e-06 |  7.737196  7.737181  +0.0002 1.9e-04 1.6e-04 |  -0.1296  -0.1298
+
+precone 0, the linear model about the straight blade against this model (%): lag 1 +0.115, flap 1 +0.057, flap 2 +0.063, torsion 1 +0.177, lag 2 +0.015, flap 3 +0.038, flap 4 +0.033
+the root on the axis (no hub offset), frequency change (%): 0 deg -0.00021, -0.00011, -0.00011, -0.00024, -0.00003, -0.00008, -0.00007; 2.5 deg -0.00024, -0.00011, -0.00012, -0.00024, -0.00003, -0.00008, -0.00007
+
+claim 1 at precone 0: this model linearized about (a) the straight blade with the tension of the undeformed radius,
+the linear model's (EA u'' + m Omega^2 x = 0, v = w = phi = 0), (b) the straight blade stretched (u alone in
+equilibrium), (c) the equilibrium; each step's frequency change in %
+  offset       (a) over the linear model      lag 1 -0.0066, flap 1 +0.0001, flap 2 -0.0030, torsion 1 +0.0021, lag 2 -0.0110, flap 3 -0.0008, flap 4 -0.0000
+               (b) over (a), the stretch      lag 1 +0.1154, flap 1 +0.0556, flap 2 +0.0465, torsion 1 +0.0045, lag 2 +0.0198, flap 3 +0.0381, flap 4 +0.0320
+               (c) over (b), the deflections  lag 1 +0.0057, flap 1 +0.0008, flap 2 +0.0197, torsion 1 +0.1702, lag 2 +0.0067, flap 3 +0.0007, flap 4 +0.0005
+  offset zero  (a) over the linear model      lag 1 +0.0002, flap 1 +0.0001, flap 2 +0.0001, torsion 1 -0.0000, lag 2 +0.0000, flap 3 +0.0001, flap 4 +0.0001
+               (b) over (a), the stretch      lag 1 +0.1154, flap 1 +0.0556, flap 2 +0.0489, torsion 1 +0.0015, lag 2 +0.0197, flap 3 +0.0383, flap 4 +0.0322
+               (c) over (b), the deflections  lag 1 -0.0000, flap 1 -0.0000, flap 2 -0.0000, torsion 1 +0.0002, lag 2 -0.0000, flap 3 -0.0000, flap 4 -0.0000
+
+further runs of the program at precone 0: frequencies (%), first-instant tip (%), model over program
+  no offset of the centre of mass  lag 1 +0.0000, flap 1 -0.0001, flap 2 -0.0000, torsion 1 +0.0000, lag 2 +0.0000, flap 3 -0.0000, flap 4 +0.0001
+                                   u 2.1129e-03/2.1129e-03, v -5.8788e-05/-5.8788e-05, w 1.0203e-06/1.0203e-06, phi -1.1649e-03/-1.1649e-03
+  rigid control, twist clamped     lag 1 +0.0000, flap 1 -0.0000, flap 2 -0.0000, torsion 1 +0.0000, lag 2 +0.0000, flap 3 -0.0000, flap 4 -0.0000
+                                   u 2.0848e-03/2.0848e-03, v 8.3618e-03/8.3618e-03, w -1.6344e-04/-1.6344e-04, phi -5.7840e-04/-5.7840e-04
+  6 Gauss points per segment, frequency change (%): lag 1 +0.00000, flap 1 +0.00000, flap 2 -0.00000, torsion 1 +0.00000, lag 2 -0.00000, flap 3 +0.00000, flap 4 +0.00000

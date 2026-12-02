@@ -699,6 +699,10 @@ brackets:
   moments of 0.03 and 0.00 N m and a torque of 175.05 N m. The trim ran the build before the annulus read the twist;
   forward flight's linear inflow does not read the annulus, and the committed program writes that build's records of
   the twisted run `ff_twist1` byte for byte, its setup line included.
+- **With the table.** With `moment_coefficient = table` as well, the twisted trim's controls give 3156.16 N, the table
+  twisting the blade further nose down. One step from them reaches θ75 3.8569° (θ70 4.2569°), θ1c 1.0694° and θ1s
+  −0.5351°, with 3299.41 N, moments of −0.06 and −0.10 N m and a torque of 174.99 N m. Its log is
+  `hart_trim_table_log.jsonl`.
 - **Against the published trims.** Biedron and Lee-Rausch (2008) give DLR's measured controls at 0.70R, 3.80°, 1.92°
   and −1.34°, FUN3D/CAMRAD II's 3.47°, 1.77° and −0.97°, and OVERFLOW-2/CAMRAD II's 3.31°, 1.53° and −0.95°. The
   twist raises the collective by 1.34° and θ1s by 1.18°, against a mean tip twist of −1.52° and a sine part of its
@@ -715,7 +719,8 @@ brackets:
 - **The comparison run.** At the twisted trim's controls, 11 revolutions at 65 steps record every instant. Its last
   revolution gives 3300.23 N, moments of −0.27 and +0.48 N m and a torque of 175.07 N m, within 0.33 N and 0.48 N m
   of the trim's march at 80 steps. `hart_forward_flight_check.py` reproduces its element within 1.3e-4
-  (`hart_forward_flight_check.txt`).
+  (`hart_forward_flight_check.txt`). The run of the table's trim (`cm_trimmed`) gives 3299.73 N, moments of −0.43 and
+  +0.36 N m and a torque of 175.00 N m, and the check reproduces its element within 1.2e-4.
 - **The moment balance.** The air's and the airframe's moments about z sum to +0.077, +0.059 and −0.025 N m over
   revolutions 9, 10 and 11. About x and y they sum to +0.84, +2.40 and +3.47 N m and to −0.62, −0.90 and +1.11 N m,
   while the beams' couples within the air's moment are constant at about +0.2 and −2.9 N m. The march has not
@@ -738,9 +743,14 @@ brackets:
   at ψ 89°, where the dynamic pressure peaks, whereas the measured least, about −0.0040, lies near ψ 190°. DLR's C81
   table at the run's own angle of attack and Mach number gives a mean of −0.00264 and a least of −0.00325 at ψ 26°,
   to the first order and at this station alone.
-- **A reading, not yet tested.** The tip's nose-down trough on the advancing side links these departures. The
-  constant C_m makes the moment follow the dynamic pressure, and with −eL′ it twists the advancing blade nose down;
-  the angle of attack there falls (−0.49° at 0.87R and ψ 89°), the advancing side's normal force with it, and θ1s
-  compensates. At the advancing tip, Mach 0.74, the table's C_m lies between its columns of 0.7 and 0.8: −0.0032 at
-  −3° and −0.0060 at −2°, the angles the tip reaches there, against the constant's −0.0078, but −0.0109 at 0°. C_m(α,
-  M) in the element is the closure within the lifting line; the wake's third harmonic lies beyond it.
+- **A reading, tested and refuted.** The reading was that the constant C_m, following the dynamic pressure, twists
+  the advancing blade nose down, so that the angle of attack and the normal force fall there and θ1s compensates.
+  At the advancing tip, Mach 0.74, the table's C_m lies between its columns of 0.7 and 0.8: −0.0032 at −3° and
+  −0.0060 at −2°, the angles the tip reaches there, against the constant's −0.0078, but −0.0109 at 0°.
+- **What the table changes.** `hart_baseline_comparison_table.txt` records the run of the table's trim. Against the
+  constant's run, the tip's mean twist moves from −1.52° to −1.64° (measured −0.60°), its first harmonic from 1.16°
+  to 1.09° (measured 0.24°) and its second from 0.34° to 0.27° (measured 0.71°); the trough remains near ψ 100°. The
+  tip flap's mean and first harmonic change by less than 1 per cent and M²c_n's mean by 0.3 per cent. M²c_m's mean
+  moves from −0.00246 to −0.00263, against about −0.0026 measured, and its least from ψ 89° to ψ 25°, whereas the
+  measured least lies near ψ 190°. The constant C_m is therefore not the cause of the trough; the next tests switch
+  off each part of the air's moment in turn and replace the mass moments by DLR's radii.

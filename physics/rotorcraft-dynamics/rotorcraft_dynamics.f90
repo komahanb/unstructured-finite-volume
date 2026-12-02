@@ -647,8 +647,10 @@ program rotorcraft_dynamics
   real(dp), parameter :: height = 0.9_dp
   ! the radius of the caps' outer face, where every blade is clamped to
   ! its cap: the surface of cap_0 (bcap0.bdf) spans 0.418 to 0.44 m
-  ! along its axis, HART-II's root. The blades' root is that face, so
-  ! that no blade begins inside the hub
+  ! along its axis, to HART-II's root cut-out, where its aerofoil
+  ! begins; HART-II's blade is bolted to its hub at 0.15 m (DLR's rotor
+  ! definition data). The blades' root is that face, so that no blade
+  ! begins inside the hub
   real(dp), parameter :: cap_face = 0.44_dp
   ! the radii of the blades' root and of their tip, from the setup
   real(dp) :: root = cap_face, tip = 2.0_dp
@@ -756,7 +758,7 @@ program rotorcraft_dynamics
        &of every beam of the generated laws, and with chords its start, a strip beyond its points at 0.121', &
        & low=[0.0_dp], high=[huge(1.0_dp)], least=1, most=64)
   call setup % declare('root', 'blades', cap_face, 'the radius of the blades'' root in m: the outer face of &
-       &the caps, where each blade is clamped to its cap, 0.44 on HART-II''s hub and fixed by it', low=cap_face, &
+       &the caps, where each blade is clamped to its cap, fixed by the hub at 0.44, HART-II''s root cut-out', low=cap_face, &
        & high=cap_face)
   call setup % declare('tip', 'blades', 2.0_dp, 'the radius of the blades'' tip in m, beyond the root: &
        &HART-II''s 2.0', low=cap_face, open_low=.true.)

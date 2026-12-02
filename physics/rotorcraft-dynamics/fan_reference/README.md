@@ -213,6 +213,16 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   thin strip's c t^3/3 under the generated laws. `python3 -I build_page_v48.py <v47 page> <out page>`. Published as
   version 57 (1796105472-0a1a); inside the service's wrapper, the published page is
   telemetry/pages/rotorcraft_dynamics.html at the commit of that version.
+- build_page_v49.py: version 49 from version 57's read-back (v48). The Fan plot tab stops presenting its recorded
+  sweep as HART-II's blade: the blade is a uniform solid blade of HART-II's planform (radius 2.0 m, root cut-out
+  0.44 m, chord 0.121 m, from DLR's rotor definition data), whereas HART-II's blade is bolted to its hub at 0.15 m and
+  its section, mass and stiffness differ; the speeds are fractions of the reference speed, 109.12 rad/s, where
+  HART-II's nominal speed is 109.0 rad/s; the Verification tab's clamp at 0.44 m is at HART-II's root cut-out, not on
+  its hub. The caption states that the sweep predates commit 1bdfaf0, whose warping found lowers both torsion
+  frequencies of this blade by 5.2 to 5.4 per cent in the model. The page's copy of the program's setup, and the
+  statements of the thin strip's constant for the runs of the installed program, change at the next install.
+  `python3 -I build_page_v49.py <v48 page> <out page> <fan_real_life.json of v48>`. Published as version 58
+  (1796170826-e301).
 
 ## Old names
 

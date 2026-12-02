@@ -1,7 +1,7 @@
 <section role="tabpanel" id="panel-fan" aria-labelledby="tab-fan" class="view" hidden>
 <p class="fs-kicker">Natural frequencies · rotating blade · one run a rotor speed</p>
 <h2 class="section-title">The fan plot of a blade</h2>
-<p class="fs-lede">The fan plot shows how the natural frequencies of a blade change with the rotor speed. This tab runs the program once for each speed, rings the blade with a small kick, and reads the blade's natural frequencies from that ringing. It opens on a recorded sweep of a blade with the HART-II planform, clamped at its cap's outer face.</p>
+<p class="fs-lede">The fan plot shows how the natural frequencies of a blade change with the rotor speed. This tab runs the program once for each speed, rings the blade with a small kick, and reads the blade's natural frequencies from that ringing. It opens on a recorded sweep of a uniform solid blade of HART-II's planform, clamped at its cap's outer face at HART-II's root cut-out.</p>
 
 <div class="seg fs-views" id="fs-views" role="group" aria-label="The sweep shown" hidden><button type="button" id="fs-view-recorded" aria-pressed="true">Recorded sweep</button><button type="button" id="fs-view-sweep" aria-pressed="false">Your sweep</button></div>
 <figure class="wide" id="fs-fig">
@@ -15,7 +15,7 @@
 <p class="body">A sweep is one run of the program at each speed. Every run is a hover of the rotor with the blade at 0° flexible and the other three rigid; the blade starts at its equilibrium in the turning cap with a small rate, the kick, and rings. The connector's service then identifies the blade's linear law about that equilibrium from the ringing and returns its natural frequencies. The service runs one program at a time, so the runs go in turn; the sweep is remembered in this browser and can be continued after the page is closed.</p>
 <div class="fields fs-fields">
 <div class="lab">The speeds<span class="entry">Ω/Ω_ref, Ω_ref = 109.12 rad/s</span></div>
-<div class="ctl"><input type="text" data-fs="speeds" aria-label="The speeds as fractions of the reference speed" spellcheck="false"><p class="hint">Fractions of HART-II's speed, separated by commas. The default is the benchmark's twelve speeds.</p></div>
+<div class="ctl"><input type="text" data-fs="speeds" aria-label="The speeds as fractions of the reference speed" spellcheck="false"><p class="hint">Fractions of the reference speed, Ω_ref = 109.12 rad/s, separated by commas. The default is the benchmark's twelve speeds.</p></div>
 <div class="lab">The blade</div>
 <div class="ctl"><label><input type="radio" name="fs-blade" data-fs="blade" value="uniform"> uniform, from the fields below</label><label><input type="radio" name="fs-blade" data-fs="blade" value="setup"> as in Set up, its strips from the blade designer</label><p class="hint" id="fs-blade-note"></p></div>
 <div class="lab">The root<span class="entry">root</span></div>

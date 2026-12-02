@@ -28,7 +28,8 @@
 !                 a plate across the span
 !      clamp      the fields zero where it is fixed: the displacement,
 !                 and across the fixed edge the slopes of a beam and
-!                 of a plate
+!                 of a plate and the rate of a beam's twist, whose
+!                 warping the fixed section restrains
 !      stress     the von Mises function over the square of the yield
 !                 stress, at the places of the greatest stress across
 !                 its section
@@ -47,12 +48,21 @@
 ! method of discretization reads the outer derivatives as fluxes.
 !
 ! THE STRAIN. A beam's strain is that of its axis with the moderate
-! rotations of its bending, its curvatures v_xx and w_xx and its rate
-! of twist phi_x, of the thin rectangle with G = E / (2 (1 + nu)),
+! rotations of its bending and its twist: its curvatures v_xx and
+! w_xx; its rate of twist phi_x, whose helices stretch the fibres off
+! the axis by (y^2 + z^2) phi_x^2 / 2, so that the axial force stiffens
+! the twist (the trapeze effect); and the curvature of its twist
+! phi_xx, which bends the warping that the clamp restrains. The
+! section is the thin rectangle, with G = E / (2 (1 + nu)) and the
+! first terms of Saint-Venant's series for its torsion and warping
+! constants, within 2e-4 of the series for c / h of 3 and more,
 !
 !      eps = u_x + (v_x^2 + w_x^2) / 2
-!      W   = E c h eps^2 / 2 + E c h^3 w_xx^2 / 24 + E h c^3 v_xx^2 / 24
-!            + G (1 - 0.63 h / c) c h^3 phi_x^2 / 6.
+!      W   = E (c h eps^2 + I_p eps phi_x^2 + I_4 phi_x^4 / 4) / 2
+!            + E c h^3 w_xx^2 / 24 + E h c^3 v_xx^2 / 24
+!            + G (1 - 0.63 h / c) c h^3 phi_x^2 / 6
+!            + E (1 - 4.8 (h / c)^2 + 4.579 (h / c)^3) c^3 h^3 phi_xx^2 / 288,
+!      I_p = c h (c^2 + h^2) / 12,   I_4 = c h (c^4 + h^4) / 80 + c^3 h^3 / 72.
 !
 ! A plate's and a solid's is Green's, E = (F^T F - I) / 2 with F =
 ! I + grad d, over the coordinates of the space: of a plate the strain
@@ -149,7 +159,7 @@ contains
     real(dp)                  , intent(in)    :: density, modulus, poisson, chord
     type(elastic_body) :: body
 
-    type(continuous_field) :: slope_v, slope_w, strain, area
+    type(continuous_field) :: slope_v, slope_w, twist_rate, strain, area, polar, quartic, aspect, warping
     real(dp) :: shear
 
     call declared(body, omega, name, BODY_BEAM, [x], density, modulus, poisson)
@@ -158,16 +168,27 @@ contains
     body % chord     = chord
     body % thickness = thickness
 
+    ! the section's constants: the area, the polar moments of the
+    ! second and the fourth order, and the warping constant
     shear   = modulus / (2.0_dp * (1.0_dp + poisson))
     area    = chord * thickness
-    slope_v = body % v % derivative([x])
-    slope_w = body % w % derivative([x])
-    strain  = body % u % derivative([x]) + (slope_v * slope_v + slope_w * slope_w) / 2.0_dp
-    body % energy = (modulus * area / 2.0_dp) * strain * strain &
+    polar   = chord * thickness * (chord**2 + thickness**2) / 12.0_dp
+    quartic = chord * thickness * (chord**4 + thickness**4) / 80.0_dp + chord**3 * thickness**3 / 72.0_dp
+    aspect  = thickness / chord
+    warping = (1.0_dp - 4.8_dp * aspect**2 + 4.579_dp * aspect**3) * chord**3 * thickness**3 / 144.0_dp
+
+    ! the strain of the axis, and the stretch of the fibres off it that
+    ! the twist's helices add, integrated over the section
+    slope_v    = body % v % derivative([x])
+    slope_w    = body % w % derivative([x])
+    twist_rate = body % phi % derivative([x])
+    strain     = body % u % derivative([x]) + (slope_v * slope_v + slope_w * slope_w) / 2.0_dp
+    body % energy = (modulus / 2.0_dp) * (area * strain * strain + polar * strain * twist_rate**2 &
+         &                                + (quartic / 4.0_dp) * twist_rate**4) &
          & + (modulus * chord * thickness**3 / 24.0_dp) * body % w % derivative([x, x])**2 &
          & + (modulus * thickness * chord**3 / 24.0_dp) * body % v % derivative([x, x])**2 &
-         & + (shear * (1.0_dp - 0.63_dp * thickness / chord) * chord * thickness**3 / 6.0_dp) &
-         & * body % phi % derivative([x])**2
+         & + (shear * (1.0_dp - 0.63_dp * thickness / chord) * chord * thickness**3 / 6.0_dp) * twist_rate**2 &
+         & + (modulus / 2.0_dp) * warping * body % phi % derivative([x, x])**2
     body % mass = density * area
 
     ! the section's moments about the span, the chord and the
@@ -179,7 +200,7 @@ contains
     body % rotation(1) = body % phi
     body % turning(1)  = .true.
 
-    body % clamp = [body % u, body % v, body % w, body % phi, slope_v, slope_w]
+    body % clamp = [body % u, body % v, body % w, body % phi, slope_v, slope_w, twist_rate]
 
   end function elastic_beam
 

@@ -19,3 +19,28 @@ rises to 5 cm; not traced. Written (finite_element) and generated (isogeometric)
 under the same moment, a ratio constant over the instants; not separated (the generated finite_element case fails at the guard).
 Beams and plates turn about one axis under both law sets (elastic_hypotheses.f90:392-400, src/operation_elasticity.f90:178-223),
 so the closure's error stop on several axes cannot fire; solids set no turning and do not enter the closure.
+
+THE 19 PER CENT, SEPARATED AND CLOSED (2026-12-01). twist_gap_model.py gives both beams' static twist under the cap's
+propeller moment, each with its own terms on its own discretization, and reproduces the installed program's ratio:
+1.1890 against 1.1898. Of the gap, the generated beam's thin strip, J = c t^3/3 against Saint-Venant's at c/t = 6.05,
+makes 11.5 per cent; the trapeze term N0 I_p/A, which the written beam lacked, 1.5 per cent; the warping restrained at
+the clamp, Gamma = c^3 t^3/144, which the written beam also lacked, 3.6 per cent in the continuum, and 8 spans add 1.4
+per cent more, since they do not resolve the root's layer of decay, c sqrt(E/48G) = 2.8 cm. The fix gives both beams
+the same terms. The written beam gains the stretch of the fibres off the axis, (y^2 + z^2) phi_x^2/2, which gives the
+trapeze term, and the restraint with the first terms of Saint-Venant's series for Gamma (src/operation_elasticity.f90).
+The generated beam finds its warping beyond the strip's by the section's stationarity over odd polynomials, in the
+fields of the chord and the thickness (elastic_hypotheses.f90, twist_constants): J 0.89586 and Gamma 0.88954 of the
+strip's at c/t = 6.05, within 4.2e-5 and 3e-6 of the series.
+Measured on the setups of 20645e (written, finite_element) and 091a97 (generated, isogeometric), without air, in the
+collective, the installed program against the program built with the fix (scratchpad):
+  9 span points    installed  written -3.631968e-3  generated -3.052552e-3  ratio 1.18981
+                   fixed      written -3.416618e-3  generated -3.398908e-3  ratio 1.00521  (the model: 1.0045)
+  33 span points   fixed      written -3.447736e-3  generated -3.445185e-3  ratio 1.00074  (the model, refined: 1.0000)
+The written twist falls 5.93 per cent (the restraint and the trapeze term) and the generated twist rises 11.35 per cent
+(the found J). The generated run takes 15.1 s against 15.0 s. A sensitivity study of four strips gives the derivative
+of ks along the first strip's thickness as -38.2957 by the expansion and by the reverse sweep, agreeing to 1e-14, and a
+central difference of 1e-5 m gives -38.2957 within 5e-7; a second scenario gives -42.3888 alike. blade_on_hub (written
+beam, untwisted) prints the same digits before and after. placement_tiers prints the beam of the plate's twist 1.116241
+and warping 1.235356 above the beam's, equal to the closed forms, and the beam of the solid's twist 1.000000; the
+generated beam's twist differs from the written one's by 4.3e-6, the first terms of the series against the constants
+found.

@@ -60,10 +60,32 @@
 ! the coefficients of 1, y, z and y z, so u, v, w, phi, v_x, w_x and
 ! phi_x, the warping held; of the plate u, v, w and w_x. elastic gives
 ! the body the mechanism reads, the strain energy generated in place
-! of the one written by hand (operation_elasticity). A narrow
-! section's twist is the thin strip's, c h^3 / 3, where Saint-Venant's
-! series gives (1 - 0.63 h / c) c h^3 / 3, the edges of the section
-! relieved.
+! of the one written by hand (operation_elasticity).
+!
+! THE WARPING FOUND. The strip's warping -y z phi_x leaves its shear
+! on the section's narrow edges, so that its twist c h^3 / 3 is too
+! stiff for a section of finite aspect: by 12 per cent at c / h = 6.
+! The warping the section takes beyond the strip's is found, not
+! prescribed: it is the stationary point of the section's strain
+! energy at a uniform twist (Saint-Venant's problem) over odd
+! polynomials across the section, found in the fields of the chord
+! and the thickness, so that it follows the design (twist_constants).
+! It is substituted back into the beam's energy as the energy it
+! releases and as the bending of its restraint at the clamp,
+!
+!      G (J - c h^3 / 3) phi_x^2 / 2  +  E (Gamma - c^3 h^3 / 144) phi_xx^2 / 2,
+!
+! the axial modulus the law's (lambda + 2 G for a solid's). A beam's
+! constants are then Saint-Venant's: J within 4e-5 of his series and
+! Gamma within 1e-5 of c^3 h^3 (1 - 4.8 (h/c)^2 + 4.579 (h/c)^3) / 144
+! for c / h from 4 to 20. Its terms of higher order, its share of the
+! kinetic energy, rho (Gamma - c^3 h^3 / 144) phi_xt^2 / 2, a part
+! (Gamma - c^3 h^3 / 144) k^2 / I_p of the section's rotary inertia at
+! the wavenumber k, below 1e-4 in the first three modes of twist of
+! the rotor's blade, and the stress at the section's points remain the
+! strip's. Under the plate's law the normal of Kirchhoff fixes the
+! warping to the strip's, and a beam read by that law has the strip's
+! twist.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -72,7 +94,7 @@ module elastic_hypotheses
 
   use util_precision      , only : dp
   use operation_manifold  , only : continuous_manifold, interval
-  use operation_field     , only : continuous_field, operator(+), operator(-), operator(*), operator(**)
+  use operation_field     , only : continuous_field, operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_placement , only : placement
   use operation_elasticity, only : elastic_body, BODY_BEAM, BODY_PLATE, BODY_SOLID
   use material_body       , only : body
@@ -103,6 +125,10 @@ module elastic_hypotheses
      procedure :: strain_energy
      procedure :: mass
      procedure :: moments
+
+     ! a beam's torsion and warping constants, J and Gamma, of the
+     ! warping found by the section's stationarity
+     procedure :: twist_constants
 
      ! the von Mises function over yield^2 at the points of the section
      procedure :: stress
@@ -235,12 +261,14 @@ contains
     type(continuous_field)                :: energy
 
     type(continuous_field), allocatable :: e(:,:)
-    type(continuous_field)              :: trace
-    real(dp)                            :: shear, lambda
+    type(continuous_field)              :: trace, constants(2)
+    real(dp)                            :: shear, lambda, axial
     integer                             :: a, b
 
-    e     = this % green_strain()
-    shear = this % modulus / (2.0_dp * (1.0_dp + this % poisson))
+    e      = this % green_strain()
+    shear  = this % modulus / (2.0_dp * (1.0_dp + this % poisson))
+    lambda = this % modulus * this % poisson / ((1.0_dp + this % poisson) * (1.0_dp - 2.0_dp * this % poisson))
+    axial  = this % modulus
     select case (this % law)
     case (BODY_BEAM)
        energy = (this % modulus / 2.0_dp) * e(1, 1)**2 + (2.0_dp * shear) * (e(1, 2)**2 + e(1, 3)**2)
@@ -249,7 +277,7 @@ contains
             & * (e(1, 1)**2 + e(2, 2)**2 + (2.0_dp * this % poisson) * e(1, 1) * e(2, 2) &
             &    + (2.0_dp * (1.0_dp - this % poisson)) * e(1, 2)**2)
     case default
-       lambda = this % modulus * this % poisson / ((1.0_dp + this % poisson) * (1.0_dp - 2.0_dp * this % poisson))
+       axial  = lambda + 2.0_dp * shear
        trace  = e(1, 1) + e(2, 2) + e(3, 3)
        energy = (lambda / 2.0_dp) * trace**2
        do a = 1, 3
@@ -260,7 +288,138 @@ contains
     end select
     if (size(this % unresolved) > 0) energy = this % integrate_volume(energy, along=this % unresolved)
 
+    ! a beam's warping beyond the strip's, found by the section's
+    ! stationarity and substituted back, where the law reads the shear
+    ! of the section's narrow edges: the beam's and the solid's, not
+    ! the plate's, whose normal fixes the strip's warping
+    if (this % kind == BODY_BEAM .and. this % law /= BODY_PLATE) then
+       constants = this % twist_constants()
+       associate (c => this % chord, h => this % thickness)
+         energy = energy + (shear / 2.0_dp) * (constants(1) - c * h**3 / 3.0_dp) &
+              &            * this % phi % derivative([this % x])**2 &
+              &          + (axial / 2.0_dp) * (constants(2) - c**3 * h**3 / 144.0_dp) &
+              &            * this % phi % derivative([this % x, this % x])**2
+       end associate
+    end if
+
   end function strain_energy
+
+  !===================================================================!
+  ! Returns the torsion and the warping constants of a beam's section,
+  ! J and Gamma, of the warping found by the section's stationarity.
+  ! The warping is the strip's and odd polynomials across the section,
+  ! psi = -y z + sum over k of a_k c h (y / c)^i_k (z / h)^j_k, its
+  ! amplitudes those that make the section's strain energy at a uniform
+  ! twist stationary (Saint-Venant's problem), with r = c / h:
+  !
+  !      J     = min over a of int (psi_y - z)^2 + (psi_z + y)^2 dA
+  !            = c h^3 (1 / 3 + s . a),       (A + r^2 B) a = -s
+  !      Gamma = int psi^2 dA = c^3 h^3 (1 / 144 - 2 m . a + a . M a)
+  !
+  ! A and B are the forms of the amplitudes' rates across the chord and
+  ! across the thickness, s their pairing with the strip's shear, m and
+  ! M the pairings of the amplitudes with the strip's warping and with
+  ! one another: exact integrals over the unit square, each basis
+  ! scaled by the diagonal of A + B. The system is solved in the fields
+  ! of the chord and the thickness, so that the constants follow the
+  ! design. The exponents y^(1, 3, 7, 15, 31) z^(1, 3) give J within
+  ! 4e-5 of Saint-Venant's series and Gamma within 1e-5 of its closed
+  ! form for c / h from 4 to 20, and J within 6e-4 down to a square.
+  !===================================================================!
+
+  function twist_constants(this) result(constants)
+
+    class(elastic_hypothesis), intent(in) :: this
+    type(continuous_field)                :: constants(2)
+
+    integer, parameter     :: across(5) = [1, 3, 7, 15, 31], through(2) = [1, 3], n = 10
+    integer                :: i(n), j(n), k, l, p
+    real(dp)               :: chordwise(n, n), thicknesswise(n, n), overlap(n, n), shears(n), strips(n), scaled(n)
+    type(continuous_field) :: aspect, system(n, n), amplitude(n), factor, relieved, restraint
+
+    ! the exponents of each basis across the chord and the thickness
+    do k = 1, n
+       i(k) = across((k - 1) / size(through) + 1)
+       j(k) = through(mod(k - 1, size(through)) + 1)
+    end do
+
+    ! the forms over the unit square, each basis scaled
+    do k = 1, n
+       shears(k) = -2.0_dp * i(k) * square_moment(i(k) - 1, j(k) + 1)
+       strips(k) = square_moment(i(k) + 1, j(k) + 1)
+       do l = 1, n
+          chordwise(k, l)     = i(k) * i(l) * square_moment(i(k) + i(l) - 2, j(k) + j(l))
+          thicknesswise(k, l) = j(k) * j(l) * square_moment(i(k) + i(l), j(k) + j(l) - 2)
+          overlap(k, l)       = square_moment(i(k) + i(l), j(k) + j(l))
+       end do
+    end do
+    do k = 1, n
+       scaled(k) = 1.0_dp / sqrt(chordwise(k, k) + thicknesswise(k, k))
+    end do
+    do k = 1, n
+       shears(k) = scaled(k) * shears(k)
+       strips(k) = scaled(k) * strips(k)
+       do l = 1, n
+          chordwise(k, l)     = scaled(k) * scaled(l) * chordwise(k, l)
+          thicknesswise(k, l) = scaled(k) * scaled(l) * thicknesswise(k, l)
+          overlap(k, l)       = scaled(k) * scaled(l) * overlap(k, l)
+       end do
+    end do
+
+    ! the section's stationarity, (A + r^2 B) a = -s, by elimination in
+    ! the fields of the chord and the thickness (A + r^2 B is positive
+    ! definite, so that no row is exchanged)
+    aspect = (this % chord / this % thickness)**2
+    do k = 1, n
+       amplitude(k) = continuous_field(this % material, [-shears(k)])
+       do l = 1, n
+          system(k, l) = chordwise(k, l) + thicknesswise(k, l) * aspect
+       end do
+    end do
+    do p = 1, n - 1
+       do k = p + 1, n
+          factor = system(k, p) / system(p, p)
+          do l = p + 1, n
+             system(k, l) = system(k, l) - factor * system(p, l)
+          end do
+          amplitude(k) = amplitude(k) - factor * amplitude(p)
+       end do
+    end do
+    do k = n, 1, -1
+       do l = k + 1, n
+          amplitude(k) = amplitude(k) - system(k, l) * amplitude(l)
+       end do
+       amplitude(k) = amplitude(k) / system(k, k)
+    end do
+
+    ! the twist the warping relieves, s . a, and its restraint,
+    ! a . (M a - 2 m), each amplitude's row of M a complete
+    do k = 1, n
+       factor = overlap(k, 1) * amplitude(1)
+       do l = 2, n
+          factor = factor + overlap(k, l) * amplitude(l)
+       end do
+       if (k == 1) then
+          relieved  = shears(1) * amplitude(1)
+          restraint = amplitude(1) * (factor - 2.0_dp * strips(1))
+       else
+          relieved  = relieved + shears(k) * amplitude(k)
+          restraint = restraint + amplitude(k) * (factor - 2.0_dp * strips(k))
+       end if
+    end do
+    constants(1) = this % chord * this % thickness**3 * (1.0_dp / 3.0_dp + relieved)
+    constants(2) = this % chord**3 * this % thickness**3 * (1.0_dp / 144.0_dp + restraint)
+
+  contains
+
+    ! the integral of y^a z^b over the unit square about its centre
+    pure real(dp) function square_moment(a, b) result(moment)
+      integer, intent(in) :: a, b
+      moment = 0.0_dp
+      if (mod(a, 2) == 0 .and. mod(b, 2) == 0) moment = 0.5_dp**(a + b) / real((a + 1) * (b + 1), dp)
+    end function square_moment
+
+  end function twist_constants
 
   !===================================================================!
   ! Returns the mass per unit of the resolved measure, the density

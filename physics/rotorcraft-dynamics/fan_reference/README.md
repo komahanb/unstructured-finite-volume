@@ -11,8 +11,9 @@ and committed on 2026-11-30. Run every script with python3 -I from any directory
 2026-11-30 so that each name states what the script does; the section Old names maps the earlier names. The strip is
 clamped at the shaft, which the program admits up to commit 968c601; later commits clamp every blade at its cap's
 outer face (setups/, under Data). Since version 46 the directory also contains the sources of the page's Fan plot tab
-and its recorded sweep, a blade of HART-II's planform clamped at its cap's outer face, with the model that checks
-that sweep.
+and its recorded sweep, a uniform solid blade with HART-II's radius, root cut-out and chord, clamped at its cap's
+outer face, with the model that checks that sweep; it is not HART-II's blade, whose section, mass and stiffness
+differ.
 
 ## Results
 
@@ -60,7 +61,9 @@ that sweep.
   the step moves none by more than 7.8e-5 and ten times the initial rates by 4.0e-4, flap 3 most in both; the torsion
   lies 0.033 per cent above the model of the installed terms at 33 span points and 0.004 at 65.
 - fan_fix.png: the figure, `python3 -I draw_fan_figure.py <this directory> <out.png> fan_fix.json`.
-- closure_smoke_tests.txt: the closure on setups the fan plot does not cover (plates, written laws, the collective).
+- closure_smoke_tests.txt: the closure on setups the fan plot does not cover (plates, written laws, the collective),
+  and the 19 per cent between the twists of the written and the generated beams under the same moment, separated term
+  by term and closed on 2026-12-01: 1.00521 at 9 span points and 1.00074 at 33, from 1.18981.
 
 ## Models
 
@@ -78,13 +81,20 @@ argument (sys.argv[1]), also when imported, to find rotating_beam_model.py.
   inertia.
 - dymore_torsion_model.py: the model of DYMORE's torsion terms, the strip's torsion with each speed term scaled (the
   trapeze effect by alpha, the propeller moment by beta), and the fit of alpha and beta to two frequencies.
-- hart_blade_model.py: the model of the program's terms for the blade of the Fan plot tab's recorded sweep, HART-II's
-  planform as a uniform beam of the program's default section (0.121 x 0.02 m) and material, clamped at its cap's
-  outer face, r = 0.44 m, to its tip at 2 m, under the generated laws. It is program_beam_model.py's beam with the
-  root moved out, the generated laws' torsion constant c t^3/3 and warping constant c^3 t^3/144, and the rotary terms
-  of the section turned by its slopes (968c601); it imports rotating_beam_model.py from its own directory.
-  `python3 -I hart_blade_model.py [fan_real_life.json]` prints each recorded frequency against it, without and with
-  the rotary terms, about 0.3 s a speed.
+- hart_blade_model.py: the model of the program's terms for the blade of the Fan plot tab's recorded sweep, a uniform
+  solid blade with HART-II's radius, root cut-out and chord, of the program's default section (0.121 x 0.02 m) and
+  material, clamped at its cap's outer face, r = 0.44 m, to its tip at 2 m, under the generated laws. It is
+  program_beam_model.py's beam with the root moved out, the recorded program's torsion constant c t^3/3 and warping
+  constant c^3 t^3/144 (with found=True, those of the warping found by the section's stationarity, since 2026-12-01),
+  and the rotary terms of the section turned by its slopes (968c601); it imports rotating_beam_model.py and
+  twist_gap_model.py from its own directory. `python3 -I hart_blade_model.py [fan_real_life.json]` prints each
+  recorded frequency against it, without and with the rotary terms, about 0.3 s a speed, then the torsion of the
+  warping found against the strip's: 5.36 per cent lower at rest and 5.17 (torsion 1) and 5.26 (torsion 2) at
+  1.2 Omega_ref.
+- twist_gap_model.py: the static twist of the written and the generated beams under the cap's propeller moment, each
+  with its own terms on its own discretization (Hermite cubics against cubic splines), term by term before the fix of
+  2026-12-01 and after it, with the Ritz system of the section's stationarity that elastic_hypotheses.f90 solves
+  (found_constants) and Saint-Venant's series for J and Gamma (series_constants). `python3 -I twist_gap_model.py`.
 
 ## Scripts
 

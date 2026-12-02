@@ -404,8 +404,12 @@ contains
   ! law on it is P^T K P, the coarse operator of a two-grid correction.
   ! It differs from the coarser kind's own law by the stress each
   ! leaves free: E against E / (1 - nu^2) against lambda + 2 G along
-  ! the span, the shear alike. The ratios printed, entry by entry of
-  ! the diagonal at rest, are those of the closed forms.
+  ! the span, the shear alike; and the beam of the plate by its warping
+  ! as well, which the plate's normal fixes to the strip's, c h^3 / 3
+  ! and c^3 h^3 / 144, where the beam and the beam of the solid find
+  ! Saint-Venant's (elastic_hypotheses, twist_constants). The ratios
+  ! printed, entry by entry of the diagonal at rest, are those of the
+  ! closed forms and of the constants found.
   !===================================================================!
 
   subroutine galerkin_against_tiers()
@@ -415,7 +419,8 @@ contains
     type(continuous_manifold) :: blade
     type(continuous_field)    :: bx, by, chord_field, thickness_field
     type(elastic_hypothesis)  :: beam, beam_of_plate, beam_of_solid, plate, plate_of_solid
-    real(dp)                  :: plane_stress, plane_strain, uniaxial_strain
+    type(continuous_field)    :: constants(2)
+    real(dp)                  :: plane_stress, plane_strain, uniaxial_strain, kirchhoff_twist, kirchhoff_warping
     real(dp), allocatable     :: tier(:), galerkin(:), predicted(:)
     character(len=8)          :: beam_names(5), plate_names(7)
     integer                   :: i
@@ -443,13 +448,19 @@ contains
     uniaxial_strain = (1.0_dp - poisson) / ((1.0_dp + poisson) * (1.0_dp - 2.0_dp * poisson))
     plane_strain    = uniaxial_strain / plane_stress
 
+    ! the plate's twist and warping constants, the strip's, over the
+    ! beam's, those of the warping it finds
+    constants         = beam % twist_constants()
+    kirchhoff_twist   = (chord * thickness**3 / 3.0_dp) / beam % sampled(constants(1))
+    kirchhoff_warping = (chord**3 * thickness**3 / 144.0_dp) / beam % sampled(constants(2))
+
     print '(a)', 'THE COARSE OPERATOR OF GALERKIN against the tier''s law: the diagonal of the stiffness at rest, &
          &the finer law on the coarser displacement over the coarser law'
     beam_names = ['u_x     ', 'v_xx    ', 'w_xx    ', 'phi_x   ', 'phi_xx  ']
     tier       = diagonal_at_rest(beam, bx, by)
 
     galerkin  = diagonal_at_rest(beam_of_plate, bx, by)
-    predicted = [plane_stress, plane_stress, plane_stress, 1.0_dp, plane_stress]
+    predicted = [plane_stress, plane_stress, plane_stress, kirchhoff_twist, plane_stress * kirchhoff_warping]
     do i = 1, size(beam_names)
        print '(a, a8, a, es16.8, a, es16.8, a, f10.6, a, f10.6)', '   beam of the plate  ', beam_names(i), ' tier ', &
             & tier(i), ' Galerkin ', galerkin(i), ' ratio ', galerkin(i) / tier(i), ' closed form ', predicted(i)

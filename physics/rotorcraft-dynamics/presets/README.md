@@ -989,17 +989,29 @@ brackets:
   against 4.6 and 4.5 mm without the term, its first harmonic 13.1 mm at 269° and 14.0 mm at 266° against 16.0 mm at
   281° measured. M²c_n differs by 0.0088 and 0.0134 at the 12 points, against 0.0096 and 0.0144 without the term, and
   its part of 1 to 10 per revolution by 0.0195 and 0.0177 at the 13, against 0.0197 and 0.0181.
+- **The measured twist, twice.** Biedron and Lee-Rausch (2008, Fig. 21(a)) plot DLR's tip torsion of the baseline with
+  the blades' spread as error bars, about 0.3° to 0.4° at many azimuths. Its line, digitized from the figure's pixels
+  every 15° (`TIP_TORSION_BIEDRON`, to about 0.05°), has a mean of −0.98°, its least −1.96° at ψ 169° and its greatest
+  −0.12° at ψ 273°, against −0.60°, −1.60° at ψ 170° and +0.40° at ψ 275° in Kumar et al.'s Fig. 13, from which
+  `TIP_TORSION` is read; the first harmonics agree, 0.27° at 304° and 0.24° at 303°. The two figures of one
+  measurement therefore differ by 0.38° in the mean, about the blades' spread. Their FUN3D/CAMRAD II curve, digitized
+  the same way, has a mean of −1.26°. Against Biedron and Lee-Rausch's line, at its 24 azimuths, the wake and the
+  unsteady air give a mean difference of −0.76° with the term and −1.01° without it, and 0.31° (root mean square)
+  about it in both; the wake alone gives −0.80° and −1.05°, and 0.56°. `hart_baseline_trapeze.png` draws both measured
+  sets.
 - **The tip's pitch.** The collective at 0.70R and the tip's mean twist, added, give the tip's mean pitch plus the
   pretwist's fall of 2.4° from 0.70R to the tip, a sum that does not depend on where the root pitch is read, provided
   that DLR's controls and DLR's torsion share their root pitch. With the wake and the unsteady air the sum is 2.89°
-  with the term and 2.85° without it, and with the wake alone 2.88° and 2.84°, against 3.80° − 0.60° = 3.20° measured.
-  The term lowers the collective by 0.20° and raises the twist by 0.24°, so that the tip's pitch rises by 0.04°: since
-  the trims return the thrust, a change of the torsion moves the split between the collective and the twist, and the
-  tip's pitch little. At the test's thrust and moments the tip's pitch is 0.31° lower than measured in either
-  reference, 0.32° with the wake alone: the model's blade makes the test's thrust at a lower pitch near the tip, which
-  points at the inflow and the lift there rather than at the torsion. The torsion's own difference is the twist's:
-  −1.14° against a collective 0.84° high in the controls' reference, or −0.56° against a collective 0.25° high
-  relative to the bearing (the item on where the root pitch is measured).
+  with the term and 2.85° without it, and with the wake alone 2.88° and 2.84°. The term lowers the collective by 0.20°
+  and raises the twist by 0.24°, so that the tip's pitch rises by 0.04°, 0.18 times the twist's change in both trims:
+  since the trims return the thrust, a change of the twist outboard of the bearing moves mostly the split between the
+  collective and the twist, and a uniform rotation outboard of the bearing, as the bearing's own twist is, the
+  collective absorbs whole. Against Kumar et al.'s measured mean, 3.80° − 0.60° = 3.20°, the tip's pitch is 0.31° low
+  (0.32° with the wake alone), and the twist differs by −1.14° against a collective 0.84° high in the controls'
+  reference, or by −0.56° against a collective 0.25° high relative to the bearing. Against Biedron and Lee-Rausch's,
+  3.80° − 0.98° = 2.82°, the tip's pitch is 0.07° high (0.06°), and the twist differs by −0.76° or by −0.18° (the item
+  on the measured twist, twice). Between the two measured means and the two references of the root pitch (the item on
+  where the root pitch is measured), the twist's difference ranges from −0.18° to −1.14°.
 - **What the model lacks.** The lifting line has one point a section, and the unsteady terms have neither Küssner's
   response to a gust nor Theodorsen's lift deficiency (C(k) = 1), so that a vortex's passage loads the section at
   once and in full: the blade-vortex interaction's peaks are overstated. The shed wake and Leishman and Beddoes's

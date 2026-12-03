@@ -1,0 +1,19 @@
+HART-II's baseline with the pitched beam (the run of hart_baseline_comparison_pitched.txt, 64 steps a revolution):
+the air's moment about the elastic axis integrated over each beam, and the torsion's balance along beam 270, over
+the last revolution. A diagnostic outside the repository computed it from the run's record; the mass offset's
+and the section inertia's parts are estimates from the recorded deformation, by second differences in time.
+
+the lift off the axis, -e L, integrated over each beam, last revolution: mean -4.419 N m, first harmonic 0.539 N m, most nose-down at psi 102 deg
+their sum, integrated over each beam, last revolution: mean -6.932 N m, first harmonic 1.421 N m, most nose-down at psi 95 deg
+
+the torsion balance of beam 270 over its last revolution, N m: mean, then the first harmonic and the azimuth of its most nose-down value
+   radius   torque GJ phi'          the air outboard         the rest (torque - air)  mass offset estimate      section inertia estimate
+   0.075    -4.268   2.557 at    99    -6.933   1.421 at    95    +2.665   1.146 at   105    +3.691   1.121 at   103    -1.059   0.043 at   135
+   0.150    -4.240   2.542 at    99    -6.933   1.421 at    95    +2.693   1.130 at   104    +3.691   1.121 at   103    -1.045   0.033 at   134
+   0.290    -4.141   2.529 at    99    -6.933   1.421 at    95    +2.792   1.117 at   104    +3.707   1.121 at   103    -0.975   0.028 at   132
+   0.440    -3.758   2.409 at    99    -6.933   1.421 at    95    +3.175   0.998 at   105    +3.790   1.121 at   103    -0.856   0.025 at   131
+   0.814    -3.280   1.840 at    99    -6.193   0.829 at    93    +2.913   1.020 at   105    +3.228   1.096 at   104    -0.491   0.018 at   130
+   1.189    -2.494   1.101 at    99    -4.735   0.191 at    72    +2.241   0.937 at   105    +2.368   0.969 at   104    -0.231   0.012 at   129
+   1.626    -1.147   0.256 at    96    -2.255   0.318 at   293    +1.108   0.569 at   105    +1.135   0.570 at   105    -0.053   0.005 at   128
+   1.875    -0.329   0.012 at     5    -0.715   0.206 at   288    +0.386   0.204 at   105    +0.391   0.202 at   105    -0.008   0.002 at   128
+   the spring k phi at the bearing:  -4.327   2.592 at    99

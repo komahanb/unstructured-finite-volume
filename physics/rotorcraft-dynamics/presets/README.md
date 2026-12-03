@@ -752,5 +752,161 @@ brackets:
   to 1.09° (measured 0.24°) and its second from 0.34° to 0.27° (measured 0.71°); the trough remains near ψ 100°. The
   tip flap's mean and first harmonic change by less than 1 per cent and M²c_n's mean by 0.3 per cent. M²c_m's mean
   moves from −0.00246 to −0.00263, against about −0.0026 measured, and its least from ψ 89° to ψ 25°, whereas the
-  measured least lies near ψ 190°. The constant C_m is therefore not the cause of the trough; the next tests switch
-  off each part of the air's moment in turn and replace the mass moments by DLR's radii.
+  measured least lies near ψ 190°. The constant C_m is therefore not the cause of the trough. The next section adds the
+  beam's missing pitch, the torsion's balance, the wake and the unsteady air.
+
+## The beam's pitch, the wake and the unsteady air
+
+- **The even inflow.** With `inflow = uniform`, Glauert's mean over the whole disc in place of Drees's linear
+  inflow, one step from the table's trim reaches θ75 3.8397°, θ1c −0.0360° and θ1s −0.2912°, with 3301.84 N and
+  moments of 0.10 and 0.08 N m. Its comparison run at 65 steps gives 3302.16 N, moments of −0.27 and +0.50 N m and a
+  torque of 173.08 N m. The tip's twist has a mean of −1.637°, a first harmonic of 1.098° at 279° and a second of
+  0.243° at 34°, its trough at ψ 105°, against −1.64°, 1.09° and 0.27° with the linear inflow. The tip flap's mean
+  is −16.68 mm and its first harmonic 17.70 mm at 280°. The inflow's distribution over the disc moves the cyclic
+  pitch by more than a degree and the twist by less than 0.03°. This run precedes the beam's pitch below.
+- **The beam's missing pitch.** With `blade_pitch = setting` the setting's collective and cyclic pitch entered the
+  element's angle of attack alone. The beam of stations stayed at its pretwist, so that its section's angle, which
+  turns the bending's axes, the centre of mass's offset and the moments of inertia, lacked the collective of about
+  4° and the cyclic pitch. Its rotary energy therefore lacked the propeller moment of the pitched blade, about
+  −(I_e − I_f) Ω² sin θ cos θ per unit span, of the order of 1 N m nose down over the blade at θ75 4°. The section's
+  angle now gains the setting's pitch (`setting_pitch`), rising linearly across the element of the control's spring,
+  which ends at the bearing, so that the hub's arm does not pitch and the angle is continuous along the span.
+- **The cyclic pitch's rise.** The beam's laws differentiate the section's angle twice in time. The smoothstep of
+  `rise_of` switches to its rest by a step in time, whose derivative the library refuses ("the derivative of a step
+  along a variable its argument reads is a measure, not a function"), so that the cyclic pitch now rises by
+  1 − exp(−(2.2 t/T)⁴) over the onset's T, within 7e-11 of 1 at T, with smooth rates that vanish at the start. The
+  free stream and the inflow keep the smoothstep. `hart_forward_flight_check.py` mirrors the rise.
+- **The pitched beam's trim.** At the table's trimmed controls the pitched beam gives 2805.88 N, 494 N less, and
+  moments of 2.14 and 51.92 N m. One step of `hart_trim.py`, by a Jacobian of differences of 0.5°, reaches θ75
+  4.2604° (θ70 4.6604°), θ1c 1.0393° and θ1s −0.5039°, with 3299.72 N and moments of 0.00 and −0.10 N m
+  (`hart_trim_pitched_log.jsonl`). Its comparison run at 64 steps (`hart_baseline_comparison_pitched.txt`) gives
+  3300.09 N, moments of −0.46 and +0.36 N m and a torque of 175.04 N m. The tip's mean twist moves from −1.64° to
+  −2.07°, against −0.60° measured; relative to the bearing, whose mean twist is −0.62°, it is −1.46°. Its first
+  harmonic is 1.11° at 279° (0.74° relative to the bearing), its second 0.28° at 26°, and its trough lies at ψ 107°.
+  The tip flap's mean is −16.50 mm and its first harmonic 17.75 mm at 278°. M²c_n has a mean of 0.0761 and its least,
+  0.0368, at ψ 95.6°, where the measurement is about 0.100.
+- **The torsion's balance.** A diagnostic outside the repository rebuilds, from that run's record, the torque GJφ′
+  along a beam over the last revolution and its parts (`hart_torsion_balance_pitched.txt`). They are the air's
+  moment outboard, rebuilt as the check rebuilds it; the centre of mass's offset, −m d cos θ (ẅ + Ω² x (sin β_p +
+  w′ cos β_p)), d the offset toward the leading edge; and the section's inertia, −(I_f + I_e)(θ̈_c + φ̈) −
+  Ω²(I_e − I_f) sin θ cos θ, whose second term is the propeller moment. At the root the torque has a mean of
+  −4.27 N m and a first harmonic of 2.56 N m, most nose down at ψ 99°. The air gives −6.93 N m, −4.42 N m of it the
+  lift's −eL and the rest C_m's, and 1.42 N m at 95°. The offset gives +3.69 N m and 1.12 N m at 103°, the section's
+  inertia −1.06 N m and 0.04 N m. The torque less the air's, +2.67 N m and 1.15 N m at 105°, equals the two
+  estimates' sum within 0.04 N m. The air's first harmonic and the offset's therefore add, both most nose down near
+  ψ 100°, whereas the offset's mean opposes the air's.
+- **The offset's sign, from DLR's file.** The header of DLR's `structprop-hart2` states "x-CG: offset +ve toward
+  leading edge from Elastic Axis (EA)" and "x-EA: offset +ve toward leading edge from quarter chord". Its x-CG of
+  −0.0055 m outboard of 0.44 m therefore places the centre of mass 5.5 mm behind the elastic axis, and its x-EA of
+  0.00535 m the elastic axis 5.35 mm ahead of the quarter chord, as the program's `offset` column and `axis_lead`
+  read them. The offset's part of the twist is DLR's data, not an error of sign.
+- **The prescribed wake.** `hart_wake.py` computes the inflow of the blades' own wake from a march's lift.
+  Kutta and Joukowski's Γ = L'/(ρU) at the nodes, the four blades averaged at each azimuth, sets the bound
+  circulation of 36 panels from the cut-out to the tip, closer toward the tip. A vortex trails from each panel's
+  boundary of the inner panel's circulation less the outer's, and its points move as Beddoes's prescribed wake states
+  (Beddoes 1985; Leishman 2006, sec. 10.6): aft with the stream and down at λ0(1 + E x − E|y|³) over the disc and
+  2λ0(1 − E|y|³) behind it, E = χ/2, from the lifting line's height, the precone's and the tip's flap scaled by r/R.
+  Each vortex is straight between ages a step apart over 6 revolutions, its core Vatistas's of n = 2, its radius
+  growing with the age as Bhagwat and Leishman state it. The other blades' bound vortices induce too. The inflow at
+  each panel's middle and 360 azimuths, a degree apart, gives the mean and the harmonics to the sixth, averaged over
+  each pair of neighbouring panels: the 18 rows of the program's `wake_inflow`. The shed vortices are left to the
+  unsteady air, as DLR's S4 leaves them.
+- **The cores.** A vortex's core at release is the larger of 5 per cent of the chord and the spacing of the trailed
+  vortices at its boundary, 2.7 cm at the tip and 5.3 cm at the cut-out. Each vortex represents the sheet's vorticity
+  over that width, so that nearer than it its speed is the cut's and not the sheet's (Krasny 1986). With cores of 5
+  per cent of the chord, about 6 mm, a vortex passing a lifting line within millimetres induced up to 18 times the
+  mean inflow there; with the spacing's cores, up to 7 times. A single point of the lifting line still overstates
+  such a passage, which the chord of 121 mm averages, and the unsteady terms have no response to a gust.
+- **Six harmonics.** A march of 64 steps a revolution resolves the sixth harmonic by about ten steps a period. With
+  the harmonics to the tenth, 6.4 steps a period, the first wake marches damped the Newton steps of 256 and 269 of
+  their 304 blocks after the 400th instant and took 32 and 31 minutes; with the sixth and the relaxed table, the
+  second damped 3 and 16 of their first 170 blocks after it. Both changes acted at once, so that the share of each is
+  not measured. The table has no inflow above the sixth harmonic, and the airloads above it are not compared. The
+  harmonics are the inflow's own: Lanczos's σ would smooth the ringing at a vortex's passage but lower the second
+  harmonic by 13 and the third by 28 per cent.
+- **The wake against momentum theory.** With a uniform circulation of 3300 N, the wake's mean inflow between 0.3R
+  and 0.9R is 1.022 times the momentum inflow of the annulus the blades sweep in hover, over a wake of 40
+  revolutions, and 0.961 times it at μ 0.15 and the shaft at 4.5° (`hart_wake.py --momentum`, record
+  `hart_wake_momentum.txt`). There the inflow's part in cos ψ, over r/R, is 0.0159, against Drees's k_x λ_i of
+  0.0189.
+- **The table in the program.** `inflow = wake` reads `wake_inflow`, a row a radius: the radius, the mean and the
+  coefficients of cos nψ and sin nψ for n of 1 to 20, each linear in the radius between the rows and constant beyond
+  them (`along_rows`, the stations' ramps). The inflow rises from hover's with the free stream, as the linear
+  inflow does. `hart_forward_flight_check.py` reproduces the element with the table.
+- **The unsteady air.** `unsteady = quasi_steady` adds Theodorsen's terms of the pitch rate with his lift deficiency
+  C(k) = 1, θ̇ the rate of the setting's pitch and the beam's twist: the angle of attack at three quarters of the
+  chord, α + (c/2 + e)θ̇/U, e the elastic axis's lead of the quarter chord, which the lift, the drag and C_m read; and
+  the apparent mass's lift πρ(c/2)²Uθ̇ there, whose moment about the elastic axis, −(c/2 + e) times it, damps the
+  twist. The terms of the plunge's and the pitch's accelerations are left out: HART-II's apparent mass is 1.5 per
+  cent of the section's mass and its apparent polar moment 3 per cent of the section's.
+- **The element reproduced.** In a march of two revolutions at 64 steps with a table of 36 rows to the twentieth
+  harmonic, the unsteady terms and the pitched beam (`test_wake`), the check reproduces every load at every node
+  within 1.45e-4 of its largest value, the moment's greatest the widest and the lift, the flap and the drag within
+  5e-5. In the 18 marches of the two wake trims it reproduces every load within 1.43e-4, except the moment's
+  greatest in the second march of the wake alone, 4.72e-4, whose least and mean agree within 4.1e-5. The checks of
+  `test_wake`, of the pitched baseline, of the unsteady terms alone, of that second march and of both trims' march 8
+  are appended to `hart_forward_flight_check.txt`.
+- **The unsteady air alone.** At the controls of one Newton step from the pitched trim with the unsteady terms,
+  θ75 4.2290°, θ1c 0.8689° and θ1s −0.7497°, Drees's inflow gives 3298.59 N and moments of −7.21 and +4.10 N m
+  (`hart_baseline_comparison_unsteady.txt`). The tip's twist has a mean of −2.037°, a first harmonic of 0.944° at
+  300° and a second of 0.215° at 94°, against −2.074°, 1.110° at 279° and 0.275° at 26° without the terms; relative
+  to the bearing its first harmonic is 0.624° at 302°. The tip flap's first harmonic is 16.22 mm at 283°, against
+  17.75 mm at 278° without them and about 16.0 mm at 281° measured. The terms therefore lower the twist's first
+  harmonic by 15 per cent and move it by 21° toward the measured 303°, and they leave its mean.
+- **The wake's trim.** `hart_wake_trim.py` marches, computes the wake's table from the march's lift and steps the
+  controls by Newton's rule with the linear inflow's Jacobian, in turn, until the trim, the table and the tip's twist
+  settle. Each march is of 11 revolutions at 64 steps, so that the check writes its series. Each table after the
+  first is the last one plus half the change. A panel's own trailed vortices close a loop of the lifting line whose
+  gain at the tip pair of panels is 1.21 (a semi-infinite vortex of the spacing's core at the pair's inner edge and
+  at the tip, the lift's slope 2π), so that a full step multiplies the tip's error by about −1.2 and half a step by
+  about −0.1. In bcd8b61 the relaxation did not apply, because the radii read back from the setup, written to 4
+  decimals, failed a comparison of 1e-5; the script now compares them within 1 mm and stops when they differ.
+  `most=M` lets a trim continue past its default of 9 marches.
+- **The two trims.** Both start at the pitched trim's controls with Drees's inflow (march 0); march 1 reads the
+  wake of march 0's lift. March 1's log line records the change of the table before the relaxation, which bcd8b61 did
+  not apply; both trims were stopped in march 2, its table recomputed with the relaxation, and resumed with
+  `start_march = 2`. With the unsteady terms (`hart_wake_unsteady_trim_log.jsonl`) the thrust and the moments go from
+  3404.2 N, +250.2 and −187.3 N m at march 1 to 3387.7 N, +14.3 and +23.0 N m at march 3, and lie within 41 N and
+  8.7 N m of the target from march 5 to march 8, which gives 3276.3 N, +5.4 and +4.9 N m. At march 8 the table
+  changes by 6.2e-4 and the tip's twist by 0.020°. The wake alone (`hart_wake_trim_log.jsonl`) oscillates more in
+  the thrust, from 3581.8 N at march 1 to 3248.4 N, +13.9 and −0.5 N m at march 8, the table changing by 1.5e-3 and
+  the twist by 0.061°. Neither reaches the tolerances of 3 N, 3 N m, 2e-4 and 0.02° in 9 marches: the table's mean
+  inflow follows the thrust, by about 5.6e-6 a newton over marches 2 to 4, and the next march's thrust follows the
+  table's mean, so that the fixed Jacobian's step corrects a thrust the next table changes again. The comparison
+  below is of each trim's march 8, its latest iterate, and both trims continue from march 9. A march takes about 15
+  minutes beside another, and its check and wake 1.6 more.
+- **Against HART-II.** `hart_baseline_comparison_wake_unsteady.txt` and `hart_baseline_comparison_wake.txt`
+  record the two march 8s, and `hart_baseline_wake.png` (`hart_baseline_plot.py`) draws the tip's twist, the tip's
+  flap and M²c_n at 0.87R of the four runs beside DLR's measurements. With the wake and the unsteady air the controls
+  are θ70 4.80°, θ1c 1.74° and θ1s −0.77°, or 4.21°, 1.77° and −0.94° with the bearing's twist, against 3.80°, 1.92°
+  and −1.34° measured and FUN3D/CAMRAD II's 3.47°, 1.77° and −0.97°.
+- **The tip's twist.** With the wake and the unsteady air its mean is −1.99° (−1.40° relative to the bearing), its
+  first harmonic 0.46° at 288° (0.29° at 292°) and its second 0.81° at 202° (0.55° at 204°), against −0.60°, 0.24°
+  at 303° and 0.71° at 189° measured. Its least, −2.89° at ψ 191°, and its greatest, −0.62° at ψ 282°, fall near
+  the measured −1.60° at ψ 170° and +0.40° at ψ 275°. The second harmonic was 0.28° at 26° with Drees's inflow, and
+  the four codes of Arun Kumar et al. give 0.10° to 0.24° at 159° to 193°. At the 24 azimuths of the measured
+  points, its mean difference removed, the twist differs from the measurement by 0.32° (root mean square), against
+  0.96° with Drees's inflow, 0.75° with the unsteady terms alone, 0.56° with the wake alone, and 0.39° to 0.58° for
+  the four codes, whose curves are read at the same azimuths. The mean difference itself remains −1.39°,
+  against −1.47° with Drees's inflow and −0.03° (UMARC/I), −0.14° (CAMRAD II), −0.46° (HOST) and −1.69° (S4).
+- **The tip's flap.** With the wake and the unsteady air its mean is −15.8 mm and its first harmonic 11.4 mm at
+  257°, against −12.1 mm and 16.0 mm at 281° measured and 17.7 mm at 278° with Drees's inflow; CAMRAD II, S4 and
+  HOST give 10.4 to 11.5 mm at 264° to 287°, UMARC/I 17.7 mm. At the measured azimuths it differs by 6.6 mm (root
+  mean square), against 5.4 mm with Drees's inflow and 3.4 to 7.5 mm for the codes. The wake lowers the flap's
+  first harmonic, as it does in three of the four codes. Between marches 6 and 8 that harmonic moves between 9.5
+  and 11.8 mm with the moments' residuals, so that it is uncertain by about 2 mm.
+- **The normal force at 0.87R.** With the wake and the unsteady air M²c_n has a mean of 0.0795 against about 0.090
+  measured. At the 12 azimuths of the measured points it gives 0.102, 0.103 and 0.107 at ψ 75°, 90° and 110°
+  (measured 0.100, 0.100 and 0.098), 0.046 and 0.049 at 160° and 180° (0.058 and 0.062), and 0.125, 0.114 and
+  0.098 at 240°, 255° and 270° (0.110, 0.120 and 0.112), within 0.016 at every point. Its root mean square
+  difference there is 0.0098, against 0.037 with Drees's inflow, 0.033 with the unsteady terms alone and 0.015 with
+  the wake alone. Between those points, at ψ 28°, it dips to 0.010, where the measurement's part of 1 to 10 per
+  revolution falls only to −0.017 at ψ 50°: the overstated passage of a vortex. M²c_m has a mean of −0.00256
+  against about −0.0026, its least −0.00316 at ψ 152° against about −0.0040 near 190°.
+- **What the model lacks.** The lifting line has one point a section, and the unsteady terms have neither Küssner's
+  response to a gust nor Theodorsen's lift deficiency (C(k) = 1), so that a vortex's passage loads the section at
+  once and in full: the blade-vortex interaction's peaks are overstated. The shed wake and Leishman and Beddoes's
+  states of attached and separated flow are absent; the program has no first-order states in time for them. The
+  table has no inflow above the sixth harmonic, the wake's geometry is prescribed rather than free, and the four
+  blades share one circulation at each azimuth. The published values are read from figures by eye, to about 0.1°,
+  2 mm and 0.003 in M²c_n.

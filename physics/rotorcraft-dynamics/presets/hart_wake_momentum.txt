@@ -1,0 +1,2 @@
+hover: Glauert lambda_i 0.04749, of the annulus 0.04868; the wake's mean over 0.3R to 0.9R 0.04974, ratio 1.022
+forward: Glauert lambda_i 0.01508, of the annulus 0.01546; the wake's mean over 0.3R to 0.9R 0.01485, ratio 0.961; cos psi over r/R 0.01588 against Drees's 0.01886

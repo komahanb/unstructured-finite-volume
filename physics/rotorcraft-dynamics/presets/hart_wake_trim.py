@@ -7,7 +7,8 @@ TRIM_LOG is the log of a trim of hart_trim.py (trim_log.jsonl), whose last jacob
 about x and y in the controls the steps here use, fixed: the wake changes with the controls between the marches, so
 that Broyden's rule would charge the controls with the wake's change. Each key=value after it is a further setup
 entry of every march, except start_table=FILE and start_march=K, which resume an iteration: march K, by default 1,
-is the first, with the controls given and the table of FILE, a line wake_inflow = ... as hart_wake.py writes it.
+is the first, with the controls given and the table of FILE, a line wake_inflow = ... as hart_wake.py writes it; and
+most=M, after whose march M - 1 the iteration stops, by default MOST.
 
 Each march is of `onset` revolutions of rise and `hold` after it, STEPS steps a revolution, so that its record has
 every instant (at most 720 steps), as hart_forward_flight_check.py needs; its series, written by that script, gives
@@ -16,8 +17,8 @@ which the wake starts; every march after it has inflow = wake with the table har
 before it, relaxed by RELAXATION after the first. The controls of each march are the last's plus Newton's step of the
 fixed jacobian toward 3300 N and zero moments, at most 1.5 degrees in a control. The iteration stops when the thrust
 is within 3 N and each moment within 3 N m of the target, the table's largest change is below 2e-4 and the tip's
-twist, the four beams' mean, its first and its second harmonics, changes by less than 0.02 degree; or after MOST
-marches. Each march's directory under OUT_DIR keeps its setup, its log, the check's printout, its series and the
+twist, the four beams' mean, its first and its second harmonics, changes by less than 0.02 degree; or after march
+most - 1. Each march's directory under OUT_DIR keeps its setup, its log, the check's printout, its series and the
 wake's table; the latest march's record is gzipped and the earlier ones' removed. The log wake_trim_log.jsonl in
 OUT_DIR has a line a march.
 """
@@ -53,6 +54,7 @@ fixed = {'blade_pitch': 'setting', 'advance_ratio': '0.15', 'shaft_angle': '4.5'
 fixed.update(dict((a.split('=', 1)[0].strip(), a.split('=', 1)[1].strip()) for a in sys.argv[8:]))
 start_table = fixed.pop('start_table', None)
 start_march = int(fixed.pop('start_march', '1' if start_table else '0'))
+most = int(fixed.pop('most', str(MOST)))
 out.mkdir(parents=True, exist_ok=True)
 log = open(out / 'wake_trim_log.jsonl', 'a')
 
@@ -117,7 +119,7 @@ def twist_harmonics(series):
 
 table_line = Path(start_table).read_text().strip() if start_table else None
 previous_twist = None
-for k in range(start_march, MOST):
+for k in range(start_march, most):
     d = out / f'march_{k}'
     d.mkdir(parents=True, exist_ok=True)
     (d / 'setup.txt').write_text(setup_text(controls, table_line))

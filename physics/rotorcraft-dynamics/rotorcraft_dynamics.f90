@@ -1800,6 +1800,16 @@ contains
     type(continuous_residual)   :: r, g, b, d, stressed, within, smooth
     type(continuous_residual)   :: residuals(0:4)
     type(continuous_lagrangian) :: motion_lagrangian, statements(0:4)
+    ! the air's unknowns on the s-th flexible blade's manifold, the lift,
+    ! the drag and the moment about the elastic axis per unit of span;
+    ! the laws of the blade element that state them, and their multiplier
+    type(continuous_field)      :: lift_of(4), drag_of(4), moment_of(4), lambda_air
+    ! the loads of the air on the beam per unit of span, the air's
+    ! unknowns times the airfoil's step at the caps' face
+    type(continuous_field)      :: lift_load, drag_load, moment_load
+    type(continuous_field)      :: lift_law(4), drag_law(4), moment_law(4)
+    type(continuous_residual)   :: air_laws(4)
+    logical                     :: aerodynamic(4)
     type(discrete_residual)     :: residual_parts(0:4)
     type(discrete_lagrangian)   :: lagrangian_parts(0:4)
     type(chain)                 :: march
@@ -1837,6 +1847,7 @@ contains
     marched = .false.
     if (present(initial)) marched = initial
     lagrangian_stated = .false.
+    aerodynamic       = .false.
     nf = size(flexible)
 
     select case (trim(name))
@@ -2106,6 +2117,17 @@ contains
              ! rates of the blade's fields along the motion
              cap_on_blade = part(table % row('cap_' // trim(azimuth(k - 1)))) % pulled_back(omegas(s))
              pulled_cap   = .true.
+             ! THE AIR'S UNKNOWNS, fields of the blade's manifold per unit
+             ! of its span: the lift L', the drag D' and, with the twist,
+             ! the moment M' about the elastic axis. Each has its law of
+             ! the blade element, and the beam's laws read them as its
+             ! load. Declared after the cap's pullback, so that the laws of
+             ! the air follow the rows of the blade and of its cap in the
+             ! order of the unknowns
+             aerodynamic(s) = .true.
+             lift_of(s)     = omegas(s) % unknown('blade_' // trim(azimuth(k - 1)) // '_lift')
+             drag_of(s)     = omegas(s) % unknown('blade_' // trim(azimuth(k - 1)) // '_drag')
+             if (elastic_twist) moment_of(s) = omegas(s) % unknown('blade_' // trim(azimuth(k - 1)) // '_moment')
              blade_frame  = rotor % part_frame(omegas(s), cap_on_blade, elastic_blades(k) % unknowns)
              ! the point of the elastic axis, X + d on the reference line,
              ! where the cap moves it, its velocity and the cap's axes, each
@@ -2238,40 +2260,61 @@ contains
              end if
              drag_per      = dynamic * chord_along(s) * (drag_polar(1) + drag_polar(2) * attack &
                   &        + drag_polar(3) * attack * attack)
-             if (root < cap_face) then
-                lift_per = airfoil * lift_per
-                drag_per = airfoil * drag_per
+             ! THE LAWS OF THE AIR, each unknown less the blade element's
+             ! statement of it: the lift L' - lift_per and the drag D' -
+             ! drag_per, and with the twist the moment M' - moment_per
+             ! about the elastic axis, nose up: the section's about the
+             ! quarter chord less the lift L' there, behind the axis by its
+             ! lead e; the section's coefficient the constant or the table's
+             ! at the angle of attack and the Mach number; with Theodorsen's
+             ! terms, less the apparent lift's at three quarters of the
+             ! chord, behind the axis by c/2 + e, the pitch's damping. The
+             ! laws are stated on the blade's manifold when the statement
+             ! is assembled, each paired with its multiplier lambda_air.
+             ! Each states the section's loads where the section is read,
+             ! continuous along the span; the airfoil's step at the caps'
+             ! face multiplies them in the load on the beam. Under elements
+             ! each law is tested against each basis function, so that its
+             ! unknown is the projection of the statement onto the blade's
+             ! basis, which represents a continuous field and not a step
+             lift_law(s) = lift_of(s) - lift_per
+             drag_law(s) = drag_of(s) - drag_per
+             if (elastic_twist) then
+                if (moment_tabulated) then
+                   moment_per = (dynamic * chord_along(s) * chord_along(s)) &
+                        &     * moment_coefficient(omegas(s), attack, (1.0_dp / sound_speed) * relative_speed) &
+                        &     - axis_lead * lift_of(s)
+                else
+                   moment_per = (dynamic * chord_along(s) * chord_along(s)) * pitching_moment - axis_lead * lift_of(s)
+                end if
+                if (quasi_steady) moment_per = moment_per - (0.5_dp * chord_along(s) + axis_lead) * apparent_lift
+                moment_law(s) = moment_of(s) - moment_per
              end if
              ! the lift across the relative velocity and the drag along it,
              ! on the cap's axes: up the flap (L' U_T - D' U_P) / U and on
              ! the lag against the rotation (L' U_P + D' U_T) / U, a load on
              ! the beam's placement, so that its cap, the hub, the shaft and
-             ! the frame bear it (multibody_dynamics, elastic)
+             ! the frame bear it (multibody_dynamics, elastic); the load
+             ! reads the air's unknowns
              if (quasi_steady) then
-                if (root < cap_face) apparent_lift = airfoil * apparent_lift
-                flap_per = ((lift_per + apparent_lift) * tangential - drag_per * perpendicular) / relative_speed
-                lag_per  = ((lift_per + apparent_lift) * perpendicular + drag_per * tangential) / relative_speed
+                flap_per = ((lift_of(s) + apparent_lift) * tangential - drag_of(s) * perpendicular) / relative_speed
+                lag_per  = ((lift_of(s) + apparent_lift) * perpendicular + drag_of(s) * tangential) / relative_speed
              else
-                flap_per = (lift_per * tangential - drag_per * perpendicular) / relative_speed
-                lag_per  = (lift_per * perpendicular + drag_per * tangential) / relative_speed
+                flap_per = (lift_of(s) * tangential - drag_of(s) * perpendicular) / relative_speed
+                lag_per  = (lift_of(s) * perpendicular + drag_of(s) * tangential) / relative_speed
+             end if
+             lift_load = lift_of(s)
+             drag_load = drag_of(s)
+             if (elastic_twist) moment_load = moment_of(s)
+             if (root < cap_face) then
+                flap_per  = airfoil * flap_per
+                lag_per   = airfoil * lag_per
+                lift_load = airfoil * lift_load
+                drag_load = airfoil * drag_load
+                if (elastic_twist) moment_load = airfoil * moment_load
              end if
              if (elastic_twist) then
-                ! the air's moment about the elastic axis, nose up: the
-                ! section's about the quarter chord, less the lift's there
-                ! behind the axis; the section's coefficient the constant
-                ! or the table's at the angle of attack and the Mach number
-                if (moment_tabulated) then
-                   moment_per = (dynamic * chord_along(s) * chord_along(s)) &
-                        &     * moment_coefficient(omegas(s), attack, (1.0_dp / sound_speed) * relative_speed) &
-                        &     - axis_lead * lift_per
-                else
-                   moment_per = (dynamic * chord_along(s) * chord_along(s)) * pitching_moment - axis_lead * lift_per
-                end if
-                if (root < cap_face) moment_per = airfoil * moment_per
-                ! the apparent lift at three quarters of the chord, behind the
-                ! elastic axis by c/2 + e: the pitch's damping
-                if (quasi_steady) moment_per = moment_per - (0.5_dp * chord_along(s) + axis_lead) * apparent_lift
-                air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, flap_per, moment_per]
+                air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, flap_per, moment_load]
              else
                 air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, flap_per]
              end if
@@ -2286,13 +2329,13 @@ contains
              ! the pitch, the angle of attack and the inflow angle on the
              ! plane of the hub, the lift, the drag and the loads on the lag
              ! and up the flap, and with the twist the air's moment about the
-             ! elastic axis (loads_record)
+             ! elastic axis (loads_record), the air's unknowns among them
              if (elastic_twist) then
                 loads(s) = continuous_field(omegas(s), [pitch_at, attack, inflow_angle + (pitch_at - section_pitch), &
-                     &     lift_per, drag_per, lag_per, flap_per, moment_per])
+                     &     lift_load, drag_load, lag_per, flap_per, moment_load])
              else
                 loads(s) = continuous_field(omegas(s), [pitch_at, attack, inflow_angle + (pitch_at - section_pitch), &
-                     &     lift_per, drag_per, lag_per, flap_per])
+                     &     lift_load, drag_load, lag_per, flap_per])
              end if
           end if
        end select
@@ -2326,6 +2369,15 @@ contains
        else
           call rotor % elastic(omegas(s), elastic_blades(k), part(table % row('cap_' // trim(azimuth(k - 1)))), &
                & turned([root, 0.0_dp, height], k - 1), axes, initial_rates=rates, load=air)
+       end if
+       ! the estimate of the air's unknowns, after those of the blade
+       ! and of its cap in the order declared: zero, which the first
+       ! Newton step of the first block corrects, the laws of the air
+       ! being linear in them
+       if (aerodynamic(s)) then
+          rotor % guess = [rotor % guess, continuous_field(omegas(s), [0.0_dp]), &
+               &           continuous_field(omegas(s), [0.0_dp])]
+          if (elastic_twist) rotor % guess = [rotor % guess, continuous_field(omegas(s), [0.0_dp])]
        end if
     end do
 
@@ -2511,6 +2563,16 @@ contains
              deallocate(extra)
           end if
           residuals(j) = residuals(j) + b
+          ! the laws of the air on the blade's manifold, after the rows of
+          ! the blade and of its cap, as their unknowns are declared
+          if (aerodynamic(j)) then
+             if (elastic_twist) then
+                air_laws(j) = continuous_residual(omegas(j), [lift_law(j), drag_law(j), moment_law(j)])
+             else
+                air_laws(j) = continuous_residual(omegas(j), [lift_law(j), drag_law(j)])
+             end if
+             residuals(j) = residuals(j) + air_laws(j)
+          end if
        end if
        if (size(designs) > 0) then
           coordinates_of_design = [(omegas(j) % coordinate(designs(i)), i = 1, size(designs))]
@@ -2544,7 +2606,12 @@ contains
              nu       = b % multiplier('nu')
              stressed = continuous_residual(omegas(j) % design(), pieces(j:j), inequality=.true.)
              mu_ks    = stressed % multiplier('mu_ks')
-             statements(j) = motion_lagrangian + lambda*g + nu*b + mu_ks*stressed
+             if (aerodynamic(j)) then
+                lambda_air    = air_laws(j) % multiplier('lambda_air')
+                statements(j) = motion_lagrangian + lambda_air*air_laws(j) + lambda*g + nu*b + mu_ks*stressed
+             else
+                statements(j) = motion_lagrangian + lambda*g + nu*b + mu_ks*stressed
+             end if
              ! the mean thrust of the beam at least thrust, scaled to one
              if (blade_element .and. thrust_required > 0.0_dp) then
                 lifted    = continuous_residual(omegas(j) % design(), shortfalls(j:j), inequality=.true.)
@@ -2567,7 +2634,12 @@ contains
              statements(j) = motion_lagrangian + lambda*g + kappa*d
           else
              nu = b % multiplier('nu')
-             statements(j) = kss(j) + motion_lagrangian + lambda*g + nu*b + kappa*d
+             if (aerodynamic(j)) then
+                lambda_air    = air_laws(j) % multiplier('lambda_air')
+                statements(j) = kss(j) + motion_lagrangian + lambda_air*air_laws(j) + lambda*g + nu*b + kappa*d
+             else
+                statements(j) = kss(j) + motion_lagrangian + lambda*g + nu*b + kappa*d
+             end if
           end if
           lagrangian_stated = .true.
        end if

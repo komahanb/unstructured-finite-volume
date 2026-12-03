@@ -1,0 +1,28 @@
+HART-II's baseline: the tension's untwisting of the pretwisted blade (the term EA k_A^2 eps p' phi' of the beam of
+stations' energy), each march with the term beside its twin without it, at the same controls. Drees's twins share
+their inflow; a wake's march with the term reads the table computed from its twin's lift, which differs from the
+twin's own table by at most 1.6e-4 (with the unsteady terms) and 1.3e-4 (the wake alone), against 0.029 at most.
+Each line is chain_table's reading of the run's comparison (hart_baseline_comparison.py): the last revolution's
+force along the shaft and the monitors' moments, the tip's twist in degrees, nose up, its mean and harmonics, the
+same relative to the pitch bearing, the tip's flap in mm and M^2 c_n at 0.87R. The bearing's own twist is the tip's
+less the relative one.
+
+drees_targets (without it), march 0:
+  T 3300.31 Mx +20.25 My +20.14 | twist -2.074 1/rev 1.116@280 2/rev 0.272@26 3/rev 0.027@196 | rel. bearing -1.455 1/rev 0.742@279 2/rev 0.179@28 | flap -16.443 1/rev 21.500@285 2/rev 3.480@165 | M2cn 0.0762 least 0.0359@95.6 greatest 0.1012@348.8 | M2cm -0.00264 least -0.00322@28.1
+drees_trapeze (with the term), march 0:
+  T 3564.31 Mx +17.71 My -7.44 | twist -1.800 1/rev 1.099@279 2/rev 0.259@26 3/rev 0.028@191 | rel. bearing -1.198 1/rev 0.729@279 2/rev 0.169@27 | flap -9.359 1/rev 20.228@273 2/rev 3.413@164 | M2cn 0.0866 least 0.0472@95.6 greatest 0.1102@348.8 | M2cm -0.00264 least -0.00323@28.1
+
+drees_unsteady_targets (without it), march 0:
+  T 3298.09 Mx +17.08 My +22.86 | twist -2.039 1/rev 0.978@301 2/rev 0.222@95 3/rev 0.005@278 | rel. bearing -1.431 1/rev 0.648@303 2/rev 0.153@100 | flap -16.259 1/rev 20.718@289 2/rev 2.834@193 | M2cn 0.0767 least 0.0411@106.9 greatest 0.0952@354.4 | M2cm -0.00263 least -0.00323@28.1
+drees_unsteady_trapeze (with the term), march 0:
+  T 3560.76 Mx +15.28 My -3.81 | twist -1.766 1/rev 0.961@301 2/rev 0.213@96 3/rev 0.003@259 | rel. bearing -1.174 1/rev 0.635@303 2/rev 0.147@101 | flap -9.210 1/rev 19.283@277 2/rev 2.764@192 | M2cn 0.0870 least 0.0521@106.9 greatest 0.1042@354.4 | M2cm -0.00263 least -0.00324@28.1
+
+chain_unsteady (without it), march 12:
+  T 3297.83 Mx +20.49 My +19.23 | twist -1.988 1/rev 0.470@291 2/rev 0.817@201 3/rev 0.146@122 | rel. bearing -1.397 1/rev 0.301@295 2/rev 0.556@202 | flap -15.223 1/rev 13.459@269 2/rev 1.358@65 | M2cn 0.0803 least 0.0116@28.1 greatest 0.1271@241.9 | M2cm -0.00256 least -0.00315@151.9
+chain_unsteady_trapeze (with the term), march 13:
+  T 3560.21 Mx +17.81 My -5.62 | twist -1.716 1/rev 0.464@290 2/rev 0.826@201 3/rev 0.153@122 | rel. bearing -1.141 1/rev 0.296@294 2/rev 0.563@203 | flap -8.177 1/rev 13.635@251 2/rev 1.423@64 | M2cn 0.0906 least 0.0205@28.1 greatest 0.1378@241.9 | M2cm -0.00257 least -0.00319@151.9
+
+chain_wake (without it), march 14:
+  T 3298.29 Mx +20.35 My +19.73 | twist -2.025 1/rev 0.800@267 2/rev 0.886@168 3/rev 0.220@89 | rel. bearing -1.422 1/rev 0.533@267 2/rev 0.604@168 | flap -15.287 1/rev 14.252@266 2/rev 0.653@227 | M2cn 0.0803 least 0.0185@28.1 greatest 0.1437@236.2 | M2cm -0.00257 least -0.00313@151.9
+chain_wake_trapeze (with the term), march 15:
+  T 3561.97 Mx +17.60 My -4.98 | twist -1.751 1/rev 0.796@266 2/rev 0.900@169 3/rev 0.234@89 | rel. bearing -1.165 1/rev 0.530@266 2/rev 0.614@169 | flap -8.208 1/rev 14.564@249 2/rev 0.632@230 | M2cn 0.0908 least 0.0281@28.1 greatest 0.1545@236.2 | M2cm -0.00257 least -0.00319@151.9

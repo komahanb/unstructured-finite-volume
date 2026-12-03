@@ -180,9 +180,10 @@ so a HART-II blade needs `section = stations` and `root = 0`.
   reaches down to 0, the shaft's axis.
 - **The strain energy.** Each constant is linear between the stations. The curvatures turn with the pretwist θ:
   κ_f = w″ cos θ − v″ sin θ and κ_l = v″ cos θ + w″ sin θ. The energy is
-  (1/2)[EA ε² + EA k_A² ε φ′² + EI_f κ_f² + EI_l κ_l² + GJ φ′²], with ε = u′ + (v′² + w′²)/2. The tension-torsion
-  constant EA k_A² = EI_f + EI_l is exact from DLR's values. The torsion is of the second order, so the twist's slope
-  is free at the root.
+  (1/2)[EA ε² + EA k_A² ε (φ′² + 2θ_p′φ′) + EI_f κ_f² + EI_l κ_l² + GJ φ′²], with ε = u′ + (v′² + w′²)/2 and θ_p
+  the stations' pretwist alone. The term in θ_p′φ′, the tension's moment that untwists a pretwisted blade, came
+  later (the item on the tension's untwisting, in the last section). The tension-torsion constant EA k_A² = EI_f +
+  EI_l is exact from DLR's values. The torsion is of the second order, so the twist's slope is free at the root.
 - **The kinetic energy.** The mass is placed at the centre of mass, at the offset e along the chord turned by θ + φ.
   The moments about the centre of mass are the polar moment minus m e², the flapwise moment, and the edgewise moment
   minus m e². With m e² they return DLR's moments about the elastic axis. The polar moment is the sum of the flapwise
@@ -474,9 +475,10 @@ brackets:
   deformation, so the precone's excess of 0.19 per cent in the dynamic pressure is gone. The air damps the beam's
   flap and lag, since the loads read their rates.
 - **The twist waits.** The beam's own twist enters neither the angle of attack nor the inflow. DLR's preset twists
-  the tip by 2.24°, from the propeller moment and the trapeze effect of the stations' pretwist, without the air's
-  moment about the elastic axis; in the angle of attack alone it would raise the force along the shaft by 44 per
-  cent. It joins the angle of attack together with that moment.
+  the tip by 2.24°, from the propeller moment, without the air's moment about the elastic axis; in the angle of
+  attack alone it would raise the force along the shaft by 44 per cent. It joins the angle of attack together with
+  that moment. An earlier version of this item also named the trapeze effect of the stations' pretwist, a term the
+  energy then lacked (the item on the tension's untwisting, in the last section).
 - **The prediction.** `hart_kinematic_prediction.py` states the kinematic element at the deformation a run records.
   From service run 20261202-115011-69b139 of DLR's preset by the program before it, the force along the shaft becomes
   3242.647478 N against 3214.741612 N, +0.8681 per cent, and the air's torque about the shaft 461.893585 N m against
@@ -940,6 +942,18 @@ brackets:
   M²c_n differs by 0.0096 at the 12 points and its part of 1 to 10 per revolution by 0.020 at the 13, against 0.037
   and 0.026 with Drees's inflow. With the bearing's twist the controls read 4.24°, 1.72° and −1.03°, against 3.80°,
   1.92° and −1.34° measured and FUN3D/CAMRAD II's 3.47°, 1.77° and −0.97°.
+- **The tension's untwisting.** A fibre at (y, z) from the axis of a blade pretwisted by θ_p stretches by
+  (y² + z²)(θ_p′φ′ + φ′²/2) when the beam twists by φ (Hodges and Dowell 1974, NASA TN D-7818), and the energy had the
+  second term alone. The first, integrated with the modulus over the section, is EA k_A² ε θ_p′φ′: the tension's
+  moment that untwists a pretwisted blade. `beam_section` gains the pretwist's rate, which `stated_section` sets to
+  the slope of the stations' pretwist alone, since the setting's pitch, which rises across the control's spring, turns
+  the whole blade and twists no fibre. The slope is built from steps at the stations, because the library refuses to
+  differentiate the stations' ramps (x − x_j) H(x − x_j), whose step's derivative is a measure. With the centrifugal
+  tension alone, T k_A² is 10.0 N m² at 0.44 m against GJ of 160 N m², and the pretwist falls by 4.0° a metre outboard
+  of it, so that the tip should twist by about +0.23° nose up. Each of the four runs at the published moments, marched
+  again with the term at its own controls (`hart_trapeze_twins.txt`), twists the tip by 0.27° more: 0.26° relative to
+  the bearing and 0.02° at the bearing. The force along the shaft rises from about 3300 N to about 3562 N, so that the
+  trims lower the collective; both wake trims continue from those marches toward the published moments.
 - **What the model lacks.** The lifting line has one point a section, and the unsteady terms have neither Küssner's
   response to a gust nor Theodorsen's lift deficiency (C(k) = 1), so that a vortex's passage loads the section at
   once and in full: the blade-vortex interaction's peaks are overstated. The shed wake and Leishman and Beddoes's

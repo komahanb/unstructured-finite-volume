@@ -72,11 +72,14 @@
 ! of E (y^2 + z^2) over the section, which is EI_f + EI_l about the
 ! tension centre; its mass per unit length m and its moments about
 ! the elastic axis, polar, flapwise and edgewise; the offset e of its
-! centre of mass toward the leading edge; and the angle theta of its
-! principal axes, its pretwist. Its bending axes turn by theta, and
-! its warping and fourth-order constants are zero,
+! centre of mass toward the leading edge; the angle theta of its
+! principal axes, its pretwist; and the rate p_x of the part of that
+! angle built into the fibres, whose helices the axis's strain
+! stretches together with the twist's, so that the tension untwists
+! a pretwisted blade. Its bending axes turn by theta, and its warping
+! and fourth-order constants are zero,
 !
-!      W = (EA eps^2 + EA k_A^2 eps phi_x^2 + EI_f k_f^2 + EI_l k_l^2 + GJ phi_x^2) / 2,
+!      W = (EA eps^2 + EA k_A^2 eps (phi_x^2 + 2 p_x phi_x) + EI_f k_f^2 + EI_l k_l^2 + GJ phi_x^2) / 2,
 !      k_f = w_xx cos(theta) - v_xx sin(theta),   k_l = v_xx cos(theta) + w_xx sin(theta),
 !
 ! so that its torsion is of the second order and the rate of its
@@ -143,13 +146,16 @@ module operation_elasticity
   ! per unit length and its moments about the elastic axis, about the
   ! span (polar), the chord (flapwise) and the thickness (edgewise);
   ! the offset of the centre of mass from the elastic axis along the
-  ! chord, toward the leading edge; and the angle of the principal axes
-  ! from the beam's axes, in radians, positive nose up
+  ! chord, toward the leading edge; the angle of the principal axes
+  ! from the beam's axes, in radians, positive nose up; and the rate
+  ! along the span of the pretwist, the part of that angle built into
+  ! the fibres, in radians a unit length, whose helices the axis's
+  ! strain stretches together with the twist's
   !-------------------------------------------------------------------!
 
   type :: beam_section
      type(continuous_field) :: axial, flap, lag, torsion, trapeze
-     type(continuous_field) :: mass, polar, flapwise, edgewise, offset, angle
+     type(continuous_field) :: mass, polar, flapwise, edgewise, offset, angle, pretwist_rate
   end type beam_section
 
   ! a beam of the solid rectangle of one material, or of a section
@@ -275,8 +281,12 @@ contains
     body % section  = section
 
     ! the strain of the axis and the stretch of the fibres off it that
-    ! the twist's helices add; the curvatures about the principal axes,
-    ! turned by the section's angle
+    ! the twist's helices add to the pretwist's, (y^2 + z^2) (p' phi' +
+    ! phi'^2 / 2) at a fibre a distance (y, z) from the axis, p' the
+    ! pretwist's rate, whose integral over the section with the modulus
+    ! the trapeze constant states: the tension's moment that untwists a
+    ! pretwisted blade; the curvatures about the principal axes, turned
+    ! by the section's angle
     slope_v    = body % v % derivative([x])
     slope_w    = body % w % derivative([x])
     twist_rate = body % phi % derivative([x])
@@ -285,7 +295,8 @@ contains
     sine       = sin(section % angle)
     flap       = body % w % derivative([x, x]) * cosine - body % v % derivative([x, x]) * sine
     lag        = body % v % derivative([x, x]) * cosine + body % w % derivative([x, x]) * sine
-    body % energy = (section % axial * strain * strain + section % trapeze * strain * twist_rate**2 &
+    body % energy = (section % axial * strain * strain &
+         &           + section % trapeze * strain * (twist_rate**2 + 2.0_dp * section % pretwist_rate * twist_rate) &
          &           + section % flap * flap * flap + section % lag * lag * lag &
          &           + section % torsion * twist_rate**2) / 2.0_dp
     body % mass = section % mass

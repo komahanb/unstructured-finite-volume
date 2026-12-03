@@ -111,6 +111,7 @@ physics/rotorcraft-dynamics/triple_pendulum
 physics/rotorcraft-dynamics/triple_pendulum_sensitivity
 physics/rotorcraft-dynamics/blade_on_hub
 physics/rotorcraft-dynamics/rotorcraft_dynamics
+physics/rotorcraft-dynamics/beam_ledger
 physics/rotorcraft-dynamics/*.pvd
 gmon.out
 test/graph-scheme/box_*.geo

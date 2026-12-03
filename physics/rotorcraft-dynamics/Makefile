@@ -1,7 +1,8 @@
 #=====================================================================#
 # THE DYNAMICS OF A ROTORCRAFT: rigid bodies and joints stated as
 # fields of time (multibody_dynamics), the triple pendulum of the
-# dissertation, and the rotor. src/ is the mathematics and the
+# dissertation, the rotor, and the ledger of the cubic terms of its
+# beams' strain energy. src/ is the mathematics and the
 # computing; a program here states the bodies, the joints, the
 # Lagrangian and calls minimize.
 #=====================================================================#
@@ -16,7 +17,7 @@ vpath %.f90 ../body
 include ../shelf/shelf.mk
 
 MODULES  = multibody_dynamics.o rotorcraft_monitors.o telemetry_link.o material_body.o elastic_hypotheses.o $(SHELF)
-PROGRAMS = triple_pendulum triple_pendulum_sensitivity blade_on_hub rotorcraft_dynamics
+PROGRAMS = triple_pendulum triple_pendulum_sensitivity blade_on_hub rotorcraft_dynamics beam_ledger
 
 include ../../program.mk
 

@@ -49,7 +49,10 @@
 !
 ! THE STRAIN. A beam's strain is that of its axis with the moderate
 ! rotations of its bending and its twist: its curvatures v_xx and
-! w_xx; its rate of twist phi_x, whose helices stretch the fibres off
+! w_xx, about the section's axes, which the twist turns as it turns
+! the moments, so that the bending's energy twists the section by its
+! partial in phi, (EI_l - EI_f) k_f k_l (Hodges and Dowell 1974); its
+! rate of twist phi_x, whose helices stretch the fibres off
 ! the axis by (y^2 + z^2) phi_x^2 / 2, so that the axial force stiffens
 ! the twist (the trapeze effect); and the curvature of its twist
 ! phi_xx, which bends the warping that the clamp restrains. The
@@ -59,9 +62,10 @@
 !
 !      eps = u_x + (v_x^2 + w_x^2) / 2
 !      W   = E (c h eps^2 + I_p eps phi_x^2 + I_4 phi_x^4 / 4) / 2
-!            + E c h^3 w_xx^2 / 24 + E h c^3 v_xx^2 / 24
+!            + E c h^3 k_f^2 / 24 + E h c^3 k_l^2 / 24
 !            + G (1 - 0.63 h / c) c h^3 phi_x^2 / 6
 !            + E (1 - 4.8 (h / c)^2 + 4.579 (h / c)^3) c^3 h^3 phi_xx^2 / 288,
+!      k_f = w_xx cos(phi) - v_xx sin(phi),   k_l = v_xx cos(phi) + w_xx sin(phi),
 !      I_p = c h (c^2 + h^2) / 12,   I_4 = c h (c^4 + h^4) / 80 + c^3 h^3 / 72.
 !
 ! A beam may instead read its section from tables along the span
@@ -76,11 +80,13 @@
 ! principal axes; and its pretwist p, the part of theta built into
 ! the fibres, whose helices the axis's strain stretches together with
 ! the twist's, so that the tension untwists a pretwisted blade. Its
-! bending axes turn by theta, and its warping and fourth-order
-! constants are zero,
+! bending axes turn by theta + phi, as its point and its moments do,
+! so that the partial of the bending's energy in the twist,
+! (EI_l - EI_f) k_f k_l, twists the section (Hodges and Dowell 1974),
+! and its warping and fourth-order constants are zero,
 !
 !      W = (EA eps^2 + EA k_A^2 eps (phi_x^2 + 2 p_x phi_x) + EI_f k_f^2 + EI_l k_l^2 + GJ phi_x^2) / 2,
-!      k_f = w_xx cos(theta) - v_xx sin(theta),   k_l = v_xx cos(theta) + w_xx sin(theta),
+!      k_f = w_xx cos(theta + phi) - v_xx sin(theta + phi),   k_l = v_xx cos(theta + phi) + w_xx sin(theta + phi),
 !
 ! so that its torsion is of the second order and the rate of its
 ! twist is free at the clamp. Its point is its centre of mass, at e
@@ -215,6 +221,7 @@ contains
     type(elastic_body) :: body
 
     type(continuous_field) :: slope_v, slope_w, twist_rate, strain, area, polar, quartic, aspect, warping
+    type(continuous_field) :: cosine, sine, flap, lag
     real(dp) :: shear
 
     call declared(body, omega, name, BODY_BEAM, [x], density, modulus, poisson)
@@ -233,15 +240,21 @@ contains
     warping = (1.0_dp - 4.8_dp * aspect**2 + 4.579_dp * aspect**3) * chord**3 * thickness**3 / 144.0_dp
 
     ! the strain of the axis, and the stretch of the fibres off it that
-    ! the twist's helices add, integrated over the section
+    ! the twist's helices add, integrated over the section; the
+    ! curvatures about the section's axes, turned by the twist as the
+    ! moments are
     slope_v    = body % v % derivative([x])
     slope_w    = body % w % derivative([x])
     twist_rate = body % phi % derivative([x])
     strain     = body % u % derivative([x]) + (slope_v * slope_v + slope_w * slope_w) / 2.0_dp
+    cosine     = cos(body % phi)
+    sine       = sin(body % phi)
+    flap       = body % w % derivative([x, x]) * cosine - body % v % derivative([x, x]) * sine
+    lag        = body % v % derivative([x, x]) * cosine + body % w % derivative([x, x]) * sine
     body % energy = (modulus / 2.0_dp) * (area * strain * strain + polar * strain * twist_rate**2 &
          &                                + (quartic / 4.0_dp) * twist_rate**4) &
-         & + (modulus * chord * thickness**3 / 24.0_dp) * body % w % derivative([x, x])**2 &
-         & + (modulus * thickness * chord**3 / 24.0_dp) * body % v % derivative([x, x])**2 &
+         & + (modulus * chord * thickness**3 / 24.0_dp) * flap**2 &
+         & + (modulus * thickness * chord**3 / 24.0_dp) * lag**2 &
          & + (shear * (1.0_dp - 0.63_dp * thickness / chord) * chord * thickness**3 / 6.0_dp) * twist_rate**2 &
          & + (modulus / 2.0_dp) * warping * body % phi % derivative([x, x])**2
     body % mass = density * area
@@ -286,14 +299,15 @@ contains
     ! pretwist, whose integral over the section with the modulus the
     ! trapeze constant states: the tension's moment that untwists a
     ! pretwisted blade; the curvatures about the principal axes, turned
-    ! by the section's angle
+    ! by the section's angle and the beam's twist, as the section's
+    ! point and moments are
     slope_v       = body % v % derivative([x])
     slope_w       = body % w % derivative([x])
     twist_rate    = body % phi % derivative([x])
     pretwist_rate = section % pretwist % derivative([x])
     strain        = body % u % derivative([x]) + (slope_v * slope_v + slope_w * slope_w) / 2.0_dp
-    cosine        = cos(section % angle)
-    sine          = sin(section % angle)
+    cosine        = cos(section % angle + body % phi)
+    sine          = sin(section % angle + body % phi)
     flap          = body % w % derivative([x, x]) * cosine - body % v % derivative([x, x]) * sine
     lag           = body % v % derivative([x, x]) * cosine + body % w % derivative([x, x]) * sine
     body % energy = (section % axial * strain * strain &

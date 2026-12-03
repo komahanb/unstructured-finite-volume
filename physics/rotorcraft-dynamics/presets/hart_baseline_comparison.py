@@ -1,8 +1,8 @@
 """HART-II's baseline case (BL): the program's trimmed run beside the published measurements and computations.
 
-    python3 -I -B hart_baseline_comparison.py RUN_DIR SERIES_JSON [C81_TABLE]
+    python3 -I -B hart_baseline_comparison.py RUN_DIR SERIES_JSON [C81_TABLE [BLADE_MOTION_DIR]]
 
-RUN_DIR is a run of the trimmed controls whose record holds every instant (at most 720 steps), and SERIES_JSON the
+RUN_DIR is a run of the trimmed controls whose record has every instant (at most 720 steps), and SERIES_JSON the
 file hart_forward_flight_check.py writes from it with its second argument. Over the last revolution the script
 states, for each beam and their mean, the tip's elastic flap w (up), its lag back -v and its elastic torsion phi
 (nose up), HART-II's sign conventions (Sa et al. 2012: "positive when the blade undergoes flap-up, lag-back, and
@@ -11,9 +11,10 @@ r/R = 0.87 the normal force M^2 c_n = N' / ((1/2) rho a^2 c), N' = L' cos alpha 
 the quarter chord M^2 c_m = (U / a)^2 C_m. The blade's azimuth is psi, 0 aft over the sting, HART-II's.
 
 The sources quoted here do not say whether DLR's control angles, measured at the blade's root, include the control
-system's compliance, the model's spring at the pitch bearing. The script therefore states both readings: the setting's
-controls and the tip's twist phi as they are, and the controls with the bearing's twist phi_b added (its mean to the
-collective, its first harmonic to the cyclic) with the tip's twist taken relative to the bearing, phi - phi_b.
+system's compliance, the model's spring at the pitch bearing. The script therefore states both references: the
+setting's controls and the tip's twist phi as they are, and the controls with the bearing's twist phi_b added (its
+mean to the collective, its first harmonic to the cyclic) with the tip's twist taken relative to the bearing,
+phi - phi_b.
 
 With C81_TABLE, DLR's NACA23012.C81 of the rotor definition data (read by hart_reference.py's c81), the script also
 states M^2 c_m at r/R = 0.87 with the table's C_m at the run's own angle of attack and Mach number, linear between the
@@ -21,9 +22,20 @@ table's entries, the run itself unchanged: for a run of the constant C_m, what t
 the first order; for a run of the table (moment_coefficient = table), a check of the run's own C_m, which the series
 gives in its fifth column.
 
+With BLADE_MOTION_DIR, the directory Blade_Motion_Measured of DLR's blade motion data (blade_motion_data.zip of the
+HART-II workshop's data), the script also states the tip's torsion, from the hub and relative to the bearing, and its
+flap against DLR's files, tors_tip.BL and flap_tip.BL (the flap in 100 z/R, R = 2000 mm): first against the four
+blades' mean, the counterpart of the beams' mean, since the program's four blades are alike, and then against each
+blade at its own azimuths; for each, the beams' mean less the measurement, its mean and its root mean square about
+that mean. Kumar et al.'s figures are blade 1's: TIP_TORSION is within 0.026 deg of its file and TIP_FLAP_MM within
+0.43 mm (root mean square), whereas Biedron and Lee-Rausch's line, TIP_TORSION_BIEDRON, is the four blades' mean,
+within 0.016 deg. DLR's trim file of the
+case (rotor_trim_data.zip, BL-trim) states "Theta_75 3.8deg collective control at r/R=0.75", whereas Biedron and
+Lee-Rausch's Table 1 states the same controls "measured relative to r/R = 0.70"; the script states both radii.
+
 The published values below come from three sources. The trim is quoted from the text. The tip deformation and the
 airloads at 87 per cent are read by eye from the figures, at the azimuths given, and are approximate (about 0.1 deg,
-2 mm and 0.003 in M^2 c_n): no table of them was available.
+2 mm and 0.003 in M^2 c_n); BLADE_MOTION_DIR scores the tip's deformation against DLR's files themselves.
   Biedron and Lee-Rausch, AIAA 2008-7341 (the controls at r/R = 0.70; psi = 0 aft; 3300 N, "nominally zero rolling
     and pitching moments (on the order of 20 - 30 N m)"): Table 1, measured; Table 2, FUN3D/CAMRAD II; OVERFLOW-2/
     CAMRAD II (their Ref. 23).
@@ -55,18 +67,22 @@ sound, chord, density = float(data['sound_speed']), float(data['chord']), float(
 moment_coefficient = float(data['pitching_moment'])
 tabulated = data.get('moment_coefficient') == 'table'
 
-CONTROLS = {  # theta_0 at r/R = 0.70, theta_1c, theta_1s, in degrees
+# theta_0, theta_1c, theta_1s in degrees, theta_0 at r/R = 0.70 as Biedron and Lee-Rausch's tables state it, whereas
+# DLR's trim file (BL-trim) puts the measured 3.80 at r/R = 0.75
+CONTROLS = {
     'measured (Biedron and Lee-Rausch, Table 1)': (3.80, 1.92, -1.34),
     'FUN3D/CAMRAD II (Table 2)': (3.47, 1.77, -0.97),
     'OVERFLOW-2/CAMRAD II (their Ref. 23)': (3.31, 1.53, -0.95),
 }
-# read from the figures, approximate: (azimuth in degrees, value)
+# read from the figures, approximate: (azimuth in degrees, value); TIP_TORSION and TIP_FLAP_MM, from Kumar et al.'s
+# Figs. 13 and 11, are blade 1's, within 0.025 deg and 0.40 mm of its files (tors_tip.BL, flap_tip.BL)
 TIP_TORSION = [(0, -1.0), (20, -1.0), (35, -0.85), (50, -0.85), (65, -0.75), (80, -0.35), (95, 0.2), (110, 0.0),
                (125, -0.4), (140, -0.75), (155, -1.35), (170, -1.6), (185, -1.5), (200, -1.3), (215, -0.8),
                (230, -0.35), (245, -0.05), (260, 0.1), (275, 0.4), (290, 0.2), (305, -0.15), (320, -0.55),
                (335, -0.85), (350, -0.9)]
 # Biedron and Lee-Rausch (2008), Fig. 21(a): DLR's measured tip torsion of the baseline as they plot it, its line
-# without the error bars of the blades' spread, digitized from the figure's pixels every 15 degrees (about 0.05 deg)
+# without the error bars of the blades' spread, digitized from the figure's pixels every 15 degrees (about 0.05 deg):
+# the four blades' mean, within 0.016 deg of the mean of their files
 TIP_TORSION_BIEDRON = [(0, -1.29), (15, -1.41), (30, -1.21), (45, -1.12), (60, -1.07), (75, -0.9), (90, -0.62),
                        (105, -0.53), (120, -0.84), (135, -1.08), (150, -1.41), (165, -1.83), (180, -1.77),
                        (195, -1.56), (210, -1.26), (225, -0.92), (240, -0.64), (255, -0.44), (270, -0.18),
@@ -137,11 +153,12 @@ def extremes(psi, value):
     return value[i], math.degrees(psi[i]) % 360, value[j], math.degrees(psi[j]) % 360
 
 
-print(f'run {run.name}: theta_75 {num("pitch"):.4f} deg, so theta_70 {num("pitch") - 0.05 * num("twist"):.4f} deg '
+print(f'run {run.name}: theta_75 {num("pitch"):.4f} deg (DLR\'s trim file: 3.80 at r/R = 0.75), so theta_70 '
+      f'{num("pitch") - 0.05 * num("twist"):.4f} deg '
       f'(twist {num("twist"):g} deg/R); theta_1c {num("cyclic_cosine"):.4f}, theta_1s {num("cyclic_sine"):.4f} deg; '
       f'elastic twist {"yes" if data["twisted"] else "no"}')
 for name, (t0, tc, ts) in CONTROLS.items():
-    print(f'   {name:45s} theta_70 {t0:5.2f}, theta_1c {tc:5.2f}, theta_1s {ts:5.2f}')
+    print(f'   {name:45s} theta_0 {t0:5.2f}, theta_1c {tc:5.2f}, theta_1s {ts:5.2f}')
 watched = {r['name']: np.array(r['values'], dtype=float) for r in records if r['record'] == 'monitor'}
 if 'airframe force z' in watched:
     last = slice(-steps, None)
@@ -173,8 +190,8 @@ if bearing:
     b1c, b1s = a1 * math.cos(math.radians(p1)), a1 * math.sin(math.radians(p1))
     print(f'the twist at the bearing over the last revolution, the beams together: mean {hb[0]:+.4f} deg, first harmonic '
           f'{b1c:+.4f} cos psi {b1s:+.4f} sin psi, second {hb[2][0]:.4f} deg; the controls with it: theta_70 '
-          f'{num("pitch") - 0.05 * num("twist") + hb[0]:.4f}, theta_1c {num("cyclic_cosine") + b1c:.4f}, theta_1s '
-          f'{num("cyclic_sine") + b1s:.4f} deg')
+          f'{num("pitch") - 0.05 * num("twist") + hb[0]:.4f} (theta_75 {num("pitch") + hb[0]:.4f}), theta_1c '
+          f'{num("cyclic_cosine") + b1c:.4f}, theta_1s {num("cyclic_sine") + b1s:.4f} deg')
     for blade in blades:
         tip[blade + ' relative to the bearing'] = tip[blade] - bearing[blade]
 relative = {b: tip[b + ' relative to the bearing'] for b in blades} if bearing else {}
@@ -195,7 +212,7 @@ for name, values, unit, published, codes in (('tip elastic torsion', tip, 'deg',
                                                               for n, (amp, ph) in enumerate(h[1:], 1)))
     pp, pv = np.radians([p for p, _ in published]), np.array([v for _, v in published])
     hp = harmonics(pp, pv, 2)
-    print(f'   measured, read from the figure: mean {pv.mean():+.3f}; least {pv.min():+.2f} at psi '
+    print(f'   measured, read from the figure (blade 1): mean {pv.mean():+.3f}; least {pv.min():+.2f} at psi '
           f'{published[int(np.argmin(pv))][0]}, greatest {pv.max():+.2f} at psi {published[int(np.argmax(pv))][0]}; '
           + ', '.join(f'{n}/rev {amp:.3f} at {ph:.0f} deg' for n, (amp, ph) in enumerate(hp[1:], 1)))
     for code, points in codes.items():
@@ -244,3 +261,69 @@ if len(sys.argv) > 3:
     print(f'   by the C81 table at the run\'s own angle of attack and Mach number: mean {tabled.mean():.5f}, from '
           f'{tabled.min():.5f} at psi {math.degrees(psi_all[np.argmin(tabled)]):.1f} to {tabled.max():.5f} at psi '
           f'{math.degrees(psi_all[np.argmax(tabled)]):.1f}')
+if len(sys.argv) > 4:
+    directory = Path(sys.argv[4])
+
+    def blade_files(name, scale):
+        """One of DLR's tip files of the blade motion, blade by blade: (azimuth in degrees, value times scale)
+        over one revolution, 0 <= psi < 360, since each blade's points at -11 and 379 deg repeat those at 349 and
+        19 deg."""
+        rows, current = {}, None
+        for line in open(directory / name, encoding='latin-1'):
+            words = line.split()
+            if words and words[0] == 'Blade':
+                current = int(words[1])
+                rows[current] = []
+                continue
+            try:
+                p, v = float(words[0]), float(words[1])
+            except (ValueError, IndexError):
+                continue
+            if 0 <= p < 360:
+                rows[current].append((p, scale * v))
+        return {b: np.array(r) for b, r in rows.items()}
+
+    def blades_mean(files):
+        """The blades' mean at each azimuth any blade measures, the blades' azimuths within a degree taken as one:
+        each blade periodic and linear between its own points, so that a blade without a point there is
+        interpolated."""
+        azimuths = sorted(p for rows in files.values() for p in rows[:, 0])
+        groups = []
+        for p in azimuths:
+            if groups and p - groups[-1][-1] < 1.0:
+                groups[-1].append(p)
+            else:
+                groups.append([p])
+        grid = np.array([np.mean(g) for g in groups])
+        return grid, np.mean([np.interp(grid, rows[:, 0], rows[:, 1], period=360) for rows in files.values()], 0)
+
+    def score(label, azimuths, measured, model):
+        """The measured mean, and the model less the measurement: its mean and its root mean square about it."""
+        d = model(azimuths) - measured
+        print(f'      {label}: mean {measured.mean():+.3f}, difference {d.mean():+.3f} '
+              f'({np.sqrt(np.mean((d - d.mean())**2)):.3f})')
+
+    print("\nagainst DLR's files (Blade_Motion_Measured): the four blades' mean, the counterpart of the beams' "
+          "mean, at the azimuths the blades measure, and each blade at its own; the measured mean, and the beams' "
+          "mean less the measurement, its mean and (in brackets) its root mean square about that mean")
+    for name, values, unit, file, scale in (('tip elastic torsion', tip, 'deg', 'tors_tip.BL', 1.0),
+                                            ('tip elastic torsion relative to the bearing', relative, 'deg',
+                                             'tors_tip.BL', 1.0),
+                                            ('tip flap', flap, 'mm', 'flap_tip.BL', 20.0)):
+        if not values:
+            continue
+        curves = []
+        for blade in blades:
+            p = np.degrees(np.array(data['blades'][blade]['psi'][-steps:]) % (2 * math.pi))
+            order = np.argsort(p)
+            curves.append((p[order], values[blade][order]))
+
+        def model(azimuths):
+            return np.mean([np.interp(azimuths, p, v, period=360) for p, v in curves], 0)
+
+        files = blade_files(file, scale)
+        grid, mean = blades_mean(files)
+        print(f'   {name}, {unit}:')
+        score(f"the four blades' mean ({len(grid)} azimuths)", grid, mean, model)
+        for b, points in sorted(files.items()):
+            score(f'blade {b} ({len(points)} azimuths)', points[:, 0], points[:, 1], model)

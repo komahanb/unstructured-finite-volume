@@ -26,6 +26,13 @@ DLR's files are not committed. `hart_reference.json` transcribes their values, e
   Its Table 4 gives DLR's finite element frequencies at 109.0 rad/s.
 - Kalow et al., [Manufacturing of a next generation active twist helicopter rotor blade](https://elib.dlr.de/224495/1/AHS_2018_Kalow_Final.pdf),
   AHS 74th Annual Forum, 2018. It describes the STAR rotor's hub.
+- DLR's [blade motion data](https://www.dlr.de/en/site/hart-ii/workshop-data-overview/blade-motion)
+  ([zip](https://www.dlr.de/en/site/hart-ii/workshop-data-overview/blade-motion/blade_motion_data.zip/@@download/file))
+  and [rotor trim data](https://www.dlr.de/en/site/hart-ii/workshop-data-overview/rotor-trim)
+  ([zip](https://www.dlr.de/en/site/hart-ii/workshop-data-overview/rotor-trim/rotor_trim_data.zip/@@download/file))
+  of the HART-II workshop: each blade's measured motion (`Blade_Motion_Measured`), AFDD's computed motion and the trim
+  file `BL-trim`. They are not committed; `hart_baseline_comparison.py` reads `Blade_Motion_Measured` as its fourth
+  argument.
 
 ## HART-II against the program
 
@@ -559,9 +566,10 @@ brackets:
 - **The element reproduced in forward flight.** `hart_forward_flight_check.py` states the element at every recorded
   instant from the beams' deformation and its rates, the march's own differences, with the exact arctangent, and
   compares the least, mean and greatest of each load with the record. On a run of DLR's preset at μ = 0.15,
-  α_s = 4.5°, `inflow = linear` at 3300 N, `sound_speed` 340.1 m/s and DLR's collective of 3.80° at 0.70R as 3.40° at
-  0.75R in the setting, three revolutions of 80 steps, the lift, drag, load up the flap and load on the lag agree
-  within 2.0e-5 to 5.5e-5 of their largest values and the angle of attack within 1.7e-4 (`hart_forward_flight_check.txt`).
+  α_s = 4.5°, `inflow = linear` at 3300 N, `sound_speed` 340.1 m/s and a collective of 3.40° at 0.75R in the setting,
+  DLR's 3.80° taken then as at 0.70R (the item against the published trims corrects its radius), three revolutions of
+  80 steps, the lift, drag, load up the flap and load on the lag agree within 2.0e-5 to 5.5e-5 of their largest values
+  and the angle of attack within 1.7e-4 (`hart_forward_flight_check.txt`).
 - **That run is not an operating point.** The free stream starts as a step, so the first lag mode rings: the tip's lag
   deflection averages 5.1, 5.4 and 1.5 mm over the three revolutions. The airframe's force along z averages −4583 N
   over the third revolution, while the inflow was solved for 3300 N, at no cyclic pitch. The blade element theory of
@@ -588,8 +596,9 @@ brackets:
   and 20 leave 5.8e-4; of a change of the mean load, 8 revolutions leave 2.6e-4.
 - **The cyclic pitch of the setting.** `cyclic_cosine` and `cyclic_sine` add θ_1c cos ψ + θ_1s sin ψ to the setting's
   pitch, ψ = Ωt from the blade's azimuth at the start, aft at 0, HART-II's convention: θ = θ_0 + θ_1c cos ψ +
-  θ_1s sin ψ, ψ = 0 with blade 1 aft over the sting, measured at 0.70R, 3.80°, 1.92° and −1.34° in the baseline
-  case (Biedron and Lee-Rausch, Table 1, from DLR's test).
+  θ_1s sin ψ, ψ = 0 with blade 1 aft over the sting, measured as 3.80°, 1.92° and −1.34° in the baseline case, the
+  collective at 0.75R in DLR's trim file and at 0.70R in Biedron and Lee-Rausch's Table 1 (the item against the
+  published trims).
 - **Checks of the onset and the cyclic pitch.** DLR's preset in hover writes the same records as before them, byte for
   byte after the setup, whose entries gain `cyclic_cosine`, `cyclic_sine` and `onset`. A run at μ = 0.15 with DLR's
   cyclic pitch, rising over one revolution of two, is reproduced by `hart_forward_flight_check.py` within 2.0e-5 to
@@ -705,17 +714,23 @@ brackets:
   twisting the blade further nose down. One step from them reaches θ75 3.8569° (θ70 4.2569°), θ1c 1.0694° and θ1s
   −0.5351°, with 3299.41 N, moments of −0.06 and −0.10 N m and a torque of 174.99 N m. Its log is
   `hart_trim_table_log.jsonl`.
-- **Against the published trims.** Biedron and Lee-Rausch (2008) give DLR's measured controls at 0.70R, 3.80°, 1.92°
-  and −1.34°, FUN3D/CAMRAD II's 3.47°, 1.77° and −0.97°, and OVERFLOW-2/CAMRAD II's 3.31°, 1.53° and −0.95°. The
-  twist raises the collective by 1.34° and θ1s by 1.18°, against a mean tip twist of −1.52° and a sine part of its
-  first harmonic of −1.15°.
+- **Against the published trims.** Biedron and Lee-Rausch (2008) give DLR's measured controls, 3.80°, 1.92° and
+  −1.34°, FUN3D/CAMRAD II's 3.47°, 1.77° and −0.97°, and OVERFLOW-2/CAMRAD II's 3.31°, 1.53° and −0.95°, with the
+  collective "measured relative to r/R = 0.70". DLR's trim file of the test (`BL-trim` of the rotor trim data,
+  Sources) states "Theta_75 3.8deg collective control at r/R=0.75", and AFDD's file of the computed motion in DLR's
+  blade motion data defines the pretwist as zero at 75 per cent of the span. The program's collective is at 0.75R, so
+  that its θ75 compares with the measured 3.80° directly, and the computed controls compare with it as Biedron and
+  Lee-Rausch compare them. Earlier versions of these items compared θ70, 0.40° above θ75 on the pretwist of −8°/R,
+  with the measured collective, and so overstated each trimmed collective against the measurement by 0.40°, and each
+  tip's pitch by as much (5c74077, dfcbf8a); the items below are corrected in place. The twist raises the collective
+  by 1.34° and θ1s by 1.18°, against a mean tip twist of −1.52° and a sine part of its first harmonic of −1.15°.
 - **Where the root pitch is measured.** The sources do not say whether DLR's control angles include the control
   system's compliance, the spring of 400 N m/rad at the bearing. Over the comparison run's last revolution the twist
   at the bearing has a mean of −0.437° and a first harmonic of +0.055° cos ψ − 0.369° sin ψ; with it the controls read
-  3.71°, 1.13° and −0.84°. Lim et al. state that the reference blade and the blade opposite it carried blade root
-  pitch potentiometers, and Kumar et al. write that "the elastic torsion of the blade can be extracted by subtracting
-  the commanded pitch at the blade root and the built-in pre-twist". Neither states whether the published controls, or
-  the pitch that the torsion subtracts, come from those potentiometers.
+  θ75 3.31°, θ1c 1.13° and θ1s −0.84°. Lim et al. state that the reference blade and the blade opposite it carried
+  blade root pitch potentiometers, and Kumar et al. write that "the elastic torsion of the blade can be extracted by
+  subtracting the commanded pitch at the blade root and the built-in pre-twist". Neither states whether the published
+  controls, or the pitch that the torsion subtracts, come from those potentiometers.
 - **The moment targets.** Sa et al. (2012) trim to a rolling moment of 20 N m, advancing side down, and a pitching
   moment of −20 N m. The airframe's monitors give the frame's moment on the rotor, so that in the body's axes the
   rotor's rolling moment is the monitor about x and its pitching moment minus the monitor about y, a mapping derived
@@ -886,11 +901,11 @@ brackets:
   below is of each trim's march 8, its latest iterate. March 9 gives 3308.8 N, −0.6 and −2.3 N m with the unsteady
   terms, its table changing by 4.2e-4, and 3321.6 N, −5.5 and +0.2 N m with the wake alone, 1.2e-3. A march takes
   about 15 minutes beside another, and its check and wake 1.6 more.
-- **Against HART-II.** `hart_baseline_comparison_wake_unsteady.txt` and `hart_baseline_comparison_wake.txt`
-  record the two march 8s, and `hart_baseline_wake.png` (`hart_baseline_plot.py`) draws the tip's twist, the tip's
-  flap and M²c_n at 0.87R of the four runs beside DLR's measurements. With the wake and the unsteady air the controls
-  are θ70 4.80°, θ1c 1.74° and θ1s −0.77°, or 4.21°, 1.77° and −0.94° with the bearing's twist, against 3.80°, 1.92°
-  and −1.34° measured and FUN3D/CAMRAD II's 3.47°, 1.77° and −0.97°.
+- **Against HART-II.** `hart_baseline_comparison_wake_unsteady.txt` and `hart_baseline_comparison_wake.txt` record the
+  two march 8s, and `hart_baseline_wake.png` (`hart_baseline_plot.py`) draws the tip's twist, the tip's flap and M²c_n
+  at 0.87R of the four runs beside DLR's measurements. With the wake and the unsteady air the controls are θ75 4.40°,
+  θ1c 1.74° and θ1s −0.77°, or 3.81°, 1.77° and −0.94° with the bearing's twist, against 3.80°, 1.92° and −1.34°
+  measured and FUN3D/CAMRAD II's 3.47°, 1.77° and −0.97°.
 - **The tip's twist.** With the wake and the unsteady air its mean is −1.99° (−1.40° relative to the bearing), its
   first harmonic 0.46° at 288° (0.29° at 292°) and its second 0.81° at 202° (0.55° at 204°), against −0.60°, 0.24°
   at 303° and 0.71° at 189° measured. Its least, −2.89° at ψ 191°, and its greatest, −0.62° at ψ 282°, fall near
@@ -946,8 +961,8 @@ brackets:
   air the tip's twist has a mean of −1.99°, a first harmonic of 0.47° at 291° and a second of 0.82° at 201°; its mean
   difference from the measurement removed, it differs by 0.32° (root mean square), and the mean difference is −1.38°.
   M²c_n differs by 0.0096 at the 12 points and its part of 1 to 10 per revolution by 0.020 at the 13, against 0.037
-  and 0.026 with Drees's inflow. With the bearing's twist the controls read 4.24°, 1.72° and −1.03°, against 3.80°,
-  1.92° and −1.34° measured and FUN3D/CAMRAD II's 3.47°, 1.77° and −0.97°.
+  and 0.026 with Drees's inflow. With the bearing's twist the controls read θ75 3.84°, θ1c 1.72° and θ1s −1.03°,
+  against 3.80°, 1.92° and −1.34° measured and FUN3D/CAMRAD II's 3.47°, 1.77° and −0.97°.
 - **The tension's untwisting.** A fibre at (y, z) from the axis of a blade pretwisted by θ_p stretches by
   (y² + z²)(θ_p′φ′ + φ′²/2) when the beam twists by φ (Hodges and Dowell 1974, NASA TN D-7818), and the energy had the
   second term alone. The first, integrated with the modulus over the section, is EA k_A² ε θ_p′φ′: the tension's
@@ -978,8 +993,8 @@ brackets:
 - **Against HART-II with the term.** `hart_baseline_comparison_wake_unsteady_trapeze.txt` and
   `hart_baseline_comparison_wake_trapeze.txt` record the two settled marches, and `hart_baseline_trapeze.png` draws
   the tip's twist, the tip's flap and M²c_n at 0.87R of both beside march 12 of the wake and the unsteady air without
-  the term and DLR's measurements. With the wake and the unsteady air the controls are θ70 4.64°, θ1c 1.69° and θ1s
-  −0.87°, or 4.05°, 1.73° and −1.03° with the bearing's twist, against 4.84°, 1.68° and −0.86° (4.24°, 1.72° and
+  the term and DLR's measurements. With the wake and the unsteady air the controls are θ75 4.24°, θ1c 1.69° and θ1s
+  −0.87°, or 3.65°, 1.73° and −1.03° with the bearing's twist, against 4.44°, 1.68° and −0.86° (3.84°, 1.72° and
   −1.03°) without the term and 3.80°, 1.92° and −1.34° measured. The tip's twist has a mean of −1.74° (−1.16° relative
   to the bearing), a first harmonic of 0.46° at 290° and a second of 0.81° at 202°, against −1.99° (−1.40°) without
   the term and −0.60°, 0.24° at 303° and 0.71° at 189° measured. At the 24 measured azimuths its mean difference is
@@ -993,29 +1008,47 @@ brackets:
   the blades' spread as error bars, about 0.3° to 0.4° at many azimuths. Its line, digitized from the figure's pixels
   every 15° (`TIP_TORSION_BIEDRON`, to about 0.05°), has a mean of −0.98°, its least −1.96° at ψ 169° and its greatest
   −0.12° at ψ 273°, against −0.60°, −1.60° at ψ 170° and +0.40° at ψ 275° in Kumar et al.'s Fig. 13, from which
-  `TIP_TORSION` is read; the first harmonics agree, 0.27° at 304° and 0.24° at 303°. The two figures of one
-  measurement therefore differ by 0.38° in the mean, about the blades' spread. Their FUN3D/CAMRAD II curve, digitized
-  the same way, has a mean of −1.26°. Against Biedron and Lee-Rausch's line, at its 24 azimuths, the wake and the
-  unsteady air give a mean difference of −0.76° with the term and −1.01° without it, and 0.31° (root mean square)
-  about it in both; the wake alone gives −0.80° and −1.05°, and 0.56°. `hart_baseline_trapeze.png` draws both measured
-  sets.
-- **The tip's pitch.** The collective at 0.70R and the tip's mean twist, added, give the tip's mean pitch plus the
-  pretwist's fall of 2.4° from 0.70R to the tip, a sum that does not depend on where the root pitch is read, provided
-  that DLR's controls and DLR's torsion share their root pitch. With the wake and the unsteady air the sum is 2.89°
-  with the term and 2.85° without it, and with the wake alone 2.88° and 2.84°. The term lowers the collective by 0.20°
+  `TIP_TORSION` is read; the first harmonics agree, 0.27° at 304° and 0.24° at 303°. The two figures differ by 0.38°
+  in the mean, about the blades' spread, because they plot different blades: Kumar et al.'s points are blade 1's and
+  Biedron and Lee-Rausch's line the four blades' mean (the item on DLR's files). Their FUN3D/CAMRAD II curve,
+  digitized the same way, has a mean of −1.26°. Against Biedron and Lee-Rausch's line, at its 24 azimuths, the wake
+  and the unsteady air give a mean difference of −0.76° with the term and −1.01° without it, and 0.31° (root mean
+  square) about it in both; the wake alone gives −0.80° and −1.05°, and 0.56°. `hart_baseline_trapeze.png` draws both
+  measured sets.
+- **DLR's files of the measurement.** DLR's blade motion data of the HART-II workshop (Sources) give each blade's
+  measured tip torsion and tip flap (`tors_tip.BL`, `flap_tip.BL`) at 22 or 23 azimuths of a revolution, and the
+  torsion at 18 radii from 0.229R to 0.996R (`tors.BL`). Kumar et al.'s figures are blade 1's: `TIP_TORSION` differs
+  from its file by 0.026° and `TIP_FLAP_MM` by 0.43 mm (root mean square). Biedron and Lee-Rausch's line is the four
+  blades' mean, within 0.016°, as their text states. Over the azimuths each blade measures, the four blades' tip
+  torsion has means of −0.59°, −1.16°, −1.09° and −0.99°, and their tip flap −12.05, −21.46, −21.27 and −15.83 mm; the
+  standard deviation over the four blades, averaged over the azimuths, is 0.25° and 4.4 mm. Biedron and Lee-Rausch
+  write that "the two uninstrumented blades tended to track closely with each other, while the instrumented blades
+  typically tracked differently from the uninstrumented blades, and differently from each other". The program's four
+  blades are alike, so that their mean compares with the four blades' mean, whereas blade 1 is the blade farthest nose
+  up and highest. Given the files' directory as its fourth argument, `hart_baseline_comparison.py` scores the tip's
+  twist, from the hub and relative to the bearing, and the tip's flap against the four blades' mean and against each
+  blade, and the two records of the item against HART-II with the term end with these scores.
+- **The tip's pitch.** The collective at 0.75R and the tip's mean twist, added, give the tip's mean pitch plus the
+  pretwist's fall of 2.0° from 0.75R to the tip, a sum that does not depend on where the root pitch is read, provided
+  that DLR's controls and DLR's torsion share their root pitch. With the wake and the unsteady air the sum is 2.49°
+  with the term and 2.45° without it, and with the wake alone 2.48° and 2.44°. The term lowers the collective by 0.20°
   and raises the twist by 0.24°, so that the tip's pitch rises by 0.04°, 0.18 times the twist's change in both trims:
   since the trims return the thrust, a change of the twist outboard of the bearing moves mostly the split between the
   collective and the twist, and a uniform rotation outboard of the bearing, as the bearing's own twist is, the
-  collective absorbs whole. Against Kumar et al.'s measured mean, 3.80° − 0.60° = 3.20°, the tip's pitch is 0.31° low
-  (0.32° with the wake alone), and the twist differs by −1.14° against a collective 0.84° high in the controls'
-  reference, or by −0.56° against a collective 0.25° high relative to the bearing. Against Biedron and Lee-Rausch's,
-  3.80° − 0.98° = 2.82°, the tip's pitch is 0.07° high (0.06°), and the twist differs by −0.76° or by −0.18° (the item
+  collective absorbs whole. Against Kumar et al.'s measured mean, 3.80° − 0.60° = 3.20°, the tip's pitch is 0.71° low
+  (0.72° with the wake alone), and the twist differs by −1.14° against a collective 0.44° high in the controls'
+  reference, or by −0.56° against a collective 0.15° low relative to the bearing. Against Biedron and Lee-Rausch's,
+  3.80° − 0.98° = 2.82°, the tip's pitch is 0.33° low (0.34°), and the twist differs by −0.76° or by −0.18° (the item
   on the measured twist, twice). Between the two measured means and the two references of the root pitch (the item on
-  where the root pitch is measured), the twist's difference ranges from −0.18° to −1.14°.
+  where the root pitch is measured), the twist's difference ranges from −0.18° to −1.14°. This item first added the
+  collective at 0.70R, 0.40° above θ75 (5c74077, dfcbf8a), and so found the tip's pitch 0.31° low against Kumar et
+  al.'s mean and 0.07° high against Biedron and Lee-Rausch's, with a collective 0.84° high, or 0.25° high relative to
+  the bearing; DLR's trim file places the measured collective at 0.75R (the item against the published trims).
 - **What the model lacks.** The lifting line has one point a section, and the unsteady terms have neither Küssner's
-  response to a gust nor Theodorsen's lift deficiency (C(k) = 1), so that a vortex's passage loads the section at
-  once and in full: the blade-vortex interaction's peaks are overstated. The shed wake and Leishman and Beddoes's
-  states of attached and separated flow are absent; the program has no first-order states in time for them. The
-  table has no inflow above the sixth harmonic, the wake's geometry is prescribed rather than free, and the four
-  blades share one circulation at each azimuth. The published values are read from figures by eye, to about 0.1°,
-  2 mm and 0.003 in M²c_n.
+  response to a gust nor Theodorsen's lift deficiency (C(k) = 1), so that a vortex's passage loads the section at once
+  and in full: the blade-vortex interaction's peaks are overstated. The shed wake and Leishman and Beddoes's states of
+  attached and separated flow are absent; the program has no first-order states in time for them. The table has no
+  inflow above the sixth harmonic, the wake's geometry is prescribed rather than free, and the four blades share one
+  circulation at each azimuth. The published airloads are read from figures by eye, to about 0.003 in M²c_n; so are
+  the tip's twist and flap, to about 0.1° and 2 mm, unless the comparison is given DLR's files (the item on DLR's
+  files).

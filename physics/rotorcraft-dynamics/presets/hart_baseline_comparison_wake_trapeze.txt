@@ -1,9 +1,9 @@
-run wake_trapeze_march_23: theta_75 4.2585 deg, so theta_70 4.6585 deg (twist -8 deg/R); theta_1c 1.7172, theta_1s -0.7163 deg; elastic twist yes
-   measured (Biedron and Lee-Rausch, Table 1)    theta_70  3.80, theta_1c  1.92, theta_1s -1.34
-   FUN3D/CAMRAD II (Table 2)                     theta_70  3.47, theta_1c  1.77, theta_1s -0.97
-   OVERFLOW-2/CAMRAD II (their Ref. 23)          theta_70  3.31, theta_1c  1.53, theta_1s -0.95
+run wake_trapeze_march_23: theta_75 4.2585 deg (DLR's trim file: 3.80 at r/R = 0.75), so theta_70 4.6585 deg (twist -8 deg/R); theta_1c 1.7172, theta_1s -0.7163 deg; elastic twist yes
+   measured (Biedron and Lee-Rausch, Table 1)    theta_0  3.80, theta_1c  1.92, theta_1s -1.34
+   FUN3D/CAMRAD II (Table 2)                     theta_0  3.47, theta_1c  1.77, theta_1s -0.97
+   OVERFLOW-2/CAMRAD II (their Ref. 23)          theta_0  3.31, theta_1c  1.53, theta_1s -0.95
 last revolution: thrust 3301.65 N, airframe moment x +19.92, y +19.73 N m, shaft torque 180.20 N m
-the twist at the bearing over the last revolution, the beams together: mean -0.5957 deg, first harmonic -0.0229 cos psi -0.2628 sin psi, second 0.2773 deg; the controls with it: theta_70 4.0628, theta_1c 1.6943, theta_1s -0.9791 deg
+the twist at the bearing over the last revolution, the beams together: mean -0.5957 deg, first harmonic -0.0229 cos psi -0.2628 sin psi, second 0.2773 deg; the controls with it: theta_70 4.0628 (theta_75 3.6628), theta_1c 1.6943, theta_1s -0.9791 deg
 
 tip elastic torsion, deg, over the last revolution:
    beam   0: mean   -1.780, least   -2.791 at psi 360.0, greatest   +0.070 at psi 264.4
@@ -11,7 +11,7 @@ tip elastic torsion, deg, over the last revolution:
    beam 180: mean   -1.781, least   -2.797 at psi 360.0, greatest   +0.071 at psi 264.4
    beam 270: mean   -1.781, least   -2.800 at psi 360.0, greatest   +0.069 at psi 264.4
    the beams together: mean -1.781; 1/rev 0.792 at 266 deg, 2/rev 0.872 at 170 deg, 3/rev 0.227 at 97 deg, 4/rev 0.102 at 233 deg
-   measured, read from the figure: mean -0.602; least -1.60 at psi 170, greatest +0.40 at psi 275; 1/rev 0.239 at 303 deg, 2/rev 0.708 at 189 deg
+   measured, read from the figure (blade 1): mean -0.602; least -1.60 at psi 170, greatest +0.40 at psi 275; 1/rev 0.239 at 303 deg, 2/rev 0.708 at 189 deg
    UMARC/I, read from the figure: mean -0.627; least -1.20 at psi 180, greatest -0.12 at psi 45; 1/rev 0.497 at 28 deg, 2/rev 0.125 at 182 deg
    Team A, CAMRAD II, read from the figure: mean -0.744; least -1.25 at psi 180, greatest -0.40 at psi 22.5; 1/rev 0.148 at 343 deg, 2/rev 0.125 at 159 deg
    Team B, S4, read from the figure: mean -2.291; least -2.85 at psi 180, greatest -1.83 at psi 337.5; 1/rev 0.469 at 317 deg, 2/rev 0.100 at 160 deg
@@ -23,7 +23,7 @@ tip elastic torsion relative to the bearing, deg, over the last revolution:
    beam 180: mean   -1.185, least   -1.856 at psi   5.6, greatest   +0.093 at psi 264.4
    beam 270: mean   -1.185, least   -1.858 at psi 360.0, greatest   +0.092 at psi 264.4
    the beams together: mean -1.185; 1/rev 0.528 at 267 deg, 2/rev 0.594 at 170 deg, 3/rev 0.164 at 95 deg, 4/rev 0.059 at 231 deg
-   measured, read from the figure: mean -0.602; least -1.60 at psi 170, greatest +0.40 at psi 275; 1/rev 0.239 at 303 deg, 2/rev 0.708 at 189 deg
+   measured, read from the figure (blade 1): mean -0.602; least -1.60 at psi 170, greatest +0.40 at psi 275; 1/rev 0.239 at 303 deg, 2/rev 0.708 at 189 deg
 
 tip flap, mm, over the last revolution:
    beam   0: mean  -14.896, least  -31.045 at psi  84.4, greatest   +2.936 at psi 281.2
@@ -31,7 +31,7 @@ tip flap, mm, over the last revolution:
    beam 180: mean  -14.735, least  -30.815 at psi  84.4, greatest   +3.122 at psi 281.2
    beam 270: mean  -14.862, least  -30.934 at psi  84.4, greatest   +3.167 at psi 281.2
    the beams together: mean -14.815; 1/rev 13.970 at 266 deg, 2/rev 0.672 at 218 deg, 3/rev 2.498 at 118 deg, 4/rev 1.244 at 92 deg
-   measured, read from the figure: mean -12.083; least -29.00 at psi 93, greatest +8.00 at psi 273; 1/rev 15.965 at 281 deg, 2/rev 1.262 at 204 deg
+   measured, read from the figure (blade 1): mean -12.083; least -29.00 at psi 93, greatest +8.00 at psi 273; 1/rev 15.965 at 281 deg, 2/rev 1.262 at 204 deg
    UMARC/I, read from the figure: mean -7.750; least -28.00 at psi 90, greatest +14.00 at psi 292.5; 1/rev 17.665 at 275 deg, 2/rev 1.478 at 260 deg
    Team A, CAMRAD II, read from the figure: mean -12.250; least -24.00 at psi 90, greatest +4.00 at psi 292.5; 1/rev 11.546 at 279 deg, 2/rev 1.376 at 219 deg
    Team B, S4, read from the figure: mean -17.812; least -31.00 at psi 90, greatest -3.00 at psi 270; 1/rev 10.961 at 264 deg, 2/rev 2.038 at 120 deg
@@ -49,3 +49,23 @@ M^2 c_n at r/R = 0.87: the beams together mean 0.0815; measured, read from Fig. 
 
 M^2 c_m at r/R = 0.87 about the quarter chord, C_m of the run's table: the beams together mean -0.00257, from -0.00315 at psi 151.9 to -0.00197 at psi 275.6; measured, read from Fig. 4(b), mean about -0.0026, from about -0.0040 near psi 190 to about -0.0018
    by the C81 table at the run's own angle of attack and Mach number: mean -0.00257, from -0.00316 at psi 151.9 to -0.00197 at psi 275.6
+
+against DLR's files (Blade_Motion_Measured): the four blades' mean, the counterpart of the beams' mean, at the azimuths the blades measure, and each blade at its own; the measured mean, and the beams' mean less the measurement, its mean and (in brackets) its root mean square about that mean
+   tip elastic torsion, deg:
+      the four blades' mean (23 azimuths): mean -0.968, difference -0.769 (0.553)
+      blade 1 (23 azimuths): mean -0.593, difference -1.143 (0.554)
+      blade 2 (23 azimuths): mean -1.162, difference -0.577 (0.576)
+      blade 3 (22 azimuths): mean -1.090, difference -0.606 (0.574)
+      blade 4 (23 azimuths): mean -0.987, difference -0.750 (0.582)
+   tip elastic torsion relative to the bearing, deg:
+      the four blades' mean (23 azimuths): mean -0.968, difference -0.188 (0.347)
+      blade 1 (23 azimuths): mean -0.593, difference -0.562 (0.391)
+      blade 2 (23 azimuths): mean -1.162, difference +0.005 (0.361)
+      blade 3 (22 azimuths): mean -1.090, difference -0.038 (0.356)
+      blade 4 (23 azimuths): mean -0.987, difference -0.169 (0.382)
+   tip flap, mm:
+      the four blades' mean (23 azimuths): mean -17.858, difference +3.176 (5.330)
+      blade 1 (23 azimuths): mean -12.050, difference -2.637 (3.585)
+      blade 2 (22 azimuths): mean -21.464, difference +6.664 (4.732)
+      blade 3 (22 azimuths): mean -21.269, difference +6.490 (8.148)
+      blade 4 (22 azimuths): mean -15.834, difference +1.062 (4.963)

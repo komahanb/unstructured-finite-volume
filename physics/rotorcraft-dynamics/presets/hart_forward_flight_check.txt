@@ -394,3 +394,131 @@ last revolution: the air's moment about y -8.9958 N m, the airframe's +4.9088 N 
 last revolution: the air's moment about z -179.1076 N m, the airframe's +179.2256 N m, their sum +0.1180 N m
 last revolution: the couples m e_s of the beams within the air's moment, about x +0.5032, y -1.0225, z -1.1796 N m
 the sums over the two revolutions before it, about x, y and z: (+1.5112, +4.6134, -0.0892) and (-2.6075, +1.1564, +0.0319) N m
+C_T 4.510815e-03, lambda 3.309986e-03, induced 1.507885e-02, skew 88.732 deg, k_x 1.25047, k_y -0.29908, hover 4.749113e-02, rise over 8 revolutions
+run pitched_baseline_moments: advance ratio 0.15, shaft angle 4.5 deg, inflow linear, 705 instants of 9.006860e-04 s
+alpha  greatest  largest difference relative 2.82e-05
+alpha  least     largest difference relative 1.31e-04
+alpha  mean      largest difference relative 9.67e-05
+drag   greatest  largest difference relative 1.98e-05
+drag   least     largest difference relative 2.64e-05
+drag   mean      largest difference relative 2.20e-05
+flap   greatest  largest difference relative 3.43e-05
+flap   least     largest difference relative 2.01e-05
+flap   mean      largest difference relative 4.92e-05
+lag    greatest  largest difference relative 2.71e-05
+lag    least     largest difference relative 1.16e-04
+lag    mean      largest difference relative 3.29e-05
+lift   greatest  largest difference relative 3.43e-05
+lift   least     largest difference relative 2.02e-05
+lift   mean      largest difference relative 4.92e-05
+moment greatest  largest difference relative 9.80e-05
+moment least     largest difference relative 2.91e-05
+moment mean      largest difference relative 3.94e-05
+theta  greatest  largest difference relative 3.69e-16
+theta  least     largest difference relative 4.83e-16
+theta  mean      largest difference relative 3.25e-15
+beam   0: the air's moment about the elastic axis, mean over the last revolution -6.93097 N m; the spring's k phi at the bearing -4.32357 N m
+beam  90: the air's moment about the elastic axis, mean over the last revolution -6.93266 N m; the spring's k phi at the bearing -4.32373 N m
+beam 180: the air's moment about the elastic axis, mean over the last revolution -6.93538 N m; the spring's k phi at the bearing -4.32419 N m
+beam 270: the air's moment about the elastic axis, mean over the last revolution -6.93289 N m; the spring's k phi at the bearing -4.32521 N m
+last revolution: the air's moment about x -18.9868 N m, the airframe's +20.2527 N m, their sum +1.2659 N m
+last revolution: the air's moment about y -20.4113 N m, the airframe's +20.1352 N m, their sum -0.2762 N m
+last revolution: the air's moment about z -176.2583 N m, the airframe's +176.2649 N m, their sum +0.0066 N m
+last revolution: the couples m e_s of the beams within the air's moment, about x +0.1710, y -2.7435, z -1.2096 N m
+the sums over the two revolutions before it, about x, y and z: (+3.8420, +3.2464, +0.0177) and (+1.1173, +1.2191, +0.0137) N m
+C_T 4.510815e-03, lambda 3.309986e-03, induced 1.507885e-02, skew 88.732 deg, k_x 1.25047, k_y -0.29908, hover 4.749113e-02, rise over 8 revolutions
+run unsteady_linear_moments: advance ratio 0.15, shaft angle 4.5 deg, inflow linear, 705 instants of 9.006860e-04 s
+alpha  greatest  largest difference relative 2.86e-05
+alpha  least     largest difference relative 1.30e-04
+alpha  mean      largest difference relative 9.53e-05
+drag   greatest  largest difference relative 1.97e-05
+drag   least     largest difference relative 2.64e-05
+drag   mean      largest difference relative 2.20e-05
+flap   greatest  largest difference relative 3.53e-05
+flap   least     largest difference relative 1.93e-05
+flap   mean      largest difference relative 4.93e-05
+lag    greatest  largest difference relative 2.70e-05
+lag    least     largest difference relative 1.25e-04
+lag    mean      largest difference relative 3.29e-05
+lift   greatest  largest difference relative 3.52e-05
+lift   least     largest difference relative 1.94e-05
+lift   mean      largest difference relative 4.93e-05
+moment greatest  largest difference relative 9.99e-05
+moment least     largest difference relative 3.02e-05
+moment mean      largest difference relative 3.96e-05
+theta  greatest  largest difference relative 1.85e-16
+theta  least     largest difference relative 2.42e-16
+theta  mean      largest difference relative 2.72e-15
+beam   0: the air's moment about the elastic axis, mean over the last revolution -6.87431 N m; the spring's k phi at the bearing -4.24793 N m
+beam  90: the air's moment about the elastic axis, mean over the last revolution -6.87724 N m; the spring's k phi at the bearing -4.24762 N m
+beam 180: the air's moment about the elastic axis, mean over the last revolution -6.87828 N m; the spring's k phi at the bearing -4.24888 N m
+beam 270: the air's moment about the elastic axis, mean over the last revolution -6.87555 N m; the spring's k phi at the bearing -4.24880 N m
+last revolution: the air's moment about x -16.0759 N m, the airframe's +17.0754 N m, their sum +0.9996 N m
+last revolution: the air's moment about y -22.6819 N m, the airframe's +22.8643 N m, their sum +0.1824 N m
+last revolution: the air's moment about z -176.1573 N m, the airframe's +176.1417 N m, their sum -0.0157 N m
+last revolution: the couples m e_s of the beams within the air's moment, about x +1.2979, y -1.8394, z -1.1998 N m
+the sums over the two revolutions before it, about x, y and z: (+3.2646, +2.8320, +0.0285) and (+1.5658, +2.2980, -0.0036) N m
+C_T 4.510815e-03, lambda 3.309986e-03, induced 1.507885e-02, skew 88.732 deg, k_x 1.25047, k_y -0.29908, hover 4.749113e-02, rise over 8 revolutions
+run wake_march_13: advance ratio 0.15, shaft angle 4.5 deg, inflow wake, 705 instants of 9.006860e-04 s
+alpha  greatest  largest difference relative 5.24e-05
+alpha  least     largest difference relative 1.37e-04
+alpha  mean      largest difference relative 4.89e-05
+drag   greatest  largest difference relative 1.96e-05
+drag   least     largest difference relative 2.65e-05
+drag   mean      largest difference relative 2.20e-05
+flap   greatest  largest difference relative 2.91e-05
+flap   least     largest difference relative 2.56e-05
+flap   mean      largest difference relative 4.85e-05
+lag    greatest  largest difference relative 3.09e-05
+lag    least     largest difference relative 4.26e-05
+lag    mean      largest difference relative 3.48e-05
+lift   greatest  largest difference relative 2.91e-05
+lift   least     largest difference relative 2.58e-05
+lift   mean      largest difference relative 4.85e-05
+moment greatest  largest difference relative 8.26e-05
+moment least     largest difference relative 9.40e-05
+moment mean      largest difference relative 4.08e-05
+theta  greatest  largest difference relative 3.37e-16
+theta  least     largest difference relative 2.60e-16
+theta  mean      largest difference relative 3.26e-15
+beam   0: the air's moment about the elastic axis, mean over the last revolution -6.86559 N m; the spring's k phi at the bearing -4.20796 N m
+beam  90: the air's moment about the elastic axis, mean over the last revolution -6.86965 N m; the spring's k phi at the bearing -4.20784 N m
+beam 180: the air's moment about the elastic axis, mean over the last revolution -6.87627 N m; the spring's k phi at the bearing -4.21012 N m
+beam 270: the air's moment about the elastic axis, mean over the last revolution -6.87153 N m; the spring's k phi at the bearing -4.21120 N m
+last revolution: the air's moment about x -20.2847 N m, the airframe's +19.9539 N m, their sum -0.3308 N m
+last revolution: the air's moment about y -23.1334 N m, the airframe's +19.7647 N m, their sum -3.3687 N m
+last revolution: the air's moment about z -179.8695 N m, the airframe's +179.9873 N m, their sum +0.1178 N m
+last revolution: the couples m e_s of the beams within the air's moment, about x -0.2262, y -2.2171, z -1.1988 N m
+the sums over the two revolutions before it, about x, y and z: (+2.9630, +5.4622, -0.1053) and (-1.4042, +1.8666, -0.0048) N m
+C_T 4.510815e-03, lambda 3.309986e-03, induced 1.507885e-02, skew 88.732 deg, k_x 1.25047, k_y -0.29908, hover 4.749113e-02, rise over 8 revolutions
+run wake_unsteady_march_12: advance ratio 0.15, shaft angle 4.5 deg, inflow wake, 705 instants of 9.006860e-04 s
+alpha  greatest  largest difference relative 5.79e-05
+alpha  least     largest difference relative 1.36e-04
+alpha  mean      largest difference relative 4.81e-05
+drag   greatest  largest difference relative 1.96e-05
+drag   least     largest difference relative 2.65e-05
+drag   mean      largest difference relative 2.20e-05
+flap   greatest  largest difference relative 2.96e-05
+flap   least     largest difference relative 2.48e-05
+flap   mean      largest difference relative 4.88e-05
+lag    greatest  largest difference relative 3.12e-05
+lag    least     largest difference relative 4.82e-05
+lag    mean      largest difference relative 3.51e-05
+lift   greatest  largest difference relative 3.01e-05
+lift   least     largest difference relative 2.49e-05
+lift   mean      largest difference relative 4.87e-05
+moment greatest  largest difference relative 8.38e-05
+moment least     largest difference relative 9.96e-05
+moment mean      largest difference relative 4.24e-05
+theta  greatest  largest difference relative 1.68e-16
+theta  least     largest difference relative 2.62e-16
+theta  mean      largest difference relative 2.26e-15
+beam   0: the air's moment about the elastic axis, mean over the last revolution -6.78556 N m; the spring's k phi at the bearing -4.12923 N m
+beam  90: the air's moment about the elastic axis, mean over the last revolution -6.78998 N m; the spring's k phi at the bearing -4.12766 N m
+beam 180: the air's moment about the elastic axis, mean over the last revolution -6.79620 N m; the spring's k phi at the bearing -4.13048 N m
+beam 270: the air's moment about the elastic axis, mean over the last revolution -6.79248 N m; the spring's k phi at the bearing -4.13123 N m
+last revolution: the air's moment about x -20.4232 N m, the airframe's +20.4923 N m, their sum +0.0690 N m
+last revolution: the air's moment about y -22.6179 N m, the airframe's +19.2337 N m, their sum -3.3842 N m
+last revolution: the air's moment about z -180.7055 N m, the airframe's +180.8233 N m, their sum +0.1178 N m
+last revolution: the couples m e_s of the beams within the air's moment, about x +0.5310, y -0.9797, z -1.1849 N m
+the sums over the two revolutions before it, about x, y and z: (+2.1844, +4.8115, -0.0960) and (-2.0019, +1.8213, +0.0174) N m

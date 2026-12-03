@@ -1,0 +1,51 @@
+run wake_unsteady_march_12: theta_75 4.4357 deg, so theta_70 4.8357 deg (twist -8 deg/R); theta_1c 1.6815, theta_1s -0.8635 deg; elastic twist yes
+   measured (Biedron and Lee-Rausch, Table 1)    theta_70  3.80, theta_1c  1.92, theta_1s -1.34
+   FUN3D/CAMRAD II (Table 2)                     theta_70  3.47, theta_1c  1.77, theta_1s -0.97
+   OVERFLOW-2/CAMRAD II (their Ref. 23)          theta_70  3.31, theta_1c  1.53, theta_1s -0.95
+last revolution: thrust 3297.83 N, airframe moment x +20.49, y +19.23 N m, shaft torque 180.82 N m
+the twist at the bearing over the last revolution, the beams together: mean -0.5915 deg, first harmonic +0.0395 cos psi -0.1670 sin psi, second 0.2611 deg; the controls with it: theta_70 4.2442, theta_1c 1.7210, theta_1s -1.0304 deg
+
+tip elastic torsion, deg, over the last revolution:
+   beam   0: mean   -1.988, least   -2.922 at psi 191.2, greatest   -0.605 at psi 281.2
+   beam  90: mean   -1.987, least   -2.922 at psi 191.2, greatest   -0.604 at psi 281.2
+   beam 180: mean   -1.989, least   -2.921 at psi 191.2, greatest   -0.605 at psi 281.2
+   beam 270: mean   -1.989, least   -2.923 at psi 191.2, greatest   -0.605 at psi 281.2
+   the beams together: mean -1.988; 1/rev 0.470 at 291 deg, 2/rev 0.817 at 201 deg, 3/rev 0.146 at 122 deg, 4/rev 0.050 at 181 deg
+   measured, read from the figure: mean -0.602; least -1.60 at psi 170, greatest +0.40 at psi 275; 1/rev 0.239 at 303 deg, 2/rev 0.708 at 189 deg
+   UMARC/I, read from the figure: mean -0.627; least -1.20 at psi 180, greatest -0.12 at psi 45; 1/rev 0.497 at 28 deg, 2/rev 0.125 at 182 deg
+   Team A, CAMRAD II, read from the figure: mean -0.744; least -1.25 at psi 180, greatest -0.40 at psi 22.5; 1/rev 0.148 at 343 deg, 2/rev 0.125 at 159 deg
+   Team B, S4, read from the figure: mean -2.291; least -2.85 at psi 180, greatest -1.83 at psi 337.5; 1/rev 0.469 at 317 deg, 2/rev 0.100 at 160 deg
+   Team C, HOST, read from the figure: mean -1.066; least -1.62 at psi 180, greatest -0.65 at psi 270; 1/rev 0.307 at 337 deg, 2/rev 0.242 at 193 deg
+
+tip elastic torsion relative to the bearing, deg, over the last revolution:
+   beam   0: mean   -1.396, least   -2.032 at psi 185.6, greatest   -0.442 at psi 281.2
+   beam  90: mean   -1.396, least   -2.032 at psi 185.6, greatest   -0.442 at psi 281.2
+   beam 180: mean   -1.397, least   -2.032 at psi 185.6, greatest   -0.442 at psi 281.2
+   beam 270: mean   -1.397, least   -2.033 at psi 185.6, greatest   -0.442 at psi 281.2
+   the beams together: mean -1.397; 1/rev 0.301 at 295 deg, 2/rev 0.556 at 202 deg, 3/rev 0.104 at 120 deg, 4/rev 0.033 at 160 deg
+   measured, read from the figure: mean -0.602; least -1.60 at psi 170, greatest +0.40 at psi 275; 1/rev 0.239 at 303 deg, 2/rev 0.708 at 189 deg
+
+tip flap, mm, over the last revolution:
+   beam   0: mean  -15.308, least  -32.531 at psi  90.0, greatest   +0.675 at psi 275.6
+   beam  90: mean  -15.181, least  -32.618 at psi  95.6, greatest   +0.794 at psi 275.6
+   beam 180: mean  -15.136, least  -32.290 at psi  95.6, greatest   +0.877 at psi 275.6
+   beam 270: mean  -15.269, least  -32.419 at psi  95.6, greatest   +0.926 at psi 275.6
+   the beams together: mean -15.223; 1/rev 13.459 at 269 deg, 2/rev 1.358 at 65 deg, 3/rev 2.778 at 116 deg, 4/rev 1.040 at 103 deg
+   measured, read from the figure: mean -12.083; least -29.00 at psi 93, greatest +8.00 at psi 273; 1/rev 15.965 at 281 deg, 2/rev 1.262 at 204 deg
+   UMARC/I, read from the figure: mean -7.750; least -28.00 at psi 90, greatest +14.00 at psi 292.5; 1/rev 17.665 at 275 deg, 2/rev 1.478 at 260 deg
+   Team A, CAMRAD II, read from the figure: mean -12.250; least -24.00 at psi 90, greatest +4.00 at psi 292.5; 1/rev 11.546 at 279 deg, 2/rev 1.376 at 219 deg
+   Team B, S4, read from the figure: mean -17.812; least -31.00 at psi 90, greatest -3.00 at psi 270; 1/rev 10.961 at 264 deg, 2/rev 2.038 at 120 deg
+   Team C, HOST, read from the figure: mean -14.062; least -24.00 at psi 90, greatest -1.00 at psi 292.5; 1/rev 10.379 at 287 deg, 2/rev 1.815 at 172 deg
+
+tip lag back, mm: the beams together mean -3.85, least -13.28, greatest +4.80; measured, read from the figure, mean about -37 (Sa et al. note a constant offset of about a third of the chord between the codes and the measurement)
+
+M^2 c_n at r/R = 0.87: the beams together mean 0.0803; measured, read from Fig. 4(a), mean about 0.09
+   beam   0: mean 0.0802, least 0.0116 at psi  28.1, greatest 0.1271 at psi 241.9; 1 to 10 per revolution from -0.0686 at psi  28.1 to +0.0469 at psi 241.9
+   beam  90: mean 0.0803, least 0.0117 at psi  28.1, greatest 0.1272 at psi 241.9; 1 to 10 per revolution from -0.0686 at psi  28.1 to +0.0469 at psi 241.9
+   beam 180: mean 0.0804, least 0.0117 at psi  28.1, greatest 0.1273 at psi 241.9; 1 to 10 per revolution from -0.0687 at psi  28.1 to +0.0469 at psi 241.9
+   beam 270: mean 0.0803, least 0.0117 at psi  28.1, greatest 0.1270 at psi 241.9; 1 to 10 per revolution from -0.0686 at psi  28.1 to +0.0468 at psi 241.9
+   measured, read from Fig. 4(a): 0.093 at 0, 0.100 at 75, 0.100 at 90, 0.098 at 110, 0.085 at 130, 0.058 at 160, 0.062 at 180, 0.080 at 210, 0.110 at 240, 0.120 at 255, 0.112 at 270, 0.110 at 340
+   measured 1 to 10 per revolution, read from Fig. 5(a): +0.003 at 0, -0.013 at 15, -0.011 at 30, -0.017 at 50, +0.010 at 80, +0.009 at 105, -0.010 at 130, -0.034 at 160, -0.003 at 210, +0.029 at 250, +0.012 at 280, -0.002 at 300, +0.019 at 345
+
+M^2 c_m at r/R = 0.87 about the quarter chord, C_m of the run's table: the beams together mean -0.00256, from -0.00315 at psi 151.9 to -0.00198 at psi 275.6; measured, read from Fig. 4(b), mean about -0.0026, from about -0.0040 near psi 190 to about -0.0018
+   by the C81 table at the run's own angle of attack and Mach number: mean -0.00256, from -0.00316 at psi 151.9 to -0.00198 at psi 275.6

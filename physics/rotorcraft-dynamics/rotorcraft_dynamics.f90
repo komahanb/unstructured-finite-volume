@@ -4245,10 +4245,9 @@ contains
   ! EI_f + EI_l, the polar moment the sum of the flapwise and the
   ! edgewise, and the pretwist in radians, to which turn adds the
   ! blade's pitch outboard of the bearing. The pretwist alone twists
-  ! the fibres, so that the rate of the section's pretwist, which the
-  ! trapeze constant couples to the beam's twist, is the slope of the
-  ! stations' column: the pitch turns the whole blade and twists no
-  ! fibre. The arm inside the pitch bearing belongs to the hub and
+  ! the fibres, so that the section's pretwist, whose rate the trapeze
+  ! constant couples to the beam's twist, is the stations' column: the
+  ! pitch turns the whole blade and twists no fibre. The arm inside the pitch bearing belongs to the hub and
   ! does not pitch: it bears no moment of inertia about the span and
   ! its mass lies on the elastic axis. The pitch rises linearly over
   ! the element of the control's spring, which ends at the bearing, so
@@ -4270,8 +4269,8 @@ contains
     section % flapwise = along_stations(omega, x, 'flapwise')
     section % edgewise = along_stations(omega, x, 'edgewise')
     section % offset   = along_stations(omega, x, 'offset')
-    section % angle    = (pi / 180.0_dp) * along_stations(omega, x, 'pretwist')
-    section % pretwist_rate = (pi / 180.0_dp) * slope_along_stations(omega, x, 'pretwist')
+    section % pretwist = (pi / 180.0_dp) * along_stations(omega, x, 'pretwist')
+    section % angle    = section % pretwist
     if (bearing > root) then
        pitching = heaviside(x - (bearing - root))
        section % flapwise = section % flapwise * pitching
@@ -4353,21 +4352,14 @@ contains
     f = along_rows(omega, x, setup % column('stations', 'radius'), setup % column('stations', name))
   end function along_stations
 
-  ! the slope of a column of the stations along the span x from the
-  ! root (slope_along_rows)
-  function slope_along_stations(omega, x, name) result(f)
-    type(continuous_manifold), intent(inout) :: omega
-    type(continuous_field)   , intent(in)    :: x
-    character(len=*)         , intent(in)    :: name
-    type(continuous_field) :: f
-    f = slope_along_rows(omega, x, setup % column('stations', 'radius'), setup % column('stations', name))
-  end function slope_along_stations
-
   ! the values v at the ascending radii r as a field of the span x from
   ! the root, linear between the radii and constant beyond the first and
   ! the last: at the radius root + x, the first value and, at each
-  ! radius r_j, the change of the slope there times the ramp (r - r_j)
-  ! H(r - r_j), a straight line at a radius within the root
+  ! radius r_j, the change of the slope there times the ramp
+  ! max(0, r - r_j), a straight line at a radius within the root. The
+  ! ramp is the library's positive part, whose derivative along the
+  ! span is the step H(r - r_j), so that every field of the stations
+  ! differentiates along the span
   function along_rows(omega, x, r, v) result(f)
     type(continuous_manifold), intent(inout) :: omega
     type(continuous_field)   , intent(in)    :: x
@@ -4387,38 +4379,10 @@ contains
        if (corner <= 0.0_dp) then
           f = f + (slope(j) - slope(j - 1)) * (x - corner)
        else
-          f = f + (slope(j) - slope(j - 1)) * ((x - corner) * heaviside(x - corner))
+          f = f + (slope(j) - slope(j - 1)) * max(0.0_dp, x - corner)
        end if
     end do
   end function along_rows
-
-  ! the slope along the span of the field of along_rows: at each radius
-  ! r_j the change of the slope there times the step H(r - r_j), so that
-  ! the slope needs no derivative of a ramp's step, which the library
-  ! refuses as a measure
-  function slope_along_rows(omega, x, r, v) result(f)
-    type(continuous_manifold), intent(inout) :: omega
-    type(continuous_field)   , intent(in)    :: x
-    real(dp)                 , intent(in)    :: r(:), v(:)
-    type(continuous_field) :: f
-    real(dp), allocatable :: slope(:)
-    real(dp) :: corner
-    integer :: j, n
-    n = size(r)
-    allocate(slope(0:n), source=0.0_dp)
-    slope(1:n - 1) = (v(2:n) - v(1:n - 1)) / (r(2:n) - r(1:n - 1))
-    f = continuous_field(omega, [0.0_dp])
-    do j = 1, n
-       if (slope(j) == slope(j - 1)) cycle
-       corner = r(j) - root
-       if (corner >= tip - root) cycle
-       if (corner <= 0.0_dp) then
-          f = f + continuous_field(omega, [slope(j) - slope(j - 1)])
-       else
-          f = f + (slope(j) - slope(j - 1)) * heaviside(x - corner)
-       end if
-    end do
-  end function slope_along_rows
 
   ! the section's moment coefficient about the quarter chord at the
   ! angle of attack alpha, in radians, and the Mach number m, from

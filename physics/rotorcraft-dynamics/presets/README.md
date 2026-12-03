@@ -945,15 +945,18 @@ brackets:
 - **The tension's untwisting.** A fibre at (y, z) from the axis of a blade pretwisted by θ_p stretches by
   (y² + z²)(θ_p′φ′ + φ′²/2) when the beam twists by φ (Hodges and Dowell 1974, NASA TN D-7818), and the energy had the
   second term alone. The first, integrated with the modulus over the section, is EA k_A² ε θ_p′φ′: the tension's
-  moment that untwists a pretwisted blade. `beam_section` gains the pretwist's rate, which `stated_section` sets to
-  the slope of the stations' pretwist alone, since the setting's pitch, which rises across the control's spring, turns
-  the whole blade and twists no fibre. The slope is built from steps at the stations, because the library refuses to
-  differentiate the stations' ramps (x − x_j) H(x − x_j), whose step's derivative is a measure. With the centrifugal
-  tension alone, T k_A² is 10.0 N m² at 0.44 m against GJ of 160 N m², and the pretwist falls by 4.0° a metre outboard
-  of it, so that the tip should twist by about +0.23° nose up. Each of the four runs at the published moments, marched
-  again with the term at its own controls (`hart_trapeze_twins.txt`), twists the tip by 0.27° more: 0.26° relative to
-  the bearing and 0.02° at the bearing. The force along the shaft rises from about 3300 N to about 3562 N, so that the
-  trims lower the collective; both wake trims continue from those marches toward the published moments.
+  moment that untwists a pretwisted blade. `beam_section` gains the pretwist, which `stated_section` sets to the
+  stations' pretwist alone, since the setting's pitch, which rises across the control's spring, turns the whole blade
+  and twists no fibre, and `sectioned_beam` differentiates it along the span. The stations' ramps are therefore the
+  library's positive parts max(0, x − x_j), whose derivative is the step: as (x − x_j) H(x − x_j) the library refused
+  to differentiate them, since a step's derivative is a measure. Over a revolution of Drees's inflow and one of the
+  wake and the unsteady air, the records with the positive parts equal those with the steps byte for byte. With the
+  centrifugal tension alone, T k_A² is 10.0 N m² at 0.44 m against GJ of 160 N m², and the pretwist falls by 4.0° a
+  metre outboard of it, so that the tip should twist by about +0.23° nose up. Each of the four runs at the published
+  moments, marched again with the term at its own controls (`hart_trapeze_twins.txt`), twists the tip by 0.27° more:
+  0.26° relative to the bearing and 0.02° at the bearing. The force along the shaft rises from about 3300 N to about
+  3562 N, so that the trims lower the collective; both wake trims continue from those marches toward the published
+  moments.
 - **What the model lacks.** The lifting line has one point a section, and the unsteady terms have neither Küssner's
   response to a gust nor Theodorsen's lift deficiency (C(k) = 1), so that a vortex's passage loads the section at
   once and in full: the blade-vortex interaction's peaks are overstated. The shed wake and Leishman and Beddoes's

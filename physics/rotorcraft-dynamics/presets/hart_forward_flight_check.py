@@ -11,12 +11,15 @@ axis is p = (root, 0, h) + (x + u) e_s + v e_c + w e_f, e_s = (cos b, 0, sin b),
 0, cos b), b the precone, and its velocity Omega e_z x p + u_t e_s + v_t e_c + w_t e_f. The air's velocity at the
 section is the free stream V (cos a_s, 0, sin a_s), turned into the cap's axes, less the induced inflow lambda_i
 Omega R along z and less that velocity; the induced inflow is the mean of Glauert's momentum theory, solved here
-again, times Drees's 1 + k_x x/R + k_y y/R at the point's coordinates in the hub's plane. U_T = -air . e_c and U_P =
+again, times Drees's 1 + k_x x/R + k_y y/R at the point's coordinates in the hub's plane; with inflow = wake it is
+wake_inflow's mean and harmonics of the blade's azimuth at the section's radius, each linear in the radius between the
+table's rows and constant beyond them. U_T = -air . e_c and U_P =
 -air . e_f; the inflow angle is atan2 (exact), the angle of attack the section's pitch less it, the lift slope by
 Prandtl and Glauert, and the loads up the flap and on the lag (L U_T - D U_P)/U and (L U_P + D U_T)/U. The section's
 pitch is the setting's with the cyclic pitch cyclic_cosine cos psi + cyclic_sine sin psi. With onset > 0 the free
-stream, the cyclic pitch and the induced inflow, from hover's sqrt(C_T / 2), rise together by the smoothstep of degree
-7 over onset revolutions, s = 35 tau^4 - 84 tau^5 + 70 tau^6 - 20 tau^7, tau = t / T, and 1 after it. With
+stream and the induced inflow, from hover's sqrt(C_T / 2), rise together by the smoothstep of degree 7 over onset
+revolutions, s = 35 tau^4 - 84 tau^5 + 70 tau^6 - 20 tau^7, tau = t / T, and 1 after it, and the cyclic pitch, which
+turns the beam too, by 1 - exp(-(2.2 tau)^4). With
 elastic_twist = yes the beam's recorded twist phi joins the angle of attack, and the air's moment about the elastic
 axis, (1/2) rho U^2 c^2 C_m - e L', joins the loads compared with the record: C_m the setup's pitching_moment or,
 with moment_coefficient = table, moment_table's at the section's angle of attack and Mach number U / a, bilinear
@@ -38,7 +41,8 @@ With a second argument the script also writes to that JSON file, at every instan
 azimuth, the tip's deformation u, v, w and phi, from the last piece's four nodes by the cubic through them (exact for
 the beam's cubic pieces), the twist at the pitch bearing where the setup states one, and the angle of attack, U^2, the
 lift, the drag and C_m at r/R = 0.87, interpolated between the nodes: the quantities HART-II measured, which
-hart_baseline_comparison.py sets beside the published values.
+hart_baseline_comparison.py sets beside the published values. Over the last revolution it writes too the lift and
+the speed U at every node, from which hart_wake.py forms the blades' bound circulation L' / (rho U).
 """
 import json
 import math
@@ -69,6 +73,7 @@ tabulated = twisted and setup.get('moment_coefficient') == 'table'
 moment_table = np.array(setup['moment_table'], dtype=float) if tabulated else None
 MOMENT_MACHS = np.array([0.0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8])
 lead = num('axis_lead') if twisted else 0.0
+quasi_steady = twisted and setup.get('unsteady') == 'quasi_steady'
 
 
 def section_moment(alpha, mach):
@@ -98,6 +103,19 @@ def rise(t):
         return 1.0
     tau = min(t / rise_time, 1.0)
     return tau**4 * (35 - 84 * tau + 70 * tau**2 - 20 * tau**3)
+
+
+def cyclic_rise(t):
+    """The cyclic pitch's rise, 1 - exp(-(2.2 t / T)^4), which the beam's laws can differentiate in time."""
+    return 1.0 - math.exp(-(2.2 * t / rise_time)**4) if onset > 0 else 1.0
+
+
+def cyclic_rise_rate(t):
+    """The rate of the cyclic pitch's rise, 4 (2.2 / T) z^3 exp(-z^4), z = 2.2 t / T."""
+    if onset <= 0:
+        return 0.0
+    z = 2.2 * t / rise_time
+    return 4 * (2.2 / rise_time) * z**3 * math.exp(-z**4)
 steps = int(str(setup['intervals']).split()[3]) if isinstance(setup['intervals'], str) else int(float(setup['intervals'][0][3]))
 h_step = 2 * math.pi / omega / steps
 
@@ -114,6 +132,21 @@ kx = (4 / 3) * (1 - math.cos(chi) - 1.8 * mx**2) / math.sin(chi) if mx > 0 else 
 ky = -2 * mx
 if setup['inflow'] == 'uniform':
     kx = ky = 0.0
+waked = setup['inflow'] == 'wake'
+wake_table = np.atleast_2d(np.array(setup['wake_inflow'], dtype=float)) if waked else None
+
+
+def wake_at(r, psi):
+    """wake_inflow's induced inflow at the radii r and the blade's azimuth psi: the mean, then the coefficients of
+    cos n psi and sin n psi, each linear in the radius between the rows and constant beyond them."""
+    rows = wake_table[:, 0]
+    total = np.interp(r, rows, wake_table[:, 1])
+    for n_ in range(1, (wake_table.shape[1] - 2) // 2 + 1):
+        total = total + (np.interp(r, rows, wake_table[:, 2 * n_]) * math.cos(n_ * psi)
+                         + np.interp(r, rows, wake_table[:, 2 * n_ + 1]) * math.sin(n_ * psi))
+    return total
+
+
 lam_hover = math.sqrt(ct / 2)
 print(f'C_T {ct:.6e}, lambda {lam:.6e}, induced {lam_i:.6e}, skew {math.degrees(chi):.3f} deg, k_x {kx:.5f}, k_y {ky:.5f}'
       + (f', hover {lam_hover:.6e}, rise over {onset:g} revolutions' if rising else ''))
@@ -136,8 +169,6 @@ for blade in ('0', '90', '180', '270'):
     n = q['u'].shape[0]
     rates = {}
     for k, val in q.items():
-        if k == 'phi':
-            continue
         r_ = np.zeros_like(val)
         r_[1] = (val[1] - val[0]) / h_step
         r_[2:] = (3 * val[2:] - 4 * val[1:-1] + val[:-2]) / (2 * h_step)
@@ -156,33 +187,51 @@ for blade in ('0', '90', '180', '270'):
     for i in range(n):
         psi = angle[i] + math.radians(float(blade))
         risen = rise(i * h_step)
-        pitch_here = theta + risen * (cyclic[0] * math.cos(psi) + cyclic[1] * math.sin(psi))
+        pitch_here = theta + cyclic_rise(i * h_step) * (cyclic[0] * math.cos(psi) + cyclic[1] * math.sin(psi))
         p = np.outer(np.ones_like(x), [root, 0.0, hgt]) + np.outer(x + q['u'][i], es) + np.outer(q['v'][i], ec) + np.outer(q['w'][i], ef)
         vel = omega * np.stack([-p[:, 1], p[:, 0], np.zeros_like(x)], 1) + np.outer(rates['u'][i], es) + np.outer(rates['v'][i], ec) + np.outer(rates['w'][i], ef)
         free = risen * mu * omega * tip * np.array([math.cos(a_s) * math.cos(psi), -math.cos(a_s) * math.sin(psi), math.sin(a_s)])
         xg = p[:, 0] * math.cos(psi) - p[:, 1] * math.sin(psi)
         yg = p[:, 0] * math.sin(psi) + p[:, 1] * math.cos(psi)
-        induced = (1 - risen) * lam_hover + risen * lam_i * (1 + kx * xg / tip + ky * yg / tip)
+        if waked:
+            induced = (1 - risen) * lam_hover + risen * wake_at(x + root, psi)
+        else:
+            induced = (1 - risen) * lam_hover + risen * lam_i * (1 + kx * xg / tip + ky * yg / tip)
         air = free[None, :] - vel
         air[:, 2] -= omega * tip * induced
         ut, up = -(air @ ec), -(air @ ef)
         u2 = ut**2 + up**2
+        U = np.sqrt(u2)
         phi_i = np.arctan2(up, ut)
         alpha = pitch_here - phi_i + (q['phi'][i] if twisted else 0.0)
+        apparent = np.zeros_like(x)
+        if quasi_steady:
+            # Theodorsen's terms of the pitch rate, C(k) = 1: the angle at three quarters of the chord and the
+            # apparent mass's lift there, the pitch's rate the cyclic pitch's and the beam's twist's
+            c_psi, s_psi = math.cos(psi), math.sin(psi)
+            pitch_rate = (cyclic_rise_rate(i * h_step) * (cyclic[0] * c_psi + cyclic[1] * s_psi)
+                          + cyclic_rise(i * h_step) * omega * (-cyclic[0] * s_psi + cyclic[1] * c_psi)
+                          + rates['phi'][i])
+            alpha = alpha + (0.5 * chord + lead) * pitch_rate / U
+            apparent = airfoil * (0.25 * math.pi * AIR_DENSITY * chord**2) * U * pitch_rate
         slope = a * math.sqrt(1 - slope_mach**2) / np.sqrt(1 - u2 / sound**2) if sound > 0 else a
         qd = 0.5 * AIR_DENSITY * u2
         lift = airfoil * qd * chord * slope * (alpha - alpha0)
         drag = airfoil * qd * chord * (d0 + d1 * alpha + d2 * alpha**2)
-        U = np.sqrt(u2)
         out['theta'].append(pitch_here * np.ones_like(x)); out['alpha'].append(alpha); out['lift'].append(lift); out['drag'].append(drag)
-        out['flap'].append((lift * ut - drag * up) / U); out['lag'].append((lift * up + drag * ut) / U)
+        out['flap'].append(((lift + apparent) * ut - drag * up) / U); out['lag'].append(((lift + apparent) * up + drag * ut) / U)
         cm = section_moment(alpha, U / sound) if tabulated else np.full_like(x, moment_coefficient)
         if twisted:
-            out['moment'].append(airfoil * (qd * chord**2 * cm - lead * lift))
+            out['moment'].append(airfoil * (qd * chord**2 * cm - lead * lift) - (0.5 * chord + lead) * apparent)
         if series_path:
             samples = measured.setdefault(blade, {'psi': [], 'tip_u': [], 'tip_v': [], 'tip_w': [], 'tip_phi': [],
-                                                  'bearing_phi': [], 'station': []})
+                                                  'bearing_phi': [], 'station': [], 'bound_psi': [],
+                                                  'bound_lift': [], 'bound_speed': []})
             samples['psi'].append(psi)
+            if i >= n - steps:
+                samples['bound_psi'].append(psi)
+                samples['bound_lift'].append([round(float(v), 6) for v in lift])
+                samples['bound_speed'].append([round(float(v), 4) for v in U])
             if 'bearing' in setup:
                 samples['bearing_phi'].append(float(np.interp(num('bearing') - root, x, q['phi'][i])))
             for k in ('u', 'v', 'w', 'phi'):
@@ -226,7 +275,10 @@ if series_path:
                                        'sound_speed': sound, 'chord': chord, 'air_density': AIR_DENSITY,
                                        'pitching_moment': moment_coefficient, 'twisted': twisted,
                                        'moment_coefficient': 'table' if tabulated else 'constant',
-                                       'blades': measured}))
+                                       'inflow': setup['inflow'], 'advance_ratio': mu,
+                                       'shaft_angle': math.degrees(a_s), 'speed': omega, 'root': root,
+                                       'precone': math.degrees(b), 'inflow_thrust': thrust,
+                                       'nodes': [float(v) for v in x + root], 'blades': measured}))
 watched = {r['name']: np.array(r['values'], dtype=float) for r in records if r['record'] == 'monitor'}
 if 'airframe moment x' in watched:
     last = slice(n - steps, n)

@@ -856,6 +856,8 @@ program rotorcraft_dynamics
   ! the table, its angles in degrees, its Mach numbers and its
   ! coefficients, a row an angle and a column a Mach number
   logical  :: elastic_twist, moment_tabulated
+  ! Theodorsen's quasi-steady terms of the pitch rate in the blade element
+  logical  :: quasi_steady
   real(dp) :: pitching_moment, axis_lead
   real(dp), parameter   :: moment_machs(8) = [0.0_dp, 0.2_dp, 0.3_dp, 0.4_dp, 0.5_dp, 0.6_dp, 0.7_dp, 0.8_dp]
   real(dp), allocatable :: moment_angles(:), moment_values(:,:)
@@ -873,6 +875,11 @@ program rotorcraft_dynamics
   ! in radians, and the induced inflow of hover over the disc, from
   ! which the inflow rises with the free stream
   real(dp) :: cyclic(2), inflow_hover
+  ! the inflow of a wake, a row a radius: the radius, then the mean and
+  ! the coefficients of cos n psi and sin n psi up to the harmonic
+  ! wake_harmonics of the blade's azimuth, the table's columns so named
+  integer, parameter :: wake_harmonics = 20
+  character(len=8)   :: wake_columns(2 * wake_harmonics + 2)
 
   ! the march's intervals in turn, each of its scheme, its order, its
   ! revolutions and its steps a revolution; and the start of the march
@@ -907,6 +914,11 @@ program rotorcraft_dynamics
   ! it reads name=value arguments or a file of such lines, each value
   ! checked against its entry, an entry no argument names at its
   ! default.
+  wake_columns(1:2) = [character(len=8) :: 'radius', 'mean']
+  do k = 1, wake_harmonics
+     write (wake_columns(2 * k + 1), '(a, i0)') 'cos_', k
+     write (wake_columns(2 * k + 2), '(a, i0)') 'sin_', k
+  end do
   do k = 1, 4
      call setup % declare('blade_' // trim(azimuth(k - 1)), 'blades', 'rigid', &
           & [character(len=5) :: 'rigid', 'beam', 'plate', 'solid'], 'the model of the blade at ' // &
@@ -1130,7 +1142,9 @@ program rotorcraft_dynamics
        &airfoil begins at the caps'' &
        &outer face, 0.44, HART-II''s root cut-out', applies='laws=generated,' // any_blade('beam'))
   call setup % declare('pitch', 'aerodynamics', 8.0_dp, 'the pitch of the blade element at three quarters of &
-       &the radius, in degrees: a setting, to which the cap''s own pitch adds through the cap''s axes', &
+       &the radius, in degrees: a setting, to which the cap''s own pitch adds through the cap''s axes. The &
+       &setting''s pitch and its cyclic pitch turn a beam of stations about its span with its pretwist, so that &
+       &its moments of inertia and its stiffness turn with the pitch the air reads', &
        & applies='aerodynamics=blade_element')
   call setup % declare('cyclic_cosine', 'aerodynamics', 0.0_dp, 'the cyclic pitch of the setting, the &
        &coefficient of $\cos\psi$, in degrees: the setting''s pitch at the blade''s azimuth $\psi$ is pitch + &
@@ -1168,6 +1182,15 @@ program rotorcraft_dynamics
        &quarter chord, $C_m$, nose up positive, with moment_coefficient = constant; HART-II''s NACA 23012, from &
        &DLR''s C81 table at Mach 0.4808 from -4 to 8 degrees, -0.0078, within 0.0046 of the table', low=-0.5_dp, &
        & high=0.5_dp, applies='elastic_twist=yes')
+  call setup % declare('unsteady', 'aerodynamics', 'none', [character(len=12) :: 'none', 'quasi_steady'], 'the &
+       &section''s unsteady aerodynamics. none: the loads of the angle of attack alone. quasi_steady: Theodorsen''s &
+       &terms of the pitch rate with his lift deficiency C(k) = 1, $\dot\theta$ the rate of the section''s pitch and &
+       &the beam''s twist: the angle of attack at three quarters of the chord, $\alpha + (c/2 + e)\dot\theta/U$, $e$ &
+       &the elastic axis''s lead of the quarter chord, so that the lift, the drag and $C_m$ read it; and the apparent &
+       &mass''s lift $\pi\rho (c/2)^2 U\dot\theta$ at three quarters of the chord, its moment about the elastic axis &
+       &$-(c/2 + e)$ times it, the pitch''s damping. The terms of the plunge''s and the pitch''s accelerations are &
+       &left out: HART-II''s apparent mass $\pi\rho (c/2)^2$ is 1.5 per cent of the section''s mass and its apparent &
+       &polar moment 3 per cent of the section''s', applies='elastic_twist=yes')
   call setup % declare('moment_table', 'aerodynamics', hart_ii_moments, 'the section''s moment coefficient &
        &about the quarter chord, $C_m$, nose up positive, a row an angle of attack, the angles ascending: the &
        &angle in degrees, then $C_m$ at the Mach numbers 0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7 and 0.8. $C_m$ is linear &
@@ -1185,18 +1208,29 @@ program rotorcraft_dynamics
        &section''s drag coefficient $d_0 + d_1\alpha + d_2\alpha^2$, $\alpha$ in radians, as $d_0$, $d_1$, $d_2$; &
        &by default the NACA 0012''s', low=[-huge(1.0_dp)], high=[huge(1.0_dp)], least=3, most=3, &
        & applies='aerodynamics=blade_element')
-  call setup % declare('inflow', 'aerodynamics', 'annulus', [character(len=8) :: 'annulus', 'uniform', 'linear'], &
+  call setup % declare('inflow', 'aerodynamics', 'annulus', [character(len=8) :: 'annulus', 'uniform', 'linear', &
+       & 'wake'], &
        & 'the induced inflow of the blade element. annulus: the momentum theory of hover on each annulus, from &
        &the section''s pitch, for hover alone. uniform: the momentum theory of forward flight over the disc &
        &(Glauert), $\lambda_i = C_T/(2\sqrt{\mu_x^2 + \lambda^2})$, $\lambda = \lambda_i - \mu_z$, $\mu_x = \mu &
        &\cos\alpha_s$, $\mu_z = \mu\sin\alpha_s$, $C_T = T/(\rho\pi R^2(\Omega R)^2)$ of the thrust &
        &inflow_thrust. linear: that mean varied in the hub''s plane as Drees states it, $\lambda_i(1 + k_x x/R + &
        &k_y y/R)$, $k_x = \tfrac43(1 - \cos\chi - 1.8\mu_x^2)/\sin\chi$, $k_y = -2\mu_x$, $\chi = &
-       &\arctan(\mu_x/\lambda)$ the skew of the wake, x and y the section''s point in the hub''s plane', &
+       &\arctan(\mu_x/\lambda)$ the skew of the wake, x and y the section''s point in the hub''s plane. wake: &
+       &wake_inflow''s table over the radius and the blade''s azimuth, the inflow the blades'' wake induces, which &
+       &a prescribed wake computes from a march''s lift (presets/hart_wake.py)', &
        & applies='aerodynamics=blade_element')
   call setup % declare('inflow_thrust', 'aerodynamics', 3300.0_dp, 'the thrust that sets the inflow of uniform and &
-       &linear by momentum theory, in N; HART-II''s trimmed 3300', low=0.0_dp, open_low=.true., &
-       & applies='inflow=uniform|linear')
+       &linear by momentum theory, and hover''s inflow from which wake rises, in N; HART-II''s trimmed 3300', &
+       & low=0.0_dp, open_low=.true., applies='inflow=uniform|linear|wake')
+  call setup % declare('wake_inflow', 'aerodynamics', '0 ' // repeat('0 ', 2 * wake_harmonics + 1), 'the &
+       &induced inflow of inflow = wake, $\lambda_i$, down the shaft over $\Omega R$, a row a radius, the radii &
+       &ascending: the radius in m, then the mean and the coefficients of $\cos n\psi$ and $\sin n\psi$ for n of &
+       &1 to 20, $\lambda_i = \lambda_0 + \sum_n (\lambda_{nc}\cos n\psi + \lambda_{ns}\sin n\psi)$, $\psi$ the &
+       &blade''s azimuth, aft at 0. Each is linear in the radius between the rows and constant beyond them', &
+       & columns=wake_columns, choices=spread(' ', 1, 2 * wake_harmonics + 2), &
+       & low=[0.0_dp, spread(-huge(1.0_dp), 1, 2 * wake_harmonics + 1)], &
+       & high=spread(huge(1.0_dp), 1, 2 * wake_harmonics + 2), least=1, most=100, applies='inflow=wake')
   call setup % declare('sound_speed', 'aerodynamics', 0.0_dp, 'the speed of sound, in m/s, for the lift slope''s &
        &rise with the section''s Mach number by Prandtl and Glauert, $a\sqrt{1 - M_a^2}/\sqrt{1 - M^2}$, $M$ the &
        &section''s speed relative to the air over it and $M_a$ slope_mach; 0, the slope lift_slope at every Mach &
@@ -1368,6 +1402,7 @@ program rotorcraft_dynamics
   ! the moment coefficient of the twist's air, the constant or the
   ! table's, a row an angle and a column a Mach number
   moment_tabulated = elastic_twist .and. setup % word('moment_coefficient') == 'table'
+  quasi_steady     = elastic_twist .and. setup % word('unsteady') == 'quasi_steady'
   if (moment_tabulated) then
      given         = setup % points('moment_table')
      moment_angles = given(1, :)
@@ -1779,8 +1814,9 @@ contains
     type(continuous_field)      :: on_line(3), placed_point(3), elastic_point(3), point_rate(3), cap_axes(3,3)
     type(continuous_field)      :: air_velocity(3), force_of_air(3), section_pitch, tangential, perpendicular
     type(continuous_field)      :: speed_ratio, inflow_angle, speed_squared, relative_speed, flap_per
+    type(continuous_field)      :: pitch_rate, apparent_lift
     type(continuous_field)      :: half_tangent, quarter_tangent, slope_of_lift, moment_per
-    type(continuous_field)      :: rod_levels(3), stream_levels(3), stream_rise, azimuth_angle
+    type(continuous_field)      :: rod_levels(3), stream_levels(3), stream_rise
     logical                     :: rising
     type(mechanism)             :: blade_frame
     real(dp)                    :: hub_root(3)
@@ -2024,11 +2060,20 @@ contains
                 air = [continuous_field(omegas(s), [0.0_dp]), continuous_field(omegas(s), [0.0_dp]), pressure]
              end if
           else if (trim(blades(k)) == 'beam' .and. sectioned) then
-             ! the section of the stations; with the control's spring the
-             ! energy k phi^2 / 2 of the twist at the bearing, spread over
-             ! the element that ends there, and the twist free at the root
-             elastic_blades(k) = elastic_beam(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), &
-                  & stated_section(omegas(s), x(s)))
+             ! the section of the stations, turned with its pretwist by the
+             ! setting's pitch the blade element reads, its collective and
+             ! its cyclic pitch, so that the moments of inertia and the
+             ! stiffness turn with the blade's pitch; with the control's
+             ! spring the energy k phi^2 / 2 of the twist at the bearing,
+             ! spread over the element that ends there, and the twist free
+             ! at the root
+             if (blade_element) then
+                elastic_blades(k) = elastic_beam(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), &
+                     & stated_section(omegas(s), x(s), setting_pitch(omegas(s), k)))
+             else
+                elastic_blades(k) = elastic_beam(omegas(s), 'blade_' // trim(azimuth(k - 1)), x(s), &
+                     & stated_section(omegas(s), x(s)))
+             end if
              if (control_stiffness > 0.0_dp) then
                 elastic_blades(k) % energy = elastic_blades(k) % energy &
                      & + (control_stiffness / (2.0_dp * spring_width())) &
@@ -2094,18 +2139,10 @@ contains
                 stream_levels = rise_of(omegas(s) % coordinate('t'), onset * 2.0_dp * pi / speed)
                 stream_rise   = stream_levels(1)
              end if
-             ! the setting's pitch, with its cyclic pitch at the blade's
-             ! azimuth, Omega t from its azimuth at the start, aft at 0
-             section_pitch = (pi / 180.0_dp) * (pitch + twist * (rbar - 0.75_dp))
-             if (any(cyclic /= 0.0_dp)) then
-                azimuth_angle = speed * omegas(s) % coordinate('t') + real(k - 1, dp) * (pi / 2.0_dp)
-                if (rising) then
-                   section_pitch = section_pitch + stream_rise * (cyclic(1) * cos(azimuth_angle) &
-                        &        + cyclic(2) * sin(azimuth_angle))
-                else
-                   section_pitch = section_pitch + cyclic(1) * cos(azimuth_angle) + cyclic(2) * sin(azimuth_angle)
-                end if
-             end if
+             ! the element's twist over the radius and the setting's pitch,
+             ! its collective and its cyclic pitch at the blade's azimuth,
+             ! which turns a beam of stations too
+             section_pitch = ((pi / 180.0_dp) * twist) * (rbar - 0.75_dp) + setting_pitch(omegas(s), k)
              pitch_at      = section_pitch
              if (pitch_of_cap) then
                 ! the pitch the swashplate gives the cap, which the annulus
@@ -2132,6 +2169,11 @@ contains
                    inflow = (lift_slope / 16.0_dp) * sigma * (sqrt(1.0_dp + (32.0_dp / lift_slope) &
                         &   * (pitch_at - zero_lift) * rbar / sigma) - 1.0_dp)
                 end if
+             else if (inflow_model == 'wake') then
+                ! the inflow the wake induces at the section's radius and the
+                ! blade's azimuth, risen from hover's with the free stream
+                inflow = wake_inflow_at(omegas(s), x(s), k)
+                if (rising) inflow = (1.0_dp - stream_rise) * inflow_hover + stream_rise * inflow
              else
                 ! the induced inflow over the disc, uniform or linear in the
                 ! hub's plane at the section's point, fixed in the stream
@@ -2172,7 +2214,18 @@ contains
              else
                 attack     = section_pitch - inflow_angle
              end if
-             speed_squared = tangential * tangential + perpendicular * perpendicular
+             speed_squared  = tangential * tangential + perpendicular * perpendicular
+             relative_speed = sqrt(speed_squared)
+             if (quasi_steady) then
+                ! Theodorsen's terms of the pitch rate, C(k) = 1: the pitch's
+                ! rate turns the air at three quarters of the chord, c/2 + e
+                ! behind the elastic axis, by (c/2 + e) theta_t / U; and the
+                ! apparent mass's lift pi rho (c/2)^2 U theta_t, there too
+                pitch_rate    = blade_frame % rate_of(section_pitch + elastic_blades(k) % phi)
+                attack        = attack + ((0.5_dp * chord_along(s) + axis_lead) * pitch_rate) / relative_speed
+                apparent_lift = ((0.25_dp * pi * air_density) * chord_along(s) * chord_along(s)) &
+                     &        * relative_speed * pitch_rate
+             end if
              dynamic       = (0.5_dp * air_density) * speed_squared
              if (sound_speed > 0.0_dp) then
                 ! the lift slope at the section's Mach number, by Prandtl and
@@ -2194,9 +2247,14 @@ contains
              ! the lag against the rotation (L' U_P + D' U_T) / U, a load on
              ! the beam's placement, so that its cap, the hub, the shaft and
              ! the frame bear it (multibody_dynamics, elastic)
-             relative_speed = sqrt(speed_squared)
-             flap_per = (lift_per * tangential - drag_per * perpendicular) / relative_speed
-             lag_per  = (lift_per * perpendicular + drag_per * tangential) / relative_speed
+             if (quasi_steady) then
+                if (root < cap_face) apparent_lift = airfoil * apparent_lift
+                flap_per = ((lift_per + apparent_lift) * tangential - drag_per * perpendicular) / relative_speed
+                lag_per  = ((lift_per + apparent_lift) * perpendicular + drag_per * tangential) / relative_speed
+             else
+                flap_per = (lift_per * tangential - drag_per * perpendicular) / relative_speed
+                lag_per  = (lift_per * perpendicular + drag_per * tangential) / relative_speed
+             end if
              if (elastic_twist) then
                 ! the air's moment about the elastic axis, nose up: the
                 ! section's about the quarter chord, less the lift's there
@@ -2210,6 +2268,9 @@ contains
                    moment_per = (dynamic * chord_along(s) * chord_along(s)) * pitching_moment - axis_lead * lift_per
                 end if
                 if (root < cap_face) moment_per = airfoil * moment_per
+                ! the apparent lift at three quarters of the chord, behind the
+                ! elastic axis by c/2 + e: the pitch's damping
+                if (quasi_steady) moment_per = moment_per - (0.5_dp * chord_along(s) + axis_lead) * apparent_lift
                 air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, flap_per, moment_per]
              else
                 air = [continuous_field(omegas(s), [0.0_dp]), (-1.0_dp) * lag_per, flap_per]
@@ -4182,14 +4243,20 @@ contains
   ! THE SECTION OF THE STATIONS along the span x of a beam on omega,
   ! each constant linear between the stations; the trapeze constant
   ! EI_f + EI_l, the polar moment the sum of the flapwise and the
-  ! edgewise, and the pretwist in radians. The arm inside the pitch
+  ! edgewise, and the pretwist in radians, to which turn adds the
+  ! blade's pitch outboard of the bearing. The arm inside the pitch
   ! bearing belongs to the hub and does not pitch: it bears no moment
   ! of inertia about the span and its mass lies on the elastic axis.
-  function stated_section(omega, x) result(section)
-    type(continuous_manifold), intent(inout) :: omega
-    type(continuous_field)   , intent(in)    :: x
+  ! The pitch rises linearly over the element of the control's spring,
+  ! which ends at the bearing, so that the section's angle is
+  ! continuous along the span, as the bending's laws read it.
+  function stated_section(omega, x, turn) result(section)
+    type(continuous_manifold), intent(inout)        :: omega
+    type(continuous_field)   , intent(in)           :: x
+    type(continuous_field)   , intent(in), optional :: turn
     type(beam_section) :: section
-    type(continuous_field) :: pitching
+    type(continuous_field) :: pitching, risen
+    real(dp) :: inner
     section % axial    = along_stations(omega, x, 'axial')
     section % flap     = along_stations(omega, x, 'flap')
     section % lag      = along_stations(omega, x, 'lag')
@@ -4205,25 +4272,95 @@ contains
        section % flapwise = section % flapwise * pitching
        section % edgewise = section % edgewise * pitching
        section % offset   = section % offset * pitching
+       if (present(turn)) then
+          inner = bearing - spring_width() - root
+          risen = (1.0_dp / spring_width()) * ((x - inner) * heaviside(x - inner) &
+               & - (x - (bearing - root)) * heaviside(x - (bearing - root)))
+          section % angle = section % angle + turn * risen
+       end if
+    else if (present(turn)) then
+       section % angle = section % angle + turn
     end if
     section % polar = section % flapwise + section % edgewise
   end function stated_section
 
+  ! the pitch the setting gives the k-th blade, in radians: the
+  ! collective at three quarters of the radius, and the cyclic pitch at
+  ! the blade's azimuth, risen from hover's over onset revolutions T by
+  ! 1 - exp(-(2.2 t / T)^4), 1 within 1e-10 at T. The beam's laws
+  ! differentiate the pitch in time twice, which the smoothstep's switch
+  ! to its rest (rise_of) does not admit; this rise has smooth rates,
+  ! and its rate and acceleration vanish at the start as the
+  ! smoothstep's do
+  function setting_pitch(omega, k) result(theta)
+    type(continuous_manifold), intent(inout) :: omega
+    integer                  , intent(in)    :: k
+    type(continuous_field) :: theta, cyclic_pitch, scaled
+    theta = continuous_field(omega, [(pi / 180.0_dp) * pitch])
+    if (all(cyclic == 0.0_dp)) return
+    cyclic_pitch = cyclic(1) * cos(blade_azimuth(omega, k)) + cyclic(2) * sin(blade_azimuth(omega, k))
+    if (onset > 0.0_dp) then
+       scaled       = (2.2_dp * speed / (onset * 2.0_dp * pi)) * omega % coordinate('t')
+       scaled       = scaled * scaled
+       cyclic_pitch = (1.0_dp - exp((-1.0_dp) * (scaled * scaled))) * cyclic_pitch
+    end if
+    theta = theta + cyclic_pitch
+  end function setting_pitch
+
+  ! the k-th blade's azimuth, Omega t from its azimuth at the start, the
+  ! first blade aft at 0 and each after it a quarter turn on
+  function blade_azimuth(omega, k) result(psi)
+    type(continuous_manifold), intent(inout) :: omega
+    integer                  , intent(in)    :: k
+    type(continuous_field) :: psi
+    psi = speed * omega % coordinate('t') + real(k - 1, dp) * (pi / 2.0_dp)
+  end function blade_azimuth
+
+  ! the inflow of wake_inflow at the span x of the k-th blade: the mean
+  ! and each harmonic's coefficients of the blade's azimuth, each linear
+  ! in the radius between the table's rows and constant beyond them
+  function wake_inflow_at(omega, x, k) result(inflow)
+    type(continuous_manifold), intent(inout) :: omega
+    type(continuous_field)   , intent(in)    :: x
+    integer                  , intent(in)    :: k
+    type(continuous_field) :: inflow, psi
+    real(dp), allocatable :: r(:), c(:), s(:)
+    integer :: n
+    r      = setup % column('wake_inflow', 'radius')
+    inflow = along_rows(omega, x, r, setup % column('wake_inflow', 'mean'))
+    psi    = blade_azimuth(omega, k)
+    do n = 1, wake_harmonics
+       c = setup % column('wake_inflow', wake_columns(2 * n + 1))
+       s = setup % column('wake_inflow', wake_columns(2 * n + 2))
+       if (any(c /= 0.0_dp)) inflow = inflow + along_rows(omega, x, r, c) * cos(real(n, dp) * psi)
+       if (any(s /= 0.0_dp)) inflow = inflow + along_rows(omega, x, r, s) * sin(real(n, dp) * psi)
+    end do
+  end function wake_inflow_at
+
   ! a column of the stations as a field of the span x from the root,
   ! linear between the stations and constant beyond the first and the
-  ! last: at the radius r = root + x, the first station's value and,
-  ! at each station r_j, the change of the slope there times the ramp
-  ! (r - r_j) H(r - r_j), a straight line at a station within the root
+  ! last (along_rows)
   function along_stations(omega, x, name) result(f)
     type(continuous_manifold), intent(inout) :: omega
     type(continuous_field)   , intent(in)    :: x
     character(len=*)         , intent(in)    :: name
     type(continuous_field) :: f
-    real(dp), allocatable :: r(:), v(:), slope(:)
+    f = along_rows(omega, x, setup % column('stations', 'radius'), setup % column('stations', name))
+  end function along_stations
+
+  ! the values v at the ascending radii r as a field of the span x from
+  ! the root, linear between the radii and constant beyond the first and
+  ! the last: at the radius root + x, the first value and, at each
+  ! radius r_j, the change of the slope there times the ramp (r - r_j)
+  ! H(r - r_j), a straight line at a radius within the root
+  function along_rows(omega, x, r, v) result(f)
+    type(continuous_manifold), intent(inout) :: omega
+    type(continuous_field)   , intent(in)    :: x
+    real(dp)                 , intent(in)    :: r(:), v(:)
+    type(continuous_field) :: f
+    real(dp), allocatable :: slope(:)
     real(dp) :: corner
     integer :: j, n
-    r = setup % column('stations', 'radius')
-    v = setup % column('stations', name)
     n = size(r)
     allocate(slope(0:n), source=0.0_dp)
     slope(1:n - 1) = (v(2:n) - v(1:n - 1)) / (r(2:n) - r(1:n - 1))
@@ -4238,7 +4375,7 @@ contains
           f = f + (slope(j) - slope(j - 1)) * ((x - corner) * heaviside(x - corner))
        end if
     end do
-  end function along_stations
+  end function along_rows
 
   ! the section's moment coefficient about the quarter chord at the
   ! angle of attack alpha, in radians, and the Mach number m, from

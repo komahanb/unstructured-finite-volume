@@ -1,0 +1,73 @@
+run wake_trapeze_march_23: the last revolution of 64 steps, 4 beams, elastic twist yes; DLR's Blade_Motion_Measured, blades [1, 2, 3, 4]
+
+1. the twist along the span, deg: the model less the blade, averaged over the blade's azimuths with data
+   r/R      0.229  0.274  0.319  0.364  0.409  0.455  0.500  0.545  0.590  0.635  0.680  0.725  0.770  0.815  0.860  0.905  0.950  0.995
+   from the hub:
+   blade 1   -0.81  -0.97  -1.07  -0.97  -0.98  -0.93  -1.05  -1.09  -1.03  -1.08  -1.17  -1.10  -1.05  -1.04  -1.08  -1.16  -1.12  -1.14
+   blade 2   -0.83  -0.98  -0.97  -0.91  -0.98  -0.85  -0.87  -0.76  -0.69  -0.68  -0.67  -0.64  -0.56  -0.54  -0.50  -0.58  -0.55  -0.57
+   blade 3   -0.50  -0.65  -0.62  -0.60  -0.58  -0.53  -0.41  -0.51  -0.48  -0.45  -0.37  -0.42  -0.45  -0.44  -0.46  -0.49  -0.52  -0.62
+   blade 4   -0.97  -1.14  -0.99  -1.02  -0.96  -0.96  -0.96  -0.86  -0.82  -0.80  -0.82  -0.75  -0.78  -0.74  -0.73  -0.75  -0.75  -0.75
+   average   -0.78  -0.93  -0.91  -0.87  -0.87  -0.82  -0.82  -0.80  -0.75  -0.75  -0.76  -0.73  -0.71  -0.69  -0.69  -0.74  -0.74  -0.77
+   relative to the bearing:
+   blade 1   -0.37  -0.52  -0.58  -0.47  -0.47  -0.42  -0.52  -0.55  -0.47  -0.51  -0.60  -0.53  -0.48  -0.47  -0.50  -0.58  -0.54  -0.56
+   blade 2   -0.39  -0.53  -0.46  -0.40  -0.47  -0.34  -0.36  -0.22  -0.13  -0.12  -0.10  -0.07  +0.01  +0.03  +0.08  +0.00  +0.03  -0.00
+   blade 3   -0.05  -0.20  -0.11  -0.09  -0.07  -0.02  +0.10  +0.05  +0.08  +0.12  +0.20  +0.14  +0.12  +0.13  +0.11  +0.09  +0.06  -0.06
+   blade 4   -0.52  -0.69  -0.48  -0.51  -0.46  -0.45  -0.43  -0.30  -0.27  -0.23  -0.25  -0.19  -0.21  -0.17  -0.15  -0.17  -0.17  -0.18
+   average   -0.33  -0.48  -0.41  -0.37  -0.37  -0.31  -0.30  -0.26  -0.20  -0.18  -0.19  -0.16  -0.14  -0.12  -0.12  -0.16  -0.16  -0.20
+   the measured mean over each blade's azimuths with data, and their number:
+   blade 1   +0.20  +0.28  +0.24  +0.04  -0.02  -0.14  -0.13  -0.19  -0.35  -0.40  -0.36  -0.47  -0.57  -0.61  -0.63  -0.56  -0.61  -0.59   (13 14 16 18 18 18 19 20 21 22 22 22 22 22 23 23 23 23)
+   blade 2   +0.22  +0.29  +0.11  -0.02  -0.03  -0.22  -0.27  -0.52  -0.70  -0.79  -0.86  -0.93  -1.05  -1.11  -1.21  -1.15  -1.18  -1.13   (13 14 18 18 18 18 18 20 21 22 22 22 22 22 23 23 23 22)
+   blade 3   -0.12  -0.04  -0.24  -0.33  -0.43  -0.54  -0.72  -0.81  -0.90  -1.03  -1.16  -1.15  -1.16  -1.20  -1.21  -1.24  -1.21  -1.04   (14 14 18 18 18 18 18 21 21 22 22 22 22 22 22 23 23 21)
+   blade 4   +0.34  +0.45  +0.13  +0.09  -0.04  -0.11  -0.22  -0.46  -0.56  -0.68  -0.71  -0.80  -0.84  -0.90  -0.97  -0.97  -0.98  -0.96   (14 14 18 18 18 18 19 21 21 22 22 21 22 22 23 23 23 22)
+
+2. the twist accumulated outboard, deg: the tip (0.996) less an inner radius, at the azimuths where the blade has both; the model at the same azimuths
+   from r/R 0.319:
+   blade 1 (16 azimuths): measured mean -0.812, 1/rev 0.304 at 326, 2/rev 0.575 at 192; model mean -0.717, 1/rev 0.336 at 264, 2/rev 0.304 at 163; model less measured -0.035
+   blade 2 (18 azimuths): measured mean -1.149, 1/rev 0.252 at 325, 2/rev 0.321 at 240; model mean -0.752, 1/rev 0.319 at 266, 2/rev 0.348 at 168; model less measured +0.436
+   blade 3 (18 azimuths): measured mean -0.744, 1/rev 0.276 at 307, 2/rev 0.219 at 257; model mean -0.752, 1/rev 0.319 at 266, 2/rev 0.348 at 168; model less measured +0.067
+   blade 4 (17 azimuths): measured mean -0.994, 1/rev 0.220 at 290, 2/rev 0.206 at 220; model mean -0.756, 1/rev 0.325 at 268, 2/rev 0.348 at 167; model less measured +0.296
+   the four blades' average of the model less measured: +0.191
+   from r/R 0.409:
+   blade 1 (18 azimuths): measured mean -0.492, 1/rev 0.057 at 280, 2/rev 0.377 at 204; model mean -0.584, 1/rev 0.226 at 267, 2/rev 0.255 at 168; model less measured -0.129
+   blade 2 (18 azimuths): measured mean -1.010, 1/rev 0.131 at 320, 2/rev 0.239 at 230; model mean -0.584, 1/rev 0.226 at 267, 2/rev 0.255 at 168; model less measured +0.446
+   blade 3 (18 azimuths): measured mean -0.586, 1/rev 0.178 at 305, 2/rev 0.253 at 235; model mean -0.583, 1/rev 0.226 at 267, 2/rev 0.255 at 168; model less measured +0.023
+   blade 4 (17 azimuths): measured mean -0.860, 1/rev 0.232 at 310, 2/rev 0.281 at 205; model mean -0.587, 1/rev 0.232 at 269, 2/rev 0.255 at 167; model less measured +0.270
+   the four blades' average of the model less measured: +0.152
+
+3. the oscillation of the twist, deg: each blade over its azimuths with data, the model over the revolution
+   r/R 0.409:
+   blade 1 (18 azimuths): mean -0.136, 1/rev 0.155 at 263, 2/rev 0.393 at 172
+   blade 2 (18 azimuths): mean -0.111, 1/rev 0.079 at 291, 2/rev 0.302 at 166
+   blade 3 (18 azimuths): mean -0.498, 1/rev 0.111 at 265, 2/rev 0.278 at 156
+   blade 4 (18 azimuths): mean -0.107, 1/rev 0.063 at 308, 2/rev 0.232 at 181
+   model, from the hub: mean -1.190, 1/rev 0.569 at 265, 2/rev 0.603 at 169
+   model, relative to the bearing: mean -0.594, 1/rev 0.305 at 265, 2/rev 0.326 at 169
+   r/R 0.635:
+   blade 1 (22 azimuths): mean -0.444, 1/rev 0.238 at 302, 2/rev 0.491 at 182
+   blade 2 (22 azimuths): mean -0.829, 1/rev 0.144 at 297, 2/rev 0.410 at 175
+   blade 3 (22 azimuths): mean -1.067, 1/rev 0.195 at 309, 2/rev 0.416 at 178
+   blade 4 (22 azimuths): mean -0.709, 1/rev 0.268 at 315, 2/rev 0.384 at 193
+   model, from the hub: mean -1.551, 1/rev 0.731 at 265, 2/rev 0.789 at 169
+   model, relative to the bearing: mean -0.955, 1/rev 0.467 at 266, 2/rev 0.512 at 169
+   r/R 0.995:
+   blade 1 (23 azimuths): mean -0.622, 1/rev 0.231 at 297, 2/rev 0.731 at 187
+   blade 2 (22 azimuths): mean -1.166, 1/rev 0.192 at 301, 2/rev 0.537 at 190
+   blade 3 (21 azimuths): mean -1.107, 1/rev 0.276 at 296, 2/rev 0.454 at 194
+   blade 4 (22 azimuths): mean -0.978, 1/rev 0.307 at 314, 2/rev 0.543 at 194
+   model, from the hub: mean -1.781, 1/rev 0.791 at 266, 2/rev 0.869 at 170
+   model, relative to the bearing: mean -1.185, 1/rev 0.528 at 267, 2/rev 0.592 at 170
+
+4. blade 1's strain gauges against the beams' internal moments, N m
+   lag moment at r/R = 0.14: blade 1 mean -5.833, 1/rev 33.772 at 188, 2/rev 10.561 at 168; the beams mean +16.715, 1/rev 31.164 at 212, 2/rev 4.893 at 150
+   lag moment at r/R = 0.17: blade 1 mean -10.252, 1/rev 30.106 at 188, 2/rev 8.978 at 168; the beams mean +10.382, 1/rev 27.500 at 212, 2/rev 3.828 at 149
+   flap moment at r/R = 0.19: blade 1 mean -4.820, 1/rev 1.834 at 243, 2/rev 2.712 at 342; the beams mean -0.954, 1/rev 1.870 at 269, 2/rev 3.477 at 346
+   flap moment at r/R = 0.15: blade 1 mean -25.446, 1/rev 5.259 at 235, 2/rev 11.659 at 342; the beams mean -3.677, 1/rev 2.700 at 274, 2/rev 7.442 at 347
+   flap moment at r/R = 0.17: blade 1 mean -9.270, 1/rev 2.198 at 235, 2/rev 4.283 at 343; the beams mean -1.985, 1/rev 2.188 at 272, 2/rev 5.228 at 347
+   torsion moment at r/R = 0.33: blade 1 mean -2.904, 1/rev 1.221 at 312, 2/rev 0.671 at 189; the beams mean -2.757, 1/rev 1.496 at 265, 2/rev 1.633 at 169
+
+5. the tip's lag back, mm, at r/R 0.996: each blade (lag_tip.BL, 100 y/R, lag positive) over its azimuths with data, and the beams' mean of -v over the revolution
+   blade 1 (23 azimuths): mean +37.381, 1/rev 9.469 at 198, 2/rev 1.155 at 180
+   blade 2 (22 azimuths): mean +37.881, 1/rev 9.634 at 197, 2/rev 1.211 at  69
+   blade 3 (22 azimuths): mean +39.239, 1/rev 10.235 at 198, 2/rev 0.227 at 177
+   blade 4 (22 azimuths): mean +35.377, 1/rev 8.575 at 195, 2/rev 1.222 at 261
+   model: mean -3.783, 1/rev 7.663 at 218, 2/rev 0.387 at 188

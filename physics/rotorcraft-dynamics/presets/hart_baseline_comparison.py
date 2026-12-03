@@ -23,15 +23,17 @@ the first order; for a run of the table (moment_coefficient = table), a check of
 gives in its fifth column.
 
 With BLADE_MOTION_DIR, the directory Blade_Motion_Measured of DLR's blade motion data (blade_motion_data.zip of the
-HART-II workshop's data), the script also states the tip's torsion, from the hub and relative to the bearing, and its
-flap against DLR's files, tors_tip.BL and flap_tip.BL (the flap in 100 z/R, R = 2000 mm): first against the four
-blades' mean, the counterpart of the beams' mean, since the program's four blades are alike, and then against each
-blade at its own azimuths; for each, the beams' mean less the measurement, its mean and its root mean square about
-that mean. Kumar et al.'s figures are blade 1's: TIP_TORSION is within 0.026 deg of its file and TIP_FLAP_MM within
-0.43 mm (root mean square), whereas Biedron and Lee-Rausch's line, TIP_TORSION_BIEDRON, is the four blades' mean,
-within 0.016 deg. DLR's trim file of the
-case (rotor_trim_data.zip, BL-trim) states "Theta_75 3.8deg collective control at r/R=0.75", whereas Biedron and
-Lee-Rausch's Table 1 states the same controls "measured relative to r/R = 0.70"; the script states both radii.
+HART-II workshop's data), the script also states the tip's torsion, from the hub and relative to the bearing, its
+flap and its lag against DLR's files, tors_tip.BL, flap_tip.BL and lag_tip.BL (the flap in 100 z/R and the lag in
+100 y/R, R = 2000 mm, the lag positive back, as lag.BL states, "Lag positive"): first against the four blades' mean,
+the counterpart of the beams' mean, since the program's four blades are alike, and then against each blade at its
+own azimuths; for each, the beams' mean less the measurement, its mean and its root mean square about that mean.
+Kumar et al.'s figures are blade 1's: TIP_TORSION is within 0.026 deg of its file and TIP_FLAP_MM within 0.43 mm
+(root mean square), whereas Biedron and Lee-Rausch's line, TIP_TORSION_BIEDRON, is the four blades' mean, within
+0.016 deg. Kumar et al.'s Fig. 12 plots the lag with the opposite sign, lead positive: blade 1's file is +37.4 mm on
+average, lagged back, and the figure's points about -37 mm. DLR's trim file of the case (rotor_trim_data.zip,
+BL-trim) states "Theta_75 3.8deg collective control at r/R=0.75", whereas Biedron and Lee-Rausch's Table 1 states
+the same controls "measured relative to r/R = 0.70"; the script states both radii.
 
 The published values below come from three sources. The trim is quoted from the text. The tip deformation and the
 airloads at 87 per cent are read by eye from the figures, at the azimuths given, and are approximate (about 0.1 deg,
@@ -114,7 +116,9 @@ CODES_TIP_FLAP_MM = {
     'Team C, HOST': [(0, -16), (22.5, -14), (45, -17), (67.5, -21), (90, -24), (112.5, -23), (135, -22), (157.5, -24),
                      (180, -18), (202.5, -13), (225, -10), (247.5, -6), (270, -2), (292.5, -1), (315, -5), (337.5, -9)],
 }
-TIP_LAG_MM_MEAN = -37
+# lag back, from Kumar et al.'s Fig. 12, whose points are about -37 mm: the figure plots lead positive, the negative
+# of DLR's lag_tip.BL (lag positive)
+TIP_LAG_MM_MEAN = 37
 NORMAL_87 = [(0, 0.093), (75, 0.100), (90, 0.100), (110, 0.098), (130, 0.085), (160, 0.058), (180, 0.062),
              (210, 0.080), (240, 0.110), (255, 0.120), (270, 0.112), (340, 0.110)]
 NORMAL_87_MEAN = 0.090
@@ -223,8 +227,9 @@ for name, values, unit, published, codes in (('tip elastic torsion', tip, 'deg',
               + ', '.join(f'{n}/rev {amp:.3f} at {ph:.0f} deg' for n, (amp, ph) in enumerate(hc[1:], 1)))
 together = np.concatenate([lag[b] for b in blades])
 print(f'\ntip lag back, mm: the beams together mean {together.mean():+.2f}, least {together.min():+.2f}, greatest '
-      f'{together.max():+.2f}; measured, read from the figure, mean about {TIP_LAG_MM_MEAN} (Sa et al. note a constant '
-      f'offset of about a third of the chord between the codes and the measurement)')
+      f'{together.max():+.2f}; measured, read from the figure, mean about {TIP_LAG_MM_MEAN:+d}, lagged back (the '
+      f'figure plots lead positive; Sa et al. note a constant offset of about a third of the chord between the codes '
+      f'and the measurement)')
 together = np.concatenate([normal[b] for b in blades])
 print(f'\nM^2 c_n at r/R = 0.87: the beams together mean {together.mean():.4f}; measured, read from Fig. 4(a), mean about '
       f'{NORMAL_87_MEAN}')
@@ -309,7 +314,8 @@ if len(sys.argv) > 4:
     for name, values, unit, file, scale in (('tip elastic torsion', tip, 'deg', 'tors_tip.BL', 1.0),
                                             ('tip elastic torsion relative to the bearing', relative, 'deg',
                                              'tors_tip.BL', 1.0),
-                                            ('tip flap', flap, 'mm', 'flap_tip.BL', 20.0)):
+                                            ('tip flap', flap, 'mm', 'flap_tip.BL', 20.0),
+                                            ('tip lag back', lag, 'mm', 'lag_tip.BL', 20.0)):
         if not values:
             continue
         curves = []

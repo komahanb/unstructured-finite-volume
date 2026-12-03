@@ -752,11 +752,12 @@ brackets:
   and approximate. The tip flap has a mean of −16.6 mm against −12.1 mm measured, and a first harmonic of 17.1 mm at
   280° against 16.0 mm at 281°; the codes' means span −7.8 mm (UMARC/I) to −17.8 mm (S4) and their first harmonics
   10.4 to 17.7 mm. The tip's elastic torsion has a mean of −1.52°, or −1.08° relative to the bearing, against −0.60°
-  measured and −0.63° (UMARC/I), −0.74° (CAMRAD II), −1.07° (HOST) and −2.29° (S4). Its first harmonic is 1.16°
-  (0.79° relative to the bearing) against 0.24° measured and 0.15° to 0.50° by the codes, and its trough lies near
-  ψ 100°, whereas the measurement and every code trough near ψ 170° to 180°. The tip lags 3.5 mm forward against
-  about 37 mm forward measured; Sa et al. note a constant offset of about a third of the chord between every code
-  and the measurement.
+  measured and −0.63° (UMARC/I), −0.74° (CAMRAD II), −1.07° (HOST) and −2.29° (S4). Its first harmonic is 1.16° (0.79°
+  relative to the bearing) against 0.24° measured and 0.15° to 0.50° by the codes, and its trough lies near ψ 100°,
+  whereas the measurement and every code trough near ψ 170° to 180°. The tip leads by 3.5 mm against about 37 mm
+  lagged back measured; Sa et al. note a constant offset of about a third of the chord between every code and the
+  measurement. This item first read the measurement as 37 mm forward, from a figure that plots lead positive (the item
+  on the tip's lag).
 - **The airloads at 0.87R.** M²c_n has a mean of 0.077 against about 0.090 measured. Its least, 0.036 at ψ 89°,
   falls where the measurement is about 0.100, and its part of 1 to 10 per revolution runs from −0.041 at ψ 89° to
   +0.026 at ψ 349°, against −0.034 at 160° and +0.029 at 250° measured, a third harmonic of the wake that linear
@@ -1016,18 +1017,19 @@ brackets:
   square) about it in both; the wake alone gives −0.80° and −1.05°, and 0.56°. `hart_baseline_trapeze.png` draws both
   measured sets.
 - **DLR's files of the measurement.** DLR's blade motion data of the HART-II workshop (Sources) give each blade's
-  measured tip torsion and tip flap (`tors_tip.BL`, `flap_tip.BL`) at 22 or 23 azimuths of a revolution, and the
-  torsion at 18 radii from 0.229R to 0.996R (`tors.BL`). Kumar et al.'s figures are blade 1's: `TIP_TORSION` differs
-  from its file by 0.026° and `TIP_FLAP_MM` by 0.43 mm (root mean square). Biedron and Lee-Rausch's line is the four
-  blades' mean, within 0.016°, as their text states. Over the azimuths each blade measures, the four blades' tip
-  torsion has means of −0.59°, −1.16°, −1.09° and −0.99°, and their tip flap −12.05, −21.46, −21.27 and −15.83 mm; the
-  standard deviation over the four blades, averaged over the azimuths, is 0.25° and 4.4 mm. Biedron and Lee-Rausch
-  write that "the two uninstrumented blades tended to track closely with each other, while the instrumented blades
-  typically tracked differently from the uninstrumented blades, and differently from each other". The program's four
-  blades are alike, so that their mean compares with the four blades' mean, whereas blade 1 is the blade farthest nose
-  up and highest. Given the files' directory as its fourth argument, `hart_baseline_comparison.py` scores the tip's
-  twist, from the hub and relative to the bearing, and the tip's flap against the four blades' mean and against each
-  blade, and the two records of the item against HART-II with the term end with these scores.
+  measured tip torsion, tip flap and tip lag (`tors_tip.BL`, `flap_tip.BL`, `lag_tip.BL`) at 22 or 23 azimuths of a
+  revolution, and each at 18 radii from 0.229R to 0.996R (`tors.BL`, `flap.BL`, `lag.BL`). Kumar et al.'s figures are
+  blade 1's: `TIP_TORSION` differs from its file by 0.026° and `TIP_FLAP_MM` by 0.43 mm (root mean square). Biedron
+  and Lee-Rausch's line is the four blades' mean, within 0.016°, as their text states. Over the azimuths each blade
+  measures, the four blades' tip torsion has means of −0.59°, −1.16°, −1.09° and −0.99°, and their tip flap −12.05,
+  −21.46, −21.27 and −15.83 mm; the standard deviation over the four blades, averaged over the azimuths, is 0.25° and
+  4.4 mm. Biedron and Lee-Rausch write that "the two uninstrumented blades tended to track closely with each other,
+  while the instrumented blades typically tracked differently from the uninstrumented blades, and differently from
+  each other". The program's four blades are alike, so that their mean compares with the four blades' mean, whereas
+  blade 1 is the blade farthest nose up and highest. Given the files' directory as its fourth argument,
+  `hart_baseline_comparison.py` scores the tip's twist, from the hub and relative to the bearing, the tip's flap and
+  the tip's lag against the four blades' mean and against each blade, and the two records of the item against HART-II
+  with the term end with these scores.
 - **The tip's pitch.** The collective at 0.75R and the tip's mean twist, added, give the tip's mean pitch plus the
   pretwist's fall of 2.0° from 0.75R to the tip, a sum that does not depend on where the root pitch is read, provided
   that DLR's controls and DLR's torsion share their root pitch. With the wake and the unsteady air the sum is 2.49°
@@ -1052,3 +1054,55 @@ brackets:
   circulation at each azimuth. The published airloads are read from figures by eye, to about 0.003 in M²c_n; so are
   the tip's twist and flap, to about 0.1° and 2 mm, unless the comparison is given DLR's files (the item on DLR's
   files).
+
+## The bending's axes turned by the twist
+
+- **The ledger of the cubic terms.** `beam_ledger.f90` generates a rectangle's strain energy from its placement and
+  compares it with the energies written by hand. `elastic_hypothesis` integrates Green's strain of the whole placement
+  over the section of an untwisted rectangle, chord 0.121 m and thickness 0.02 m. The written energies are the beam of
+  stations given the rectangle's constants and the rectangle itself (`elastic_beam`). The third partials of each
+  energy in the jet at rest are the coefficients of its cubic terms. Before ea3aff7, eight coefficients differed in
+  both written beams, among them that of φ v_xx w_xx: generated 2.01035450e5 N m², EI_l − EI_f, and written 0. After
+  it, that coefficient agrees in both and seven differ. The ledger's reach is the strain energy's cubic terms on an
+  untwisted rectangle; couplings through the pretwist are outside it.
+- **The missing term.** The stations turned their bending curvatures by the section's angle alone and the rectangle
+  not at all, whereas the kinetic energy turns the section by the angle and the twist. The energy therefore lacked the
+  partial of the bending's energy in the twist, (EI_l − EI_f) κ_f κ_l (Hodges and Dowell 1974), which twists a blade
+  bent in flap and in lag at once. Both beams now turn their curvatures by the twist as well. A diagnostic outside the
+  repository integrates the term's moment −(EI_l − EI_f) κ_f κ_l over the record of march 20 of the wake and the
+  unsteady air: +0.25 N m outboard of the bearing, +0.32 N m of it outboard of 0.44 m, where the flap curvature
+  reaches −0.015 and the lag curvature +0.006 per metre, and −0.08 N m inboard of 0.44 m. The mean curvatures give
+  +0.24 N m of the +0.25 N m, and their oscillation the rest. Statically, through the bearing's spring and the GJ
+  outboard of it, the moment twists the tip by +0.16° nose up, +0.12° of it relative to the bearing. `blade_on_hub`,
+  whose blade bends in flap alone, prints the same displacements and reactions as its header records.
+- **The seven other terms.** None moves the tip's twist by more than 0.002°. The tension's strain, T/EA from the
+  stations at 109.0 rad/s, is 1.9e-4 at the hub, 1.8e-3 at most, at 0.44 m, and 1.1e-3 on average outboard of the
+  bearing. (GJ_strip/2) w_x v_xx φ_x changes the tip's twist by +0.002° on march 20, and u_x φ_x², whose coefficient
+  is GJ_strip, by +0.0015°. u_x v_xx², u_x w_xx² and u_x³ raise the bending and axial stiffnesses by 3 u_x, 0.33 per
+  cent on average outboard of the bearing and 0.55 per cent at most. u_x φ_xx² and v_xx w_xx φ_xx multiply the warping
+  constant, which the stations do not state. The strain energy's cubic terms therefore leave no part of the twist's
+  gap beyond the one term.
+- **The twins.** `hart_bendtwist_twins.txt` sets each settled wake march beside its twin with the term, at the same
+  controls and the same table. With the wake and the unsteady air the tip's twist has a mean of −1.567° against
+  −1.744°, +0.177°, of which +0.129° is relative to the bearing and +0.048° the bearing's own; the static estimate is
+  within 11 per cent of it. Its first harmonic falls from 0.46° to 0.32° and its second from 0.81° to 0.46°. The wake
+  alone gives +0.179° (+0.130° relative to the bearing), the first harmonic falling from 0.79° to 0.63° and the second
+  from 0.87° to 0.44°. The force along the shaft rises by 207 N in both, to 3507.8 and 3509.4 N, and the tip's flap
+  rises from −14.8 to −9.3 mm, so that the trims lower the collective.
+- **The tip's lag.** DLR's `lag.BL` gives each blade's elastic lag along the span in mm, "Lag positive", and
+  `lag_tip.BL` the same at 0.996R in 100 y/R. `hart_blade_measurements.py` (records
+  `hart_blade_measurements_wake_unsteady_trapeze.txt` and `hart_blade_measurements_wake_trapeze.txt`) states each
+  blade's mean and first two harmonics. The four blades lag back by 35.4 to 39.2 mm on average, with first harmonics
+  of 8.6 to 10.2 mm at 195° to 198°. AFDD's motion file of the baseline, OVERFLOW-2 and CAMRAD II with +Y toward the
+  leading edge, gives 8.6 mm at 194° and a lead of 6.8 mm (a diagnostic outside the repository). On march 20 the
+  model's tip leads by 3.7 mm, with a first harmonic of 7.5 mm at 219°. Against the four blades' mean it differs by
+  −41.4 mm on average, a third of the chord, the offset that Sa et al. note between every code and the measurement,
+  and by 2.7 mm (root mean square) about that mean (`hart_baseline_comparison.py`, which now scores `lag_tip.BL`).
+  Blade 1's root lag moments, taken as positive back like the files' deflection, have first harmonics of 33.8 and
+  30.1 N m at 188° at 0.14R and 0.17R, against the model's 31.0 and 27.4 N m at 214°; their means, −5.8 and −10.3 N m
+  against +16.8 and +10.5 N m, include a zeroing that the file does not state. Kumar et al.'s Fig. 12 plots the lag
+  with the opposite sign, lead positive, so that the item on the tip's deformation first read the measurement as 37 mm
+  forward. The comparison script now quotes the figure as 37 mm lagged back. Its earlier records print −37 mm:
+  `hart_baseline_comparison.txt` and those ending `_table`, `_pitched`, `_pitched_moments`, `_unsteady`,
+  `_unsteady_moments`, `_wake`, `_wake_moments`, `_wake_unsteady` and `_wake_unsteady_moments`, whose runs' records
+  are gone. The two records of the item against HART-II with the term are made again with the correction.

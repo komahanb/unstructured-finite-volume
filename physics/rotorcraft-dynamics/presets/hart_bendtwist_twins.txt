@@ -1,0 +1,17 @@
+HART-II's baseline: the bending's axes turned by the twist (the term (EI_l - EI_f) k_f k_l phi of the beam's energy,
+Hodges and Dowell 1974; ea3aff7). Each settled wake march without the term is beside its twin with it, at the same
+controls and the same wake table, so that the two setups are identical and the programs differ by the term alone.
+Each line is chain_table's reading of the run's comparison (hart_baseline_comparison.py): the last revolution's
+force along the shaft and the monitors' moments, the tip's twist in degrees, nose up, its mean and harmonics, the
+same relative to the pitch bearing, the tip's flap in mm and M^2 c_n at 0.87R. The bearing's own twist is the tip's
+less the relative one.
+
+chain_unsteady_trapeze (without it), march 20:
+  T 3301.31 Mx +19.41 My +19.83 | twist -1.744 1/rev 0.460@290 2/rev 0.808@202 3/rev 0.153@129 | rel. bearing -1.159 1/rev 0.295@294 2/rev 0.551@203 | flap -14.756 1/rev 13.086@269 2/rev 1.355@70 | M2cn 0.0814 least 0.0131@28.1 greatest 0.1269@241.9 | M2cm -0.00257 least -0.00317@151.9
+chain_unsteady_bendtwist (with it), march 21:
+  T 3507.79 Mx +3.61 My -15.12 | twist -1.567 1/rev 0.319@299 2/rev 0.463@195 3/rev 0.092@128 | rel. bearing -1.030 1/rev 0.207@305 2/rev 0.322@197 | flap -9.326 1/rev 12.132@241 2/rev 2.631@131 | M2cn 0.0890 least 0.0246@28.1 greatest 0.1300@236.2 | M2cm -0.00258 least -0.00320@151.9
+
+chain_wake_trapeze (without it), march 23:
+  T 3301.65 Mx +19.92 My +19.73 | twist -1.781 1/rev 0.792@266 2/rev 0.872@170 3/rev 0.227@97 | rel. bearing -1.185 1/rev 0.528@267 2/rev 0.594@170 | flap -14.815 1/rev 13.970@266 2/rev 0.672@218 | M2cn 0.0815 least 0.0196@28.1 greatest 0.1429@236.2 | M2cm -0.00257 least -0.00315@151.9
+chain_wake_bendtwist (with it), march 24:
+  T 3509.44 Mx +12.29 My -17.95 | twist -1.602 1/rev 0.629@266 2/rev 0.436@169 3/rev 0.167@93 | rel. bearing -1.055 1/rev 0.419@267 2/rev 0.300@170 | flap -9.348 1/rev 14.540@241 2/rev 2.845@141 | M2cn 0.0892 least 0.0251@28.1 greatest 0.1381@236.2 | M2cm -0.00258 least -0.00320@151.9

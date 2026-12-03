@@ -37,7 +37,7 @@ tip flap, mm, over the last revolution:
    Team B, S4, read from the figure: mean -17.812; least -31.00 at psi 90, greatest -3.00 at psi 270; 1/rev 10.961 at 264 deg, 2/rev 2.038 at 120 deg
    Team C, HOST, read from the figure: mean -14.062; least -24.00 at psi 90, greatest -1.00 at psi 292.5; 1/rev 10.379 at 287 deg, 2/rev 1.815 at 172 deg
 
-tip lag back, mm: the beams together mean -3.78, least -13.23, greatest +4.93; measured, read from the figure, mean about -37 (Sa et al. note a constant offset of about a third of the chord between the codes and the measurement)
+tip lag back, mm: the beams together mean -3.78, least -13.23, greatest +4.93; measured, read from the figure, mean about +37, lagged back (the figure plots lead positive; Sa et al. note a constant offset of about a third of the chord between the codes and the measurement)
 
 M^2 c_n at r/R = 0.87: the beams together mean 0.0814; measured, read from Fig. 4(a), mean about 0.09
    beam   0: mean 0.0813, least 0.0131 at psi  28.1, greatest 0.1269 at psi 241.9; 1 to 10 per revolution from -0.0682 at psi  28.1 to +0.0457 at psi 241.9
@@ -69,3 +69,9 @@ against DLR's files (Blade_Motion_Measured): the four blades' mean, the counterp
       blade 2 (22 azimuths): mean -21.464, difference +6.635 (4.520)
       blade 3 (22 azimuths): mean -21.269, difference +6.456 (7.785)
       blade 4 (22 azimuths): mean -15.834, difference +1.031 (4.659)
+   tip lag back, mm:
+      the four blades' mean (23 azimuths): mean +37.870, difference -41.367 (2.746)
+      blade 1 (23 azimuths): mean +37.839, difference -41.332 (2.688)
+      blade 2 (22 azimuths): mean +37.822, difference -41.594 (3.097)
+      blade 3 (22 azimuths): mean +39.252, difference -43.022 (3.038)
+      blade 4 (22 azimuths): mean +35.415, difference -39.176 (2.881)

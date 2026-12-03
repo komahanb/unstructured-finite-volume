@@ -752,8 +752,8 @@ brackets:
   to 1.09° (measured 0.24°) and its second from 0.34° to 0.27° (measured 0.71°); the trough remains near ψ 100°. The
   tip flap's mean and first harmonic change by less than 1 per cent and M²c_n's mean by 0.3 per cent. M²c_m's mean
   moves from −0.00246 to −0.00263, against about −0.0026 measured, and its least from ψ 89° to ψ 25°, whereas the
-  measured least lies near ψ 190°. The constant C_m is therefore not the cause of the trough. The next section adds the
-  beam's missing pitch, the torsion's balance, the wake and the unsteady air.
+  measured least lies near ψ 190°. The constant C_m is therefore not the cause of the trough. The next section adds
+  the beam's missing pitch, the torsion's balance, the wake and the unsteady air.
 
 ## The beam's pitch, the wake and the unsteady air
 
@@ -900,8 +900,9 @@ brackets:
   (measured 0.100, 0.100 and 0.098), 0.046 and 0.049 at 160° and 180° (0.058 and 0.062), and 0.125, 0.114 and
   0.098 at 240°, 255° and 270° (0.110, 0.120 and 0.112), within 0.016 at every point. Its root mean square
   difference there is 0.0098, against 0.037 with Drees's inflow, 0.033 with the unsteady terms alone and 0.015 with
-  the wake alone. Between those points, at ψ 28°, it dips to 0.010, where the measurement's part of 1 to 10 per
-  revolution falls only to −0.017 at ψ 50°: the overstated passage of a vortex. M²c_m has a mean of −0.00256
+  the wake alone. Between those points, at ψ 28°, it dips to 0.010, its part of 1 to 10 per revolution to −0.070,
+  where the measurement's part is −0.011 at ψ 30° and −0.017 at ψ 50°: most likely a vortex's passage, which the
+  lifting line overstates (the next item). M²c_m has a mean of −0.00256
   against about −0.0026, its least −0.00316 at ψ 152° against about −0.0040 near 190°.
 - **What the model lacks.** The lifting line has one point a section, and the unsteady terms have neither Küssner's
   response to a gust nor Theodorsen's lift deficiency (C(k) = 1), so that a vortex's passage loads the section at

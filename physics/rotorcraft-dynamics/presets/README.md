@@ -714,8 +714,9 @@ brackets:
 - **The moment targets.** Sa et al. (2012) trim to a rolling moment of 20 N m, advancing side down, and a pitching
   moment of −20 N m. The airframe's monitors give the frame's moment on the rotor, so that in the body's axes the
   rotor's rolling moment is the monitor about x and its pitching moment minus the monitor about y, a mapping derived
-  and not yet checked by a run. By the twisted trim's Jacobian those targets move the controls by +0.013°, −0.075°
-  and −0.114°, at most 0.11°.
+  here, whose signs the wake's trims later confirm (the item on the flap and the moment targets in the next
+  section). By the twisted trim's Jacobian those targets move the controls by +0.013°, −0.075° and −0.114°, at most
+  0.11°.
 - **The comparison run.** At the twisted trim's controls, 11 revolutions at 65 steps record every instant. Its last
   revolution gives 3300.23 N, moments of −0.27 and +0.48 N m and a torque of 175.07 N m, within 0.33 N and 0.48 N m
   of the trim's march at 80 steps. `hart_forward_flight_check.py` reproduces its element within 1.3e-4
@@ -921,17 +922,17 @@ brackets:
   against about −0.0026, its least −0.00316 at ψ 152° against about −0.0040 near 190°.
 - **At the published moments.** From march 10 both trims aim at the monitors' 20 and 20 N m. With the wake and the
   unsteady air the trim settles at march 12, within every tolerance: 3297.8 N, +20.5 and +19.2 N m, the table changing
-  by 1.6e-4 and the tip's twist by 0.001°. The wake alone gives 3301.4 N, +20.0 and +19.8 N m at march 13, its table
-  changing by 2.4e-4 and the twist by 0.004°, so that only the table is outside its tolerance. Drees's inflow, at one
-  Newton step toward the moments, gives 3300.3 N, +20.3 and +20.1 N m, and with the unsteady terms 3298.1 N, +17.1 and
-  +22.9 N m. The four comparisons are `hart_baseline_comparison_*_moments.txt`, and `hart_baseline_moments.png` draws
-  them beside DLR's measurements. The check reproduces the element of every march of these runs within 1.37e-4.
+  by 1.6e-4 and the tip's twist by 0.001°. The wake alone settles at march 14: 3298.3 N, +20.4 and +19.7 N m, the
+  table changing by 1.3e-4 and the twist by 0.002°. Drees's inflow, at one Newton step toward the moments, gives
+  3300.3 N, +20.3 and +20.1 N m, and with the unsteady terms 3298.1 N, +17.1 and +22.9 N m. The four comparisons are
+  `hart_baseline_comparison_*_moments.txt`, and `hart_baseline_moments.png` draws them beside DLR's measurements. The
+  check reproduces the element of every march of these runs within 1.37e-4.
 - **The flap at the published moments.** With the wake and the unsteady air the tip flap's first harmonic is 13.5 mm
   at 269°, near the 13.9 mm at 270° that the fit of the moments predicted, against 16.0 mm at 281° measured. At the
   measured azimuths the flap differs by 4.6 mm (root mean square), against 6.6 mm at zero moments and 3.4 to 7.5 mm
   for the codes. Drees's inflow at the same moments gives 21.5 mm at 285° and 6.6 mm, so that at the test's trim the
   wake fits the flap better than Drees's inflow, whereas at zero moments Drees's inflow fit it better, 5.4 against
-  6.6 mm. The wake alone gives 14.2 mm at 266° and 4.4 mm. The flap's crest remains low: 0.8 mm at ψ 276° against 8 mm
+  6.6 mm. The wake alone gives 14.3 mm at 266° and 4.5 mm. The flap's crest remains low: 0.8 mm at ψ 276° against 8 mm
   measured at ψ 273° and 288°.
 - **The rest at the published moments.** The twist and the normal force change little. With the wake and the unsteady
   air the tip's twist has a mean of −1.99°, a first harmonic of 0.47° at 291° and a second of 0.82° at 201°; its mean

@@ -27,7 +27,7 @@ when it left the blade, over AGES revolutions of age. Its core is Vatistas's of 
 (2 pi sqrt(r_c^4 + h^4)) at the distance h, the core's radius growing with the age as Bhagwat and Leishman state it,
 r_c^2 = r_0c^2 + 4 alpha delta nu phi / Omega, alpha 1.25643, delta = 1 + a_1 Gamma / nu, a_1 = 6.5e-5. Its radius at
 release r_0c is the larger of 5 per cent of the chord and the spacing of the trailed vortices at its boundary, the
-mean width of the panels beside it: each vortex stands for the sheet's vorticity over that width, so that nearer
+mean width of the panels beside it: each vortex represents the sheet's vorticity over that width, so that nearer
 than it its speed is the cut's and not the sheet's, which a core of the spacing's size removes (the sheet regularized
 by blobs, Krasny 1986). With cores of 5 per cent of the chord, about 6 mm, a vortex passing a lifting line within
 millimetres induced 18 times the mean inflow there; the chord, 121 mm, averages such a passage, which a single point
@@ -35,10 +35,15 @@ of the lifting line does not. The other blades' bound vortices induce too; a bla
 line.
 
 The inflow is the induced velocity down the shaft over Omega R at the middle of each panel and at FINE azimuths a
-revolution, 0.5 degree apart, so that a vortex's passage near a blade is sampled; its mean and its harmonics to the
-twentieth, each harmonic times Lanczos's sigma against the ringing of the truncated series, are the rows of
-wake_inflow. With a previous setup and a relaxation w in (0, 1], the table is the previous one plus w times the change.
-OUT_DIR receives wake_inflow.txt, the setup's line, and wake.json, the circulation and the inflow on the grid.
+revolution, a degree apart, so that a vortex's passage near a blade is sampled; its mean and its harmonics to the
+sixth, averaged over each pair of neighbouring panels, are the 18 rows of wake_inflow, the program's harmonics above
+the sixth zero. A march of 64 steps a revolution resolves the sixth harmonic by about ten steps a period: with the
+harmonics to the tenth, six steps a period, the march's steps needed damped Newton iterations and twice the time,
+and 36 rows of 20 harmonics doubled the time of the element. The harmonics are the inflow's own, the series
+truncated; Lanczos's sigma, sin(x) / x of x = n pi / 7, would smooth the ringing at a vortex's passage but lower the
+second harmonic by 13 and the third by 28 per cent. With a previous setup and a relaxation w in (0, 1], the table
+is the previous one, to the sixth harmonic, plus w times the change. OUT_DIR receives wake_inflow.txt, the setup's
+line, and wake.json, the circulation and the inflow on the grid.
 
 --momentum checks the wake against momentum theory with the blades' uniform circulation of HART-II's thrust, 3300 N:
 in hover, over a wake of 40 revolutions, and at mu = 0.15 and HART-II's shaft angle of 4.5 degrees. Between 0.3R and
@@ -54,7 +59,8 @@ from pathlib import Path
 import numpy as np
 
 AIR_DENSITY, CAP_FACE, CHORD, NU = 1.225, 0.44, 0.121, 1.5e-5
-PANELS, STEPS, AGES, HARMONICS, FINE = 36, 64, 6, 20, 720
+PANELS, STEPS, AGES, HARMONICS, FINE = 36, 64, 6, 6, 360
+PROGRAM_HARMONICS = 20
 ALPHA_L, A1 = 1.25643, 6.5e-5
 
 
@@ -188,16 +194,13 @@ def inflow_of(gamma, edges, middles, heights, mu, shaft, omega, tip, lam0, skew,
 
 def fourier(lam):
     """The mean and the coefficients of cos n psi and sin n psi, n of 1 to HARMONICS, of lam (M, PANELS) at M equal
-    azimuths over a revolution, each harmonic times Lanczos's sigma, sin(x) / x of x = n pi / (HARMONICS + 1), against
-    the ringing of the truncated series at a vortex's passage: the rows' columns after the radius, (PANELS, 2 HARMONICS
-    + 1)."""
+    azimuths over a revolution: the rows' columns after the radius, (PANELS, 2 HARMONICS + 1)."""
     m = lam.shape[0]
     psi = 2 * math.pi * np.arange(m) / m
     cols = [lam.mean(0)]
     for n in range(1, HARMONICS + 1):
-        sigma = np.sinc(n / (HARMONICS + 1))
-        cols.append(sigma * 2 / m * (np.cos(n * psi)[:, None] * lam).sum(0))
-        cols.append(sigma * 2 / m * (np.sin(n * psi)[:, None] * lam).sum(0))
+        cols.append(2 / m * (np.cos(n * psi)[:, None] * lam).sum(0))
+        cols.append(2 / m * (np.sin(n * psi)[:, None] * lam).sum(0))
     return np.stack(cols, axis=1)
 
 
@@ -210,16 +213,18 @@ def evaluate(table_rows, psi):
 
 
 def table_line(rows):
-    """The setup's line of wake_inflow, a row a radius."""
+    """The setup's line of wake_inflow, a row a radius, the program's harmonics above HARMONICS zero."""
+    padded = np.column_stack([rows, np.zeros((len(rows), 2 * (PROGRAM_HARMONICS - HARMONICS)))])
     return 'wake_inflow = ' + ', '.join(' '.join(f'{v:.4f}' if j == 0 else f'{v:.6e}' for j, v in enumerate(row))
-                                        for row in rows)
+                                        for row in padded)
 
 
 def read_table(setup_path):
-    """wake_inflow's rows from a setup file, or None."""
+    """wake_inflow's rows from a setup file to the harmonic HARMONICS, or None."""
     for line in Path(setup_path).read_text().splitlines():
         if line.split('=')[0].strip() == 'wake_inflow':
-            return np.array([[float(v) for v in r.split()] for r in line.split('=', 1)[1].split(',')])
+            rows = np.array([[float(v) for v in r.split()] for r in line.split('=', 1)[1].split(',')])
+            return rows[:, :2 * HARMONICS + 2]
     return None
 
 
@@ -299,23 +304,31 @@ def main():
     gamma, heights = circulation(series, edges, middles)
     lam_w = inflow_of(gamma, edges, middles, heights, mu, shaft, omega, tip, lam_i, chi, precone)
     rows = np.column_stack([middles, fourier(lam_w)])
+    # each pair of neighbouring panels averaged, at the mean of their middles
+    rows = 0.5 * (rows[0::2] + rows[1::2])
     if len(sys.argv) > 4:
         previous = read_table(sys.argv[3])
         w = float(sys.argv[4])
-        if previous is not None and previous.shape == rows.shape and np.allclose(previous[:, 0], rows[:, 0]):
-            change = rows[:, 1:] - previous[:, 1:]
-            rows[:, 1:] = previous[:, 1:] + w * change
-            print(f'relaxed by {w}: the largest change of a coefficient {np.max(np.abs(change)):.3e}')
+        # the setup's radii are written to 4 decimals
+        if previous is None or previous.shape != rows.shape or not np.allclose(previous[:, 0], rows[:, 0], rtol=0.0,
+                                                                                atol=1e-3):
+            raise SystemExit(f'hart_wake: the previous setup {sys.argv[3]} has no table of the same rows to relax')
+        change = rows[:, 1:] - previous[:, 1:]
+        rows[:, 1:] = previous[:, 1:] + w * change
+        print(f'relaxed by {w}: the largest change of a coefficient {np.max(np.abs(change)):.3e}')
     psi = 2 * math.pi * np.arange(FINE) / FINE
     widths = np.diff(edges)
-    mean = float((rows[:, 1] * middles * widths).sum() / (middles * widths).sum())
+    pairs = 0.5 * (middles[0::2] + middles[1::2])
+    pair_widths = widths[0::2] + widths[1::2]
+    mean = float((rows[:, 1] * pairs * pair_widths).sum() / (pairs * pair_widths).sum())
     print(f'Glauert lambda_i {lam_i:.5f}, skew {math.degrees(chi):.2f} deg; the wake\'s mean over the disc {mean:.5f}; '
           f'the circulation\'s mean {gamma.mean():.4f} m^2/s, greatest {gamma.max():.4f} m^2/s')
     (out / 'wake_inflow.txt').write_text(table_line(rows) + '\n')
     (out / 'wake.json').write_text(json.dumps({
         'edges': edges.tolist(), 'middles': middles.tolist(), 'psi': psi.tolist(),
         'circulation': np.round(gamma, 6).tolist(), 'heights': np.round(heights, 6).tolist(),
-        'inflow': np.round(lam_w, 7).tolist(), 'table_inflow': np.round(evaluate(rows, psi), 7).tolist(),
+        'inflow': np.round(lam_w, 7).tolist(), 'table_radii': rows[:, 0].tolist(),
+        'table_inflow': np.round(evaluate(rows, psi), 7).tolist(),
         'glauert_induced': lam_i, 'skew_deg': math.degrees(chi), 'wake_mean': mean}))
 
 

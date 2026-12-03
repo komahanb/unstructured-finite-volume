@@ -9,7 +9,7 @@ that Broyden's rule would charge the controls with the wake's change. Each key=v
 entry of every march, except start_table=FILE and start_march=K, which resume an iteration: march K, by default 1,
 is the first, with the controls given and the table of FILE, a line wake_inflow = ... as hart_wake.py writes it.
 
-Each march is of `onset` revolutions of rise and `hold` after it, STEPS steps a revolution, so that its record holds
+Each march is of `onset` revolutions of rise and `hold` after it, STEPS steps a revolution, so that its record has
 every instant (at most 720 steps), as hart_forward_flight_check.py needs; its series, written by that script, gives
 the lift and the speed at every node over the last revolution. March 0 has Drees's linear inflow, the baseline from
 which the wake starts; every march after it has inflow = wake with the table hart_wake.py computed from the march
@@ -34,7 +34,7 @@ import numpy as np
 
 ONSET, HOLD, STEPS, MOST = 8, 3, 64, 9
 TARGET = np.array([3300.0, 0.0, 0.0])
-TOLERANCE, TABLE_TOLERANCE, TWIST_TOLERANCE, RELAXATION = 3.0, 2e-4, 0.02, 0.6
+TOLERANCE, TABLE_TOLERANCE, TWIST_TOLERANCE, RELAXATION = 3.0, 2e-4, 0.02, 0.5
 HERE = Path(__file__).resolve().parent
 BODIES = HERE.parent / 'rotor_bodies.txt'
 

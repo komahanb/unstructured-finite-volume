@@ -711,8 +711,11 @@ brackets:
   first harmonic of −1.15°.
 - **Where the root pitch is measured.** The sources do not say whether DLR's control angles include the control
   system's compliance, the spring of 400 N m/rad at the bearing. Over the comparison run's last revolution the twist
-  at the bearing has a mean of −0.437° and a first harmonic of +0.055° cos ψ − 0.369° sin ψ; with it the controls
-  read 3.71°, 1.13° and −0.84°.
+  at the bearing has a mean of −0.437° and a first harmonic of +0.055° cos ψ − 0.369° sin ψ; with it the controls read
+  3.71°, 1.13° and −0.84°. Lim et al. state that the reference blade and the blade opposite it carried blade root
+  pitch potentiometers, and Kumar et al. write that "the elastic torsion of the blade can be extracted by subtracting
+  the commanded pitch at the blade root and the built-in pre-twist". Neither states whether the published controls, or
+  the pitch that the torsion subtracts, come from those potentiometers.
 - **The moment targets.** Sa et al. (2012) trim to a rolling moment of 20 N m, advancing side down, and a pitching
   moment of −20 N m. The airframe's monitors give the frame's moment on the rotor, so that in the body's axes the
   rotor's rolling moment is the monitor about x and its pitching moment minus the monitor about y, a mapping derived
@@ -865,7 +868,10 @@ brackets:
   about −0.1. In bcd8b61 the relaxation did not apply, because the radii read back from the setup, written to 4
   decimals, failed a comparison of 1e-5; the script now compares them within 1 mm and stops when they differ.
   `most=M` lets a trim continue past its default of 9 marches, and `moments=MX,MY` sets the target of the monitors'
-  moments, by default zero.
+  moments, by default zero. `scale_table=yes` scales the table that the wake computes from each march by 3300 N over
+  the march's thrust before the relaxation, since the induced inflow at μ 0.15 is about proportional to the thrust, so
+  that the next march's table belongs to the thrust that the controls' step aims at; at the trim the factor is 1 (the
+  item on the trims with the term, below).
 - **The two trims.** Both start at the pitched trim's controls with Drees's inflow (march 0); march 1 reads the
   wake of march 0's lift. March 1's log line records the change of the table before the relaxation, which bcd8b61 did
   not apply; both trims were stopped in march 2, its table recomputed with the relaxation, and resumed with
@@ -955,8 +961,45 @@ brackets:
   metre outboard of it, so that the tip should twist by about +0.23° nose up. Each of the four runs at the published
   moments, marched again with the term at its own controls (`hart_trapeze_twins.txt`), twists the tip by 0.27° more:
   0.26° relative to the bearing and 0.02° at the bearing. The force along the shaft rises from about 3300 N to about
-  3562 N, so that the trims lower the collective; both wake trims continue from those marches toward the published
-  moments.
+  3562 N, so that the trims lower the collective (the next item).
+- **The trims with the term.** Both wake trims continue from those marches toward the published moments
+  (`hart_wake_unsteady_trapeze_trim_log.jsonl` and `hart_wake_trapeze_trim_log.jsonl`). With the wake and the unsteady
+  air the thrust swings from 3560.2 N at march 13 to 3195.7, 3395.2 and 3255.7 N at marches 14 to 16, and with the
+  wake alone from 3562.0 N at march 15 to 3193.2, 3395.1 and 3259.2 N at marches 16 to 18, the moments' residuals
+  changing sign at each march. Each march reads the table computed from the march before it, relaxed, so that the
+  table belongs to the earlier march's thrust, whereas the fixed Jacobian's step treats the table as unchanged. Both
+  trims were stopped after marches 16 and 18 and resumed with `scale_table=yes` (5266227), its factors between 0.991
+  and 1.014. With the wake and the unsteady air the trim settles at march 20, within every tolerance: 3301.3 N, +19.4
+  and +19.8 N m, the table changing by 1.97e-4 and the tip's twist by 0.001°. The wake alone settles at march 23:
+  3301.7 N, +19.9 and +19.7 N m, 1.44e-4 and 0.001°. The first scaled marches still give 3331.4 and 3327.8 N, and the
+  residuals without the scaling were already shrinking, to about 0.4 of their size over two marches, so that these
+  trims do not show how much of the settling the scaling gives. The check reproduces the element of both settled
+  marches within 1.31e-4.
+- **Against HART-II with the term.** `hart_baseline_comparison_wake_unsteady_trapeze.txt` and
+  `hart_baseline_comparison_wake_trapeze.txt` record the two settled marches, and `hart_baseline_trapeze.png` draws
+  the tip's twist, the tip's flap and M²c_n at 0.87R of both beside march 12 of the wake and the unsteady air without
+  the term and DLR's measurements. With the wake and the unsteady air the controls are θ70 4.64°, θ1c 1.69° and θ1s
+  −0.87°, or 4.05°, 1.73° and −1.03° with the bearing's twist, against 4.84°, 1.68° and −0.86° (4.24°, 1.72° and
+  −1.03°) without the term and 3.80°, 1.92° and −1.34° measured. The tip's twist has a mean of −1.74° (−1.16° relative
+  to the bearing), a first harmonic of 0.46° at 290° and a second of 0.81° at 202°, against −1.99° (−1.40°) without
+  the term and −0.60°, 0.24° at 303° and 0.71° at 189° measured. At the 24 measured azimuths its mean difference is
+  −1.14°, against −1.38° without the term, and about that mean it differs by 0.33° (root mean square), against 0.32°.
+  The wake alone gives a mean of −1.78° (−1.18°), a mean difference of −1.18° against −1.42° at march 14, and 0.56°
+  about it. The tip's flap differs by 4.5 mm with the wake and the unsteady air and by 4.3 mm with the wake alone,
+  against 4.6 and 4.5 mm without the term, its first harmonic 13.1 mm at 269° and 14.0 mm at 266° against 16.0 mm at
+  281° measured. M²c_n differs by 0.0088 and 0.0134 at the 12 points, against 0.0096 and 0.0144 without the term, and
+  its part of 1 to 10 per revolution by 0.0195 and 0.0177 at the 13, against 0.0197 and 0.0181.
+- **The tip's pitch.** The collective at 0.70R and the tip's mean twist, added, give the tip's mean pitch plus the
+  pretwist's fall of 2.4° from 0.70R to the tip, a sum that does not depend on where the root pitch is read, provided
+  that DLR's controls and DLR's torsion share their root pitch. With the wake and the unsteady air the sum is 2.89°
+  with the term and 2.85° without it, and with the wake alone 2.88° and 2.84°, against 3.80° − 0.60° = 3.20° measured.
+  The term lowers the collective by 0.20° and raises the twist by 0.24°, so that the tip's pitch rises by 0.04°: since
+  the trims return the thrust, a change of the torsion moves the split between the collective and the twist, and the
+  tip's pitch little. At the test's thrust and moments the tip's pitch is 0.31° lower than measured in either
+  reference, 0.32° with the wake alone: the model's blade makes the test's thrust at a lower pitch near the tip, which
+  points at the inflow and the lift there rather than at the torsion. The torsion's own difference is the twist's:
+  −1.14° against a collective 0.84° high in the controls' reference, or −0.56° against a collective 0.25° high
+  relative to the bearing (the item on where the root pitch is measured).
 - **What the model lacks.** The lifting line has one point a section, and the unsteady terms have neither Küssner's
   response to a gust nor Theodorsen's lift deficiency (C(k) = 1), so that a vortex's passage loads the section at
   once and in full: the blade-vortex interaction's peaks are overstated. The shed wake and Leishman and Beddoes's

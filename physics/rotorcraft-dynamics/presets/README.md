@@ -861,7 +861,8 @@ brackets:
   at the tip, the lift's slope 2π), so that a full step multiplies the tip's error by about −1.2 and half a step by
   about −0.1. In bcd8b61 the relaxation did not apply, because the radii read back from the setup, written to 4
   decimals, failed a comparison of 1e-5; the script now compares them within 1 mm and stops when they differ.
-  `most=M` lets a trim continue past its default of 9 marches.
+  `most=M` lets a trim continue past its default of 9 marches, and `moments=MX,MY` sets the target of the monitors'
+  moments, by default zero.
 - **The two trims.** Both start at the pitched trim's controls with Drees's inflow (march 0); march 1 reads the
   wake of march 0's lift. March 1's log line records the change of the table before the relaxation, which bcd8b61 did
   not apply; both trims were stopped in march 2, its table recomputed with the relaxation, and resumed with
@@ -873,8 +874,9 @@ brackets:
   the twist by 0.061°. Neither reaches the tolerances of 3 N, 3 N m, 2e-4 and 0.02° in 9 marches: the table's mean
   inflow follows the thrust, by about 5.6e-6 a newton over marches 2 to 4, and the next march's thrust follows the
   table's mean, so that the fixed Jacobian's step corrects a thrust the next table changes again. The comparison
-  below is of each trim's march 8, its latest iterate, and both trims continue from march 9. A march takes about 15
-  minutes beside another, and its check and wake 1.6 more.
+  below is of each trim's march 8, its latest iterate. March 9 gives 3308.8 N, −0.6 and −2.3 N m with the unsteady
+  terms, its table changing by 4.2e-4, and 3321.6 N, −5.5 and +0.2 N m with the wake alone, 1.2e-3. A march takes
+  about 15 minutes beside another, and its check and wake 1.6 more.
 - **Against HART-II.** `hart_baseline_comparison_wake_unsteady.txt` and `hart_baseline_comparison_wake.txt`
   record the two march 8s, and `hart_baseline_wake.png` (`hart_baseline_plot.py`) draws the tip's twist, the tip's
   flap and M²c_n at 0.87R of the four runs beside DLR's measurements. With the wake and the unsteady air the controls
@@ -895,14 +897,27 @@ brackets:
   mean square), against 5.4 mm with Drees's inflow and 3.4 to 7.5 mm for the codes. The wake lowers the flap's
   first harmonic, as it does in three of the four codes. Between marches 6 and 8 that harmonic moves between 9.5
   and 11.8 mm with the moments' residuals, so that it is uncertain by about 2 mm.
+- **The flap and the moment targets.** The trims aim at zero moments, whereas Sa et al. trim to a rolling moment of
+  20 N m, advancing side down, and a pitching moment of −20 N m, the monitors' +20 and +20 N m by the item on the
+  moment targets. Over marches 2 to 8 of both trims the flap's first harmonic follows the moments: its part in cos ψ
+  by 0.159 mm a newton metre about y and its part in sin ψ by −0.177 mm a newton metre about x, by least squares
+  with each trim's own constant and the thrust, within 0.20 and 0.12 mm at the 14 marches. The signs agree with that
+  mapping, since a tip lower on the advancing side pulls the hub's advancing side down and a tip higher aft pulls
+  its nose down. By the fit, the published moments would move march 8's first harmonic, 11.4 mm at 257°, to
+  13.9 mm at 270°, against 16.0 mm at 281° measured; at zero moments and 3300 N it is 10.8 mm at 252°. From march 10
+  both trims aim at the published moments (`moments=20,20`), and the two runs with Drees's inflow are repeated at
+  one Newton step toward them.
 - **The normal force at 0.87R.** With the wake and the unsteady air M²c_n has a mean of 0.0795 against about 0.090
   measured. At the 12 azimuths of the measured points it gives 0.102, 0.103 and 0.107 at ψ 75°, 90° and 110°
   (measured 0.100, 0.100 and 0.098), 0.046 and 0.049 at 160° and 180° (0.058 and 0.062), and 0.125, 0.114 and
   0.098 at 240°, 255° and 270° (0.110, 0.120 and 0.112), within 0.016 at every point. Its root mean square
   difference there is 0.0098, against 0.037 with Drees's inflow, 0.033 with the unsteady terms alone and 0.015 with
-  the wake alone. Between those points, at ψ 28°, it dips to 0.010, its part of 1 to 10 per revolution to −0.070,
-  where the measurement's part is −0.011 at ψ 30° and −0.017 at ψ 50°: most likely a vortex's passage, which the
-  lifting line overstates (the next item). M²c_m has a mean of −0.00256
+  the wake alone. These 12 points have none between ψ 0° and 75°, where the run dips to 0.010 at ψ 28°. Sa et
+  al.'s part of 1 to 10 per revolution (Fig. 5(a), `LOW_PASS_87`) has 13 points, three of them at ψ 15°, 30° and
+  50°, where the run's part is −0.045, −0.069 and −0.024 against −0.013, −0.011 and −0.017 measured: most likely a
+  vortex's passage, which the lifting line overstates (the next item). At the 13 points the part differs by 0.020
+  (root mean square), against 0.026 with Drees's inflow, 0.022 with the unsteady terms alone and 0.019 with the wake
+  alone; without the three points, by 0.009 against 0.027. M²c_m has a mean of −0.00256
   against about −0.0026, its least −0.00316 at ψ 152° against about −0.0040 near 190°.
 - **What the model lacks.** The lifting line has one point a section, and the unsteady terms have neither Küssner's
   response to a gust nor Theodorsen's lift deficiency (C(k) = 1), so that a vortex's passage loads the section at

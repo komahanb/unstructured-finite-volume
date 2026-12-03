@@ -7,19 +7,21 @@ TRIM_LOG is the log of a trim of hart_trim.py (trim_log.jsonl), whose last jacob
 about x and y in the controls the steps here use, fixed: the wake changes with the controls between the marches, so
 that Broyden's rule would charge the controls with the wake's change. Each key=value after it is a further setup
 entry of every march, except start_table=FILE and start_march=K, which resume an iteration: march K, by default 1,
-is the first, with the controls given and the table of FILE, a line wake_inflow = ... as hart_wake.py writes it; and
-most=M, after whose march M - 1 the iteration stops, by default MOST.
+is the first, with the controls given and the table of FILE, a line wake_inflow = ... as hart_wake.py writes it;
+most=M, after whose march M - 1 the iteration stops, by default MOST; and moments=MX,MY, the target of the airframe's
+monitors about x and y in N m, by default 0,0. HART-II's published rolling moment of 20 N m, advancing side down, and
+pitching moment of -20 N m, nose up positive, are moments=20,20 (the README's item on the moment targets).
 
 Each march is of `onset` revolutions of rise and `hold` after it, STEPS steps a revolution, so that its record has
 every instant (at most 720 steps), as hart_forward_flight_check.py needs; its series, written by that script, gives
 the lift and the speed at every node over the last revolution. March 0 has Drees's linear inflow, the baseline from
 which the wake starts; every march after it has inflow = wake with the table hart_wake.py computed from the march
 before it, relaxed by RELAXATION after the first. The controls of each march are the last's plus Newton's step of the
-fixed jacobian toward 3300 N and zero moments, at most 1.5 degrees in a control. The iteration stops when the thrust
-is within 3 N and each moment within 3 N m of the target, the table's largest change is below 2e-4 and the tip's
-twist, the four beams' mean, its first and its second harmonics, changes by less than 0.02 degree; or after march
-most - 1. Each march's directory under OUT_DIR keeps its setup, its log, the check's printout, its series and the
-wake's table; the latest march's record is gzipped and the earlier ones' removed. The log wake_trim_log.jsonl in
+fixed jacobian toward 3300 N and the target moments, at most 1.5 degrees in a control. The iteration stops when the
+thrust is within 3 N and each moment within 3 N m of the target, the table's largest change is below 2e-4 and the
+tip's twist, the four beams' mean, its first and its second harmonics, changes by less than 0.02 degree; or after
+march most - 1. Each march's directory under OUT_DIR keeps its setup, its log, the check's printout, its series and
+the wake's table; the latest march's record is gzipped and the earlier ones' removed. The log wake_trim_log.jsonl in
 OUT_DIR has a line a march.
 """
 import gzip
@@ -55,6 +57,7 @@ fixed.update(dict((a.split('=', 1)[0].strip(), a.split('=', 1)[1].strip()) for a
 start_table = fixed.pop('start_table', None)
 start_march = int(fixed.pop('start_march', '1' if start_table else '0'))
 most = int(fixed.pop('most', str(MOST)))
+target = np.array([TARGET[0], *(float(v) for v in fixed.pop('moments', '0,0').split(','))])
 out.mkdir(parents=True, exist_ok=True)
 log = open(out / 'wake_trim_log.jsonl', 'a')
 
@@ -147,14 +150,14 @@ for k in range(start_march, most):
     if table_line:
         old_rows = np.array([[float(v) for v in r.split()] for r in table_line.split('=', 1)[1].split(',')])
         change = float(np.max(np.abs(new_rows[:, 1:] - old_rows[:, 1:])))
-    residual = quantity - TARGET
+    residual = quantity - target
     twist_change = None
     if previous_twist is not None:
         twist_change = max(abs(twist['mean'] - previous_twist['mean']),
                            *(abs(twist[h][0] - previous_twist[h][0]) for h in ('1/rev', '2/rev')))
     entry = {'march': k, 'inflow': 'wake' if table_line else 'linear', 'controls': controls.tolist(),
              'status': status, 'quantity': quantity.tolist(), 'before': before.tolist(), 'others': others,
-             'tip_twist': twist,
+             'tip_twist': twist, 'target': target.tolist(),
              'table_change': change, 'twist_change': twist_change, 'time': time.strftime('%H:%M:%S')}
     log.write(json.dumps(entry) + '\n')
     log.flush()

@@ -10,7 +10,11 @@ entry of every march, except start_table=FILE and start_march=K, which resume an
 is the first, with the controls given and the table of FILE, a line wake_inflow = ... as hart_wake.py writes it;
 most=M, after whose march M - 1 the iteration stops, by default MOST; and moments=MX,MY, the target of the airframe's
 monitors about x and y in N m, by default 0,0. HART-II's published rolling moment of 20 N m, advancing side down, and
-pitching moment of -20 N m, nose up positive, are moments=20,20 (the README's item on the moment targets).
+pitching moment of -20 N m, nose up positive, are moments=20,20 (the README's item on the moment targets). With
+scale_table=yes the table the wake computes from each march is scaled by 3300 N over the march's thrust before its
+relaxation, since the induced inflow at mu 0.15 is about proportional to the thrust: the next march's table then
+belongs to the thrust the controls' step aims at rather than to the march's, and at the trim the factor is 1. The
+scaled table is wake/wake_inflow_scaled.txt, beside the wake's own.
 
 Each march is of `onset` revolutions of rise and `hold` after it, STEPS steps a revolution, so that its record has
 every instant (at most 720 steps), as hart_forward_flight_check.py needs; its series, written by that script, gives
@@ -58,6 +62,7 @@ start_table = fixed.pop('start_table', None)
 start_march = int(fixed.pop('start_march', '1' if start_table else '0'))
 most = int(fixed.pop('most', str(MOST)))
 target = np.array([TARGET[0], *(float(v) for v in fixed.pop('moments', '0,0').split(','))])
+scale_table = fixed.pop('scale_table', 'no') == 'yes'
 out.mkdir(parents=True, exist_ok=True)
 log = open(out / 'wake_trim_log.jsonl', 'a')
 
@@ -78,6 +83,12 @@ def setup_text(c, table_line):
             lines.append(line)
     lines += [f'{k} = {v}' for k, v in entries.items() if k not in replaced]
     return '\n'.join(lines) + '\n'
+
+
+def table_text(rows):
+    """The table's line as hart_wake.py writes it: the radius to 4 decimals and the values to 7 digits."""
+    return 'wake_inflow = ' + ', '.join(' '.join(f'{v:.4f}' if j == 0 else f'{v:.6e}' for j, v in enumerate(row))
+                                        for row in rows)
 
 
 def march(d):
@@ -146,9 +157,15 @@ for k in range(start_march, most):
         raise SystemExit(f'hart_wake_trim: the wake of march {k} failed:\n{wake.stderr}')
     new_line = (d / 'wake' / 'wake_inflow.txt').read_text().strip()
     new_rows = np.array([[float(v) for v in r.split()] for r in new_line.split('=', 1)[1].split(',')])
-    change = None
+    change, factor = None, None
     if table_line:
         old_rows = np.array([[float(v) for v in r.split()] for r in table_line.split('=', 1)[1].split(',')])
+        if scale_table:
+            # the wake's table is old + RELAXATION (raw - old); the raw table scaled by the factor and relaxed again
+            factor = float(TARGET[0] / quantity[0])
+            new_rows[:, 1:] = factor * new_rows[:, 1:] + (1.0 - factor) * (1.0 - RELAXATION) * old_rows[:, 1:]
+            new_line = table_text(new_rows)
+            (d / 'wake' / 'wake_inflow_scaled.txt').write_text(new_line + '\n')
         change = float(np.max(np.abs(new_rows[:, 1:] - old_rows[:, 1:])))
     residual = quantity - target
     twist_change = None
@@ -158,7 +175,8 @@ for k in range(start_march, most):
     entry = {'march': k, 'inflow': 'wake' if table_line else 'linear', 'controls': controls.tolist(),
              'status': status, 'quantity': quantity.tolist(), 'before': before.tolist(), 'others': others,
              'tip_twist': twist, 'target': target.tolist(),
-             'table_change': change, 'twist_change': twist_change, 'time': time.strftime('%H:%M:%S')}
+             'table_change': change, 'table_factor': factor, 'twist_change': twist_change,
+             'time': time.strftime('%H:%M:%S')}
     log.write(json.dumps(entry) + '\n')
     log.flush()
     with open(d / 'rotorcraft_dynamics.jsonl', 'rb') as src, gzip.open(d / 'rotorcraft_dynamics.jsonl.gz',

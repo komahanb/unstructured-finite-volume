@@ -1106,3 +1106,96 @@ brackets:
   `hart_baseline_comparison.txt` and those ending `_table`, `_pitched`, `_pitched_moments`, `_unsteady`,
   `_unsteady_moments`, `_wake`, `_wake_moments`, `_wake_unsteady` and `_wake_unsteady_moments`, whose runs' records
   are gone. The two records of the item against HART-II with the term are made again with the correction.
+- **The retrims.** Both wake trims continue from the twins toward the published moments, with `scale_table=yes`
+  (`hart_wake_unsteady_bendtwist_trim_log.jsonl` and `hart_wake_bendtwist_trim_log.jsonl`). With the wake and the
+  unsteady air the thrust falls from 3507.8 N at march 21 to 3337.5, 3320.4, 3300.8, 3303.7 and 3301.2 N at marches 22
+  to 26, and the trim settles at march 27 within every tolerance: 3299.4 N, +20.6 and +20.0 N m, the table changing by
+  6.1e-5 and the tip's twist by 0.001°. The wake alone, from its twin at march 24, settles at march 30: 3299.8 N,
+  +20.7 and +19.8 N m, 9.3e-5 and 0.002°. The check reproduces the element of both settled marches within 1.23e-4.
+- **Against HART-II with the bending's term.** `hart_baseline_comparison_wake_unsteady_bendtwist.txt` and
+  `hart_baseline_comparison_wake_bendtwist.txt` record the two settled marches, and `hart_baseline_bendtwist.png`
+  draws them beside the settled marches without the term, with blade 1's measured points and the four blades' mean;
+  its twist is the tip's from the hub, as in the earlier figures. With the wake and the unsteady air the controls are
+  θ75 4.03°, θ1c 1.60° and θ1s −0.97°, or 3.49°, 1.66° and −1.07° with the bearing's twist, against 4.24°, 1.69° and
+  −0.87° (3.65°, 1.73° and −1.03°) without the term and 3.80°, 1.92° and −1.34° measured. The tip's twist has a mean
+  of −1.57° (−1.03° relative to the bearing), a first harmonic of 0.34° at 304° and a second of 0.49° at 197°, against
+  −1.74° (−1.16°), 0.46° at 290° and 0.81° at 202° without the term. At blade 1's 24 measured azimuths its mean
+  difference is −0.97°, against −1.14° without the term, and 0.27° about it, against 0.33°. Against the four blades'
+  mean it differs by −0.59° on average from the hub and by −0.05° relative to the bearing, against −0.74° and −0.17°
+  without the term, and about those means by 0.18° and 0.22° (root mean square), against 0.30° and 0.19°. The wake
+  alone gives θ75 4.06°, θ1c 1.67° and θ1s −0.80° (3.50°, 1.67° and −1.00°), against 4.26°, 1.72° and −0.72° (3.66°,
+  1.69° and −0.98°); against blade 1 a mean difference of −1.00°, against −1.18°, with 0.41° about it, against 0.56°;
+  and against the four blades' mean −0.61° and −0.07°, against −0.77° and −0.19°, with 0.37° and 0.31° about them,
+  against 0.55° and 0.35°. The tip's flap differs from blade 1's points by 4.1 and 4.2 mm (root mean square), against
+  4.5 and 4.3 mm without the term, its first harmonic 13.2 mm at 269° and 13.8 mm at 266°, nearly unchanged; from the
+  four blades' mean it differs by +3.6 and +3.7 mm on average, against +3.2 mm, and by 4.9 and 5.2 mm about that,
+  against 5.2 and 5.3 mm. M²c_n differs by 0.0075 and 0.0096 at the 12 points, against 0.0088 and 0.0134 without the
+  term, and its part of 1 to 10 per revolution by 0.0181 and 0.0175 at the 13, against 0.0195 and 0.0177. The tip's
+  lag has a first harmonic of 7.8 and 8.0 mm at 230° and 231°, against 7.5 and 7.7 mm at 219° and 218° without the
+  term, and differs from the four blades' mean by 3.7 and 3.8 mm about the offset, against 2.7 and 2.6 mm: the term
+  moves the lag's phase 11° and 13° further from the blades' 195° to 198°.
+- **The tip's pitch with the bending's term.** The collective at 0.75R and the tip's mean twist, added, give 2.46°
+  with the wake and the unsteady air and 2.45° with the wake alone, against 2.49° and 2.48° without the term. The term
+  raises the tip's mean twist by 0.17° and 0.18° and lowers the collective by 0.21° and 0.20°, so that the tip's pitch
+  falls by 0.03° and 0.02°; it stays 0.74° and 0.75° below Kumar et al.'s measured mean and 0.36° and 0.37° below
+  Biedron and Lee-Rausch's. The rule of the item on the tip's pitch, a rise of the pitch by 0.18 times the twist's
+  change, therefore does not hold for this term, which moves the split between the collective and the twist and leaves
+  their sum. The term also lowers the twist's first harmonic and halves its second, whereas the rule's argument
+  concerns the mean twist alone; the records do not show which part of the change sets the collective's larger fall.
+  With the wake and the unsteady air the collective is 0.23° above DLR's 3.80° from the hub and 0.31° below it
+  relative to the bearing.
+- **The twist along the span.** Relative to the bearing, march 27's twist less the four blades' average is −0.33° at
+  0.229R, −0.48° at 0.274R, −0.33° at 0.409R and −0.10° at 0.590R, and within 0.07° from 0.635R to the tip, against
+  −0.33°, −0.48°, −0.36°, −0.18° and −0.10° to −0.19° on march 20 (the records
+  `hart_blade_measurements_wake_unsteady_bendtwist.txt` and `hart_blade_measurements_wake_unsteady_trapeze.txt`). From
+  the hub it is −0.79° to −0.94° inboard of 0.41R and −0.52° to −0.60° from 0.635R to the tip. At the tip the four
+  blades straddle the model: relative to the bearing the model less each blade is −0.42°, +0.12°, +0.06° and −0.06°
+  for blades 1 to 4. From 0.409R to the tip the model accumulates −0.52° of twist and the blades −0.49°, −1.01°,
+  −0.59° and −0.86°, so that blades 1 and 3 accumulate within 0.09° of the model and blades 2 and 4 0.49° and 0.30°
+  more. At 0.229R the blades' mean twist is +0.20°, +0.22°, −0.12° and +0.34°, whereas the model is 0.17° nose down
+  from the bearing there. Relative to the bearing, the twist's gap therefore lies inboard of 0.41R.
+- **The torsion's oscillation.** At the tip the twist's first and second harmonics are 0.34° and 0.49° from the hub
+  and 0.23° and 0.34° relative to the bearing with the bending's term, against 0.46° and 0.81°, and 0.29° and 0.55°,
+  without it; the four blades have 0.19° to 0.31° and 0.45° to 0.73°. At 0.635R the term gives 0.33° and 0.45°, or
+  0.21° and 0.29°, against the blades' 0.14° to 0.27° and 0.38° to 0.49°, and at 0.409R 0.26° and 0.35°, or 0.14° and
+  0.19°, against 0.06° to 0.16° and 0.23° to 0.39°. With the term the first harmonic falls within the blades' range
+  relative to the bearing and the second from the hub; without it both fall within the range relative to the bearing,
+  or nearly: the first harmonic is 0.28° and 0.19° at 0.635R and 0.409R, against at most 0.27° and 0.16°. The
+  oscillation therefore does not settle where DLR's root pitch is read. The term moves the phases toward the blades':
+  at the tip the first harmonic's from 290° to 304°, against the blades' 296° to 314°, and the second's from 202° to
+  197°, against 187° to 194°.
+- **Blade 1's gauges with the bending's term.** The torsion moment at 0.33R has a mean of −2.36 N m with the term,
+  against −2.69 N m without it and −2.90 N m measured, a first harmonic of 0.69 N m at 296°, against 0.91 N m at 285°
+  and 1.22 N m at 312°, and a second of 0.95 N m at 194°, against 1.50 N m at 199° and 0.67 N m at 189°: the term
+  moves the second harmonic and the first harmonic's phase toward the gauge, and the mean and the first harmonic's
+  size away from it. The lag gauges' first harmonics, 31.9 and 28.2 N m at 227°, move 13° further from the measured
+  188° than without the term (214°). The flap gauges' harmonics agree with the model's in phase within 45°, with the
+  term as without it, and their means include the zeroing.
+- **The term in DLR's deflections.** The sixth part of `hart_blade_measurements.py` computes the term's moment from
+  the mean curvatures of DLR's `flap.BL` and `lag.BL` and from the beams' at the same 18 radii, each fitted by one
+  polynomial along the span, so that a constant or linear offset of a reference drops out. From 0.229R to the tip
+  DLR's four blades give +0.25 to +0.55 N m by the polynomial's degree from 3 to 6, against +0.32 to +0.43 N m for
+  march 20's beams, whose fits of degree 5 and 6 return the quadrature's +0.32 N m, and +0.28 to +0.38 N m for march
+  27's, whose flap curvature is smaller. On march 20 the lag curvature of degree 4 agrees with the beams' within
+  0.0008 per metre from 0.41R to 0.9R, +0.0036 to +0.0064 against +0.0041 to +0.0062 per metre, despite the lag's
+  offset of 41 mm, which is therefore nearly linear along the span. The flap curvature is larger in the test outboard
+  of 0.6R, −0.0207 against −0.0129 per metre at 0.905R, as its mean flap is, −13.8 against −11.8 mm there. The test's
+  blades are therefore bent so that the term twists them nose up, by a moment of the model's size or somewhat more.
+- **The test's conditions.** DLR's trim file gives 17.3 °C, 1.2055 kg/m³, 341.7 m/s, 109.12 rad/s and μ 0.1508,
+  against the runs' 1.225 kg/m³, 340.1 m/s, 109.0 rad/s and 0.15. The density and the speed together raise the runs'
+  dynamic pressure by 1.39 per cent: about 46 N of thrust at the trimmed controls, or 0.04° of collective at the
+  pitched trim's 1220 N a degree (`hart_trim_pitched_log.jsonl`). The speed, the sound speed and the advance ratio are
+  setup entries, whereas the air's density is a constant of the program, of `hart_forward_flight_check.py` and of
+  `hart_wake.py`, so that the test's density needs a setup entry first.
+- **Where the twist's gap is.** The structural calculus generated one missing term of the beam's energy, and the
+  ledger leaves no other cubic term of the strain energy above 0.002° at the tip. With the term, retrimmed, the tip's
+  twist relative to the bearing is within 0.07° of the four blades' mean on average, and 0.59° and 0.61° below it from
+  the hub. The tip's twist from the hub, M²c_n at 0.87R and the tip's flap against blade 1 fit the measurement better;
+  the flap's mean against the four blades and the lag's phase fit it less well. The tip's pitch, which does not depend
+  on where the root pitch is read, stays 0.36° to 0.75° below the two measured means: the term moved the split between
+  the collective and the twist, not their sum. Relative to the bearing, the model's twist is 0.33° to 0.48° below the
+  blades' average inboard of 0.41R and within 0.07° of it outboard of 0.6R, and at 0.229R three of the four blades are
+  nose up by 0.20° to 0.34°, where the model is 0.17° nose down. What remains is then of two kinds: the root's twist
+  inboard of 0.41R, whose reference in DLR's torsion the sources read here do not state, and the tip's pitch as a
+  whole, which the thrust sets by the balance of the lift against the inflow: the model reaches the measured thrust
+  with 0.36° to 0.75° less pitch at the tip. The test's conditions account for 0.04° of it.

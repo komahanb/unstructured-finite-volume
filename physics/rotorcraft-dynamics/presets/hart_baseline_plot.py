@@ -7,8 +7,9 @@ Each SERIES_JSON is the file hart_forward_flight_check.py writes from a run, as 
 and each curve the mean of the four beams at each step of the last revolution, with that script's quantities: the
 tip's twist phi (nose up, the bearing's twist included), the tip's flap w (up) and N' / ((1/2) rho a^2 c). The
 measured points are hart_baseline_comparison.py's literals TIP_TORSION, TIP_FLAP_MM and NORMAL_87, read by ast
-without running it: read from the published figures by eye, and approximate (about 0.1 deg, 2 mm and 0.003). The
-torsion's panel adds TIP_TORSION_BIEDRON, the same measurement as Biedron and Lee-Rausch plot it, digitized.
+without running it: read from the published figures by eye, and approximate (about 0.1 deg, 2 mm and 0.003); the
+tip's twist and flap are blade 1's. The torsion's panel adds TIP_TORSION_BIEDRON, the four blades' mean as Biedron
+and Lee-Rausch plot it, digitized.
 """
 import ast
 import json
@@ -73,11 +74,12 @@ for ax, (ylabel, key, k) in zip(axes, panels):
                 solid_capstyle='round', solid_joinstyle='round')
     points = literal[key]
     ax.scatter([p for p, _ in points], [v for _, v in points], s=30, color=INK, edgecolors=SURFACE, linewidths=1.0,
-               zorder=5, label='DLR, measured (read from figures)')
+               zorder=5, label='DLR, measured, blade 1 (read from figures)' if key in ('TIP_TORSION', 'TIP_FLAP_MM')
+               else 'DLR, measured (read from figures)')
     if key == 'TIP_TORSION' and 'TIP_TORSION_BIEDRON' in literal:
         points = literal['TIP_TORSION_BIEDRON']
         ax.scatter([p for p, _ in points], [v for _, v in points], s=30, facecolors=SURFACE, edgecolors=INK,
-                   linewidths=1.2, zorder=5, label='DLR, measured, as Biedron and Lee-Rausch plot it')
+                   linewidths=1.2, zorder=5, label="DLR, measured, the four blades' mean (Biedron and Lee-Rausch)")
     ax.set_ylabel(ylabel, color=INK)
     ax.tick_params(colors=INK2)
 axes[-1].set_xlabel('blade azimuth ψ, deg (0 aft, 90 advancing)', color=INK)

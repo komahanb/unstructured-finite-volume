@@ -71,3 +71,14 @@ run wake_unsteady_trapeze_march_20: the last revolution of 64 steps, 4 beams, el
    blade 3 (22 azimuths): mean +39.239, 1/rev 10.235 at 198, 2/rev 0.227 at 177
    blade 4 (22 azimuths): mean +35.377, 1/rev 8.575 at 195, 2/rev 1.222 at 261
    model: mean -3.730, 1/rev 7.547 at 219, 2/rev 0.352 at 208
+
+6. the bending's twisting moment of the mean curvatures, -(EI_l - EI_f) kappa_f kappa_l, integrated from r/R 0.229 to the tip, N m: DLR's four blades against the beams, each fitted by a polynomial of the degree
+   degree 3: DLR +0.553, the beams +0.431
+   degree 4: DLR +0.421, the beams +0.336
+   degree 5: DLR +0.515, the beams +0.321
+   degree 6: DLR +0.246, the beams +0.319
+   the curvatures of degree 4, 1/m, DLR against the beams:
+   r/R 0.409: kappa_f -0.0027 against -0.0036, kappa_l +0.0045 against +0.0041; the mean flap -2.6 against -2.9 mm
+   r/R 0.590: kappa_f -0.0124 against -0.0100, kappa_l +0.0064 against +0.0062; the mean flap -5.2 against -5.0 mm
+   r/R 0.770: kappa_f -0.0184 against -0.0129, kappa_l +0.0058 against +0.0061; the mean flap -9.3 against -8.3 mm
+   r/R 0.905: kappa_f -0.0207 against -0.0129, kappa_l +0.0036 against +0.0044; the mean flap -13.8 against -11.8 mm

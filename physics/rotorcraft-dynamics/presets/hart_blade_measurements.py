@@ -28,7 +28,15 @@ script states
      first lag mode has; the model's v is positive toward the leading edge, so that its lag moment, positive back,
      is -EI_l kappa_l. The gauges' means include their zeroing, which the file does not state;
   5. the tip's lag back at 0.996R against lag_tip.BL (100 y/R, lag positive): each blade's mean and first two
-     harmonics over its azimuths with data, and the beams' mean of -v over the revolution.
+     harmonics over its azimuths with data, and the beams' mean of -v over the revolution;
+  6. the bending's twisting moment -(EI_l - EI_f) kappa_f kappa_l of the mean curvatures, from DLR's flap.BL (z up)
+     and lag.BL (lag positive) and from the beams at the same 18 radii, each the same way: at each radius each
+     blade's mean is the constant of a fit of the mean and two harmonics over its azimuths with data (at least 7),
+     the four blades averaged; the mean deflections along the span are fitted by a polynomial of degree 3 to 6,
+     differentiated twice and turned into the section's axes by the collective at 0.75R (DLR's 3.80 deg, the run's
+     own), the stations' pretwist and the mean twist (tors.BL's, the beams'), v toward the leading edge. A constant
+     or linear offset of a reference, as of the lag's, drops out of the curvature. The moment is integrated from
+     0.229R to the tip by the trapezoids.
 
 The twist of a beam at a radius is the cubic through the four nodes of its element, as the record stores them; its
 rate and the curvatures are that cubic's derivatives.
@@ -280,3 +288,75 @@ for blade, field in fields.items():
     order = np.argsort(psi)
     curves.append(np.interp(grid, psi[order], np.array(values)[order], period=360))
 print(f'   model: {form(harmonics(grid, np.mean(curves, 0)))}')
+
+print('\n6. the bending\'s twisting moment of the mean curvatures, -(EI_l - EI_f) kappa_f kappa_l, integrated from '
+      'r/R 0.229 to the tip, N m: DLR\'s four blades against the beams, each fitted by a polynomial of the degree')
+
+
+def span_means(name):
+    """The four blades' mean at each of the 18 radii of one of DLR's files along the span."""
+    rows, current = {}, None
+    for line in open(directory / name, encoding='latin-1'):
+        words = line.split()
+        if not words:
+            continue
+        if line.startswith('#'):
+            if 'blade' in line and 'motion' in line:
+                current = int(words[-1])
+                rows[current] = []
+            continue
+        try:
+            values = [float(w) for w in words]
+        except ValueError:
+            continue
+        if len(values) == 19 and current is not None:
+            rows[current].append(values)
+    means = []
+    for b, data in sorted(rows.items()):
+        data = np.array(data)
+        row = []
+        for j in range(18):
+            have = data[:, 1 + j] < 900
+            row.append(harmonics(data[have, 0] % 360, data[have, 1 + j])[0] if have.sum() >= 7 else np.nan)
+        means.append(row)
+    return np.nanmean(means, 0)
+
+
+span = radii * R
+measured_w, measured_v = span_means('flap.BL') / 1000.0, -span_means('lag.BL') / 1000.0
+measured_twist = span_means('tors.BL')
+model_v, model_w, model_twist = [], [], []
+for radius in span:
+    samples = {'v': [], 'w': [], 'phi': []}
+    for blade, field in fields.items():
+        e, (basis, _, _) = cubic(blade, radius)
+        for i in last_revolution(blade):
+            for k in samples:
+                samples[k].append(float(np.asarray(field[f'nodes_{k}'][i], dtype=float)[4 * e:4 * e + 4] @ basis))
+    model_v.append(np.mean(samples['v']))
+    model_w.append(np.mean(samples['w']))
+    model_twist.append(math.degrees(np.mean(samples['phi'])))
+pretwist = np.array([station('pretwist', radius) for radius in span])
+difference = np.array([station('lag', radius) - station('flap', radius) for radius in span])
+
+
+def twisting(v, w, twist_deg, collective, degree):
+    v2 = np.polynomial.Polynomial.fit(span, v, degree).deriv(2)(span)
+    w2 = np.polynomial.Polynomial.fit(span, w, degree).deriv(2)(span)
+    alpha = np.radians(collective + pretwist + np.asarray(twist_deg))
+    flap_curvature = w2 * np.cos(alpha) - v2 * np.sin(alpha)
+    lag_curvature = v2 * np.cos(alpha) + w2 * np.sin(alpha)
+    moment = -difference * flap_curvature * lag_curvature
+    return flap_curvature, lag_curvature, float(np.trapz(moment, span))
+
+
+for degree in (3, 4, 5, 6):
+    _, _, measured_total = twisting(measured_v, measured_w, measured_twist, 3.80, degree)
+    _, _, model_total = twisting(np.array(model_v), np.array(model_w), model_twist, pitch, degree)
+    print(f'   degree {degree}: DLR {measured_total:+.3f}, the beams {model_total:+.3f}')
+kf_d, kl_d, _ = twisting(measured_v, measured_w, measured_twist, 3.80, 4)
+kf_m, kl_m, _ = twisting(np.array(model_v), np.array(model_w), model_twist, pitch, 4)
+print('   the curvatures of degree 4, 1/m, DLR against the beams:')
+for j in (4, 8, 12, 15):
+    print(f'   r/R {radii[j]:.3f}: kappa_f {kf_d[j]:+.4f} against {kf_m[j]:+.4f}, kappa_l {kl_d[j]:+.4f} against '
+          f'{kl_m[j]:+.4f}; the mean flap {1000 * measured_w[j]:+.1f} against {1000 * model_w[j]:+.1f} mm')

@@ -87,6 +87,13 @@ module operation_execution
      ! ancestry k, in an evaluation order with its root last, is
      ! ancestry(start(k):start(k+1)-1); live is their union, in order
      integer, allocatable :: start(:), ancestry(:), live(:)
+     ! of ancestry k, the vertices that read the state or a multiplier,
+     ! directly or through others, in the same order, are
+     ! active_ancestry(active_start(k):active_start(k+1)-1): the reverse
+     ! pass of the partials in the state visits these alone, since a
+     ! vertex of neither has no partial in the state and reads no vertex
+     ! that has one
+     integer, allocatable :: active_start(:), active_ancestry(:)
      integer :: designs = 1, components = 0
      ! created with the plan and shared by its copies: a workspace
      ! evaluated with this plan is bound to it
@@ -392,11 +399,13 @@ contains
   ! directly or through others, in depth-first post-order, so that every
   ! vertex follows its operands and the output is last. Formed once,
   ! with the plan; its total size is the sum of the outputs' own sizes.
+  ! Each ancestry's active vertices, those that read the state or a
+  ! multiplier, are listed beside it in the same order.
   subroutine traced(this)
     class(execution_plan), intent(inout) :: this
-    integer, allocatable :: index_of(:), visited(:), stack(:), grown(:)
-    logical, allocatable :: expanded(:)
-    integer :: n, m, o, root, count, total, top, i, t
+    integer, allocatable :: index_of(:), visited(:), stack(:), grown(:), active_start(:), active_ancestry(:)
+    logical, allocatable :: expanded(:), active(:)
+    integer :: n, m, o, root, count, total, top, i, t, k, a
 
     n = size(this % kind); m = size(this % roots)
     allocate(index_of(n), visited(n), source=0)
@@ -442,6 +451,34 @@ contains
        visited(i) = 1; count = count + 1; grown(count) = i
     end do
     this % live = grown(:count)
+    ! the vertices that read the state or a multiplier, in the union's
+    ! order, each after its operands; then each ancestry's own, in its
+    ! order
+    allocate(active(n), source=.false.)
+    do t = 1, size(this % live)
+       i = this % live(t)
+       if (this % kind(i) == EXEC_VERTEX_LEAF) then
+          active(i) = this % argument(i) == EXEC_ARGUMENT_STATE .or. this % argument(i) == EXEC_ARGUMENT_MULTIPLIER
+       else
+          if (this % first(i) > 0) active(i) = active(this % first(i))
+          if (this % second(i) > 0) active(i) = active(i) .or. active(this % second(i))
+       end if
+    end do
+    a = size(this % start) - 1
+    allocate(active_start(a + 1), active_ancestry(size(this % ancestry)))
+    total = 0
+    do k = 1, a
+       active_start(k) = total + 1
+       do t = this % start(k), this % start(k + 1) - 1
+          i = this % ancestry(t)
+          if (.not. active(i)) cycle
+          total = total + 1
+          active_ancestry(total) = i
+       end do
+    end do
+    active_start(a + 1) = total + 1
+    this % active_start    = active_start
+    this % active_ancestry = active_ancestry(:total)
   contains
     subroutine push(vertex)
       integer, intent(in) :: vertex
@@ -768,7 +805,10 @@ contains
     if (size(state_gradient) < plan % components) error stop 'operation_execution: the gradient is shorter than the tuple'
     k = plan % ancestry_of(output)
     multiplier = plan % selectors(output)
-    associate(path => plan % ancestry(plan % start(k):plan % start(k+1)-1))
+    ! the reverse pass visits the output's active vertices alone, unless
+    ! the partials in the design or the coordinates are requested
+    associate(path => plan % ancestry(plan % start(k):plan % start(k+1)-1), &
+         active_path => plan % active_ancestry(plan % active_start(k):plan % active_start(k+1)-1))
     if (multiplier > 0) then
        current = workspace % dual_selector == multiplier .and. &
             (workspace % dual_ancestry == 0 .or. workspace % dual_ancestry == k)
@@ -789,16 +829,22 @@ contains
     else
        value = workspace % vertex_values(plan % roots(output))
     end if
-    do t = 1, size(path)
-       i = path(t)
+    do t = 1, size(active_path)
+       i = active_path(t)
        if (plan % kind(i) == EXEC_VERTEX_LEAF .and. plan % argument(i) == EXEC_ARGUMENT_STATE) &
             state_gradient(plan % component(i)) = 0.0_dp
     end do
     if (present(design_gradient)) design_gradient = 0.0_dp
     if (present(position_gradient)) position_gradient = 0.0_dp
-    call reverse_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-         plan % coefficient,plan % component,multiplier,plan % roots(output),workspace,state_gradient, &
-         design_gradient,position_gradient,path)
+    if (present(design_gradient) .or. present(position_gradient)) then
+       call reverse_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
+            plan % coefficient,plan % component,multiplier,plan % roots(output),workspace,state_gradient, &
+            design_gradient,position_gradient,path)
+    else
+       call reverse_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
+            plan % coefficient,plan % component,multiplier,plan % roots(output),workspace,state_gradient, &
+            schedule=active_path)
+    end if
     end associate
   end subroutine
 

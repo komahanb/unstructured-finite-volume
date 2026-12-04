@@ -1232,6 +1232,16 @@ its multiplier, so that the inflow belongs to the march's own lift and no table 
   1.94 m, where the inflow turns from one linear piece to the next and the loads, projected on the blade's basis,
   smooth the turn. Both marches' hub moment about y changes by 9 to 12 N m between their last two revolutions, the
   table's from +29.2 to +20.0 N m, so that a trim matches the eleventh revolution of its march, not a repeating one.
+- **Trimmed.** From march 27's controls `hart_wake_trim.py` with inflow=vortices settles at its march 2
+  (`hart_vortices_trim_log.jsonl`): 3300.5 N and +19.2 and +20.3 N m with θ75 3.928°, θ1c 1.566° and θ1s −0.972°,
+  against the table's 4.028°, 1.605° and −0.968°, so that the collective is 0.10° lower and the tip's pitch, θ75 plus
+  the tip's mean twist, which is 0.03° higher, 0.07° further below the measured means. Beside the table's settled
+  march (`hart_baseline_comparison_vortices.txt` and `hart_baseline_comparison_wake_unsteady_bendtwist.txt`) the tip's
+  1/rev flap is 15.04 mm at 274° against 13.18 mm at 269° and the test's 15.97 mm at 281°, and its mean −13.50 mm
+  against −14.33 mm and the test's −12.08 mm; the tip's torsion has a mean of −1.538° against −1.570° and a 2/rev of
+  0.487° against 0.494°; M²c_n at 0.87R averages 0.0804 against 0.0825 and about 0.09. The wake's laws have 8 panels
+  and 2 revolutions of age, the table 36 and 6. From revolution 10 to 11 the flap's 1/rev moves by 1.0 mm, against 0.7
+  mm on march 27, the torsion's mean and 2/rev by 0.001° and 0.005°, and M²c_n by 0.0002.
 - **The cost.** A march of 11 revolutions at 64 steps takes 3429 to 3981 s with the wake's laws, against 875 s with
   the table (march 27), in about as many Newton steps, 3924 against 4114, so that the cost is in each step.
 - **The shed vortices** are written but not committed. With a core of 5 per cent of the chord their inflow's error

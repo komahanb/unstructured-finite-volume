@@ -13,7 +13,9 @@ section is the free stream V (cos a_s, 0, sin a_s), turned into the cap's axes, 
 Omega R along z and less that velocity; the induced inflow is the mean of Glauert's momentum theory, solved here
 again, times Drees's 1 + k_x x/R + k_y y/R at the point's coordinates in the hub's plane; with inflow = wake it is
 wake_inflow's mean and harmonics of the blade's azimuth at the section's radius, each linear in the radius between the
-table's rows and constant beyond them. U_T = -air . e_c and U_P =
+table's rows and constant beyond them; with inflow = vortices it is the inflow the program's wake induces at the panels'
+middles at that instant, recorded with each blade's field (wake_middles, wake_inflow), linear in the radius between the
+middles and constant beyond them, and it rises from hover's as the others do. U_T = -air . e_c and U_P =
 -air . e_f; the inflow angle is atan2 (exact), the angle of attack the section's pitch less it, the lift slope by
 Prandtl and Glauert, and the loads up the flap and on the lag (L U_T - D U_P)/U and (L U_P + D U_T)/U. The section's
 pitch is the setting's with the cyclic pitch cyclic_cosine cos psi + cyclic_sine sin psi. With onset > 0 the free
@@ -51,13 +53,15 @@ from pathlib import Path
 
 import numpy as np
 
-AIR_DENSITY, CAP_FACE = 1.225, 0.44
+CAP_FACE = 0.44
 run = Path(sys.argv[1])
 series_path = Path(sys.argv[2]) if len(sys.argv) > 2 else None
 STATION = 0.87
 records = [json.loads(line) for line in open(run / 'rotorcraft_dynamics.jsonl')]
 setup = next(r for r in records if r['record'] == 'setup')
 num = lambda k: float(setup[k][0] if isinstance(setup[k], list) else setup[k])
+# the air's density, the setup's air_density, or the program's 1.225 before it was an entry
+AIR_DENSITY = num('air_density') if 'air_density' in setup else 1.225
 b = math.radians(num('precone'))
 omega, root, tip = num('speed'), num('root'), num('tip')
 pitch, twist = num('pitch'), num('twist')
@@ -133,6 +137,7 @@ ky = -2 * mx
 if setup['inflow'] == 'uniform':
     kx = ky = 0.0
 waked = setup['inflow'] == 'wake'
+vortical = setup['inflow'] == 'vortices'
 wake_table = np.atleast_2d(np.array(setup['wake_inflow'], dtype=float)) if waked else None
 
 
@@ -174,6 +179,12 @@ for blade in ('0', '90', '180', '270'):
         r_[2:] = (3 * val[2:] - 4 * val[1:-1] + val[:-2]) / (2 * h_step)
         rates[k] = r_
     airfoil = (x + root >= CAP_FACE).astype(float)
+    if vortical:
+        if 'wake_inflow' not in field:
+            sys.exit('hart_forward_flight_check: the run of inflow = vortices records no wake_inflow with its fields; '
+                     'it predates that record')
+        wake_middles = np.array(field['wake_middles'], dtype=float)
+        wake_inflow = np.array(field['wake_inflow'], dtype=float)
     if twisted:
         bearing_phi[blade] = np.array([np.interp(float(setup['bearing']) - root, x, q['phi'][i]) for i in range(n)])
     radius = np.where(airfoil > 0, x + root, CAP_FACE)
@@ -195,6 +206,8 @@ for blade in ('0', '90', '180', '270'):
         yg = p[:, 0] * math.sin(psi) + p[:, 1] * math.cos(psi)
         if waked:
             induced = (1 - risen) * lam_hover + risen * wake_at(x + root, psi)
+        elif vortical:
+            induced = (1 - risen) * lam_hover + risen * np.interp(radius, wake_middles, wake_inflow[i])
         else:
             induced = (1 - risen) * lam_hover + risen * lam_i * (1 + kx * xg / tip + ky * yg / tip)
         air = free[None, :] - vel

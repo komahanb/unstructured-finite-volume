@@ -731,6 +731,8 @@ program rotorcraft_dynamics
        &                         cylindrical, fixed, rigid_link, revolute_driver, motion_driver, scissors, &
        &                         term_variation, travel_driver
   use rotorcraft_monitors, only : monitored, rotor_monitors
+  use rotor_wake        , only : prescribed_wake
+  use operation_finite_element, only : finite_element
   use view_bdf_loader   , only : bdf_surface
   use view_residual     , only : formula, tree
   use view_read_write   , only : bipartite_digraph, FIRST_PART
@@ -875,6 +877,10 @@ program rotorcraft_dynamics
   ! in radians, and the induced inflow of hover over the disc, from
   ! which the inflow rises with the free stream
   real(dp) :: cyclic(2), inflow_hover
+  ! the prescribed wake of inflow = vortices: its panels, its sheet and
+  ! the laws of its circulations and inflows (rotor_wake)
+  type(prescribed_wake) :: wake
+  logical :: vortices = .false.
   ! the inflow of a wake, a row a radius: the radius, then the mean and
   ! the coefficients of cos n psi and sin n psi up to the harmonic
   ! wake_harmonics of the blade's azimuth, the table's columns so named
@@ -1209,7 +1215,7 @@ program rotorcraft_dynamics
        &by default the NACA 0012''s', low=[-huge(1.0_dp)], high=[huge(1.0_dp)], least=3, most=3, &
        & applies='aerodynamics=blade_element')
   call setup % declare('inflow', 'aerodynamics', 'annulus', [character(len=8) :: 'annulus', 'uniform', 'linear', &
-       & 'wake'], &
+       & 'wake', 'vortices'], &
        & 'the induced inflow of the blade element. annulus: the momentum theory of hover on each annulus, from &
        &the section''s pitch, for hover alone. uniform: the momentum theory of forward flight over the disc &
        &(Glauert), $\lambda_i = C_T/(2\sqrt{\mu_x^2 + \lambda^2})$, $\lambda = \lambda_i - \mu_z$, $\mu_x = \mu &
@@ -1218,11 +1224,27 @@ program rotorcraft_dynamics
        &k_y y/R)$, $k_x = \tfrac43(1 - \cos\chi - 1.8\mu_x^2)/\sin\chi$, $k_y = -2\mu_x$, $\chi = &
        &\arctan(\mu_x/\lambda)$ the skew of the wake, x and y the section''s point in the hub''s plane. wake: &
        &wake_inflow''s table over the radius and the blade''s azimuth, the inflow the blades'' wake induces, which &
-       &a prescribed wake computes from a march''s lift (presets/hart_wake.py)', &
+       &a prescribed wake computes from a march''s lift (presets/hart_wake.py). vortices: the inflow of the &
+       &blades'' prescribed wake as laws (rotor_wake): each blade''s bound circulation from its lift by Kutta and &
+       &Joukowski, $\rho U \Gamma = L''$, and its panels'' circulations, the integrals of each panel''s tent times &
+       &it, the wakes'' circulations travelling along the age on a sheet of their own, and the &
+       &inflow they induce at the panels'' middles by Biot and Savart, every law paired with its multiplier', &
        & applies='aerodynamics=blade_element')
+  call setup % declare('wake_panels', 'aerodynamics', 8, 'the panels of each lifting line of inflow = vortices, &
+       &from the caps'' outer face to the tip, half as wide at the tip as at the face', low=2, &
+       & applies='inflow=vortices')
+  call setup % declare('wake_ages', 'aerodynamics', 2, 'the revolutions of age of the wake of inflow = &
+       &vortices. The wake is placed in the flight after the rise of onset, and at the start every age bears &
+       &the circulation of the start, so a revolution of the march is free of both when it follows the rise by &
+       &more revolutions than these', low=1, applies='inflow=vortices')
+  call setup % declare('wake_grading', 'aerodynamics', 0.0_dp, 'the grading c of the ages of inflow = &
+       &vortices, phi(s) = Phi (s + c s^2) / (1 + c) of the sheet''s coordinate s, its elements at the blade 1 + &
+       &2c times shorter than at the oldest age; 0 spaces the ages equally', low=0.0_dp, &
+       & applies='inflow=vortices')
   call setup % declare('inflow_thrust', 'aerodynamics', 3300.0_dp, 'the thrust that sets the inflow of uniform and &
-       &linear by momentum theory, and hover''s inflow from which wake rises, in N; HART-II''s trimmed 3300', &
-       & low=0.0_dp, open_low=.true., applies='inflow=uniform|linear|wake')
+       &linear by momentum theory, and hover''s inflow from which wake rises, in N, and the inflow that places &
+       &the vortices'' wake; HART-II''s trimmed 3300', &
+       & low=0.0_dp, open_low=.true., applies='inflow=uniform|linear|wake|vortices')
   call setup % declare('wake_inflow', 'aerodynamics', '0 ' // repeat('0 ', 2 * wake_harmonics + 1), 'the &
        &induced inflow of inflow = wake, $\lambda_i$, down the shaft over $\Omega R$, a row a radius, the radii &
        &ascending: the radius in m, then the mean and the coefficients of $\cos n\psi$ and $\sin n\psi$ for n of &
@@ -1420,6 +1442,23 @@ program rotorcraft_dynamics
      if (advance_ratio > 0.0_dp .and. inflow_model == 'annulus') error stop 'rotorcraft_dynamics: the inflow of &
           &each annulus is hover''s; in forward flight, inflow = uniform or linear'
      if (inflow_model /= 'annulus') call disc_inflow(setup % number('inflow_thrust'))
+     vortices = inflow_model == 'vortices'
+     if (vortices) then
+        ! the panels from the caps' outer face to the tip, half as wide at
+        ! the tip as at the face, r_c + (R - r_c) (0.6 s + 0.4 sin(pi s /
+        ! 2)) at s of 0 to 1 in equal steps, and the wake placed in the
+        ! flight by Glauert's inflow of inflow_thrust
+        block
+          integer :: n, j
+          n = setup % whole('wake_panels')
+          call wake % place([(cap_face + (tip - cap_face) * (0.6_dp * j / real(n, dp) + 0.4_dp &
+               &              * sin(0.5_dp * pi * j / real(n, dp))), j = 0, n)], speed=speed, chord=chord, &
+               &            precone=precone, advance_ratio=advance_ratio, shaft_angle=shaft_angle, &
+               &            thrust=setup % number('inflow_thrust'), density=air_density, &
+               &            age=2.0_dp * pi * setup % whole('wake_ages'), viscosity=1.5e-5_dp, &
+               &            grading=setup % number('wake_grading'))
+        end block
+     end if
   end if
   ! a beam of stations: of the written laws, Hermite's cubics with a
   ! point at every station, no strips to design and no stress, since
@@ -1542,7 +1581,8 @@ program rotorcraft_dynamics
   if (ns == 0) error stop 'rotorcraft_dynamics: the setup lists a scenario at least'
   num_instants = sum(turns(1:num_intervals) * steps(1:num_intervals)) + 1
   allocate(np(size(flexible)), tip_point(size(flexible)))
-  allocate(estimates(1 + size(flexible), size(scenario)), solutions(1 + size(flexible), size(scenario)))
+  allocate(estimates(1 + size(flexible) + merge(1, 0, vortices), size(scenario)), &
+       &   solutions(1 + size(flexible) + merge(1, 0, vortices), size(scenario)))
   optimizing = strips > 0 .and. optimize .and. size(designed) > 0
 
   ! the convergence of every solve and of the design's iteration
@@ -1798,20 +1838,32 @@ contains
     type(continuous_field)      :: t, motion, lambda, nu, kappa, mu_ks, mu_bounds, mu_smooth, pieces(4)
     type(continuous_field), allocatable :: stresses(:), coordinates_of_design(:), limits(:)
     type(continuous_residual)   :: r, g, b, d, stressed, within, smooth
-    type(continuous_residual)   :: residuals(0:4)
-    type(continuous_lagrangian) :: motion_lagrangian, statements(0:4)
+    type(continuous_residual)   :: residuals(0:5)
+    type(continuous_lagrangian) :: motion_lagrangian, statements(0:5)
+    ! with inflow = vortices, each blade's laws of the wake and their
+    ! multiplier, the sheet's image, its coordinates, its faces and the
+    ! laws there with theirs
+    type(continuous_residual)   :: wake_laws(4), sheet_laws, edge_laws, start_laws
+    type(continuous_field)      :: lambda_wake, lambda_sheet, lambda_edge, lambda_start, sheet_t, sheet_s
+    type(continuous_manifold)   :: sheet_edge, sheet_start
+    type(discrete_manifold)     :: sheet_h
+    integer                     :: parts
     ! the air's unknowns on the s-th flexible blade's manifold, the lift,
     ! the drag and the moment about the elastic axis per unit of span;
     ! the laws of the blade element that state them, and their multiplier
     type(continuous_field)      :: lift_of(4), drag_of(4), moment_of(4), lambda_air
+    ! with inflow = vortices, the bound circulation per unit of span on
+    ! the s-th flexible blade's manifold, an unknown with its law of
+    ! Kutta and Joukowski, which the panels' circulations integrate
+    type(continuous_field)      :: bound_of(4)
     ! the loads of the air on the beam per unit of span, the air's
     ! unknowns times the airfoil's step at the caps' face
     type(continuous_field)      :: lift_load, drag_load, moment_load
     type(continuous_field)      :: lift_law(4), drag_law(4), moment_law(4)
     type(continuous_residual)   :: air_laws(4)
     logical                     :: aerodynamic(4)
-    type(discrete_residual)     :: residual_parts(0:4)
-    type(discrete_lagrangian)   :: lagrangian_parts(0:4)
+    type(discrete_residual)     :: residual_parts(0:5)
+    type(discrete_lagrangian)   :: lagrangian_parts(0:5)
     type(chain)                 :: march
     type(body_table)            :: table
     type(rigid_body), allocatable :: part(:)
@@ -2128,6 +2180,14 @@ contains
              lift_of(s)     = omegas(s) % unknown('blade_' // trim(azimuth(k - 1)) // '_lift')
              drag_of(s)     = omegas(s) % unknown('blade_' // trim(azimuth(k - 1)) // '_drag')
              if (elastic_twist) moment_of(s) = omegas(s) % unknown('blade_' // trim(azimuth(k - 1)) // '_moment')
+             ! with inflow = vortices, the wake's unknowns on the blade,
+             ! after the air's: the bound circulation per unit of span,
+             ! then, of time alone, its panels' circulations and its
+             ! stations' inflows (rotor_wake)
+             if (vortices) then
+                bound_of(s) = omegas(s) % unknown('blade_' // trim(azimuth(k - 1)) // '_bound')
+                call wake % declare_on(omegas(s), k, 'blade_' // trim(azimuth(k - 1)))
+             end if
              blade_frame  = rotor % part_frame(omegas(s), cap_on_blade, elastic_blades(k) % unknowns)
              ! the point of the elastic axis, X + d on the reference line,
              ! where the cap moves it, its velocity and the cap's axes, each
@@ -2196,6 +2256,14 @@ contains
                 ! blade's azimuth, risen from hover's with the free stream
                 inflow = wake_inflow_at(omegas(s), x(s), k)
                 if (rising) inflow = (1.0_dp - stream_rise) * inflow_hover + stream_rise * inflow
+             else if (vortices) then
+                ! the inflow the vortices induce, the stations' unknowns
+                ! linear in the radius between the stations (rotor_wake),
+                ! risen from hover's with the free stream, so that the march
+                ! begins from hover's equilibrium and the rise does not ring
+                ! the lag; the wake's laws run from the start
+                inflow = wake % inflow_along(k, radius)
+                if (rising) inflow = (1.0_dp - stream_rise) * inflow_hover + stream_rise * inflow
              else
                 ! the induced inflow over the disc, uniform or linear in the
                 ! hub's plane at the section's point, fixed in the stream
@@ -2238,6 +2306,12 @@ contains
              end if
              speed_squared  = tangential * tangential + perpendicular * perpendicular
              relative_speed = sqrt(speed_squared)
+             ! with inflow = vortices, the wake's laws on the blade: the
+             ! bound circulation by Kutta and Joukowski, rho U Gamma = L',
+             ! then the laws of the panels' circulations, which integrate
+             ! it, and of the stations' inflows
+             if (vortices) wake_laws(s) = continuous_residual(omegas(s), [(air_density * relative_speed) &
+                  & * bound_of(s) - lift_of(s), wake % blade_laws(omegas(s), k, radius, bound_of(s))])
              if (quasi_steady) then
                 ! Theodorsen's terms of the pitch rate, C(k) = 1: the pitch's
                 ! rate turns the air at three quarters of the chord, c/2 + e
@@ -2378,8 +2452,36 @@ contains
           rotor % guess = [rotor % guess, continuous_field(omegas(s), [0.0_dp]), &
                &           continuous_field(omegas(s), [0.0_dp])]
           if (elastic_twist) rotor % guess = [rotor % guess, continuous_field(omegas(s), [0.0_dp])]
+          if (vortices) rotor % guess = [rotor % guess, (continuous_field(omegas(s), [0.0_dp]), &
+               &                         i = 1, 1 + 2 * wake % panels)]
        end if
     end do
+
+    ! THE WAKE'S SHEET, with inflow = vortices: a manifold of the march's
+    ! time and of the space [0, 1] of the graded age, after every
+    ! blade's unknowns; its pullbacks of the blades' unknowns of time
+    ! alone and the wakes' circulations (rotor_wake), zero at first, as
+    ! many elements along the age as the march has steps over it, and
+    ! its faces at the blades and at the start
+    parts = nf
+    if (vortices) then
+       if (nf /= 4 .or. .not. all(aerodynamic)) error stop 'rotorcraft_dynamics: the vortices'' wake reads the &
+            &lift of four flexible blades'
+       parts = nf + 1
+       call wake % declare_sheet(over_time(region(interval(0.0_dp, 1.0_dp))), &
+            &                    [character(len=9) :: 'blade_0', 'blade_90', 'blade_180', 'blade_270'])
+       sheet_t = wake % sheet % coordinate('t')
+       sheet_s = wake % sheet % coordinate('x')
+       if (size(designs) > 0) then
+          sheet_h = wake % sheet % discretize(time=instants, space=points(steps(1) * setup % whole('wake_ages') &
+               &                              + 1), design=along_design)
+       else
+          sheet_h = wake % sheet % discretize(time=instants, space=points(steps(1) * setup % whole('wake_ages') + 1))
+       end if
+       sheet_edge  = wake % sheet % boundary(sheet_s, 0.0_dp)
+       sheet_start = wake % sheet % boundary(sheet_t, 0.0_dp)
+       rotor % guess = [rotor % guess, (continuous_field(wake % sheet, [0.0_dp]), i = 1, 12 * wake % panels)]
+    end if
 
     ! THE JOINTS, on the time of the revolutions
     associate (hub => part(table % row('hub')), lsp => part(table % row('lower_swashplate')), &
@@ -2572,6 +2674,7 @@ contains
                 air_laws(j) = continuous_residual(omegas(j), [lift_law(j), drag_law(j)])
              end if
              residuals(j) = residuals(j) + air_laws(j)
+             if (vortices) residuals(j) = residuals(j) + wake_laws(j)
           end if
        end if
        if (size(designs) > 0) then
@@ -2609,6 +2712,10 @@ contains
              if (aerodynamic(j)) then
                 lambda_air    = air_laws(j) % multiplier('lambda_air')
                 statements(j) = motion_lagrangian + lambda_air*air_laws(j) + lambda*g + nu*b + mu_ks*stressed
+                if (vortices) then
+                   lambda_wake   = wake_laws(j) % multiplier('lambda_wake')
+                   statements(j) = statements(j) + lambda_wake*wake_laws(j)
+                end if
              else
                 statements(j) = motion_lagrangian + lambda*g + nu*b + mu_ks*stressed
              end if
@@ -2637,6 +2744,10 @@ contains
              if (aerodynamic(j)) then
                 lambda_air    = air_laws(j) % multiplier('lambda_air')
                 statements(j) = kss(j) + motion_lagrangian + lambda_air*air_laws(j) + lambda*g + nu*b + kappa*d
+                if (vortices) then
+                   lambda_wake   = wake_laws(j) % multiplier('lambda_wake')
+                   statements(j) = statements(j) + lambda_wake*wake_laws(j)
+                end if
              else
                 statements(j) = kss(j) + motion_lagrangian + lambda*g + nu*b + kappa*d
              end if
@@ -2658,12 +2769,30 @@ contains
           end if
        end if
     end do
+    ! the sheet's laws, at the blades and at the start, its part after
+    ! the blades', with their multipliers when a Lagrangian is stated
+    if (vortices) then
+       sheet_laws = continuous_residual(wake % sheet, wake % sheet_laws())
+       edge_laws  = continuous_residual(sheet_edge, wake % edge_laws())
+       start_laws = continuous_residual(sheet_start, wake % start_laws())
+       if (lagrangian_stated) then
+          lambda_sheet = sheet_laws % multiplier('lambda_sheet')
+          lambda_edge  = edge_laws % multiplier('lambda_edge')
+          lambda_start = start_laws % multiplier('lambda_start')
+          statements(parts) = lambda_sheet*sheet_laws + lambda_edge*edge_laws + lambda_start*start_laws
+          lagrangian_parts(parts) = statements(parts) % discretize(sheet_h, time=march, &
+               &                                                   space=finite_element(degree=1))
+       else
+          residuals(parts) = sheet_laws + edge_laws + start_laws
+          residual_parts(parts) = residuals(parts) % discretize(sheet_h, time=march, space=finite_element(degree=1))
+       end if
+    end if
     if (nf == 0) then
        R_h = residual_parts(0)
     else if (lagrangian_stated) then
-       L_h = joined_lagrangian(lagrangian_parts(0:nf))
+       L_h = joined_lagrangian(lagrangian_parts(0:parts))
     else
-       R_h = joined_residual(residual_parts(0:nf))
+       R_h = joined_residual(residual_parts(0:parts))
     end if
 
     ! THE STATEMENT, with lagrangian: the Lagrangian, the objective and
@@ -2675,7 +2804,7 @@ contains
        file = 'rotor_lagrangian'
        if (ns > 1) file = file // '_' // trim(name)
        open(newunit=unit, file=file // '.txt', status='replace', action='write')
-       do j = 0, nf
+       do j = 0, parts
           if (lagrangian_stated) then
              write(unit, '(a)') formula(statements(j))
           else
@@ -2690,6 +2819,10 @@ contains
        motion = rotor % estimate(omegas(j))
        estimates(1 + j) = motion % discretize(omegas_h(j))
     end do
+    if (vortices) then
+       motion = rotor % estimate(wake % sheet)
+       estimates(1 + parts) = motion % discretize(sheet_h)
+    end if
 
     ! THE PATTERN, with jacobian_pattern: along the fields, each law
     ! and the unknowns it reads, the i-th law the row of the i-th
@@ -3379,7 +3512,9 @@ contains
   ! Lagrangian's, the multiplier of the blade's deformation at the
   ! points, its adjoint, each component the multiplier of the rows of
   ! one field. Each is a list over the instants of its values at the
-  ! points, or at the nodes.
+  ! points, or at the nodes. With inflow = vortices, the wake's panels'
+  ! edges and middles, and over the instants each panel's circulation
+  ! and the inflow at its middle, unknowns of time alone (rotor_wake).
   !===================================================================!
 
   subroutine field_record(rotor, s, solution, name, design)
@@ -3393,9 +3528,11 @@ contains
     character(len=4), parameter :: suffix(4) = ['u   ', 'v   ', 'w   ', 'phi ']
     character(len=32), allocatable :: fields_of(:), coordinates_of(:), short(:), adjoint(:), units(:)
     character(len=:), allocatable :: blade
-    real(dp), allocatable :: points(:,:), nodes(:,:), at_points(:,:), at_nodes(:,:)
+    real(dp), allocatable :: points(:,:), nodes(:,:), at_points(:,:), at_nodes(:,:), at_instants(:,:)
     integer , allocatable :: slot_of(:), row_of(:), node_of(:,:)
     integer :: k, body, nf_, j, c, m, i, part, columns, nn, column, f
+    character(len=12) :: numeral
+    character(len=11), parameter :: wake_kinds(2) = ['circulation', 'inflow     ']
 
     if (this_image() /= 1) return
     k     = flexible(s)
@@ -3475,6 +3612,25 @@ contains
        end do
     end do
     if (columns > 0) call link % put('designs', designs(1:columns))
+    ! the wake's panels and its unknowns of time alone, at each instant's
+    ! first point, every point of an instant bearing the same values
+    if (vortices) then
+       call link % put('wake_edges', wake % edges)
+       call link % put('wake_middles', wake % middles)
+       allocate(at_instants(wake % panels, num_instants))
+       do m = 1, 2
+          do j = 1, wake % panels
+             write(numeral, '(i0)') j
+             c = findloc(solution % name, blade // '_' // trim(wake_kinds(m)) // '_' // trim(numeral), 1)
+             if (c == 0) error stop 'rotorcraft_dynamics: a blade''s solution has no component ' // blade // '_' &
+                  & // trim(wake_kinds(m)) // '_' // trim(numeral)
+             do i = 1, num_instants
+                at_instants(j, i) = solution % jet(solution % slot(c), (i - 1) * np(s) + 1, 1)
+             end do
+          end do
+          call link % put('wake_' // trim(wake_kinds(m)), at_instants)
+       end do
+    end if
     ! the multiplier of the deformation, at the points
     if (count(solution % name == blade // '_deformation') == nf_) then
        c = 0

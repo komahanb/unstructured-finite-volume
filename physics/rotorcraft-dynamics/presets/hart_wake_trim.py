@@ -16,6 +16,11 @@ relaxation, since the induced inflow at mu 0.15 is about proportional to the thr
 belongs to the thrust the controls' step aims at rather than to the march's, and at the trim the factor is 1. The
 scaled table is wake/wake_inflow_scaled.txt, beside the wake's own.
 
+With inflow=vortices the wake is the program's own, laws of the rotor's Lagrangian on a sheet (rotor_wake), so that
+each march's inflow belongs to its own lift and no table is computed or relaxed: every march, march 0 too, has
+inflow = vortices, the steps update the jacobian by Broyden's rule, since the wake no longer changes between the
+marches, and the iteration stops when the trim and the tip's twist settle.
+
 Each march is of `onset` revolutions of rise and `hold` after it, STEPS steps a revolution, so that its record has
 every instant (at most 720 steps), as hart_forward_flight_check.py needs; its series, written by that script, gives
 the lift and the speed at every node over the last revolution. March 0 has Drees's linear inflow, the baseline from
@@ -63,6 +68,7 @@ start_march = int(fixed.pop('start_march', '1' if start_table else '0'))
 most = int(fixed.pop('most', str(MOST)))
 target = np.array([TARGET[0], *(float(v) for v in fixed.pop('moments', '0,0').split(','))])
 scale_table = fixed.pop('scale_table', 'no') == 'yes'
+laws = fixed.get('inflow') == 'vortices'
 out.mkdir(parents=True, exist_ok=True)
 log = open(out / 'wake_trim_log.jsonl', 'a')
 
@@ -132,7 +138,7 @@ def twist_harmonics(series):
 
 
 table_line = Path(start_table).read_text().strip() if start_table else None
-previous_twist = None
+previous_twist, previous_quantity, step = None, None, None
 for k in range(start_march, most):
     d = out / f'march_{k}'
     d.mkdir(parents=True, exist_ok=True)
@@ -146,8 +152,40 @@ for k in range(start_march, most):
     check = subprocess.run([sys.executable, '-I', '-B', str(HERE / 'hart_forward_flight_check.py'), str(d),
                             str(d / 'series.json')], capture_output=True, text=True)
     (d / 'check.txt').write_text(check.stdout + check.stderr)
+    if check.returncode != 0:
+        raise SystemExit(f'hart_wake_trim: the check of march {k} failed:\n{check.stderr}')
     series = json.loads((d / 'series.json').read_text())
     twist = twist_harmonics(series)
+    residual = quantity - target
+    twist_change = None
+    if previous_twist is not None:
+        twist_change = max(abs(twist['mean'] - previous_twist['mean']),
+                           *(abs(twist[h][0] - previous_twist[h][0]) for h in ('1/rev', '2/rev')))
+    if laws:
+        # the program's wake: no table; Broyden's update of the jacobian along the last step
+        if previous_quantity is not None:
+            jacobian += np.outer((quantity - previous_quantity) - jacobian @ step, step) / (step @ step)
+        entry = {'march': k, 'inflow': 'vortices', 'controls': controls.tolist(), 'status': status,
+                 'quantity': quantity.tolist(), 'before': before.tolist(), 'others': others, 'tip_twist': twist,
+                 'target': target.tolist(), 'twist_change': twist_change, 'jacobian': jacobian.tolist(),
+                 'time': time.strftime('%H:%M:%S')}
+        log.write(json.dumps(entry) + '\n')
+        log.flush()
+        with open(d / 'rotorcraft_dynamics.jsonl', 'rb') as src, gzip.open(d / 'rotorcraft_dynamics.jsonl.gz',
+                                                                             'wb') as dst:
+            shutil.copyfileobj(src, dst)
+        (d / 'rotorcraft_dynamics.jsonl').unlink()
+        if k > 0:
+            (out / f'march_{k - 1}' / 'rotorcraft_dynamics.jsonl.gz').unlink(missing_ok=True)
+        if np.all(np.abs(residual) <= TOLERANCE) and twist_change is not None and twist_change < TWIST_TOLERANCE:
+            log.write(json.dumps({'settled': k, 'controls': controls.tolist(), 'quantity': quantity.tolist()}) + '\n')
+            break
+        step = -np.linalg.solve(jacobian, residual)
+        step *= min(1.0, 1.5 / max(np.max(np.abs(step)), 1e-12))
+        controls = controls + step
+        previous_quantity = quantity
+        previous_twist = twist
+        continue
     wake_args = [sys.executable, '-I', '-B', str(HERE / 'hart_wake.py'), str(d / 'series.json'), str(d / 'wake')]
     if table_line:
         wake_args += [str(d / 'setup.txt'), str(RELAXATION)]
@@ -167,11 +205,6 @@ for k in range(start_march, most):
             new_line = table_text(new_rows)
             (d / 'wake' / 'wake_inflow_scaled.txt').write_text(new_line + '\n')
         change = float(np.max(np.abs(new_rows[:, 1:] - old_rows[:, 1:])))
-    residual = quantity - target
-    twist_change = None
-    if previous_twist is not None:
-        twist_change = max(abs(twist['mean'] - previous_twist['mean']),
-                           *(abs(twist[h][0] - previous_twist[h][0]) for h in ('1/rev', '2/rev')))
     entry = {'march': k, 'inflow': 'wake' if table_line else 'linear', 'controls': controls.tolist(),
              'status': status, 'quantity': quantity.tolist(), 'before': before.tolist(), 'others': others,
              'tip_twist': twist, 'target': target.tolist(),

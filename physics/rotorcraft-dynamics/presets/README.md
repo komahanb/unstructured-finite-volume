@@ -1199,3 +1199,43 @@ brackets:
   inboard of 0.41R, whose reference in DLR's torsion the sources read here do not state, and the tip's pitch as a
   whole, which the thrust sets by the balance of the lift against the inflow: the model reaches the measured thrust
   with 0.36° to 0.75° less pitch at the tip. The test's conditions account for 0.04° of it.
+
+## The wake as laws
+
+`inflow = vortices` states the prescribed wake of `hart_wake.py` as laws of the rotor's Lagrangian, each paired with
+its multiplier, so that the inflow belongs to the march's own lift and no table is computed between marches.
+
+- **The statement.** On each blade the bound circulation Γ per unit of span is an unknown with Kutta and Joukowski's
+  law ρUΓ = L′; of time alone, each panel's circulation is the integral of the panel's tent times Γ, and the inflow at
+  each panel's middle is an unknown. On the wake's sheet, a manifold of the march's time and of the wake's age, the
+  four blades' circulations travel along the age at the rotor's speed and equal the panels' circulations at the blades
+  and at the start; each station's inflow is Biot and Savart's integral over the sheet of the trailed vortices
+  (Vatistas's core) on Beddoes's prescribed geometry, with the other blades' bound vortices. The section's inflow is
+  linear in the radius between the panels' middles and rises from hover's over the onset, as the table's does
+  (`rotor_wake.f90`, `rotorcraft_dynamics.f90`).
+- **The check.** `rotor_wake_inflow` gives four blades a known circulation in HART-II's flight and compares the laws'
+  inflow with its closed form by Simpson's rule: within 0.16, 0.24 and 1.9 per cent of the largest inflow at 2, 4 and
+  8 panels, with two revolutions of age and 64 steps a revolution.
+- **The rise.** Without the rise the first revolution of a march at march 27's trimmed controls averaged 2651 N of
+  thrust, against −525 N with the table's inflow, which rises from hover's, and the lag rang at about 0.77 per
+  revolution: a fit of a mean, four harmonics and one oscillation over each two revolutions gives 69 N m in the shaft
+  torque over revolutions 2 and 3 and 79 to 83 N m over 8 to 11. With the rise the first revolution averages −524 N,
+  and the fit's oscillation is at most 2.1 N m over revolutions 7 to 11, falling to 1.0, against at most 2.2 with the
+  table.
+- **At the table's controls.** The wake's laws give 3376.2 N of thrust, airframe moments of +17.6 and +14.2 N m and
+  179.0 N m of shaft torque over the last revolution, against the table's 3299.4 N, +20.6, +20.0 and 176.6 N m;
+  56630cc, between the two programs, moves the thrust by 9.4e-6 of itself. The tip's mean elastic torsion is 0.03°
+  above the table's and its 2/rev 0.005° below; the tip's 1/rev flap is 14.75 mm against 13.18 mm and the test's 15.97
+  mm; M²c_n at 0.87R averages 0.0831 against 0.0825. The march is untrimmed. `hart_forward_flight_check.py` reproduces
+  the angle of attack within 1.2e-4 of its largest and the drag within 4.2e-4; the lift and the flap's load differ by
+  up to 5.9e-3 and the lag's by 9.0e-3, the lift's largest at the nodes beside the last two panels' middles, 1.79 and
+  1.94 m, where the inflow turns from one linear piece to the next and the loads, projected on the blade's basis,
+  smooth the turn. Both marches' hub moment about y changes by 9 to 12 N m between their last two revolutions, the
+  table's from +29.2 to +20.0 N m, so that a trim matches the eleventh revolution of its march, not a repeating one.
+- **The cost.** A march of 11 revolutions at 64 steps takes 3429 to 3981 s with the wake's laws, against 875 s with
+  the table (march 27), in about as many Newton steps, 3924 against 4114, so that the cost is in each step.
+- **The shed vortices** are written but not committed. With a core of 5 per cent of the chord their inflow's error
+  against the closed form falls from 3.0 to 1.4 per cent of the largest when the step halves, at first order; with the
+  panel's width as the other blades' core it falls from 0.61 to 0.13 per cent, at second order. The core is then a
+  choice of model made for the grid's resolution, not a result of the check, and HART-II's blade-vortex interaction is
+  sensitive to exactly that choice.

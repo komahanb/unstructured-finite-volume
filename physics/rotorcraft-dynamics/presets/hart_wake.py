@@ -72,9 +72,9 @@ def panel_radii(root_cut, tip):
     return edges, 0.5 * (edges[1:] + edges[:-1])
 
 
-def glauert(thrust, mu, shaft, omega, tip):
+def glauert(thrust, mu, shaft, omega, tip, density=AIR_DENSITY):
     """Glauert's induced inflow lambda_i, the net inflow lambda and the skew chi of the thrust."""
-    ct = thrust / (AIR_DENSITY * math.pi * tip**2 * (omega * tip)**2)
+    ct = thrust / (density * math.pi * tip**2 * (omega * tip)**2)
     mx, mz = mu * math.cos(shaft), mu * math.sin(shaft)
     lam = math.sqrt(ct / 2)
     for _ in range(400):
@@ -192,6 +192,96 @@ def inflow_of(gamma, edges, middles, heights, mu, shaft, omega, tip, lam0, skew,
     return lam
 
 
+def lattice_inflow_of(gamma, edges, middles, heights, mu, shaft, omega, tip, lam0, skew, precone, chord, lead,
+                      parts=('trailed', 'shed'), ages_revs=AGES, blades=4, targets=None):
+    """The induced inflow down the shaft over Omega R of the closed lattice of the blades' rings, (len(targets),
+    PANELS), as inflow_of states it otherwise. Each panel's wake is a chain of rings released from the trailing edge,
+    (3/4) c + lead behind the lifting line: ring 0 is the bound vortex, its legs along the chord to the trailing edge
+    and the wake to the first node, released a quarter step ago (Katz and Plotkin's rule for the latest shed vortex);
+    ring m, from node m to node m + 1, released (m - 3/4) and (m + 1/4) steps ago, has the circulation the panel bound
+    m steps ago. Where two rings meet, the trailed vortex along a boundary carries the inner panel's ring less the
+    outer's, and the shed vortex along a node, outward, ring m less ring m - 1, the circulation's change in that step
+    (Kelvin), so that no vortex ends in the air (Helmholtz). The trailed vortices and the other blades' bound vortices
+    induce at the lifting line, as in inflow_of; the shed vortices, every blade's, induce at three quarters of the chord,
+    c / 2 + lead behind it, where the program reads the angle of attack, the lumped vortex's point (Pistolesi), so that
+    the circulation lags the angle as Theodorsen's lift deficiency states. A shed vortex's core at release is 5 per
+    cent of the chord, growing as a trailed vortex's. parts selects 'trailed' and 'shed'; the trailed alone is the
+    lattice's geometry without the shed vortices, a diagnostic."""
+    mu_x, mu_z = mu * math.cos(shaft), mu * math.sin(shaft)
+    dpsi = 2 * math.pi / STEPS
+    count = int(round(STEPS * ages_revs))
+    # the nodes' ages since they left the trailing edge: now, a quarter step, and a step apart after it
+    tau = np.concatenate([[0.0], dpsi * (np.arange(1, count + 1) - 0.75)])
+    widths = np.diff(edges)
+    spacing = np.concatenate([[widths[0]], 0.5 * (widths[1:] + widths[:-1]), [widths[-1]]])
+    released = np.maximum(0.05 * chord, spacing)
+    cosb, sinb = math.cos(precone), math.sin(precone)
+    behind_edge, behind_point = 0.75 * chord + lead, 0.5 * chord + lead
+
+    def periodic(table, psi):
+        """Linear interpolation of a table over the STEPS azimuths, periodic in the azimuth."""
+        u = np.mod(psi, 2 * math.pi) / dpsi
+        i = np.floor(u).astype(int) % STEPS
+        f = u - np.floor(u)
+        if table.ndim > 1:
+            return (1 - f)[..., None] * table[i] + f[..., None] * table[(i + 1) % STEPS]
+        return (1 - f) * table[i] + f * table[(i + 1) % STEPS]
+
+    def height(r, psi):
+        """The lifting line's height at the radius r and the azimuth psi: the precone's and the tip's flap scaled."""
+        return r * sinb + (r / tip) * periodic(heights, psi)
+
+    def cores(first, strength, age):
+        """The cores' radii at the ages, from their radii at release, as Bhagwat and Leishman state their growth."""
+        return np.sqrt(first**2 + 4 * ALPHA_L * (1 + A1 * np.abs(strength) / NU) * NU * age / omega)
+
+    targets = 2 * math.pi * np.arange(FINE) / FINE if targets is None else np.asarray(targets, dtype=float)
+    lam = np.zeros((len(targets), PANELS))
+    r0 = edges[:, None]
+    rc = r0 * cosb
+    mid_tau = np.broadcast_to(0.5 * (tau[1:] + tau[:-1])[None, :], (PANELS + 1, count))
+    shed_tau = np.broadcast_to(tau[None, 1:count], (PANELS, count - 1))
+    for m, psi in enumerate(targets):
+        trailed, shed = [], []
+        for k in range(blades):
+            psi_k = psi + k * 2 * math.pi / blades
+            # where the trailing edge was when each node left it, moved aft with the stream and fallen since
+            psi_s = psi_k - tau[None, :]
+            x_edge = rc * np.cos(psi_s) + behind_edge * np.sin(psi_s)
+            y_edge = rc * np.sin(psi_s) - behind_edge * np.cos(psi_s)
+            fall = fall_of(np.hypot(x_edge, y_edge) / tip, np.arctan2(y_edge, x_edge), tau[None, :], mu_x, mu_z, lam0,
+                           skew)
+            nodes = np.stack([x_edge + tip * mu_x * tau[None, :], y_edge, height(r0, psi_s) - tip * fall], axis=-1)
+            lifting = np.stack([rc[:, 0] * math.cos(psi_k), rc[:, 0] * math.sin(psi_k),
+                                height(edges, np.full_like(edges, psi_k))], axis=1)
+            # ring j's circulation, the panel's j steps before; each boundary trails the inner ring less the outer
+            rings = periodic(gamma, psi_k - dpsi * np.arange(count))
+            padded = np.concatenate([np.zeros((count, 1)), rings, np.zeros((count, 1))], axis=1)
+            trail = (padded[:, :-1] - padded[:, 1:]).T
+            if 'trailed' in parts:
+                trailed.append((lifting, nodes[:, 0, :], trail[:, 0], cores(released, trail[:, 0], 0.0)))
+                trailed.append((nodes[:, :-1, :].reshape(-1, 3), nodes[:, 1:, :].reshape(-1, 3), trail.reshape(-1),
+                                cores(np.broadcast_to(released[:, None], trail.shape), trail, mid_tau).reshape(-1)))
+                if k > 0:
+                    # another blade's bound vortex, ring 0's leading edge, outward along its span
+                    trailed.append((lifting[:-1], lifting[1:], rings[0], np.full(PANELS, 0.05 * chord)))
+            if 'shed' in parts:
+                change = (rings[1:] - rings[:-1]).T
+                shed.append((nodes[:-1, 1:count, :].reshape(-1, 3), nodes[1:, 1:count, :].reshape(-1, 3),
+                             change.reshape(-1), cores(0.05 * chord, change, shed_tau).reshape(-1)))
+        here = np.stack([middles * cosb * math.cos(psi), middles * cosb * math.sin(psi),
+                         height(middles, np.full_like(middles, psi))], axis=1)
+        v = np.zeros_like(here)
+        for group, point in ((trailed, here), (shed, here + behind_point * np.array([math.sin(psi), -math.cos(psi),
+                                                                                       0.0]))):
+            if group:
+                v += induced(point, *(np.concatenate([np.asarray(g[j], dtype=float).reshape(-1, 3) if j < 2 else
+                                                      np.asarray(g[j], dtype=float).reshape(-1) for g in group])
+                                      for j in range(4)))
+        lam[m] = -v[:, 2] / (omega * tip)
+    return lam
+
+
 def fourier(lam):
     """The mean and the coefficients of cos n psi and sin n psi, n of 1 to HARMONICS, of lam (M, PANELS) at M equal
     azimuths over a revolution: the rows' columns after the radius, (PANELS, 2 HARMONICS + 1)."""
@@ -232,6 +322,7 @@ def circulation(series, edges, middles):
     """The bound circulation at the panels' middles over the STEPS azimuths, the four blades averaged at each azimuth,
     and the tip's heights w at those azimuths, from a march's series."""
     nodes = np.array(series['nodes'])
+    density = float(series.get('air_density', AIR_DENSITY))
     psi_grid = 2 * math.pi * np.arange(STEPS) / STEPS
     gamma = np.zeros((STEPS, PANELS))
     heights = np.zeros(STEPS)
@@ -240,7 +331,7 @@ def circulation(series, edges, middles):
         psis = np.mod(np.array(s['bound_psi']), 2 * math.pi)
         lift = np.array(s['bound_lift'])
         speed = np.array(s['bound_speed'])
-        g_nodes = np.where(nodes[None, :] >= CAP_FACE, lift / (AIR_DENSITY * np.maximum(speed, 1e-9)), 0.0)
+        g_nodes = np.where(nodes[None, :] >= CAP_FACE, lift / (density * np.maximum(speed, 1e-9)), 0.0)
         tip_w = np.array(s['tip_w'])[-len(psis):]
         for i, p in enumerate(psis):
             m = int(round(p / (2 * math.pi / STEPS))) % STEPS
@@ -288,31 +379,115 @@ def momentum_checks(out):
     Path(out, 'momentum.json').write_text(json.dumps(results, indent=1))
 
 
+def lumped_deficiency(n, radius, chord, wake_steps):
+    """The lumped vortex's lift deficiency at the n-th harmonic of the revolution and the radius, its shed vortices
+    where lattice_inflow_of places them, the latest a quarter step behind the trailing edge and the others a step
+    apart, and read at three quarters of the chord, a quarter chord ahead of the edge: Gamma = pi c (U alpha + the
+    shed vortices' upwash), so that Gamma / (pi c U alpha) = 1 / (1 - W), W = (c / 2) sum over m of (e^(-i m theta) -
+    e^(-i (m - 1) theta)) / d_m, theta = n 2 pi / STEPS, d_m = c / 4 + (m - 3/4) r 2 pi / STEPS."""
+    dpsi = 2 * math.pi / STEPS
+    m = np.arange(1, wake_steps + 1)
+    d = 0.25 * chord + (m - 0.75) * radius * dpsi
+    w = 0.5 * chord * np.sum((np.exp(-1j * m * n * dpsi) - np.exp(-1j * (m - 1) * n * dpsi)) / d)
+    return 1 / (1 - w)
+
+
+def shed_checks(out):
+    """The shed vortices against Theodorsen's lift deficiency C(k) = H1(k) / (H1(k) + i H0(k)), k = n c / (2 r) the
+    reduced frequency of the n-th harmonic at the radius r: in two dimensions, the lumped vortex with the lattice's
+    placement of the shed vortices over AGES revolutions and over 200, at 0.44, 1.5, 1.74 and 2.0 m; in three,
+    lattice_inflow_of's shed vortices alone, of one blade in hover over one revolution of wake, of a circulation
+    uniform along the span with one harmonic, the induced angle's harmonic at the panel nearest 1.5 m against the
+    two-dimensional sum of the same revolution."""
+    from scipy.special import hankel2
+    chord, lead, tip, omega = 0.121, 0.00535, 2.0, 109.0
+    results = {'two_dimensions': [], 'three_dimensions': []}
+    print('two dimensions: |C| and its phase, deg, Theodorsen against the lumped vortex over 6 and 200 revolutions')
+    for radius in (0.44, 1.5, 1.74, 2.0):
+        for n in range(1, HARMONICS + 1):
+            k = n * chord / (2 * radius)
+            exact = hankel2(1, k) / (hankel2(1, k) + 1j * hankel2(0, k))
+            short, long = (lumped_deficiency(n, radius, chord, STEPS * revs) for revs in (AGES, 200))
+            results['two_dimensions'].append({'radius': radius, 'n': n, 'k': k, 'theodorsen': [exact.real, exact.imag],
+                                              'lumped_6': [short.real, short.imag],
+                                              'lumped_200': [long.real, long.imag]})
+            print(f'  r {radius:.2f} m, n {n}, k {k:.4f}: ' + ', '.join(
+                f'{abs(c):.4f} at {math.degrees(np.angle(c)):+.2f}' for c in (exact, short, long)))
+    edges, middles = panel_radii(CAP_FACE, tip)
+    psi = 2 * math.pi * np.arange(STEPS) / STEPS
+    lam0 = glauert(3300.0, 0.0, 0.0, omega, tip)[1]
+    near = int(np.argmin(np.abs(middles - 1.5)))
+    print(f'three dimensions: one blade in hover, one revolution of wake, the panel at {middles[near]:.4f} m; '
+          f'the induced angle\'s W against the two-dimensional sum, and |C| and its phase, deg, of both')
+    for n in range(1, HARMONICS + 1):
+        g1 = 1.0
+        gamma = np.tile((3.0 + g1 * np.cos(n * psi))[:, None], (1, PANELS))
+        lam = lattice_inflow_of(gamma, edges, middles, np.zeros(STEPS), 0.0, 0.0, omega, tip, lam0, 0.0, 0.0, chord,
+                                lead, parts=('shed',), ages_revs=1, blades=1)
+        rows = fourier(lam)
+        hat = rows[near, 2 * n - 1] - 1j * rows[near, 2 * n]
+        w3 = -hat * omega * tip * math.pi * chord / g1
+        c2 = lumped_deficiency(n, middles[near], chord, STEPS)
+        w2 = 1 - 1 / c2
+        c3 = 1 / (1 - w3)
+        results['three_dimensions'].append({'n': n, 'radius': float(middles[near]), 'w_3d': [w3.real, w3.imag],
+                                            'w_2d': [w2.real, w2.imag]})
+        print(f'  n {n}: W {w3.real:+.4f} {w3.imag:+.4f}i against {w2.real:+.4f} {w2.imag:+.4f}i; '
+              f'|C| {abs(c3):.4f} at {math.degrees(np.angle(c3)):+.2f} against {abs(c2):.4f} at '
+              f'{math.degrees(np.angle(c2)):+.2f}')
+    Path(out).mkdir(parents=True, exist_ok=True)
+    Path(out, 'shed_check.json').write_text(json.dumps(results, indent=1))
+
+
+def axis_lead(series, series_path):
+    """The elastic axis's lead of the quarter chord, from the series or else from the march's setup beside it."""
+    if 'axis_lead' in series:
+        return float(series['axis_lead'])
+    setup = Path(series_path).parent / 'setup.txt'
+    if setup.exists():
+        for line in setup.read_text().splitlines():
+            if line.split('=')[0].strip() == 'axis_lead':
+                return float(line.split('=', 1)[1])
+    raise SystemExit('hart_wake: the shed vortices need axis_lead, in the series or in the setup beside it')
+
+
 def main():
-    if sys.argv[1] == '--momentum':
-        momentum_checks(sys.argv[2])
+    flags = {a for a in sys.argv[1:] if a.startswith('--')}
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    if '--momentum' in flags:
+        momentum_checks(args[0])
+        return
+    if '--shed-check' in flags:
+        shed_checks(args[0])
         return
     global STEPS
-    series = json.loads(Path(sys.argv[1]).read_text())
+    series = json.loads(Path(args[0]).read_text())
     STEPS = int(series['steps'])
-    out = Path(sys.argv[2])
+    out = Path(args[1])
     out.mkdir(parents=True, exist_ok=True)
     tip, omega, root = series['tip'], series['speed'], series['root']
     mu, shaft, precone = series['advance_ratio'], math.radians(series['shaft_angle']), math.radians(series['precone'])
-    ct, lam_i, lam, chi = glauert(series['inflow_thrust'], mu, shaft, omega, tip)
+    density = float(series.get('air_density', AIR_DENSITY))
+    ct, lam_i, lam, chi = glauert(series['inflow_thrust'], mu, shaft, omega, tip, density)
     edges, middles = panel_radii(max(CAP_FACE, root), tip)
     gamma, heights = circulation(series, edges, middles)
-    lam_w = inflow_of(gamma, edges, middles, heights, mu, shaft, omega, tip, lam_i, chi, precone)
+    if '--shed' in flags or '--lattice' in flags:
+        parts = ('trailed', 'shed') if '--shed' in flags else ('trailed',)
+        lam_w = lattice_inflow_of(gamma, edges, middles, heights, mu, shaft, omega, tip, lam_i, chi, precone,
+                                  float(series['chord']), axis_lead(series, args[0]), parts=parts)
+        print(f'the closed lattice of rings, {" and ".join(parts)} vortices')
+    else:
+        lam_w = inflow_of(gamma, edges, middles, heights, mu, shaft, omega, tip, lam_i, chi, precone)
     rows = np.column_stack([middles, fourier(lam_w)])
     # each pair of neighbouring panels averaged, at the mean of their middles
     rows = 0.5 * (rows[0::2] + rows[1::2])
-    if len(sys.argv) > 4:
-        previous = read_table(sys.argv[3])
-        w = float(sys.argv[4])
+    if len(args) > 3:
+        previous = read_table(args[2])
+        w = float(args[3])
         # the setup's radii are written to 4 decimals
         if previous is None or previous.shape != rows.shape or not np.allclose(previous[:, 0], rows[:, 0], rtol=0.0,
                                                                                 atol=1e-3):
-            raise SystemExit(f'hart_wake: the previous setup {sys.argv[3]} has no table of the same rows to relax')
+            raise SystemExit(f'hart_wake: the previous setup {args[2]} has no table of the same rows to relax')
         change = rows[:, 1:] - previous[:, 1:]
         rows[:, 1:] = previous[:, 1:] + w * change
         print(f'relaxed by {w}: the largest change of a coefficient {np.max(np.abs(change)):.3e}')

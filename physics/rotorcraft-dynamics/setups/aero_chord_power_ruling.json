@@ -64,5 +64,5 @@
  "design_iterations": 300,
  "design_tolerance": 1e-06,
  "monitors": "no",
- "_note": "the power ruling: at 0.05 kg/W the power is a hundred times the mass in the objective. Measured 28 November (local run of the installed binary): KKT met at iterate 20 in 312 s, thrust 886.000 N (bound active), power 12802.476 W (-2.48 %), thickness 1 cm everywhere, chords 20 cm over the inboard 11 strips tapering to 7.91 cm, equal to aero_reference/bemt_weighted.py 0.05 0.01 0.01 to 0.05 mm"
+ "_note": "the power ruling: at 0.05 kg/W the power is a hundred times the mass in the objective. Measured 28 November (local run of the installed binary): KKT met at iterate 20 in 312 s, thrust 886.000 N (bound active), power 12802.476 W (-2.48 %), thickness 1 cm everywhere, chords 20 cm over the inboard 11 strips tapering to 7.91 cm, equal to the hover BEMT reference at the program's quadrature to 0.05 mm"
 }

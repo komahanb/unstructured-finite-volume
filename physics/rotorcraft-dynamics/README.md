@@ -194,7 +194,7 @@ row of its places at every instant. A mode is a sum of the centred
 instants, so that its jet at the nodes is the same sum of theirs, and
 its stiffness divides among the terms, signed, the kinetic energy's
 share the softening of the spin and the moment of the propeller
-(fan_reference/extract_natural_frequencies.py, term_shares.py). A
+(fan_reference/term_shares_checks.txt, the shares as recorded). A
 plate is refused: its strain energy reads w_xy, its derivative along
 the span and the chord, which its solution does not store at the
 nodes, so that the twisting term would be lost from its stiffness

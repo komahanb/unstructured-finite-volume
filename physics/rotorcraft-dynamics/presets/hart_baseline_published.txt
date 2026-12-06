@@ -1,0 +1,258 @@
+HART-II's baseline case (BL): the published measurements and computations read from the papers' tables and figures, (azimuth in degrees, value) where a series; written from hart_baseline_comparison.py before its removal
+
+CONTROLS
+theta_0, theta_1c, theta_1s in degrees, theta_0 at r/R = 0.70 as Biedron and Lee-Rausch's tables state it, whereas DLR's trim file (BL-trim) puts the measured 3.80 at r/R = 0.75
+measured (Biedron and Lee-Rausch, Table 1): 3.8 1.92 -1.34
+FUN3D/CAMRAD II (Table 2): 3.47 1.77 -0.97
+OVERFLOW-2/CAMRAD II (their Ref. 23): 3.31 1.53 -0.95
+
+TIP_TORSION
+read from the figures, approximate: (azimuth in degrees, value); TIP_TORSION and TIP_FLAP_MM, from Kumar et al.'s Figs. 13 and 11, are blade 1's, within 0.025 deg and 0.40 mm of its files (tors_tip.BL, flap_tip.BL)
+       0      -1.0
+      20      -1.0
+      35     -0.85
+      50     -0.85
+      65     -0.75
+      80     -0.35
+      95       0.2
+     110       0.0
+     125      -0.4
+     140     -0.75
+     155     -1.35
+     170      -1.6
+     185      -1.5
+     200      -1.3
+     215      -0.8
+     230     -0.35
+     245     -0.05
+     260       0.1
+     275       0.4
+     290       0.2
+     305     -0.15
+     320     -0.55
+     335     -0.85
+     350      -0.9
+
+TIP_TORSION_BIEDRON
+Biedron and Lee-Rausch (2008), Fig. 21(a): DLR's measured tip torsion of the baseline as they plot it, its line without the error bars of the blades' spread, digitized from the figure's pixels every 15 degrees (about 0.05 deg): the four blades' mean, within 0.016 deg of the mean of their files
+       0     -1.29
+      15     -1.41
+      30     -1.21
+      45     -1.12
+      60     -1.07
+      75      -0.9
+      90     -0.62
+     105     -0.53
+     120     -0.84
+     135     -1.08
+     150     -1.41
+     165     -1.83
+     180     -1.77
+     195     -1.56
+     210     -1.26
+     225     -0.92
+     240     -0.64
+     255     -0.44
+     270     -0.18
+     285     -0.23
+     300     -0.43
+     315     -0.68
+     330      -0.9
+     345     -1.17
+
+TIP_FLAP_MM
+       3       -12
+      18       -15
+      33       -17
+      48       -19
+      63       -23
+      78       -27
+      93       -29
+     108       -29
+     123       -27
+     138       -24
+     153       -20
+     168       -17
+     183       -14
+     198       -12
+     213        -9
+     228        -5
+     243        -1
+     258         3
+     273         8
+     288         8
+     303         5
+     318         0
+     333        -5
+     348        -9
+
+CODES_TIP_TORSION
+UMARC/I:
+         0     -0.35
+        45     -0.12
+        90      -0.3
+       135     -0.75
+       180      -1.2
+       225      -1.1
+       270     -0.75
+       315     -0.45
+Team A, CAMRAD II:
+         0      -0.5
+      22.5      -0.4
+        45     -0.65
+      67.5      -1.0
+        90      -0.8
+     112.5      -0.5
+       135      -0.7
+     157.5     -1.05
+       180     -1.25
+     202.5     -1.05
+       225      -0.6
+     247.5      -0.5
+       270     -0.55
+     292.5     -0.65
+       315      -0.8
+     337.5      -0.9
+Team B, S4:
+         0      -2.0
+      22.5      -2.2
+        45      -2.3
+      67.5     -2.33
+        90     -2.45
+     112.5     -2.75
+       135     -2.78
+     157.5      -2.7
+       180     -2.85
+     202.5     -2.65
+       225     -2.12
+     247.5     -1.97
+       270     -1.93
+     292.5     -1.93
+       315     -1.87
+     337.5     -1.83
+Team C, HOST:
+         0      -1.0
+      22.5     -0.97
+        45      -1.0
+      67.5     -1.02
+        90      -1.0
+     112.5     -1.02
+       135     -1.25
+     157.5      -1.5
+       180     -1.62
+     202.5      -1.5
+       225      -1.3
+     247.5     -0.85
+       270     -0.65
+     292.5     -0.68
+       315      -0.8
+     337.5      -0.9
+
+CODES_TIP_FLAP_MM
+UMARC/I:
+         0       -11
+      22.5       -13
+        45       -16
+      67.5       -22
+        90       -28
+     112.5       -28
+       135       -19
+     157.5       -12
+       180        -7
+     202.5        -5
+       225        -1
+     247.5         5
+       270        12
+     292.5        14
+       315         8
+     337.5        -1
+Team A, CAMRAD II:
+         0       -16
+      22.5       -14
+        45       -16
+      67.5       -22
+        90       -24
+     112.5       -24
+       135       -22
+     157.5       -17
+       180       -11
+     202.5       -12
+       225        -9
+     247.5        -5
+       270         2
+     292.5         4
+       315        -1
+     337.5        -9
+Team B, S4:
+         0       -22
+      22.5       -21
+        45       -22
+      67.5       -26
+        90       -31
+     112.5       -28
+       135       -26
+     157.5       -22
+       180       -16
+     202.5       -13
+       225       -10
+     247.5        -6
+       270        -3
+     292.5        -8
+       315       -13
+     337.5       -18
+Team C, HOST:
+         0       -16
+      22.5       -14
+        45       -17
+      67.5       -21
+        90       -24
+     112.5       -23
+       135       -22
+     157.5       -24
+       180       -18
+     202.5       -13
+       225       -10
+     247.5        -6
+       270        -2
+     292.5        -1
+       315        -5
+     337.5        -9
+
+TIP_LAG_MM_MEAN
+lag back, from Kumar et al.'s Fig. 12, whose points are about -37 mm: the figure plots lead positive, the negative of DLR's lag_tip.BL (lag positive)
+37
+
+NORMAL_87
+       0     0.093
+      75       0.1
+      90       0.1
+     110     0.098
+     130     0.085
+     160     0.058
+     180     0.062
+     210      0.08
+     240      0.11
+     255      0.12
+     270     0.112
+     340      0.11
+
+NORMAL_87_MEAN
+0.09
+
+LOW_PASS_87
+       0     0.003
+      15    -0.013
+      30    -0.011
+      50    -0.017
+      80      0.01
+     105     0.009
+     130     -0.01
+     160    -0.034
+     210    -0.003
+     250     0.029
+     280     0.012
+     300    -0.002
+     345     0.019
+
+MOMENT_87_MEAN
+-0.0026

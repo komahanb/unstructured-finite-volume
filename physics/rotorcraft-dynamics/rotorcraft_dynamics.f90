@@ -184,8 +184,6 @@
 ! power_rate the objective is the mass and the power at that rate, the
 ! integral of m + power_rate P over the revolutions, so that the chord
 ! the design chooses trades the power against the mass.
-! aero_reference/ bemt_chord.py computes the loads of the hover theory
-! in its small angles independently.
 ! The loads on the flap and on the lag are a load on each beam's
 ! placement (multibody_dynamics, elastic), a force along the cap's
 ! axes at the beam's elastic axis that turns with the cap, whose work
@@ -1242,8 +1240,8 @@ program rotorcraft_dynamics
        &inflow_thrust. linear: that mean varied in the hub''s plane as Drees states it, $\lambda_i(1 + k_x x/R + &
        &k_y y/R)$, $k_x = \tfrac43(1 - \cos\chi - 1.8\mu_x^2)/\sin\chi$, $k_y = -2\mu_x$, $\chi = &
        &\arctan(\mu_x/\lambda)$ the skew of the wake, x and y the section''s point in the hub''s plane. wake: &
-       &wake_inflow''s table over the radius and the blade''s azimuth, the inflow the blades'' wake induces, which &
-       &a prescribed wake computes from a march''s lift (presets/hart_wake.py). vortices: the inflow of the &
+       &wake_inflow''s table over the radius and the blade''s azimuth, the inflow the blades'' wake induces, &
+       &a prescribed wake''s from a march''s lift. vortices: the inflow of the &
        &blades'' prescribed wake as laws (rotor_wake): each blade''s bound circulation from its lift by Kutta and &
        &Joukowski, $\rho U \Gamma = L''$, and its panels'' circulations, the integrals of each panel''s tent times &
        &it, the wakes'' circulations travelling along the age on a sheet of their own, and the &
@@ -1357,7 +1355,7 @@ program rotorcraft_dynamics
        &each beam''s and solid''s ringing record also writes the second variation of each term of its Lagrangian, &
        &its kinetic, potential and gravitational energies, at the nodes of the first instant (multibody_dynamics, &
        &second_variation) and its jet at those nodes at every instant, from which the stiffness of each of its &
-       &modes is divided among the terms (extract_natural_frequencies.py); about 24 MB more a blade and a scenario &
+       &modes is divided among the terms; about 24 MB more a blade and a scenario &
        &at 33 span points and 641 instants. A plate''s strain energy reads w_xy, its derivative along the span and &
        &the chord, which its solution does not store at the nodes, and a plate is refused', &
        & applies=any_blade('beam|solid'))
@@ -4103,8 +4101,7 @@ contains
   ! the blade's jet at those nodes in each row of its places at every
   ! instant, a list over the instants. Each mode is a sum of the centred
   ! instants, so that its jet at the nodes is the same sum of theirs,
-  ! and its stiffness divides among the terms
-  ! (extract_natural_frequencies.py).
+  ! and its stiffness divides among the terms.
   !===================================================================!
 
   subroutine ringing_record(rotor, s, solution, name, design)

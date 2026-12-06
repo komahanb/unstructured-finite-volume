@@ -4,7 +4,13 @@ This directory compares the program's blade with two published rotors, HART-II a
 evidence for the Set up tab's presets. `hart_reference.py` reads DLR's data, checks it against itself, fits the
 program's blade element to DLR's airfoil table, and writes `hart_reference.json` and `hart_reference.txt`.
 
-    python3 -I hart_reference.py <Rotor_Definition> <bld_inp.csv> > hart_reference.txt
+The Python scripts named below, which read DLR's data, modelled the blade independently, reproduced the program's
+blade element from a run's records, computed the prescribed wake's table, compared the runs with the measurements and
+built the page's versions, were removed on 2026-12-05. Git history keeps them: commit f074e38 is the last that holds
+them. Each item below keeps its script's name as the history of how its record was made, and the records stay
+(`hart_*.txt`, `hart_*.json`, `hart_*.jsonl`, the figures). The published measurements and computations that
+`hart_baseline_comparison.py` held as tables, read from the papers' tables and figures, are in
+`hart_baseline_published.txt`.
 
 The first argument is the extracted directory of DLR's
 [rotor definition data](https://www.dlr.de/en/site/hart-ii/workshop-data-overview/rotor-definition)
@@ -258,8 +264,6 @@ source in brackets:
   control stiffness from the frequencies would tune the model to one source. The radii are a setup away, as the
   `stations` rows with m km_e² and m km_z² for the flapwise and edgewise moments.
 
-    python3 -I hart_beam_model.py hart_reference.json > hart_beam_model.txt
-
 ## Precone, the angle of zero lift and the air on the beam of stations
 
 The second change completes HART-II's settings. `precone` rises every blade's span out of the hub's plane, and
@@ -364,8 +368,6 @@ brackets:
   `hart_precone_static.py`, and the lines of the service's runs that page v51 quotes. It asserts that each run
   finished and that each preset's `setup.txt` equals the committed file byte for byte.
 
-      python3 -I -B hart_checks.py [RUNS_DIR] > hart_checks.txt
-
 - **The air did not yet reach the hub at v51.** With the monitors on (run 20261202-102335-a534f2), the airframe's
   vertical force averages 1.6e-6 N and the drivers' power 1.053 W, whereas the blades bear 3218 N and need 49.96 kW.
   Without the blade element (run 20261202-104032-573def) the same rotor gives −2.1e-6 N and 1.055 W. The shaft's vertical force
@@ -384,8 +386,6 @@ brackets:
   difference: the stretch gives 0.115 per cent in lag 1 and the deflections 0.170 per cent in torsion 1. It found one
   term the reference model omits: the hub turns about its centre of mass, 22.7 micrometres off the shaft's axis,
   which moves the frequencies by at most 0.00024 per cent. The runs it reads are not committed.
-
-      python3 -I -B hart_equilibrium_model.py RUNS > hart_equilibrium_model.txt
 
 - **Page v51,** version 60 of the rotorcraft page (`fan_reference/build_page_v51.py`), places the two presets beside
   Reset Setup, gives the stations a table, and adds the HART-II tab, which reads its numbers from the files of this

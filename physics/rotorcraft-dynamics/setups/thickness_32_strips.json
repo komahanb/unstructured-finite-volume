@@ -42,5 +42,5 @@
  "smoothness": 0.001,
  "design_iterations": 200,
  "monitors": "no",
- "_note": "run 20261128-124449-e82682; closed form (fully_stressed.py): root 1.842 cm, 18 strips above 1 cm, 0.3405 kg s a blade"
+ "_note": "run 20261128-124449-e82682; closed form of the fully stressed bar: root 1.842 cm, 18 strips above 1 cm, 0.3405 kg s a blade"
 }

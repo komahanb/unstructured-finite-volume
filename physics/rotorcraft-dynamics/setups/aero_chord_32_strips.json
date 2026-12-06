@@ -64,5 +64,5 @@
  "design_iterations": 300,
  "design_tolerance": 1e-06,
  "monitors": "no",
- "_note": "chord and thickness at the physical weighting, 0.005 kg/W. Measured 28 November on the service, run 20261128-134435-efe86c: KKT met at iterate 59; thrust 886.000 N (bound active, mu_thrust 5.98), power 12874.483 W (-1.93 %), thickness 1 cm everywhere, ks 1 (active, mu_ks 1.7e-3, peak index 1.070); chords 14.01 13.01 14.01 15.01 16.01 cm at the root (the stress widens the root strip), peak 17.56 cm at strip 8, 8.64 cm at the tip; strips 9-32 equal the stress-blind reference aero_reference/bemt_weighted.py 0.005 0.01 0.01 to 0.32 mm; mean of m + r_P P 69.6731 kg against the reference's 69.6676 kg"
+ "_note": "chord and thickness at the physical weighting, 0.005 kg/W. Measured 28 November on the service, run 20261128-134435-efe86c: KKT met at iterate 59; thrust 886.000 N (bound active, mu_thrust 5.98), power 12874.483 W (-1.93 %), thickness 1 cm everywhere, ks 1 (active, mu_ks 1.7e-3, peak index 1.070); chords 14.01 13.01 14.01 15.01 16.01 cm at the root (the stress widens the root strip), peak 17.56 cm at strip 8, 8.64 cm at the tip; strips 9-32 equal the stress-blind hover BEMT reference at the program's quadrature to 0.32 mm; mean of m + r_P P 69.6731 kg against the reference's 69.6676 kg"
 }

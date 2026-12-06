@@ -15,5 +15,5 @@
   ]
  ],
  "control_law": "pinned",
- "_note": "J = 36.0968221 and dJ/dw by SciPy forward sensitivities (control_reference/vdp_ocp_reference.py)"
+ "_note": "J = 36.0968221 and dJ/dw by SciPy forward sensitivities (control_reference/vdp_references.txt)"
 }

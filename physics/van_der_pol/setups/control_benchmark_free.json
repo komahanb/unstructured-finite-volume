@@ -20,5 +20,5 @@
  "velocity_floor_law": "none",
  "design_iterations": 200,
  "design_tolerance": 1e-08,
- "_note": "CasADi direct_single_shooting without its floor of x1: J* = 2.9330069 by SciPy (control_reference)"
+ "_note": "CasADi direct_single_shooting without its floor of x1: J* = 2.9330069 by SciPy (control_reference/vdp_references.txt)"
 }

@@ -22,6 +22,6 @@
  "floor_weight": 100.0,
  "design_iterations": 200,
  "design_tolerance": 1e-08,
- "_note": "the smooth floor of q_t = x1 over the whole march (mean-based KS, weight 100), at most zero, beside -1 <= w_k <= 1; J* = 3.6221596 in 157 iterates from w = 0 with the exact hessian (BFGS stalls at 200 iterates, J = 7.80); least q_t -0.2738; independent reference control_reference/vdp_floor_reference.py, J* = 3.6221433 (SLSQP, Simpson on RK4 M = 80). CasADi bounds x1 at the 20 edges alone, so this is not CasADi's number",
+ "_note": "the smooth floor of q_t = x1 over the whole march (mean-based KS, weight 100), at most zero, beside -1 <= w_k <= 1; J* = 3.6221596 in 157 iterates from w = 0 with the exact hessian (BFGS stalls at 200 iterates, J = 7.80); least q_t -0.2738; independent reference control_reference/vdp_references.txt, J* = 3.6221433 (SLSQP, Simpson on RK4 M = 80). CasADi bounds x1 at the 20 edges alone, so this is not CasADi's number",
  "hessian": "exact"
 }

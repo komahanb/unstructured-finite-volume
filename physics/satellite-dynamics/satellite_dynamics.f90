@@ -211,7 +211,7 @@
 ! joule costs, times the circular speed of the orbit's semi-major axis),
 ! and the bound's 2.8e-4 (the impulse falls by 8.5e-5 N s per mN of a
 ! higher limit). An independent integration of the centre of mass
-! (burn_reference/burn_timing.py: J2, the drag of one fitted area, the
+! (SciPy's DOP853 with J2, the drag of one fitted area, the
 ! thrust along the program's attitude) gives 0.9416379 N s, 376.655 s,
 ! the middle 2996.382 s and 0.950481. Begun at 4 mN, the iteration moves
 ! slowly along the split of the impulse between thrust and length, which

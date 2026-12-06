@@ -343,12 +343,40 @@
 ! -1.64e-9; at 11 instants and order one the tangent less the adjoint
 ! is 1.8e-15 and the adjoint less the difference -2.4e-9.
 !
+! (j) Trim. The rotor's trim chooses its controls so that the airframe
+! meets targets for its monitored quantities. Here nu is the control
+! and the window mean of u the monitored quantity. Keep the motion and
+! its data of (a), and free nu as in (d). Add the trim law
+!
+!      r_trim = (integral of u over [0, T]) / T - target,
+!
+! a residual on the design {nu}, paired with lambda_trim. Its
+! stationarity in nu, with the motion's adjoint, determines the nu
+! whose window mean meets the target. The target is the fifth command
+! line value, with default 0.5.
+!
+! (k) Trim over a union. Restate the oscillator on a second manifold,
+! nu shared, and join the two. The trim law is one functional over the
+! union of the manifolds: a piece on each, (integral of u) / (3 T) -
+! target on the first and (2 / (3 T)) (integral of u_2) on the second,
+! united, so that the law is their sum. The motions are one, so nu is
+! that of (j).
+!
+! (l) Windows of time. The integral of u over a window [a, b] of the
+! march alone, integral(u, over, from=a, to=b), on the solution of
+! (j): each step within it by its family's rule, a step an end cuts by
+! the rule's interpolant over the part within. Over the whole march it
+! is the integral without a window, value and derivative along nu; at
+! ends on instants it is the same with the ends one rounding unit
+! either side; and two windows that meet inside a step sum to the
+! whole.
+!
 ! The program prints the Lagrangian of (b) and (c) before solving it:
 ! J and each law paired with its multiplier, each equation as a
 ! formula, then the whole as a tree. It then prints tree(M_bar),
 ! showing the march over the blocks and the minimizer of a block.
-! The command line sets the instant count, u_0, u_t_0 and expansion
-! order, with defaults 11, 2, 0 and 1.
+! The command line sets the instant count, u_0, u_t_0, expansion order
+! and trim target, with defaults 11, 2, 0, 1 and 0.5.
 !
 ! The figures in the past tense were recorded with the implicit
 ! midpoint rule as dirk(2) and Crouzeix's tableaus as dirk(3) and
@@ -366,10 +394,10 @@ program van_der_pol
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, &
+  use operation_field       , only : continuous_field, discrete_field, integral, united, union_at, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*), equidistribution
+       &                             operator(*), equidistribution, joined_lagrangian
   use operation_family      , only : family, dirk, bdf, adams, chain, blend, DISSIPATION
   use view_residual         , only : formula, tree
   use operation_newton      , only : newton
@@ -397,11 +425,28 @@ program van_der_pol
   integer                     :: k, side
   real(dp), parameter         :: delta = 1.0e-4_dp
   real(dp)                    :: J_moved(-1:1), dJ_adjoint
+  real(dp)                    :: trim_target
+  type(continuous_field)      :: window_sum, lambda_trim
+  type(continuous_residual)   :: r_trim
+  type(discrete_field)        :: window_bar, lambda_trim_bar
+  type(continuous_manifold)   :: second
+  type(discrete_manifold)     :: second_bar
+  type(continuous_field)      :: t_2, nu_2, u_2, lambda_omega_2, lambda_ic_2, lambda_union, lambda_union_2, &
+       &                         window_sum_2, pieces(2)
+  type(continuous_residual)   :: r_omega_2, r_ic_2, r_union, r_union_2
+  type(continuous_lagrangian) :: L_2
+  type(discrete_lagrangian)   :: L_join
+  type(discrete_field)        :: estimates(2), solutions(2), window_bar_2, union_bar
+  type(discrete_minimizer)    :: M_join
+  type(continuous_field)      :: windowed
+  type(discrete_field)        :: windowed_bar, unwindowed_bar
+  real(dp)                    :: a, b, edges(2, 4), halves(2)
 
   num_instants = nint(argument(1, 11.0_dp))
   u_0          = argument(2, 2.0_dp)
   u_t_0        = argument(3, 0.0_dp)
   order        = nint(argument(4, 1.0_dp))
+  trim_target  = argument(5, 0.5_dp)
 
   ! We need the motion over time and its dependence on nu. Define
   ! that domain first, then its coordinates and the unknown u.
@@ -640,6 +685,114 @@ program van_der_pol
   print '(a, es24.16)', 'central difference       = ', (J_moved(1) - J_moved(-1)) / (2.0_dp * delta)
   print '(a, es12.2)',  'adjoint less the difference  ', dJ_adjoint - (J_moved(1) - J_moved(-1)) / (2.0_dp * delta)
 
+  !===================================================================!
+  ! (j) TRIM. Keep the motion and its data, free nu as the control, and
+  ! pin the window mean of u to the target. The trim law is a residual
+  ! on the design, paired with lambda_trim; its stationarity in nu
+  ! determines the control that meets the target.
+  !===================================================================!
+
+  window_sum  = integral(u, over=manifold % time())
+  r_trim      = continuous_residual(manifold % design(), [integral(u, over=manifold) / T_final - trim_target])
+  lambda_trim = r_trim % multiplier('lambda_trim')
+  L     = lambda_omega*r_omega + lambda_ic*r_ic + lambda_trim*r_trim
+  L_bar = discrete_image(L)
+  call L_bar % minimize(estimate, solution, by=M_bar)
+
+  nu_bar          = solution % fields(['nu'])
+  window_bar      = window_sum % at(solution)
+  lambda_trim_bar = solution % fields(['lambda_trim'])
+  print '(a)', '(j) trim: L = lambda_omega . r_omega + lambda_ic . r_ic + lambda_trim . r_trim, nu free'
+  print '(a, es24.16)', 'target window mean of u = ', trim_target
+  print '(a, es24.16)', 'nu found                = ', nu_bar % value(1, 1)
+  print '(a, es24.16)', 'window mean at nu found = ', window_bar % value(1, 1) / T_final
+  print '(a, es24.16)', 'lambda_trim             = ', lambda_trim_bar % value(1, 1)
+
+  !===================================================================!
+  ! (k) TRIM OVER A UNION. Restate the oscillator of (j) on a second
+  ! manifold of its own, nu shared, and join the two. The trim law is
+  ! one functional over the union of the manifolds, the sum of a piece
+  ! on each, of the weights 1/3 and 2/3:
+  !
+  !      (integral of u over the first) / (3 T) - target
+  !        + (2 / (3 T)) (integral of u_2 over the second) = 0.
+  !
+  ! The motions are one, so nu is that of (j); a union that read one
+  ! piece alone, or one piece twice, would weigh the mean by 1/3 or
+  ! 2/3 and find another nu.
+  !===================================================================!
+
+  second         = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', nu_0))
+  t_2            = second % coordinate('t')
+  nu_2           = second % coordinate('nu')
+  u_2            = second % unknown('u_2', [t_2, nu_2])
+  r_omega_2      = continuous_residual(second, [u_2 % derivative([t_2, t_2]) &
+       &                               - nu_2*(1.0_dp - u_2*u_2)*u_2 % derivative([t_2]) + u_2])
+  r_ic_2         = continuous_residual(second % boundary(t_2, 0.0_dp), [u_2 - u_0, u_2 % derivative([t_2]) - u_t_0])
+  lambda_omega_2 = r_omega_2 % multiplier('lambda_omega_2', [t_2, nu_2])
+  lambda_ic_2    = r_ic_2 % multiplier('lambda_ic_2', [nu_2])
+
+  pieces(1)      = integral(u, over=manifold) / (3.0_dp * T_final) - trim_target
+  pieces(2)      = (2.0_dp / (3.0_dp * T_final)) * integral(u_2, over=second)
+  pieces         = united(pieces)
+  r_union        = continuous_residual(manifold % design(), [pieces(1)])
+  r_union_2      = continuous_residual(second % design(), [pieces(2)])
+  lambda_union   = r_union % multiplier('lambda_union')
+  lambda_union_2 = r_union_2 % multiplier('lambda_union_2')
+
+  L   = lambda_omega*r_omega + lambda_ic*r_ic + lambda_union*r_union
+  L_2 = lambda_omega_2*r_omega_2 + lambda_ic_2*r_ic_2 + lambda_union_2*r_union_2
+  second_bar = second % discretize(time=points(num_instants), design=expansion(order=order))
+  L_join     = joined_lagrangian([discrete_image(L), discrete_image(L_2, on=second_bar)])
+  rest          = continuous_field(second, [u_0])
+  estimates     = [estimate, rest % discretize(second_bar)]
+  M_join = discrete_minimizer(L_join, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+  call L_join % minimize(estimates, solutions, by=M_join)
+
+  window_sum_2 = integral(u_2, over=second % time())
+  nu_bar       = solutions(1) % fields(['nu'])
+  window_bar   = window_sum % at(solutions(1))
+  window_bar_2 = window_sum_2 % at(solutions(2))
+  union_bar    = union_at(pieces, solutions)
+  print '(a)', '(k) trim over a union: the law the sum of a piece on each of two manifolds, nu shared'
+  print '(a, es24.16)', 'nu found                = ', nu_bar % value(1, 1)
+  print '(a, es24.16)', 'window means, weighed   = ', (window_bar % value(1, 1) + 2.0_dp * window_bar_2 % value(1, 1)) &
+       &                                             / (3.0_dp * T_final)
+  print '(a, es24.16)', 'the union at nu found   = ', union_bar % value(1, 1)
+
+  !===================================================================!
+  ! (l) WINDOWS OF TIME. The integral of u over a window of the march
+  ! of (j) alone, against the integral without a window, at ends on
+  ! instants and a rounding unit either side, and two windows meeting
+  ! inside a step against the whole.
+  !===================================================================!
+
+  print '(a)', '(l) windows of time: integral(u, over, from=a, to=b) on the solution of (j)'
+  unwindowed_bar = window_sum % at(solution)
+  windowed       = integral(u, over=manifold, from=0.0_dp, to=T_final)
+  windowed_bar   = windowed % at(solution)
+  print '(a, 2es24.16)', 'whole, no window, d/dnu = ', unwindowed_bar % value(1, 1), unwindowed_bar % value(1, 2)
+  print '(a, 2es24.16)', 'whole, window, d/dnu    = ', windowed_bar % value(1, 1), windowed_bar % value(1, 2)
+  a = manifold_bar % instant(4)
+  b = manifold_bar % instant(num_instants - 3)
+  edges = reshape([a, b, nearest(a, -1.0_dp), nearest(b, 1.0_dp), nearest(a, 1.0_dp), nearest(b, -1.0_dp), &
+       &           nearest(a, -1.0_dp), nearest(b, -1.0_dp)], [2, 4])
+  do k = 1, 4
+     windowed     = integral(u, over=manifold, from=edges(1, k), to=edges(2, k))
+     windowed_bar = windowed % at(solution)
+     print '(a, i0, a, 2es24.16)', 'ends on instants, ', k, '      = ', windowed_bar % value(1, 1), windowed_bar % value(1, 2)
+  end do
+  ! two windows meeting at the middle of a step
+  a = (manifold_bar % instant(5) + manifold_bar % instant(6)) / 2.0_dp
+  windowed     = integral(u, over=manifold, from=0.0_dp, to=a)
+  windowed_bar = windowed % at(solution)
+  halves(1)    = windowed_bar % value(1, 1)
+  windowed     = integral(u, over=manifold, from=a, to=T_final)
+  windowed_bar = windowed % at(solution)
+  halves(2)    = windowed_bar % value(1, 1)
+  print '(a, 2es24.16)', 'cut inside a step, two  = ', halves
+  print '(a, es24.16)',  'their sum less the whole  ', sum(halves) - unwindowed_bar % value(1, 1)
+
 contains
 
   ! Represent L on manifold_bar by dirk(2) over three instants and the
@@ -690,16 +843,21 @@ contains
     energy_at = J_found % value(1, 1)
   end function energy_at
 
-  ! Represent L on manifold_bar without changing its statement.
+  ! Represent L on manifold_bar, or on the manifold given, without
+  ! changing its statement.
   ! The chain dirk(2), bdf(2), adams(2) has one block per instant and
   ! uses earlier instants as history. Along nu the law derivatives
   ! are exact. If supplied, placement determines the instants.
-  function discrete_image(L, placement) result(L_bar)
+  function discrete_image(L, placement, on) result(L_bar)
     type(continuous_lagrangian), intent(in) :: L
     type(equidistribution)   , intent(in), optional :: placement
+    type(discrete_manifold)  , intent(in), optional :: on
     type(discrete_lagrangian) :: L_bar
+    type(discrete_manifold) :: image
     integer :: k
-    L_bar = L % discretize(manifold_bar, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
+    image = manifold_bar
+    if (present(on)) image = on
+    L_bar = L % discretize(image, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
          &                                           (adams(2), k = 8, num_instants)], from=[(k, k = 1, num_instants)]), &
          &                 placement=placement)
   end function discrete_image

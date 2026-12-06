@@ -431,7 +431,8 @@ contains
     character(len=*)      , intent(in) :: unknowns(:), designs(:)
     type(expression_view)              :: view
 
-    character(len=32) :: weight
+    character(len=32) :: weight, from, to
+    character(len=:), allocatable :: window
     integer           :: c
 
     view = expression_view(f % component(1), unknowns, designs)
@@ -443,12 +444,24 @@ contains
             & expression_view(f % integrand(1), unknowns, designs))
     end if
     if (.not. f % is_integral()) return
+    ! over a window of time, its ends
+    window = ''
+    if (f % windowed) then
+       write(from, '(g0.6)') f % window_from
+       write(to, '(g0.6)') f % window_to
+       window = ' from t = ' // trim(adjustl(from)) // ' to ' // trim(adjustl(to))
+    end if
     if (f % weight > 0.0_dp) then
        write(weight, '(g0.6)') f % weight
        view = expression_view('smooth maximum of weight ' // trim(adjustl(weight)) // ' over the ' // &
-            & part_name(f % integrated_part) // ' of', view)
+            & part_name(f % integrated_part) // window // ' of', view)
     else
-       view = expression_view('integral over the ' // part_name(f % integrated_part) // ' of', view)
+       view = expression_view('integral over the ' // part_name(f % integrated_part) // window // ' of', view)
+    end if
+    ! a functional's constant term, after its integral
+    if (f % constant_term /= 0.0_dp) then
+       write(weight, '(g0.6)') f % constant_term
+       view = view + expression_view(trim(adjustl(weight)))
     end if
 
   end function field_view

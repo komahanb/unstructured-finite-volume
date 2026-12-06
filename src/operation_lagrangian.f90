@@ -499,6 +499,10 @@ module operation_lagrangian
      type(stated_term)              , allocatable :: representation(:)
      type(continuous_field)         , allocatable :: objective
      logical                                      :: with_adjoint = .false.
+     ! the march of a design iteration with no objective and its
+     ! hessian by the expansion: forward alone, the reverse sweep's
+     ! source being zero (design_iteration)
+     logical                                      :: forward_alone = .false.
      ! two images divide a checkpointed reverse sweep: image 2 solves
      ! the segments again, image 1 forms their multipliers; every
      ! image then owns every expansion
@@ -1729,17 +1733,18 @@ contains
        ! an inequality on the design factor is a function of the design
        ! coordinates alone, or a functional of the state over the whole
        ! manifold, an integral or a smooth maximum; an equality on the
-       ! design that reads the state is a functional of the state over the
-       ! whole manifold in each of its equations, of no union
+       ! design that reads the state is an integral of the state over the
+       ! whole manifold in each of its equations, or a piece of the union
+       ! of such integrals over the parts of a join, their sum
        if (image % condition(j) % constrains_design()) then
           do i = 1, size(image % condition(j) % equation)
              associate (equation => image % condition(j) % equation(i))
                form = equation % graph(1)
                if (.not. image % condition(j) % inequality .and. (.not. equation % is_integral() .or. &
-                    & equation % declaration % declared())) then
-                  error stop 'operation_lagrangian: an equality on the design reads the state through functionals &
-                       &over the whole manifold in each of its equations, none a piece of a union, or pins design &
-                       &coordinates in each'
+                    & equation % weight > 0.0_dp)) then
+                  error stop 'operation_lagrangian: an equality on the design reads the state through integrals &
+                       &over the whole manifold in each of its equations, or the union of such integrals, or pins &
+                       &design coordinates in each'
                end if
                if (equation % is_integral()) then
                   if (equation % integrated_part /= WHOLE .or. &
@@ -1758,6 +1763,14 @@ contains
        ! the k-th unit vector
        else if (image % condition(j) % manifold % is_design_factor()) then
           do i = 1, size(image % condition(j) % equation)
+             ! a law of the state or of a coordinate is no pin: it is a
+             ! functional, the integral over the manifold
+             form = image % condition(j) % equation(i) % graph(1)
+             if (form % reads_state() .or. form % num_position_coordinates() > 0) then
+                error stop 'operation_lagrangian: an equality on the design that reads the state or a coordinate &
+                     &is a functional over the whole manifold: an integral, a sum of integrals over it, and &
+                     &numbers times, plus or minus them'
+             end if
              call design_condition(image % condition(j) % equation(i), points % expansion % values(), given, slope)
              if (abs(given) > 1.0e-12_dp * max(1.0_dp, maxval(abs(points % expansion % values())))) then
                 error stop 'operation_lagrangian: an equality on the design is a design coordinate minus &
@@ -2834,9 +2847,10 @@ contains
        call this % zero_at_design(estimate, solution, checkpoint, snapshots, converged=converged, by=by)
        return
     end if
-    if (.not. (allocated(this % objective) .and. this % with_adjoint)) then
+    if (.not. (this % with_adjoint .and. (allocated(this % objective) .or. this % constrained_design()))) then
        error stop 'operation_lagrangian: a design coordinate that no pin fixes is free, and is found where &
-            &dJ/ds = 0, which requires an objective and the equations paired with their multiplier'
+            &dJ/ds = 0, which requires an objective or a law on the design, and the equations paired with &
+            &their multiplier'
     end if
     iterate(1) = this
     ! the estimate in an array of its own: a constructor passed straight
@@ -4621,10 +4635,13 @@ contains
 
     class(stated_term), intent(in) :: this
 
+    integer :: i
+
     constrains_design = this % inequality
     if (constrains_design .or. .not. allocated(this % equation)) return
     if (size(this % equation) == 0) return
-    constrains_design = this % manifold % is_design_factor() .and. this % equation(1) % is_integral()
+    constrains_design = this % manifold % is_design_factor() .and. &
+         & any([(this % equation(i) % is_integral(), i = 1, size(this % equation))])
 
   end function constrains_design
 
@@ -4729,7 +4746,7 @@ contains
     real(dp)              :: reduction, radius, theta, relative, objective_tolerance, complementarity, least_mu
     real(dp)              :: law_tolerance
     integer               :: n, j, k, i, p, iteration, quartering, most, penalty_rule, refusal_rule, start_rule
-    logical               :: with_accepted, refused, quasi, solvable, met
+    logical               :: with_accepted, refused, quasi, solvable, met, forward_alone
     character(len=700)    :: message
 
     ! the stop of the design, the discrete minimizer's or the defaults of
@@ -4793,8 +4810,9 @@ contains
          end if
        end associate
     end do
-    if (.not. any([(allocated(members(i) % one % objective), i = 1, size(members))])) then
-       error stop 'operation_lagrangian: Lagrangians on one design have an objective, one at least'
+    if (.not. any([(allocated(members(i) % one % objective) .or. members(i) % one % constrained_design(), &
+         & i = 1, size(members))])) then
+       error stop 'operation_lagrangian: Lagrangians on one design have an objective, one at least, or a law on the design'
     end if
 
     ! the hessian of the model: the expansion's of order one along each
@@ -4809,6 +4827,17 @@ contains
                &expansion of order one along each design coordinate, or, of order zero, its BFGS update'
        end if
     end do
+    ! with no objective and the hessian by the expansion, the march goes
+    ! forward alone: the law's jacobian A is the expansion's, and the
+    ! reverse sweep's source, dJ/dq + mu dc/dq, is zero, for dJ/dq is
+    ! and the multipliers mu of the laws are too, A^T mu = -H s - dJ/ds
+    ! with H = sum of mu_k times c_k's hessian zero from the start
+    forward_alone = .not. quasi .and. .not. any([(allocated(members(i) % one % objective), i = 1, size(members))])
+    do i = 1, size(members)
+       members(i) % one % forward_alone = forward_alone
+    end do
+    if (forward_alone .and. verbosity >= 1) print '(a)', '(design) no objective: each march forward alone, its &
+         &reverse sweep of no source'
     n = members(1) % one % points % expansion % num_designs()
     allocate(gradient(n), hessian(n, n), quasi_hessian(n, n), own(n, size(members)), source=0.0_dp)
     ! the coordinates a pin of any member fixes, pins(j) the number of
@@ -4864,7 +4893,10 @@ contains
              cq = [cq, ck]
              aq = reshape([transpose(aq), transpose(ak)], [size(cq), n], order=[2, 1])
              ! each member's gradient of J: the Lagrangian's less the
-             ! functionals' times the multipliers the reverse sweep read
+             ! functionals' times the multipliers the reverse sweep read;
+             ! forward alone, zero, and no term of the hessian
+             own(:, i) = 0.0_dp
+             if (forward_alone) cycle
              own(:, i) = -kappa(:, 0, p)
              if (.not. quasi) then
                 do j = 1, n
@@ -4880,7 +4912,7 @@ contains
        if (verbosity >= 1 .and. (size(of_state) > 0 .or. quasi)) &
             & print '(a, i0, a, es24.16, a, *(es24.16))', 'design iterate ', iteration, '  J = ', objective, &
             & '  c = ', c
-       if (any(of_state) .and. .not. quasi) then
+       if (any(of_state) .and. .not. (quasi .or. forward_alone)) then
           do i = 1, size(members)
              own(:, i) = own(:, i) - matmul(weight(first(i):first(i + 1) - 1), shared_a(first(i):first(i + 1) - 1, :))
           end do
@@ -5154,6 +5186,8 @@ contains
          call iterates(k) % zero_at_design(estimates(entered(k)), solutions(entered(k)), checkpoint, snapshots, &
               & one_kappa, by=by)
       end if
+      ! forward alone, no multipliers of the design
+      if (.not. allocated(one_kappa)) return
       allocate(kappa(size(one_kappa, 1), 0:ubound(one_kappa, 2), 1))
       kappa(:, :, 1) = one_kappa
 
@@ -5182,9 +5216,9 @@ contains
     end function objective_of
 
     !-----------------------------------------------------------------!
-    ! Forms the inequalities of the iteration from the members' own, cq
-    ! and aq: each its own, or the union of the pieces of one, of the
-    ! weight rho(g), c_g = U(c_q) and A_g the sum of shared_a over the
+    ! Forms the laws of the iteration from the members' own, cq and aq:
+    ! each its own, or the union of the pieces of one, the sum of
+    ! integrals or the smooth maximum of the weight rho(g), c_g = U(c_q) and A_g the sum of shared_a over the
     ! pieces, shared_a(q, :) = pi_q A_q, the share of each piece in the
     ! union's gradient. By BFGS a piece's gradient is its own reverse
     ! sweep's, in which the shares are applied, and shared_a is it.
@@ -5200,7 +5234,7 @@ contains
       shared_a = aq
       do g = 1, size(rho)
          pieces = pack([(q, q = 1, size(cq))], group == g)
-         if (.not. rho(g) > 0.0_dp) then
+         if (.not. rho(g) > 0.0_dp .and. size(pieces) == 1) then
             c(g)    = cq(pieces(1))
             a(g, :) = aq(pieces(1), :)
             cycle
@@ -5222,9 +5256,10 @@ contains
 
     !-----------------------------------------------------------------!
     ! Groups the members' inequalities into the iteration's: group(q)
-    ! the inequality the q-th is, its own or the union of the smooth
-    ! maxima of its declaration (united), rho(g) the weight of the g-th
-    ! where it is a union, zero where it is an inequality of its own
+    ! the law the q-th is, its own or the union of the functionals of
+    ! its declaration (united), rho(g) the weight of the g-th where it
+    ! is a union of smooth maxima, zero where it is a union of integrals
+    ! or a law of its own
     !-----------------------------------------------------------------!
 
     subroutine grouped()
@@ -5392,14 +5427,21 @@ contains
              multiplier = lambda(pin(p))
           end if
           if (.not. this % condition(j) % paired) cycle
-          ! the i-th column of the multiplier's name
+          ! the i-th column of the multiplier's name; of a march forward
+          ! alone, which forms no multipliers, a column of its own after
+          ! the state's, of no slot in the jet
           do column = first, size(solution % name)
              if (trim(solution % name(column)) == trim(this % condition(j) % multiplier % name)) exit
           end do
+          if (column > size(solution % name)) then
+             solution % name  = [character(len=32) :: solution % name, this % condition(j) % multiplier % name]
+             solution % value = reshape([solution % value, spread(0.0_dp, 1, size(solution % value, 1))], &
+                  & [size(solution % value, 1), column])
+          end if
           first = column + 1
           solution % value(:, column) = multiplier
           if (allocated(solution % jet) .and. allocated(solution % slot)) then
-             solution % jet(solution % slot(column), :, 1) = multiplier
+             if (column <= size(solution % slot)) solution % jet(solution % slot(column), :, 1) = multiplier
           end if
        end do
     end do
@@ -6026,7 +6068,8 @@ contains
          & real(tock - tick, dp) / real(rate, dp), ' s; resident memory ', resident_kilobytes() / 1024, ' MB'
 
     ! each part's multipliers of the design, the instants' pins' after
-    ! them left
+    ! them left; forward alone, none
+    if (.not. this % equation_pairing()) return
     select type (state)
     type is (joined_state)
        do p = 1, size(state % part)
@@ -7649,7 +7692,9 @@ contains
   end function field_width
 
   !===================================================================!
-  ! Returns whether the equations are paired with their multiplier
+  ! Returns whether the equations are paired with their multiplier and
+  ! the march sweeps back for the multipliers: not where the march is
+  ! forward alone (design_iteration)
   !===================================================================!
 
   recursive logical function pairing_of_equations(this)
@@ -7660,7 +7705,7 @@ contains
        pairing_of_equations = this % parts(1) % equation_pairing()
        return
     end if
-    pairing_of_equations = this % with_adjoint
+    pairing_of_equations = this % with_adjoint .and. .not. this % forward_alone
 
   end function pairing_of_equations
 
@@ -8301,8 +8346,8 @@ contains
   end subroutine joined_adjoint_begun
 
   !===================================================================!
-  ! Sets the share of each piece of a union of smooth maxima over the
-  ! parts of a join (united) in the state of its part: the pieces are
+  ! Sets the share of each piece of a union, of integrals or of smooth
+  ! maxima, over the parts of a join (united) in the state of its part: the pieces are
   ! the parts' objectives and the functionals their inequalities state
   ! that share one declaration, each evaluated on the solution of its
   ! part, and their union's differential is the sum of the pieces'
@@ -8802,7 +8847,7 @@ contains
     type(discrete_field), intent(inout) :: whole
 
     logical, allocatable :: stored(:), valued(:)
-    integer              :: p, n, first
+    integer              :: p, n, first, group
 
     if (any([(allocated(solutions(p) % node_instant), p = 1, size(solutions))])) then
        error stop 'operation_lagrangian: a partition is solved at instants no pin moves'
@@ -8859,6 +8904,27 @@ contains
        end associate
        first = first + n
     end do
+    ! the steps' shares, of every part that keeps them: their nodes
+    ! after the parts' before, their groups after theirs
+    if (all([(allocated(solutions(p) % step_node), p = 1, size(solutions))])) then
+       allocate(whole % step_node(0), whole % step_group(0), whole % step_measure(0), whole % step_from(0), &
+            & whole % step_to(0), whole % step_volume(0), whole % step_staged(0))
+       first = 0
+       group = 0
+       do p = 1, size(solutions)
+          associate (part => solutions(p))
+            whole % step_node    = [whole % step_node, part % step_node + first]
+            whole % step_group   = [whole % step_group, part % step_group + group]
+            whole % step_measure = [whole % step_measure, part % step_measure]
+            whole % step_from    = [whole % step_from, part % step_from]
+            whole % step_to      = [whole % step_to, part % step_to]
+            whole % step_volume  = [whole % step_volume, part % step_volume]
+            whole % step_staged  = [whole % step_staged, part % step_staged]
+            first = first + size(part % node_weight)
+            group = group + maxval([0, part % step_group])
+          end associate
+       end do
+    end if
 
   end subroutine nodes_joined
 
@@ -9106,6 +9172,7 @@ contains
     real(dp), allocatable               :: position(:), motion(:,:), column_values(:), measure(:), rate(:,:)
     integer                             :: stride, ncells, ninst, npts, nb, b, first, last, depth, n, smax, k, c, j, l
     integer                             :: nnodes, nn, nf, b1, b2, klo, khi, offset, d, o, order, node, a, m
+    integer                             :: shares
     logical                             :: staged, moving, pinned
     real(dp)                            :: h
 
@@ -9173,6 +9240,10 @@ contains
     end if
     if (allocated(solution % node_weight_derivative)) deallocate(solution % node_weight_derivative)
     if (allocated(solution % node_instant)) deallocate(solution % node_instant, solution % node_instant_weight)
+    if (allocated(solution % step_node)) then
+       deallocate(solution % step_node, solution % step_group, solution % step_measure, solution % step_from, &
+            & solution % step_to, solution % step_volume, solution % step_staged)
+    end if
     allocate(solution % node_jet(stride, nnodes, this % points % expansion % num_columns()), source=0.0_dp)
     allocate(solution % node_weight(nnodes), source=0.0_dp)
     ! the instants pinned: each node's weight differentiated in the
@@ -9217,6 +9288,13 @@ contains
     end if
 
     nn = (khi - lb % instant + 1) * ncells
+    ! each step's share of each node's weight, recorded for the functionals
+    ! over a window of time
+    shares = 0
+    allocate(solution % step_node(max(1, nnodes)), solution % step_group(max(1, nnodes)), &
+         & solution % step_measure(max(1, nnodes)), solution % step_from(max(1, nnodes)), &
+         & solution % step_to(max(1, nnodes)), solution % step_volume(max(1, nnodes)), &
+         & solution % step_staged(max(1, nnodes)))
     do b = b1, b2
        call this % block_extent(b, first, last, depth)
        n      = last - first + 1
@@ -9236,6 +9314,7 @@ contains
                   stage_node(step_end(l), stage_of(l), c) = nn + offset
                   solution % node_image(nn)   = cell_owner(c)
                   solution % node_weight(nn)  = measure(l) * cell_volume(c)
+                  call share_recorded(nn, measure(l) * cell_volume(c), step_end(l), c, .true.)
                   ! the weight is linear in its step: one derivative
                   if (moving) solution % node_weight_derivative(nn, :) = rate(:, l) * cell_volume(c)
                   ! in the instants the step joins, plus and minus the
@@ -9258,6 +9337,7 @@ contains
                do c = 1, ncells
                   node = this % points % point_of(weighed(l), c) - offset
                   solution % node_weight(node) = solution % node_weight(node) + measure(l) * cell_volume(c)
+                  call share_recorded(node, measure(l) * cell_volume(c), step_end(l), c, .false.)
                   if (moving) solution % node_weight_derivative(node, :) = solution % node_weight_derivative(node, :) &
                        & + rate(:, l) * cell_volume(c)
                   if (present(step_term)) step_term(this % points % point_of(step_end(l), c)) = &
@@ -9304,8 +9384,52 @@ contains
          end if
        end associate
     end do
+    solution % step_node    = solution % step_node(1:shares)
+    solution % step_group   = solution % step_group(1:shares)
+    solution % step_measure = solution % step_measure(1:shares)
+    solution % step_from    = solution % step_from(1:shares)
+    solution % step_to      = solution % step_to(1:shares)
+    solution % step_volume  = solution % step_volume(1:shares)
+    solution % step_staged  = solution % step_staged(1:shares)
 
   contains
+
+    !-----------------------------------------------------------------!
+    ! Keeps the share of a step of a node's weight: the step into the
+    ! instant given, at cell c, from its instant behind to it, its
+    ! group the step and the cell numbered from the first instant of
+    ! the nodes; the arrays doubled where full
+    !-----------------------------------------------------------------!
+
+    subroutine share_recorded(node, weight, into, c, by_stages)
+
+      integer , intent(in) :: node, into, c
+      real(dp), intent(in) :: weight
+      logical , intent(in) :: by_stages
+
+      real(dp), allocatable :: behind(:), ahead(:)
+
+      if (shares == size(solution % step_node)) then
+         solution % step_node    = [solution % step_node, solution % step_node]
+         solution % step_group   = [solution % step_group, solution % step_group]
+         solution % step_measure = [solution % step_measure, solution % step_measure]
+         solution % step_from    = [solution % step_from, solution % step_from]
+         solution % step_to      = [solution % step_to, solution % step_to]
+         solution % step_volume  = [solution % step_volume, solution % step_volume]
+         solution % step_staged  = [solution % step_staged, solution % step_staged]
+      end if
+      shares = shares + 1
+      solution % step_node(shares)    = node
+      solution % step_group(shares)   = (into - lb % instant) * ncells + c
+      solution % step_measure(shares) = weight
+      behind = this % points % position(this % points % point_of(into - 1, c))
+      ahead  = this % points % position(this % points % point_of(into, c))
+      solution % step_from(shares)    = behind(1)
+      solution % step_to(shares)      = ahead(1)
+      solution % step_volume(shares)  = cell_volume(c)
+      solution % step_staged(shares)  = by_stages
+
+    end subroutine share_recorded
 
     !-----------------------------------------------------------------!
     ! Returns the cell's volume, one without a region
@@ -10286,8 +10410,8 @@ contains
   !                                             zero on the design
   !                                             alone
   !
-  ! Where a functional is a piece of a union of smooth maxima over the
-  ! parts of a join (united), its differential is the piece's times its
+  ! Where a functional is a piece of a union over the parts of a join
+  ! (united), of integrals or of smooth maxima, its differential is the piece's times its
   ! share, objective_share, or functional_share(:, m) of the m-th
   ! inequality, in every column (shared).
   !===================================================================!

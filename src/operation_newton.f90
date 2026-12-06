@@ -283,6 +283,12 @@ module operation_newton
      ! within each block alone 3.2 s with it or without, 163 steps
      ! against 194
      logical :: chord_halving = .true.
+     ! With the chord method across blocks, the expansions of a march
+     ! along the design solved against the factors of the chord's
+     ! jacobian, refined by the exact jacobian's products to the
+     ! tolerance, in place of factors of their own
+     ! (operation_minimization, chord_substituted)
+     logical :: chord_tangents = .false.
 
      ! The minimizer of each step's linear system
      class(minimizer), allocatable :: inner
@@ -947,17 +953,19 @@ contains
   ! Creates a newton over its inner minimizer, to the tolerance, by the
   ! chord method where chord, its jacobian formed again after a step
   ! that does not halve the residual where chord_halving, and across
-  ! the blocks of a march where chord_across_blocks, both by default;
+  ! the blocks of a march where chord_across_blocks, both by default,
+  ! and the expansions along the design against the chord's factors
+  ! where chord_tangents;
   ! its tolerance balanced, measured
   ! against the residual begun at and the scale of the residual's terms
   ! together, neither the start alone nor the residual alone
   !===================================================================!
 
-  function newton_of(inner, tolerance, chord, chord_across_blocks, chord_halving) result(this)
+  function newton_of(inner, tolerance, chord, chord_across_blocks, chord_halving, chord_tangents) result(this)
 
     class(minimizer), intent(in)           :: inner
     real(dp)        , intent(in), optional :: tolerance
-    logical         , intent(in), optional :: chord, chord_across_blocks, chord_halving
+    logical         , intent(in), optional :: chord, chord_across_blocks, chord_halving, chord_tangents
     type(newton)                           :: this
 
     allocate(this % inner, source=inner)
@@ -966,6 +974,7 @@ contains
     if (present(chord))               this % chord               = chord
     if (present(chord_across_blocks)) this % chord_across_blocks = chord_across_blocks
     if (present(chord_halving))       this % chord_halving       = chord_halving
+    if (present(chord_tangents))      this % chord_tangents      = chord_tangents
 
   end function newton_of
 

@@ -736,8 +736,10 @@ contains
     character(len=:)  , allocatable :: label
     integer           , allocatable :: order(:), columns(:,:)
     real(dp)          , allocatable :: rhs(:), x(:)
-    logical                         :: met
+    logical                         :: met, chorded, refined
     real(dp)                        :: tolerance
+    integer                         :: solves
+    integer                         :: tick, tock, rate
     real(dp), allocatable           :: reference(:)
     type(coarse_space)              :: space
     type(monitor)     , allocatable :: monitors(:)
@@ -843,11 +845,22 @@ contains
        if (size(columns, 2) == 0) cycle
        part = this % block_exchange(data, blk)
        call this % factorised(data, blk, part, .false., system, tolerance)
+       ! against the chord's factors where the block's newton states it
+       ! and shares them with the whole
+       chorded = chord_factors_shared(preceding, part)
        do j = 1, size(columns, 2)
-          if (verbosity >= 1) print '(a,i0,a,i0)', 'expansion ', columns(1, j), ' along the design, order ', &
-               & columns(2, j)
+          call system_clock(tick, rate)
           call data % expansion_right_side(blk, columns(1, j), columns(2, j), march, rhs)
-          call substituted(system, part, rhs, tolerance, x)
+          ! against the chord's factors, or, where they stall short of
+          ! the tolerance, against the exact jacobian's own
+          refined = .false.
+          if (chorded) call chord_substituted(system, preceding, part, rhs, tolerance, x, solves, refined)
+          if (.not. refined) call substituted(system, part, rhs, tolerance, x, solves)
+          call system_clock(tock)
+          if (verbosity >= 1) print '(a,i0,a,i0,a,i0,a,a,f9.3,a)', 'expansion ', columns(1, j), &
+               & ' along the design, order ', columns(2, j), ': ', solves, ' solves', &
+               & trim(merge(' against the chord''s factors', ' against its own factors    ', refined)), &
+               & real(tock - tick, dp) / real(rate, dp), ' s'
           call data % written(blk, x, columns(3, j), march)
        end do
     end do
@@ -1666,12 +1679,13 @@ contains
   !                                                or |r| stops falling
   !===================================================================!
 
-  subroutine substituted(system, part, rhs, tolerance, x)
+  subroutine substituted(system, part, rhs, tolerance, x, solves)
 
-    class(minimizer)     , intent(inout) :: system
-    type(exchange)       , intent(in)    :: part
-    real(dp)             , intent(in)    :: rhs(:), tolerance
-    real(dp), allocatable, intent(out)   :: x(:)
+    class(minimizer)     , intent(inout)         :: system
+    type(exchange)       , intent(in)            :: part
+    real(dp)             , intent(in)            :: rhs(:), tolerance
+    real(dp), allocatable, intent(out)           :: x(:)
+    integer              , intent(out), optional :: solves
 
     type(solve_result)    :: outcome
     real(dp), allocatable :: b(:), r(:), dx(:), local(:)
@@ -1697,9 +1711,92 @@ contains
        imbalance = system % norm(r)
        if (imbalance >= previous) exit
     end do
+    if (present(solves)) solves = it - 1
     x = part % assembled(local)
 
   end subroutine substituted
+
+  !===================================================================!
+  ! Returns whether the solver of the block, preceding, shares the
+  ! chord's factors for the expansions along the design: a chord
+  ! newton across blocks with chord_tangents, the part the whole
+  !===================================================================!
+
+  logical function chord_factors_shared(preceding, part)
+
+    class(minimizer), allocatable, intent(in) :: preceding
+    type(exchange)               , intent(in) :: part
+
+    chord_factors_shared = .false.
+    if (.not. allocated(preceding) .or. .not. part % identity) return
+    select type (preceding)
+    type is (newton)
+       chord_factors_shared = preceding % chord .and. preceding % chord_across_blocks .and. preceding % chord_tangents .and. &
+            & allocated(preceding % inner)
+    end select
+
+  end function chord_factors_shared
+
+  !===================================================================!
+  ! Returns the solution x of the system stated, J x = rhs, refined
+  ! against the factors of the chord's jacobian J_c that the block's
+  ! newton has formed, x <- x + dx with J_c dx = rhs - J x, J x the exact
+  ! jacobian's product, until the imbalance is below the tolerance
+  ! relative to the first, met, or stops falling short of it, not met:
+  ! the exact solution to the tolerance, as substituted's, with no
+  ! factors of J formed. The refinement contracts as the chord's steps
+  ! contract the block.
+  !
+  !      x = 0,  r = rhs - J x
+  !      J_c dx = r,  x <- x + dx,  r = rhs - J x  until |r| <= tol |r_0|
+  !                                                or |r| stops falling
+  !===================================================================!
+
+  subroutine chord_substituted(system, chord, part, rhs, tolerance, x, solves, met)
+
+    class(minimizer)             , intent(inout) :: system
+    class(minimizer), allocatable, intent(inout) :: chord
+    type(exchange)               , intent(in)    :: part
+    real(dp)                     , intent(in)    :: rhs(:), tolerance
+    real(dp), allocatable        , intent(out)   :: x(:)
+    integer                      , intent(out)   :: solves
+    logical                      , intent(out)   :: met
+
+    type(solve_result)    :: outcome
+    real(dp), allocatable :: b(:), r(:), dx(:), local(:)
+    real(dp)              :: achieved, initial, imbalance, previous
+    integer               :: it
+
+    b = part % restriction(rhs)
+    allocate(local(size(b)), dx(size(b)), source=0.0_dp)
+    call system % imbalance(b, local, r)
+    initial   = system % norm(r)
+    imbalance = initial
+    select type (chord)
+    type is (newton)
+       do it = 1, system % max_iterations
+          if (imbalance <= tolerance * initial) exit
+          dx = 0.0_dp
+          call chord % inner % solve(r, dx, achieved)
+          outcome = chord % inner % result()
+          if (outcome % failed()) then
+             error stop 'operation_minimization: an expansion was not solved against the chord''s factors: ' // &
+                  & outcome % description()
+          end if
+          local = local + dx
+          previous = imbalance
+          call system % imbalance(b, local, r)
+          imbalance = system % norm(r)
+          if (imbalance >= previous) exit
+       end do
+    class default
+       error stop 'operation_minimization: the chord''s factors are a newton''s'
+    end select
+    solves = it - 1
+    met    = imbalance <= tolerance * initial
+    x = part % assembled(local)
+
+  end subroutine chord_substituted
 
   !===================================================================!
   ! Returns the solution x of J x = rhs, transposed for the adjoint, by

@@ -233,6 +233,24 @@ module operation_field
      ! The weight of a smooth maximum over the factor; zero for an
      ! integral
      real(dp)                      :: weight = 0.0_dp
+     ! Of a functional, an integral that leaves a number on the design:
+     ! the constant added to the integral, so that sums of functionals
+     ! over one factor, and numbers times, plus or minus them, stay
+     ! functionals
+     !
+     !      x (integral of f + c) + y = integral of (x f) + (x c + y)
+     real(dp)                      :: constant_term = 0.0_dp
+     ! Of a functional over a window of time: the integral over the
+     ! times from window_from to window_to alone, the steps of the march
+     ! within them weighed by their rules, a step an end cuts by its
+     ! rule's interpolant over the part within, so that the functional
+     ! moves continuously with the ends, wherever they fall
+     !
+     !      integral of f from a to b = sum over the steps within of h w_j f_j
+     !                                  + the cut step's h int_cut l_j f_j
+     logical                       :: windowed    = .false.
+     real(dp)                      :: window_from = 0.0_dp
+     real(dp)                      :: window_to   = 0.0_dp
      ! A field of time with an integral over the region, on a manifold
      ! of time and space: its value the component plus the integral
      ! over the region of the integrand, the sum of a field and of
@@ -402,7 +420,8 @@ module operation_field
   ! stage of a staged family's steps with the tableau's weight.
   !
   !      node_jet(:, n, c + 1)   the jet at node n, in column c
-  !      node_weight(n)          its weight
+  !      node_weight(n)          its weight, the sum of its steps'
+  !                              shares
   !      node_position(:, n)     its position
   !      node_face_weight(n)     its weight within the face of its
   !                              instant: zero for a stage, and for an
@@ -435,6 +454,15 @@ module operation_field
      ! along space its basis forms at the quadrature points
      type(expression)       , allocatable :: node_rule
      real(dp)               , allocatable :: node_weight(:)
+     ! the steps' shares of the nodes' weights, for a functional over a
+     ! window of time: share i adds step_measure(i) to the weight of
+     ! node step_node(i), from the step over the times step_from(i) to
+     ! step_to(i) at a cell of volume step_volume(i), the step and cell
+     ! numbered step_group(i), at a stage of the step where
+     ! step_staged(i)
+     integer                , allocatable :: step_node(:), step_group(:)
+     real(dp)               , allocatable :: step_measure(:), step_from(:), step_to(:), step_volume(:)
+     logical                , allocatable :: step_staged(:)
      ! where an expansion moves the instants: the derivative of each
      ! node's weight in each column above zero,
      ! node_weight_derivative(n, c) of the column c's order along its
@@ -755,14 +783,20 @@ contains
   !===================================================================!
   ! Returns the integral of a field over a factor of its manifold: the
   ! field, marked with the factor's identity, its part and its parent.
-  ! The discrete residual sums it over the points of that factor.
+  ! The discrete residual sums it over the points of that factor. With
+  ! from and to, the integral over the window of time between them
+  ! alone, each step of the march within it by its rule and a step an
+  ! end cuts by its rule's interpolant over the part within (windowed).
+  !
+  !      integral(f, over=omega, from=a, to=b) = int_a^b f dt
   !===================================================================!
 
-  function integral(f, over) result(this)
+  function integral(f, over, from, to) result(this)
 
-    type(continuous_field)   , intent(in) :: f
-    class(continuous_support), intent(in) :: over
-    type(continuous_field)                :: this
+    type(continuous_field)   , intent(in)           :: f
+    class(continuous_support), intent(in)           :: over
+    real(dp)                 , intent(in), optional :: from, to
+    type(continuous_field)                          :: this
 
     this = f
     this % declaration       = undeclared()
@@ -770,6 +804,18 @@ contains
     this % integrated_part   = over % part
     this % integrated_parent = over % parent
     this % integrated_time   = over % face_value
+    if (present(from) .neqv. present(to)) then
+       error stop 'operation_field: a window of time is given by both its ends, from and to'
+    end if
+    if (present(from)) then
+       if (.not. to > from) error stop 'operation_field: a window of time runs from an earlier time to a later'
+       if (over % part == TIME_FACE .or. over % part == SPACE_FACTOR) then
+          error stop 'operation_field: a window of time is of an integral over a manifold of time'
+       end if
+       this % windowed    = .true.
+       this % window_from = from
+       this % window_to   = to
+    end if
 
   end function integral
 
@@ -808,9 +854,14 @@ contains
   end function maximum
 
   !===================================================================!
-  ! Returns smooth maxima of the weight rho as the pieces of their
-  ! union, each the smooth maximum J_p over a factor of a manifold of
-  ! its own:
+  ! Returns functionals as the pieces of their union, each J_p over a
+  ! factor of a manifold of its own. Of integrals, the integral over
+  ! the union of the factors, the sum of the pieces:
+  !
+  !      U = J_1 + ... + J_P,
+  !
+  ! each piece with its constant term. Of smooth maxima of the weight
+  ! rho,
   !
   !      U = log( (exp(rho J_1) + ... + exp(rho J_P)) / P ) / rho,
   !
@@ -818,9 +869,9 @@ contains
   ! one measure and the pieces of one count of components, and the
   ! mean of the pieces' means otherwise. The pieces share one
   ! declaration, which no other field has, so that a join reads them as
-  ! one functional: the objective of its parts, or one inequality of
-  ! them. Invalid input: no piece, a field that is not a smooth
-  ! maximum, or pieces of different weights.
+  ! one functional: the objective of its parts, or one law of them.
+  ! Invalid input: no piece, a field that is no functional, integrals
+  ! and smooth maxima together, or smooth maxima of different weights.
   !===================================================================!
 
   function united(pieces) result(these)
@@ -834,8 +885,11 @@ contains
     if (size(pieces) == 0) error stop 'operation_field: a union has a piece at least'
     declaration = next_token()
     do p = 1, size(pieces)
-       if (.not. pieces(p) % weight > 0.0_dp) then
-          error stop 'operation_field: the pieces of a union are smooth maxima'
+       if (.not. is_functional(pieces(p))) then
+          error stop 'operation_field: the pieces of a union are functionals, integrals or smooth maxima'
+       end if
+       if ((pieces(p) % weight > 0.0_dp) .neqv. (pieces(1) % weight > 0.0_dp)) then
+          error stop 'operation_field: the pieces of a union are integrals alone, or smooth maxima alone'
        end if
        if (pieces(p) % weight /= pieces(1) % weight) then
           error stop 'operation_field: the pieces of a union are smooth maxima of one weight'
@@ -847,6 +901,12 @@ contains
   end function united
 
   !===================================================================!
+  ! Returns the union of integrals, of the weight zero, from the values
+  ! of its pieces: their sum in every column, each piece's share one
+  ! and of no derivative along the expansion,
+  !
+  !      U = J_1 + ... + J_P,   pi_p = 1,   pi_p' = 0.
+  !
   ! Returns the union of smooth maxima of the weight rho from the
   ! values of its pieces, value(p, 1 + c) the piece p's in the column c
   ! of the expansion, of order one, and the share of each piece in the
@@ -872,9 +932,15 @@ contains
     real(dp)              :: m
     integer               :: c
 
+    allocate(union(size(value, 2)), share(size(value, 1), size(value, 2)))
+    if (.not. weight > 0.0_dp) then
+       union       = sum(value, dim=1)
+       share       = 0.0_dp
+       share(:, 1) = 1.0_dp
+       return
+    end if
     m = maxval(value(:, 1))
     e = exp(weight * (value(:, 1) - m))
-    allocate(union(size(value, 2)), share(size(value, 1), size(value, 2)))
     share(:, 1) = e / sum(e)
     union(1)    = m + log(sum(e) / real(size(value, 1), dp)) / weight
     do c = 2, size(value, 2)
@@ -885,7 +951,7 @@ contains
   end subroutine union_shares
 
   !===================================================================!
-  ! Returns the union of smooth maxima on the solutions of their
+  ! Returns the union of functionals on the solutions of their
   ! manifolds, each piece evaluated on the solution of its own: a field
   ! of the design factor, of one point and one component per column of
   ! the expansion, as at returns a functional. Invalid input: no piece,
@@ -905,7 +971,7 @@ contains
 
     if (size(pieces) == 0) error stop 'operation_field: a union has a piece at least'
     do p = 1, size(pieces)
-       if (.not. (pieces(p) % weight > 0.0_dp .and. pieces(p) % declaration % declared())) then
+       if (.not. (is_functional(pieces(p)) .and. pieces(p) % declaration % declared())) then
           error stop 'operation_field: the pieces evaluated are the pieces of one union'
        end if
        if (.not. pieces(p) % declaration % matches(pieces(1) % declaration)) then
@@ -964,6 +1030,8 @@ contains
     else
        call functional_over(this, solution, total, gradient, partial)
     end if
+    ! the constant term, of no derivative along the design
+    total(1) = total(1) + this % constant_term
     allocate(names(size(total)))
     names(1) = ''
     if (allocated(this % name)) names(1) = this % name
@@ -1270,7 +1338,7 @@ contains
     type(expression_view)               :: view
     type(expression)                    :: integrand
     type(expression), allocatable       :: steps(:)
-    real(dp), allocatable               :: sums(:)
+    real(dp), allocatable               :: sums(:), window(:)
 
     if (.not. this % is_integral()) then
        error stop 'operation_field: a functional is the integral of a field over its manifold'
@@ -1288,6 +1356,10 @@ contains
     end if
     ! a solution retained over checkpoints: the objective's value,
     ! summed by its residual segment by segment; no other functional
+    if (allocated(solution % objective_value) .and. this % windowed) then
+       error stop 'operation_field: a solution retained over checkpoints integrates its objective over the whole &
+            &march, not over a window of time'
+    end if
     if (allocated(solution % objective_value)) then
        view = expression_view(integrand)
        if (view % formula() /= solution % objective_formula) then
@@ -1311,6 +1383,22 @@ contains
     ! support's expansion; over the points with their measure
     ! otherwise
     over_nodes = allocated(solution % node_weight)
+    ! over a window of time: each node's weight within it, of a march
+    ! whose instants and points stay
+    if (this % windowed) then
+       if (.not. over_nodes) then
+          error stop 'operation_field: a functional over a window of time is integrated over the nodes of a march'
+       end if
+       if (present(density) .or. present(density_jet)) then
+          error stop 'operation_field: a functional over a window of time gives no density at the nodes'
+       end if
+       if (allocated(solution % node_weight_derivative) .or. allocated(solution % node_instant) .or. &
+            & allocated(solution % node_weight_rate)) then
+          error stop 'operation_field: a functional over a window of time is of a march whose instants and points &
+               &do not move'
+       end if
+       window = windowed_weights(solution, this % window_from, this % window_to)
+    end if
     if (over_nodes) then
        stride   = size(solution % node_jet, 1)
        nnodes   = size(solution % node_weight)
@@ -1371,6 +1459,10 @@ contains
     ! argument in each cell, and the derivative of that sum
     steps = integrand % design_step_arguments()
     if (size(steps) > 0) then
+       if (this % windowed) then
+          error stop 'operation_field: a step that reads the design is integrated over the whole manifold, not &
+               &over a window of time'
+       end if
        call cut_sum()
        return
     end if
@@ -1379,6 +1471,7 @@ contains
        if (over_nodes) then
           if (solution % node_image(p) /= this_image()) cycle
           measure  = solution % node_weight(p)
+          if (this % windowed) measure = window(p)
           position = solution % node_position(:, p)
           if (this % integrated_part == TIME_FACE) measure = face_weight(solution, p, this % integrated_time)
        else
@@ -1836,7 +1929,7 @@ contains
 
     type(continuous_field) :: shifted
     type(expression)       :: summed, g
-    real(dp), allocatable  :: q(:), w(:), values(:), gd(:), position(:)
+    real(dp), allocatable  :: q(:), w(:), values(:), gd(:), position(:), window(:)
     integer , allocatable  :: slot(:)
     real(dp)               :: value, measure, volume, reduced(1)
     integer                :: i, p, k, nnodes
@@ -1860,6 +1953,13 @@ contains
     else
        nnodes = size(solution % jet, 2)
     end if
+    ! over a window of time, the largest within it and its measure
+    if (this % windowed) then
+       if (.not. over_nodes) then
+          error stop 'operation_field: a smooth maximum over a window of time is over the nodes of a march'
+       end if
+       window = windowed_weights(solution, this % window_from, this % window_to)
+    end if
     values = solution % on % expansion % values()
     m      = -huge(1.0_dp)
     volume = 0.0_dp
@@ -1876,6 +1976,7 @@ contains
           if (over_nodes) then
              if (solution % node_image(p) /= this_image()) cycle
              measure  = solution % node_weight(p)
+             if (this % windowed) measure = window(p)
              position = solution % node_position(:, p)
              if (this % integrated_part == TIME_FACE) measure = face_weight(solution, p, this % integrated_time)
              do k = 0, size(slot) - 1
@@ -1952,6 +2053,15 @@ contains
        to % node_jet      = from % node_jet
        if (allocated(from % node_rule)) to % node_rule = from % node_rule
        to % node_weight   = from % node_weight
+       if (allocated(from % step_node)) then
+          to % step_node    = from % step_node
+          to % step_group   = from % step_group
+          to % step_measure = from % step_measure
+          to % step_from    = from % step_from
+          to % step_to      = from % step_to
+          to % step_volume  = from % step_volume
+          to % step_staged  = from % step_staged
+       end if
        if (allocated(from % node_weight_derivative)) to % node_weight_derivative = from % node_weight_derivative
        if (allocated(from % node_instant)) then
           to % node_instant        = from % node_instant
@@ -1993,6 +2103,142 @@ contains
     end if
 
   end function face_weight
+
+  !===================================================================!
+  ! Returns the weight of every node within the window of time from a
+  ! to b: each step's share of the node's weight where the step lies
+  ! within the window, none where it lies outside, and where an end
+  ! cuts the step, its rule's interpolant integrated over the part
+  ! within, the share of instant j the integral of its Lagrange
+  ! polynomial l_j over the instants the rule weighs, times the cell's
+  ! volume. The shares sum to the node weights over a window of the
+  ! whole march, and move continuously with the ends.
+  !
+  !      the step [t0, t1]   within         h w_j V
+  !                          outside        0
+  !                          cut at a, b    V int_max(a,t0)^min(b,t1) l_j(t) dt
+  !
+  ! A step by stages an end cuts stops the program: its stages have no
+  ! interpolant across the step.
+  !===================================================================!
+
+  function windowed_weights(solution, a, b) result(weights)
+
+    type(discrete_field), intent(in) :: solution
+    real(dp)            , intent(in) :: a, b
+    real(dp), allocatable            :: weights(:)
+
+    integer , allocatable :: first(:), member(:), place(:)
+    logical , allocatable :: cut(:)
+    real(dp), allocatable :: u(:), integral_cut(:), integral_whole(:)
+    real(dp)              :: lo, hi, h, scale
+    integer               :: i, j, g, ng, n
+
+    if (.not. allocated(solution % step_node)) then
+       error stop 'operation_field: a functional over a window of time is integrated on the solution of a march, &
+            &which keeps its steps'' shares of the nodes'' weights'
+    end if
+    allocate(weights(size(solution % node_weight)), source=0.0_dp)
+
+    ! the shares of each step and cell, in order, and which an end cuts
+    ng = maxval([0, solution % step_group])
+    allocate(first(ng + 1), source=0)
+    do i = 1, size(solution % step_node)
+       first(solution % step_group(i) + 1) = first(solution % step_group(i) + 1) + 1
+    end do
+    first(1) = 1
+    do g = 1, ng
+       first(g + 1) = first(g + 1) + first(g)
+    end do
+    allocate(member(size(solution % step_node)), place(ng), cut(ng))
+    place = first(1:ng)
+    cut   = .false.
+    do i = 1, size(solution % step_node)
+       g = solution % step_group(i)
+       member(place(g)) = i
+       place(g) = place(g) + 1
+    end do
+
+    do i = 1, size(solution % step_node)
+       lo = max(a, solution % step_from(i))
+       hi = min(b, solution % step_to(i))
+       if (.not. hi > lo) cycle
+       if (lo == solution % step_from(i) .and. hi == solution % step_to(i)) then
+          weights(solution % step_node(i)) = weights(solution % step_node(i)) + solution % step_measure(i)
+          cycle
+       end if
+       if (solution % step_staged(i)) then
+          error stop 'operation_field: an end of a window of time falls within a step by stages, whose stages have &
+               &no interpolant across the step; put the end at an instant'
+       end if
+       cut(solution % step_group(i)) = .true.
+    end do
+
+    ! each step an end cuts: its rule's interpolant over the part
+    ! within, in the step's own coordinate u = (t - t0) / h
+    do g = 1, ng
+       if (.not. cut(g)) cycle
+       n  = first(g + 1) - first(g)
+       i  = member(first(g))
+       h  = solution % step_to(i) - solution % step_from(i)
+       lo = (max(a, solution % step_from(i)) - solution % step_from(i)) / h
+       hi = (min(b, solution % step_to(i)) - solution % step_from(i)) / h
+       u  = [((solution % node_position(1, solution % step_node(member(j))) - solution % step_from(i)) / h, &
+            & j = first(g), first(g + 1) - 1)]
+       integral_cut   = lagrange_integrals(u, lo, hi)
+       integral_whole = lagrange_integrals(u, 0.0_dp, 1.0_dp)
+       ! the rule interpolatory on the instants it weighs: its shares
+       ! the integrals of their polynomials over the whole step
+       scale = maxval(abs([(solution % step_measure(member(j)), j = first(g), first(g + 1) - 1)]))
+       do j = 1, n
+          i = member(first(g) + j - 1)
+          if (abs(h * solution % step_volume(i) * integral_whole(j) - solution % step_measure(i)) > &
+               & 1.0e-9_dp * scale) then
+             error stop 'operation_field: a window of time cuts a step whose rule is not the interpolant of the &
+                  &instants it weighs; put the end at an instant'
+          end if
+          weights(solution % step_node(i)) = weights(solution % step_node(i)) + &
+               & h * solution % step_volume(i) * integral_cut(j)
+       end do
+    end do
+
+  end function windowed_weights
+
+  !===================================================================!
+  ! Returns the integral from lo to hi of each Lagrange polynomial of
+  ! the nodes u, l_j(u_k) = 1 where k = j and 0 elsewhere: each
+  ! polynomial's coefficients multiplied out, then integrated term by
+  ! term
+  !
+  !      l_j(u) = prod_(k /= j) (u - u_k) / (u_j - u_k)
+  !===================================================================!
+
+  pure function lagrange_integrals(u, lo, hi) result(integrals)
+
+    real(dp), intent(in)  :: u(:), lo, hi
+    real(dp), allocatable :: integrals(:)
+
+    real(dp), allocatable :: c(:)
+    integer               :: j, k, m, n
+
+    n = size(u)
+    allocate(integrals(n), c(0:n - 1))
+    do j = 1, n
+       c    = 0.0_dp
+       c(0) = 1.0_dp
+       m    = 0
+       do k = 1, n
+          if (k == j) cycle
+          ! times (u - u_k) / (u_j - u_k)
+          m = m + 1
+          c(1:m) = c(0:m - 1) - u(k) * c(1:m)
+          c(0)   = -u(k) * c(0)
+          c(0:m) = c(0:m) / (u(j) - u(k))
+       end do
+       integrals(j) = sum([(c(m) * (hi**(m + 1) - lo**(m + 1)) / real(m + 1, dp), m = 0, n - 1)])
+    end do
+
+  end function lagrange_integrals
 
   !===================================================================!
   ! Returns the derivative along time and space of an unknown read
@@ -2505,8 +2751,9 @@ contains
     ! the operator, one order per entry of the multi-index, replaced by
     ! jet components when the law is discretized
     d = this
-    d % index       = [(0, j = 1, size(this % component))]
-    d % declaration = undeclared()
+    d % index         = [(0, j = 1, size(this % component))]
+    d % declaration   = undeclared()
+    d % constant_term = 0.0_dp
     do j = 1, size(this % component)
        do k = 1, size(along)
           d % component(j) = derivative(d % component(j), along(k) % coordinate, 1)
@@ -3388,12 +3635,171 @@ contains
     type(expression)      , intent(in) :: g
     type(continuous_field)             :: this
 
+    call require_no_functional(a, 'a function of the points')
     this % on        = a % on
     this % name      = ''
     this % component = [g]
     this % index     = [0]
 
   end function composed
+
+  !===================================================================!
+  ! Returns whether a field is a functional: an integral that leaves a
+  ! number on the design, over any part of its manifold but the space
+  ! factor, whose integral leaves a field of time (with_integral)
+  !===================================================================!
+
+  pure logical function is_functional(a)
+
+    type(continuous_field), intent(in) :: a
+
+    is_functional = a % is_integral() .and. a % integrated_part /= SPACE_FACTOR
+
+  end function is_functional
+
+  !===================================================================!
+  ! Requires a field that is no functional: a functional enters
+  ! arithmetic affinely, added to functionals over its factor and
+  ! numbers times, plus or minus it, and no other operator takes it
+  !===================================================================!
+
+  subroutine require_no_functional(a, symbol)
+
+    type(continuous_field), intent(in) :: a
+    character(len=*)      , intent(in) :: symbol
+
+    if (is_functional(a)) then
+       error stop 'operation_field: ' // symbol // ' takes no functional; a functional is added to functionals &
+            &over its factor, and numbers times, plus or minus it'
+    end if
+
+  end subroutine require_no_functional
+
+  !===================================================================!
+  ! Returns the functional over the factor of a of the components g:
+  ! its integrand, or for a smooth maximum its fields, of a's factor,
+  ! weight and constant term
+  !===================================================================!
+
+  function functional_of(a, g) result(this)
+
+    type(continuous_field), intent(in) :: a
+    type(expression)      , intent(in) :: g(:)
+    type(continuous_field)             :: this
+
+    integer :: k
+
+    if (a % declaration % declared()) then
+       error stop 'operation_field: a piece of a union takes no arithmetic; form each piece, then unite them'
+    end if
+    this % on                = a % on
+    this % name              = ''
+    this % component         = g
+    this % index             = [(0, k = 1, size(g))]
+    this % integrated_over   = a % integrated_over
+    this % integrated_part   = a % integrated_part
+    this % integrated_parent = a % integrated_parent
+    this % integrated_time   = a % integrated_time
+    this % weight            = a % weight
+    this % constant_term     = a % constant_term
+    this % windowed          = a % windowed
+    this % window_from       = a % window_from
+    this % window_to         = a % window_to
+
+  end function functional_of
+
+  !===================================================================!
+  ! Returns the functional a times x: its integrand and its constant
+  ! term times x. A smooth maximum stops the program: its weight sets
+  ! its sharpness in the units of its fields.
+  !
+  !      x (integral of f + c) = integral of (x f) + x c
+  !===================================================================!
+
+  function scaled_functional(a, x) result(this)
+
+    type(continuous_field), intent(in) :: a
+    real(dp)              , intent(in) :: x
+    type(continuous_field)             :: this
+
+    if (a % weight > 0.0_dp) then
+       error stop 'operation_field: a smooth maximum is shifted by numbers, not scaled; its weight sets its &
+            &sharpness in the units of its fields'
+    end if
+    this = functional_of(a, [x * a % component(1)])
+    this % constant_term = x * a % constant_term
+
+  end function scaled_functional
+
+  !===================================================================!
+  ! Returns the functional a plus x: its constant term plus x; of a
+  ! smooth maximum, each of its fields plus x, which shifts it by x
+  !
+  !      (integral of f + c) + x   = integral of f + (c + x)
+  !      smooth maximum of f + x   = smooth maximum of (f + x)
+  !===================================================================!
+
+  function shifted_functional(a, x) result(this)
+
+    type(continuous_field), intent(in) :: a
+    real(dp)              , intent(in) :: x
+    type(continuous_field)             :: this
+
+    integer :: k
+
+    if (a % weight > 0.0_dp) then
+       this = functional_of(a, [(a % component(k) + x, k = 1, size(a % component))])
+       return
+    end if
+    this = functional_of(a, a % component)
+    this % constant_term = a % constant_term + x
+
+  end function shifted_functional
+
+  !===================================================================!
+  ! Returns the sum, or the difference, of functionals over one factor
+  ! of one manifold: the sum of their integrands and of their constant
+  ! terms. A field of the points, smooth maxima, or functionals over
+  ! different factors stop the program: functionals over several
+  ! manifolds are the pieces of a union.
+  !
+  !      (integral of f + c) + (integral of g + d)
+  !                = integral of (f + g) + (c + d)
+  !===================================================================!
+
+  function summed_functionals(a, b, subtracted) result(this)
+
+    type(continuous_field), intent(in) :: a, b
+    logical               , intent(in) :: subtracted
+    type(continuous_field)             :: this
+
+    if (.not. (is_functional(a) .and. is_functional(b))) then
+       error stop 'operation_field: a functional is added to a functional over its factor or to a number; a &
+            &field of the points is no number on the design'
+    end if
+    if (a % weight > 0.0_dp .or. b % weight > 0.0_dp) then
+       error stop 'operation_field: a smooth maximum is shifted by numbers alone; a sum of smooth maxima is no &
+            &smooth maximum'
+    end if
+    if (.not. (a % integrated_over % matches(b % integrated_over) .and. &
+         & a % integrated_part == b % integrated_part .and. a % integrated_time == b % integrated_time)) then
+       error stop 'operation_field: functionals added are over one factor of one manifold; functionals over &
+            &several are the pieces of a union'
+    end if
+    if ((a % windowed .neqv. b % windowed) .or. a % window_from /= b % window_from .or. &
+         & a % window_to /= b % window_to) then
+       error stop 'operation_field: functionals added are over one window of time; over several, each is a law &
+            &of its own'
+    end if
+    if (subtracted) then
+       this = functional_of(a, [a % component(1) - b % component(1)])
+       this % constant_term = a % constant_term - b % constant_term
+    else
+       this = functional_of(a, [a % component(1) + b % component(1)])
+       this % constant_term = a % constant_term + b % constant_term
+    end if
+
+  end function summed_functionals
 
   !===================================================================!
   ! Returns whether a scalar field has an integral over the region:
@@ -3483,6 +3889,10 @@ contains
     type(expression) :: ta, ia, tb, ib
 
     call require_scalar(a, '+'); call require_scalar(b, '+'); call require_one_manifold(a, b, '+')
+    if (is_functional(a) .or. is_functional(b)) then
+       this = summed_functionals(a, b, subtracted=.false.)
+       return
+    end if
     if (with_integral(a) .or. with_integral(b)) then
        call parts(a, ta, ia); call parts(b, tb, ib)
        this = composed_parts(a, ta + tb, ia + ib)
@@ -3505,6 +3915,10 @@ contains
     type(expression) :: tb, ib
 
     call require_scalar(b, '+')
+    if (is_functional(b)) then
+       this = shifted_functional(b, x)
+       return
+    end if
     if (with_integral(b)) then
        call parts(b, tb, ib)
        this = composed_parts(b, x + tb, ib)
@@ -3525,6 +3939,10 @@ contains
     type(continuous_field)             :: this
 
     call require_scalar(a, '+')
+    if (is_functional(a)) then
+       this = shifted_functional(a, x)
+       return
+    end if
     this = real_plus(x, a)
     if (.not. with_integral(a)) this = composed(a, a % component(1) + x)
 
@@ -3542,6 +3960,10 @@ contains
     type(expression) :: ta, ia, tb, ib
 
     call require_scalar(a, '-'); call require_scalar(b, '-'); call require_one_manifold(a, b, '-')
+    if (is_functional(a) .or. is_functional(b)) then
+       this = summed_functionals(a, b, subtracted=.true.)
+       return
+    end if
     if (with_integral(a) .or. with_integral(b)) then
        call parts(a, ta, ia); call parts(b, tb, ib)
        this = composed_parts(a, ta - tb, ia - ib)
@@ -3564,6 +3986,10 @@ contains
     type(expression) :: tb, ib
 
     call require_scalar(b, '-')
+    if (is_functional(b)) then
+       this = shifted_functional(scaled_functional(b, -1.0_dp), x)
+       return
+    end if
     if (with_integral(b)) then
        call parts(b, tb, ib)
        this = composed_parts(b, x - tb, -ib)
@@ -3586,6 +4012,10 @@ contains
     type(expression) :: ta, ia
 
     call require_scalar(a, '-')
+    if (is_functional(a)) then
+       this = shifted_functional(a, -x)
+       return
+    end if
     if (with_integral(a)) then
        call parts(a, ta, ia)
        this = composed_parts(a, ta - x, ia)
@@ -3607,6 +4037,10 @@ contains
     type(expression) :: ta, ia
 
     call require_scalar(a, '-')
+    if (is_functional(a)) then
+       this = scaled_functional(a, -1.0_dp)
+       return
+    end if
     if (with_integral(a)) then
        call parts(a, ta, ia)
        this = composed_parts(a, -ta, -ia)
@@ -3632,6 +4066,7 @@ contains
     type(expression) :: ta, ia
 
     call require_scalar(a, '*'); call require_scalar(b, '*'); call require_one_manifold(a, b, '*')
+    call require_no_functional(a, 'a product of fields'); call require_no_functional(b, 'a product of fields')
     if (with_integral(a) .and. with_integral(b)) call require_linear(a, '*')
     if (with_integral(a)) then
        call parts(a, ta, ia)
@@ -3659,6 +4094,10 @@ contains
     type(expression) :: tb, ib
 
     call require_scalar(b, '*')
+    if (is_functional(b)) then
+       this = scaled_functional(b, x)
+       return
+    end if
     if (with_integral(b)) then
        call parts(b, tb, ib)
        this = composed_parts(b, x * tb, x * ib)
@@ -3681,6 +4120,10 @@ contains
     type(expression) :: ta, ia
 
     call require_scalar(a, '*')
+    if (is_functional(a)) then
+       this = scaled_functional(a, x)
+       return
+    end if
     if (with_integral(a)) then
        call parts(a, ta, ia)
        this = composed_parts(a, ta * x, ia * x)
@@ -3702,6 +4145,7 @@ contains
     type(expression) :: ta, ia
 
     call require_scalar(a, '/'); call require_scalar(b, '/'); call require_one_manifold(a, b, '/')
+    call require_no_functional(a, 'a quotient of fields'); call require_no_functional(b, 'a quotient of fields')
     call require_linear(b, '/')
     if (with_integral(a)) then
        call parts(a, ta, ia)
@@ -3722,7 +4166,7 @@ contains
     type(continuous_field), intent(in) :: b
     type(continuous_field)             :: this
 
-    call require_scalar(b, '/'); call require_linear(b, '/')
+    call require_scalar(b, '/'); call require_linear(b, '/'); call require_no_functional(b, 'a divisor')
     this = composed(b, x / b % component(1))
 
   end function real_over
@@ -3740,6 +4184,10 @@ contains
     type(expression) :: ta, ia
 
     call require_scalar(a, '/')
+    if (is_functional(a)) then
+       this = scaled_functional(a, 1.0_dp / x)
+       return
+    end if
     if (with_integral(a)) then
        call parts(a, ta, ia)
        this = composed_parts(a, ta / x, ia / x)

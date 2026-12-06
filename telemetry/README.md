@@ -124,6 +124,19 @@ and of `engineering/` use it, and it uses neither: a program compiles
   it was at the page's publication, and its results from the records.
   `rotorcraft_dynamics.html` and `van_der_pol_studies.html` are the
   pages as published.
+- The four simulators, each a program at one tier of its fidelity, are
+  names of their own in the service: `flight_a` and `flight_b` run
+  `flight_dynamics`, `satellite_a` and `satellite_b` run
+  `satellite_dynamics`, the service fixing the entry `bodies` at `one`
+  (A, one rigid body) or `parts` (B, rigid parts on joints) and
+  refusing the other. Their notes, `pages/flight_simulator_a.html` and
+  the three like it, are written by `pages/simulator_notes.py` from
+  `pages/simulator_notes_frame.html`, `pages/simulator_notes_text.py`
+  and the recorded flights in `pages/simulator_flights/`, A and B
+  under the same inputs:
+
+      python3 pages/simulator_notes.py record <build directories, separated by :>
+      SIMULATOR_BUILDS=<build directories, separated by :> python3 pages/simulator_notes.py build
 
 ## The headset
 

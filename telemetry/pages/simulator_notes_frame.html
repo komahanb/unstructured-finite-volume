@@ -1,0 +1,277 @@
+<title>{{TITLE}}</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Manrope:wght@500;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<script>
+  window.MathJax = { tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] }, chtml: { scale: 0.98 } };
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-mml-chtml.js"></script>
+<style>
+  /* One reading column with wide figures. Two semantic hues, used identically in text, figures and tables:
+     blue for tier A (one rigid body), orange for tier B (rigid parts on joints); green for a flight flown here. */
+  :root {
+    --bg: #fbfbfa; --panel: #f1f2f0; --ink: #17181a; --ink-2: #4a4c50; --ink-3: #75777c; --rule: #dcdedb;
+    --tier-a: #2a78d6; --tier-b: #eb6834; --mine: #1baf7a;
+    --good: #2f7d32; --warn: #a86400; --bad: #b3261e; --surface-1: #fcfcfb;
+    --display: "Manrope", "Segoe UI", system-ui, sans-serif;
+    --body: "Newsreader", Georgia, "Times New Roman", serif;
+    --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #151617; --panel: #1e2022; --ink: #eceeed; --ink-2: #c0c3c4; --ink-3: #8f9396; --rule: #33363a;
+      --tier-a: #3987e5; --tier-b: #d95926; --mine: #199e70; --good: #6cc070; --warn: #e0a040; --bad: #ef7a72;
+      --surface-1: #1a1a19; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #151617; --panel: #1e2022; --ink: #eceeed; --ink-2: #c0c3c4; --ink-3: #8f9396; --rule: #33363a;
+    --tier-a: #3987e5; --tier-b: #d95926; --mine: #199e70; --good: #6cc070; --warn: #e0a040; --bad: #ef7a72;
+    --surface-1: #1a1a19; color-scheme: dark;
+  }
+  body {
+    background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 1.12rem; line-height: 1.6;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 2.5rem 4rem;
+  }
+  main { max-width: 44rem; margin: 0 auto; }
+  .wide { max-width: 60rem; width: 100%; margin-inline: auto; }
+  h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.2; letter-spacing: -0.01em; }
+  h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 800; margin: 0.4rem 0 0.8rem; }
+  h2 { font-size: 1.45rem; font-weight: 800; margin: 3rem 0 0.6rem; }
+  h3 { font-size: 1.08rem; font-weight: 700; margin: 1.8rem 0 0.3rem; }
+  p { margin: 0.6rem 0; }
+  .kicker { font-family: var(--display); font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; }
+  .lede { font-size: 1.28rem; color: var(--ink-2); }
+  .ta { color: var(--tier-a); font-weight: 600; }
+  .tb { color: var(--tier-b); font-weight: 600; }
+  .note { font-size: 0.95rem; color: var(--ink-2); }
+  figure { margin: 1.6rem 0; }
+  figcaption { font-size: 0.95rem; color: var(--ink-2); margin-top: 0.5rem; }
+  .finding { border-left: 3px solid var(--ink); padding: 0.2rem 0 0.2rem 1rem; margin: 1.2rem 0; }
+  .finding b { font-family: var(--display); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-family: var(--display); font-weight: 700; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+  td.num { font-family: var(--mono); font-size: 0.86rem; white-space: nowrap; }
+  .pill { display: inline-block; font-family: var(--display); font-size: 0.72rem; font-weight: 700; padding: 0.1rem 0.5rem; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+  .pill.good { color: var(--good); } .pill.warn { color: var(--warn); } .pill.bad { color: var(--bad); }
+  .tree { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.4rem 0; }
+  .clan { background: var(--panel); border-radius: 10px; padding: 1rem 1.1rem; min-width: 0; }
+  .clan h3 { margin: 0 0 0.4rem; }
+  .clan ul { margin: 0.2rem 0 0; padding-left: 1.1rem; }
+  .clan li { margin: 0.25rem 0; }
+  .clan.a { box-shadow: inset 3px 0 0 var(--tier-a); } .clan.b { box-shadow: inset 3px 0 0 var(--tier-b); }
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem 1.6rem; }
+  .charts > div { min-width: 0; }
+  .chart-title { font-family: var(--display); font-size: 0.85rem; font-weight: 700; color: var(--ink-2); margin-bottom: 0.2rem; }
+  .chart { position: relative; width: 100%; }
+  .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .legend { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--display); font-size: 0.8rem; color: var(--ink-2); margin: 0.2rem 0 0.6rem; }
+  .legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface-1); color: var(--ink); border: 1px solid var(--rule); border-radius: 6px; padding: 0.35rem 0.55rem; font-family: var(--mono); font-size: 0.75rem; box-shadow: 0 2px 8px rgba(0,0,0,0.12); white-space: nowrap; z-index: 2; }
+  .pros-cons { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; }
+  .pros-cons > div { min-width: 0; }
+  .pros-cons ul { padding-left: 1.1rem; margin: 0.3rem 0; }
+  .pros-cons li { margin: 0.4rem 0; }
+  .fly { background: var(--panel); border-radius: 10px; padding: 1rem 1.1rem 1.2rem; }
+  .fly .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.8rem 1rem; margin: 0.6rem 0 1rem; }
+  .fly label { display: block; font-family: var(--display); font-size: 0.78rem; font-weight: 700; color: var(--ink-2); }
+  .fly label small { display: block; font-weight: 500; color: var(--ink-3); font-size: 0.72rem; line-height: 1.3; margin-top: 0.1rem; }
+  .fly input, .fly select { width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: 0.85rem; padding: 0.35rem 0.45rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface-1); color: var(--ink); margin-top: 0.25rem; }
+  .fly .triple { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.3rem; }
+  .fly button { font-family: var(--display); font-weight: 700; font-size: 0.9rem; padding: 0.5rem 1.1rem; border-radius: 999px; border: 1px solid var(--ink); background: var(--ink); color: var(--bg); cursor: pointer; }
+  .fly button.quiet { background: none; color: var(--ink); }
+  .fly button:disabled { opacity: 0.45; cursor: default; }
+  .status { font-family: var(--mono); font-size: 0.8rem; color: var(--ink-2); margin-top: 0.7rem; min-height: 1.2em; }
+  details { margin: 0.8rem 0; }
+  summary { cursor: pointer; font-family: var(--display); font-weight: 700; font-size: 0.92rem; }
+  summary:focus-visible, a:focus-visible, button:focus-visible { outline: 2px solid var(--tier-a); outline-offset: 2px; }
+  a { color: var(--tier-a); }
+  hr { border: none; border-top: 1px solid var(--rule); margin: 3rem 0 1rem; }
+  @media (max-width: 640px) {
+    .tree, .pros-cons, .charts { grid-template-columns: 1fr; }
+    body { font-size: 1.05rem; }
+  }
+</style>
+
+<main>
+{{BODY}}
+</main>
+
+<script type="application/json" id="flights">{{FLIGHTS}}</script>
+<script type="application/json" id="declaration">{{DECLARATION}}</script>
+<script>
+{{DERIVE}}
+</script>
+<script>
+(function () {
+  const PROGRAM = {{PROGRAM}}, SERVER = 'Rotorcraft', PANEL = {{PANEL}}, CHARTS = {{CHARTS}};
+  const FLIGHTS = JSON.parse(document.getElementById('flights').textContent);
+  const DECL = JSON.parse(document.getElementById('declaration').textContent);
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) { if (k === 'fill' || k === 'stroke') e.style[k] = a[k]; else e.setAttribute(k, a[k]); } return e; };
+  const byId = id => document.getElementById(id);
+  const fmt = v => { if (!isFinite(v)) return String(v); const a = Math.abs(v); return a !== 0 && (a < 1e-3 || a >= 1e5) ? v.toExponential(3) : (+v.toPrecision(5)).toString(); };
+
+  // a line chart of several series against time, with a crosshair and a tooltip
+  function lineChart(host, series, o) {
+    host.textContent = '';
+    const W = 520, H = 250, L = 64, R = 12, T = 10, B = 38;
+    let xs = [], ys = [];
+    series.forEach(s => { xs = xs.concat(s.x); ys = ys.concat(s.y.filter(isFinite)); });
+    if (!ys.length) return;
+    let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    if (o.zero) { y0 = Math.min(y0, 0); y1 = Math.max(y1, 0); }
+    if (y1 - y0 < 1e-300) { y0 -= 1; y1 += 1; }
+    const pad = 0.06 * (y1 - y0); y0 -= pad; y1 += pad;
+    // ticks at round numbers: a step of 1, 2 or 5 times a power of ten
+    const nice = span => { const p = Math.pow(10, Math.floor(Math.log10(span / 4))), r = span / 4 / p; return (r < 1.5 ? 1 : r < 3.5 ? 2 : r < 7.5 ? 5 : 10) * p; };
+    const ystep = nice(y1 - y0), xstep = nice(x1 - x0);
+    const tick = (v, step) => { const d = Math.max(0, -Math.floor(Math.log10(step))); const a = Math.abs(step); return a < 1e-3 || a >= 1e5 ? v.toExponential(1) : v.toFixed(d); };
+    const X = v => L + (v - x0) / (x1 - x0 || 1) * (W - L - R), Y = v => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': o.label });
+    for (let v = Math.ceil(y0 / ystep) * ystep; v <= y1 + 1e-9 * ystep; v += ystep) {
+      svg.appendChild(el('line', { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: 'var(--rule)', 'stroke-width': 1 }));
+      const t = el('text', { x: L - 6, y: Y(v) + 4, 'text-anchor': 'end', fill: 'var(--ink-3)', 'font-size': 11, 'font-family': 'JetBrains Mono, monospace' });
+      t.textContent = tick(Math.abs(v) < 1e-12 * ystep ? 0 : v, ystep); svg.appendChild(t);
+    }
+    for (let v = Math.ceil(x0 / xstep) * xstep; v <= x1 + 1e-9 * xstep; v += xstep) {
+      const t = el('text', { x: X(v), y: H - B + 16, 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': 11, 'font-family': 'JetBrains Mono, monospace' });
+      t.textContent = tick(v, xstep); svg.appendChild(t);
+    }
+    const xl = el('text', { x: (L + W - R) / 2, y: H - 4, 'text-anchor': 'middle', fill: 'var(--ink-2)', 'font-size': 12, 'font-family': 'Manrope, sans-serif' });
+    xl.textContent = o.xlabel || 'time (s)'; svg.appendChild(xl);
+    series.forEach(s => {
+      let d = '', pen = false;
+      s.x.forEach((xv, i) => { const yv = s.y[i]; if (!isFinite(yv)) { pen = false; return; } d += (pen ? 'L' : 'M') + X(xv).toFixed(1) + ' ' + Y(yv).toFixed(1); pen = true; });
+      svg.appendChild(el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-dasharray': s.dash || 'none' }));
+    });
+    const cross = el('line', { x1: 0, x2: 0, y1: T, y2: H - B, stroke: 'var(--ink-3)', 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden' });
+    svg.appendChild(cross);
+    const hit = el('rect', { x: L, y: T, width: W - L - R, height: H - T - B, fill: 'transparent' });
+    svg.appendChild(hit);
+    host.appendChild(svg);
+    const tip = document.createElement('div'); tip.className = 'tip'; tip.hidden = true; host.appendChild(tip);
+    const near = (arr, v) => { let lo = 0, hi = arr.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (arr[m] < v) lo = m; else hi = m; } return Math.abs(arr[lo] - v) < Math.abs(arr[hi] - v) ? lo : hi; };
+    function show(evt) {
+      const r = svg.getBoundingClientRect();
+      const xv = x0 + ((evt.clientX - r.left) * W / r.width - L) / (W - L - R) * (x1 - x0);
+      cross.setAttribute('x1', X(xv)); cross.setAttribute('x2', X(xv)); cross.setAttribute('visibility', 'visible');
+      tip.textContent = '';
+      const head = document.createElement('div'); head.textContent = 't = ' + fmt(xv) + ' s'; tip.appendChild(head);
+      series.forEach(s => { const i = near(s.x, xv); const d = document.createElement('div'); d.textContent = s.label + ': ' + fmt(s.y[i]) + (o.unit ? ' ' + o.unit : ''); tip.appendChild(d); });
+      tip.hidden = false;
+      const px = (X(xv) / W) * r.width, tw = tip.offsetWidth;
+      tip.style.left = Math.min(Math.max(0, px + 12), r.width - tw) + 'px'; tip.style.top = '6px';
+    }
+    hit.addEventListener('pointermove', show);
+    hit.addEventListener('pointerleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
+  }
+
+  function legend(host, series) {
+    host.textContent = '';
+    series.forEach(s => { const sp = document.createElement('span'); const i = document.createElement('i'); i.style.background = s.color; sp.appendChild(i); sp.appendChild(document.createTextNode(s.label)); host.appendChild(sp); });
+  }
+
+  // the charts of a group: each chart a quantity of every flight shown
+  function draw(group, flights) {
+    const spec = CHARTS[group] && CHARTS[group].charts; if (!spec) return;
+    const lg = byId('legend-' + group); if (lg) legend(lg, flights);
+    spec.forEach((c, k) => {
+      const host = byId(`chart-${group}-${k}`); if (!host) return;
+      const series = [];
+      flights.forEach(f => { (f.data[c.key] ? [c.key] : []).forEach(q => series.push({ label: f.label, color: f.color, dash: f.dash, x: f.data.t, y: f.data[q] })); });
+      lineChart(host, series, { label: c.title, unit: c.unit, zero: c.zero });
+    });
+  }
+  const shown = {};
+  Object.keys(CHARTS).forEach(group => {
+    shown[group] = (FLIGHTS[group] || []).map(f => f.data ? f : { ...f, data: window.SIM_DERIVED(f.raw) });
+    draw(group, shown[group]);
+  });
+
+  // ------------------------------------------------------------ the panel: fly it through the service
+  const values = {};
+  const entries = Object.fromEntries(DECL.entries.map(e => [e.name, e]));
+  const form = byId('fly-grid');
+  PANEL.forEach(p => {
+    const e = entries[p.name]; if (!e || !form) return;
+    const wrap = document.createElement('div');
+    const lab = document.createElement('label'); lab.textContent = p.label;
+    const sm = document.createElement('small'); sm.textContent = p.help; lab.appendChild(sm);
+    wrap.appendChild(lab);
+    if (e.kind === 'choice') {
+      const s = document.createElement('select'); s.id = 'f-' + e.name;
+      e.choices.forEach(c => { const op = document.createElement('option'); op.value = c; op.textContent = c; if (c === (p.value !== undefined ? p.value : e.default)) op.selected = true; s.appendChild(op); });
+      wrap.appendChild(s);
+    } else if (e.kind === 'points') {
+      const t = document.createElement('div'); t.className = 'triple';
+      (p.value !== undefined ? p.value : e.default)[0].forEach((v, i) => { const inp = document.createElement('input'); inp.type = 'number'; inp.step = 'any'; inp.value = v; inp.id = `f-${e.name}-${i}`; inp.setAttribute('aria-label', p.label + ' ' + (p.parts ? p.parts[i] : i + 1)); t.appendChild(inp); });
+      wrap.appendChild(t);
+    } else {
+      const inp = document.createElement('input'); inp.type = 'number'; inp.step = e.kind === 'integer' ? '1' : 'any'; inp.value = p.value !== undefined ? p.value : e.default; inp.id = 'f-' + e.name; wrap.appendChild(inp);
+    }
+    form.appendChild(wrap);
+  });
+  function setup() {
+    const s = {};
+    PANEL.forEach(p => {
+      const e = entries[p.name]; if (!e) return;
+      if (e.kind === 'choice') s[e.name] = byId('f-' + e.name).value;
+      else if (e.kind === 'points') s[e.name] = [e.default[0].map((v, i) => Number(byId(`f-${e.name}-${i}`).value))];
+      else s[e.name] = Number(byId('f-' + e.name).value);
+    });
+    return s;
+  }
+  const status = t => { const s = byId('fly-status'); if (s) s.textContent = t; };
+  const failure = e => (e && (e.message || e.code)) ? String(e.message || e.code) : 'the service did not respond';
+  let mcp = null, mine = null, timer = null;
+  const call = (tool, input) => mcp.callTool(SERVER, tool, input, { cache: false }).then(r => r.payload);
+  const go = byId('fly-run'), stop = byId('fly-stop');
+  if (go) go.disabled = true;
+  (async () => {
+    for (let k = 0; k < 20 && !(window.claude && window.claude.use); k++) await new Promise(r => setTimeout(r, 250));
+    try { mcp = window.claude && window.claude.use ? await window.claude.use('mcp') : null; } catch (e) { mcp = null; }
+    if (!mcp) { status('This view cannot reach the Rotorcraft connector, so the panel cannot fly. The recorded flights above are drawn from the page itself.'); return; }
+    if (go) go.disabled = false;
+    status('Ready. A flight runs on the machine behind the Rotorcraft connector, one run at a time.');
+  })();
+  function columns(rec) {
+    const inst = rec.instant;
+    if (!Array.isArray(inst)) return inst;
+    const out = {};
+    inst.forEach(r => Object.keys(r).forEach(k => { (out[k] = out[k] || []).push(r[k]); }));
+    return out;
+  }
+  async function follow(id) {
+    clearTimeout(timer);
+    let s;
+    try { s = await call('run_status', { id }); } catch (e) { status('Run ' + id + ': ' + failure(e)); if (go) go.disabled = false; return; }
+    if (s.state === 'running') {
+      status(`Run ${id} is flying: ${s.blocks_done || 0} blocks marched, ${Math.round(s.elapsed_s)} s elapsed.`);
+      timer = setTimeout(() => follow(id), 2000); return;
+    }
+    if (go) go.disabled = false; if (stop) stop.disabled = true;
+    if (s.state !== 'finished') { status(`Run ${id} ${s.state}. ${s.last_line || ''}`); return; }
+    try {
+      const res = await call('run_results', { id, tail: 5 });
+      const rec = res[PROGRAM] && res[PROGRAM].records;
+      if (!rec || !rec.instant) throw { message: 'the run recorded no instants' };
+      const flight = { label: 'flown here, run ' + id, color: 'var(--mine)', data: window.SIM_DERIVED(columns(rec), rec) };
+      Object.keys(CHARTS).forEach(group => { if (CHARTS[group].mine) { shown[group] = shown[group].filter(f => !f.mine).concat([{ ...flight, mine: true }]); draw(group, shown[group]); } });
+      status(`Run ${id} finished in ${Math.round(s.elapsed_s)} s. Its flight is drawn in green in the charts of section ${{MINE_SECTION}}.`);
+    } catch (e) { status(`Run ${id} finished, but its results could not be drawn: ${failure(e)}`); }
+  }
+  if (go) go.addEventListener('click', async () => {
+    go.disabled = true; status('Sending the setup to the service…');
+    try {
+      const s = await call('start_program_run', { program: PROGRAM, setup: setup() });
+      mine = s.id; if (stop) stop.disabled = false; follow(s.id);
+    } catch (e) { go.disabled = false; status('The service refused the run: ' + failure(e)); }
+  });
+  if (stop) stop.addEventListener('click', async () => { if (!mine) return; try { await call('stop_run', { id: mine }); } catch (e) { status(failure(e)); } follow(mine); });
+})();
+</script>

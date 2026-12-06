@@ -358,6 +358,14 @@
 !                   again after a step that does not halve the
 !                   residual (yes), or only where the residual is
 !                   below half its digits (no)
+!      newton_chord_tangents with the chord method across blocks, the
+!                   expansions along the design solved against the
+!                   chord's factors, refined by the exact jacobian's
+!                   products, its own factors where that stalls
+!                   (yes, measured 9% less time for the
+!                   march, the design's step the same to 5e-10), or
+!                   the exact jacobian factorised for them at each
+!                   block (no)
 !      newton_order of Newton's corrections: 1, Newton's method, 2,
 !                   Chebyshev's; above one refused with the chord method
 !      newton_explicit with blocks of revolutions, the jacobian
@@ -849,6 +857,13 @@ program rotorcraft_dynamics
   ! rate of the power in the objective and the tolerance of the design
   logical  :: blade_element, pitch_of_cap, design_converged = .true.
   real(dp) :: pitch, twist, lift_slope, drag_polar(3), thrust_required, power_rate, design_tolerance
+  ! the trim: the setting's pitch and cyclic pitch are the design, and the
+  ! airframe's thrust and its moments about x and y meet their targets,
+  ! each the mean over the window from trim_from to trim_to
+  logical  :: trimming = .false.
+  real(dp) :: trim_thrust, trim_moment_x, trim_moment_y, trim_from, trim_to
+  type(discrete_field) :: trim_found
+  character(len=8), parameter :: trim_controls(3) = [character(len=8) :: 'pitch', 'cyc_cos', 'cyc_sin']
   ! the angle of zero lift of the blade element and the precone of the
   ! blades, in radians
   real(dp) :: zero_lift, precone
@@ -1078,6 +1093,10 @@ program rotorcraft_dynamics
   call setup % declare('newton_chord_across', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'with the &
        &chord method, yes: the jacobian last formed for the first step of the next block, formed again after a &
        &step that does not halve the residual; no: formed at the first step of each block')
+  call setup % declare('newton_chord_tangents', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'with the &
+       &chord method across blocks, yes: the expansions along the design solved against the chord''s factors, &
+       &refined by the exact jacobian''s products to the tolerance; no: each block''s exact jacobian factorised &
+       &for them')
   call setup % declare('newton_chord_halving', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'with the &
        &chord method, yes: the jacobian formed again after a step that does not halve the residual; no: only &
        &where the residual is below half its digits')
@@ -1245,6 +1264,21 @@ program rotorcraft_dynamics
        &linear by momentum theory, and hover''s inflow from which wake rises, in N, and the inflow that places &
        &the vortices'' wake; HART-II''s trimmed 3300', &
        & low=0.0_dp, open_low=.true., applies='inflow=uniform|linear|wake|vortices')
+  call setup % declare('trim', 'aerodynamics', 'no', [character(len=3) :: 'no', 'yes'], 'the trim of the setting: yes &
+       &makes its pitch, cyclic_cosine and cyclic_sine the design, and the airframe''s thrust and its moments about x &
+       &and y meet trim_thrust, trim_moment_x and trim_moment_y, each the mean over the window from trim_from to trim_to; &
+       &it needs aerodynamics = blade_element and inflow = vortices, and no strips or chords designed with it')
+  call setup % declare('trim_thrust', 'aerodynamics', 3300.0_dp, 'the airframe''s thrust the trim meets, in N: minus the &
+       &mean of its force along z over the window; HART-II''s 3300', low=0.0_dp, open_low=.true., applies='trim=yes')
+  call setup % declare('trim_moment_x', 'aerodynamics', 0.0_dp, 'the airframe''s moment about x the trim meets, about the &
+       &hub''s centre at its height, in N m; HART-II''s 20', applies='trim=yes')
+  call setup % declare('trim_moment_y', 'aerodynamics', 0.0_dp, 'the airframe''s moment about y the trim meets, about the &
+       &hub''s centre at its height, in N m; HART-II''s 20', applies='trim=yes')
+  call setup % declare('trim_from', 'aerodynamics', -1.0_dp, 'the start of the window of the trim, in revolutions: a value &
+       &above zero counts from the march''s start, one at or below zero from its end, so -1 is the last revolution', &
+       &applies='trim=yes')
+  call setup % declare('trim_to', 'aerodynamics', 0.0_dp, 'the end of the window of the trim, in revolutions, counted as &
+       &trim_from: 0 is the march''s end', applies='trim=yes')
   call setup % declare('wake_inflow', 'aerodynamics', '0 ' // repeat('0 ', 2 * wake_harmonics + 1), 'the &
        &induced inflow of inflow = wake, $\lambda_i$, down the shaft over $\Omega R$, a row a radius, the radii &
        &ascending: the radius in m, then the mean and the coefficients of $\cos n\psi$ and $\sin n\psi$ for n of &
@@ -1387,6 +1421,12 @@ program rotorcraft_dynamics
   blade_element   = setup % word('aerodynamics') == 'blade_element'
   pitch           = setup % number('pitch')
   cyclic          = (pi / 180.0_dp) * [setup % number('cyclic_cosine'), setup % number('cyclic_sine')]
+  trimming        = setup % word('trim') == 'yes'
+  trim_thrust     = setup % number('trim_thrust')
+  trim_moment_x   = setup % number('trim_moment_x')
+  trim_moment_y   = setup % number('trim_moment_y')
+  trim_from       = setup % number('trim_from')
+  trim_to         = setup % number('trim_to')
   pitch_of_cap    = blade_element .and. setup % word('blade_pitch') == 'cap'
   twist           = setup % number('twist')
   zero_lift       = (pi / 180.0_dp) * setup % number('zero_lift')
@@ -1568,6 +1608,15 @@ program rotorcraft_dynamics
         designs = [designs, (numbered('c', k), k = 1, strips)]
      end if
   end if
+  ! the trim takes the controls as its design: the strips and chords
+  ! stay at their setup values
+  if (trimming) then
+     if (sensitivities .or. optimize) error stop 'rotorcraft_dynamics: a trim is neither a sensitivity nor an &
+          &optimization'
+     if (.not. blade_element .or. .not. vortices) error stop 'rotorcraft_dynamics: the trim needs aerodynamics = &
+          &blade_element and inflow = vortices'
+     designs = trim_controls
+  end if
   ! a sensitivity or an optimization attaches its terms to the pins of
   ! the strips, which a setup without them does not have
   if ((sensitivities .or. optimize) .and. size(designs) == 0) &
@@ -1651,7 +1700,8 @@ program rotorcraft_dynamics
      block_minimizer = newton(elimination(direct), tolerance=setup % number('newton_tolerance'), &
           &                   chord=setup % word('newton_chord') == 'yes', &
           &                   chord_across_blocks=setup % word('newton_chord_across') == 'yes', &
-          &                   chord_halving=setup % word('newton_chord_halving') == 'yes')
+          &                   chord_halving=setup % word('newton_chord_halving') == 'yes', &
+          &                   chord_tangents=setup % word('newton_chord_tangents') == 'yes')
   else
      block_minimizer = newton(gmres(gauss_seidel(1), restart=setup % whole('gmres_restart'), &
           &                         tolerance=setup % number('gmres_tolerance')), &
@@ -1735,6 +1785,10 @@ program rotorcraft_dynamics
         call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), thrusts(:, j), powers(:, j), &
              & loads(:, j), sections(:, j), rises(:, j), solutions(:, j))
      end do
+     if (trimming .and. this_image() == 1) then
+        trim_found = solutions(1, 1) % fields(trim_controls)
+        print '(a, 3es24.16)', 'trim: pitch, cyclic cosine, cyclic sine, in degrees = ', trim_found % value(1, :)
+     end if
   end if
   if (this_image() == 1) call link % close()
   if (this_image() == 1 .and. ring_opened) call ring % close()
@@ -1836,6 +1890,11 @@ contains
     type(continuous_field), allocatable :: extra(:)
     type(continuous_field)      :: x(4), y(4), z(4), h(4), jets(4), level, chord_along(4), pressure
     type(continuous_field)      :: t, motion, lambda, nu, kappa, mu_ks, mu_bounds, mu_smooth, pieces(4)
+    ! the trim: the three means of the airframe over the window of time,
+    ! their law with its multiplier, and the window's ends
+    type(continuous_field)      :: thrust_mean, moment_x_mean, moment_y_mean, mu_trim
+    type(continuous_residual)   :: trim_law
+    real(dp)                    :: window_start, window_end
     type(continuous_field), allocatable :: stresses(:), coordinates_of_design(:), limits(:)
     type(continuous_residual)   :: r, g, b, d, stressed, within, smooth
     type(continuous_residual)   :: residuals(0:5)
@@ -1942,7 +2001,7 @@ contains
     end if
     ! the derivatives by the expansion of order one; to optimize, by the
     ! reverse sweeps alone, the hessian by its BFGS update
-    if (sensitivities .and. .not. optimize) then
+    if ((sensitivities .and. .not. optimize) .or. trimming) then
        along_design = expansion(order=1)
     else
        along_design = expansion(order=0)
@@ -2216,7 +2275,7 @@ contains
              rbar          = (1.0_dp / tip) * radius
              ! the rise of the free stream, the cyclic pitch and the inflow
              ! from hover's over onset revolutions, or none
-             rising = onset > 0.0_dp .and. (advance_ratio > 0.0_dp .or. any(cyclic /= 0.0_dp))
+             rising = onset > 0.0_dp .and. (advance_ratio > 0.0_dp .or. any(cyclic /= 0.0_dp) .or. trimming)
              if (rising) then
                 stream_levels = rise_of(omegas(s) % coordinate('t'), onset * 2.0_dp * pi / speed)
                 stream_rise   = stream_levels(1)
@@ -2677,7 +2736,7 @@ contains
              if (vortices) residuals(j) = residuals(j) + wake_laws(j)
           end if
        end if
-       if (size(designs) > 0) then
+       if (size(designs) > 0 .and. .not. trimming) then
           coordinates_of_design = [(omegas(j) % coordinate(designs(i)), i = 1, size(designs))]
           d = continuous_residual(omegas(j) % design(), [(coordinates_of_design(i) - design_start(i), &
                &                                         i = 1, size(designs))])
@@ -2750,6 +2809,45 @@ contains
                 end if
              else
                 statements(j) = kss(j) + motion_lagrangian + lambda*g + nu*b + kappa*d
+             end if
+          end if
+          lagrangian_stated = .true.
+       else if (trimming .and. .not. marched) then
+          lambda = g % multiplier('lambda')
+          if (j == 0) then
+             ! the window in revolutions, compared there exactly, and in
+             ! time by march_time's own formula
+             window_start = merge(revolutions + trim_from, trim_from, trim_from <= 0.0_dp)
+             window_end   = merge(revolutions + trim_to, trim_to, trim_to <= 0.0_dp)
+             if (window_start < 0.0_dp .or. window_end <= window_start .or. window_end > revolutions) then
+                error stop 'rotorcraft_dynamics: the window of the trim runs from trim_from to trim_to, within the &
+                     &march, to a later time'
+             end if
+             window_start = window_start * 2.0_dp * pi / speed
+             window_end   = window_end * 2.0_dp * pi / speed
+             ! the window means less their targets, functionals of the
+             ! state on the design, each the integral over the window of
+             ! time alone
+             thrust_mean   = integral(-rotor % frame(3), over=omegas(0), from=window_start, to=window_end) &
+                  &        / (window_end - window_start) - trim_thrust
+             moment_x_mean = integral(rotor % frame_moment(1) + height * rotor % frame(2), over=omegas(0), &
+                  &                   from=window_start, to=window_end) / (window_end - window_start) - trim_moment_x
+             moment_y_mean = integral(rotor % frame_moment(2) - height * rotor % frame(1), over=omegas(0), &
+                  &                   from=window_start, to=window_end) / (window_end - window_start) - trim_moment_y
+             trim_law      = continuous_residual(omegas(0) % design(), [thrust_mean, moment_x_mean, moment_y_mean])
+             mu_trim       = trim_law % multiplier('mu_trim')
+             statements(j) = motion_lagrangian + lambda*g + mu_trim*trim_law
+          else
+             nu = b % multiplier('nu')
+             if (aerodynamic(j)) then
+                lambda_air    = air_laws(j) % multiplier('lambda_air')
+                statements(j) = motion_lagrangian + lambda_air*air_laws(j) + lambda*g + nu*b
+                if (vortices) then
+                   lambda_wake   = wake_laws(j) % multiplier('lambda_wake')
+                   statements(j) = statements(j) + lambda_wake*wake_laws(j)
+                end if
+             else
+                statements(j) = motion_lagrangian + lambda*g + nu*b
              end if
           end if
           lagrangian_stated = .true.
@@ -4528,9 +4626,15 @@ contains
     type(continuous_manifold), intent(inout) :: omega
     integer                  , intent(in)    :: k
     type(continuous_field) :: theta, cyclic_pitch, scaled
-    theta = continuous_field(omega, [(pi / 180.0_dp) * pitch])
-    if (all(cyclic == 0.0_dp)) return
-    cyclic_pitch = cyclic(1) * cos(blade_azimuth(omega, k)) + cyclic(2) * sin(blade_azimuth(omega, k))
+    if (trimming) then
+       theta        = (pi / 180.0_dp) * omega % coordinate('pitch')
+       cyclic_pitch = (pi / 180.0_dp) * (omega % coordinate('cyc_cos') * cos(blade_azimuth(omega, k)) &
+            &         + omega % coordinate('cyc_sin') * sin(blade_azimuth(omega, k)))
+    else
+       theta = continuous_field(omega, [(pi / 180.0_dp) * pitch])
+       if (all(cyclic == 0.0_dp)) return
+       cyclic_pitch = cyclic(1) * cos(blade_azimuth(omega, k)) + cyclic(2) * sin(blade_azimuth(omega, k))
+    end if
     if (onset > 0.0_dp) then
        scaled       = (2.2_dp * speed / (onset * 2.0_dp * pi)) * omega % coordinate('t')
        scaled       = scaled * scaled
@@ -4819,6 +4923,17 @@ contains
   ! its neighbours
   real(dp) function design_start(i)
     integer, intent(in) :: i
+    if (trimming) then
+       select case (i)
+       case (1)
+          design_start = pitch
+       case (2)
+          design_start = (180.0_dp / pi) * cyclic(1)
+       case default
+          design_start = (180.0_dp / pi) * cyclic(2)
+       end select
+       return
+    end if
     if (i <= thickness_designs) then
        design_start = thickness(1 + mod(i - 1, strips))
     else

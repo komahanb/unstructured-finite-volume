@@ -697,6 +697,15 @@ brackets:
 
 ## The trim and HART-II's baseline case
 
+- **The trim as laws.** The program trims itself. `trim = yes` frees the collective at 0.75R and the cyclic pitch,
+  `pitch`, `cyc_cos` and `cyc_sin` in degrees, as the design's coordinates, and states the airframe's trim as laws on
+  the design in the rotor's Lagrangian: the window means of the thrust and of the moments about x and y, each less
+  its target (`trim_thrust`, `trim_moment_x`, `trim_moment_y`), each paired with its multiplier. The window runs from
+  `trim_from` to `trim_to` revolutions, by default the last one; a value at most zero counts back from the march's
+  end. The design iteration seeks the controls by Newton's steps on the laws' Jacobian within one run of the
+  program, with `inflow = vortices` and the blade element; its controls are not yet checked against the record of
+  the vortices' trim below (`hart_vortices_trim_log.jsonl`). The scripts that ran the trims below, `hart_trim.py` and
+  `hart_wake_trim.py`, are removed; the history of the repository keeps them, and their logs stay as the records.
 - **The trim.** `hart_trim.py` marches the preset at the baseline's μ = 0.15, the shaft at its effective 4.5° and the
   linear inflow of 3300 N, with `onset` over 8 revolutions and 3 after it at 80 steps a revolution. It chooses the
   collective at 0.75R and the setting's cyclic pitch so that the thrust over the last revolution is 3300 N and the

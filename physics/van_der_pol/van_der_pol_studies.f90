@@ -15,9 +15,10 @@
 !      q_tt - nu (1 - q^2) q_t + q = 0,
 !      q = q_0,  q_t = q_t_0  at t = 0,
 !
-! and the functional is the cumulative potential energy
+! and the functional is the energy of van_der_pol.f90, the same in
+! every study,
 !
-!      F(nu) = integral over [0, T] of nu q^2 / 2,
+!      F(nu) = integral over [0, T] of (q^2 + q_t^2) / 2,
 !
 ! by default with nu_0 = 1, q_0 = 2, q_t_0 = 0 and T = 1. Its k-th
 ! derivative along nu at nu_0 is g_k, g_0 = F.
@@ -79,15 +80,13 @@
 !                      window; the rows dirk 4 0.025 0.5, bdf 4 0.02 1
 !                      and adams 4 0.0125 1.5 give Section V.B's;
 !   optimization       the pin r_s removed and the energy
-!                      J = integral over [0, T] of (q^2 + q_t^2) / 2
-!                      attached in place of F, as the design problem (d)
+!                      J = integral over [0, T] of (q^2 + q_t^2) / 2,
+!                      the objective F of every study, as the design problem (d)
 !                      of van_der_pol.f90: L = J + lambda_omega . r_omega
 !                      + lambda_ic . r_ic, whose stationarity in nu
 !                      chooses nu where dJ/dnu = 0, Newton on the design
 !                      reading the gradient and the Hessian from the
-!                      expansion of order one. F has no such point:
-!                      F = nu I(nu) with I > 0, and it falls without
-!                      bound as nu decreases. With control_intervals
+!                      expansion of order one. With control_intervals
 !                      N > 0 the design is a control instead: the law
 !                      q_tt - nu (1 - q^2) q_t + q = u, u constant over
 !                      each of N equal intervals of [0, T], its values
@@ -524,10 +523,10 @@ contains
     r_ic    = continuous_residual(manifold % boundary(t, 0.0_dp), [q - q_0, q % derivative([t]) - q_t_0])
     r_s     = continuous_residual(manifold % design(), [nu - nu_at])
 
-    ! the objective, F or the energy J, and the pairings: the pin
-    ! attached but in the design, where its removal frees nu
-    F = integral(nu*q*q/2.0_dp, over=manifold % time())
-    if (what /= 'f') F = integral((q*q + q % derivative([t])**2)/2.0_dp, over=manifold % time())
+    ! the objective, the energy J of van_der_pol.f90 in every study,
+    ! and the pairings: the pin attached but in the design, where its
+    ! removal frees nu
+    F = integral((q*q + q % derivative([t])**2)/2.0_dp, over=manifold % time())
     lambda_omega = r_omega % multiplier('lambda_omega', [t, nu])
     lambda_ic    = r_ic % multiplier('lambda_ic', [nu])
     lambda_s     = r_s % multiplier('lambda_s')

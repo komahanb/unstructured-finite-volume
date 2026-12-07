@@ -13,6 +13,6 @@
 vpath %.f90 ../../telemetry
 
 MODULES  = telemetry_link.o
-PROGRAMS = van_der_pol coupled_van_der_pol van_der_pol_studies
+PROGRAMS = van_der_pol coupled_van_der_pol van_der_pol_studies van_der_pol_schemes
 
 include ../../program.mk

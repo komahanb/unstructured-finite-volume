@@ -51,8 +51,8 @@ program van_der_pol_schemes
   real(dp), parameter :: T_final = 2.0_dp, nu_0 = 1.0_dp, u_0 = 2.0_dp, u_t_0 = 0.0_dp
   integer , parameter :: order = 4
   real(dp), parameter :: eps(order) = [1.0e-5_dp, 1.0e-5_dp, 5.0e-4_dp, 5.0e-3_dp]
-  character(len=8), parameter :: names(4) = [character(len=8) :: 'chained', 'blended', 'windowed', 'adaptive']
-  integer , parameter :: counts(4) = [101, 101, 0, 11]
+  character(len=8), parameter :: names(5) = [character(len=8) :: 'chained', 'blended', 'windowed', 'adaptive', 'blocks']
+  integer , parameter :: counts(5) = [101, 101, 0, 11, 101]
   real(dp) :: tangent(0:order), adjoint(order), up(0:order), down(0:order), unused(order), difference(order)
   integer :: out, s, k, n
   logical :: rates
@@ -73,7 +73,7 @@ program van_der_pol_schemes
      open(newunit=out, file='schemes_derivatives.csv', status='replace')
   end if
   write(out, '(a)') 'scheme,instants,k,adjoint,tangent,difference,adjoint_tangent,adjoint_difference'
-  do s = 1, 4
+  do s = 1, 5
      call march(trim(names(s)), counts(s), nu_0, .true., tangent, adjoint, n)
      do k = 1, order
         call march(trim(names(s)), counts(s), nu_0 + eps(k), .false., up, unused, n)
@@ -116,6 +116,7 @@ contains
     type(discrete_field)      :: estimate, solution, u_bar, lambda_bar, J_bar, lambda_s_bar, rate_bar, accel_bar, &
          &                       u_nu, rate_nu, accel_nu, check
     type(family), allocatable :: families(:), pool(:)
+    integer     , allocatable :: firsts(:)
     real(dp)    , allocatable :: position(:)
     type(family) :: blended
     integer :: k, m, unit
@@ -158,6 +159,12 @@ contains
        m = n
        manifold_bar = manifold % discretize(time=points(m), design=expansion(order=order))
        select case (name)
+       case ('blocks')
+          ! the chained families, their instants solved together in
+          ! windows: DIRK(2) over the first three instants, BDF(2) over
+          ! the next four, AM(2) in windows of ten instants to the end
+          firsts   = [1, 4, (8 + 10 * k, k = 0, (m - 8) / 10)]
+          families = [dirk(2), bdf(2), (adams(2), k = 3, size(firsts))]
        case ('blended')
           blended  = blend(of=[bdf(2), bdf(3)], cancelling=DISSIPATION)
           families = [(dirk(2), k = 1, 3), (blended, k = 4, m)]
@@ -170,6 +177,8 @@ contains
        pool  = [dirk(2), dirk(3), dirk(4), adams(2), adams(3), adams(4), bdf(2), bdf(3)]
        L_bar = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, m)]), &
             &                 placement=equidistribution(tolerance=1.0e-6_dp, pool=pool))
+    else if (name == 'blocks') then
+       L_bar = L % discretize(manifold_bar, time=chain(families, from=firsts))
     else
        L_bar = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, m)]))
     end if

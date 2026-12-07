@@ -699,6 +699,7 @@ module operation_lagrangian
      ! block's points
      procedure :: law_incidence
      procedure :: jacobian_pattern
+     procedure :: block_linearization
      procedure, private :: unknown_of_column
      procedure :: num_blocks           => march_blocks
      procedure :: history_of           => block_history
@@ -6488,8 +6489,8 @@ contains
   ! matrix the march linearizes there: the row and the column of each
   ! entry, and of each column the unknown, its name as its manifold
   ! declares it, and the part of a join whose own unknown it is (one
-  ! without a join). The columns run as the block's points do, moment
-  ! outer and cell inner, each point's unknowns in the order declared.
+  ! without a join), as block_linearization gives them without the
+  ! entries' values.
   !
   !      rows(e), columns(e)   the e-th entry
   !      names(c), parts(c)    the unknown of column c and its part
@@ -6504,10 +6505,41 @@ contains
     character(len=32), allocatable , intent(out) :: names(:)
     integer          , allocatable , intent(out) :: parts(:)
 
+    real(dp), allocatable :: weights(:)
+
+    call this % block_linearization(b, estimates, rows, columns, weights, names, parts)
+
+  end subroutine jacobian_pattern
+
+  !===================================================================!
+  ! Returns the jacobian of block b at the fields given, the matrix the
+  ! march linearizes there: the row, the column and the value of each
+  ! entry, and of each column the unknown, its name as its manifold
+  ! declares it, and the part of a join whose own unknown it is (one
+  ! without a join). The columns run as the block's points do, moment
+  ! outer and cell inner, each point's unknowns in the order declared.
+  ! At a solution it is the linearization of the solved instants, the
+  ! rows of the history's moments fixed.
+  !
+  !      rows(e), columns(e), weights(e)   the e-th entry
+  !      names(c), parts(c)                the unknown of column c and
+  !                                        its part
+  !===================================================================!
+
+  recursive subroutine block_linearization(this, b, estimates, rows, columns, weights, names, parts)
+
+    class(discretization)          , intent(in)  :: this
+    integer                        , intent(in)  :: b
+    type(discrete_field)           , intent(in)  :: estimates(:)
+    integer          , allocatable , intent(out) :: rows(:), columns(:)
+    real(dp)         , allocatable , intent(out) :: weights(:)
+    character(len=32), allocatable , intent(out) :: names(:)
+    integer          , allocatable , intent(out) :: parts(:)
+
     class(march_state), allocatable :: state
     type(chain_block)               :: blk
     type(stored_field), allocatable :: inputs(:)
-    real(dp)          , allocatable :: y(:), weights(:)
+    real(dp)          , allocatable :: y(:)
     logical                         :: defined
     integer                         :: p, j, c
 
@@ -6519,6 +6551,7 @@ contains
     if (.not. defined .or. .not. allocated(rows)) then
        rows    = [integer ::]
        columns = [integer ::]
+       weights = [real(dp) ::]
     end if
 
     ! the unknown of each column: of a join, that of the part whose own
@@ -6545,7 +6578,7 @@ contains
        end do
     end select
 
-  end subroutine jacobian_pattern
+  end subroutine block_linearization
 
   !===================================================================!
   ! Returns the name of the unknown of the c-th column of a block: its

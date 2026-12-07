@@ -28,6 +28,7 @@ field_calculus.o \
 view_directed.o \
 transform_structure.o \
 util_factorisation.o \
+util_generalized_eigenproblem.o \
 view_directed_stored.o \
 view_directed_connectivity.o \
 view_directed_product.o \

@@ -370,8 +370,9 @@
 !      newton_explicit with blocks of revolutions, the jacobian
 !                   stored as a matrix (yes), or a product alone (no)
 !      continued    with blocks of steps, each block starts from the
-!                   history's extrapolation (yes), or from the
-!                   estimate (no)
+!                   history's extrapolation after the first instant,
+!                   the block after it from the estimate (yes), or
+!                   every block from the estimate (no)
 !      extrapolation of a continued block, its unknowns of time alone
 !                   through the history (history), or by Taylor's
 !                   polynomial of their rates (taylor), the top read
@@ -1114,7 +1115,8 @@ program rotorcraft_dynamics
        &jacobian stored as a matrix; no: a product with no stored matrix, which GMRES iterates', &
        & applies='blocks=revolutions')
   call setup % declare('continued', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'yes: each block &
-       &starts from the history''s extrapolation to its instants; no: from the program''s estimate, the &
+       &starts from the history''s extrapolation to its instants, read after the first instant, which bears &
+       &the initial data, and the block after it from the estimate; no: from the program''s estimate, the &
        &rigid rotation', applies='blocks=steps')
   call setup % declare('extrapolation', 'solver', 'history', [character(len=10) :: 'history', 'taylor', 'taylor_top'], &
        & 'of a continued block, its unknowns of time alone: history, every component through the history''s &

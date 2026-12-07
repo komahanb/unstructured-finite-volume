@@ -615,6 +615,7 @@ module operation_lagrangian
      procedure, private :: functional_laws
      procedure, private :: constrained_design
      procedure, private :: extrapolated
+     procedure, private :: continues_history
      procedure, private :: place_design_multipliers
      procedure, private :: pinned_coordinates
      procedure, private :: check_representations
@@ -6899,7 +6900,7 @@ contains
        if (this % with_chain) then
           call this % block_extent(b, first, last, depth)
           met = .false.
-          if (.not. reversed .and. .not. (this % continued .and. depth > 0)) then
+          if (.not. reversed .and. .not. this % continues_history(first, depth)) then
              call this % completed_estimate(this % schemes % scheme(b), first, last, depth, state % rows_along, &
                   & origin, state % tuple(:, :, :, 0), state % stages(:, :, :, :, 0), completed, met)
           end if
@@ -6908,10 +6909,10 @@ contains
                & state % tuple(:, :, :, 0), state % stages(:, :, :, :, 0), reversed, blk, loads=state % loads(b), &
                & given_stages=state % stages_given)
           if (met) blk % q = completed
-          if (this % continued .and. depth > 0 .and. .not. reversed) then
+          if (this % continues_history(first, depth) .and. .not. reversed) then
              stride    = this % rule % num_components()
              predicted = state % tuple(:, :, first + depth - 1, 0)
-             oldest    = max(first, first + depth - 3)
+             oldest    = max(first, first + depth - 3, 2)
              call this % extrapolated(state % tuple(:, :, oldest:first + depth - 1, 0), &
                   & [(this % points % instant(k), k = oldest, first + depth - 1)], this % points % instant(last), &
                   & predicted)
@@ -11765,19 +11766,20 @@ contains
     ! rows are formed, one block's rows at a time; continued, every
     ! moment after the history starts from the tuple of the last
     ! instant of the history, extrapolated to the block's last instant
-    ! by the start stated (extrapolated)
+    ! by the start stated (extrapolated), through the instants of the
+    ! history after the first (continues_history)
     met = .false.
-    if (.not. (this % continued .and. depth > 0)) then
+    if (.not. this % continues_history(first, depth)) then
        call this % completed_estimate(scheme, first, last, depth, rows_along, lb, tuple(:, :, :, 0), &
             & stages(:, :, :, :, 0), completed, met, by=by)
     end if
     call this % block_rows(scheme, first, last, depth, rows_along, lb, tuple(:, :, :, 0), stages(:, :, :, :, 0), &
          & .false., blk, given_stages=given_stages)
     if (met) blk % q = completed
-    if (this % continued .and. depth > 0) then
+    if (this % continues_history(first, depth)) then
        associate (stride => this % rule % num_components())
          predicted = tuple(:, :, first + depth - 1, 0)
-         oldest    = max(first, first + depth - 3)
+         oldest    = max(first, first + depth - 3, 2)
          call this % extrapolated(tuple(:, :, oldest:first + depth - 1, 0), &
               & [(this % points % instant(k), k = oldest, first + depth - 1)], this % points % instant(last), predicted)
          do m = blk % instant_moment(depth) + 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
@@ -15167,6 +15169,30 @@ contains
   ! it 1e4 times further from the solution than the copy, the top
   ! derivative at the instant ahead of a step the law's alone.
   !===================================================================!
+
+  !===================================================================!
+  ! Whether a block of a continued march starts from its history: a
+  ! history beyond the first instant of the march. The first instant
+  ! bears the initial data, which take the rows of some of its
+  ! unknowns, the multipliers of a mechanism's positions and velocities
+  ! there: its components solve those rows and not the laws of the
+  ! moments after it, so that the history is read after it, and a
+  ! block whose history is the first instant alone starts from the
+  ! estimate. Begun from the first instant's copy, the rotor's dirk(2)
+  ! start took 56 Newton steps at a factor of 1/64, its first step of
+  ! 3.3e3 against a residual of 20; from the estimate 5 full steps.
+  !
+  !      history          start
+  !      none             the estimate
+  !      instant 1        the estimate
+  !      1 .. k, k > 1    instants 2 .. k, extrapolated
+  !===================================================================!
+
+  logical function continues_history(this, first, depth)
+    class(discretization), intent(in) :: this
+    integer              , intent(in) :: first, depth
+    continues_history = this % continued .and. depth > 0 .and. first + depth - 1 > 1
+  end function continues_history
 
   subroutine extrapolated(this, history, times, at, tuple)
 

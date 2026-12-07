@@ -73,8 +73,8 @@ centre of mass and the structural pretwist.
 E = 1.001e10 Pa. Matching GJ then needs ν = 1.693, beyond the isotropic limit of 0.5. The polar mass moment would
 still be 0.000443 kg m, against 0.000747.
 
-**The program's blade rings far from HART-II's.** The program's uniform blade of 2 cm at 109.12 rad/s
-(`fan_reference/term_shares.txt`) has these frequencies, against DLR's finite element values at 109.0 rad/s:
+**The program's blade vibrates far from HART-II's frequencies.** The program's uniform blade of 2 cm at 109.12 rad/s
+(`fan_reference/term_stiffness_fractions.txt`) has these frequencies, against DLR's finite element values at 109.0 rad/s:
 
 | Mode | DLR | Program | Ratio |
 |---|---|---|---|
@@ -215,13 +215,13 @@ so a HART-II blade needs `section = stations` and `root = 0`.
 
 **The defaults reproduce the previous program's records.** Two setups ran on the previous program and on this one:
 the written beam by finite elements, and the generated beam by isogeometric analysis, each at 109.12 rad/s over one
-revolution of 40 steps. Their full records (66 records each) and ringing records are equal record by record. The
+revolution of 40 steps. Their full records (66 records each) and free-vibration records are equal record by record. The
 only difference is the setup record's new entry, `section = rectangle`. The logs agree line by line apart from their
 timings.
 
 **Verification: the program agrees with an independent model within 0.18 per cent.** `hart_beam_model.py` is a
 linear model of the same blade, written for this comparison. Its first section uses the program's points, spring and
-arm. The program's frequencies come from its ringing record at 109.0 rad/s, 33 span points (37 points), and two
+arm. The program's frequencies come from its free-vibration record at 109.0 rad/s, 33 span points (37 points), and two
 revolutions of 320 steps, through `fan_reference/extract_natural_frequencies.py` (setup `hart2_in_vacuo_setup.txt`,
 record `hart_program_modes.txt`). The differences, program over model, in per cent:
 
@@ -351,7 +351,7 @@ brackets:
 
 - **The install.** The program installed on 2026-12-02 at 10:06:05 EST is the build of 0ba7b08; the previous program
   is backed up as `programs/rotorcraft_dynamics.pre_hart_stations_2026-12-02` beside the service. Its history
-  includes 1bdfaf0 (the twist) and cbfa49e (`second_variation` and the shares of the terms), whose installs had
+  includes 1bdfaf0 (the twist) and cbfa49e (`second_variation` and the stiffness fractions of the terms), whose installs had
   waited, so they are installed with it as well. A short run through the service reproduced a local run of the same
   build record for record, 66 of 66.
 - **The presets.** `hart2_rotor_setup.txt` (DLR's table) and `hart2_rotor_radii_setup.txt` (CAMRAD II's inputs) are
@@ -496,7 +496,7 @@ brackets:
   `hart_hub_prediction.py` integrates from the run's own loads and deformation to every printed digit; their power,
   50346.1377 W, is the drivers' power so predicted, 50346.1411 W, within 7e-8 relative; and the shaft's torque exceeds
   the air's moment by 0.0097 N m, the torque without the air as before.
-- **The deformation's share.** At the recorded deformation, setting the stretch to zero lowers the force along the
+- **The deformation's contribution.** At the recorded deformation, setting the stretch to zero lowers the force along the
   shaft by 0.40 per cent, the lag deflection by 0.27 per cent and the flap deflection by 0.05 per cent; the rigid
   blade, all three zero, gives 3219.240936 N, 0.72 per cent less. Small changes of the inflow angle weigh, since the
   angle of attack less the angle of zero lift is 2 to 4 degrees: the lag deflection of −5.3 mm at the tip lowers U_P
@@ -531,7 +531,7 @@ brackets:
   restated. The page's own evaluation of the blade element is now the program's element on the undeformed beam coned
   by the precone, with the program's series of the arctangent: 804.810169 N a blade at the presets' collective,
   against 804.810234 N from `hart_hover_check.py` with the exact arctangent. A run's thrust and power exceed it by the
-  deformation's share, 0.72 per cent of the rotor's thrust at DLR's preset and 0.071 per cent for the recorded run,
+  deformation's contribution, 0.72 per cent of the rotor's thrust at DLR's preset and 0.071 per cent for the recorded run,
   which the Functions view, Figure 5 of Set up and the verification table now name instead of a check of code
   against code. Results draws the load up the flap and names the inflow angle φ. The loads check read
   `window.rotorAero`, which the top-level `const` never defines, so it printed nothing before v53; it now states why
@@ -570,7 +570,7 @@ brackets:
   DLR's 3.80° taken then as at 0.70R (the item against the published trims corrects its radius), three revolutions of
   80 steps, the lift, drag, load up the flap and load on the lag agree within 2.0e-5 to 5.5e-5 of their largest values
   and the angle of attack within 1.7e-4 (`hart_forward_flight_check.txt`).
-- **That run is not an operating point.** The free stream starts as a step, so the first lag mode rings: the tip's lag
+- **That run is not an operating point.** The free stream starts as a step, so the first lag mode is excited: the tip's lag
   deflection averages 5.1, 5.4 and 1.5 mm over the three revolutions. The airframe's force along z averages −4583 N
   over the third revolution, while the inflow was solved for 3300 N, at no cyclic pitch. The blade element theory of
   forward flight on a rigid blade without flapping, (σa/2)[(θ − α_0)(1/3 + μ²/2) − λ/2] with the root cut out at 0.44 m
@@ -592,7 +592,7 @@ brackets:
   together by the smoothstep of degree 7 over `onset` revolutions, the inflow from hover's √(C_T/2) over the disc, so
   that the march begins from hover's equilibrium and no step excites the first lag mode, damped by 0.85 per cent at
   0.785 per revolution. The rise's spectrum sets its length: of the forced response at a frequency 0.215 per
-  revolution from that mode's, the 1/rev forcing's, a rise of 8 revolutions leaves 0.135 ringing, 16 leave 2.9e-3
+  revolution from that mode's, the 1/rev forcing's, a rise of 8 revolutions leaves 0.135 in free vibration, 16 leave 2.9e-3
   and 20 leave 5.8e-4; of a change of the mean load, 8 revolutions leave 2.6e-4.
 - **The cyclic pitch of the setting.** `cyclic_cosine` and `cyclic_sine` add θ_1c cos ψ + θ_1s sin ψ to the setting's
   pitch, ψ = Ωt from the blade's azimuth at the start, aft at 0, HART-II's convention: θ = θ_0 + θ_1c cos ψ +
@@ -851,9 +851,9 @@ brackets:
 - **Six harmonics.** A march of 64 steps a revolution resolves the sixth harmonic by about ten steps a period. With
   the harmonics to the tenth, 6.4 steps a period, the first wake marches damped the Newton steps of 256 and 269 of
   their 304 blocks after the 400th instant and took 32 and 31 minutes; with the sixth and the relaxed table, the
-  second damped 3 and 16 of their first 170 blocks after it. Both changes acted at once, so that the share of each is
+  second damped 3 and 16 of their first 170 blocks after it. Both changes acted at once, so that the contribution of each is
   not measured. The table has no inflow above the sixth harmonic, and the airloads above it are not compared. The
-  harmonics are the inflow's own: Lanczos's σ would smooth the ringing at a vortex's passage but lower the second
+  harmonics are the inflow's own: Lanczos's σ would smooth the Gibbs oscillation at a vortex's passage but lower the second
   harmonic by 13 and the third by 28 per cent.
 - **The wake against momentum theory.** With a uniform circulation of 3300 N, the wake's mean inflow between 0.3R
   and 0.9R is 1.022 times the momentum inflow of the annulus the blades sweep in hover, over a wake of 40
@@ -1226,7 +1226,7 @@ its multiplier, so that the inflow belongs to the march's own lift and no table 
   inflow with its closed form by Simpson's rule: within 0.16, 0.24 and 1.9 per cent of the largest inflow at 2, 4 and
   8 panels, with two revolutions of age and 64 steps a revolution.
 - **The rise.** Without the rise the first revolution of a march at march 27's trimmed controls averaged 2651 N of
-  thrust, against −525 N with the table's inflow, which rises from hover's, and the lag rang at about 0.77 per
+  thrust, against −525 N with the table's inflow, which rises from hover's, and the lag mode vibrated at about 0.77 per
   revolution: a fit of a mean, four harmonics and one oscillation over each two revolutions gives 69 N m in the shaft
   torque over revolutions 2 and 3 and 79 to 83 N m over 8 to 11. With the rise the first revolution averages −524 N,
   and the fit's oscillation is at most 2.1 N m over revolutions 7 to 11, falling to 1.0, against at most 2.2 with the

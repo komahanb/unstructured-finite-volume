@@ -506,11 +506,16 @@ module multibody_dynamics
      module procedure create_mechanism
   end interface mechanism
 
+  ! the table of bodies: each one's name, mesh, mass, centre, inertia
+  ! and rate, and the turn of its reference configuration from the
+  ! file's, X' = turn X + shift, which places its mesh
   type :: body_table
      character(len=32), allocatable :: name(:), mesh(:)
-     real(dp), allocatable :: mass(:), centre(:,:), inertia(:,:,:), rate(:)
+     real(dp), allocatable :: mass(:), centre(:,:), inertia(:,:,:), rate(:), turn(:,:,:), shift(:,:)
    contains
      procedure :: row
+     procedure :: settle
+     procedure :: placed_points
   end type body_table
 
   interface body_table
@@ -1560,7 +1565,7 @@ contains
     ! accelerated there, so that its law of motion gives its
     ! equilibrium in the turning body, stretched and bent by the
     ! turning and by gravity, or with initial_rates, moving at them and
-    ! not accelerated, so that it rings about that equilibrium; its clamp
+    ! not accelerated, so that it vibrates freely about that equilibrium; its clamp
     ! zero at the root at each level, the fields, their rates and their
     ! accelerations; the estimate zero, and that of each pullback the
     ! body's estimate on the time of the part's manifold, at every
@@ -2689,7 +2694,7 @@ contains
 
     open(newunit=unit, file=file, status='old', action='read')
     allocate(table % name(0), table % mesh(0), table % mass(0), table % centre(3, 0), &
-         & table % inertia(3, 3, 0), table % rate(0))
+         & table % inertia(3, 3, 0), table % rate(0), table % turn(3, 3, 0), table % shift(3, 0))
     n = 0
     do
        read(unit, '(a)', iostat=status) line
@@ -2703,6 +2708,9 @@ contains
        table % rate   = [table % rate, rate]
        table % centre = reshape([table % centre, centre], [3, n])
        table % inertia = reshape([table % inertia, j(1), j(2), j(3), j(2), j(4), j(5), j(3), j(5), j(6)], [3, 3, n])
+       table % turn    = reshape([table % turn, 1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, &
+            & 1.0_dp], [3, 3, n])
+       table % shift   = reshape([table % shift, 0.0_dp, 0.0_dp, 0.0_dp], [3, n])
     end do
     close(unit)
 
@@ -2716,6 +2724,136 @@ contains
     end do
     error stop 'multibody_dynamics: the table names no such body'
   end function row
+
+  ! SETTLES the body of a row about the line through two of its points,
+  ! the first and the second, about which it is free to turn, as a link
+  ! between two spherical joints: its reference configuration turned
+  ! about that line to the least of its potential in the frame turning
+  ! at the rate given about z, under gravity g,
+  !
+  !      V(theta) = - m g.r(theta) - (rate^2 / 2) (m |z x r(theta)|^2
+  !                 + z.J(theta) z),
+  !
+  ! r its centre and J its inertia about it, both turned by theta, so
+  ! that it turns with the frame at rest relative to it, where the
+  ! joints' forces on that line exert no moment about it. The turn
+  ! moves neither point, so that no condition of a joint there changes.
+  ! With a the line's direction, p the first point, d = r - p and
+  ! d_n = d - a (a.d) its part normal to a, z_n likewise of z, and
+  ! r(theta) = p + a (a.d) + cos(theta) d_n + sin(theta) a x d_n,
+  ! z.J(theta) z read as the inertia's on z turned by -theta, V is
+  !
+  !      A1 cos(theta) + B1 sin(theta) + A2 cos(2 theta)
+  !        + B2 sin(2 theta) + its mean,
+  !
+  ! whose least is found by Newton's method on V' from eight angles
+  ! an eighth of a turn apart, four in each period of the second harmonic,
+  ! the least of the minima reached. A body whose V is constant, its
+  ! centre on the line and its inertia even about it, is a coordinate
+  ! no law holds and keeps its configuration. angle is the turn.
+  subroutine settle(this, row, first, second, rate, gravity, angle)
+    class(body_table), intent(inout) :: this
+    integer , intent(in) :: row
+    real(dp), intent(in) :: first(3), second(3), rate, gravity(3)
+    real(dp), intent(out), optional :: angle
+    integer , parameter :: starts = 8, iterations = 64
+    real(dp), parameter :: z(3) = [0.0_dp, 0.0_dp, 1.0_dp]
+    real(dp) :: a(3), d(3), normal(3), across(3), along(3), z_normal(3), z_across(3), z_along(3)
+    real(dp) :: m, j(3,3), k, q, c(4), theta, least, step, slope, curvature, value, turn(3,3)
+    integer  :: i, n
+    logical  :: reached
+
+    a        = (second - first) / norm2(second - first)
+    d        = this % centre(:, row) - first
+    normal   = d - a * dot_product(a, d)
+    across   = cross_product(a, normal)
+    along    = first + a * dot_product(a, d)
+    z_normal = z - a * dot_product(a, z)
+    z_across = cross_product(a, z_normal)
+    z_along  = a * dot_product(a, z)
+    m        = this % mass(row)
+    j        = this % inertia(:, :, row)
+    k        = 0.5_dp * m * rate**2
+    q        = 0.5_dp * rate**2
+
+    ! A1, B1, A2, B2, with x.P y = x1 y1 + x2 y2 the product normal to z
+    c(1) = -m * dot_product(gravity, normal) - 2.0_dp * k * normal_product(along, normal) &
+         & - 2.0_dp * q * dot_product(z_along, matmul(j, z_normal))
+    c(2) = -m * dot_product(gravity, across) - 2.0_dp * k * normal_product(along, across) &
+         & + 2.0_dp * q * dot_product(z_along, matmul(j, z_across))
+    c(3) = -0.5_dp * k * (normal_product(normal, normal) - normal_product(across, across)) &
+         & - 0.5_dp * q * (dot_product(z_normal, matmul(j, z_normal)) - dot_product(z_across, matmul(j, z_across)))
+    c(4) = -k * normal_product(normal, across) + q * dot_product(z_normal, matmul(j, z_across))
+
+    theta = 0.0_dp
+    least  = huge(1.0_dp)
+    if (any(c /= 0.0_dp)) then
+       do i = 0, starts - 1
+          value   = 2.0_dp * acos(-1.0_dp) * real(i, dp) / real(starts, dp)
+          reached = .false.
+          do n = 1, iterations
+             slope     = -c(1) * sin(value) + c(2) * cos(value) - 2.0_dp * c(3) * sin(2.0_dp * value) &
+                  &      + 2.0_dp * c(4) * cos(2.0_dp * value)
+             curvature = -c(1) * cos(value) - c(2) * sin(value) - 4.0_dp * c(3) * cos(2.0_dp * value) &
+                  &      - 4.0_dp * c(4) * sin(2.0_dp * value)
+             if (curvature <= 0.0_dp) exit
+             step  = slope / curvature
+             value = value - step
+             if (abs(step) <= 4.0_dp * epsilon(1.0_dp) * max(1.0_dp, abs(value))) then
+                reached = .true.
+                exit
+             end if
+          end do
+          if (.not. reached) cycle
+          if (potential(value) < least) then
+             least  = potential(value)
+             theta = modulo(value, 2.0_dp * acos(-1.0_dp))
+          end if
+       end do
+    end if
+    if (present(angle)) angle = theta
+
+    ! R = cos I + sin [a]x + (1 - cos) a a^T, the centre p + R d, the
+    ! inertia R J R^T, and the turn of the reference composed with it
+    turn = (1.0_dp - cos(theta)) * spread(a, 2, 3) * spread(a, 1, 3)
+    do i = 1, 3
+       turn(i, i) = turn(i, i) + cos(theta)
+    end do
+    turn(1, 2) = turn(1, 2) - sin(theta) * a(3)
+    turn(1, 3) = turn(1, 3) + sin(theta) * a(2)
+    turn(2, 1) = turn(2, 1) + sin(theta) * a(3)
+    turn(2, 3) = turn(2, 3) - sin(theta) * a(1)
+    turn(3, 1) = turn(3, 1) - sin(theta) * a(2)
+    turn(3, 2) = turn(3, 2) + sin(theta) * a(1)
+    this % centre(:, row)     = first + matmul(turn, d)
+    this % inertia(:, :, row) = matmul(turn, matmul(j, transpose(turn)))
+    this % turn(:, :, row)    = matmul(turn, this % turn(:, :, row))
+    this % shift(:, row)      = first + matmul(turn, this % shift(:, row) - first)
+
+  contains
+
+    pure real(dp) function potential(angle_of)
+      real(dp), intent(in) :: angle_of
+      potential = c(1) * cos(angle_of) + c(2) * sin(angle_of) + c(3) * cos(2.0_dp * angle_of) &
+           &      + c(4) * sin(2.0_dp * angle_of)
+    end function potential
+
+    pure real(dp) function normal_product(x, y)
+      real(dp), intent(in) :: x(3), y(3)
+      normal_product = x(1) * y(1) + x(2) * y(2)
+    end function normal_product
+
+  end subroutine settle
+
+  ! the points of the file's reference configuration of a row's body,
+  ! such as its mesh's, placed in its own: turn X + shift
+  function placed_points(this, row, points) result(at)
+    class(body_table), intent(in) :: this
+    integer , intent(in) :: row
+    real(dp), intent(in) :: points(:,:)
+    real(dp) :: at(3, size(points, 2))
+    at = matmul(this % turn(:, :, row), points) + spread(this % shift(:, row), 2, size(points, 2))
+  end function placed_points
 
   !===================================================================!
   ! THE BODY PULLED BACK onto a material manifold of the same time: the

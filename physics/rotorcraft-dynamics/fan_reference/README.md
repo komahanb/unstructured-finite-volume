@@ -14,7 +14,7 @@ whose section, mass and stiffness differ.
 
 The Python scripts that computed these records, the independent finite-element models of the strip (Euler-Bernoulli,
 the program's complete terms about the stretched equilibrium, DYMORE's Timoshenko bending and scaled torsion, the
-HART-II planform blade), the symbolic derivation of the energy terms, the fit of the natural frequencies to a ringing
+HART-II planform blade), the symbolic derivation of the energy terms, the fit of the natural frequencies to a free-vibration
 record, and the builders of the page's versions 42 to 53, were removed on 2026-12-05. Git history keeps them: commit
 f074e38 is the last that holds them, with this README's earlier sections Models, Scripts and Old names. The records
 they wrote stay. The Rotorcraft connector's service fits the natural frequencies with its own installed copy of the
@@ -31,13 +31,13 @@ fit (~/rotor-service), since the program has no eigen solver.
   derived from the kinematic description), from its sweep of the twelve speeds on the setups of runs_fix
   (runs_v44/rNN_generated hold its modes). The installed binary writes the sweep's record at Omega_ref byte for byte
   (runs_v44/checks/r10). Page v44 sets it against fan_fix.json speed by speed.
-- torsion_gap_by_term.txt: the gap of the two torsion modes to DYMORE before and after the closure, and the share of
+- torsion_gap_by_term.txt: the gap of the two torsion modes to DYMORE before and after the closure, and the fraction of
   each torsion term in the model of the complete terms, each that model against it without the term. The warping
   restraint is removed with its root condition, the slope at the root free: 1.26, 1.15 and 1.11 per cent of torsion 1
   at 0.1, 1.0 and 1.2 Omega_ref. The first version of this output removed it with the slope still clamped (1.21, 1.10,
   1.06).
 - checks_v43.json, checks_v43.txt: the checks at Omega_ref on the installed binary: the listed settings write service
-  run 20261130-095149-f7b881's ringing record byte for byte, twice the step and ten times the initial rates, and 65
+  run 20261130-095149-f7b881's free-vibration record byte for byte, twice the step and ten times the initial rates, and 65
   span points against 33.
 - energy_terms.json: every term of the strip's strain and kinetic energy that the structural calculus generates from
   three placements, carried out symbolically, each matched to a named term, and under its own key (twist_first) the
@@ -65,30 +65,30 @@ fit (~/rotor-service), since the program has no eigen solver.
 - closure_smoke_tests.txt: the closure on setups the fan plot does not cover (plates, written laws, the collective),
   and the 19 per cent between the twists of the written and the generated beams under the same moment, separated term
   by term and closed on 2026-12-01: 1.00521 at 9 span points and 1.00074 at 33, from 1.18981.
-- term_shares.json and .txt: each mode's stiffness by the physical terms of the beam, for the uniform blade of 2 cm
-  (term_shares_setup_initial.txt, 32 strips) and the blade of least mass that the program's optimization found from it
-  (term_shares_setup_optimized.txt, the thicknesses of iterate 105, where the conditions of optimality hold to
-  2.4e-10; 15 strips at the least thickness, 1 cm, from strip 18 outward; the mass 37.4 per cent less), each ringing
-  at Omega_ref in a run with shares = yes by the build linked at 19:54 EST on 2026-12-01, whose record of the uniform
-  blade this commit's build reproduces key by key (term_shares_checks.txt, [1]), the modes up to 20/rev. The split
+- term_stiffness_fractions.json and .txt: each mode's stiffness by the physical terms of the beam, for the uniform blade of 2 cm
+  (term_stiffness_fractions_setup_initial.txt, 32 strips) and the blade of least mass that the program's optimization found from it
+  (term_stiffness_fractions_setup_optimized.txt, the thicknesses of iterate 105, where the conditions of optimality hold to
+  2.4e-10; 15 strips at the least thickness, 1 cm, from strip 18 outward; the mass 37.4 per cent less), each free-vibration
+  at Omega_ref in a run with stiffness_fractions = yes by the build linked at 19:54 EST on 2026-12-01, whose record of the uniform
+  blade this commit's build reproduces key by key (term_stiffness_fractions_checks.txt, [1]), the modes up to 20/rev. The split
   L = T - V - V_g is exact in both, and each mode's law from the second variation alone has a residual of 1.0e-5 or
   less, but the optimized blade's flap 5, a weak mode beside its lag 2, 1.5e-3. The initial blade's frequencies equal
   those of one strip of 2 cm.
-- term_shares_pairing.txt: the pairing of the two designs' modes by name, checked. Each mode of the optimized blade has
+- term_stiffness_fractions_pairing.txt: the pairing of the two designs' modes by name, checked. Each mode of the optimized blade has
   as many sign changes of its dominant field along the span as the initial blade's mode of the same name, and the
   modal assurance criterion between the two, weighted by the nodes' weights, lies between 0.883 (flap 4) and 0.999
   (lag 1). The optimized blade's flap 5 and torsion 2 lie below 20/rev, and the initial blade's above.
-- term_shares_optimization.txt: the optimization that found the optimized blade, its setup, the first and last
+- term_stiffness_fractions_optimization.txt: the optimization that found the optimized blade, its setup, the first and last
   iterates' J, the line of its conditions of optimality and its final report, verbatim from its log, with the stress
-  lines of the two ringing runs. Its smooth maximum of the failure index reaches its bound, 1.000, whereas the largest
+  lines of the two free-vibration simulations. Its smooth maximum of the failure index reaches its bound, 1.000, whereas the largest
   index at the nodes is 1.028.
-- term_shares_checks.txt: the second variation checked beyond the two designs. The uniform blade's ringing record is
+- term_stiffness_fractions_checks.txt: the second variation checked beyond the two designs. The uniform blade's free-vibration record is
   the 19:54 build's, key by key. In gravity the split's defect is 2.0e-16 and each mode's law from the second
   variation alone has a residual of 2.0e-6 or less; at 9 span points 1.5e-6, on the written laws and finite elements
   9.3e-5, and in a solid blade 7.2e-5. Before plates were refused, a plate's flap modes missed their laws by 3.6e-4 to
   4.1e-3 at every rank of the fit: a plate's strain energy reads w_xy, which its solution does not store at the nodes
   and jet_slots gives no slot, and the twisting term so lost, D (1 - nu) w_xy^2, accounts for 97 to 100 per cent of
-  each miss. With shares = no the regression's setups give the same logs and records, on the build linked at 20:24 [7]
+  each miss. With stiffness_fractions = no the regression's setups give the same logs and records, on the build linked at 20:24 [7]
   and on the program offered for install [8].
 - fan_real_life.json: the Fan plot tab's recorded sweep, each speed's natural frequencies beside the model of the
   program's terms for that blade on a grid of speeds from 0 to 1.35 Omega_ref; every recorded frequency lies within

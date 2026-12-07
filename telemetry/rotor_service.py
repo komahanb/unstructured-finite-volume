@@ -1245,7 +1245,7 @@ def server(args, runs, secret):
         |B|, adjoint_difference = |A - C| / |C|; k = 0 the tangent F alone), and motion (t, q, q_t, lambda
         the multiplier of the motion law, q_nu = dq/dnu, at each instant); with primal_order, refinement
         (h, instants, F) and order (slopes); with derivative_order, reference (h, g), refinement (h,
-        instants, g, error) and order (k, slopes). The cantilever's records: setup; response (J, the share of the
+        instants, g, error) and order (k, slopes). The cantilever's records: setup; response (J, the fraction of the
         region filled, Lambda, sum_pi where pinned, ended); control, a record for each density coefficient (i,
         j, c, Lambda_w, mu_void, mu_solid, rate where pinned or with newton); material (columns 40, rows 20,
         length, depth, rho at the centres of the cells, row by row from y = 0). The stem's records: setup;
@@ -1270,7 +1270,8 @@ def server(args, runs, secret):
         mass, ks_expansion, ks_reverse, and with each_blade blade_ks); design (coordinates, thickness,
         mu_ks); monitor, one a monitored quantity (name, unit, least, least_at, mean, greatest,
         greatest_at, and values at each instant); scene, once before the first report (bodies, centres,
-        masses, meshes; blades, models and boxes, the eight corners of each blade's box; marks,
+        masses, meshes and mesh_turns, each mesh's turn to its body's reference, T by rows then the
+        shift; blades, models and boxes, the eight corners of each blade's box; marks,
         mark_bodies and mark_points, the root and the tip of each blade on the body that bears it; parts,
         part_bodies, part_roots and part_axes; joints, joint_bodies, joint_others and joint_kinds, p for a
         condition on a point and d for one on a direction or a rotation); body, one a body (name; u, v and

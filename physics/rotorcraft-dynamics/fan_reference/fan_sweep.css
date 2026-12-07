@@ -8,6 +8,7 @@
 #panel-fan .fs-h { font-family: var(--display); font-weight: 600; font-size: 22px; margin: 34px 0 8px; }
 #panel-fan .fs-views { margin: 4px 0 0; }
 #panel-fan .ch .mk.s4 { fill: var(--c4); }
+#panel-fan .ch .mk.s5, #panel-fan .legend .mk.s5 { fill: var(--c5); }
 #panel-fan .fs-fields { margin-top: 10px; }
 #panel-fan .fs-plan-t { margin: 6px 0 4px; }
 #panel-fan .fs-estimate { font-family: var(--sans); font-size: 14px; color: var(--ink-2); margin: 4px 0; text-align: left; }

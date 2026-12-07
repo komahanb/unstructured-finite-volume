@@ -1,6 +1,6 @@
 // ===================== the Verification tab: the fan of DYMORE's rotating strip =====================
 // The data (#fan-data) are DYMORE's ten frequencies at each speed, sorted and named by the model of DYMORE's terms; the
-// program's modes read from each run's ringing, named by the field that bears their kinetic energy; and the independent
+// program's modes read from each run's free-vibration response, named by the field that bears their kinetic energy; and the independent
 // models of each code's terms. Every frequency is over Omega_ref = 109.12 rad/s.
 (function () {
   const byId = id => document.getElementById(id);

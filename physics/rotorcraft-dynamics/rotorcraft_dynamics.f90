@@ -114,8 +114,8 @@
 ! expansion of the motion gives their derivatives. For a reverse
 ! sweep, every law is paired with its multiplier and ks is the
 ! objective, its derivative pi_1 dks_1 + ... + pi_P dks_P, pi_s the
-! share of exp(w ks_s) in the sum, so that the reverse sweep of each
-! blade's manifold begins from its share. The conditions fixing the
+! fraction exp(w ks_s) / sum_t exp(w ks_t), so that the reverse sweep of
+! each blade's manifold begins from its fraction. The conditions fixing the
 ! thicknesses are stated on every manifold, and minus the sum of
 ! their multipliers kappa over the manifolds is the derivative of ks.
 ! The derivatives of each blade_ks are read from the expansion.
@@ -125,7 +125,7 @@
 ! flexible blade, the smooth maximum of its failure index less one is
 ! at most zero. With shared strips these bounds are the pieces of one
 ! union, one bound over every blade with one multiplier mu_ks, its
-! gradient the pieces' gradients weighted by their shares; with
+! gradient the pieces' gradients weighted by their fractions; with
 ! each_blade each is a bound of its own, and mu_ks has one component
 ! per blade. Every strip lies within bounds, and smoothness limits the
 ! difference between adjacent strips of the same blade, on the time
@@ -330,10 +330,11 @@
 !                   Each follows the one before it; by default one,
 !                   bdf 2 1 360
 !      start        the instants near t = 0 whose history is shorter
-!                   than their scheme reads: lower_orders (by
-!                   default), the scheme at the order the history
-!                   admits, bdf(1) then bdf(2) for bdf(2); or dirk, a
-!                   DIRK of the scheme's order, at least two
+!                   than their scheme reads: dirk (by default), a
+!                   DIRK of the scheme's order, at least two, so that
+!                   the first rates hold the scheme's order; or
+!                   lower_orders, the scheme at the order the history
+!                   admits, bdf(1) then bdf(2) for bdf(2)
 !      blocks       steps, each step a block solved alone (by
 !                   default); or revolutions, each revolution a
 !                   block, its instants divided among the images
@@ -536,7 +537,7 @@
 ! 0.162 of the yield at the root at every uniform thickness, its
 ! square there 0.0262 and its failure index 0.42, with the bending of
 ! its sag beside it; begun unstretched (21be6d9) the largest was
-! 0.70035, the excess the blades' ringing. These measurements at 72
+! 0.70035, the excess the blades' free vibration. These measurements at 72
 ! steps and more are those of 6a4f844, with the blades on one
 ! manifold. On a coarser march, 6 steps, 3 span points and two strips
 ! at 2 cm, each beam on a manifold of its own, ks is
@@ -749,6 +750,7 @@ program rotorcraft_dynamics
   use operation_gauss_seidel, only : gauss_seidel
   use operation_minimization, only : discrete_minimizer
   use telemetry_link        , only : command, downlink
+  use util_generalized_eigenproblem           , only : generalized_eigenpairs
 
   implicit none
 
@@ -756,6 +758,10 @@ program rotorcraft_dynamics
   real(dp), parameter :: ex(3) = [1.0_dp, 0.0_dp, 0.0_dp], ey(3) = [0.0_dp, 1.0_dp, 0.0_dp], &
        &                 ez(3) = [0.0_dp, 0.0_dp, 1.0_dp], origin(3) = 0.0_dp
   real(dp), parameter :: height = 0.9_dp
+  ! the lower pitch link's spherical joints at zero azimuth, on the
+  ! upper swashplate and on the upper link
+  real(dp), parameter :: link_foot(3) = [0.278167359696_dp, 0.1606_dp, 0.43_dp], &
+       &                 link_head(3) = [0.278167359696_dp, 0.1606_dp, height]
   ! the radius of the caps' outer face, where every blade is clamped to
   ! its cap: the surface of cap_0 (bcap0.bdf) spans 0.418 to 0.44 m
   ! along its axis, to HART-II's root cut-out, where its aerofoil
@@ -820,8 +826,8 @@ program rotorcraft_dynamics
   ! the setup, each entry declared once, and the records of the run
   ! (telemetry_link); the scenarios in the order they are marched
   type(command)      :: setup
-  type(downlink)     :: link, ring
-  logical            :: ring_opened = .false.
+  type(downlink)     :: link, vibration
+  logical            :: vibration_opened = .false.
   character(len=12), parameter :: scenarios(5) = [character(len=12) :: 'hover', 'collective', 'longitudinal', &
        &                                           'lateral', 'custom']
   character(len=16)  :: blades(4), methods(4), scenario(5) = '', blocks
@@ -835,7 +841,7 @@ program rotorcraft_dynamics
   real(dp), allocatable :: given(:,:)
   integer            :: revolutions, every, span_points, strips, degrees(4), chord_cells, thickness_cells
   logical            :: sensitivities, optimize, lagrangian, pattern, each_blade, monitors, generated, chords
-  logical            :: shares
+  logical            :: stiffness_fractions, frequencies
 
   ! the drivers: the hub's rate, the push rods' rate over it and the
   ! amplitudes of the custom scenario; the material of the blades
@@ -1027,7 +1033,7 @@ program rotorcraft_dynamics
   call setup % declare('onset', 'scenarios', 8.0_dp, 'the revolutions of the rise by the smoothstep of degree 7: &
        &of the push rods with rod_motion = rise, and of the blade element''s free stream, cyclic pitch and induced &
        &inflow, which rise together from hover''s, so that the march begins from hover''s equilibrium; over 8 a &
-       &step leaves 2.4e-4 of its change ringing in a mode of 0.785 per revolution damped by 0.85 per cent, &
+       &step leaves 2.4e-4 of its change in free vibration in a mode of 0.785 per revolution damped by 0.85 per cent, &
        &HART-II''s first lag in the air. 0: the free stream and the cyclic pitch at once, and no rise of the &
        &rods', low=0.0_dp, applies='rod_motion=rise,aerodynamics=blade_element')
   call setup % declare('rod_scale', 'scenarios', 1.0_dp, 'the scale of the push rods'' amplitudes in the &
@@ -1060,10 +1066,11 @@ program rotorcraft_dynamics
        & choices=[character(len=16) :: 'bdf|adams|dirk', '', '', ''], &
        & low=[0.0_dp, 1.0_dp, 1.0_dp, 1.0_dp], high=[0.0_dp, 6.0_dp, huge(1.0_dp), huge(1.0_dp)], &
        & least=1, most=100, whole=[.false., .true., .true., .true.])
-  call setup % declare('start', 'march', 'lower_orders', [character(len=12) :: 'lower_orders', 'dirk'], 'the &
-       &instants near t = 0 whose history is shorter than their scheme reads. lower_orders: the scheme at the &
-       &order the history admits, bdf(1) then bdf(2) for bdf(2). dirk: a DIRK of the scheme''s order, at least &
-       &two. The first instant bears the initial data')
+  call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'the &
+       &instants near t = 0 whose history is shorter than their scheme reads. dirk: a DIRK of the scheme''s order, &
+       &at least two, so that the first rates hold the scheme''s order. lower_orders: the scheme at the order the &
+       &history admits, bdf(1) then bdf(2) for bdf(2), the first rates of first order. The first instant bears the &
+       &initial data')
   call setup % declare('blocks', 'march', 'steps', [character(len=11) :: 'steps', 'revolutions'], 'steps: &
        &each step a block solved alone. revolutions: each revolution a block, solved by GMRES with one &
        &Gauss-Seidel sweep, its instants divided among the images where there are several and the blades &
@@ -1071,10 +1078,10 @@ program rotorcraft_dynamics
   call setup % declare('kick', 'march', 0.0_dp, 'the rate given the flexible blades at the first instant, in &
        &m/s: kick (x/L)^2 along each axis of a blade, x from its root and L its span, and of a beam''s twist &
        &(kick/c) (x/L)^2 in rad/s, c its chord at the root. 0: each blade starts at rest at its equilibrium in &
-       &the turning cap. Above 0: the blades ring about that equilibrium, and the run writes each flexible &
+       &the turning cap. Above 0: the blades vibrate freely about that equilibrium, and the run writes each flexible &
        &blade''s values at its points, the coefficients by isogeometric, and their first two rates at every &
-       &instant and every digit to rotorcraft_ringing.jsonl, the free vibration from which its natural &
-       &frequencies are read; 1e-4 rings within the linear range', low=0.0_dp, &
+       &instant and every digit to rotorcraft_free_vibration.jsonl, the free vibration from which its natural &
+       &frequencies are read; 1e-4 keeps the vibration within the linear range', low=0.0_dp, &
        & applies=any_blade('beam|plate|solid'))
   call setup % declare('density', 'material', 2500.0_dp, 'the density of the blades, in kg/m^3', low=0.0_dp, &
        & open_low=.true.)
@@ -1351,8 +1358,15 @@ program rotorcraft_dynamics
        &of the jacobian of each scenario, a record: the laws and the unknowns each reads along the fields, and &
        &the entries of the linearization of the second block of the march (the first where it is the only &
        &one), each column with its unknown and its manifold')
-  call setup % declare('shares', 'output', 'no', [character(len=3) :: 'no', 'yes'], 'yes: with kick above 0, &
-       &each beam''s and solid''s ringing record also writes the second variation of each term of its Lagrangian, &
+  call setup % declare('modes', 'output', 'no', [character(len=3) :: 'no', 'yes'], 'yes: in hover, the natural &
+       &frequencies of the assembly up to 16 times 109.12 rad/s, a record: the march linearized at its last &
+       &instant, each relation of its family read as the rate of a mode, u'' = (lambda + Omega G) u, G the &
+       &rotation about the shaft of the bodies that turn with the hub and none of the others, gives the generalized &
+       &eigenproblem (A + lambda B) x = 0, whose eigenpairs nearest shifts along the imaginary axis are found by Arnoldi''s &
+       &method (util_generalized_eigenproblem); each mode with its frequency, its decay, the fraction of its kinetic energy in &
+       &each body and in each field of a flexible blade, and the residual of its eigenpair', applies='hover=yes')
+  call setup % declare('stiffness_fractions', 'output', 'no', [character(len=3) :: 'no', 'yes'], 'yes: with kick above 0, &
+       &each beam''s and solid''s free-vibration record also writes the second variation of each term of its Lagrangian, &
        &its kinetic, potential and gravitational energies, at the nodes of the first instant (multibody_dynamics, &
        &second_variation) and its jet at those nodes at every instant, from which the stiffness of each of its &
        &modes is divided among the terms; about 24 MB more a blade and a scenario &
@@ -1409,7 +1423,8 @@ program rotorcraft_dynamics
   monitors        = setup % word('monitors') == 'yes'
   lagrangian      = setup % word('lagrangian') == 'yes'
   pattern         = setup % word('jacobian_pattern') == 'yes'
-  shares          = setup % word('shares') == 'yes'
+  stiffness_fractions = setup % word('stiffness_fractions') == 'yes'
+  frequencies     = setup % word('modes') == 'yes'
   meshes          = setup % word('meshes')
   every           = setup % whole('every')
 
@@ -1529,8 +1544,8 @@ program rotorcraft_dynamics
        &stations with a beam'
   gravity       = setup % number('gravity')
   perturbation  = setup % number('kick')
-  if (shares .and. perturbation > 0.0_dp .and. any(blades == 'plate')) error stop 'rotorcraft_dynamics: shares &
-       &divides the stiffness of a beam''s or a solid''s modes; a plate''s strain energy reads w_xy, its derivative &
+  if (stiffness_fractions .and. perturbation > 0.0_dp .and. any(blades == 'plate')) error stop 'rotorcraft_dynamics: &
+       &stiffness_fractions divides the stiffness of a beam''s or a solid''s modes; a plate''s strain energy reads w_xy, its derivative &
        &along the span and the chord, which its solution does not store at the nodes (multibody_dynamics, &
        &second_variation)'
 
@@ -1783,13 +1798,31 @@ program rotorcraft_dynamics
         call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), thrusts(:, j), powers(:, j), &
              & loads(:, j), sections(:, j), rises(:, j), solutions(:, j))
      end do
+     if (frequencies .and. this_image() == 1) then
+        do j = 1, ns
+           if (trim(scenario(j)) /= 'hover') cycle
+           block
+             integer          , allocatable :: rows(:), columns(:), parts(:)
+             real(dp)         , allocatable :: weights(:)
+             character(len=32), allocatable :: unknowns(:)
+             if (lagrangian_stated) then
+                call L_h(j) % block_linearization(L_h(j) % num_blocks(), solutions(:, j), rows, columns, &
+                     & weights, unknowns, parts)
+             else
+                call R_h(j) % block_linearization(R_h(j) % num_blocks(), solutions(:, j), rows, columns, &
+                     & weights, unknowns, parts)
+             end if
+             call natural_modes(scenario(j), rows, columns, weights, unknowns, solutions(1, j))
+           end block
+        end do
+     end if
      if (trimming .and. this_image() == 1) then
         trim_found = solutions(1, 1) % fields(trim_controls)
         print '(a, 3es24.16)', 'trim: pitch, cyclic cosine, cyclic sine, in degrees = ', trim_found % value(1, :)
      end if
   end if
   if (this_image() == 1) call link % close()
-  if (this_image() == 1 .and. ring_opened) call ring % close()
+  if (this_image() == 1 .and. vibration_opened) call vibration % close()
 
 contains
 
@@ -1923,6 +1956,8 @@ contains
     type(discrete_lagrangian)   :: lagrangian_parts(0:5)
     type(chain)                 :: march
     type(body_table)            :: table
+    real(dp)                    :: settled(4)
+    type(surface)               :: drawn_surface
     type(rigid_body), allocatable :: part(:)
     type(rigid_body)            :: rigid(4)
     type(elastic_body)          :: elastic_blades(4)
@@ -2067,7 +2102,9 @@ contains
     ! the hub's speed about z, the others at rest, on the
     ! time of the revolutions
     rotor = mechanism(t, gravity=[0.0_dp, 0.0_dp, -gravity])
-    table = body_table('rotor_bodies.txt')
+    table = settled_table(settled)
+    if (first .and. this_image() == 1) print '(a, 4f10.5, a)', ' the lower pitch links settled about their joints'' &
+         &line by', settled, ' rad'
     allocate(part(size(table % name)))
     do k = 1, size(table % name)
        call rotor % body(omegas(0), part(k), trim(table % name(k)), table % centre(:, k), table % mass(k), &
@@ -2317,7 +2354,7 @@ contains
                 ! the inflow the vortices induce, the stations' unknowns
                 ! linear in the radius between the stations (rotor_wake),
                 ! risen from hover's with the free stream, so that the march
-                ! begins from hover's equilibrium and the rise does not ring
+                ! begins from hover's equilibrium and the rise excites no free vibration
                 ! the lag; the wake's laws run from the start
                 inflow = wake % inflow_along(k, radius)
                 if (rising) inflow = (1.0_dp - stream_rise) * inflow_hover + stream_rise * inflow
@@ -2564,9 +2601,9 @@ contains
          upper = table % row('upper_link_' // trim(azimuth(k - 1, 30)))
          cap   = table % row('cap_' // trim(azimuth(k - 1)))
          call rotor % joint(omegas(0), 'swashplate_link_' // trim(azimuth(k - 1)), &
-              & spherical(usp, turned([0.278167359696_dp, 0.1606_dp, 0.43_dp], k - 1), part(lower)))
+              & spherical(usp, turned(link_foot, k - 1), part(lower)))
          call rotor % joint(omegas(0), 'links_' // trim(azimuth(k - 1)), &
-              & spherical(part(lower), turned([0.278167359696_dp, 0.1606_dp, height], k - 1), part(upper)))
+              & spherical(part(lower), turned(link_head, k - 1), part(upper)))
          call rotor % joint(omegas(0), 'shaft_link_' // trim(azimuth(k - 1)), &
               & revolute(hub, turned([0.231_dp, 0.0_dp, height], k - 1), abs(turned(ex, k - 1)), part(upper)))
          call rotor % joint(omegas(0), 'link_cap_' // trim(azimuth(k - 1)), rigid_link(part(upper), part(cap)))
@@ -2608,7 +2645,9 @@ contains
     ! design found.
     if (len_trim(meshes) > 0) then
        do k = 1, size(table % name)
-          call rotor % draw_with(part(k), mesh_surface(trim(meshes) // '/' // trim(table % mesh(k))))
+          drawn_surface = mesh_surface(trim(meshes) // '/' // trim(table % mesh(k)))
+          drawn_surface % points = table % placed_points(k, drawn_surface % points)
+          call rotor % draw_with(part(k), drawn_surface)
        end do
        do k = 1, 4
           if (trim(blades(k)) == 'rigid') then
@@ -3133,8 +3172,8 @@ contains
        !
        ! which over blades of one kind is the smooth maximum over the
        ! union of their regions, and its derivative is
-       ! pi_1 dks_1 + ... + pi_P dks_P, with pi_s the share of
-       ! exp(w ks_s) in the sum. The largest failure index at the nodes is
+       ! pi_1 dks_1 + ... + pi_P dks_P, with pi_s the fraction
+       ! exp(w ks_s) / sum_t exp(w ks_t). The largest failure index at the nodes is
        ! the largest of the blades'. With each_blade, each blade's own
        ! follows in flexible order. Their expansion derivatives follow
        ! the mass and the two ks derivatives in each row of the table;
@@ -3269,12 +3308,12 @@ contains
     end do
     ! the pitch of every cap; the loads of the air and the stress along
     ! the span of every flexible blade, at the nodes; and where kicked,
-    ! its ringing at every digit
+    ! its free vibration at every digit
     call pitch_record(rises, solutions(1), name, design)
     do s = 1, nf
        if (blade_element) call loads_record(s, loads(s), solutions(1 + s), name, design)
        if (.not. sectioned) call stress_record(s, sections(s), solutions(1 + s), name, design)
-       if (perturbation > 0.0_dp) call ringing_record(rotor, s, solutions(1 + s), name, design)
+       if (perturbation > 0.0_dp) call free_vibration_record(rotor, s, solutions(1 + s), name, design)
     end do
 
     ! The monitored quantities (rotorcraft_monitors), fields of the
@@ -3348,27 +3387,33 @@ contains
     type(body_table) :: table
     character(len=32), allocatable :: words(:), meshes_of(:), on(:), other(:), kinds(:), carriers(:), marks(:)
     real(dp), allocatable :: centres(:,:), masses_of(:), corners(:,:), roots(:,:), axes(:,:), places(:,:)
+    real(dp), allocatable :: mesh_turns(:,:)
     real(dp) :: tilted(3,3)
     character(len=32) :: letters
     integer :: b, j, k, i, c, n, row_of
 
     if (this_image() /= 1) return
-    table = body_table('rotor_bodies.txt')
+    table = settled_table()
     n = size(rotor % bodies)
-    allocate(words(n), meshes_of(n), centres(3, n), masses_of(n))
+    allocate(words(n), meshes_of(n), centres(3, n), masses_of(n), mesh_turns(12, n))
     do b = 1, n
        words(b)      = rotor % bodies(b) % name
        centres(:, b) = rotor % bodies(b) % centre
        masses_of(b)  = rotor % bodies(b) % mass
        meshes_of(b)  = ''
+       mesh_turns(:, b) = [1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, &
+            & 0.0_dp]
        do row_of = 1, size(table % name)
-          if (table % name(row_of) == words(b)) meshes_of(b) = table % mesh(row_of)
+          if (table % name(row_of) /= words(b)) cycle
+          meshes_of(b)     = table % mesh(row_of)
+          mesh_turns(:, b) = [reshape(transpose(table % turn(:, :, row_of)), [9]), table % shift(:, row_of)]
        end do
     end do
     call link % begin('scene')
     call link % put('bodies', words)
     call link % put('centres', centres)
     call link % put('masses', masses_of)
+    call link % put('mesh_turns', mesh_turns)
     call link % put('meshes', meshes_of)
     ! the blades: their models, and the corners of each box
     deallocate(words)
@@ -4081,16 +4126,16 @@ contains
   end subroutine stress_record
 
   !===================================================================!
-  ! THE RINGING of the s-th flexible blade, which the kick sets ringing
+  ! THE FREE VIBRATION of the s-th flexible blade, which the kick starts
   ! about its equilibrium: at every instant, the values its method
   ! stores at each point of one instant, the coefficients of splines by
   ! isogeometric, of each field, and their first and second rates, at
-  ! every digit, to rotorcraft_ringing.jsonl, one record a blade and a
+  ! every digit, to rotorcraft_free_vibration.jsonl, one record a blade and a
   ! scenario. At each instant after the first the blade's law of motion
   ! holds among the three, so that they are the data from which its
   ! natural frequencies about its equilibrium are read.
   !
-  ! With shares, the record also writes the second variation of each
+  ! With stiffness_fractions, the record also writes the second variation of each
   ! term of the blade's Lagrangian at the nodes of the first instant
   ! (multibody_dynamics, second_variation): the terms, the rows of the
   ! jet the terms read named by their field and orders (w_xt the rate of
@@ -4104,7 +4149,7 @@ contains
   ! and its stiffness divides among the terms.
   !===================================================================!
 
-  subroutine ringing_record(rotor, s, solution, name, design)
+  subroutine free_vibration_record(rotor, s, solution, name, design)
 
     type(mechanism)     , intent(in) :: rotor
     integer             , intent(in) :: s
@@ -4128,9 +4173,9 @@ contains
     body  = kind_of(blades(k))
     blade = 'blade_' // trim(azimuth(k - 1))
     nf_   = merge(4, 3, body == BODY_BEAM)
-    if (.not. ring_opened) then
-       call ring % open('rotorcraft_ringing.jsonl')
-       ring_opened = .true.
+    if (.not. vibration_opened) then
+       call vibration % open('rotorcraft_free_vibration.jsonl')
+       vibration_opened = .true.
     end if
     select type (on => solution % on)
     type is (discrete_manifold)
@@ -4141,27 +4186,27 @@ contains
           end associate
        end do
     end select
-    call ring % begin('ringing')
-    call ring % put('scenario', trim(name))
-    if (present(design)) call ring % put('design', design)
-    call ring % put('blade', trim(azimuth(k - 1)))
-    call ring % put('model', trim(blades(k)))
-    call ring % put('method', trim(methods(k)))
-    call ring % put('degree', degrees(k))
-    call ring % put('laws', trim(merge('generated', 'written  ', generated)))
-    call ring % put('stored', trim(merge('coefficients', 'values      ', trim(methods(k)) == 'isogeometric')))
-    call ring % put('speed', speed)
-    call ring % put('kick', perturbation)
-    call ring % put('root', root)
-    call ring % put('tip', tip)
-    call ring % put('chord', chord)
-    call ring % put('thickness', thickness(1))
-    call ring % put('density', density)
-    call ring % put('modulus', modulus)
-    call ring % put('poisson', poisson)
-    call ring % put('gravity', gravity)
-    call ring % put('instants', [(time_h % instant(i), i = 1, num_instants)])
-    call ring % put('points', points)
+    call vibration % begin('free_vibration')
+    call vibration % put('scenario', trim(name))
+    if (present(design)) call vibration % put('design', design)
+    call vibration % put('blade', trim(azimuth(k - 1)))
+    call vibration % put('model', trim(blades(k)))
+    call vibration % put('method', trim(methods(k)))
+    call vibration % put('degree', degrees(k))
+    call vibration % put('laws', trim(merge('generated', 'written  ', generated)))
+    call vibration % put('stored', trim(merge('coefficients', 'values      ', trim(methods(k)) == 'isogeometric')))
+    call vibration % put('speed', speed)
+    call vibration % put('kick', perturbation)
+    call vibration % put('root', root)
+    call vibration % put('tip', tip)
+    call vibration % put('chord', chord)
+    call vibration % put('thickness', thickness(1))
+    call vibration % put('density', density)
+    call vibration % put('modulus', modulus)
+    call vibration % put('poisson', poisson)
+    call vibration % put('gravity', gravity)
+    call vibration % put('instants', [(time_h % instant(i), i = 1, num_instants)])
+    call vibration % put('points', points)
     allocate(at(np(s), num_instants))
     do j = 1, nf_
        c = findloc(solution % name, blade // '_' // trim(suffix(j)), 1)
@@ -4176,10 +4221,10 @@ contains
           do i = 1, num_instants
              at(:, i) = solution % jet(slot + o, (i - 1) * np(s) + 1:i * np(s), 1)
           end do
-          call ring % put(trim(suffix(j)) // trim(rate(o)), at)
+          call vibration % put(trim(suffix(j)) // trim(rate(o)), at)
        end do
     end do
-    if (shares) then
+    if (stiffness_fractions) then
        part = 0
        do j = 1, size(rotor % parts)
           if (rotor % parts(j) % body % name == blade) part = j
@@ -4198,11 +4243,11 @@ contains
           end do
           labels(a) = trim(labels(a)) // repeat('t', variation % orders(1, a))
        end do
-       call ring % put('variation_terms', variation % terms)
-       call ring % put('variation_rows', labels)
-       call ring % put('variation_defect', variation % defect)
-       call ring % put('variation_places', nodes)
-       call ring % put('variation_weights', solution % node_face_weight(node_of(:, 1)))
+       call vibration % put('variation_terms', variation % terms)
+       call vibration % put('variation_rows', labels)
+       call vibration % put('variation_defect', variation % defect)
+       call vibration % put('variation_places', nodes)
+       call vibration % put('variation_weights', solution % node_face_weight(node_of(:, 1)))
        ! the pairs of rows in which some node's Hessian is not zero
        allocate(nonzero(nh, nh), source=.false.)
        do b = 1, nh
@@ -4220,18 +4265,18 @@ contains
              pair(:, m) = [a, b]
           end do
        end do
-       call ring % put('variation_first', pair(1, :))
-       call ring % put('variation_second', pair(2, :))
+       call vibration % put('variation_first', pair(1, :))
+       call vibration % put('variation_second', pair(2, :))
        allocate(hessian(nn, size(pair, 2)))
        do i = 1, size(variation % terms)
           do m = 1, size(pair, 2)
              hessian(:, m) = variation % at_equilibrium(i, :, pair(1, m), pair(2, m))
           end do
-          call ring % put('equilibrium_' // trim(variation % terms(i)), hessian)
+          call vibration % put('equilibrium_' // trim(variation % terms(i)), hessian)
           do m = 1, size(pair, 2)
              hessian(:, m) = variation % at_rest(i, :, pair(1, m), pair(2, m))
           end do
-          call ring % put('rest_' // trim(variation % terms(i)), hessian)
+          call vibration % put('rest_' // trim(variation % terms(i)), hessian)
        end do
        ! the jet at the nodes in each row of the places, at every instant
        deallocate(at)
@@ -4241,12 +4286,445 @@ contains
           do i = 1, num_instants
              at(:, i) = solution % node_jet(variation % rows(a), node_of(:, i), 1)
           end do
-          call ring % put('node_jets_' // trim(labels(a)), at)
+          call vibration % put('node_jets_' // trim(labels(a)), at)
        end do
     end if
-    call ring % send()
+    call vibration % send()
 
-  end subroutine ringing_record
+  end subroutine free_vibration_record
+
+  !===================================================================!
+  ! THE NATURAL FREQUENCIES of the assembly in hover, from the march
+  ! linearized at its last instant, where the scheme has settled: the
+  ! entries of the last block's jacobian at the solution, the rows of
+  ! its history's moments fixed.
+  ! A row of the family, the rate u_(d+1) from the value u_(d) at the
+  ! same point, is read as the rate of a mode,
+  !
+  !      u_(d+1) - (lambda + Omega G) u_(d) = 0 ,
+  !
+  ! G the rotation about the shaft, z, of a body that turns with the
+  ! hub, on the ground's axes in which its centre and its Euler
+  ! parameters are stated: z x on its centre and its centre's rates,
+  ! the product on the left by the quaternion (0, 0, 0, 1/2) on its
+  ! Euler parameters and their rates; none on a body that is still, nor
+  ! on a flexible blade, whose fields are on its cap's axes. Each body's
+  ! turning, and its sense, is read from its own rates at the instant,
+  ! e' = Omega G e and u' = Omega z x x, x = -u'' / Omega^2 off the
+  ! axis. Every other row, a law, a joint's condition or a fixed row,
+  ! is kept as it is. The generalized eigenproblem (A + lambda B) x = 0 then holds the
+  ! natural modes about the turning equilibrium, and its eigenpairs
+  ! nearest shifts along the imaginary axis are found by Arnoldi's
+  ! method (util_generalized_eigenproblem). A mode is named by the body
+  ! or the flexible blade's field that holds the largest fraction of its
+  ! kinetic energy, x^H M x over the group's values, M the entries of
+  ! the group's laws on the second rates of its values, the mass the
+  ! march itself states, so that metres, radians and Euler parameters
+  ! are weighed in one unit; the multipliers and the rates aside.
+  !===================================================================!
+
+  subroutine natural_modes(name, rows, columns, weights, unknowns, solved)
+
+    character(len=*) , intent(in) :: name
+    integer          , intent(in) :: rows(:), columns(:)
+    real(dp)         , intent(in) :: weights(:)
+    character(len=32), intent(in) :: unknowns(:)
+    type(discrete_field), intent(in) :: solved
+
+    real(dp), parameter :: reference = 109.12_dp, highest = 16.0_dp
+    character(len=4), parameter :: bases(7) = [character(len=4) :: 'u1', 'u2', 'u3', 'eta', 'eps1', 'eps2', 'eps3']
+    integer , allocatable :: a_rows(:), a_columns(:), b_rows(:), b_columns(:), order(:)
+    real(dp), allocatable :: a_weights(:), b_weights(:), fractions(:,:), all_fractions(:), residuals(:), found_residual(:)
+    real(dp), allocatable :: diagonal(:)
+    logical , allocatable :: family(:), history(:), counted(:)
+    integer , allocatable :: others(:), group_of(:), numbered(:), position_of(:)
+    complex(dp), allocatable :: values(:), vectors(:,:), found(:), found_vectors(:,:)
+    character(len=32), allocatable :: bodies(:), groups(:), mode_names(:), dominant(:)
+    real(dp), allocatable :: turning(:), sense(:)
+    character(len=32) :: field, body
+    real(dp) :: omega, e(4), rate(4), generated(4), v(3), acceleration(3), expected(3), x(3), total, scale, mismatch
+    integer  :: n, before, moment, m, r, c, i, k, b, g, nf, shift_index
+    complex(dp) :: shift
+
+    n    = size(unknowns)
+    ! the solved moment, the last of the block's moments, each holding
+    ! the same unknowns: its count the least that repeats the names
+    moment = n
+    do k = 1, n / 2
+       if (mod(n, k) /= 0) cycle
+       if (all(unknowns(k + 1:n) == unknowns(1:n - k))) then
+          moment = k
+          exit
+       end if
+    end do
+    before = n - moment
+    omega = speed
+    if (before == 0) error stop 'rotorcraft_dynamics: the natural frequencies read a block with its history'
+
+    ! the rows of the history's moment fixed; of each row of the solved
+    ! moment, whether it reads the history and its entries there
+    allocate(history(n), source=.false.)
+    allocate(others(n), source=0)
+    allocate(diagonal(n), source=0.0_dp)
+    do m = 1, size(rows)
+       r = rows(m)
+       c = columns(m)
+       if (r <= before) then
+          if (c /= r .or. abs(weights(m) - 1.0_dp) > 0.0_dp) error stop 'rotorcraft_dynamics: the natural &
+               &frequencies read a block whose first moment is the history''s, its rows fixed'
+          cycle
+       end if
+       if (c <= before) then
+          history(r) = .true.
+       else if (c == r) then
+          diagonal(r) = diagonal(r) + weights(m)
+       else if (c /= r - 1) then
+          others(r) = others(r) + 1
+       end if
+    end do
+    allocate(family(n), source=.false.)
+    do r = before + 2, n
+       family(r) = history(r) .and. others(r) == 0 .and. unknowns(r) == unknowns(r - 1) .and. diagonal(r) /= 0.0_dp
+    end do
+
+    ! the bodies, by their Euler parameters, and each one's turning
+    allocate(bodies(0))
+    do c = before + 1, n
+       k = len_trim(unknowns(c))
+       if (k > 4) then
+          if (unknowns(c)(k - 3:k) == '_eta' .and. .not. any(bodies == unknowns(c)(1:k - 4))) &
+               & bodies = [character(len=32) :: bodies, unknowns(c)(1:k - 4)]
+       end if
+    end do
+    allocate(turning(size(bodies)), sense(size(bodies)), source=0.0_dp)
+    mismatch = 0.0_dp
+    do b = 1, size(bodies)
+       body = bodies(b)
+       e    = body_values(solved, body, ['eta ', 'eps1', 'eps2', 'eps3'], '')
+       rate = body_values(solved, body, ['eta ', 'eps1', 'eps2', 'eps3'], '_velocity')
+       generated = 0.5_dp * omega * [-e(4), -e(3), e(2), e(1)]
+       scale = omega * norm2(e)
+       if (norm2(rate) <= 1.0e-8_dp * scale) cycle
+       turning(b) = 1.0_dp
+       if (norm2(rate + generated) < norm2(rate - generated)) turning(b) = -1.0_dp
+       mismatch = max(mismatch, norm2(rate - turning(b) * generated) / scale)
+       if (norm2(rate - turning(b) * generated) > 0.5_dp * scale) error stop 'rotorcraft_dynamics: the natural &
+            &frequencies read a body that turns other than with the hub about the shaft'
+       v            = body_values(solved, body, ['u1', 'u2', 'u3'], '_velocity')
+       acceleration = body_values(solved, body, ['u1', 'u2', 'u3'], '_acceleration')
+       x            = [-acceleration(1), -acceleration(2), 0.0_dp] / omega**2
+       expected     = omega * [-x(2), x(1), 0.0_dp]
+       sense(b)     = turning(b)
+       if (norm2(expected) > 1.0e-6_dp * max(norm2(v), tiny(1.0_dp))) then
+          sense(b) = sign(1.0_dp, dot_product(v, expected))
+          mismatch = max(mismatch, norm2(v - sense(b) * expected) / norm2(expected))
+          if (norm2(v - sense(b) * expected) > 0.5_dp * norm2(expected)) error stop 'rotorcraft_dynamics: the &
+               &natural frequencies read a body whose centre does not turn with the hub about the shaft'
+       end if
+    end do
+
+    ! the generalized eigenproblem on the solved moment: every row but the family's as it
+    ! is, the family's read as the rate of a mode, with the rotation
+    allocate(a_rows(0), a_columns(0), a_weights(0), b_rows(0), b_columns(0), b_weights(0))
+    do m = 1, size(rows)
+       r = rows(m)
+       c = columns(m)
+       if (r <= before .or. c <= before .or. family(r)) cycle
+       call append_entry(a_rows, a_columns, a_weights, r - before, c - before, weights(m))
+    end do
+    do r = before + 1, n
+       if (.not. family(r)) cycle
+       call append_entry(a_rows, a_columns, a_weights, r - before, r - before, 1.0_dp)
+       call append_entry(b_rows, b_columns, b_weights, r - before, r - 1 - before, -1.0_dp)
+       call rotation_entry(r, before, omega, unknowns, bodies, turning, sense, a_rows, a_columns, a_weights)
+    end do
+
+    ! the eigenpairs nearest shifts along the imaginary axis, each once:
+    ! those of a coordinate no law holds at zero, a real pair of a
+    ! divergence beside it, and the oscillations up to the highest
+    ! frequency, the upper of each conjugate pair; an eigenvalue found
+    ! again from a later shift, the same value with the same vector, is
+    ! counted once, while equal values with independent vectors, the
+    ! like modes of the four links, are each kept. The shifts are a
+    ! revolution apart from half a revolution up, and halve below it to
+    ! 1/32 of a revolution, where the slow modes of the control system,
+    ! its links' pendulums in the centrifugal field, crowd the zero
+    ! eigenvalues; spaced alike there, their Ritz values converge slowly
+    allocate(found(0), found_residual(0), found_vectors(moment, 0))
+    do shift_index = -4, 15
+       if (shift_index < 0) then
+          shift = cmplx(0.0_dp, 0.5_dp * 2.0_dp**shift_index * reference, dp)
+       else
+          shift = cmplx(0.0_dp, (0.5_dp + real(shift_index, dp)) * reference, dp)
+       end if
+       call generalized_eigenpairs(moment, [a_rows, b_rows], [a_columns, b_columns], &
+            & [a_weights, spread(0.0_dp, 1, size(b_rows))], [spread(0.0_dp, 1, size(a_rows)), b_weights], &
+            & shift, 12, min(moment, 48), values, vectors, residuals)
+       do k = 1, size(values)
+          if (aimag(values(k)) < -sqrt(epsilon(1.0_dp)) * reference) cycle
+          if (aimag(values(k)) > highest * reference) cycle
+          if (residuals(k) > sqrt(epsilon(1.0_dp))) then
+             print '(a, 2es14.6, a, es10.2)', '   an eigenpair set aside, its residual above sqrt(eps): lambda = ', &
+                  & values(k), ', residual ', residuals(k)
+             cycle
+          end if
+          if (found_before(found, found_vectors, values(k), vectors(:, k), reference)) cycle
+          found          = [found, values(k)]
+          found_residual = [found_residual, residuals(k)]
+          found_vectors  = reshape([found_vectors, vectors(:, k)], [moment, size(found)])
+       end do
+    end do
+    order = sorted_by_frequency(aimag(found))
+
+    ! the groups among which the kinetic energy divides: each body, each
+    ! field of a flexible blade
+    allocate(groups(0), group_of(moment), counted(moment), position_of(moment))
+    group_of    = 0
+    counted     = .false.
+    position_of = 0
+    do c = before + 1, n
+       if (family(c)) cycle
+       field = unknowns(c)
+       body  = ''
+       do b = 1, size(bodies)
+          do i = 1, size(bases)
+             if (field == trim(bodies(b)) // '_' // trim(bases(i))) body = bodies(b)
+             ! a body's acceleration, a field of its own, and the value
+             ! of its coordinate, whose mode it is the second rate of
+             if (field == trim(bodies(b)) // '_' // trim(bases(i)) // '_acceleration') position_of(c - before) = &
+                  & value_column(trim(bodies(b)) // '_' // trim(bases(i)), unknowns, before) - before
+          end do
+       end do
+       if (body == '' .and. index(field, '_') > 0) then
+          k = len_trim(field)
+          if (field(k - 1:k) == '_u' .or. field(k - 1:k) == '_v' .or. field(k - 1:k) == '_w' .or. &
+               & (k > 4 .and. field(max(1, k - 3):k) == '_phi')) body = field
+       end if
+       if (body == '') cycle
+       g = findloc(groups, body, 1)
+       if (g == 0) then
+          groups = [character(len=32) :: groups, body]
+          g      = size(groups)
+       end if
+       group_of(c - before) = g
+       counted(c - before)  = .true.
+    end do
+
+    ! the fractions, the dominant group and the name of each mode
+    nf = size(order)
+    allocate(fractions(size(groups), nf), source=0.0_dp)
+    allocate(mode_names(nf), dominant(nf), numbered(size(groups)))
+    numbered = 0
+    do k = 1, nf
+       ! the kinetic energy of each group, x_r^H dR_r/du''_v x_v over
+       ! the laws r and the values v of the group, the law's entry on the
+       ! value's second rate the mass the march states; a body's law of
+       ! motion is the row of its acceleration, a field of its own, and
+       ! its mass the entries there on its accelerations, x_q^H M x_q over
+       ! the values q of its coordinates
+       do m = 1, size(rows)
+          r = rows(m)
+          c = columns(m)
+          if (r <= before .or. c <= before) cycle
+          if (position_of(r - before) > 0 .and. position_of(c - before) > 0) then
+             if (group_of(position_of(r - before)) == group_of(position_of(c - before))) &
+                  & fractions(group_of(position_of(r - before)), k) = fractions(group_of(position_of(r - before)), k) &
+                  & + real(conjg(found_vectors(position_of(r - before), order(k))) * weights(m) &
+                  & * found_vectors(position_of(c - before), order(k)), dp)
+             cycle
+          end if
+          if (c <= before + 2 .or. family(r)) cycle
+          if (.not. (family(c) .and. family(c - 1))) cycle
+          if (family(c - 2) .or. .not. counted(r - before) .or. .not. counted(c - 2 - before)) cycle
+          if (group_of(r - before) /= group_of(c - 2 - before)) cycle
+          fractions(group_of(r - before), k) = fractions(group_of(r - before), k) + &
+               & real(conjg(found_vectors(r - before, order(k))) * weights(m) * found_vectors(c - 2 - before, order(k)), dp)
+       end do
+       fractions(:, k) = abs(fractions(:, k))
+       total = sum(fractions(:, k))
+       if (total > 0.0_dp) fractions(:, k) = fractions(:, k) / total
+       g = maxloc(fractions(:, k), 1)
+       numbered(g)  = numbered(g) + 1
+       dominant(k)  = groups(g)
+       mode_names(k) = trim(mode_kind(groups(g))) // ' ' // trim(whole_text(numbered(g)))
+    end do
+
+    ! the record and the log
+    call scenario_record('modes', name)
+    call link % put('speed', speed)
+    call link % put('ratio', speed / reference)
+    call link % put('omega', [(aimag(found(order(k))), k = 1, nf)])
+    call link % put('f', [(aimag(found(order(k))) / reference, k = 1, nf)])
+    call link % put('damping', [(-real(found(order(k)), dp) / abs(found(order(k))), k = 1, nf)])
+    call link % put('residual', [(found_residual(order(k)), k = 1, nf)])
+    call link % put('name', mode_names)
+    call link % put('dominant', dominant)
+    call link % put('groups', groups)
+    all_fractions = reshape(fractions, [size(fractions)])
+    call link % put('kinetic_energy_fractions', all_fractions)
+    call link % put('order', moment)
+    call link % put('rate_mismatch', mismatch)
+    call link % send()
+    print '(a, i0, a, f10.4, a)', 'the natural frequencies of the assembly, ', nf, ' modes at ', speed, ' rad/s'
+    print '(a, es10.2)', '   the largest relative mismatch of a turning body''s rates to the rotation at the instant ', mismatch
+    print '(a)', '   mode                              omega, rad/s    per 109.12   decay ratio    residual'
+    do k = 1, nf
+       print '(3x, a32, f14.4, f12.5, 2es13.3)', mode_names(k), aimag(found(order(k))), &
+            & aimag(found(order(k))) / reference, -real(found(order(k)), dp) / abs(found(order(k))), &
+            & found_residual(order(k))
+    end do
+
+  end subroutine natural_modes
+
+
+  ! whether an eigenpair is among those found: a value within the
+  ! rounding of the shift-and-invert, relative to the larger of its
+  ! modulus and the reference speed, with a vector parallel to the found
+  ! one's, cos > 1 - sqrt(eps)
+  logical function found_before(found, found_vectors, value, vector, reference)
+    complex(dp), intent(in) :: found(:), found_vectors(:,:), value, vector(:)
+    real(dp)   , intent(in) :: reference
+    integer :: i
+    found_before = .false.
+    do i = 1, size(found)
+       if (abs(found(i) - value) > sqrt(epsilon(1.0_dp)) * max(abs(value), reference)) cycle
+       if (abs(dot_product(found_vectors(:, i), vector)) < 1.0_dp - sqrt(epsilon(1.0_dp))) cycle
+       found_before = .true.
+       return
+    end do
+  end function found_before
+
+  ! appends an entry to a list of entries
+  subroutine append_entry(list_rows, list_columns, list_weights, row, column, value)
+    integer , allocatable, intent(inout) :: list_rows(:), list_columns(:)
+    real(dp), allocatable, intent(inout) :: list_weights(:)
+    integer , intent(in) :: row, column
+    real(dp), intent(in) :: value
+    list_rows    = [list_rows, row]
+    list_columns = [list_columns, column]
+    list_weights = [list_weights, value]
+  end subroutine append_entry
+
+  ! the rotation's entries in the row of a mode's rate, where its field
+  ! is of a body that turns: -Omega G u_(d), the natural modes'
+  subroutine rotation_entry(row, half, omega, unknowns, bodies, turning, sense, a_rows, a_columns, a_weights)
+    integer , intent(in) :: row, half
+    real(dp), intent(in) :: omega, turning(:), sense(:)
+    character(len=32), intent(in) :: unknowns(:), bodies(:)
+    integer , allocatable, intent(inout) :: a_rows(:), a_columns(:)
+    real(dp), allocatable, intent(inout) :: a_weights(:)
+    character(len=4), parameter :: bases(7) = [character(len=4) :: 'u1', 'u2', 'u3', 'eta', 'eps1', 'eps2', 'eps3']
+    character(len=13), parameter :: suffixes(3) = [character(len=13) :: '', '_velocity', '_acceleration']
+    integer :: bb, ii, jj, partner
+    real(dp) :: coefficient
+    character(len=32) :: candidate
+    do bb = 1, size(bodies)
+       if (turning(bb) == 0.0_dp) cycle
+       do jj = 1, size(suffixes)
+          do ii = 1, size(bases)
+             candidate = trim(bodies(bb)) // '_' // trim(bases(ii)) // trim(suffixes(jj))
+             if (unknowns(row) /= candidate) cycle
+             select case (trim(bases(ii)))
+             case ('u1')
+                partner = 2
+                coefficient = sense(bb) * omega
+             case ('u2')
+                partner = 1
+                coefficient = -sense(bb) * omega
+             case ('eta')
+                partner = 7
+                coefficient = 0.5_dp * turning(bb) * omega
+             case ('eps1')
+                partner = 6
+                coefficient = 0.5_dp * turning(bb) * omega
+             case ('eps2')
+                partner = 5
+                coefficient = -0.5_dp * turning(bb) * omega
+             case ('eps3')
+                partner = 4
+                coefficient = -0.5_dp * turning(bb) * omega
+             case default
+                return
+             end select
+             call append_entry(a_rows, a_columns, a_weights, row - half, &
+                  & value_column(trim(bodies(bb)) // '_' // trim(bases(partner)) // trim(suffixes(jj)), unknowns, half) - half, &
+                  & coefficient)
+             return
+          end do
+       end do
+    end do
+  end subroutine rotation_entry
+
+  ! the column of a field's value at the solved moment, the first of
+  ! its components there
+  integer function value_column(field_name, unknowns, half)
+    character(len=*), intent(in) :: field_name
+    character(len=32), intent(in) :: unknowns(:)
+    integer, intent(in) :: half
+    character(len=32) :: stored
+    stored = field_name
+    do value_column = half + 1, size(unknowns)
+       if (unknowns(value_column) == stored) return
+    end do
+    error stop 'rotorcraft_dynamics: the natural frequencies read a rate whose value the block does not hold'
+  end function value_column
+
+  ! a body's fields at the last instant of a solution
+  function body_values(solved, body_name, names, suffix) result(at)
+    type(discrete_field), intent(in) :: solved
+    character(len=*), intent(in) :: body_name, names(:), suffix
+    real(dp) :: at(size(names))
+    type(discrete_field) :: picked
+    character(len=32) :: field_names(size(names))
+    integer :: ii
+    do ii = 1, size(names)
+       field_names(ii) = trim(body_name) // '_' // trim(names(ii)) // trim(suffix)
+    end do
+    picked = solved % fields(field_names)
+    at     = picked % value(size(picked % value, 1), :)
+  end function body_values
+
+  ! the kind of mode a group names: a flexible blade's field by its
+  ! motion, a body by its name
+  function mode_kind(group) result(kind_name)
+    character(len=*), intent(in) :: group
+    character(len=32) :: kind_name
+    integer :: kk
+    kk = len_trim(group)
+    kind_name = group
+    if (group(kk - 1:kk) == '_w') kind_name = 'flap'
+    if (group(kk - 1:kk) == '_v') kind_name = 'lag'
+    if (group(kk - 1:kk) == '_u') kind_name = 'axial'
+    if (kk > 4) then
+       if (group(kk - 3:kk) == '_phi') kind_name = 'torsion'
+    end if
+  end function mode_kind
+
+  ! a whole number as text
+  function whole_text(number) result(text)
+    integer, intent(in) :: number
+    character(len=12) :: text
+    write(text, '(i0)') number
+  end function whole_text
+
+  ! the indices that order the frequencies from the least
+  function sorted_by_frequency(w) result(idx)
+    real(dp), intent(in) :: w(:)
+    integer, allocatable :: idx(:)
+    integer :: p, q, t
+    idx = [(p, p = 1, size(w))]
+    do p = 2, size(w)
+       t = idx(p)
+       q = p - 1
+       do while (q >= 1)
+          if (w(idx(q)) <= w(t)) exit
+          idx(q + 1) = idx(q)
+          q = q - 1
+       end do
+       idx(q + 1) = t
+    end do
+  end function sorted_by_frequency
+
 
   ! begins a record of a scenario's report: its kind, the scenario's
   ! name and, where designs are compared, the design
@@ -4257,6 +4735,26 @@ contains
     call link % put('scenario', trim(name))
     if (present(design)) call link % put('design', design)
   end subroutine scenario_record
+
+  ! the table of the rotor's bodies, each lower pitch link, free to turn
+  ! about the line of its two spherical joints, settled there in the
+  ! turning hub (body_table, settle), so that it turns with the hub at
+  ! rest relative to it: its centre lies off that line by 3.4e-7 m, the
+  ! asymmetry of its mesh, and would otherwise swing about it as a
+  ! pendulum in the centrifugal field, its frequency
+  ! speed sqrt(m R d / J) about 0.029 a revolution; angles the turns
+  function settled_table(angles) result(table)
+    real(dp), intent(out), optional :: angles(4)
+    type(body_table) :: table
+    real(dp) :: angle
+    integer  :: k
+    table = body_table('rotor_bodies.txt')
+    do k = 1, 4
+       call table % settle(table % row('lower_link_' // trim(azimuth(k - 1, 30))), turned(link_foot, k - 1), &
+            & turned(link_head, k - 1), speed, [0.0_dp, 0.0_dp, -gravity], angle)
+       if (present(angles)) angles(k) = angle
+    end do
+  end function settled_table
 
   ! the surface of a body's mesh
   function mesh_surface(file) result(s)

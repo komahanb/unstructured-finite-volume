@@ -123,9 +123,9 @@ where `setup.txt` states the same setup, an entry a line,
 | scenarios | `rod_amplitude` | with `custom`, the push rods' three amplitudes at 90, 180 and 270 degrees, in m | 0.05 each |
 | scenarios | `gravity` | the acceleration of gravity along -z, in m/s^2; 0 for the turning blades alone | 9.81 |
 | march | `intervals` | the intervals of the march in turn, a row each, as many as the march has: its scheme (`bdf`, `adams` or `dirk`), the scheme's order (bdf and adams 1 to 6, dirk 2 to 4), its revolutions of the hub and its steps a revolution, each after the one before it; on a command line `intervals=bdf 2 1 12, dirk 3 1 24` | `bdf 2 1 360` |
-| march | `start` | the instants near t = 0 whose history is shorter than their scheme reads: `lower_orders`, the scheme at the order the history admits; `dirk`, a DIRK of the scheme's order, at least two | `lower_orders` |
+| march | `start` | the instants near t = 0 whose history is shorter than their scheme reads: `dirk`, a DIRK of the scheme's order, at least two, so that the first rates hold the scheme's order; `lower_orders`, the scheme at the order the history admits, bdf(1) then bdf(2) for bdf(2) | `dirk` |
 | march | `blocks` | `steps`, each step a block solved alone; `revolutions`, each revolution a block, its instants divided among the images where there are several and the blades are rigid | `steps` |
-| march | `kick` | the rate given the flexible blades at the first instant, in m/s: `kick (x/L)^2` along each axis of a blade and `(kick/c)(x/L)^2` in rad/s of a beam's twist, x from the root, L the span and c the root's chord; 0, each blade starts at rest at its equilibrium in the turning cap; above 0 the blades ring about it and the run writes `rotorcraft_ringing.jsonl` | 0 |
+| march | `kick` | the rate given the flexible blades at the first instant, in m/s: `kick (x/L)^2` along each axis of a blade and `(kick/c)(x/L)^2` in rad/s of a beam's twist, x from the root, L the span and c the root's chord; 0, each blade starts at rest at its equilibrium in the turning cap; above 0 the blades vibrate freely about it and the run writes `rotorcraft_free_vibration.jsonl` | 0 |
 | material | `density`, `modulus`, `poisson` | of the blades, in kg/m^3 and Pa; a rigid blade's mass reads the density | 2500, 70e9, 0.3 |
 | solver | `newton_tolerance`, `newton_chord`, `newton_order` | Newton's tolerance on each block, its chord method, and the order of its corrections (1, Newton's method; 2, Chebyshev's), above one refused with the chord method | 1e-13, `yes`, 1 |
 | solver | `continued`, `equilibrated`, `singular_tolerance`, `block_triangular` | with blocks of steps: a block started from the history's Taylor extrapolation; the dense LU's rows and columns scaled (`flexible`, where a blade is flexible, `yes` or `no`), its least pivot and its block triangular form | `yes`, `flexible`, spacing(1.0), `no` |
@@ -140,7 +140,7 @@ where `setup.txt` states the same setup, an entry a line,
 | design | `smoothness` | to optimize, the largest difference of adjacent strips of the same blade | 1 mm |
 | output | `monitors` | the monitored quantities of each scenario: the shaft's torque, power and force, the airframe's force, the drivers' power, the defects of the principle of virtual work, and each pitch link's and servo's force, each with its least and greatest over the instants and its mean | `yes` |
 | output | `lagrangian` | the statement of each scenario, its Lagrangian L or its residual R on each manifold in turn, written as a formula, one equation a line, to `rotor_lagrangian.txt` | `no` |
-| output | `shares` | with `kick` above 0, each beam's and solid's ringing record also writes the second variation of each term of its Lagrangian, its kinetic, potential and gravitational energies, at the nodes of the first instant, and its jet at those nodes at every instant, from which the stiffness of each mode divides among the terms; about 24 MB more a blade and a scenario at 33 span points and 641 instants | `no` |
+| output | `stiffness_fractions` | with `kick` above 0, each beam's and solid's free-vibration record also writes the second variation of each term of its Lagrangian, its kinetic, potential and gravitational energies, at the nodes of the first instant, and its jet at those nodes at every instant, from which the stiffness of each mode divides among the terms; about 24 MB more a blade and a scenario at 33 span points and 641 instants | `no` |
 | output | `meshes` | the directory of the bodies' surface meshes; none, no drawing | none |
 | output | `every` | the stride of the instants drawn | 10 |
 
@@ -172,7 +172,7 @@ scenario and, where designs are compared, `initial` or `optimized`:
 | `loads` | with `aerodynamics = blade_element`, one a flexible beam: at the nodes of the quadrature of one instant, in order from the root, the radius and the pitch, the angle of attack and the inflow angle in degrees, the lift on the flap, the drag and the load on the lag in N/m, each the least, the mean and the greatest over the instants |
 | `stress` | one a flexible blade: at the nodes of one instant, von Mises' stress at each point of the section where its failure index is formed (a beam's six, a plate's two), the greatest and the mean over the instants and every value at the instant of the greatest, with that instant's angle and the points' places across the chord and through the thickness |
 
-With `kick` above zero the run also writes `rotorcraft_ringing.jsonl`,
+With `kick` above zero the run also writes `rotorcraft_free_vibration.jsonl`,
 one record a flexible blade and a scenario: the setup's geometry and
 material, the instants, the positions of the points, and for each field
 `u`, `v`, `w` and, of a beam, `phi`, what its method stores at the
@@ -183,7 +183,7 @@ the accelerations on the stored values and their rates gives the law
 about the equilibrium, and its eigenvalues the natural frequencies,
 whatever the step of the march: the fan plot of the benchmarks.
 
-With `shares = yes` the record also writes the second variation of
+With `stiffness_fractions = yes` the record also writes the second variation of
 each term of the blade's Lagrangian, L = T - V - V_g, at the nodes of
 the first instant (multibody_dynamics, `second_variation`): the rows
 of the jet the terms read, named by their field and orders (`w_xt` the
@@ -193,12 +193,13 @@ equilibrium and at rest, and the blade's jet at those nodes in each
 row of its places at every instant. A mode is a sum of the centred
 instants, so that its jet at the nodes is the same sum of theirs, and
 its stiffness divides among the terms, signed, the kinetic energy's
-share the softening of the spin and the moment of the propeller
-(fan_reference/term_shares_checks.txt, the shares as recorded). A
+fraction the softening of the spin and the moment of the propeller
+(fan_reference/term_stiffness_fractions_checks.txt, the fractions as recorded;
+records before 2026-12-06 name the entry `stiffness_fractions`). A
 plate is refused: its strain energy reads w_xy, its derivative along
 the span and the chord, which its solution does not store at the
 nodes, so that the twisting term would be lost from its stiffness
-(fan_reference/term_shares_checks.txt).
+(fan_reference/term_stiffness_fractions_checks.txt).
 
 The design's iterates and the solver's lines remain in the program's
 log. From the records of the scene, the bodies, the joints and the
@@ -241,9 +242,9 @@ every thickness and every component of `mu_ks`, ordered by blade
 azimuth.
 
 For sensitivities, `ks` is the one objective, its derivative
-pi_1 dks_1 + ... + pi_P dks_P, pi_s the share of exp(w ks_s) in the
-sum, so that the reverse sweep of each blade's manifold begins from
-its share. The expansion and the reverse sweep give its derivatives
+pi_1 dks_1 + ... + pi_P dks_P, pi_s the fraction exp(w ks_s) / sum_t exp(w ks_t),
+so that the reverse sweep of each blade's manifold begins from
+its fraction. The expansion and the reverse sweep give its derivatives
 along every design coordinate. With `each_blade`, the derivative table
 names that coordinate in the first column, then gives the mass
 derivative, the two derivatives of `ks`, and the expansion derivative
@@ -290,7 +291,7 @@ root at uniform thickness, a failure index of 0.42 at `ks_bound =
 0.25`. The blades begin in their equilibrium in the turning hub,
 stretched and sagging under gravity, and the march reports a largest
 index of 0.442 and `ks` 0.401 at 2 cm, the same at 72, 144 and 288
-steps to 1e-7; begun unstretched, they rang, and the largest index was
+steps to 1e-7; begun unstretched, they vibrated freely, and the largest index was
 0.700. At 2 and 1 cm `ks` is 0.401 and 0.396, below one, so that the least
 mass is every strip at its least thickness, 1.0868897164435392 kg s,
 found in two iterations. A thinner root strip under the outer

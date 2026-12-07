@@ -1,6 +1,9 @@
-// The fan plot tab: the natural frequencies of a blade against the rotor speed, from a sweep of runs of the
-// program, one run a speed. Each run rings the blade (kick above 0), and the service reads the blade's natural
-// frequencies from the ringing record and returns them with the run's results (run_results, modes). The tab
+// The fan plot tab: the natural frequencies of the rotor against its speed, from a sweep of runs of the program, one
+// run a speed. By default each run marches the hover to its turning equilibrium and solves the eigenproblem of the
+// assembly linearized there (modes = yes): the program writes a modes record, each mode with its frequency, its decay,
+// its residual and its kinetic energy by body and by blade field. As an option each run sets the blade in free
+// vibration (kick above 0), and the service identifies its natural frequencies from the free-vibration record and
+// returns them with the run's results (run_results, modes). The tab
 // opens on the recorded sweep embedded in the page; with the connector it runs a sweep of its own, one run at a
 // time, and remembers it in this browser, so that a sweep outlives a closed page and can be continued.
 (function () {
@@ -13,10 +16,11 @@
   const STORE = 'rotor-frontend-fan-sweep-v1', FORM = 'rotor-frontend-fan-form-v1', SETUP_STORE = 'rotor-frontend-setup-v1-declared';
   const RECORDED = JSON.parse(byId('fan-sweep-recorded').textContent);
   const SCHEMA = JSON.parse(byId('rotor-schema').textContent);
-  const KIND = { flap: { c: 1, shape: 'circle' }, lag: { c: 2, shape: 'square' }, torsion: { c: 3, shape: 'triangle' }, axial: { c: 4, shape: 'diamond' } };
-  const FAMILIES = ['flap', 'lag', 'torsion', 'axial'];
+  const KIND = { flap: { c: 1, shape: 'circle' }, lag: { c: 2, shape: 'square' }, torsion: { c: 3, shape: 'triangle' }, axial: { c: 4, shape: 'diamond' }, rigid: { c: 5, shape: 'down' } };
+  const FAMILIES = ['flap', 'lag', 'torsion', 'axial', 'rigid'];
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const kindOf = name => String(name).split(' ')[0];
+  // a mode's family by its name: a flexible blade's field, or a rigid body that holds most of its kinetic energy
+  const kindOf = name => { const k = String(name).split(' ')[0]; return KIND[k] ? k : 'rigid'; };
   const sig = (v, p) => (v === null || v === undefined || !Number.isFinite(+v)) ? '—' : String(+(+v).toPrecision(p || 5));
   const duration = s => s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -36,7 +40,7 @@
   // ---------------- the form: the speeds, the blade and the march ----------------
   const DEFAULTS = { speeds: '0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2', blade: 'uniform', tip: 2.0,
     chord: 0.121, thickness: 0.02, density: 2500, modulus: 7e10, poisson: 0.3, laws: 'generated', method: 'isogeometric',
-    span_points: 33, step: 1.5e-4, least: 640, kick: 1e-4, gravity: 0 };
+    span_points: 33, step: 1.5e-4, least: 640, kick: 1e-4, gravity: 0, frequencies: 'eigenanalysis' };
   const NUMBERS = ['tip', 'chord', 'thickness', 'density', 'modulus', 'poisson', 'span_points', 'step', 'least', 'kick', 'gravity'];
   const form = Object.assign({}, DEFAULTS, read(FORM, {}));
   function bindForm() {
@@ -92,12 +96,13 @@
     if (e.kind === 'integer' && !Number.isInteger(v)) return name + ' is a whole number';
     return '';
   }
-  // the runs of the sweep: at each speed the steps of a revolution nearest the step, and the revolutions that give
-  // at least the least instants, one interval of bdf(2)
+  // the runs of the sweep: at each speed the steps of a revolution nearest the step, one interval of bdf(2); for the
+  // eigenanalysis one revolution, to the equilibrium the march holds, and for the identification the revolutions that
+  // give at least the least instants
   function rowsOf(f) {
     const ratios = [...new Set(String(f.speeds).split(/[\s,;]+/).filter(Boolean).map(Number))].sort((a, b) => a - b);
     return ratios.map(r => {
-      const w = r * OMEGA_REF, steps = Math.max(16, Math.round(2 * Math.PI / (w * f.step))), revs = Math.max(1, Math.ceil(f.least / steps));
+      const w = r * OMEGA_REF, steps = Math.max(16, Math.round(2 * Math.PI / (w * f.step))), revs = f.frequencies === 'identification' ? Math.max(1, Math.ceil(f.least / steps)) : 1;
       return { ratio: r, speed: +w.toFixed(6), steps, revs, instants: revs * steps + 1 };
     });
   }
@@ -106,15 +111,16 @@
       laws: b.laws, span_points: b.span_points, chord: b.chord, thickness: b.thickness, strips: b.strips, root: ROOT, tip: b.tip,
       density: b.density, modulus: b.modulus, poisson: b.poisson, speed: row.speed, gravity: f.gravity, hover: 'yes',
       collective: 'no', longitudinal: 'no', lateral: 'no', custom: 'no', intervals: [['bdf', 2, row.revs, row.steps]],
-      kick: f.kick, aerodynamics: 'lift_coefficient', lift_coefficient: 0, monitors: 'no' };
+      kick: f.frequencies === 'identification' ? f.kick : 0, modes: f.frequencies === 'identification' ? 'no' : 'yes',
+      aerodynamics: 'lift_coefficient', lift_coefficient: 0, monitors: 'no' };
   }
   function problems(f, b, rows) {
     const out = [];
     if (!rows.length) out.push('give at least one speed, as fractions of Ω_ref');
     if (rows.some(r => !Number.isFinite(r.ratio) || r.ratio <= 0)) out.push('each speed is a number above zero');
     if (!(f.step > 0)) out.push('the step is above zero');
-    if (!(f.least >= 2)) out.push('the least instants are at least 2');
-    if (!(f.kick > 0)) out.push('the kick is above zero, so that the blade rings');
+    if (f.frequencies === 'identification' && !(f.least >= 2)) out.push('the least instants are at least 2');
+    if (f.frequencies === 'identification' && !(f.kick > 0)) out.push('the initial velocity is above zero, so that the blade vibrates freely');
     ['tip', 'density', 'modulus', 'poisson', 'span_points', 'gravity'].forEach(k => { const m = refused(k, b[k] === undefined ? f[k] : b[k]); if (m) out.push(m); });
     ['laws'].forEach(k => { const m = refused(k, b[k]); if (m) out.push(m); });
     // under the generated laws a beam is a region of the box, which the library discretizes by a mesh alone, so the
@@ -153,7 +159,14 @@
     byId('fs-run').disabled = !mcp || running || bad.length > 0;
     return { b, rows, bad };
   }
-  function slim(ms) { return (ms || []).map(m => ({ name: m.name, f: m.f, omega: m.omega, field: m.field, damping: m.damping, halves: m.halves })); }
+  function slim(ms) { return (ms || []).map(m => ({ name: m.name, f: m.f, omega: m.omega, field: m.field, damping: m.damping, halves: m.halves, residual: m.residual })); }
+  // the modes of the program's eigenanalysis from its modes record: the lists of names, frequencies, decays and
+  // residuals, one entry a mode
+  function eigenModes(rec) {
+    const list = v => (Array.isArray(v) ? v : v === undefined ? [] : [v]);
+    const names = list(rec.name), f = list(rec.f), omega = list(rec.omega), damping = list(rec.damping), residual = list(rec.residual), dominant = list(rec.dominant);
+    return names.map((n, k) => ({ name: String(n).trim(), f: +f[k], omega: +omega[k], field: String(dominant[k] || '').trim(), damping: +damping[k], residual: +residual[k] }));
+  }
   async function runSweep(resume) {
     if (running) return;
     if (!resume) {
@@ -188,11 +201,19 @@
         Object.assign(r, { state: st.state, elapsed_s: st.elapsed_s, instants: st.instants, installed: st.installed });
         if (st.state === 'finished') {
           const res = await call('run_results', { id: r.id, tail: 0 });
-          const rot = (res && res.rotor) || {}, bl = (rot.modes || [])[0];
-          r.modes = bl ? slim(bl.modes) : [];
-          r.fit = bl ? bl.info.fit : null;
-          if (rot.modes_refused) r.refused = rot.modes_refused;
-          else if (!bl) r.refused = 'the run wrote no ringing record';
+          const rot = (res && res.rotor) || {};
+          if (sweep.form.frequencies === 'identification') {
+            const bl = (rot.modes || [])[0];
+            r.modes = bl ? slim(bl.modes) : [];
+            r.fit = bl ? bl.info.fit : null;
+            if (rot.modes_refused) r.refused = rot.modes_refused;
+            else if (!bl) r.refused = 'the run wrote no free-vibration record';
+          } else {
+            const rec = ((rot.records || {}).modes || [])[0];
+            r.modes = rec ? eigenModes(rec) : [];
+            r.mismatch = rec ? rec.rate_mismatch : null;
+            if (!rec) r.refused = 'the run wrote no modes record';
+          }
         } else {
           r.modes = [];
           r.refused = 'the run ' + st.state;
@@ -233,6 +254,7 @@
     const k = KIND[kind] || KIND.flap;
     if (k.shape === 'square') return node('rect', { x: (x - r * 0.9).toFixed(1), y: (y - r * 0.9).toFixed(1), width: (1.8 * r).toFixed(1), height: (1.8 * r).toFixed(1), class: cls }, g);
     if (k.shape === 'triangle') return node('path', { d: 'M' + x.toFixed(1) + ',' + (y - 1.25 * r).toFixed(1) + 'L' + (x + 1.1 * r).toFixed(1) + ',' + (y + 0.8 * r).toFixed(1) + 'L' + (x - 1.1 * r).toFixed(1) + ',' + (y + 0.8 * r).toFixed(1) + 'Z', class: cls }, g);
+    if (k.shape === 'down') return node('path', { d: 'M' + x.toFixed(1) + ',' + (y + 1.25 * r).toFixed(1) + 'L' + (x + 1.1 * r).toFixed(1) + ',' + (y - 0.8 * r).toFixed(1) + 'L' + (x - 1.1 * r).toFixed(1) + ',' + (y - 0.8 * r).toFixed(1) + 'Z', class: cls }, g);
     if (k.shape === 'diamond') return node('path', { d: 'M' + x.toFixed(1) + ',' + (y - 1.3 * r).toFixed(1) + 'L' + (x + 1.1 * r).toFixed(1) + ',' + y.toFixed(1) + 'L' + x.toFixed(1) + ',' + (y + 1.3 * r).toFixed(1) + 'L' + (x - 1.1 * r).toFixed(1) + ',' + y.toFixed(1) + 'Z', class: cls }, g);
     return node('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r, class: cls }, g);
   }
@@ -306,7 +328,7 @@
     const present = FAMILIES.filter(k => branches.some(b => b.kind === k));
     const lg = document.createElement('div');
     lg.className = 'legend';
-    lg.innerHTML = present.map(k => '<span>' + keySvg(k) + ' ' + k + '</span>').join('') +
+    lg.innerHTML = present.map(k => '<span>' + keySvg(k) + ' ' + (k === 'rigid' ? 'rigid body' : k) + '</span>').join('') +
       (model.length ? '<span><svg viewBox="0 0 26 10" width="26" height="10" aria-hidden="true"><line x1="1" y1="5" x2="25" y2="5" class="fan-modelkey"/></svg> the model of the program\'s terms</span>' : '') +
       '<span><svg viewBox="0 0 26 10" width="26" height="10" aria-hidden="true"><line x1="1" y1="9" x2="25" y2="1" class="fan-revkey"/></svg> n per revolution</span>';
     fig.querySelector('.frame').insertBefore(lg, host);
@@ -336,11 +358,11 @@
     caption(speeds, done);
   }
   function table(speeds) {
-    let t = '<thead><tr><th>Ω/Ω_ref</th><th>Ω, rad/s</th><th>run</th><th>mode</th><th>ω/Ω_ref</th><th>ω, rad/s</th><th>Hz</th><th>halves</th></tr></thead><tbody>';
+    let t = '<thead><tr><th>Ω/Ω_ref</th><th>Ω, rad/s</th><th>run</th><th>mode</th><th>ω/Ω_ref</th><th>ω, rad/s</th><th>Hz</th><th>halves or residual</th></tr></thead><tbody>';
     speeds.forEach(s => {
       if (!s.modes || !s.modes.length) { const why = s.refused || (Array.isArray(s.modes) ? 'no natural frequency read below 16 per revolution' : s.id ? 'running' : 'not run yet'); t += '<tr><td>' + s.ratio + '</td><td>' + sig(s.speed, 6) + '</td><td>' + esc(s.id || '—') + '</td><td style="text-align:left" colspan="5">' + esc(why) + '</td></tr>'; return; }
       s.modes.forEach((m, k) => {
-        const h = Array.isArray(m.halves) ? Math.max(...m.halves.map(v => (v === null ? NaN : v))) : NaN;
+        const h = Array.isArray(m.halves) ? Math.max(...m.halves.map(v => (v === null ? NaN : v))) : Number.isFinite(m.residual) ? m.residual : NaN;
         t += '<tr><td>' + (k ? '' : s.ratio) + '</td><td>' + (k ? '' : sig(s.speed, 6)) + '</td><td>' + (k ? '' : esc(s.id || '—')) + '</td><td style="text-align:left">' + esc(m.name) + '</td><td>' + m.f.toFixed(5) + '</td><td>' + m.omega.toFixed(2) + '</td><td>' + (m.omega / (2 * Math.PI)).toFixed(2) + '</td><td>' + (Number.isFinite(h) ? h.toExponential(1) : '—') + '</td></tr>';
       });
     });

@@ -10,7 +10,8 @@
 !                 sum |w f|, from N equally spaced instants
 !
 ! The command line: z, T, N, the family of the uniform march (bdf2,
-! dirk4 or adams4), tol, and which march (uniform, adaptive). Each
+! dirk4 or adams4), tol, which march (uniform, adaptive), the verbosity,
+! and stable (yes: the stability of each family bounds its step). Each
 ! march writes stiff_<march>.csv (t, u, lambda, u_z) and prints J, dJ/dz
 ! by the adjoint and the tangent, and the number of instants.
 !
@@ -38,10 +39,11 @@ program van_der_pol_stiff
   real(dp), parameter :: u_0 = 2.0_dp, u_t_0 = 0.0_dp
   real(dp) :: z_0, T_final, tol
   integer  :: n, k, unit
-  character(len=16) :: which, march
+  character(len=16) :: which, march, stable
   type(continuous_manifold)   :: manifold
   type(discrete_manifold)     :: manifold_bar
-  type(continuous_field)      :: t, z, u, J, lambda_omega, lambda_ic, lambda_s, rest
+  type(continuous_field)      :: t, z, u, J, lambda_omega, lambda_ic, lambda_s, rest, sigma
+  type(equidistribution)      :: placed
   type(continuous_residual)   :: r_omega, r_ic, r_s
   type(continuous_lagrangian) :: L
   type(discrete_lagrangian)   :: L_bar
@@ -55,6 +57,7 @@ program van_der_pol_stiff
   which   = word(4, 'bdf2')
   tol     = argument(5, 1.0e-4_dp)
   march   = word(6, 'uniform')
+  stable  = word(8, 'no')
   call set_verbosity(nint(argument(7, 0.0_dp)))
 
   manifold = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', z_0))
@@ -81,8 +84,15 @@ program van_der_pol_stiff
   end select
   if (trim(march) == 'adaptive') then
      pool  = [dirk(2), dirk(3), dirk(4), adams(2), adams(3), adams(4), bdf(2), bdf(3)]
-     L_bar = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, n)]), &
-          &                 placement=equidistribution(tolerance=tol, pool=pool))
+     placed = equidistribution(tolerance=tol, pool=pool)
+     ! with stable = yes, the decay rate of the fast mode of the
+     ! oscillator, z (u^2 - 1), bounds the step of each family by its
+     ! interval of absolute stability
+     if (trim(stable) == 'yes') then
+        sigma = z*(u*u - 1.0_dp)
+        placed % stiffness = sigma
+     end if
+     L_bar = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, n)]), placement=placed)
   else
      L_bar = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, n)]))
   end if
@@ -99,7 +109,7 @@ program van_der_pol_stiff
   print '(a, a, i8)'      , trim(march), ' instants = ', solution % num_points()
   print '(a, es24.16)'    , 'J            = ', J_bar % value(1, 1)
   print '(a, 2es24.16)'   , 'dJ/dz A, T   = ', -lambda_s_bar % value(1, 1), J_bar % value(1, 2)
-  open(newunit=unit, file='stiff_' // trim(march) // '.csv', status='replace')
+  open(newunit=unit, file='stiff_' // trim(march) // '_' // trim(stable) // '.csv', status='replace')
   write(unit, '(a)') 't,u,lambda,u_z'
   do k = 1, solution % num_points()
      write(unit, '(es24.16, 3(",", es24.16))') u_bar % instant(k), u_bar % value(k, 1), lambda_bar % value(k, 1), &

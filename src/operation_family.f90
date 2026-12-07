@@ -173,6 +173,7 @@ module operation_family
      procedure :: history_depth      => family_history_depth
      procedure :: accuracy           => family_accuracy
      procedure :: step_ratio_bound   => family_step_ratio_bound
+     procedure :: stability_bound    => family_stability_bound
      procedure :: num_stages         => family_num_stages
      procedure :: stage_weight       => family_stage_weight
      procedure :: stage_abscissa     => family_stage_abscissa
@@ -652,6 +653,39 @@ contains
          & family_step_ratio_bound = 1.0_dp + sqrt(2.0_dp)
 
   end function family_step_ratio_bound
+
+  !===================================================================!
+  ! Returns the length of the interval of absolute stability of the
+  ! family on the negative real axis, the largest h sigma for a decay
+  ! rate sigma at which its steps do not amplify: unbounded for the
+  ! DIRK tableaus (L-stable), the BDF of every order and Newmark, whose
+  ! regions contain the negative real axis, and for Adams-Moulton of
+  ! orders one and two (backward Euler, the trapezoidal rule); 6, 3,
+  ! 1.84 and 1.18 for Adams-Moulton of orders three to six (Hairer and
+  ! Wanner, Solving ODEs II, Section V.1)
+  !
+  !      Adams-Moulton order   1, 2    3     4     5      6
+  !      interval              inf     6     3     1.84   1.18
+  !===================================================================!
+
+  pure real(dp) function family_stability_bound(this)
+
+    class(family), intent(in) :: this
+
+    family_stability_bound = huge(1.0_dp)
+    if (this % geometry /= FAMILY_ADAMS) return
+    select case (this % order)
+    case (3)
+       family_stability_bound = 6.0_dp
+    case (4)
+       family_stability_bound = 3.0_dp
+    case (5)
+       family_stability_bound = 1.84_dp
+    case (6)
+       family_stability_bound = 1.18_dp
+    end select
+
+  end function family_stability_bound
 
   !===================================================================!
   ! Returns the primary degree, the one the law determines and no row

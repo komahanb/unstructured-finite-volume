@@ -422,6 +422,11 @@ module operation_lagrangian
      logical                   :: absolute  = .false.
      type(family), allocatable :: pool(:)
      integer                   :: work      = 0
+     ! the decay rate sigma of the fastest mode, an expression of the
+     ! state: with it, a family of the pool is chosen at a step only at
+     ! a step length h with h max(sigma, 0) within its interval of
+     ! absolute stability, so that n_f >= max(sigma, 0) / s_f
+     type(continuous_field), allocatable :: stiffness
   end type equidistribution
 
   !-------------------------------------------------------------------!
@@ -3409,6 +3414,8 @@ contains
     type(chain)                      :: proposed_schemes
 
     real(dp), allocatable          :: t(:), e_base(:), eta(:), e(:,:), gradient(:,:,:), partial(:,:), density(:)
+    real(dp), allocatable          :: sigma(:)
+    type(discrete_field)           :: sigma_field
     real(dp), allocatable          :: proposed(:), accepted_t(:), accepted_e(:,:)
     integer , allocatable          :: depth(:), proposed_family(:)
     character(len=32), allocatable :: names(:)
@@ -3481,6 +3488,11 @@ contains
        end if
        call solve_base(converged)
        if (converged) then
+          ! the decay rate of the fastest mode at each instant, where stated
+          if (allocated(placement % stiffness)) then
+             sigma_field = placement % stiffness % at(base_solution)
+             sigma = [(max(sigma_field % value(k, 1), 0.0_dp), k = 1, n)]
+          end if
           ! the error of each family at each step, and of the present design
           if (allocated(e)) deallocate(e)
           allocate(e(n, size(pool)))
@@ -4060,9 +4072,12 @@ contains
 
       call density_at(lambda, rate, choice)
       error_at = 0.0_dp
+      ! a n^(-p) per unit time, which is w n / (lambda p) where the
+      ! accuracy sets n and less where the stability does
       do k = 2, n
-         error_at = error_at + (t(k) - t(k - 1)) * pool(choice(k)) % num_stages() * rate(k) &
-              & / (lambda * pool(choice(k)) % accuracy())
+         if (rate(k) <= 0.0_dp) cycle
+         error_at = error_at + (t(k) - t(k - 1)) * density_mean(k, choice(k)) &
+              & * rate(k)**(-real(pool(choice(k)) % accuracy(), dp))
       end do
 
     end function error_at
@@ -4116,6 +4131,12 @@ contains
 
       p = real(pool(g) % accuracy(), dp)
       steps_per_time = (lambda * p * density_mean(k, g) / pool(g) % num_stages())**(1.0_dp / (p + 1.0_dp))
+      ! the stability of the family: at least the steps per unit time
+      ! that keep h sigma within its interval
+      if (allocated(placement % stiffness) .and. allocated(sigma)) then
+         if (pool(g) % stability_bound() < huge(1.0_dp)) &
+              & steps_per_time = max(steps_per_time, max(sigma(k - 1), sigma(k)) / pool(g) % stability_bound())
+      end if
 
     end function steps_per_time
 

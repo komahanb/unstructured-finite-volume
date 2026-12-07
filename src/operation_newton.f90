@@ -531,12 +531,20 @@ contains
        ! The step is damped where the full step does not decrease the
        ! residual: the factor is halved until |F(x + factor dq)| is
        ! below (1 - 1e-4 factor) |F(x)|, the Armijo condition, or the
-       ! halvings are exhausted, after which the last trial is taken.
-       ! The reported residual and the next jacobian use the same
-       ! updated state. The count is the number of completed steps.
+       ! halvings are exhausted, after which the last trial is taken
+       ! where the step was solved against the jacobian at its iterate.
+       ! A step solved against a jacobian of another iterate, the
+       ! chord's or one reused from the solve before, of another block
+       ! and perhaps another family, that no halving decreases reads
+       ! that jacobian alone: it is withdrawn, the residual evaluated
+       ! again at the iterate, and the next step, its factor below one,
+       ! forms the jacobian there. The reported residual and the next
+       ! jacobian use the same updated state. The count is the number
+       ! of completed steps.
        !
        !      factor    1     1/2     1/4    ...    1/2^8
        !      trial     x + factor dq, until the residual decreases
+       !      none decreases, jacobian not at the iterate: x unchanged
        previous  = achieved
        factor    = 1.0_dp
        full_step = this % norm(dq)
@@ -550,6 +558,13 @@ contains
           if (halving == max_halvings) exit
           factor = 0.5_dp * factor
        end do
+       if (.not. decreased .and. .not. at_iterate) then
+          trial = x
+          call this % evaluate(trial, y, inputs)
+          residual = y - rhs
+          achieved = previous
+          dq       = 0.0_dp
+       end if
        x  = trial
        dq = factor * dq
        ! The norm of the step is a reduction over the images, taken by

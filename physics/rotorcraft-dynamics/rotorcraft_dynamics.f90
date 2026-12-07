@@ -1097,7 +1097,9 @@ program rotorcraft_dynamics
        &shortens; no: formed at every step')
   call setup % declare('newton_chord_across', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'with the &
        &chord method, yes: the jacobian last formed for the first step of the next block, formed again after a &
-       &step that does not halve the residual; no: formed at the first step of each block')
+       &step that does not halve the residual, and a step against it that no halving decreases withdrawn, as &
+       &where the block before was of another family, the start''s dirk before bdf; no: formed at the first step &
+       &of each block')
   call setup % declare('newton_chord_tangents', 'solver', 'yes', [character(len=3) :: 'no', 'yes'], 'with the &
        &chord method across blocks, yes: the expansions along the design solved against the chord''s factors, &
        &refined by the exact jacobian''s products to the tolerance; no: each block''s exact jacobian factorised &

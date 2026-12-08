@@ -616,6 +616,7 @@ module operation_lagrangian
      procedure, private :: lagrangian_differential
      procedure, private :: zero_at_design
      procedure, private :: elements_at_design
+     procedure, private :: design_multipliers_of
      procedure, private :: design_laws_at
      procedure, private :: functional_laws
      procedure, private :: constrained_design
@@ -1827,6 +1828,11 @@ contains
     end if
 
     image % points = points
+    ! instants that follow the design are pinned: the multipliers of the
+    ! pins, -dJ_h/dt_k, times their rates add to the design's
+    if (allocated(points % instant_design_rate) .and. .not. allocated(image % instant_multiplier)) then
+       image % instant_multiplier = 'pin of the instants'
+    end if
     ! each design coordinate is pinned once at most
     pin = image % pinned_coordinates()
     if (any([(count(pin == pin(i)) > 1, i = 1, size(pin))])) then
@@ -4902,6 +4908,7 @@ contains
           ! move with it, and the weights of its functionals
           do i = entered(k), entered(k + 1) - 1
              call members(i) % one % elements_at_design()
+             call members(i) % one % points % instants_at_design()
              if (.not. quasi .and. any(of_state(first(i):first(i + 1) - 1))) &
                   & members(i) % one % functional_weight = weight(first(i):first(i + 1) - 1)
           end do
@@ -5848,6 +5855,36 @@ contains
   end function linear_solution
 
   !===================================================================!
+  ! Returns the multipliers of the design's pins, -dJ/ds in every
+  ! column, from the multipliers of the reverse sweep's design rows,
+  ! the instants' pins after the design's: where the instants follow
+  ! the design, the instants' multipliers, -dJ_h/dt_k, times their
+  ! rates are added, the derivative of J_h through the instants
+  !
+  !      kappa = kappa_s + (dt/ds)^T pi
+  !===================================================================!
+
+  subroutine design_multipliers_of(this, multiplier, kappa)
+
+    class(discretization), intent(in)  :: this
+    real(dp)             , intent(in)  :: multiplier(:,0:)
+    real(dp), allocatable, intent(out) :: kappa(:,:)
+
+    integer :: nc, ninst
+
+    nc = size(multiplier, 1)
+    ninst = 0
+    if (allocated(this % instant_multiplier)) ninst = this % points % num_instants()
+    nc = nc - ninst
+    allocate(kappa(nc, 0:ubound(multiplier, 2)))
+    kappa = multiplier(1:nc, :)
+    if (allocated(this % points % instant_design_rate) .and. ninst > 0) then
+       kappa = kappa + matmul(transpose(this % points % instant_design_rate), multiplier(nc + 1:nc + ninst, :))
+    end if
+
+  end subroutine design_multipliers_of
+
+  !===================================================================!
   ! Places the elements of a projection at the design the expansion
   ! states, where the points of the method move with the design. The
   ! method at design zero is moved to the design (at_design), and its
@@ -6015,10 +6052,7 @@ contains
     type is (chain_state)
        ! the design's own multipliers, the instants' pins' after them left
        if (present(kappa) .and. allocated(state % design_multiplier)) then
-          nc = size(state % design_multiplier, 1)
-          if (allocated(this % instant_multiplier)) nc = nc - ninst
-          allocate(kappa(nc, 0:ubound(state % design_multiplier, 2)))
-          kappa = state % design_multiplier(1:nc, :)
+          call this % design_multipliers_of(state % design_multiplier, kappa)
        end if
     end select
 
@@ -6030,6 +6064,7 @@ contains
        separate: block
          type(discretization)      :: alone
          logical , allocatable     :: of_state(:)
+         real(dp), allocatable     :: of_design(:,:)
          integer                   :: m
          alone = this
          if (allocated(alone % objective)) deallocate(alone % objective)
@@ -6042,7 +6077,8 @@ contains
             call M_h % reversed(alone, solutions, state)
             select type (state)
             type is (chain_state)
-               functional_kappa(:, m) = state % design_multiplier(:, 0)
+               call this % design_multipliers_of(state % design_multiplier(:, 0:0), of_design)
+               functional_kappa(:, m) = of_design(:, 0)
             end select
          end do
        end block separate
@@ -9170,6 +9206,16 @@ contains
     if (allocated(with_nodes % node_weight_derivative)) then
        solution % node_weight_derivative = with_nodes % node_weight_derivative
     end if
+    if (allocated(with_nodes % node_instant)) then
+       solution % node_instant        = with_nodes % node_instant
+       solution % node_instant_weight = with_nodes % node_instant_weight
+       solution % pinned_instants     = with_nodes % pinned_instants
+    end if
+    if (allocated(with_nodes % node_time_instant)) then
+       solution % node_time_instant = with_nodes % node_time_instant
+       solution % node_time_share   = with_nodes % node_time_share
+    end if
+    if (allocated(with_nodes % node_time_rate)) solution % node_time_rate = with_nodes % node_time_rate
     if (allocated(with_nodes % node_weight_rate)) then
        solution % node_weight_rate   = with_nodes % node_weight_rate
        solution % node_position_rate = with_nodes % node_position_rate
@@ -9317,6 +9363,11 @@ contains
        do d = 1, size(motion, 2)
           motion(:, d) = step_seeds(this % points, d)
        end do
+       ! the time of each node as its instants' shares, for the
+       ! functionals that read the time
+       if (allocated(solution % node_time_instant)) deallocate(solution % node_time_instant, solution % node_time_share)
+       allocate(solution % node_time_instant(2, nnodes), source=0)
+       allocate(solution % node_time_share(2, nnodes), source=0.0_dp)
     end if
     allocate(solution % node_position(this % points % num_coordinates(), nnodes), source=0.0_dp)
     allocate(solution % node_face_weight(nnodes), source=0.0_dp)
@@ -9334,6 +9385,10 @@ contains
           solution % node_image(nn)       = cell_owner(c)
           solution % node_position(:, nn) = this % points % position(nn + offset)
           solution % node_jet(:, nn, :) = tuple(:, c, k, :)
+          if ((moving .or. pinned) .and. k >= 1) then
+             solution % node_time_instant(:, nn) = [k, 0]
+             solution % node_time_share(:, nn)   = [1.0_dp, 0.0_dp]
+          end if
        end do
     end do
 
@@ -9383,6 +9438,11 @@ contains
                   position = this % points % position(this % points % point_of(step_end(l) - 1, c))
                   position(1) = position(1) + scheme % stage_abscissa(stage_of(l)) * h
                   solution % node_position(:, nn) = position
+                  if (moving .or. pinned) then
+                     solution % node_time_instant(:, nn) = [step_end(l) - 1, step_end(l)]
+                     solution % node_time_share(:, nn)   = [1.0_dp - scheme % stage_abscissa(stage_of(l)), &
+                          & scheme % stage_abscissa(stage_of(l))]
+                  end if
                   solution % node_jet(:, nn, :) = stages(:, c, stage_of(l), step_end(l), :)
                   if (present(step_term)) step_term(this % points % point_of(step_end(l), c)) = &
                        & step_term(this % points % point_of(step_end(l), c)) + solution % node_weight(nn) * density(nn)
@@ -9446,6 +9506,22 @@ contains
     solution % step_to      = solution % step_to(1:shares)
     solution % step_volume  = solution % step_volume(1:shares)
     solution % step_staged  = solution % step_staged(1:shares)
+    ! the derivative of each node's time along each expansion that
+    ! moves the instants, its time affine in them
+    if (moving) then
+       if (allocated(solution % node_time_rate)) deallocate(solution % node_time_rate)
+       allocate(solution % node_time_rate(nnodes, this % points % expansion % num_expansions()), source=0.0_dp)
+       do d = 1, size(solution % node_time_rate, 2)
+          motion(:, 1) = this % points % expansion % instant_seed(d, ninst)
+          do nn = 1, nnodes
+             do l = 1, 2
+                if (solution % node_time_instant(l, nn) < 1) cycle
+                solution % node_time_rate(nn, d) = solution % node_time_rate(nn, d) &
+                     & + solution % node_time_share(l, nn) * motion(solution % node_time_instant(l, nn), 1)
+             end do
+          end do
+       end do
+    end if
 
   contains
 
@@ -10756,31 +10832,43 @@ contains
   ! the instant's own position.
   !===================================================================!
 
-  function block_positions(this, scheme, first, n, instant_moment, stage_moment, graph) result(positions)
+  function block_positions(this, scheme, first, n, instant_moment, stage_moment, graph, time_instant, time_share) &
+       & result(positions)
 
     class(discretization)     , intent(in) :: this
     type(family)              , intent(in) :: scheme
     integer                   , intent(in) :: first, n, instant_moment(:), stage_moment(:,:)
     type(product_graph)       , intent(in) :: graph
+    ! the time of each point as its instants' shares, where present
+    integer , allocatable, intent(out), optional :: time_instant(:,:)
+    real(dp), allocatable, intent(out), optional :: time_share(:,:)
     real(dp), allocatable                  :: positions(:,:)
 
-    integer :: ncells, k, i, c, m
+    integer  :: ncells, k, i, c, m, p
+    real(dp) :: a
 
     ncells = this % points % num_cells()
     allocate(positions(this % points % num_coordinates(), maxval(instant_moment) * ncells))
+    if (present(time_instant)) allocate(time_instant(2, size(positions, 2)), source=0)
+    if (present(time_share)) allocate(time_share(2, size(positions, 2)), source=0.0_dp)
     do k = 1, n
        do c = 1, ncells
-          positions(:, graph % vertex_of(instant_moment(k), c)) = &
-               & this % points % position(this % points % point_of(first + k - 1, c))
+          p = graph % vertex_of(instant_moment(k), c)
+          positions(:, p) = this % points % position(this % points % point_of(first + k - 1, c))
+          if (present(time_instant)) time_instant(:, p) = [first + k - 1, 0]
+          if (present(time_share)) time_share(:, p) = [1.0_dp, 0.0_dp]
        end do
        if (k == 1) cycle
        do i = 1, size(stage_moment, 2)
           m = stage_moment(k - 1, i)
           if (m == 0 .or. m == instant_moment(k)) cycle
+          a = scheme % stage_abscissa(i)
           do c = 1, ncells
-             positions(:, graph % vertex_of(m, c)) = this % points % position(this % points % point_of(first + k - 2, c))
-             positions(1, graph % vertex_of(m, c)) = this % points % instant(first + k - 2) &
-                  & + scheme % stage_abscissa(i) * this % points % step(first + k - 1)
+             p = graph % vertex_of(m, c)
+             positions(:, p) = this % points % position(this % points % point_of(first + k - 2, c))
+             positions(1, p) = this % points % instant(first + k - 2) + a * this % points % step(first + k - 1)
+             if (present(time_instant)) time_instant(:, p) = [first + k - 2, first + k - 1]
+             if (present(time_share)) time_share(:, p) = [1.0_dp - a, a]
           end do
        end do
     end do
@@ -10859,6 +10947,10 @@ contains
     real(dp), allocatable         :: derivative(:,:,:), table(:,:,:), instant_derivative(:,:,:,:), itable(:,:,:,:)
     integer , allocatable         :: relating(:)
     logical                       :: moving, pinned
+    ! the time of each point as its instants' shares, where the laws
+    ! read the time and the instants move or are pinned
+    integer , allocatable         :: point_time_instant(:,:)
+    real(dp), allocatable         :: point_time_share(:,:)
     ! the relations of Hermite at the points of faces that state a
     ! derivative datum (datum_sites, datum_rows): of the field's
     ! derivative of order along axis, at the points at, reading the
@@ -11029,19 +11121,15 @@ contains
     ! an expansion that moves the instants: each time edge's weight
     ! differentiated along it, the steps moving as their instants
     if (moving) then
-       ! the laws are read at the moments' times, which would move too
-       if (this % rule % num_position_coordinates() > 0) then
-          error stop 'operation_lagrangian: an expansion moves the instants of laws that read no coordinate'
-       end if
+       ! laws that read the time are read at the moments' times, which
+       ! move too: their partial in the time enters by the time of each
+       ! point (point_time_instant, point_time_share)
        allocate(derivative(count, this % points % expansion % order, this % points % expansion % num_expansions()), &
             & source=0.0_dp)
     end if
     ! the instants pinned: each time edge's weight differentiated in
     ! each instant its steps join, first - 1 .. last
     if (pinned) then
-       if (this % rule % num_position_coordinates() > 0) then
-          error stop 'operation_lagrangian: the instants are pinned in laws that read no coordinate'
-       end if
        allocate(instant_derivative(count, n + 1, 0:this % points % expansion % order, &
             & max(1, this % points % expansion % num_expansions())), source=0.0_dp)
     end if
@@ -11180,7 +11268,12 @@ contains
     history_last = 0
     if (depth > 0) history_last = instant_moment(depth)
     call this % gauge_rows_of(nm, history_last, block_graph, at, primary, gauge_rows, gauge_columns, gauge_weights)
-    point_positions = this % block_positions(scheme, first, n, instant_moment, stage_moment, block_graph)
+    if ((moving .or. pinned) .and. this % rule % num_position_coordinates() > 0) then
+       point_positions = this % block_positions(scheme, first, n, instant_moment, stage_moment, block_graph, &
+            & point_time_instant, point_time_share)
+    else
+       point_positions = this % block_positions(scheme, first, n, instant_moment, stage_moment, block_graph)
+    end if
     call this % face_rows_of(first, last, depth, nm, instant_moment, block_graph, at, primary, point_positions, rows_along, &
          & implicit_moment, face_rows, face_columns, face_weights, face_constants)
     if (open_line) then
@@ -11469,6 +11562,10 @@ contains
           allocate(blk % instant_weight(size(relating), size(instant_derivative, 2), &
                & 0:ubound(instant_derivative, 3), size(instant_derivative, 4)))
           blk % instant_weight = instant_derivative(relating, :, :, :)
+       end if
+       if (allocated(point_time_instant)) then
+          call move_alloc(point_time_instant, blk % point_time_instant)
+          call move_alloc(point_time_share, blk % point_time_share)
        end if
     end if
     call move_alloc(instant_moment, blk % instant_moment)
@@ -11996,7 +12093,8 @@ contains
        call blk % from_points(EVERY_MOMENT, lb, tuple(:, :, :, column), jets(:, o), stages(:, :, :, :, column))
     end do
     column = this % points % expansion % column(d, m)
-    call design_source(blk % rows, jets, m, values, seed, blk % owner, this % divides_points(), rhs)
+    call design_source(blk % rows, jets, m, values, seed, blk % owner, this % divides_points(), rhs, &
+         & point_time_rates(blk, this % points, d))
     call time_source(blk, d, m, jets, rhs, transposed=.false.)
     call blk % from_points(HISTORY_MOMENTS, lb, tuple(:, :, :, column), rhs)
     do j = 1, size(this % condition)
@@ -12271,6 +12369,138 @@ contains
   end function product_derivative
 
   !===================================================================!
+  ! Returns the derivative along the expansion d of the time of every
+  ! point of a block, where its laws read the time: the sum of the
+  ! derivatives of the point's instants weighed by their shares. The
+  ! time of a point is affine in its instants, and so its derivatives
+  ! of the second order and above are zero. Empty where the block's
+  ! points keep their times, or along no expansion.
+  !
+  !      t_p' = (1 - c_i) t_(k-1)' + c_i t_k'
+  !===================================================================!
+
+  pure function point_time_rates(blk, points, d) result(rates)
+
+    type(chain_block)      , intent(in) :: blk
+    type(discrete_manifold), intent(in) :: points
+    integer                , intent(in) :: d
+    real(dp), allocatable               :: rates(:)
+
+    real(dp), allocatable :: v(:)
+    integer               :: p, l
+
+    if (.not. allocated(blk % point_time_instant)) then
+       allocate(rates(0))
+       return
+    end if
+    allocate(rates(size(blk % point_time_instant, 2)), source=0.0_dp)
+    if (d < 1 .or. .not. allocated(points % expansion % instants)) return
+    v = points % expansion % instant_seed(d, points % num_instants())
+    do p = 1, size(rates)
+       do l = 1, 2
+          if (blk % point_time_instant(l, p) < 1) cycle
+          rates(p) = rates(p) + blk % point_time_share(l, p) * v(blk % point_time_instant(l, p))
+       end do
+    end do
+
+  end function point_time_rates
+
+  !===================================================================!
+  ! Returns the time of a point as a quantity over width directions
+  ! whose first derivative on each of the first order is its rate and
+  ! whose higher derivatives are zero, the time affine in the instants
+  !===================================================================!
+
+  pure function moving_time(time, rate, order, width) result(jet)
+
+    real(dp), intent(in)   :: time, rate
+    integer , intent(in)   :: order, width
+    type(derivative_terms) :: jet
+
+    real(dp) :: unit(order)
+
+    unit = 0.0_dp
+    if (order > 0) unit(1) = rate
+    jet = symmetric_terms(time, unit, width)
+
+  end function moving_time
+
+  !===================================================================!
+  ! Returns the o-th derivative along the expansion d of the sum over
+  ! the equation rows not fixed of the multiplier times the rule's
+  ! partial in the time, each into the instants the point's time is
+  ! a share of: at order zero by the reverse pass of every rule; above,
+  ! from one evaluation on the jets over o + 1 directions, the last
+  ! seeded on the time, the time itself moving with the instants along
+  ! the first o (rates).
+  !
+  !      total(a) = d^o sum_p ( mu_p dR_p/dt ) dt_p/dt_a,
+  !      dt_p/dt_(k-1) = 1 - c_i,  dt_p/dt_k = c_i
+  !===================================================================!
+
+  function time_products(blk, jets, mu, o, values, seed, rates, num_instants, divided) result(total)
+
+    type(chain_block)      , intent(in) :: blk
+    real(dp)               , intent(in) :: jets(:,0:), mu(:,0:)
+    integer                , intent(in) :: o
+    real(dp)               , intent(in) :: values(:), seed(:)
+    real(dp)               , intent(in) :: rates(:)
+    integer                , intent(in) :: num_instants
+    logical                , intent(in) :: divided
+    real(dp), allocatable               :: total(:)
+
+    type(derivative_terms), allocatable :: q(:), design(:)
+    type(derivative_terms)              :: r, time
+    real(dp), allocatable               :: partial(:), g(:), gd(:), gx(:), x(:)
+    logical , allocatable               :: is_fixed(:)
+    real(dp)                            :: value, product
+    integer                             :: deg, npts, j, p, c, k, l, row
+
+    allocate(total(num_instants), source=0.0_dp)
+    associate (rows => blk % rows)
+      is_fixed = rows % fixed_indicator()
+      deg      = rows % stride()
+      npts     = size(rows % at)
+      allocate(partial(0:o), q(0:deg - 1), g(0:deg - 1), gd(size(values)), x(0:deg - 1), &
+           & gx(size(rows % point_positions, 1)))
+      design = design_terms(values, seed, o, o + 1)
+      do j = 1, rows % laws
+         do p = 1, npts
+            if (blk % owner(p) /= this_image()) cycle
+            row = rows % at(p) + rows % primary(j) + 1
+            if (is_fixed(row)) cycle
+            if (o == 0) then
+               x = jets(rows % at(p) + 1:rows % at(p) + deg, 0)
+               call rows % rules(j) % gradient_at(x, values, value, g, rows % point_positions(:, p), g_design=gd, &
+                    & g_position=gx)
+               product = mu(row, 0) * gx(1)
+            else
+               do c = 0, deg - 1
+                  q(c) = symmetric_terms(jets(rows % at(p) + c + 1, 0), jets(rows % at(p) + c + 1, 1:o), o + 1)
+               end do
+               time = moving_time(rows % point_positions(1, p), rates(p), o, o + 1)
+               call time % set_coefficient(2**o, 1.0_dp)
+               r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p), time_jet=time)
+               do k = 0, o
+                  partial(k) = coefficient(r, 2**k - 1 + 2**o)
+               end do
+               product = product_derivative(mu(row, 0:o), partial)
+            end if
+            do l = 1, 2
+               if (blk % point_time_instant(l, p) < 1) cycle
+               total(blk % point_time_instant(l, p)) = total(blk % point_time_instant(l, p)) &
+                    & + blk % point_time_share(l, p) * product
+            end do
+         end do
+      end do
+      if (divided) then
+         call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
+      end if
+    end associate
+
+  end function time_products
+
+  !===================================================================!
   ! Adds the m-th derivative along the design coordinate d of every
   ! equation row at the points not fixed, with the m-th derivative of
   ! the state left out, negated: each component of a point's tuple
@@ -12284,7 +12514,7 @@ contains
   !      q(c) = [ q_c, q_c', ..., q_c^(m-1), 0 ]  along d
   !===================================================================!
 
-  subroutine design_source(rows, jets, m, values, seed, owner, divided, b)
+  subroutine design_source(rows, jets, m, values, seed, owner, divided, b, rates)
 
     type(residual_operator), intent(in)    :: rows
     real(dp)               , intent(in)    :: jets(:,0:)
@@ -12293,6 +12523,9 @@ contains
     integer                , intent(in)    :: owner(:)
     logical                , intent(in)    :: divided
     real(dp)               , intent(inout) :: b(:)
+    ! the derivative of each point's time along the expansion, where
+    ! the laws read the time and the instants move; empty, none moves
+    real(dp)               , intent(in)    :: rates(:)
 
     type(derivative_terms), allocatable :: q(:), design(:)
     type(derivative_terms)              :: r
@@ -12321,7 +12554,12 @@ contains
                 call q(c) % set_symmetric(k, jets(rows % at(p) + c + 1, k))
              end do
           end do
-          r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
+          if (size(rates) > 0) then
+             r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p), &
+                  & time_jet=moving_time(rows % point_positions(1, p), rates(p), m, m))
+          else
+             r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
+          end if
           source(row) = -mixed_partial(r)
        end do
     end do
@@ -12616,7 +12854,8 @@ contains
        end do
     end if
     if (o > 0) call adjoint_source(blk % rows, jets, mu(:, 0:o - 1), o, this % points % expansion % values(), &
-         & this % points % expansion % seed(d), blk % owner, this % divides_points(), rhs)
+         & this % points % expansion % seed(d), blk % owner, this % divides_points(), rhs, &
+         & point_time_rates(blk, this % points, d))
     if (o > 0) call time_source(blk, d, o, mu(:, 0:o - 1), rhs, transposed=.true.)
 
   end subroutine adjoint_right_side_of
@@ -12965,10 +13204,21 @@ contains
                   & * symmetric_terms(jets(blk % time_column(e), 0), jets(blk % time_column(e), 1:o), o))
           end do
        end do
+       ! the laws that read the time, at the points' times, which move
+       ! with the instants: less the o-th derivative along d of the
+       ! multiplier times the partial in the time times the instant's
+       ! share of the point's time
+       if (allocated(blk % point_time_instant)) then
+          products = time_products(blk, jets, mu, o, values, seed, point_time_rates(blk, this % points, d), &
+               & this % points % num_instants(), this % divides_points())
+          row = size(in_design, 1) - this % points % num_instants()
+          in_design(row + 1:, column) = in_design(row + 1:, column) - products
+       end if
     end if
 
     if (.not. this % manifold % with_design) return
-    products = design_products(blk % rows, jets, mu, o, values, seed, blk % owner, this % divides_points())
+    products = design_products(blk % rows, jets, mu, o, values, seed, blk % owner, this % divides_points(), &
+         & point_time_rates(blk, this % points, d))
     in_design(1:size(products), column) = in_design(1:size(products), column) - products
     e = 0
     do j = 1, size(this % condition)
@@ -13039,7 +13289,7 @@ contains
   !                   the o-th derivative of mu left out
   !===================================================================!
 
-  subroutine adjoint_source(rows, jets, mu, o, values, seed, owner, divided, rhs)
+  subroutine adjoint_source(rows, jets, mu, o, values, seed, owner, divided, rhs, rates)
 
     type(residual_operator), intent(in)    :: rows
     real(dp)               , intent(in)    :: jets(:,0:), mu(:,0:)
@@ -13048,9 +13298,12 @@ contains
     integer                , intent(in)    :: owner(:)
     logical                , intent(in)    :: divided
     real(dp)               , intent(inout) :: rhs(:)
+    ! the derivative of each point's time along the expansion, as in
+    ! design_source; empty, none moves
+    real(dp)               , intent(in)    :: rates(:)
 
     type(derivative_terms), allocatable :: q(:), design(:)
-    type(derivative_terms)              :: r
+    type(derivative_terms)              :: r, time
     real(dp), allocatable               :: partial(:), source(:)
     logical, allocatable                :: is_fixed(:)
     integer, allocatable                :: reads(:)
@@ -13081,7 +13334,12 @@ contains
           do m = 1, size(reads)
              c = reads(m)
              call q(c) % set_coefficient(2**o, 1.0_dp)
-             r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
+             if (size(rates) > 0) then
+                time = moving_time(rows % point_positions(1, p), rates(p), o, o + 1)
+                r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p), time_jet=time)
+             else
+                r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
+             end if
              call q(c) % set_coefficient(2**o, 0.0_dp)
              do k = 0, o
                 partial(k) = coefficient(r, 2**k - 1 + 2**o)
@@ -13110,7 +13368,7 @@ contains
   !      total(i) = d^o ( mu_1 dR_1/dnu_i + mu_2 dR_2/dnu_i + ... )
   !===================================================================!
 
-  function design_products(rows, jets, mu, o, values, seed, owner, divided) result(total)
+  function design_products(rows, jets, mu, o, values, seed, owner, divided, rates) result(total)
 
     type(residual_operator), intent(in) :: rows
     real(dp)               , intent(in) :: jets(:,0:), mu(:,0:)
@@ -13118,6 +13376,9 @@ contains
     real(dp)               , intent(in) :: values(:), seed(:)
     integer                , intent(in) :: owner(:)
     logical                , intent(in) :: divided
+    ! the derivative of each point's time along the expansion, as in
+    ! design_source; empty, none moves
+    real(dp)               , intent(in) :: rates(:)
     real(dp), allocatable               :: total(:)
 
     type(derivative_terms), allocatable :: q(:), design(:)
@@ -13164,7 +13425,12 @@ contains
              do c = 0, deg - 1
                 q(c) = symmetric_terms(jets(rows % at(p) + c + 1, 0), jets(rows % at(p) + c + 1, 1:o), o + 1)
              end do
-             r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
+             if (size(rates) > 0) then
+                r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p), &
+                     & time_jet=moving_time(rows % point_positions(1, p), rates(p), o, o + 1))
+             else
+                r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
+             end if
              do k = 0, o
                 partial(k) = coefficient(r, 2**k - 1 + 2**o)
              end do

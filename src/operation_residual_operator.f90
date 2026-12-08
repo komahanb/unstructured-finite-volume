@@ -506,6 +506,12 @@ module operation_residual_operator
      ! derivative along the expansion d of the edge's weight
      integer                         :: instant_first = 1
      real(dp), allocatable           :: instant_weight(:,:,:,:)
+     ! Where the laws read the time and the instants move or are
+     ! pinned: the time of point p is the sum over l of
+     ! point_time_share(l, p) times the instant point_time_instant(l, p),
+     ! (1 - c_i) t_(k-1) + c_i t_k at a stage, t_k at an instant
+     integer , allocatable           :: point_time_instant(:,:)
+     real(dp), allocatable           :: point_time_share(:,:)
 
    contains
 

@@ -3246,12 +3246,15 @@ contains
   ! program.
   !===================================================================!
 
-  pure function expression_at_instant(this, q, nu, position) result(r)
+  pure function expression_at_instant(this, q, nu, position, time_jet) result(r)
 
     class(expression)     , intent(in)           :: this
     type(derivative_terms), intent(in)           :: q(0:)
     type(derivative_terms), intent(in)           :: nu(:)
     real(dp)              , intent(in), optional :: position(:)
+    ! the time of the point over the directions, where it moves with
+    ! the instants; absent, position(1) is a constant
+    type(derivative_terms), intent(in), optional :: time_jet
     type(derivative_terms)                       :: r
 
     integer :: n
@@ -3270,13 +3273,13 @@ contains
     ! has one more direction, the highest, whose partial is returned
     ! over the caller's
     if (allocated(this % prepared)) then
-       call cpu % terms(this % prepared,q,nu,workspace,r,position)
+       call cpu % terms(this % prepared,q,nu,workspace,r,position,time_jet)
        return
     end if
     n = nu(1) % num_directions()
     if (size(q) > 0) n = max(n, q(0) % num_directions())
     if (this % multipliers > 0 .and. this % varied > 0) n = n + 1
-    r = this % evaluated_over(q, nu, n, position)
+    r = this % evaluated_over(q, nu, n, position, time_jet)
     if (this % multipliers > 0 .and. this % varied > 0) r = partial(r, n)
 
   end function expression_at_instant
@@ -3522,18 +3525,20 @@ contains
   !      v(2**n - 1, i)  the mixed partial along all n
   !===================================================================!
 
-  pure function evaluated_over(this, q, nu, n, position) result(r)
+  pure function evaluated_over(this, q, nu, n, position, time_jet) result(r)
 
     class(expression)     , intent(in)           :: this
     type(derivative_terms), intent(in)           :: q(0:)
     type(derivative_terms), intent(in)           :: nu(:)
     integer               , intent(in)           :: n
     real(dp)              , intent(in), optional :: position(:)
+    type(derivative_terms), intent(in), optional :: time_jet
     type(derivative_terms)                       :: r
 
     type(execution_workspace) :: workspace
     call cpu_terms(this % kind, this % first, this % second, this % position, this % field, this % order, &
-         & this % coefficient, this % leaf_component, this % varied, this % root(),q,nu,n,workspace,r,position)
+         & this % coefficient, this % leaf_component, this % varied, this % root(),q,nu,n,workspace,r,position, &
+         & time_jet=time_jet)
   end function evaluated_over
 
   !===================================================================!

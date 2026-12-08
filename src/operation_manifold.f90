@@ -153,6 +153,11 @@ module operation_manifold
   type :: points
      integer               :: n = 0
      real(dp), allocatable :: position(:)
+     ! where the points are functions of the design, affine in it:
+     ! design_rate(k, i) the derivative of point k in the design
+     ! coordinate i, the positions those at the design the manifold
+     ! states
+     real(dp), allocatable :: design_rate(:,:)
      ! the degree of the lattice values on the segments between the
      ! points, nodes(points(n), degree): one, the points themselves
      integer               :: degree = 1
@@ -298,6 +303,11 @@ module operation_manifold
      real(dp), allocatable :: volume(:)
      ! The points, the product of the instants and the cells
      type(product_graph)   :: graph
+     ! Where the instants are functions of the design, affine in it:
+     ! instant(k) = instant_origin(k) + sum over i of
+     ! instant_design_rate(k, i) (s_i - design_origin(i)), s the
+     ! design the expansion states (instants_at_design)
+     real(dp), allocatable :: instant_design_rate(:,:), instant_origin(:), design_origin(:)
      ! The points that discretize the region of an interval, where
      ! points discretize it, of the degree of their nodes
      type(points), allocatable :: spaced
@@ -319,6 +329,7 @@ module operation_manifold
      procedure :: cell_of
      procedure :: cell_ends => discrete_cell_ends
      procedure :: set_instants
+     procedure :: instants_at_design
      procedure, private :: points_formed
 
   end type discrete_manifold
@@ -418,10 +429,11 @@ contains
   ! ascend, stop the program
   !===================================================================!
 
-  function create_points_at(position) result(this)
+  function create_points_at(position, design_rate) result(this)
 
-    real(dp), intent(in) :: position(:)
-    type(points)         :: this
+    real(dp), intent(in)           :: position(:)
+    real(dp), intent(in), optional :: design_rate(:,:)
+    type(points)                   :: this
 
     integer            :: k
     character(len=250) :: message
@@ -439,6 +451,12 @@ contains
     end do
     this % n        = size(position)
     this % position = position
+    if (present(design_rate)) then
+       if (size(design_rate, 1) /= size(position)) then
+          error stop 'operation_manifold: points that follow the design name the rate of each point'
+       end if
+       this % design_rate = design_rate
+    end if
 
   end function create_points_at
 
@@ -1605,6 +1623,31 @@ contains
           end if
        end if
     end if
+    ! Instants that are functions of the design: their rate in each
+    ! design coordinate, the ends of the interval fixed, and the
+    ! instants and the design at which they are stated; an expansion
+    ! moves them along each of its directions by the rate times it
+    if (present(time)) then
+       if (allocated(time % design_rate)) then
+          if (.not. present(design) .or. present(space)) then
+             error stop 'operation_manifold: instants that follow the design are of a manifold of time and design'
+          end if
+          if (size(time % design_rate, 2) /= size(this % design_parameter)) then
+             error stop 'operation_manifold: instants that follow the design name their rate in each design coordinate'
+          end if
+          if (any(time % design_rate(1, :) /= 0.0_dp) .or. any(time % design_rate(time % n, :) /= 0.0_dp)) then
+             error stop 'operation_manifold: the ends of the interval are fixed; the instants between them follow &
+                  &the design'
+          end if
+          if (allocated(design % instants)) then
+             error stop 'operation_manifold: instants that follow the design move along the expansion by their rate'
+          end if
+          image % instant_design_rate = time % design_rate
+          image % instant_origin      = image % instant
+          image % design_origin       = image % expansion % at
+          if (design % order > 0) image % expansion % instants = matmul(time % design_rate, image % expansion % along)
+       end if
+    end if
     if (present(space)) then
        select type (space)
        type is (mesh)
@@ -1850,6 +1893,35 @@ contains
     this % instant = instant
     call this % points_formed()
   end subroutine set_instants
+
+  !===================================================================!
+  ! Places the instants at the design the expansion states, where they
+  ! are functions of it; otherwise leaves them. A design at which a
+  ! step is not positive stops the program, naming the step.
+  !
+  !      t_k = t_k0 + sum over i of (dt_k/ds_i) (s_i - s_i0)
+  !===================================================================!
+
+  subroutine instants_at_design(this)
+
+    class(discrete_manifold), intent(inout) :: this
+
+    real(dp), allocatable :: t(:)
+    integer               :: k
+    character(len=300)    :: message
+
+    if (.not. allocated(this % instant_design_rate)) return
+    t = this % instant_origin + matmul(this % instant_design_rate, this % expansion % values() - this % design_origin)
+    do k = 2, size(t)
+       if (t(k) > t(k - 1)) cycle
+       write(message, '(a, i0, a, es24.16, a, es24.16, a, *(es24.16))') 'operation_manifold: at the design the &
+            &instants follow, step ', k, ' is not positive: from ', t(k - 1), ' to ', t(k), '; the design ', &
+            & this % expansion % values()
+       error stop trim(message)
+    end do
+    call this % set_instants(t)
+
+  end subroutine instants_at_design
 
   !===================================================================!
   ! Forms the points, the product of the instants, a chain, and the

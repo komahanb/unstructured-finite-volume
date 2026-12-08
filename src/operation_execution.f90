@@ -199,7 +199,7 @@ module operation_execution
        real(dp), intent(in), optional :: position(:)
        real(dp), intent(out), optional :: design_gradient(:), position_gradient(:)
      end subroutine
-     subroutine terms_interface(this, plan, q, z, workspace, result, position)
+     subroutine terms_interface(this, plan, q, z, workspace, result, position, time_jet)
        import :: execution_backend, execution_plan, execution_workspace, dp, derivative_terms
        class(execution_backend), intent(in) :: this
        type(execution_plan), intent(in) :: plan
@@ -207,6 +207,7 @@ module operation_execution
        class(execution_workspace), intent(inout) :: workspace
        type(derivative_terms), intent(out) :: result
        real(dp), intent(in), optional :: position(:)
+       type(derivative_terms), intent(in), optional :: time_jet
      end subroutine
      subroutine outputs_interface(this, plan, q, z, workspace, output_values, position, selected)
        import :: execution_backend, execution_plan, execution_workspace, dp
@@ -668,13 +669,14 @@ contains
     end associate
   end subroutine
 
-  pure subroutine terms_cpu(this, plan, q, z, workspace, result, position)
+  pure subroutine terms_cpu(this, plan, q, z, workspace, result, position, time_jet)
     class(cpu_backend), intent(in) :: this
     type(execution_plan), intent(in) :: plan
     type(derivative_terms), intent(in) :: q(0:), z(:)
     class(execution_workspace), intent(inout) :: workspace
     type(derivative_terms), intent(out) :: result
     real(dp), intent(in), optional :: position(:)
+    type(derivative_terms), intent(in), optional :: time_jet
     integer :: directions
     call require_prepared(plan,plan % designs)
     directions = directions_of(plan,q,z)
@@ -684,11 +686,11 @@ contains
     if (size(plan % roots) == 1) then
        call cpu_terms(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
             plan % coefficient,plan % component,plan % selectors(1),plan % roots(1),q,z,directions,workspace,result, &
-            position)
+            position,time_jet=time_jet)
     else
        call cpu_terms(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
             plan % coefficient,plan % component,plan % selectors(1),plan % roots(1),q,z,directions,workspace,result, &
-            position,path)
+            position,path,time_jet)
     end if
     end associate
     end associate
@@ -1313,7 +1315,7 @@ contains
   end subroutine reverse_sweep
 
   pure subroutine cpu_terms(kind, first, second, argument, field, order, coefficient, component, varied, root, q, &
-         & z, directions, workspace, result, position, schedule)
+         & z, directions, workspace, result, position, schedule, time_jet)
 
     integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), varied, root
     real(dp), intent(in) :: coefficient(:)
@@ -1324,9 +1326,10 @@ contains
     real(dp)              , intent(in), optional :: position(:)
     type(derivative_terms), intent(out) :: result
     integer               , intent(in), optional :: schedule(:)
+    type(derivative_terms), intent(in), optional :: time_jet
 
     call terms_sweep(kind, first, second, argument, field, order, coefficient, component, varied, q, z, directions, &
-         & workspace, position, schedule)
+         & workspace, position, schedule, time_jet)
     result = derivative_terms(workspace % vertex_coefficients(:, root))
   end subroutine cpu_terms
 
@@ -1341,7 +1344,7 @@ contains
   !===================================================================!
 
   pure subroutine terms_sweep(kind, first, second, argument, field, order, coefficient, component, varied, q, &
-         & z, directions, workspace, position, schedule)
+         & z, directions, workspace, position, schedule, time_jet)
 
     integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), varied
     real(dp), intent(in) :: coefficient(:)
@@ -1351,6 +1354,9 @@ contains
     integer               , intent(in)           :: directions
     real(dp)              , intent(in), optional :: position(:)
     integer               , intent(in), optional :: schedule(:)
+    ! the time of the point as a jet over the directions, where the
+    ! point moves with the instants; absent, the time is a constant
+    type(derivative_terms), intent(in), optional :: time_jet
 
     integer               :: i, at, f, s, t, count
 
@@ -1378,8 +1384,12 @@ contains
              if (field(i) > size(position)) then
                 error stop 'operation_expression: the expression reads a coordinate the position does not have'
              end if
-             coefficients(:, i) = 0.0_dp
-             coefficients(0, i) = position(field(i))
+             if (present(time_jet) .and. field(i) == 1) then
+                call extended_terms(time_jet, coefficients(:, i))
+             else
+                coefficients(:, i) = 0.0_dp
+                coefficients(0, i) = position(field(i))
+             end if
           case (EXEC_ARGUMENT_MULTIPLIER)
              coefficients(:, i) = 0.0_dp
              if (field(i) == varied) coefficients(2**(directions - 1), i) = 1.0_dp

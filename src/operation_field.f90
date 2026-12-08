@@ -475,6 +475,14 @@ module operation_field
      integer                , allocatable :: node_instant(:,:)
      real(dp)               , allocatable :: node_instant_weight(:,:,:)
      integer                              :: pinned_instants = 0
+     ! where the instants move or are pinned: the time of node n is the
+     ! sum over l of node_time_share(l, n) times the instant
+     ! node_time_instant(l, n), (1 - c_i) t_(k-1) + c_i t_k at a stage,
+     ! t_k at an instant; node_time_rate(n, d) its derivative along the
+     ! expansion d, where the instants move
+     integer                , allocatable :: node_time_instant(:,:)
+     real(dp)               , allocatable :: node_time_share(:,:)
+     real(dp)               , allocatable :: node_time_rate(:,:)
      ! where the points of the elements move with the design:
      ! node_weight_rate(n, l) the rate of node n's weight in the design
      ! coordinate l, and node_position_rate(a, n, l) the rate of its
@@ -1330,11 +1338,12 @@ contains
     real(dp), allocatable               :: q(:), g(:), gd(:), values(:), unit(:), seed(:), position(:), gx(:)
     integer , allocatable               :: slot(:)
     type(derivative_terms), allocatable :: jets(:), varied(:), nu(:), along(:), design(:)
-    type(derivative_terms)              :: r
+    type(derivative_terms)              :: r, time, time_varied
     type(expansion)                     :: expanded
     real(dp)                            :: value, measure
     integer                             :: p, k, o, i, d, order, ns, nnodes, stride, first, nv, npin, l, first_space
-    logical                             :: over_nodes, moving, points_move
+    logical                             :: over_nodes, moving, points_move, reads_time
+    real(dp)                            :: rate
     type(expression_view)               :: view
     type(expression)                    :: integrand
     type(expression), allocatable       :: steps(:)
@@ -1430,9 +1439,6 @@ contains
     if (over_nodes .and. this % integrated_part /= TIME_FACE) then
        if (allocated(solution % node_instant)) npin = solution % pinned_instants
     end if
-    if (npin > 0 .and. integrand % num_position_coordinates() > 0) then
-       error stop 'operation_field: the instants are pinned under a functional that reads no coordinate'
-    end if
     ! where the points of the elements move with the design, the
     ! field's gradient in the position, of which the coordinates along
     ! space begin at first_space
@@ -1448,6 +1454,11 @@ contains
                &along space of the state'
        end if
        allocate(gx(size(solution % node_position, 1)))
+    end if
+    ! the gradient in the position where the integrand reads the time
+    ! at nodes whose times move with the instants or are pinned
+    if (.not. allocated(gx) .and. over_nodes .and. integrand % num_position_coordinates() > 0) then
+       if (allocated(solution % node_time_instant)) allocate(gx(size(solution % node_position, 1)))
     end if
     allocate(total(expanded % num_columns()), partial(nv + npin, 0:expanded % num_columns() - 1), source=0.0_dp)
     allocate(unit(order), source=0.0_dp)
@@ -1483,8 +1494,12 @@ contains
        ! with them, and each derivative is of the product
        moving = .false.
        if (over_nodes .and. this % integrated_part /= TIME_FACE) moving = allocated(solution % node_weight_derivative)
-       if (moving .and. integrand % num_position_coordinates() > 0) then
-          error stop 'operation_field: an expansion moves the instants of a functional that reads no coordinate'
+       ! an integrand that reads the time, at nodes whose times move
+       ! with the instants or whose instants are pinned: its partial in
+       ! the time enters with each node's time
+       reads_time = .false.
+       if (over_nodes .and. this % integrated_part /= TIME_FACE) then
+          reads_time = integrand % num_position_coordinates() > 0 .and. allocated(solution % node_time_instant)
        end if
        if (measure == 0.0_dp .and. .not. (present(density) .or. present(density_jet) .or. moving .or. npin > 0)) cycle
        ! the value, its gradient in the jet and in the design, and where
@@ -1509,6 +1524,15 @@ contains
              partial(nv + solution % node_instant(l, p), 0) = partial(nv + solution % node_instant(l, p), 0) &
                   & + value * solution % node_instant_weight(l, p, 0)
           end do
+          ! the integrand's partial in the time, the node's time a share
+          ! of each of its instants
+          if (reads_time) then
+             do l = 1, 2
+                if (solution % node_time_instant(l, p) < 1) cycle
+                partial(nv + solution % node_time_instant(l, p), 0) = partial(nv + solution % node_time_instant(l, p), 0) &
+                     & + measure * gx(1) * solution % node_time_share(l, p)
+             end do
+          end if
        end if
        if (order == 0) cycle
        ! along each expansion d, whose columns begin at first: the jets
@@ -1525,7 +1549,16 @@ contains
              jets(k)   = symmetric_terms(q(k), [(jet_of(slot(k), p, first + o - 1), o = 1, order)], order)
              varied(k) = symmetric_terms(q(k), [(jet_of(slot(k), p, first + o - 1), o = 1, order)], order + 1)
           end do
-          r = integrand % at_instant(jets, nu, position)
+          ! the node's time along d, which moves where the instants do
+          if (reads_time) then
+             rate = 0.0_dp
+             if (allocated(solution % node_time_rate)) rate = solution % node_time_rate(p, d)
+             time        = symmetric_terms(position(1), [rate, (0.0_dp, o = 2, order)], order)
+             time_varied = symmetric_terms(position(1), [rate, (0.0_dp, o = 2, order)], order + 1)
+             r = integrand % at_instant(jets, nu, position, time_jet=time)
+          else
+             r = integrand % at_instant(jets, nu, position)
+          end if
           if (present(density_jet)) then
              do o = 1, order
                 density_jet(p, first + o - 1) = coefficient(r, 2**o - 1)
@@ -1542,6 +1575,7 @@ contains
                      &  solution % node_instant_weight(l, p, first:first + order - 1)], &
                      & [value, (coefficient(r, 2**o - 1), o = 1, order)])
              end do
+             call pinned_time_partial()
           end if
           if (moving) then
              total(first + 1:first + order) = total(first + 1:first + order) + weighted(value, r, 0)
@@ -1553,7 +1587,11 @@ contains
           do i = 1, size(values)
              design = along
              call design(i) % set_coefficient(2**order, 1.0_dp)
-             r = integrand % at_instant(varied, design, position)
+             if (reads_time) then
+                r = integrand % at_instant(varied, design, position, time_jet=time_varied)
+             else
+                r = integrand % at_instant(varied, design, position)
+             end if
              if (moving) then
                 partial(i, first:first + order - 1) = partial(i, first:first + order - 1) &
                      & + weighted(gd(i), r, 2**order)
@@ -1565,7 +1603,11 @@ contains
           end do
           do k = 0, ns - 1
              call varied(k) % set_coefficient(2**order, 1.0_dp)
-             r = integrand % at_instant(varied, along, position)
+             if (reads_time) then
+                r = integrand % at_instant(varied, along, position, time_jet=time_varied)
+             else
+                r = integrand % at_instant(varied, along, position)
+             end if
              call varied(k) % set_coefficient(2**order, 0.0_dp)
              if (moving) then
                 gradient(slot(k), p, first:first + order - 1) = gradient(slot(k), p, first:first + order - 1) &
@@ -1826,6 +1868,39 @@ contains
     end function jet_of
 
     !-----------------------------------------------------------------!
+    ! Adds to the partials in the pinned instants the derivatives of
+    ! orders 1 to the order, along the expansion whose columns begin at
+    ! first, of node p's weight times the integrand's partial in the
+    ! time, times the share of each instant in the node's time
+    !
+    !      d^o ( w_p dF/dt (t_p) ) dt_p/dt_a
+    !-----------------------------------------------------------------!
+
+    subroutine pinned_time_partial()
+
+      type(derivative_terms) :: seeded, rt
+      real(dp)               :: derivatives(order)
+      integer                :: l, o
+
+      if (.not. reads_time) return
+      seeded = time_varied
+      call seeded % set_coefficient(2**order, 1.0_dp)
+      rt = integrand % at_instant(varied, along, position, time_jet=seeded)
+      if (moving) then
+         derivatives = weighted(gx(1), rt, 2**order)
+      else
+         derivatives = [(measure * coefficient(rt, 2**o - 1 + 2**order), o = 1, order)]
+      end if
+      do l = 1, 2
+         if (solution % node_time_instant(l, p) < 1) cycle
+         partial(nv + solution % node_time_instant(l, p), first:first + order - 1) = &
+              & partial(nv + solution % node_time_instant(l, p), first:first + order - 1) &
+              & + solution % node_time_share(l, p) * derivatives
+      end do
+
+    end subroutine pinned_time_partial
+
+    !-----------------------------------------------------------------!
     ! Returns the derivatives of orders 1 to the order, along the
     ! expansion whose columns begin at first, of node p's weight times
     ! the quantity of value base whose k-th derivative is the
@@ -2068,6 +2143,11 @@ contains
           to % node_instant_weight = from % node_instant_weight
           to % pinned_instants     = from % pinned_instants
        end if
+       if (allocated(from % node_time_instant)) then
+          to % node_time_instant = from % node_time_instant
+          to % node_time_share   = from % node_time_share
+       end if
+       if (allocated(from % node_time_rate)) to % node_time_rate = from % node_time_rate
        if (allocated(from % node_weight_rate)) then
           to % node_weight_rate   = from % node_weight_rate
           to % node_position_rate = from % node_position_rate

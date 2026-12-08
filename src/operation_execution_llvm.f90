@@ -334,15 +334,16 @@ contains
     call cpu % gradient_of_output(plan,output,workspace,value,state_gradient,design_gradient,position_gradient)
   end subroutine
 
-  subroutine llvm_terms(this, plan, q, z, workspace, result, position)
+  subroutine llvm_terms(this, plan, q, z, workspace, result, position, time_jet)
     class(llvm_backend), intent(in) :: this
     type(execution_plan), intent(in) :: plan
     type(derivative_terms), intent(in) :: q(0:), z(:)
     class(execution_workspace), intent(inout) :: workspace
     type(derivative_terms), intent(out) :: result
     real(dp), intent(in), optional :: position(:)
+    type(derivative_terms), intent(in), optional :: time_jet
     type(cpu_backend) :: cpu
-    call cpu % terms(plan,q,z,workspace,result,position)
+    call cpu % terms(plan,q,z,workspace,result,position,time_jet)
   end subroutine
 
   subroutine llvm_output_terms(this, plan, q, z, workspace, results, position, selected)

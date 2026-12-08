@@ -1,0 +1,17 @@
+quantity,Newton tolerance 1e-14 (r6/opt),"the paper (10_opt_windows_dirk40_dirk5, 1e-12)"
+F_b (N),0.005,0.005
+t_s (s),2927.578015721301,2927.578065209462
+dt (s),397.3313995236705,397.331411154561
+t_s against the current 2927.578 s (s),+1.5721e-05,+6.5209e-05
+the burn centre t_s + dt/2 (s),3126.2437154831364,3126.243770786742
+"the burn centre after the perigee without a burn, t_p = 2995.56 s (Table 14) (s)",+130.6837,+130.6838
+the perigee on the march of the optimum (s),2995.55589062324,
+the burn centre after that perigee (s),+130.6878,+130.6879
+impulse I (N s),0.9933282902181924,0.993328319262511
+mu_E,0.9522811453414194,0.9522811462216965
+multiplier of F_b <= F_max,0.00040881564597817274,0.0004088155077912591
+W_nc on this march (J),-1.0527092223649483e-09,2.40116155257597e-10
+W_nc on U9600 (J),0.008335908135171228,+8.6e-3 (Table 14)
+iterations,38,38
+stationarity residual |grad_s J + A^T mu|_2,2.332e-09,3.003e-10
+ended,tolerance,tolerance

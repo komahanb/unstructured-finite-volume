@@ -1,0 +1,2 @@
+binary: /home/komahan/git/unstructured-finite-volume/doc/graph-integrator-paper/tests/sat_operational_full_logs/bin/review/van_der_pol_stiff md5 95c807fa3c13900cf0282e623ea2fd38
+command: /home/komahan/git/unstructured-finite-volume/doc/graph-integrator-paper/tests/sat_operational_full_logs/bin/review/van_der_pol_stiff 10 20 401 bdf2 1e-6 adaptive 1 yes lagrangian 1e-12

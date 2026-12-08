@@ -1,0 +1,13 @@
+form,scheme,max_r1_to_4_A_minus_T_over_T,at_r,max_r0_to_4_(r0_as_zero),r_with_zero_A_minus_T,table4
+rates,chained,4.760e-15,3,4.760e-15,,6.3e-15
+rates,blended,8.251e-15,3,8.251e-15,,1.3e-13
+rates,windowed,1.767e-14,3,1.767e-14,,1.1e-13
+rates,adaptive,1.726e-15,1,1.726e-15,,3.5e-16
+rates,frozen,4.241e-15,3,4.241e-15,1,3.5e-16
+rates,blocks,1.540e-15,3,1.540e-15,,
+eliminated,chained,6.299e-15,3,6.299e-15,,6.3e-15
+eliminated,blended,1.345e-13,3,1.345e-13,,1.3e-13
+eliminated,windowed,1.119e-13,3,1.119e-13,,1.1e-13
+eliminated,adaptive,2.121e-15,3,2.121e-15,,3.5e-16
+eliminated,frozen,8.483e-16,3,8.483e-16,,3.5e-16
+eliminated,blocks,6.619e-16,4,6.619e-16,,

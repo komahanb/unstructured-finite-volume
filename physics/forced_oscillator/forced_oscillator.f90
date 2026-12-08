@@ -62,8 +62,15 @@ program forced_oscillator
   case ('adaptive')
      call adaptive('square')
      call adaptive('forced')
+  case ('order')
+     call order_of('square', .false.)
+     call order_of('forced', .false.)
+     call order_of('square', .true.)
+     call order_of('forced', .true.)
+  case ('pendulum')
+     call pendulum_order()
   case default
-     error stop 'forced_oscillator: the mode is partial, instants or adaptive'
+     error stop 'forced_oscillator: the mode is partial, instants, adaptive, order or pendulum'
   end select
 
 contains
@@ -315,6 +322,108 @@ contains
          & '  exact ', exact_objective(objective), '  error ', exact_objective(objective) - G_bar % value(1, 1)
 
   end subroutine adaptive
+
+  !-------------------------------------------------------------------!
+  ! The observed order of G on DIRK(4): the error against the exact
+  ! objective at the counts times 2^j, on uniform instants or, windowed,
+  ! on steps h over [0, 2], h/8 over [2, 4] and h over [4, 6], as the
+  ! satellite's windows change their step at their ends
+  !-------------------------------------------------------------------!
+
+  subroutine order_of(objective, windowed)
+
+    character(len=*), intent(in) :: objective
+    logical         , intent(in) :: windowed
+
+    real(dp), allocatable :: t(:)
+    real(dp) :: G_value, exact, error(0:5)
+    integer  :: j, m, k
+
+    exact = exact_objective(objective)
+    do j = 0, 5
+       m = 4 * 2**j
+       if (windowed) then
+          t = [(2.0_dp * real(k, dp) / real(m, dp), k = 0, m), &
+               & (2.0_dp + 2.0_dp * real(k, dp) / real(8 * m, dp), k = 1, 8 * m), &
+               & (4.0_dp + 2.0_dp * real(k, dp) / real(m, dp), k = 1, m)]
+       else
+          t = [(T_final * real(k, dp) / real(3 * m, dp), k = 0, 3 * m)]
+       end if
+       call march('dirk', objective, t, G_value)
+       error(j) = G_value - exact
+       if (j == 0) then
+          print '(a, a8, l2, i6, es24.16, es12.4)', 'order: ', objective, windowed, size(t), G_value, error(j)
+       else
+          print '(a, a8, l2, i6, es24.16, es12.4, f8.3)', 'order: ', objective, windowed, size(t), G_value, error(j), &
+               & log(abs(error(j - 1) / error(j))) / log(2.0_dp)
+       end if
+    end do
+
+  end subroutine order_of
+
+  !-------------------------------------------------------------------!
+  ! The observed order on DIRK(4) of a law with a condition of index
+  ! three, as the norm of a body's Euler parameters: the pendulum of
+  ! unit length in Cartesian coordinates, its length a condition with
+  ! the multiplier mu, from rest at one radian under the gravity g = 1,
+  !
+  !      x'' + 2 mu x = 0,  y'' + 2 mu y + g = 0,  x^2 + y^2 - 1 = 0,
+  !
+  ! G = int y^2 dt, the order from successive differences
+  !-------------------------------------------------------------------!
+
+  subroutine pendulum_order()
+
+    type(continuous_manifold)   :: manifold
+    type(continuous_lagrangian) :: L
+    type(continuous_field)      :: t, g, x, y, mu, G_field, rest, lambda_omega, lambda_ic, lambda_s
+    type(continuous_residual)   :: r_omega, r_ic, r_s
+    type(discrete_manifold)     :: manifold_bar
+    type(discrete_lagrangian)   :: L_bar
+    type(discrete_minimizer)    :: M_bar
+    type(discrete_field)        :: estimate, solution, G_bar
+    real(dp), allocatable       :: times(:)
+    real(dp) :: values(0:5)
+    integer  :: j, m, k
+
+    manifold = continuous_manifold(time=interval(0.0_dp, T_final), design=[parameter('g', 1.0_dp)])
+    t        = manifold % coordinate('t')
+    g        = manifold % coordinate('g')
+    x        = manifold % unknown('x', [t, g])
+    y        = manifold % unknown('y', [t, g])
+    mu       = manifold % unknown('mu', [t, g])
+    r_s      = continuous_residual(manifold % design(), [g - 1.0_dp])
+    lambda_s = r_s % multiplier('lambda_s')
+    r_omega  = continuous_residual(manifold, [x % derivative([t, t]) + 2.0_dp * mu * x, &
+         &                                    y % derivative([t, t]) + 2.0_dp * mu * y + g, x * x + y * y - 1.0_dp])
+    ! from rest, the radial balance 2 mu = g cos(1) the datum on mu
+    r_ic     = continuous_residual(manifold % boundary(t, 0.0_dp), [x - sin(1.0_dp), y + cos(1.0_dp), &
+         &                                                          x % derivative([t]), y % derivative([t]), &
+         &                                                          mu - 0.5_dp * cos(1.0_dp)])
+    G_field      = integral(y * y, over=manifold % time())
+    lambda_omega = r_omega % multiplier('lambda_omega', [t, g])
+    lambda_ic    = r_ic % multiplier('lambda_ic', [g])
+    L            = G_field + lambda_omega * r_omega + lambda_ic * r_ic + lambda_s * r_s
+    do j = 0, 5
+       m = 12 * 2**j
+       times = [(T_final * real(k, dp) / real(m, dp), k = 0, m)]
+       manifold_bar = manifold % discretize(time=points(times), design=expansion(order=0))
+       L_bar    = L % discretize(manifold_bar, time=families_of('dirk', size(times)))
+       rest     = continuous_field(manifold, [sin(1.0_dp), -cos(1.0_dp), 0.0_dp])
+       estimate = rest % discretize(manifold_bar)
+       M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-14_dp))
+       call L_bar % minimize(estimate, solution, by=M_bar)
+       G_bar     = G_field % at(solution)
+       values(j) = G_bar % value(1, 1)
+       if (j < 2) then
+          print '(a, i6, es24.16)', 'pendulum: ', size(times), values(j)
+       else
+          print '(a, i6, es24.16, es12.4, f8.3)', 'pendulum: ', size(times), values(j), values(j - 1) - values(j), &
+               & log(abs((values(j - 2) - values(j - 1)) / (values(j - 1) - values(j)))) / log(2.0_dp)
+       end if
+    end do
+
+  end subroutine pendulum_order
 
   !-------------------------------------------------------------------!
   ! The exact objective, by the composite Gauss-Legendre rule of five

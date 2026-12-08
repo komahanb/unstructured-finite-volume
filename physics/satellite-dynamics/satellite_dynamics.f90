@@ -1282,11 +1282,11 @@ contains
     integer     , intent(out) :: solves
 
     character(len=:), allocatable :: names(:), ends_at(:)
-    real(dp)    , allocatable :: positions(:), ends(:), rate(:,:), burn(:,:), end_rate(:,:)
+    real(dp)    , allocatable :: positions(:), ends(:), rate(:,:), burn(:,:), end_rate(:,:), offset(:), end_offset(:)
     integer     , allocatable :: orders(:), counts(:)
     type(family), allocatable :: blocks(:)
     type(family) :: f
-    real(dp) :: from, from_rate(3), share, before, after
+    real(dp) :: from, from_rate(3), from_offset, share, before, after
     integer  :: k, j, m
 
     names   = setup % words('burn_windows', 'scheme')
@@ -1297,25 +1297,30 @@ contains
     burn    = setup % points('burn')
     ends(size(ends)) = duration
     if (trim(ends_at(size(ends))) /= 'time') error stop 'satellite_dynamics: the last window ends at the duration'
-    ! each end at the design stated, and its rate in the design
-    ! coordinates over their scales
+    ! each end at the design stated, affine in the design coordinates
+    ! over their scales: its offset, the end at design zero, and its rate
     allocate(end_rate(3, size(ends)), source=0.0_dp)
+    end_offset = ends
     do k = 1, size(ends)
        select case (trim(ends_at(k)))
        case ('start')
           ends(k) = burn(2, 1)
           end_rate(2, k) = duration
+          end_offset(k) = 0.0_dp
        case ('stop')
           ends(k) = burn(2, 1) + burn(3, 1)
           end_rate(2:3, k) = duration
+          end_offset(k) = 0.0_dp
        end select
     end do
     positions = [0.0_dp]
+    offset    = [0.0_dp]
     allocate(rate(3, 1), source=0.0_dp)
     blocks    = [dirk(4)]
-    from      = 0.0_dp
-    from_rate = 0.0_dp
-    solves    = 0
+    from        = 0.0_dp
+    from_rate   = 0.0_dp
+    from_offset = 0.0_dp
+    solves      = 0
     do k = 1, size(names)
        if (ends(k) <= from) error stop 'satellite_dynamics: at the burn stated a window of burn_windows has no &
             &positive length'
@@ -1323,18 +1328,23 @@ contains
        do j = 1, m
           share     = real(j, dp) / real(m, dp)
           positions = [positions, from + share * (ends(k) - from)]
+          offset    = [offset, (1.0_dp - share) * from_offset + share * end_offset(k)]
           rate      = reshape([rate, (1.0_dp - share) * from_rate + share * end_rate(:, k)], [3, size(rate, 2) + 1])
           f = family(trim(names(k)), orders(k))
           if (f % history_depth(1) > size(blocks)) f = dirk(4)
           blocks = [blocks, f]
           solves = solves + f % num_stages()
        end do
-       from      = ends(k)
-       from_rate = end_rate(:, k)
+       from        = ends(k)
+       from_rate   = end_rate(:, k)
+       from_offset = end_offset(k)
     end do
     positions(size(positions)) = duration
+    offset(size(offset))       = duration
     rate(:, size(rate, 2)) = 0.0_dp
-    instants = points(positions, design_rate=transpose(rate))
+    ! the library places the instants at every design, the one stated
+    ! included, by the offset and the rate alone
+    instants = points(positions, design_rate=transpose(rate), design_offset=offset)
     schemes  = chain(blocks, from=[(k, k = 1, size(positions))])
     ! the admissible designs: the fixed ends before and after the burn
     before = 0.0_dp

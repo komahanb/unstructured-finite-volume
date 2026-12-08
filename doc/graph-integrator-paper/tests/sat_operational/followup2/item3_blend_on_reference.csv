@@ -1,0 +1,3 @@
+design,"burn (F_b N, t_s s, dt s)",W_nc_J,I_N_s,"g_E (energy_gain 0, as the problem states)",g_E<=0,run
+blended optimum,0.005 2927.5558052132783 397.3280517201242,-5.735591e-02,0.9933201291,7.7419e-06,NO,blend_optimum_U9600
+"tightened blended optimum, energy_gain = 0.0600 J",0.005 2927.554233989544 397.3311092675043,2.640506e-03,0.9933277730,-3.5642e-07,yes,blend_optimum_gain0.06_U9600

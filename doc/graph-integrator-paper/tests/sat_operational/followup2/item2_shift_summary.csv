@@ -1,0 +1,5 @@
+march,mean_abs_W_nc_minus_W_ref_J,largest_abs_W_nc_minus_W_ref_J,k_of_largest
+"variable-step DIRK(4), 40 s / 5 s / 40 s",7.6982e-03,1.5295e-02,1
+"DIRK(4) start, then the BDF(4)/BDF(5) blend, 5 s",2.0026e-01,2.0789e-01,5
+"uniform DIRK(4), 1200 steps",4.8559e-03,1.0417e-02,4
+"uniform DIRK(4), 2400 steps",4.7397e-04,1.0458e-03,6

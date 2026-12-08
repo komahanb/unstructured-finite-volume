@@ -1,0 +1,8 @@
+march,instants,stage_solves,W_nc_J,W_nc_minus_W_U9600_J,run
+"uniform DIRK(4), 600 steps",601,3000,-21.756049090,6.6368e-02,table12_U600
+"uniform DIRK(4), 1200 steps",1201,6000,-21.816578000,5.8387e-03,table12_U1200
+"uniform DIRK(4), 2400 steps",2401,12000,-21.822172394,2.4431e-04,table12_U2400
+"uniform DIRK(4), 4800 steps",4801,24000,-21.822379412,3.7293e-05,table12_U4800
+"uniform DIRK(4), 9600 steps",9601,48000,-21.822416704,0.0000e+00,shift_k0_U9600
+"variable-step DIRK(4), 40 s / 5 s / 40 s",361,1800,-21.829964453,-7.5477e-03,table12_A
+"DIRK(4) start, then the BDF(4)/BDF(5) blend, 5 s",1201,1216,-21.625318982,1.9710e-01,table12_B

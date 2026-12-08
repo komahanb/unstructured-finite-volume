@@ -1,0 +1,5 @@
+command: satellite_dynamics setup.txt
+overrides: study=sensitivity burn=[[0.005,2927.5558052132783,397.3280517201242]] march_placement=windows windows=[["bdf_blend",4,5,5997.788]] newton_tolerance=1e-12
+commit: 2e642cb95246610a720ec31f3db23962babb1a7c (working tree of satellite_dynamics.f90 modified: 0)
+machine: vaigai Linux 5.15.0-204-generic 4 cores
+date: 2026-12-08T07:50:42-05:00

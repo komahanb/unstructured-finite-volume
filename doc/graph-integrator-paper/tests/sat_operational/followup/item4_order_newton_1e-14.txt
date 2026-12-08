@@ -1,0 +1,2 @@
+order of |W - W_U9600| against h, least squares in log-log over the six steps: 0.780
+orders from three successive steps: 1.807, 0.382, 1.561, 1.822

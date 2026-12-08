@@ -1,0 +1,7 @@
+newton_tolerance,steps,W_nc_J,minus_W_9600_J,spread_of_three_J,tolerance_in_setup,run
+1e-12,2400,6.333461722e-03,4.5799e-04,1.9198e-03,1e-12 (program default),../audit/comparison/runs/zA_on_U2400
+1e-12,4800,4.413657637e-03,-1.4618e-03,1.9198e-03,1e-12 (program default),../audit/comparison/runs/zA_on_U4800
+1e-12,9600,5.875470653e-03,0.0000e+00,1.9198e-03,1e-12 (program default),../audit/comparison/runs/zA_on_U9600
+1e-14,2400,8.557629596e-03,-6.5028e-06,8.6175e-06,1e-14,runs/tight_zA_U2400
+1e-14,4800,8.555514850e-03,-8.6175e-06,8.6175e-06,1e-14,runs/tight_zA_U4800
+1e-14,9600,8.564132353e-03,0.0000e+00,8.6175e-06,1e-14,runs/tight_zA_U9600

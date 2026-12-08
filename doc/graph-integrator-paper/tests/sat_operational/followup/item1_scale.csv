@@ -1,0 +1,5 @@
+design and march,work_of_thrust_J,work_of_rest_drag_torquers_motors_J,W_nc_J,run
+"dirk4 optimum, DIRK(4) windows 40/5/40",7.799732332e+03,-7.799732332e+03,2.401161553e-10,runs/scale_zA_on_A
+"bdfblend4 optimum, blend 5 s",7.799664814e+03,-7.799664814e+03,-4.611373443e-10,runs/scale_zB_on_B
+"dirk4 optimum, uniform DIRK(4) 9600 steps",7.799740813e+03,-7.799734938e+03,5.875470653e-03,runs/kink_k0_U9600
+"dirk4 optimum, uniform DIRK(4) 9600 steps, Newton 1e-14",7.799740836e+03,-7.799732272e+03,8.564132353e-03,runs/tight_zA_U9600

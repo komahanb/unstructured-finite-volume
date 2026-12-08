@@ -180,6 +180,47 @@ multiplied by the same zero). On fixed instants W_nc(t_s) is thus once but not t
 central difference whose stencil straddles a crossing loses its h^2 behaviour. On burn-aligned instants no stage crosses
 an end, which the h^2 above shows.
 
+## R3 The baseline made feasible by its thrust
+
+Runs: `r3/base_U9600`, the baseline (t_s = 2797.3181377 s, dt = 396.4744291 s) on uniform DIRK(4) at 9600 steps, and
+`r3/F1_U9600`, the same timing at the thrust of one Newton step from it, F_1 = F_b - W_nc / (dW_nc/dF_b), with the
+adjoint's dW_nc/dF_b. `r3_feasible_baseline.csv` holds the table.
+
+| Quantity | Value |
+|---|---|
+| W_nc at the baseline, F_b = 5 mN (J) | -21.822417 |
+| dW_nc/dF_b by the adjoint (J/N) | 1.5555840e6 |
+| F_b at W_nc = E_gain = 0 (mN) | 5.0140284 |
+| W_nc there (J) | 4.4e-9 |
+| F_b / F_max | 1.0028057 |
+| Its impulse (N s) | 0.99396703 |
+| The impulse of the optimum of R6 (N s) | 0.99332829 |
+| Saving of the optimum against this baseline (N s) | 6.387e-4 (0.064 %) |
+
+One Newton step suffices: W_nc at F_1 is 4.4e-9 J, below the discretization error of U9600 (about 4e-5 J, Table 12),
+since W_nc is nearly linear in F_b at fixed timing. The baseline that meets the energy constraint at its timing needs
+5.014 mN, 0.28 % above the peak-thrust bound F_max = 5 mN, so that it is feasible in the energy and infeasible in the
+thrust. The optimum meets both and saves 6.4e-4 N s, 0.064 % of the impulse. The optimum's W_nc of +8.3e-3 J on U9600
+is worth about 1e-6 N s at dI/dW_nc = 1/v_p, which does not change the saving at its printed digits.
+
+## R4 The torquers' work in W_nc and the closure of the energy
+
+**Eq. (40)'s W_nc includes M_C . omega.** The torquers' controls are added to the bodies' moment in the load of the
+spacecraft (`orbiting_spacecraft`, `load`), the virtual work adds moment . omega to the power, and the supply power that
+W_nc integrates is that power with the wheels' terms. The new prints of 9cabe99 give int M_C . omega dt and the
+bodies' energy at the first and the last instant. `r4_energy_closure.csv` holds the table.
+
+| Design, on U9600 | W_nc (J) | int M_C . omega dt (J) | E(T) - E(0) (J) | E(T) - E(0) - W_nc (J) | E(T) - E(0) - (W_nc less M_C . omega) (J) |
+|---|---|---|---|---|---|
+| Baseline (`r3/base_U9600`) | -21.822417 | -1.4498e-6 | -21.821674 | 7.424e-4 | 7.409e-4 |
+| Optimum of R6 (`r6/opt_U9600`) | +8.336e-3 | -1.4498e-6 | +8.835e-3 | 4.989e-4 | 4.975e-4 |
+
+The torquers' work is -1.45e-6 J at both designs, so that it changes W_nc and the closure by that amount only. On
+U9600 the energy closes to 7.4e-4 J and 5.0e-4 J. That is 4e-14 of |E| = 1.69e10 J, and E(T) - E(0) is resolved to
+about 4e-6 J by the double precision of E. The same closure on burn-aligned DIRK(4), whose coasts take 40 s steps, is
+117.9 J (`r0/base_D`), so that the closure measures the march's error in the orbital energy and not a missing term.
+Its convergence over the uniform marches is in the Table 12 section below.
+
 ## R6 The optimization of variable-step DIRK(4) on fixed instants at 1e-14
 
 Run: `r6/opt`, the setup of `../sat_operational/10_opt_windows_dirk40_dirk5` with `newton_tolerance = 1e-14` added (the

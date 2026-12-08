@@ -1,0 +1,13 @@
+quantity,value,run
+baseline: F_b (N),0.005,r3/base_U9600
+baseline: W_nc on U9600 (J),-21.822416704136984,r3/base_U9600
+baseline: dW_nc/dF_b by the adjoint (J/N),1555584.0488614666,r3/base_U9600
+baseline: impulse I_b (N s),0.9911860728903188,r3/base_U9600
+"F_b at W_nc = E_gain = 0, one Newton step (N)",0.005014028439491977,r3/F1_U9600
+  W_nc there (J),4.4452579476812835e-09,r3/F1_U9600
+  F_b / F_max,1.0028056878983953,r3/F1_U9600
+  its impulse (N s),0.9939670316600863,r3/F1_U9600
+optimum of R6: impulse (N s),0.9933282902181924,r6/opt
+optimum of R6: W_nc on U9600 (J),0.008335908135171228,r6/opt_U9600
+impulse saving of the optimum against the feasible baseline (N s),0.0006387414418939086,
+  relative to the feasible baseline,6.4262e-04,

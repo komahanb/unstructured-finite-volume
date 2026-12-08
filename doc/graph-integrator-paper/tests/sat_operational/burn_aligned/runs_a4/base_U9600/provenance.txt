@@ -1,0 +1,6 @@
+command: satellite_dynamics setup.txt
+overrides: study=sensitivity burn=[[0.005,2797.3181377222,396.4744290809]] march_placement=uniform steps=9600 sensitivity_of=work newton_tolerance=1e-14
+commit: 1ab5859c149a66580e671b84e961b63366c114e5 (working tree of satellite_dynamics.f90 modified: 1)
+binary: /home/komahan/git/unstructured-finite-volume/doc/graph-integrator-paper/tests/sat_operational_full_logs/bin/satellite_dynamics_a4 md5 b47b888595eb47c9f968c592adcc12b4 built 2026-12-08T15:16:48-05:00
+machine: vaigai Linux 5.15.0-204-generic 4 cores
+date: 2026-12-08T15:17:02-05:00

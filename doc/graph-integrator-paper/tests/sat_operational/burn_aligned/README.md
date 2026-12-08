@@ -210,3 +210,59 @@ most 385 steps and t = 6, the floor never showed.
 
 So neither law gives the satellite order 4 under DIRK(4). The three levels hold c and lose order at the
 stages. D^2 c alone keeps the order of each step but loses c over the orbit.
+
+## A.4 the baseline's shortfall by its parts, at Newton's tolerance 1e-14
+
+**Where the numbers come from.**
+- Runs: `runs_a4/`, made by `burn_aligned_runs.sh a4`, at the baseline burn (F_b = 5 mN, t_s = 2797.3181377 s,
+  dt = 396.4744291 s). Each baseline is paired with the flight without a burn, a thrust of 1e-15 N at the same
+  start and length.
+- Table: `a4_shortfall.csv`, written by `a4_collect.py`, with every number mapped to its run.
+- Binary: `../sat_operational_full_logs/bin/satellite_dynamics_a4`, md5 b47b888595eb47c9f968c592adcc12b4
+  (library d46712f, program 8f4d96a). Program 8f4d96a adds two integrals by the march's own quadrature,
+  int f e.v dt and int f |v| dt, and prints t, f, r, |v|, e.v and |e| at every instant within ten seconds of the
+  burn. The march is unchanged.
+
+**Agreement with the binary of the other items, 95c290b9** (`a4_same_march.csv`):
+- On U9600, W_nc and the thrust work agree to the bit.
+- On D, W_nc differs by 2.9e-10 J. That is the 1e-13 s placement change of d46712f.
+
+**The decomposition.** Write f for the thrust, e for the engine's axis, v for the centre's velocity, I = int f dt
+and v_p for the speed at the perigee. The rest of the supply, W_D, is the drag; the torquers' trim torques are
+below 1.2e-6 N m. Then
+
+    S = -W_nc = misalignment + speed - (W_D,burn - W_D,0) + sizing - W_M
+
+where:
+- misalignment = int f |v| (1 - cos theta) dt;
+- speed = int f (v_p - |v|) dt;
+- sizing = |W_D,0| - v_p I;
+- W_M is the work of the thrust's moment about the centre.
+
+The perigee is the least r over the march's instants, refined by a parabola through three instants (1.25 s
+apart on U9600, 10 s on D).
+
+| | U9600 | D |
+|---|---|---|
+| S = -W_nc | 21.822417 J | 21.833526 J |
+| W_T = int f e.v dt (the moment's work is 8e-11 J) | 7777.902271 J | 7777.894521 J |
+| W_D,burn | -7799.724688 J | -7799.728047 J |
+| W_D,0 | -7799.741856 J | -7799.745220 J |
+| I | 0.991186073 N s | 0.991186073 N s |
+| v_p | 7869.0991 m/s | 7869.0981 m/s |
+| theta at the perigee | 4.1525 deg | 4.1532 deg |
+| misalignment | 20.5675 J | 20.5743 J |
+| speed | 1.2716 J | 1.2716 J |
+| -(W_D,burn - W_D,0) | -0.0172 J | -0.0172 J |
+| sizing, \|W_D,0\| - v_p I | 0.0004 J | 0.0047 J |
+| residual, S less the parts | -1.6e-13 J | -3.5e-13 J |
+
+The paper's 20.57 J and 1.28 J are the misalignment and the speed. They agree with these to 0.003 J and 0.008 J.
+They sum to 21.84 J, more than S. The difference is the third part, which the paper leaves out: the burn
+lowers the drag's work by 0.0172 J, because it changes the orbit after it. The sizing of the impulse
+is 4e-4 J on U9600: the baseline's impulse at the perigee's speed matches the drag's work without a burn to
+5e-8 of it. The paper's 21.76 J predates the 1e-14 runs. At this tolerance S is 21.822 J on U9600 and 21.834 J
+on D.
+
+On D, the perigee is read from instants 10 s apart, so the split between speed and sizing moves by about
+4e-3 J against U9600. Their sum agrees to 2e-3 J.

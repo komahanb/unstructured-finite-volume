@@ -8,6 +8,7 @@
 #   coast       C.8 the coast-only flight, no thrust, on the counts of D times 2^j
 #   coast_rigid C.8 the coast-only flight without the reaction wheels
 #   index_one   C.8 again, each body's norm by D^2 c alone (norm_law=acceleration), the burn and both coasts
+#   a4          A.4 the baseline's shortfall by its parts: the baseline and the flight without a burn, U9600 and D
 #   timing      D.11 the cost of one forward and one adjoint solve, one process at a time
 # The marches: D, DIRK(4) on the windows of burn_windows, whose middle three end at the burn's start and stop;
 # B, a DIRK(4) start, then the BDF(4)/BDF(5) blend, on windows of about 5 s throughout. The counts are those at
@@ -95,6 +96,14 @@ index_one)
     jobs+=("burn_aligned/runs_index_one/coast_j${j}_D|$z00|$w|sensitivity|work|norm_law=acceleration")
     jobs+=("burn_aligned/runs_index_one/coast_rigid_j${j}_D|$z00|$w|sensitivity|work|norm_law=acceleration reaction_wheels=no")
   done ;;
+a4)
+  # A.4 the baseline's shortfall by its parts, into runs_a4/: the baseline and the flight without a burn (a thrust
+  # of 1e-15 N at the baseline's start and length), on U9600 and on D
+  z00=$(python3 -c "import json;z=json.loads('$z0')[0];print(json.dumps([[1e-15,z[1],z[2]]]))")
+  jobs+=("burn_aligned/runs_a4/base_U9600|$z0|uniform|sensitivity|work")
+  jobs+=("burn_aligned/runs_a4/coast_U9600|$z00|uniform|sensitivity|work")
+  jobs+=("burn_aligned/runs_a4/base_D|$z0|$D|sensitivity|work")
+  jobs+=("burn_aligned/runs_a4/coast_D|$z00|$D|sensitivity|work") ;;
 timing)
   # D.11 the cost of one forward and one adjoint solve: the burn's study, one design iterate, one process at a
   # time on the otherwise idle machine

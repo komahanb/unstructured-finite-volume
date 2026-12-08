@@ -1,0 +1,53 @@
+== a4_shortfall.csv
+march,quantity,value,unit,run
+"uniform DIRK(4), 9600 steps",S = -W_nc,21.822416704136984,J,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps",W_nc,-21.822416704136984,J,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps","W_T, the thrust work (force and moment)",7777.902271022893,J,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps","int f e.v dt, the work of the thrust force",7777.902271022812,J,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps","W_M, the work of the thrust moment about the centre",8.094502845779061e-11,J,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps","W_D,burn, the drag work with the burn",-7799.72468772703,J,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps","W_D,0, the drag work without the burn (thrust 1e-15 N)",-7799.741856130796,J,runs_a4/coast_U9600
+"uniform DIRK(4), 9600 steps",I = int f dt,0.9911860728903188,N s,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps",int f |v| dt,7798.469781399329,J,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps",t at the perigee,2995.5549318100293,s,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps",span of the three instants about the perigee,1.2495391666666364,s,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps",r at the perigee,6768885.794199243,m,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps","v_p, the speed at the perigee",7869.099087600083,m/s,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps",theta at the perigee,4.152473623031103,deg,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps",largest ||e| - 1| over the burn instants,5.422706728097637e-11,,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps","part: misalignment, int f |v| (1 - cos theta) dt",20.56751037651702,J,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps","part: speed, int f (v_p - |v|) dt",1.2716404237880852,J,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps","part: -(W_D,burn - W_D,0), the change of the drag work by the burn",-0.01716840376593609,J,runs_a4/base_U9600 and runs_a4/coast_U9600
+"uniform DIRK(4), 9600 steps","part: sizing, |W_D,0| - v_p I",0.00043430767891550204,J,runs_a4/base_U9600 and runs_a4/coast_U9600
+"uniform DIRK(4), 9600 steps",part: -W_M,-8.094502845779061e-11,J,runs_a4/base_U9600
+"uniform DIRK(4), 9600 steps",sum of the parts,21.82241670413714,J,
+"uniform DIRK(4), 9600 steps","residual, S - sum of the parts",-1.5631940186722204e-13,J,
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",S = -W_nc,21.833526018962054,J,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",W_nc,-21.833526018962054,J,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps","W_T, the thrust work (force and moment)",7777.8945205218115,J,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps","int f e.v dt, the work of the thrust force",7777.894520521718,J,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps","W_M, the work of the thrust moment about the centre",9.367795428261161e-11,J,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps","W_D,burn, the drag work with the burn",-7799.728046540774,J,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps","W_D,0, the drag work without the burn (thrust 1e-15 N)",-7799.745219919776,J,runs_a4/coast_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",I = int f dt,0.9911860727022538,N s,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",int f |v| dt,7798.468846908701,J,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",t at the perigee,2995.5555031573813,s,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",span of the three instants about the perigee,10.037327318503685,s,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",r at the perigee,6768886.663923475,m,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps","v_p, the speed at the perigee",7869.098142839357,m/s,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",theta at the perigee,4.153180976719616,deg,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",largest ||e| - 1| over the burn instants,5.786748857872226e-11,,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps","part: misalignment, int f |v| (1 - cos theta) dt",20.574326386983557,J,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps","part: speed, int f (v_p - |v|) dt",1.271637000840201,J,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps","part: -(W_D,burn - W_D,0), the change of the drag work by the burn",-0.01717337900208804,J,runs_a4/base_D and runs_a4/coast_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps","part: sizing, |W_D,0| - v_p I",0.00473601023441006,J,runs_a4/base_D and runs_a4/coast_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",part: -W_M,-9.367795428261161e-11,J,runs_a4/base_D
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",sum of the parts,21.833526018962402,J,
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps","residual, S - sum of the parts",-3.481659405224491e-13,J,
+
+== a4_same_march.csv
+run,run of the other items (binary 95c290b9),W_nc_J,W_nc_other_J,difference_J,W_T_J,W_T_other_J,difference_J
+runs_a4/base_U9600,runs/ref_base_U9600,-21.822416704136984,-21.822416704136984,0.000e+00,7777.902271022893,7777.902271022893,0.000e+00
+runs_a4/base_D,runs/work_base_D,-21.833526018962054,-21.833526018673595,-2.885e-10,7777.8945205218115,7777.8945205218015,1.000e-11
+runs_a4/coast_D,runs/coast_j0_D,-7799.745219918221,-7799.74521991743,-7.904e-10,1.5555787431073229e-09,1.5555787431073216e-09,1.241e-24
+

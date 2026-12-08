@@ -1,0 +1,24 @@
+{
+ "iterations": 32,
+ "function_evaluations": 32,
+ "gradient_evaluations": 32,
+ "termination": "operation_lagrangian: the design iteration met the conditions of Karush, Kuhn and Tucker at its iterate 32: |dJ/ds + A^T mu| is  1.089E-09 against the tolerance  1.515E-07, the largest violation  6.225E-14, the least mu_k |A_k|  0.000E+00, the largest |mu_k c_k|  5.928E-14 against the tolerance of J  1.000E-08",
+ "mu_E": 0.9522801962419584,
+ "mu_bounds": {
+  "F_b >= 0": 0.0,
+  "F_b <= F_max": 0.0004086213776997377,
+  "t_s >= 0": 0.0,
+  "t_s + dt <= T": 0.0,
+  "dt >= 100 s": 0.0,
+  "dt <= 2000 s": 0.0
+ },
+ "stationarity_residual": 1.0888e-09,
+ "final_design": [
+  0.005,
+  2927.5558052132783,
+  397.3280517201242
+ ],
+ "impulse": 0.9933189181644034,
+ "W_nc": -4.611373442860579e-10,
+ "g_E": 6.224429951132833e-14
+}

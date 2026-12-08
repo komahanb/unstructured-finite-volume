@@ -1,0 +1,15 @@
+design,march,windows,W_nc_J,I_N_s,g_E,g_E<=0,run
+dirk4 optimum,A,"dirk 4 40 2395.6, dirk 4 5 3595.6, dirk 4 40 5997.788",2.401161553e-10,9.933283192625e-01,-3.241087e-14,yes,audit/comparison/runs/zA_on_A
+dirk4 optimum,A2,"dirk 4 20 2395.6, dirk 4 2.5 3595.6, dirk 4 20 5997.788",-2.138204451e-02,9.933285108700e-01,2.886147e-06,NO,audit/comparison/runs/zA_on_A2
+dirk4 optimum,B,bdf_blend 4 5 5997.788,6.588972965e-02,9.933273129219e-01,-8.893793e-06,yes,audit/comparison/runs/zA_on_B
+dirk4 optimum,B2,bdf_blend 4 2.49908 5997.788,1.719842337e-01,9.933285243738e-01,-2.321442e-05,yes,audit/comparison/runs/zA_on_B2
+dirk4 optimum,U2400,"uniform dirk(4), 2400 steps",6.333461722e-03,9.933285182307e-01,-8.548904e-07,yes,audit/comparison/runs/zA_on_U2400
+dirk4 optimum,U4800,"uniform dirk(4), 4800 steps",4.413657637e-03,9.933285275157e-01,-5.957553e-07,yes,audit/comparison/runs/zA_on_U4800
+dirk4 optimum,U9600,"uniform dirk(4), 9600 steps",5.875470653e-03,9.933285277379e-01,-7.930708e-07,yes,audit/comparison/runs/zA_on_U9600
+bdfblend4 optimum,A,"dirk 4 40 2395.6, dirk 4 5 3595.6, dirk 4 40 5997.788",-6.580294345e-02,9.933199355988e-01,8.882079e-06,NO,audit/comparison/runs/zB_on_A
+bdfblend4 optimum,A2,"dirk 4 20 2395.6, dirk 4 2.5 3595.6, dirk 4 20 5997.788",-8.728002917e-02,9.933201150659e-01,1.178105e-05,NO,audit/comparison/runs/zB_on_A2
+bdfblend4 optimum,B,bdf_blend 4 5 5997.788,-4.611373443e-10,9.933189181644e-01,6.224430e-14,"yes, on the bound",audit/comparison/runs/zB_on_B
+bdfblend4 optimum,B2,bdf_blend 4 2.49908 5997.788,1.060606261e-01,9.933201252962e-01,-1.431606e-05,yes,audit/comparison/runs/zB_on_B2
+bdfblend4 optimum,U2400,"uniform dirk(4), 2400 steps",-5.959343616e-02,9.933201187314e-01,8.043920e-06,NO,audit/comparison/runs/zB_on_U2400
+bdfblend4 optimum,U4800,"uniform dirk(4), 4800 steps",-6.150711678e-02,9.933201287983e-01,8.302228e-06,NO,audit/comparison/runs/zB_on_U4800
+bdfblend4 optimum,U9600,"uniform dirk(4), 9600 steps",-6.004457673e-02,9.933201291137e-01,8.104814e-06,NO,audit/comparison/runs/zB_on_U9600

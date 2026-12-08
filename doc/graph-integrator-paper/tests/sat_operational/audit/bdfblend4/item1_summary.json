@@ -1,0 +1,20 @@
+{
+ "item1": {
+  "instants": 1201,
+  "steps": 1200,
+  "families": {
+   "DIRK(4)": {
+    "steps": 4,
+    "h_min": 4.998156666666667,
+    "h_max": 4.998156666666667
+   },
+   "BDF(4)/BDF(5) blend": {
+    "steps": 1196,
+    "h_min": 4.998156666666667,
+    "h_max": 4.998156666666667
+   }
+  },
+  "first_non_dirk_step": 5,
+  "last_start_step_ends_at": 19.992626666666666
+ }
+}

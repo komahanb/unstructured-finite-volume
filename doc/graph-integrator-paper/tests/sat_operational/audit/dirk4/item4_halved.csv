@@ -1,0 +1,3 @@
+march,windows,instants,W_nc_J,I_N_s,g_E,g_E<=0,run
+A,"dirk 4 40 2395.6, dirk 4 5 3595.6, dirk 4 40 5997.788",361,2.401161553e-10,9.933283192625e-01,-3.241087e-14,yes,audit/comparison/runs/zA_on_A
+A2,"dirk 4 20 2395.6, dirk 4 2.5 3595.6, dirk 4 20 5997.788",721,-2.138204451e-02,9.933285108700e-01,2.886147e-06,NO,audit/comparison/runs/zA_on_A2

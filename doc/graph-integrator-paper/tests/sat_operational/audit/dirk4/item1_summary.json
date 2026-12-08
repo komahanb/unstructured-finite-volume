@@ -1,0 +1,15 @@
+{
+ "item1": {
+  "instants": 361,
+  "steps": 360,
+  "families": {
+   "DIRK(4)": {
+    "steps": 360,
+    "h_min": 5.0,
+    "h_max": 40.03646666666666
+   }
+  },
+  "first_non_dirk_step": null,
+  "last_start_step_ends_at": null
+ }
+}

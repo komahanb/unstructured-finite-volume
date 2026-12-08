@@ -1,0 +1,17 @@
+{
+ "processes": 1,
+ "forward_seconds": 1.7864325000264216,
+ "adjoint_seconds": 0.8406775369949173,
+ "program_reported_seconds": 3.314,
+ "forward_blocks": 1201,
+ "forward_linear_solves": 2955,
+ "forward_factorisations": 11,
+ "adjoint_blocks": 1201,
+ "adjoint_linear_solves": 1201,
+ "run_total_seconds": 7.870973710989347,
+ "lines": [
+  71,
+  6629,
+  7830
+ ]
+}

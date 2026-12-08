@@ -1,0 +1,3 @@
+march,windows,instants,W_nc_J,I_N_s,g_E,g_E<=0,run
+B,bdf_blend 4 5 5997.788,1201,-4.611373443e-10,9.933189181644e-01,6.224430e-14,"yes, on the bound",audit/comparison/runs/zB_on_B
+B2,bdf_blend 4 2.49908 5997.788,2401,1.060606261e-01,9.933201252962e-01,-1.431606e-05,yes,audit/comparison/runs/zB_on_B2

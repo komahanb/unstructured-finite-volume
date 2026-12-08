@@ -1,0 +1,11 @@
+optimum,march,W_nc_minus_E_gain_J,relative_to_E_s,relative_to_drag_loss_W_D,g_E,feasible,difference_from_U9600_J,estimate_of_run_grid_error_J_run_grid_minus_U9600,spread_of_uniform_2400_4800_9600_J,run
+dirk4,A,2.401162e-10,3.241e-14,3.079e-14,-3.241e-14,yes,-5.8755e-03,-5.8755e-03,1.92e-03,audit/comparison/runs/zA_on_A
+dirk4,A2,-2.138204e-02,-2.886e-06,-2.741e-06,2.886e-06,NO,-2.7258e-02,-5.8755e-03,1.92e-03,audit/comparison/runs/zA_on_A2
+dirk4,U2400,6.333462e-03,8.549e-07,8.120e-07,-8.549e-07,yes,4.5799e-04,-5.8755e-03,1.92e-03,audit/comparison/runs/zA_on_U2400
+dirk4,U4800,4.413658e-03,5.958e-07,5.659e-07,-5.958e-07,yes,-1.4618e-03,-5.8755e-03,1.92e-03,audit/comparison/runs/zA_on_U4800
+dirk4,U9600,5.875471e-03,7.931e-07,7.533e-07,-7.931e-07,yes,0.0000e+00,-5.8755e-03,1.92e-03,audit/comparison/runs/zA_on_U9600
+bdfblend4,B,-4.611373e-10,-6.224e-14,-5.912e-14,6.224e-14,"yes, on the bound",6.0045e-02,6.0045e-02,1.91e-03,audit/comparison/runs/zB_on_B
+bdfblend4,B2,1.060606e-01,1.432e-05,1.360e-05,-1.432e-05,yes,1.6611e-01,6.0045e-02,1.91e-03,audit/comparison/runs/zB_on_B2
+bdfblend4,U2400,-5.959344e-02,-8.044e-06,-7.640e-06,8.044e-06,NO,4.5114e-04,6.0045e-02,1.91e-03,audit/comparison/runs/zB_on_U2400
+bdfblend4,U4800,-6.150712e-02,-8.302e-06,-7.886e-06,8.302e-06,NO,-1.4625e-03,6.0045e-02,1.91e-03,audit/comparison/runs/zB_on_U4800
+bdfblend4,U9600,-6.004458e-02,-8.105e-06,-7.698e-06,8.105e-06,NO,0.0000e+00,6.0045e-02,1.91e-03,audit/comparison/runs/zB_on_U9600

@@ -1,0 +1,6 @@
+event,t_s,source
+"perigee (least altitude, no-burn flight)",2995.555352,02_flight_no_burn/baseline.json
+baseline burn start,2797.318138,04_flight_baseline/setup.txt
+baseline burn end,3193.792567,04_flight_baseline/setup.txt
+optimal burn start,2927.578065,10_opt_windows_dirk40_dirk5 burn record
+optimal burn end,3324.909476,10_opt_windows_dirk40_dirk5 burn record

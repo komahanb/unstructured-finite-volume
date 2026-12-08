@@ -422,7 +422,7 @@ program van_der_pol
        &                         J_bar, nu_bar
   real(dp), allocatable       :: eta(:)
   type(discrete_minimizer)    :: M_bar
-  integer                     :: k, side
+  integer                     :: k, side, unit
   real(dp), parameter         :: delta = 1.0e-4_dp
   real(dp)                    :: J_moved(-1:1), dJ_adjoint
   real(dp)                    :: trim_target
@@ -441,12 +441,19 @@ program van_der_pol
   type(continuous_field)      :: windowed
   type(discrete_field)        :: windowed_bar, unwindowed_bar
   real(dp)                    :: a, b, edges(2, 4), halves(2)
+  real(dp)                    :: newton_tolerance
+  character(len=12)           :: ranking
 
   num_instants = nint(argument(1, 11.0_dp))
   u_0          = argument(2, 2.0_dp)
   u_t_0        = argument(3, 0.0_dp)
   order        = nint(argument(4, 1.0_dp))
   trim_target  = argument(5, 0.5_dp)
+  ! Newton's tolerance, and the measure by which the pool of (g) and (h)
+  ! ranks its families at a step: lagrangian or accuracy
+  newton_tolerance = argument(6, 1.0e-13_dp)
+  ranking          = 'lagrangian'
+  if (command_argument_count() >= 7) call get_command_argument(7, ranking)
 
   ! We need the motion over time and its dependence on nu. Define
   ! that domain first, then its coordinates and the unknown u.
@@ -490,7 +497,7 @@ program van_der_pol
 
   ! Use Newton with elimination and a dense solve for every block.
   ! Retain this M_bar for the questions that follow.
-  M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+  M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=newton_tolerance))
   call L_bar % minimize(estimate, solution, by=M_bar)
 
   u_bar            = solution % fields(['u'])
@@ -631,7 +638,7 @@ program van_der_pol
 
   L     = J + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
   pool  = [dirk(2), dirk(3), dirk(4), adams(2), adams(3), adams(4), bdf(2), bdf(3)]
-  L_bar = discrete_image(L, placement=equidistribution(tolerance=1.0e-6_dp, pool=pool))
+  L_bar = discrete_image(L, placement=equidistribution(tolerance=1.0e-6_dp, pool=pool, ranking=ranking))
   call L_bar % minimize(estimate, solution, by=M_bar)
 
   J_bar = J % at(solution)
@@ -639,13 +646,21 @@ program van_der_pol
        &L = J + lambda_omega . r_omega + lambda_ic . r_ic + lambda_s . r_s'
   print '(a, i24)', 'instants                = ', solution % num_points()
   print '(a, es24.16)', 'J                       = ', J_bar % value(1, 1)
+  ! the instants of (g) and u at them, for the figure of its steps
+  u_bar = solution % fields(['u'])
+  open(newunit=unit, file='pool_instants.csv', status='replace')
+  write(unit, '(a)') 't,u'
+  do k = 1, solution % num_points()
+     write(unit, '(es24.16, ",", es24.16)') u_bar % instant(k), u_bar % value(k, 1)
+  end do
+  close(unit)
 
   !===================================================================!
   ! (h) J AT A WORK. Keep L and the pool of (g). Prescribe its work,
   ! 55 solves, and seek the least estimated energy error within it.
   !===================================================================!
 
-  L_bar = discrete_image(L, placement=equidistribution(work=55, pool=pool))
+  L_bar = discrete_image(L, placement=equidistribution(work=55, pool=pool, ranking=ranking))
   call L_bar % minimize(estimate, solution, by=M_bar)
 
   J_bar = J % at(solution)

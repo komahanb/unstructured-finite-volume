@@ -305,6 +305,8 @@ program satellite_dynamics
   ! the distance from the planet's centre; int f e.v dt and int f |v| dt
   type(continuous_field)      :: burn_force, burn_axis(3), burn_speed, burn_along, burn_radius
   type(continuous_field)      :: force_worked, speed_thrusted
+  ! the torquers' power M_C . omega
+  type(continuous_field)      :: torquing
   real(dp), allocatable       :: burn_rows(:,:)
   type(continuous_residual)   :: pins, shortfall, within
   real(dp) :: burn_begun(3), burn_found(3) = 0.0_dp, thrust_limit = 0.0_dp, burn_lengths(2) = 0.0_dp
@@ -743,7 +745,7 @@ program satellite_dynamics
      call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
           &     load_unknowns, load_stated, vehicle=craft, name='spacecraft', start=resumed, &
           &     start_rates=resumed_rates, momenta_0=initial_momenta, supplying=supply, trims=torques, burns=burns, &
-          &     thrust_power=thrusting, thrust_force=burn_force, thrust_axis=burn_axis)
+          &     thrust_power=thrusting, thrust_force=burn_force, thrust_axis=burn_axis, torquer_power=torquing)
      worked    = integral(supply_power, over=omega)
      thrusted  = integral(thrusting, over=omega)
      impulse = integral(designed_burn(t, burns), over=omega)
@@ -1222,14 +1224,21 @@ contains
   ! of its force, int f e.v dt, and int f |v| dt, by the march's own
   ! quadrature, and at each instant within ten seconds of the burn the
   ! time, f, the distance r from the planet's centre, |v|, e.v and |e|,
-  ! from which the speed at the perigee and the angle there are read
+  ! from which the speed at the perigee and the angle there are read.
+  ! With them the rate of e.v along the march, e.a + de/dt . v, a the
+  ! centre's acceleration, its two parts' integrals against f, the
+  ! integral of the torquers' power M_C . omega, and the energy of the
+  ! bodies at the first and the last instant, whose change less the
+  ! supply's work W closes the balance of Eq. (40)
   !-------------------------------------------------------------------!
 
   subroutine thrust_by_parts()
 
     type(discrete_field)  :: g_h
-    real(dp), allocatable :: columns(:,:), es(:)
-    integer               :: i, n
+    type(continuous_field):: speeding, turning_axis, quantity
+    real(dp), allocatable :: columns(:,:), es(:), places(:,:)
+    real(dp)              :: torquer_work
+    integer               :: i, n, unit
 
     burn_speed  = sqrt(b % velocity(1) * b % velocity(1) + b % velocity(2) * b % velocity(2) &
          &           + b % velocity(3) * b % velocity(3))
@@ -1243,9 +1252,31 @@ contains
     print '(a, es24.16, a)', 'march: the work of the thrust''s force, int f e.v dt ', g_h % value(1, 1), ' J'
     g_h = speed_thrusted % at(solution)
     print '(a, es24.16, a)', 'march: the thrust times the speed, int f |v| dt ', g_h % value(1, 1), ' J'
+    speeding     = burn_axis(1) * b % acceleration(1) + burn_axis(2) * b % acceleration(2) &
+         &       + burn_axis(3) * b % acceleration(3)
+    turning_axis = burn_axis(1) % derivative([t]) * b % velocity(1) + burn_axis(2) % derivative([t]) * b % velocity(2) &
+         &       + burn_axis(3) % derivative([t]) * b % velocity(3)
+    quantity = integral(burn_force * speeding, over=omega)
+    g_h = quantity % at(solution)
+    print '(a, es24.16, a)', 'march: int f e.a dt ', g_h % value(1, 1), ' J/s'
+    quantity = integral(burn_force * turning_axis, over=omega)
+    g_h = quantity % at(solution)
+    print '(a, es24.16, a)', 'march: int f (de/dt).v dt ', g_h % value(1, 1), ' J/s'
+    quantity = integral(torquing, over=omega)
+    g_h = quantity % at(solution)
+    torquer_work = g_h % value(1, 1)
+    print '(a, es24.16, a)', 'march: the torquers'' work, int M_C . omega dt ', torquer_work, ' J'
+    g_h = flight % energy % at(solution)
+    n   = g_h % num_points()
+    allocate(es(n))
+    call g_h % values(es)
+    print '(a, 2es25.16, a)', 'march: the energy at the first and the last instant ', es(1), es(n), ' J'
+    print '(a, es24.16, a, es24.16, a)', 'march: E(T) - E(0) - W ', es(n) - es(1) - work_found, &
+         & ' J, with W less the torquers'' work ', es(n) - es(1) - (work_found - torquer_work), ' J'
+    deallocate(es)
     g_h = t % at(solution)
     n   = g_h % num_points()
-    allocate(columns(n, 6), es(n))
+    allocate(columns(n, 8), es(n))
     call g_h % values(es)
     columns(:, 1) = es
     g_h = burn_force % at(solution)
@@ -1264,12 +1295,39 @@ contains
     g_h = burn_along % at(solution)
     call g_h % values(es)
     columns(:, 6) = es
+    g_h = speeding % at(solution)
+    call g_h % values(es)
+    columns(:, 7) = es
+    g_h = turning_axis % at(solution)
+    call g_h % values(es)
+    columns(:, 8) = es
     burn_rows = setup % points('burn')
-    print '(a)', 'burn instant: t (s), f (N), r (m), |v| (m/s), e.v (m/s), |e|'
+    print '(a)', 'burn instant: t (s), f (N), r (m), |v| (m/s), e.v (m/s), |e|, e.a (m/s^2), (de/dt).v (m/s^2)'
     do i = 1, n
        if (columns(i, 1) < burn_rows(2, 1) - 10.0_dp .or. columns(i, 1) > burn_rows(2, 1) + burn_rows(3, 1) + 10.0_dp) cycle
-       print '(a, 6es25.17)', 'burn instant: ', columns(i, :)
+       print '(a, 8es25.17)', 'burn instant: ', columns(i, :)
     end do
+
+    ! every instant of the march, for the figure of the burn: the time,
+    ! the centre's place in the ground's axes, the thrust and the
+    ! energy of the bodies less its value at the first instant
+    allocate(places(n, 4))
+    do i = 1, 3
+       quantity = b % u(i) + b % centre(i)
+       g_h = quantity % at(solution)
+       call g_h % values(es)
+       places(:, i) = es
+    end do
+    g_h = flight % energy % at(solution)
+    call g_h % values(es)
+    places(:, 4) = es - es(1)
+    open(newunit=unit, file='study_instants.csv', status='replace')
+    write(unit, '(a)') 't_s,x_m,y_m,z_m,r_m,thrust_N,energy_less_initial_J'
+    do i = 1, n
+       write(unit, '(es24.16, 6(",", es24.16))') columns(i, 1), places(i, 1:3), columns(i, 3), columns(i, 2), &
+            & places(i, 4)
+    end do
+    close(unit)
 
   end subroutine thrust_by_parts
 
@@ -1455,7 +1513,7 @@ contains
   ! The momenta are returned, for the wheels' speeds and their energy.
   subroutine state(omega, domega, flight, b, wheels, airspeed, turning, motors, momenta, supply_power, L, &
        &           unknowns, stated, vehicle, name, start, start_rates, momenta_0, supplying, angles, trims, &
-       &           burns, thrust_power, thrust_force, thrust_axis)
+       &           burns, thrust_power, thrust_force, thrust_axis, torquer_power)
     type(continuous_manifold)  , intent(inout) :: omega
     type(continuous_manifold)  , intent(in)    :: domega
     type(mechanism)            , intent(out)   :: flight
@@ -1468,7 +1526,7 @@ contains
     real(dp)                   , intent(in)    :: start(7, 4), start_rates(7, 4), momenta_0(3)
     type(energy_supply)        , intent(inout) :: supplying
     type(continuous_field)     , intent(in), optional :: angles(3), trims(3), burns(3)
-    type(continuous_field)     , intent(out), optional :: thrust_power, thrust_force, thrust_axis(3)
+    type(continuous_field)     , intent(out), optional :: thrust_power, thrust_force, thrust_axis(3), torquer_power
     type(continuous_field) :: coordinates(7, 4), velocities(7, 4)
     type(continuous_field) :: t, controls(4), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
     type(continuous_field) :: place(3), relative(3), sigma, zero(3), torque(3), against(3), storm, w_start(3), gyro(3)
@@ -1609,6 +1667,14 @@ contains
     if (present(thrust_force)) then
        thrust_force = controls(CONTROL_THRUST)
        if (vehicle % failed(CONTROL_THRUST)) thrust_force = 0.0_dp * t
+    end if
+    ! the torquers' power M_C . omega, each torquer's moment along its
+    ! body axis, zero once it has failed
+    if (present(torquer_power)) then
+       torquer_power = 0.0_dp * t
+       do i = 1, 3
+          if (.not. vehicle % failed(i)) torquer_power = torquer_power + controls(i) * w(i)
+       end do
     end if
     if (present(thrust_axis)) then
        do i = 1, 3

@@ -11,7 +11,9 @@
 !
 ! The command line: z, T, N, the family of the uniform march (bdf2,
 ! dirk4 or adams4), tol, which march (uniform, adaptive), the verbosity,
-! and stable (yes: the stability of each family bounds its step). Each
+! stable (yes: the stability of each family bounds its step), the
+! ranking of the pool's families at a step (lagrangian or accuracy) and
+! Newton's tolerance. Each
 ! march writes stiff_<march>.csv (t, u, lambda, u_z) and prints J, dJ/dz
 ! by the adjoint and the tangent, and the number of instants.
 !
@@ -37,9 +39,9 @@ program van_der_pol_stiff
   implicit none
 
   real(dp), parameter :: u_0 = 2.0_dp, u_t_0 = 0.0_dp
-  real(dp) :: z_0, T_final, tol
+  real(dp) :: z_0, T_final, tol, newton_tolerance
   integer  :: n, k, unit
-  character(len=16) :: which, march, stable
+  character(len=16) :: which, march, stable, ranking
   type(continuous_manifold)   :: manifold
   type(discrete_manifold)     :: manifold_bar
   type(continuous_field)      :: t, z, u, J, lambda_omega, lambda_ic, lambda_s, rest, sigma
@@ -58,6 +60,8 @@ program van_der_pol_stiff
   tol     = argument(5, 1.0e-4_dp)
   march   = word(6, 'uniform')
   stable  = word(8, 'no')
+  ranking = word(9, 'lagrangian')
+  newton_tolerance = argument(10, 1.0e-12_dp)
   call set_verbosity(nint(argument(7, 0.0_dp)))
 
   manifold = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', z_0))
@@ -84,7 +88,7 @@ program van_der_pol_stiff
   end select
   if (trim(march) == 'adaptive') then
      pool  = [dirk(2), dirk(3), dirk(4), adams(2), adams(3), adams(4), bdf(2), bdf(3)]
-     placed = equidistribution(tolerance=tol, pool=pool)
+     placed = equidistribution(tolerance=tol, pool=pool, ranking=trim(ranking))
      ! with stable = yes, the decay rate of the fast mode of the
      ! oscillator, z (u^2 - 1), bounds the step of each family by its
      ! interval of absolute stability
@@ -98,7 +102,7 @@ program van_der_pol_stiff
   end if
   rest     = continuous_field(manifold, [u_0])
   estimate = rest % discretize(manifold_bar)
-  M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-12_dp))
+  M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=newton_tolerance))
   call L_bar % minimize(estimate, solution, by=M_bar)
 
   J_bar        = J % at(solution)

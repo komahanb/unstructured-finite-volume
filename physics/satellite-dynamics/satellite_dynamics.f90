@@ -301,6 +301,11 @@ program satellite_dynamics
   ! each a coordinate of the design of a manifold of the whole flight
   type(continuous_field)      :: burns(3), fractions(3), worked, impulse, mu_energy, mu_bounds, kappa
   type(continuous_field)      :: thrusting, thrusted
+  ! the thrust f, the engine's axis e, the centre's speed |v|, e . v and
+  ! the distance from the planet's centre; int f e.v dt and int f |v| dt
+  type(continuous_field)      :: burn_force, burn_axis(3), burn_speed, burn_along, burn_radius
+  type(continuous_field)      :: force_worked, speed_thrusted
+  real(dp), allocatable       :: burn_rows(:,:)
   type(continuous_residual)   :: pins, shortfall, within
   real(dp) :: burn_begun(3), burn_found(3) = 0.0_dp, thrust_limit = 0.0_dp, burn_lengths(2) = 0.0_dp
   real(dp) :: impulse_scale = 0.0_dp, energy_scale = 0.0_dp, impulse_found = 0.0_dp, work_found = 0.0_dp
@@ -738,7 +743,7 @@ program satellite_dynamics
      call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
           &     load_unknowns, load_stated, vehicle=craft, name='spacecraft', start=resumed, &
           &     start_rates=resumed_rates, momenta_0=initial_momenta, supplying=supply, trims=torques, burns=burns, &
-          &     thrust_power=thrusting)
+          &     thrust_power=thrusting, thrust_force=burn_force, thrust_axis=burn_axis)
      worked    = integral(supply_power, over=omega)
      thrusted  = integral(thrusting, over=omega)
      impulse = integral(designed_burn(t, burns), over=omega)
@@ -796,6 +801,7 @@ program satellite_dynamics
      f_h = thrusted % at(solution)
      print '(a, es24.16, a, es24.16, a)', 'march: the work of the thrust ', f_h % value(1, 1), &
           & ' J, of the rest of the supply (drag, torquers, motors) ', work_found - f_h % value(1, 1), ' J'
+     call thrust_by_parts()
      if (setup % word('study') == 'sensitivity') then
         ! along the burn's thrust in N, its start and its length in s,
         ! of the functional differentiated
@@ -1211,6 +1217,62 @@ program satellite_dynamics
 
 contains
 
+  !-------------------------------------------------------------------!
+  ! The thrust's work by its parts, on the march of the study: the work
+  ! of its force, int f e.v dt, and int f |v| dt, by the march's own
+  ! quadrature, and at each instant within ten seconds of the burn the
+  ! time, f, the distance r from the planet's centre, |v|, e.v and |e|,
+  ! from which the speed at the perigee and the angle there are read
+  !-------------------------------------------------------------------!
+
+  subroutine thrust_by_parts()
+
+    type(discrete_field)  :: g_h
+    real(dp), allocatable :: columns(:,:), es(:)
+    integer               :: i, n
+
+    burn_speed  = sqrt(b % velocity(1) * b % velocity(1) + b % velocity(2) * b % velocity(2) &
+         &           + b % velocity(3) * b % velocity(3))
+    burn_along  = burn_axis(1) * b % velocity(1) + burn_axis(2) * b % velocity(2) + burn_axis(3) * b % velocity(3)
+    burn_radius = sqrt((b % u(1) + b % centre(1)) * (b % u(1) + b % centre(1)) &
+         &           + (b % u(2) + b % centre(2)) * (b % u(2) + b % centre(2)) &
+         &           + (b % u(3) + b % centre(3)) * (b % u(3) + b % centre(3)))
+    force_worked   = integral(burn_force * burn_along, over=omega)
+    speed_thrusted = integral(burn_force * burn_speed, over=omega)
+    g_h = force_worked % at(solution)
+    print '(a, es24.16, a)', 'march: the work of the thrust''s force, int f e.v dt ', g_h % value(1, 1), ' J'
+    g_h = speed_thrusted % at(solution)
+    print '(a, es24.16, a)', 'march: the thrust times the speed, int f |v| dt ', g_h % value(1, 1), ' J'
+    g_h = t % at(solution)
+    n   = g_h % num_points()
+    allocate(columns(n, 6), es(n))
+    call g_h % values(es)
+    columns(:, 1) = es
+    g_h = burn_force % at(solution)
+    call g_h % values(es)
+    columns(:, 2) = es
+    g_h = burn_radius % at(solution)
+    call g_h % values(es)
+    columns(:, 3) = es
+    g_h = burn_speed % at(solution)
+    call g_h % values(es)
+    columns(:, 4) = es
+    g_h = burn_along % at(solution)
+    call g_h % values(es)
+    columns(:, 5) = es
+    burn_along = sqrt(burn_axis(1) * burn_axis(1) + burn_axis(2) * burn_axis(2) + burn_axis(3) * burn_axis(3))
+    g_h = burn_along % at(solution)
+    call g_h % values(es)
+    columns(:, 6) = es
+    burn_rows = setup % points('burn')
+    print '(a)', 'burn instant: t (s), f (N), r (m), |v| (m/s), e.v (m/s), |e|'
+    do i = 1, n
+       if (columns(i, 1) < burn_rows(2, 1) - 10.0_dp .or. columns(i, 1) > burn_rows(2, 1) + burn_rows(3, 1) + 10.0_dp) cycle
+       print '(a, 6es25.17)', 'burn instant: ', columns(i, :)
+    end do
+
+  end subroutine thrust_by_parts
+
   ! The march of the burn's study. uniform: the n instants and the
   ! chain of the scheme stated. windows: the instants of the windows in
   ! turn, each window's steps equal, and each step a block of its
@@ -1393,7 +1455,7 @@ contains
   ! The momenta are returned, for the wheels' speeds and their energy.
   subroutine state(omega, domega, flight, b, wheels, airspeed, turning, motors, momenta, supply_power, L, &
        &           unknowns, stated, vehicle, name, start, start_rates, momenta_0, supplying, angles, trims, &
-       &           burns, thrust_power)
+       &           burns, thrust_power, thrust_force, thrust_axis)
     type(continuous_manifold)  , intent(inout) :: omega
     type(continuous_manifold)  , intent(in)    :: domega
     type(mechanism)            , intent(out)   :: flight
@@ -1406,7 +1468,7 @@ contains
     real(dp)                   , intent(in)    :: start(7, 4), start_rates(7, 4), momenta_0(3)
     type(energy_supply)        , intent(inout) :: supplying
     type(continuous_field)     , intent(in), optional :: angles(3), trims(3), burns(3)
-    type(continuous_field)     , intent(out), optional :: thrust_power
+    type(continuous_field)     , intent(out), optional :: thrust_power, thrust_force, thrust_axis(3)
     type(continuous_field) :: coordinates(7, 4), velocities(7, 4)
     type(continuous_field) :: t, controls(4), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
     type(continuous_field) :: place(3), relative(3), sigma, zero(3), torque(3), against(3), storm, w_start(3), gyro(3)
@@ -1541,6 +1603,18 @@ contains
                   &         * controls(CONTROL_THRUST) * b % velocity(i) + torque(i) * w(i)
           end do
        end if
+    end if
+    ! the thrust f, zero once the thruster has failed, and the engine's
+    ! axis e in the ground's axes, C^T of its axis in the body's
+    if (present(thrust_force)) then
+       thrust_force = controls(CONTROL_THRUST)
+       if (vehicle % failed(CONTROL_THRUST)) thrust_force = 0.0_dp * t
+    end if
+    if (present(thrust_axis)) then
+       do i = 1, 3
+          thrust_axis(i) = axes(i, 1) * vehicle % engine_axis(1) + axes(i, 2) * vehicle % engine_axis(2) &
+               &         + axes(i, 3) * vehicle % engine_axis(3)
+       end do
     end if
 
     ! each motor's torque, on its wheel along the axis and on the bus

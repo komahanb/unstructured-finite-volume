@@ -300,6 +300,7 @@ program satellite_dynamics
   ! limit and its start and length over the duration, the fractions,
   ! each a coordinate of the design of a manifold of the whole flight
   type(continuous_field)      :: burns(3), fractions(3), worked, impulse, mu_energy, mu_bounds, kappa
+  type(continuous_field)      :: thrusting, thrusted
   type(continuous_residual)   :: pins, shortfall, within
   real(dp) :: burn_begun(3), burn_found(3) = 0.0_dp, thrust_limit = 0.0_dp, burn_lengths(2) = 0.0_dp
   real(dp) :: impulse_scale = 0.0_dp, energy_scale = 0.0_dp, impulse_found = 0.0_dp, work_found = 0.0_dp
@@ -473,6 +474,9 @@ program satellite_dynamics
        &functional the study sensitivity differentiates along the burn: work, the work W_nc of the load over &
        &the flight, or impulse, the impulse of the burn, the march''s quadrature of the thrust', &
        & applies='study=sensitivity')
+  call setup % declare('newton_tolerance', 'design', 1.0e-12_dp, 'the balanced tolerance of Newton''s iteration &
+       &in each block of the march of a study, |F| <= tol (|F_0| + || |J| |x| + |rhs| ||)', low=0.0_dp, &
+       & open_low=.true., applies='study=sensitivity|burn')
   call setup % declare('design_iterations', 'design', 100, 'the most iterates of the design', low=1, &
        & applies='study=burn')
   call setup % declare('design_tolerance', 'design', 1.0e-8_dp, 'the tolerance of the design''s conditions of &
@@ -712,8 +716,10 @@ program satellite_dynamics
      torques   = [(0.0_dp * t + trim_torques(k), k = 1, 3)]
      call state(omega, domega, flight, b, wheel_bodies, airspeed, turning, motors, momenta, supply_power, L, &
           &     load_unknowns, load_stated, vehicle=craft, name='spacecraft', start=resumed, &
-          &     start_rates=resumed_rates, momenta_0=initial_momenta, supplying=supply, trims=torques, burns=burns)
+          &     start_rates=resumed_rates, momenta_0=initial_momenta, supplying=supply, trims=torques, burns=burns, &
+          &     thrust_power=thrusting)
      worked    = integral(supply_power, over=omega)
+     thrusted  = integral(thrusting, over=omega)
      impulse = integral(designed_burn(t, burns), over=omega)
      call march_of_the_study(marched_instants, marched, marched_solves)
      if (setup % word('study') == 'sensitivity') then
@@ -743,7 +749,8 @@ program satellite_dynamics
      end if
      associate (L_h => L % discretize(omega_h, time=marched))
        estimate = motion_estimate(omega, t)
-       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
+       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), &
+            &                   tolerance=setup % number('newton_tolerance'), chord=.true.), &
             &                   design_iterations=setup % whole('design_iterations'), &
             &                   design_tolerance=setup % number('design_tolerance'))
        if (setup % word('study') == 'burn') call set_verbosity(1)
@@ -755,6 +762,9 @@ program satellite_dynamics
      work_found = f_h % value(1, 1)
      f_h = impulse % at(solution)
      impulse_found = f_h % value(1, 1)
+     f_h = thrusted % at(solution)
+     print '(a, es24.16, a, es24.16, a)', 'march: the work of the thrust ', f_h % value(1, 1), &
+          & ' J, of the rest of the supply (drag, torquers, motors) ', work_found - f_h % value(1, 1), ' J'
      if (setup % word('study') == 'sensitivity') then
         ! along the burn's thrust in N, its start and its length in s,
         ! of the functional differentiated
@@ -1239,7 +1249,7 @@ contains
   ! The momenta are returned, for the wheels' speeds and their energy.
   subroutine state(omega, domega, flight, b, wheels, airspeed, turning, motors, momenta, supply_power, L, &
        &           unknowns, stated, vehicle, name, start, start_rates, momenta_0, supplying, angles, trims, &
-       &           burns)
+       &           burns, thrust_power)
     type(continuous_manifold)  , intent(inout) :: omega
     type(continuous_manifold)  , intent(in)    :: domega
     type(mechanism)            , intent(out)   :: flight
@@ -1252,6 +1262,7 @@ contains
     real(dp)                   , intent(in)    :: start(7, 4), start_rates(7, 4), momenta_0(3)
     type(energy_supply)        , intent(inout) :: supplying
     type(continuous_field)     , intent(in), optional :: angles(3), trims(3), burns(3)
+    type(continuous_field)     , intent(out), optional :: thrust_power
     type(continuous_field) :: coordinates(7, 4), velocities(7, 4)
     type(continuous_field) :: t, controls(4), force(3), moment(3), axes(3,3), w(3), turned(3), laws(12)
     type(continuous_field) :: place(3), relative(3), sigma, zero(3), torque(3), against(3), storm, w_start(3), gyro(3)
@@ -1373,6 +1384,20 @@ contains
     lambda_start = start_laws % multiplier('lambda_start')
     L = flight % lagrangian() + flight % virtual_work(omega, b, turned, moment) &
          & + lambda_load * load_laws + lambda_start * start_laws
+
+    ! the thrust's part of the load's power, F_T . v + M_T . omega, its
+    ! force along the engine's axis turned to the ground's axes by C^T
+    if (present(thrust_power)) then
+       torque = vehicle % thrust_moment(vehicle % centre(), controls(CONTROL_THRUST))
+       thrust_power = 0.0_dp * t
+       if (.not. vehicle % failed(CONTROL_THRUST)) then
+          do i = 1, 3
+             thrust_power = thrust_power + (axes(i, 1) * vehicle % engine_axis(1) + axes(i, 2) &
+                  &         * vehicle % engine_axis(2) + axes(i, 3) * vehicle % engine_axis(3)) &
+                  &         * controls(CONTROL_THRUST) * b % velocity(i) + torque(i) * w(i)
+          end do
+       end if
+    end if
 
     ! each motor's torque, on its wheel along the axis and on the bus
     ! against it, zero once the motor has failed

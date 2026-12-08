@@ -121,6 +121,28 @@ for j in range(5):
 write('c8_convergence.csv', ['j', 'count_factor', 'instants', 'stage_solves', 'W_nc_J', 'W_j_minus_W_j+1_J',
                              'observed_order_log2(d_j-1/d_j)', 'W_nc_minus_W_U9600_J', 'seconds', 'run'], rows)
 
+# C.8 by term: the thrust's work and the rest of the supply (the drag; the torquers' trim torques are below
+# 1.2e-6 N m), on D, on the coast-only flight (a thrust of 1e-15 N) and on the coast-only flight without the
+# reaction wheels, one rigid body
+rows = []
+for flight, prefix in [('D, the baseline burn', None), ('coast only', 'coast'), ('coast only, no reaction wheels', 'coast_rigid')]:
+    rs = runs if prefix is None else [f'runs/{prefix}_j{j}_D' for j in range(5)]
+    terms = []
+    for r in rs:
+        checked(r)
+        log = text(r)
+        th, rest = [float(x) for x in re.search(r'march: the work of the thrust\s+(\S+) J, of the rest of the supply '
+                                                r'\(drag, torquers, motors\)\s+(\S+) J', log).groups()]
+        terms.append((th, rest))
+    for k, term in enumerate(['thrust work', 'drag work']):
+        v = [t[k] for t in terms]
+        d8 = [v[j] - v[j + 1] for j in range(4)]
+        for j in range(5):
+            rows.append([flight, term, j, f'{v[j]:.12e}', f'{d8[j]:.4e}' if j < 4 else '',
+                         f'{math.log2(abs(d8[j - 1] / d8[j])):.3f}' if 1 <= j <= 3 else '', rs[j]])
+write('c8_convergence_by_term.csv', ['flight', 'term', 'j', 'value_J', 'W_j_minus_W_j+1_J',
+                                     'observed_order_log2(d_j-1/d_j)', 'run'], rows)
+
 
 # C.9 the derivatives: tangent (expansion), adjoint (reverse) and central differences of W_nc and I, read from the
 # same central-difference runs (each prints both); the plateau step is the one whose C changes least to the next

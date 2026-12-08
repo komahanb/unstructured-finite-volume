@@ -1,0 +1,31 @@
+flight,term,j,value_J,W_j_minus_W_j+1_J,observed_order_log2(d_j-1/d_j),run
+"D, the baseline burn",thrust work,0,7.777894520522e+03,-5.9553e-03,,runs/work_base_D
+"D, the baseline burn",thrust work,1,7.777900475790e+03,-1.3395e-03,2.152,runs/converge_j1_D
+"D, the baseline burn",thrust work,2,7.777901815315e+03,-3.2698e-04,2.034,runs/converge_j2_D
+"D, the baseline burn",thrust work,3,7.777902142292e+03,-8.2136e-05,1.993,runs/converge_j3_D
+"D, the baseline burn",thrust work,4,7.777902224428e+03,,,runs/converge_j4_D
+"D, the baseline burn",drag work,0,-7.799728046540e+03,2.3896e-02,,runs/work_base_D
+"D, the baseline burn",drag work,1,-7.799751942451e+03,-1.8125e-02,0.399,runs/converge_j1_D
+"D, the baseline burn",drag work,2,-7.799733817432e+03,-6.2362e-03,1.539,runs/converge_j2_D
+"D, the baseline burn",drag work,3,-7.799727581220e+03,-1.6763e-03,1.895,runs/converge_j3_D
+"D, the baseline burn",drag work,4,-7.799725904959e+03,,,runs/converge_j4_D
+coast only,thrust work,0,1.555578743107e-09,-1.1911e-15,,runs/coast_j0_D
+coast only,thrust work,1,1.555579934161e-09,-2.6791e-16,2.152,runs/coast_j1_D
+coast only,thrust work,2,1.555580202066e-09,-6.5395e-17,2.034,runs/coast_j2_D
+coast only,thrust work,3,1.555580267462e-09,-1.6427e-17,1.993,runs/coast_j3_D
+coast only,thrust work,4,1.555580283889e-09,,,runs/coast_j4_D
+coast only,drag work,0,-7.799745219919e+03,2.3892e-02,,runs/coast_j0_D
+coast only,drag work,1,-7.799769111441e+03,-1.8126e-02,0.398,runs/coast_j1_D
+coast only,drag work,2,-7.799750985838e+03,-6.2362e-03,1.539,runs/coast_j2_D
+coast only,drag work,3,-7.799744749630e+03,-1.6763e-03,1.895,runs/coast_j3_D
+coast only,drag work,4,-7.799743073367e+03,,,runs/coast_j4_D
+"coast only, no reaction wheels",thrust work,0,1.555611894289e-09,-1.1890e-15,,runs/coast_rigid_j0_D
+"coast only, no reaction wheels",thrust work,1,1.555613083282e-09,-2.6731e-16,2.153,runs/coast_rigid_j1_D
+"coast only, no reaction wheels",thrust work,2,1.555613350590e-09,-6.5231e-17,2.035,runs/coast_rigid_j2_D
+"coast only, no reaction wheels",thrust work,3,1.555613415822e-09,-1.6382e-17,1.993,runs/coast_rigid_j3_D
+"coast only, no reaction wheels",thrust work,4,1.555613432203e-09,,,runs/coast_rigid_j4_D
+"coast only, no reaction wheels",drag work,0,-7.796093928093e+03,2.5936e-02,,runs/coast_rigid_j0_D
+"coast only, no reaction wheels",drag work,1,-7.796119864177e+03,-1.8106e-02,0.519,runs/coast_rigid_j1_D
+"coast only, no reaction wheels",drag work,2,-7.796101758438e+03,-6.2164e-03,1.542,runs/coast_rigid_j2_D
+"coast only, no reaction wheels",drag work,3,-7.796095542065e+03,-1.6715e-03,1.895,runs/coast_rigid_j3_D
+"coast only, no reaction wheels",drag work,4,-7.796093870596e+03,,,runs/coast_rigid_j4_D

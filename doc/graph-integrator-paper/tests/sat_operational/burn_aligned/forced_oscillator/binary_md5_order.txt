@@ -1,0 +1,1 @@
+forced_oscillator md5 5a56641e5f462fc39045a4c0a7aaf4da, built 2026-12-08T13:16:58-05:00 from worktree commits e0c153d + f9dd5f1; partial, instants and adaptive logs are of the earlier binary 1394ba50 (b294976 + c68e914)

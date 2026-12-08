@@ -51,8 +51,8 @@ aligned instants remove the jitter, but not the level of the error: the level is
 U9600 on this binary equals U9600 on the second follow-up's binary to all digits printed.
 
 **C.8.** The successive differences are 1.79e-2, -1.95e-2, -6.56e-3 and -1.76e-3 J. The observed orders are
--0.12, 1.57 and 1.90. **This is not the expected fourth order**: either the march is not yet asymptotic, or a
-non-smooth term elsewhere in the physics limits it. That question is open.
+-0.12, 1.57 and 1.90. This is second order, not the fourth order expected. The follow-up below names the term
+that limits it.
 
 **C.9.** The tangent and the adjoint agree to between 1e-13 and 2.5e-10 relative on D. B agrees less well along
 t_s: 2.7e-7 at the baseline and 2.1e-3 at its optimum, where the value is small. Against central differences:
@@ -83,9 +83,91 @@ One solve, one process:
 - D: forward 1.17 s, adjoint 0.56 s (360 blocks);
 - B: forward 3.78 s, adjoint 2.32 s (1199 blocks).
 
-**Open: an inconsistency in the optimization on B.** At B's optimum, the march inside the optimization gives
-W_nc = 1.160e-7 J, while a fresh march at the same design gives 1.234e-7 J. Its stationarity also disagrees with
-the fresh sensitivity, dW/dt_s = 2.4e-5 J/s, which the KKT residual of 1.1e-8 excludes. On D the two marches
-agree to 9e-11 J. The leading hypothesis: when the design iteration moves the instants (`instants_at_design`),
-the variable-step BDF coefficients, which depend on the step ratios, are not formed again, so B's march is the
-one of the old instants. DIRK has no such dependence. This is not yet verified.
+**The optimization on B, resolved.** See the follow-up below. The KKT point is genuine, and the gap between the
+march inside the optimization and a fresh march came from where the instants were placed. The variable-step
+coefficients were not stale.
+
+## Follow-up: the blend, the order of C.8, and the source
+
+The library is commit d46712f, and the programs are in fbec325 (worktree commits e0c153d and f9dd5f1, identical
+sources). The binary is `../sat_operational_full_logs/bin/satellite_dynamics_burn_aligned_f9dd5f1`, md5
+01636998bccc4b8467145fe5344d5cba. The runs are in `runs_f9dd5f1/`, made by `blend_rerun.sh`. The tables are
+written by `blend_rerun_collect.py` (its output is in `blend_rerun_collect.log`).
+
+**The variable-step coefficients are formed again whenever the instants move.**
+- `block_rows` forms each block's weights from the current steps (`weights_of` with `points % step`) at every
+  march. Nothing is cached.
+- Their derivatives in the steps, which reach dG/dz through the dtau/dz term, are formed the same way
+  (`weight_table` along the expansion, `instant_table` in the instants).
+
+**The KKT point on B was genuine.** On B the impulse's quadrature is not exact: I depends on t_s, dI/dt_s =
+3.1e-9 N s/s, against 1e-17 on D. So at B's optimum dW/dt_s = 2.43e-5 J/s does not vanish. The objective's term
+along t_s, dJ/ds_2 = (dI/dt_s) T / I_0 = 1.8740e-5, balances the energy's, mu_E dg_E/ds_2 = -1.8736e-5. The sum
+is 3e-9, within the stationarity tolerance (`d11b_totals.json`, `along_t_s`).
+
+**The gap between the march inside the optimization and a fresh march came from the placement of the instants.**
+The two placements were:
+- inside the optimization, t_k0 + R (s - s0), from the instants at the starting design;
+- in a fresh march, window by window, from the windows' ends.
+
+They differed by about 1e-13 s. The multistep weights read the ratios of the steps, which moved W by 7e-9 J at
+the same design. A march started at B's former optimum without moving the instants gave the fresh value to the
+bit. Commit d46712f places the instants by one sum, t = c + R s, at every design. The program supplies the
+offset c, a constant of the windows.
+
+At each optimum, the march inside the optimization against a fresh march (`d11b_agreement.csv`):
+
+| | W_nc | I |
+|---|---|---|
+| B | equal to the bit | equal to the bit |
+| D | differs by 7.6e-10 J, 1e-13 of the 7.8e3 J work flows (Newton's tolerance, the two solves started from different estimates) | equal to the bit |
+
+**D.11(b) again** (`d11b_history_B.csv`, `d11b_totals.json`):
+
+| | Iterates | Stationarity | t_s | dt | I | mu_E | Wall time | One forward + adjoint solve |
+|---|---|---|---|---|---|---|---|---|
+| B | 38 | 2.4e-9 | 2927.80759 s | 397.33082 s | 0.99332727 N s | 0.95228 | 378 s | 3.54 s + 2.15 s |
+
+F_b is on its bound, with multiplier 4.05e-4. The optimum moved by 1.3e-5 s from the first run. D's optimum on
+this binary moved by 2.3e-9 s.
+
+**C.10 for the blend again** (`c10b_references.csv`):
+
+| Design | March | W_nc | g_E | Feasible | dW/dt_s |
+|---|---|---|---|---|---|
+| B's optimum | U9600 | -2.97e-3 J | 4.0e-7 | no | -1.44e-4 J/s |
+| B's optimum | D16 | -4.20e-3 J | | no | -1.58e-4 J/s |
+| D's optimum (first run) | U9600 | | | | +1.50e-3 J/s |
+
+The converged stationary start therefore lies between the two optima, at about 2927.55 s.
+
+**C.8 by term** (`c8_convergence_by_term.csv`; runs `coast_j*_D` and `coast_rigid_j*_D` on binary 95c290b9). The
+observed orders at j = 1..3:
+
+| Flight | Thrust work | Drag work |
+|---|---|---|
+| D, the baseline burn | 2.15, 2.03, 1.99 | 0.40, 1.54, 1.90 |
+| Coast only (a thrust of 1e-15 N, whose work is 1.6e-9 J) | 2.15, 2.03, 1.99 | 0.40, 1.54, 1.90 |
+| Coast only, without the reaction wheels (one rigid body, no joint) | 2.15, 2.03, 1.99 | 0.52, 1.54, 1.89 |
+
+The thrust work has the same relative error, 7.66e-7, with and without the burn's effect on the orbit. So the
+order is a property of the march, and these causes are ruled out:
+- the clamp;
+- the burn;
+- the joints of the wheels;
+- the trim, which is solved on its own grid of 0, 10 and 20 s, with the same torques at every count;
+- the integrator: on the forced oscillator, a law of degree two like the satellite's, DIRK(4) gives 4.00 on
+  uniform instants and on windows whose steps change eightfold at their ends (`forced_oscillator/order.log`).
+
+**The term that limits the order is the condition on each body's Euler parameters, eta^2 + eps.eps - 1 = 0**
+(`normalized` in `multibody_dynamics.f90`). It is a condition of index three with a multiplier, present even for
+the single rigid body. Under Hairer and Wanner's SDIRK(4), whose stage order is 1, the order drops:
+- the pendulum in Cartesian coordinates, whose length is such a condition, gives orders 1.62, 1.36, 1.15 and 1.06
+  on the same DIRK(4) (`forced_oscillator/pendulum.log`);
+- on the satellite the norm is also kept by the exact kinematics, and the observed order is 2.
+
+The pendulum shows the mechanism. On the satellite itself it is the remaining explanation, not yet a proof by a
+march without the condition.
+
+The forced oscillator's binary for `order.log` and `pendulum.log` is described in
+`forced_oscillator/binary_md5_order.txt`.

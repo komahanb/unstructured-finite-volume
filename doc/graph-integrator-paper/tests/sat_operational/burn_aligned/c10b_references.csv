@@ -1,0 +1,6 @@
+design,"burn (F_b N, t_s s, dt s)",march,instants,W_nc_J,I_N_s,g_E,g_E<=0,dW_nc/dt_s_J_per_s,run
+baseline,0.005 2797.3181377222 396.4744290809,"burn-aligned DIRK(4) start, then the BDF(4)/BDF(5) blend, windows 479/80/79/80/480 steps",1199,-2.182500650e+01,9.911860743585e-01,2.9459e-03,NO,7.6519e-02,runs_f9dd5f1/work_base_B
+baseline,0.005 2797.3181377222 396.4744290809,"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",360,-2.183352602e+01,9.911860727023e-01,2.9471e-03,NO,7.7398e-02,runs_f9dd5f1/work_base_D
+optimum of B,0.005 2927.80759049974 397.33082430212966,"burn-aligned DIRK(4) start, then the BDF(4)/BDF(5) blend, windows 479/80/79/80/480 steps",1199,-7.154648932e-09,9.933272706062e-01,9.6573e-13,"yes, on the bound",2.4303e-05,runs_f9dd5f1/work_opt_B
+optimum of B,0.005 2927.80759049974 397.33082430212966,"burn-aligned DIRK(4), windows 960/1280/1264/1280/960 steps",5745,-4.203452556e-03,9.933270607553e-01,5.6738e-07,NO,-1.5767e-04,runs_f9dd5f1/ref_opt_B_D16
+optimum of B,0.005 2927.80759049974 397.33082430212966,"uniform DIRK(4), 9600 steps",9601,-2.969296743e-03,9.933270608679e-01,4.0080e-07,NO,-1.4408e-04,runs_f9dd5f1/ref_opt_B_U9600

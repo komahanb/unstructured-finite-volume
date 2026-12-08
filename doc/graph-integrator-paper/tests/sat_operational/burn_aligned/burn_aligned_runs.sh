@@ -5,6 +5,8 @@
 #   baseline    C.7 the shifts of t_s, C.8 the counts scaled by 2^j, C.9 the derivatives at the baseline,
 #               D.11 the two optimizations
 #   optima      C.9 the derivatives at each optimum, C.10 the references at each optimum
+#   coast       C.8 the coast-only flight, no thrust, on the counts of D times 2^j
+#   coast_rigid C.8 the coast-only flight without the reaction wheels
 #   timing      D.11 the cost of one forward and one adjoint solve, one process at a time
 # The marches: D, DIRK(4) on the windows of burn_windows, whose middle three end at the burn's start and stop;
 # B, a DIRK(4) start, then the BDF(4)/BDF(5) blend, on windows of about 5 s throughout. The counts are those at
@@ -70,6 +72,18 @@ optima)
     cd_jobs burn_aligned/runs/cd_opt_$m "$z" "${!m}"
   done
   jobs+=("burn_aligned/runs/ref_base_D16|$z0|$(windows dirk 60 80 79 80 60 16)|sensitivity|work") ;;
+coast)
+  # C.8 the coast-only flight: a thrust of 1e-15 N (the study scales by a positive thrust; its work is about
+  # 2e-9 J), the burn-aligned counts of D times 2^j, j = 0..4
+  z00=$(python3 -c "import json;z=json.loads('$z0')[0];print(json.dumps([[1e-15,z[1],z[2]]]))")
+  for j in 0 1 2 3 4; do
+    jobs+=("burn_aligned/runs/coast_j${j}_D|$z00|$(windows dirk 60 80 79 80 60 $((2**j)))|sensitivity|work"); done ;;
+coast_rigid)
+  # C.8 the coast-only flight without the reaction wheels, one rigid body and no joints, as coast
+  z00=$(python3 -c "import json;z=json.loads('$z0')[0];print(json.dumps([[1e-15,z[1],z[2]]]))")
+  for j in 0 1 2 3 4; do
+    jobs+=("burn_aligned/runs/coast_rigid_j${j}_D|$z00|$(windows dirk 60 80 79 80 60 $((2**j)))|sensitivity|work|reaction_wheels=no")
+  done ;;
 timing)
   # D.11 the cost of one forward and one adjoint solve: the burn's study, one design iterate, one process at a
   # time on the otherwise idle machine
@@ -84,13 +98,13 @@ timing)
 esac
 for job in "${jobs[@]}"; do
   while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done
-  IFS='|' read name burn march study of <<< "$job"
+  IFS='|' read name burn march study of extra <<< "$job"
   if [ "$march" = uniform ]; then
     ./run.sh "$name" study=$study "burn=$burn" march_placement=uniform steps=9600 \
-      "sensitivity_of=$of" $TOL > /dev/null &
+      "sensitivity_of=$of" $TOL $extra > /dev/null &
   else
     ./run.sh "$name" study=$study "burn=$burn" march_placement=burn "burn_windows=$march" "sensitivity_of=$of" \
-      $TOL > /dev/null &
+      $TOL $extra > /dev/null &
   fi
 done
 wait

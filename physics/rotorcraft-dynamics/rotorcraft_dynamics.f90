@@ -326,9 +326,10 @@
 !      intervals    a row each, as many as the march has: its scheme,
 !                   bdf, adams or dirk; the order of the scheme, bdf
 !                   and adams of 1 to 6 and dirk of 2 to 4; the
-!                   revolutions of the hub; and the steps a revolution.
-!                   Each follows the one before it; by default one,
-!                   bdf 2 1 360
+!                   revolutions of the hub, a fraction where it holds a
+!                   whole number of steps; and the steps a revolution.
+!                   Each follows the one before it, the revolutions of
+!                   them all a whole number; by default one, bdf 2 1 360
 !      start        the instants near t = 0 whose history is shorter
 !                   than their scheme reads: dirk (by default), a
 !                   DIRK of the scheme's order, at least two, so that
@@ -614,6 +615,25 @@
 ! 2.5e-15 and every inequality to 5.3e-14, and the reports to 4.0e-14
 ! of each value, in 565, 1361 and 838 s where the join takes 252, 608
 ! and 599 s.
+!
+! The thickness and the chord of eight shared strips, under the blade
+! element theory in the three maneuvers, at pitch = 3, ks_bound = 0.5,
+! thrust = 617.6 and intervals = dirk 2 0.3333333333333333 36, bdf 2
+! 0.3333333333333333 36, dirk 2 0.3333333333333333 36, with 9 span
+! points: from strips of 2 cm and 0.121 m the optimization converges in
+! 14 design iterates, its stationarity 13.4 to 1.8e-7 and its
+! inequalities met to 3e-9, the mass 2.1737794328871014 to
+! 8.6176893720655612e-1 kg s. The strips are 12.26, 11.26 and 10.26 mm
+! thick at the root and 1 cm beyond; their chords 121, 111, 101, 91,
+! 81.0, 82.9, 72.9 and 62.9 mm. Sixteen inequalities are active, as
+! many as the coordinates: ks of the longitudinal maneuver, mu_ks
+! 0.348, the thrust of the blade at 90 degrees in the lateral one,
+! mu_thrust 1.335, the bounds and the differences of adjacent strips.
+! From the seventh iterate J changes by less than 3e-4 of itself
+! while the chord moves between the fifth and the sixth strips, whose
+! sum alone the mass reads, until the fifth is 1 cm narrower than the
+! fourth. The largest failure index is 1.105: the mean of the smooth
+! maximum lies below the peak. Each iterate takes about 16 minutes.
 !
 ! The blades need not be of one kind or of one method. With blade_0
 ! rigid, blade_90 a beam, blade_180 a plate and blade_270 a beam,
@@ -908,10 +928,12 @@ program rotorcraft_dynamics
   character(len=8)   :: wake_columns(2 * wake_harmonics + 2)
 
   ! the march's intervals in turn, each of its scheme, its order, its
-  ! revolutions and its steps a revolution; and the start of the march
+  ! revolutions, its steps a revolution and the steps it holds; and the
+  ! start of the march
   character(len=32), allocatable :: schemes(:)
   character(len=12)              :: start
-  integer          , allocatable :: turns(:), steps(:), orders(:)
+  real(dp)         , allocatable :: turns(:)
+  integer          , allocatable :: steps(:), orders(:), interval_steps(:)
   integer                        :: num_intervals
 
   type(discrete_manifold) :: time_h
@@ -1061,12 +1083,13 @@ program rotorcraft_dynamics
        &9.81 on the earth; 0 for the turning blades alone, as the benchmarks state them', low=0.0_dp)
   call setup % declare('intervals', 'march', 'bdf 2 1 360', 'the intervals of the march in turn, a row each: &
        &its scheme, the backward differences, Adams-Moulton, or a diagonally implicit Runge-Kutta tableau, stiffly &
-       &accurate; the order of the scheme, bdf and adams of 1 to 6, dirk of 2 to 4; the revolutions of the hub; &
-       &and the steps a revolution. Each follows the one before it', &
+       &accurate; the order of the scheme, bdf and adams of 1 to 6, dirk of 2 to 4; the revolutions of the hub, &
+       &a fraction where it holds a whole number of steps, such as 0.3333333333333333 at 360; and the steps a &
+       &revolution. Each follows the one before it, and the revolutions of them all are a whole number', &
        & columns=[character(len=12) :: 'scheme', 'order', 'revolutions', 'steps'], &
        & choices=[character(len=16) :: 'bdf|adams|dirk', '', '', ''], &
-       & low=[0.0_dp, 1.0_dp, 1.0_dp, 1.0_dp], high=[0.0_dp, 6.0_dp, huge(1.0_dp), huge(1.0_dp)], &
-       & least=1, most=100, whole=[.false., .true., .true., .true.])
+       & low=[0.0_dp, 1.0_dp, 0.0_dp, 1.0_dp], high=[0.0_dp, 6.0_dp, huge(1.0_dp), huge(1.0_dp)], &
+       & least=1, most=100, whole=[.false., .true., .false., .true.])
   call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'the &
        &instants near t = 0 whose history is shorter than their scheme reads. dirk: a DIRK of the scheme''s order, &
        &at least two, so that the first rates hold the scheme''s order. lower_orders: the scheme at the order the &
@@ -1554,17 +1577,25 @@ program rotorcraft_dynamics
        &second_variation)'
 
   ! the march's intervals, each after the one before it, and its start;
-  ! revolutions counts the revolutions of them all
-  schemes       = setup % words('intervals', 'scheme')
-  orders        = nint(setup % column('intervals', 'order'))
-  turns         = nint(setup % column('intervals', 'revolutions'))
-  steps         = nint(setup % column('intervals', 'steps'))
-  num_intervals = size(schemes)
+  ! each interval holds a whole number of steps, its revolutions times
+  ! its steps a revolution, and revolutions counts the revolutions of
+  ! them all, a whole number
+  schemes        = setup % words('intervals', 'scheme')
+  orders         = nint(setup % column('intervals', 'order'))
+  turns          = setup % column('intervals', 'revolutions')
+  steps          = nint(setup % column('intervals', 'steps'))
+  num_intervals  = size(schemes)
+  interval_steps = nint(turns * real(steps, dp))
+  if (any(interval_steps < 1 .or. abs(turns * real(steps, dp) - real(interval_steps, dp)) > 1.0e-9_dp)) &
+       & error stop 'rotorcraft_dynamics: each interval of the march holds a whole number of steps, its &
+       &revolutions times its steps a revolution, one at least'
+  if (abs(sum(turns) - real(nint(sum(turns)), dp)) > 1.0e-9_dp .or. nint(sum(turns)) < 1) &
+       & error stop 'rotorcraft_dynamics: the intervals of the march cover a whole number of revolutions'
   if (any(schemes(1:num_intervals) == 'dirk' .and. orders(1:num_intervals) < 2)) error stop &
        & 'rotorcraft_dynamics: a DIRK of the march is tabulated at orders 2, 3 and 4'
   if (any(schemes(1:num_intervals) == 'dirk' .and. orders(1:num_intervals) > 4)) error stop &
        & 'rotorcraft_dynamics: a DIRK of the march is tabulated at orders 2, 3 and 4'
-  revolutions = sum(turns(1:num_intervals))
+  revolutions = nint(sum(turns(1:num_intervals)))
   start       = setup % word('start')
   if (setup % whole('newton_order') > 1 .and. setup % word('newton_chord') == 'yes') error stop &
        & 'rotorcraft_dynamics: an order above one reads the derivatives of the jacobian at each step, which &
@@ -1645,7 +1676,7 @@ program rotorcraft_dynamics
   ! flexible blade, one estimate and one solution on each
   ns = count(len_trim(scenario) > 0)
   if (ns == 0) error stop 'rotorcraft_dynamics: the setup lists a scenario at least'
-  num_instants = sum(turns(1:num_intervals) * steps(1:num_intervals)) + 1
+  num_instants = sum(interval_steps(1:num_intervals)) + 1
   allocate(np(size(flexible)), tip_point(size(flexible)))
   allocate(estimates(1 + size(flexible) + merge(1, 0, vortices), size(scenario)), &
        &   solutions(1 + size(flexible) + merge(1, 0, vortices), size(scenario)))
@@ -4940,17 +4971,19 @@ contains
   ! cut into its own equal steps, the last at the end of the march
   function instant_positions() result(position)
     real(dp), allocatable :: position(:)
-    real(dp) :: revolution
+    real(dp) :: revolution, begun
     integer :: i, m, n
     revolution = 2.0_dp * pi / speed
     allocate(position(num_instants))
     position(1) = 0.0_dp
-    n = 1
+    n     = 1
+    begun = 0.0_dp
     do i = 1, num_intervals
-       do m = 1, turns(i) * steps(i)
-          position(n + m) = (real(sum(turns(1:i - 1)), dp) + real(m, dp) / real(steps(i), dp)) * revolution
+       do m = 1, interval_steps(i)
+          position(n + m) = (begun + real(m, dp) / real(steps(i), dp)) * revolution
        end do
-       n = n + turns(i) * steps(i)
+       n     = n + interval_steps(i)
+       begun = begun + real(interval_steps(i), dp) / real(steps(i), dp)
     end do
     position(num_instants) = revolutions * 2.0_dp * pi / speed
   end function instant_positions
@@ -5007,8 +5040,8 @@ contains
     of(1) = 1
     n = 1
     do k = 1, num_intervals
-       of(n + 1:n + turns(k) * steps(k)) = k
-       n = n + turns(k) * steps(k)
+       of(n + 1:n + interval_steps(k)) = k
+       n = n + interval_steps(k)
     end do
     families = [dirk(2)]
     first    = [1]
@@ -5029,9 +5062,12 @@ contains
           first    = [first, i]
           i = i + 1
        end do
+       if (any(interval_steps(1:num_intervals) /= nint(turns(1:num_intervals)) * steps(1:num_intervals))) &
+            & error stop 'rotorcraft_dynamics: with blocks = revolutions each interval of the march is whole &
+            &revolutions'
        n = 1
        do k = 1, num_intervals
-          do r = 1, turns(k)
+          do r = 1, nint(turns(k))
              b = n + (r - 1) * steps(k)
              m = b + steps(k)
              if (m >= i) then
@@ -5039,7 +5075,7 @@ contains
                 first    = [first, max(i, b + 1)]
              end if
           end do
-          n = n + turns(k) * steps(k)
+          n = n + interval_steps(k)
        end do
     end if
     march = chain(families, from=first)

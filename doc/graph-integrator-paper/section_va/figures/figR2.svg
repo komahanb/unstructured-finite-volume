@@ -1,0 +1,42 @@
+<svg class="sk" viewBox="0 0 760 365" role="img" aria-label="Setup of the rotor blade problem"><style>
+.sk { --ink: #111; --c1: #2c5d8c; --c2: #b06a10; display: block; width: 100%; height: auto; margin: 0 auto; }
+.sk-hub { fill: #d9d9d6; stroke: #333; stroke-width: 1.8; }
+.sk-rig { fill: #c9c9c5; stroke: #333; stroke-width: 1.4; }
+.sk-strip { fill: color-mix(in srgb, #2c5d8c 10%, #fff); stroke: #2c5d8c; stroke-width: 0.9; }
+.sk-hi { fill: color-mix(in srgb, #b06a10 30%, #fff); stroke: #b06a10; stroke-width: 1.6; }
+.sk-ln { fill: none; stroke: #222; stroke-width: 1.4; }
+.sk-dim { fill: none; stroke: #222; stroke-width: 1.1; }
+.sk-dash { fill: none; stroke: #555; stroke-width: 1.1; stroke-dasharray: 4 3; }
+.sk-ar { fill: #222; }
+.sk-t { font: 400 13.5px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif; fill: #333; }
+.sk-tb { font: 700 13.5px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif; fill: #333; }
+.cd-m { color: #111; } .cd-m path, .cd-m rect { fill: currentColor; }
+</style><defs><marker id="sk-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 1 L10 5 L0 9 Z" class="sk-ar"/></marker></defs><rect class="sk-strip" x="111" y="10" width="18" height="110"/>
+<rect class="sk-strip" x="111" y="180" width="18" height="110"/>
+<rect class="sk-strip" x="5" y="141" width="85" height="18"/>
+<circle class="sk-hub" cx="120" cy="150" r="32"/>
+<path class="sk-ln" d="M166 120 A 55 55 0 0 0 150 104" marker-end="url(#sk-a)"/>
+<svg class="cd-m" x="176.0" y="98.0" width="12.3" height="12.0" viewBox="0 -704 722 704" overflow="visible" aria-hidden="true"><g transform="scale(1,-1)"><g><g><path d="M55 454Q55 503 75 546T127 617T197 665T272 695T337 704H352Q396 704 404 703Q527 687 596 615T666 454Q666 392 635 330T559 200T499 83V80H543Q589 81 600 83T617 93Q622 102 629 135T636 172L637 177H677V175L660 89Q645 3 644 2V0H552H488Q461 0 456 3T451 20Q451 89 499 235T548 455Q548 512 530 555T483 622T424 656T361 668Q332 668 303 658T243 626T193 560T174 456Q174 380 222 233T270 20Q270 7 263 0H77V2Q76 3 61 89L44 175V177H84L85 172Q85 171 88 155T96 119T104 93Q109 86 120 84T178 80H222V83Q206 132 162 199T87 329T55 454Z"></path></g></g></g></svg>
+<rect class="sk-strip" x="154.00" y="137" width="68.25" height="26"/>
+<rect class="sk-strip" x="222.25" y="137" width="68.25" height="26"/>
+<rect class="sk-strip" x="290.50" y="137" width="68.25" height="26"/>
+<rect class="sk-strip" x="358.75" y="137" width="68.25" height="26"/>
+<rect class="sk-strip" x="427.00" y="137" width="68.25" height="26"/>
+<rect class="sk-hi" x="495.25" y="137" width="68.25" height="26"/>
+<rect class="sk-strip" x="563.50" y="137" width="68.25" height="26"/>
+<rect class="sk-strip" x="631.75" y="137" width="68.25" height="26"/>
+<text class="sk-tb" x="427" y="107" text-anchor="middle">flexible blade, 8 strips</text>
+<text class="sk-t" x="142" y="30" text-anchor="start">three like blades, shortened</text>
+<text x="162.5" y="181" text-anchor="middle" font-family="KaTeX_Main, 'Times New Roman', serif" font-size="14" fill="#111">1</text>
+<text x="690.9" y="181" text-anchor="middle" font-family="KaTeX_Main, 'Times New Roman', serif" font-size="14" fill="#111">8</text>
+<text x="529.4" y="181" text-anchor="middle" font-family="KaTeX_Main, 'Times New Roman', serif" font-size="14" font-style="italic" fill="#111">i</text>
+<path class="sk-dim" d="M154 212 L700 212" marker-end="url(#sk-a)"/>
+<svg class="cd-m" x="708.0" y="210.4" width="6.8" height="6.8" viewBox="0 -442 451 453" overflow="visible" aria-hidden="true"><g transform="scale(1,-1)"><g><g><path d="M21 287Q22 290 23 295T28 317T38 348T53 381T73 411T99 433T132 442Q161 442 183 430T214 408T225 388Q227 382 228 382T236 389Q284 441 347 441H350Q398 441 422 400Q430 381 430 363Q430 333 417 315T391 292T366 288Q346 288 334 299T322 328Q322 376 378 392Q356 405 342 405Q286 405 239 331Q229 315 224 298T190 165Q156 25 151 16Q138 -11 108 -11Q95 -11 87 -5T76 7T74 17Q74 30 114 189T154 366Q154 405 128 405Q107 405 92 377T68 316T57 280Q55 278 41 278H27Q21 284 21 287Z"></path></g></g></g></svg>
+<path class="sk-dash" d="M529.375 189 L529.375 254"/>
+<rect class="sk-hi" x="459.375" y="270" width="140" height="22"/>
+<path class="sk-dim" d="M459.375 306 L599.375 306" marker-start="url(#sk-a)" marker-end="url(#sk-a)"/>
+<text x="529.37" y="325" text-anchor="middle" font-family="KaTeX_Main, 'Times New Roman', serif" font-size="14" font-style="italic" fill="#111">c<tspan font-size="10" dy="3">i</tspan></text>
+<path class="sk-dim" d="M611.375 270 L611.375 292" marker-start="url(#sk-a)" marker-end="url(#sk-a)"/>
+<svg class="cd-m" x="619.4" y="275.6" width="12.7" height="12.8" viewBox="0 -694 847 851.8" overflow="visible" aria-hidden="true"><g transform="scale(1,-1)"><g><g><g><path d="M366 683Q367 683 438 688T511 694Q523 694 523 686Q523 679 450 384T375 83T374 68Q374 26 402 26Q411 27 422 35Q443 55 463 131Q469 151 473 152Q475 153 483 153H487H491Q506 153 506 145Q506 140 503 129Q490 79 473 48T445 8T417 -8Q409 -10 393 -10Q359 -10 336 5T306 36L300 51Q299 52 296 50Q294 48 292 46Q233 -10 172 -10Q117 -10 75 30T33 157Q33 205 53 255T101 341Q148 398 195 420T280 442Q336 442 364 400Q369 394 369 396Q370 400 396 505T424 616Q424 629 417 632T378 637H357Q351 643 351 645T353 664Q358 683 366 683ZM352 326Q329 405 277 405Q242 405 210 374T160 293Q131 214 119 129Q119 126 119 118T118 106Q118 61 136 44T179 26Q233 26 290 98L298 109L352 326Z"></path></g><g transform="translate(553,-150) scale(0.707)"><path d="M184 600Q184 624 203 642T247 661Q265 661 277 649T290 619Q290 596 270 577T226 557Q211 557 198 567T184 600ZM21 287Q21 295 30 318T54 369T98 420T158 442Q197 442 223 419T250 357Q250 340 236 301T196 196T154 83Q149 61 149 51Q149 26 166 26Q175 26 185 29T208 43T235 78T260 137Q263 149 265 151T282 153Q302 153 302 143Q302 135 293 112T268 61T223 11T161 -11Q129 -11 102 10T74 74Q74 91 79 106T122 220Q160 321 166 341T173 380Q173 404 156 404H154Q124 404 99 371T61 287Q60 286 59 284T58 281T56 279T53 278T49 278T41 278H27Q21 284 21 287Z"></path></g></g></g></g></svg>
+<text class="sk-t" x="445.375" y="286" text-anchor="end">section of strip i</text>
+<text x="380" y="352" text-anchor="middle" font-family="KaTeX_Main, 'Times New Roman', serif" font-size="14" fill="#111">10 mm ≤ <tspan font-style="italic">d</tspan><tspan font-size="10" font-style="italic" dy="3">i</tspan><tspan dy="-3"> ≤ 20 mm,</tspan><tspan dx="24">60 mm ≤ </tspan><tspan font-style="italic">c</tspan><tspan font-size="10" font-style="italic" dy="3">i</tspan><tspan dy="-3"> ≤ 121 mm,</tspan><tspan dx="24"><tspan font-style="italic">i</tspan> = 1, …, 8</tspan></text></svg>

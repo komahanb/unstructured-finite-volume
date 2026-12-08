@@ -106,6 +106,7 @@ module operation_expression
 
   use iso_fortran_env    , only : int64
   use operation_execution, only : execution_plan, execution_workspace, cpu_backend, cpu_values, cpu_gradient, cpu_terms
+  use operation_execution, only : cpu_tangent_gradient, plan_tangent_gradient
   use operation_execution, only : EXEC_VERTEX_LEAF
   use operation_execution, only : EXEC_VERTEX_CONSTANT
   use operation_execution, only : EXEC_VERTEX_SUM
@@ -288,6 +289,7 @@ module operation_expression
      procedure, private :: evaluate => expression_evaluate
      procedure :: value_at
      procedure :: gradient_at
+     procedure :: tangent_gradient_at
      procedure :: value_on
      procedure :: prepare_execution
      procedure :: execution
@@ -3433,6 +3435,41 @@ contains
       end if
     end subroutine
   end subroutine gradient_at
+
+  !===================================================================!
+  ! Returns the rule's partials in the state and the design and their
+  ! derivatives along the direction (dq, dnu), by one forward sweep
+  ! that forms the derivative along the direction and the reverse
+  ! sweep (forward over reverse): every design coordinate's partial in
+  ! one pass, where the derivative arithmetic gives one per pass. A
+  ! rule that is the stationarity in a multiplier forms its derivative in
+  ! that multiplier instead; for it defined is false and nothing is formed.
+  !===================================================================!
+
+  pure subroutine tangent_gradient_at(this, q, dq, nu, dnu, g, g_design, g_tangent, g_design_tangent, position, &
+       & defined)
+
+    class(expression), intent(in)           :: this
+    real(dp)         , intent(in)           :: q(0:), dq(0:), nu(:), dnu(:)
+    real(dp)         , intent(out)          :: g(0:), g_design(:), g_tangent(0:), g_design_tangent(:)
+    real(dp)         , intent(in), optional :: position(:)
+    logical          , intent(out)          :: defined
+
+    type(execution_workspace) :: work
+
+    defined = this % varied == 0
+    if (.not. defined) return
+    if (size(nu) < this % designs) error stop 'operation_expression: missing design values'
+    if (allocated(this % prepared)) then
+       call plan_tangent_gradient(this % prepared, q, dq, nu, dnu, work, g, g_design, g_tangent, g_design_tangent, &
+            & position)
+    else
+       call cpu_tangent_gradient(this % kind, this % first, this % second, this % position, this % field, &
+            & this % order, this % coefficient, this % leaf_component, this % root(), q, dq, nu, dnu, work, g, &
+            & g_design, g_tangent, g_design_tangent, position)
+    end if
+
+  end subroutine tangent_gradient_at
 
   !===================================================================!
   ! Returns whether any leaf reads the state or a multiplier

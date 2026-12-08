@@ -48,6 +48,7 @@ module operation_execution
   private
   public :: execution_plan, execution_vertex, execution_workspace, execution_backend, cpu_backend
   public :: cpu_values, cpu_gradient, cpu_terms, evaluate_vertices, compiled_values
+  public :: cpu_tangent_gradient, plan_tangent_gradient
   integer, parameter, public :: EXEC_VERTEX_LEAF = 1
   integer, parameter, public :: EXEC_VERTEX_CONSTANT = 2
   integer, parameter, public :: EXEC_VERTEX_SUM = 3
@@ -1053,7 +1054,7 @@ contains
   ! a varied multiplier its partial in that multiplier: a multiplier
   ! reads zero, the varied one with partial one.
   pure subroutine forward_sweep(kind, first, second, argument, field, order, coefficient, component, varied, q, &
-         & z, workspace, position, schedule)
+         & z, workspace, position, schedule, dq, dz)
 
     integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), varied
     real(dp), intent(in) :: coefficient(:)
@@ -1062,17 +1063,23 @@ contains
     real(dp)             , intent(in)           :: z(:)
     real(dp)             , intent(in), optional :: position(:)
     integer              , intent(in), optional :: schedule(:)
+    real(dp)             , intent(in), optional :: dq(0:), dz(:)
 
     integer  :: i, at, f, s, n, t, count
     real(dp) :: d, table(0:1)
+    logical  :: differentiated
+
+    ! the derivative formed: in the varied multiplier, or along the
+    ! direction (dq, dz) of the state and the design
+    differentiated = varied > 0 .or. present(dq)
 
     call workspace % reserve(size(kind))
     associate(vertex_value => workspace % vertex_values, multiplier_partial => workspace % multiplier_partials)
     count = size(kind)
     if (present(schedule)) count = size(schedule)
-    if (varied > 0 .and. present(schedule)) then
+    if (differentiated .and. present(schedule)) then
        multiplier_partial(schedule) = 0.0_dp
-    else if (varied > 0) then
+    else if (differentiated) then
        multiplier_partial(:size(kind)) = 0.0_dp
     end if
 
@@ -1085,6 +1092,7 @@ contains
        case (EXEC_VERTEX_LEAF)
           if (argument(i) == EXEC_ARGUMENT_DESIGN) then
              vertex_value(i) = z(field(i))
+             if (present(dz)) multiplier_partial(i) = dz(field(i))
           else if (argument(i) == EXEC_ARGUMENT_COORDINATE) then
              if (.not. present(position)) then
                 error stop 'operation_expression: the expression reads a coordinate, but no position was given'
@@ -1103,37 +1111,38 @@ contains
                      &beyond the end of the stored tuple'
              end if
              vertex_value(i) = q(at)
+             if (present(dq)) multiplier_partial(i) = dq(at)
           end if
        case (EXEC_VERTEX_CONSTANT)
           vertex_value(i) = coefficient(i)
        case (EXEC_VERTEX_SUM)
           vertex_value(i) = vertex_value(f) + vertex_value(s)
-          if (varied > 0) multiplier_partial(i) = multiplier_partial(f) + multiplier_partial(s)
+          if (differentiated) multiplier_partial(i) = multiplier_partial(f) + multiplier_partial(s)
        case (EXEC_VERTEX_DIFFERENCE)
           vertex_value(i) = vertex_value(f) - vertex_value(s)
-          if (varied > 0) multiplier_partial(i) = multiplier_partial(f) - multiplier_partial(s)
+          if (differentiated) multiplier_partial(i) = multiplier_partial(f) - multiplier_partial(s)
        case (EXEC_VERTEX_PRODUCT)
           vertex_value(i) = vertex_value(f) * vertex_value(s)
-          if (varied > 0) multiplier_partial(i) = multiplier_partial(f) * vertex_value(s) &
+          if (differentiated) multiplier_partial(i) = multiplier_partial(f) * vertex_value(s) &
                + vertex_value(f) * multiplier_partial(s)
        case (EXEC_VERTEX_QUOTIENT)
           vertex_value(i) = vertex_value(f) / vertex_value(s)
-          if (varied > 0) multiplier_partial(i) = (multiplier_partial(f) - vertex_value(i) * multiplier_partial(s)) &
+          if (differentiated) multiplier_partial(i) = (multiplier_partial(f) - vertex_value(i) * multiplier_partial(s)) &
                / vertex_value(s)
        case (EXEC_VERTEX_INTEGER_POWER)
           n = nint(coefficient(i))
           vertex_value(i) = vertex_value(f) ** n
-          if (varied > 0) d = 0.0_dp
-          if (varied > 0 .and. n /= 0) d = n * vertex_value(f) ** (n - 1)
-          if (varied > 0) multiplier_partial(i) = d * multiplier_partial(f)
+          if (differentiated) d = 0.0_dp
+          if (differentiated .and. n /= 0) d = n * vertex_value(f) ** (n - 1)
+          if (differentiated) multiplier_partial(i) = d * multiplier_partial(f)
        case (EXEC_VERTEX_REAL_POWER)
           vertex_value(i) = vertex_value(f) ** coefficient(i)
-          if (varied > 0) multiplier_partial(i) = coefficient(i) * vertex_value(f) ** (coefficient(i) - 1.0_dp) &
+          if (differentiated) multiplier_partial(i) = coefficient(i) * vertex_value(f) ** (coefficient(i) - 1.0_dp) &
                * multiplier_partial(f)
        case (EXEC_VERTEX_FUNCTION)
           select case (order(i))
           case (EXEC_SINE, EXEC_COSINE, EXEC_EXPONENTIAL, EXEC_LOGARITHM, EXEC_SQUARE_ROOT, EXEC_POSITIVE_PART)
-             if (varied > 0) then
+             if (differentiated) then
                 table = derivative_table(order(i), vertex_value(f), 1)
                 multiplier_partial(i) = table(1) * multiplier_partial(f)
              else
@@ -1141,12 +1150,12 @@ contains
              end if
              vertex_value(i) = table(0)
           case (EXEC_UNIT_STEP)
-             if (varied > 0) then
+             if (differentiated) then
                 if (multiplier_partial(f) /= 0.0_dp) error stop 'operation_expression: a step is differentiated &
                   &along a direction its argument reads, where its derivative is a measure'
              end if
              vertex_value(i) = merge(1.0_dp, 0.0_dp, vertex_value(f) >= 0.0_dp)
-             if (varied > 0) multiplier_partial(i) = 0.0_dp
+             if (differentiated) multiplier_partial(i) = 0.0_dp
           case default
              error stop 'operation_expression: this vertex names a function that is not one of &
                   &those defined'
@@ -1162,6 +1171,78 @@ contains
 
     end associate
   end subroutine forward_sweep
+
+  !===================================================================!
+  ! The partials of the value at root in q and z, and their derivatives
+  ! along the direction (dq, dz): one forward sweep forming every
+  ! value's derivative along the direction, then the reverse sweep for
+  ! the weights and their derivatives (forward over reverse). A rule
+  ! with a varied multiplier forms its derivative in that multiplier instead, and is
+  ! not evaluated here.
+  !
+  !      state_gradient(c)   d(root)/dq(c)
+  !      state_tangent(c)    d/de d(root)/dq(c)  at (q + e dq, z + e dz)
+  !      design_gradient(i), design_tangent(i)   the same in z(i)
+  !===================================================================!
+
+  pure subroutine cpu_tangent_gradient(kind, first, second, argument, field, order, coefficient, component, root, &
+         & q, dq, z, dz, workspace, state_gradient, design_gradient, state_tangent, design_tangent, position, schedule)
+
+    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), root
+    real(dp), intent(in) :: coefficient(:)
+    real(dp), intent(in) :: q(0:), dq(0:), z(:), dz(:)
+    class(execution_workspace), intent(inout) :: workspace
+    real(dp), intent(out) :: state_gradient(0:), design_gradient(:), state_tangent(0:), design_tangent(:)
+    real(dp), intent(in), optional :: position(:)
+    integer , intent(in), optional :: schedule(:)
+
+    type(token) :: undeclared
+
+    call forward_sweep(kind, first, second, argument, field, order, coefficient, component, 0, q, z, workspace, &
+         & position, schedule, dq, dz)
+    workspace % frozen_plan = undeclared
+    state_gradient  = 0.0_dp
+    design_gradient = 0.0_dp
+    call reverse_sweep(kind, first, second, argument, field, order, coefficient, component, 0, root, workspace, &
+         & state_gradient, design_gradient, schedule=schedule)
+    state_tangent  = 0.0_dp
+    design_tangent = 0.0_dp
+    call reverse_sweep(kind, first, second, argument, field, order, coefficient, component, 1, root, workspace, &
+         & state_tangent, design_tangent, schedule=schedule)
+
+  end subroutine cpu_tangent_gradient
+
+  !===================================================================!
+  ! cpu_tangent_gradient on a prepared plan, over the ancestry of its
+  ! first output as gradient_cpu
+  !===================================================================!
+
+  pure subroutine plan_tangent_gradient(plan, q, dq, z, dz, workspace, state_gradient, design_gradient, &
+         & state_tangent, design_tangent, position)
+
+    type(execution_plan), intent(in) :: plan
+    real(dp), intent(in) :: q(0:), dq(0:), z(:), dz(:)
+    class(execution_workspace), intent(inout) :: workspace
+    real(dp), intent(out) :: state_gradient(0:), design_gradient(:), state_tangent(0:), design_tangent(:)
+    real(dp), intent(in), optional :: position(:)
+
+    call require_prepared(plan, size(z))
+    associate(k => plan % ancestry_of(1))
+    associate(path => plan % ancestry(plan % start(k):plan % start(k+1)-1))
+    if (size(plan % roots) == 1) then
+       call cpu_tangent_gradient(plan % kind, plan % first, plan % second, plan % argument, plan % field, &
+            & plan % order, plan % coefficient, plan % component, plan % roots(1), q, dq, z, dz, workspace, &
+            & state_gradient, design_gradient, state_tangent, design_tangent, position)
+    else
+       call cpu_tangent_gradient(plan % kind, plan % first, plan % second, plan % argument, plan % field, &
+            & plan % order, plan % coefficient, plan % component, plan % roots(1), q, dq, z, dz, workspace, &
+            & state_gradient, design_gradient, state_tangent, design_tangent, position, path)
+    end if
+    end associate
+    end associate
+
+  end subroutine plan_tangent_gradient
+
 
   ! The value at root and its partials in q, z and the position, from
   ! one forward and one reverse sweep; every entry is written.

@@ -1348,6 +1348,8 @@ contains
     type(expression)                    :: integrand
     type(expression), allocatable       :: steps(:)
     real(dp), allocatable               :: sums(:), window(:)
+    real(dp), allocatable :: dq(:), gq(:), gqt(:), gdz(:), gdt(:)
+    logical :: admitted
 
     if (.not. this % is_integral()) then
        error stop 'operation_field: a functional is the integral of a field over its manifold'
@@ -1429,6 +1431,7 @@ contains
     end if
     ns = size(slot)
     allocate(q(0:ns - 1), g(0:ns - 1), gd(size(values)), jets(0:ns - 1), varied(0:ns - 1))
+    allocate(dq(0:ns - 1), gq(0:ns - 1), gqt(0:ns - 1), gdz(size(values)), gdt(size(values)))
     allocate(nu(size(values)), along(size(values)), design(size(values)))
     allocate(gradient(stride, nnodes, 0:expanded % num_columns() - 1), source=0.0_dp)
     ! the partial in each design coordinate, and where the instants are
@@ -1583,6 +1586,23 @@ contains
              do o = 1, order
                 total(first + o) = total(first + o) + measure * coefficient(r, 2**o - 1)
              end do
+          end if
+          ! at order one, without moving instants and without a time
+          ! read along d, the partials in every design coordinate and
+          ! every component and their derivatives along d from one pass
+          ! (tangent_gradient_at), where the integrand admits it
+          if (order == 1 .and. .not. moving .and. .not. reads_time) then
+             do k = 0, ns - 1
+                dq(k) = jet_of(slot(k), p, first)
+             end do
+             call integrand % tangent_gradient_at(q, dq, values, seed, gq, gdz, gqt, gdt, position, admitted)
+             if (admitted) then
+                partial(1:nv, first) = partial(1:nv, first) + measure * gdt(1:nv)
+                do k = 0, ns - 1
+                   gradient(slot(k), p, first) = gradient(slot(k), p, first) + measure * gqt(k)
+                end do
+                cycle
+             end if
           end if
           do i = 1, size(values)
              design = along

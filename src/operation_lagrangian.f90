@@ -13353,9 +13353,10 @@ contains
 
     type(derivative_terms), allocatable :: q(:), design(:)
     type(derivative_terms)              :: r, time
-    real(dp), allocatable               :: partial(:), source(:)
+    real(dp), allocatable               :: partial(:), source(:), x(:), dx(:), g(:), gt(:), gd(:), gdt(:)
     logical, allocatable                :: is_fixed(:)
     integer, allocatable                :: reads(:)
+    logical                             :: admitted
     integer                             :: deg, npts, j, p, c, k, row, m
 
     if (allocated(rows % projected)) then
@@ -13367,6 +13368,38 @@ contains
     npts     = size(rows % at)
     allocate(partial(0:o), source=0.0_dp)
     allocate(source(size(rhs)), source=0.0_dp)
+    ! at order one, the derivative along d of the partial in every
+    ! component from one pass at each row (tangent_gradient_at), no
+    ! point moving along the expansion, where
+    ! every rule admits it:
+    !
+    !      source(comp) -= mu(row) (dR_row/dq_comp)'
+    if (o == 1 .and. size(rates) == 0) then
+       allocate(x(0:deg - 1), dx(0:deg - 1), g(0:deg - 1), gt(0:deg - 1), gd(size(values)), gdt(size(values)))
+       admitted = .true.
+       laws: do j = 1, rows % laws
+          do p = 1, npts
+             if (owner(p) /= this_image()) cycle
+             row = rows % at(p) + rows % primary(j) + 1
+             if (is_fixed(row)) cycle
+             x  = jets(rows % at(p) + 1:rows % at(p) + deg, 0)
+             dx = jets(rows % at(p) + 1:rows % at(p) + deg, 1)
+             call rows % rules(j) % tangent_gradient_at(x, dx, values, seed, g, gd, gt, gdt, &
+                  & rows % point_positions(:, p), admitted)
+             if (.not. admitted) exit laws
+             source(rows % at(p) + 1:rows % at(p) + deg) = source(rows % at(p) + 1:rows % at(p) + deg) &
+                  & - mu(row, 0) * gt
+          end do
+       end do laws
+       if (admitted) then
+          if (divided) then
+             call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
+          end if
+          rhs = rhs + source
+          return
+       end if
+       source = 0.0_dp
+    end if
     design = design_terms(values, seed, o, o + 1)
     allocate(q(0:deg - 1))
     do j = 1, rows % laws
@@ -13432,9 +13465,10 @@ contains
 
     type(derivative_terms), allocatable :: q(:), design(:)
     type(derivative_terms)              :: r
-    real(dp), allocatable               :: partial(:), g(:), gd(:), x(:)
+    real(dp), allocatable               :: partial(:), g(:), gd(:), x(:), dx(:), gt(:), gdt(:)
     logical, allocatable                :: is_fixed(:)
     real(dp)                            :: value
+    logical                             :: admitted
     integer                             :: deg, npts, j, p, c, k, i, row
 
     if (allocated(rows % projected)) then
@@ -13461,6 +13495,36 @@ contains
           call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
        end if
        return
+    end if
+    ! at order one, the partial in every coordinate and its derivative
+    ! along d from one pass at each row (tangent_gradient_at), no point
+    ! moving along the expansion, where
+    ! every rule admits it:
+    !
+    !      total(i) = mu'(row) dR/dnu_i + mu(row) (dR/dnu_i)'
+    if (o == 1 .and. size(rates) == 0) then
+       allocate(g(0:deg - 1), gd(size(values)), x(0:deg - 1), dx(0:deg - 1), gt(0:deg - 1), gdt(size(values)))
+       admitted = .true.
+       laws: do j = 1, rows % laws
+          do p = 1, npts
+             if (owner(p) /= this_image()) cycle
+             row = rows % at(p) + rows % primary(j) + 1
+             if (is_fixed(row)) cycle
+             x  = jets(rows % at(p) + 1:rows % at(p) + deg, 0)
+             dx = jets(rows % at(p) + 1:rows % at(p) + deg, 1)
+             call rows % rules(j) % tangent_gradient_at(x, dx, values, seed, g, gd, gt, gdt, &
+                  & rows % point_positions(:, p), admitted)
+             if (.not. admitted) exit laws
+             total = total + mu(row, 1) * gd + mu(row, 0) * gdt
+          end do
+       end do laws
+       if (admitted) then
+          if (divided) then
+             call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
+          end if
+          return
+       end if
+       total = 0.0_dp
     end if
     allocate(partial(0:o), q(0:deg - 1))
     do i = 1, size(values)

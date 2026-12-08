@@ -1,0 +1,97 @@
+#!/bin/bash
+# burn_aligned_runs.sh STAGE: the runs of the burn-aligned march (README.md), at Newton's tolerance 1e-14,
+# on the binary named by PROGRAM, four at a time. STAGE is one of
+#   smoke       the baseline burn on the burn-aligned DIRK(4) march, W and I with their derivatives
+#   baseline    C.7 the shifts of t_s, C.8 the counts scaled by 2^j, C.9 the derivatives at the baseline,
+#               D.11 the two optimizations
+#   optima      C.9 the derivatives at each optimum, C.10 the references at each optimum
+#   timing      D.11 the cost of one forward and one adjoint solve, one process at a time
+# The marches: D, DIRK(4) on the windows of burn_windows, whose middle three end at the burn's start and stop;
+# B, a DIRK(4) start, then the BDF(4)/BDF(5) blend, on windows of about 5 s throughout. The counts are those at
+# the baseline burn, kept at every design, so that the instants move with t_s and dt.
+set -u
+stage=$1
+here=$(cd "$(dirname "$0")/.." && pwd)
+cd "$here"
+: "${PROGRAM:?PROGRAM names the binary}"
+export PROGRAM
+TOL=newton_tolerance=1e-14
+z0=$(cat baseline_burn.txt)
+# the windows: a count of equal steps each, the ends a time or the burn's start or stop
+windows() {  # scheme coast_count near_count burn_count near_count coast_count factor
+  python3 -c "
+import json, sys
+s, f = sys.argv[1], int(sys.argv[7])
+c = [int(x) * f for x in sys.argv[2:7]]
+print(json.dumps([[s if s == 'dirk' else s, 4, c[0], 'time', 2395.6], [s, 4, c[1], 'start', 0],
+                  [s, 4, c[2], 'stop', 0], [s, 4, c[3], 'time', 3595.6], [s, 4, c[4], 'time', 5997.788]]))
+" "$@"
+}
+D=$(windows dirk 60 80 79 80 60 1)
+B=$(windows bdf_blend 479 80 79 80 480 1)
+jobs=()
+cd_jobs() {  # prefix burn march: central differences, relative steps of F_b and of 100 s for t_s and dt
+  read F S L < <(python3 -c "import json;print(*json.loads('$2')[0])")
+  for h in 1e-3 1e-4 1e-5; do for o in 1 -1; do
+    sign=$([ $o = 1 ] && echo plus || echo minus)
+    jobs+=("$1_thrust_${h}_${sign}|[[$(python3 -c "print(repr($F+$o*$h*$F))"),$S,$L]]|$3|sensitivity|work")
+    jobs+=("$1_start_${h}_${sign}|[[$F,$(python3 -c "print(repr($S+$o*$h*100))"),$L]]|$3|sensitivity|work")
+    jobs+=("$1_duration_${h}_${sign}|[[$F,$S,$(python3 -c "print(repr($L+$o*$h*100))")]]|$3|sensitivity|work")
+  done; done
+}
+case $stage in
+smoke)
+  jobs+=("burn_aligned/runs/smoke_D|$z0|$D|sensitivity|work") ;;
+baseline)
+  jobs+=("burn_aligned/runs/opt_D|$z0|$D|burn|work" "burn_aligned/runs/opt_B|$z0|$B|burn|work")
+  # C.9 at the baseline: W and I with their derivatives, and central differences
+  for m in D B; do
+    jobs+=("burn_aligned/runs/work_base_$m|$z0|${!m}|sensitivity|work")
+    jobs+=("burn_aligned/runs/impulse_base_$m|$z0|${!m}|sensitivity|impulse")
+  done
+  # C.8: the counts of D scaled by 2^j
+  for j in 1 2 3 4; do
+    jobs+=("burn_aligned/runs/converge_j${j}_D|$z0|$(windows dirk 60 80 79 80 60 $((2**j)))|sensitivity|work"); done
+  # C.7: t_s shifted by k h/8 = k 0.625 s, dt fixed, the burns of the second follow-up
+  for k in 1 2 3 4 5 6 7 8; do
+    burn=$(grep '^burn = ' followup2/runs/shift_k${k}_U9600/setup.txt | python3 -c "import sys;print('[['+','.join(sys.stdin.read().split()[2:])+']]')")
+    jobs+=("burn_aligned/runs/shift_k${k}_D|$burn|$D|sensitivity|work"); done
+  # the reference at the baseline on this binary, to compare with the second follow-up's
+  jobs+=("burn_aligned/runs/ref_base_U9600|$z0|uniform|sensitivity|work")
+  cd_jobs burn_aligned/runs/cd_base_D "$z0" "$D"
+  cd_jobs burn_aligned/runs/cd_base_B "$z0" "$B" ;;
+optima)
+  for m in D B; do
+    z=$(cat burn_aligned/optimum_burn_$m.txt)
+    jobs+=("burn_aligned/runs/work_opt_$m|$z|${!m}|sensitivity|work")
+    jobs+=("burn_aligned/runs/impulse_opt_$m|$z|${!m}|sensitivity|impulse")
+    jobs+=("burn_aligned/runs/ref_opt_${m}_U9600|$z|uniform|sensitivity|work")
+    jobs+=("burn_aligned/runs/ref_opt_${m}_D16|$z|$(windows dirk 60 80 79 80 60 16)|sensitivity|work")
+    cd_jobs burn_aligned/runs/cd_opt_$m "$z" "${!m}"
+  done
+  jobs+=("burn_aligned/runs/ref_base_D16|$z0|$(windows dirk 60 80 79 80 60 16)|sensitivity|work") ;;
+timing)
+  # D.11 the cost of one forward and one adjoint solve: the burn's study, one design iterate, one process at a
+  # time on the otherwise idle machine
+  for m in D B; do
+    d=burn_aligned/runs/timing_$m
+    mkdir -p $d
+    python3 ../to_setup.py base.json $d/setup.txt study=burn "burn=$z0" march_placement=burn "burn_windows=${!m}" \
+      design_iterations=1 $TOL > /dev/null
+    echo "binary: $PROGRAM md5 $(md5sum "$PROGRAM" | cut -d' ' -f1)" > $d/provenance.txt
+    python3 burn_aligned/burn_aligned_timing.py $d
+  done ;;
+esac
+for job in "${jobs[@]}"; do
+  while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done
+  IFS='|' read name burn march study of <<< "$job"
+  if [ "$march" = uniform ]; then
+    ./run.sh "$name" study=$study "burn=$burn" march_placement=uniform steps=9600 \
+      "sensitivity_of=$of" $TOL > /dev/null &
+  else
+    ./run.sh "$name" study=$study "burn=$burn" march_placement=burn "burn_windows=$march" "sensitivity_of=$of" \
+      $TOL > /dev/null &
+  fi
+done
+wait
+echo "burn_aligned $stage runs done"

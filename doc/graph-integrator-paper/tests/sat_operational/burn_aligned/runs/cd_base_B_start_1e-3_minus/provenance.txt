@@ -1,0 +1,6 @@
+command: satellite_dynamics setup.txt
+overrides: study=sensitivity burn=[[0.005,2797.2181377222,396.4744290809]] march_placement=burn burn_windows=[["bdf_blend", 4, 479, "time", 2395.6], ["bdf_blend", 4, 80, "start", 0], ["bdf_blend", 4, 79, "stop", 0], ["bdf_blend", 4, 80, "time", 3595.6], ["bdf_blend", 4, 480, "time", 5997.788]] sensitivity_of=work newton_tolerance=1e-14
+commit: c68e914da2a3bbb7c0e0c78cf15901944f65a3ad (working tree of satellite_dynamics.f90 modified: 0)
+binary: /home/komahan/git/unstructured-finite-volume/doc/graph-integrator-paper/tests/sat_operational_full_logs/bin/satellite_dynamics_burn_aligned_24ec0d9 md5 95c290b99b4fe89c2e5c587b2e3b9714 built 2026-12-08T11:25:53-05:00
+machine: vaigai Linux 5.15.0-204-generic 4 cores
+date: 2026-12-08T11:35:55-05:00

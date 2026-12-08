@@ -1,0 +1,6 @@
+march,mean_abs_W_nc_minus_W_ref_J,largest_abs_W_nc_minus_W_ref_J,k_of_largest,source
+"burn-aligned DIRK(4), windows 60/80/79/80/60 steps",8.6349e-03,1.1109e-02,0,this binary
+"variable-step DIRK(4), 40 s / 5 s / 40 s",7.6982e-03,1.5295e-02,1,../followup2/item2_shift_summary.csv
+"uniform DIRK(4), 1200 steps",4.8559e-03,1.0417e-02,4,../followup2/item2_shift_summary.csv
+"uniform DIRK(4), 2400 steps",4.7397e-04,1.0458e-03,6,../followup2/item2_shift_summary.csv
+U9600 at the baseline on this binary minus on the second follow-up's,,0.0000e+00,,"runs/ref_base_U9600, ../followup2/runs/shift_k0_U9600"

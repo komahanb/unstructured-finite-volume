@@ -1,0 +1,1 @@
+forced_oscillator md5 1394ba506f95882e6c784f2f24d4f0b3, built 2026-12-08T11:25:03-05:00 from worktree commits 24ec0d9 + 331c083 (branch b294976 + c68e914)

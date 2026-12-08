@@ -1,0 +1,6 @@
+j,count_factor,instants,stage_solves,W_nc_J,W_j_minus_W_j+1_J,observed_order_log2(d_j-1/d_j),W_nc_minus_W_U9600_J,seconds,run
+0,1,360,1795,-2.183352601867e+01,1.7941e-02,,-1.1109e-02,26.7,runs/work_base_D
+1,2,719,3590,-2.185146666156e+01,-1.9465e-02,-0.118,-2.9050e-02,49.2,runs/converge_j1_D
+2,4,1437,7180,-2.183200211656e+01,-6.5632e-03,1.568,-9.5854e-03,94.1,runs/converge_j2_D
+3,8,2873,14360,-2.182543892818e+01,-1.7584e-03,1.900,-3.0222e-03,197.9,runs/converge_j3_D
+4,16,5745,28720,-2.182368053116e+01,,,-1.2638e-03,396.8,runs/converge_j4_D

@@ -1,0 +1,164 @@
+{
+ "D": {
+  "march": "burn-aligned DIRK(4), windows 60/80/79/80/60 steps",
+  "iterations": 24,
+  "marches_each_a_forward_and_an_adjoint_solve": 24,
+  "termination": "operation_lagrangian: the design iteration met the conditions of Karush, Kuhn and Tucker at its iterate 24: |dJ/ds + A^T mu| is  2.253E-08 against the tolerance  1.516E-07, the largest violation  2.438E-13, the least mu_k |A_k|  0.000E+00, the largest |mu_k c_k|  2.321E-13 against the tolerance of J  1.000E-08",
+  "final_design": [
+   0.005,
+   2924.9846340076474,
+   397.3312667724587
+  ],
+  "impulse": 0.9933281669311482,
+  "W_nc": -1.7958926670541726e-09,
+  "g_E": 2.424095173453898e-13,
+  "mu_E": 0.9523196279179515,
+  "mu_bounds": {
+   "F_b >= 0": 0.0,
+   "F_b <= F_max": 0.00044907373670795915,
+   "t_s >= t_a": 0.0,
+   "t_s + dt <= t_b": 0.0,
+   "dt >= 100 s": 0.0,
+   "dt <= 2000 s": 0.0
+  },
+  "stationarity_residual": 2.2528e-08,
+  "seconds": 113.380888805,
+  "cost_of_one_solve": {
+   "processes": 1,
+   "forward_seconds": 1.1726505419937894,
+   "adjoint_seconds": 0.555821520043537,
+   "program_reported_seconds": 1.743,
+   "forward_blocks": 360,
+   "forward_linear_solves": 3522,
+   "forward_factorisations": 18,
+   "adjoint_blocks": 360,
+   "adjoint_linear_solves": 360,
+   "run_total_seconds": 5.083075021975674,
+   "lines": [
+    72,
+    4674,
+    5034
+   ]
+  },
+  "on_U9600": {
+   "W_nc": 0.0037088195623490496,
+   "I": 0.9933281671409149
+  },
+  "on_D16": {
+   "W_nc": 0.0024744386931979012,
+   "I": 0.9933281669311479
+  }
+ },
+ "B": {
+  "march": "burn-aligned DIRK(4) start, then the BDF(4)/BDF(5) blend, windows 479/80/79/80/480 steps",
+  "iterations": 29,
+  "marches_each_a_forward_and_an_adjoint_solve": 29,
+  "termination": "operation_lagrangian: the design iteration met the conditions of Karush, Kuhn and Tucker at its iterate 29: |dJ/ds + A^T mu| is  1.119E-08 against the tolerance  1.516E-07, the largest violation  0.000E+00, the least mu_k |A_k|  0.000E+00, the largest |mu_k c_k|  1.491E-11 against the tolerance of J  1.000E-08",
+  "final_design": [
+   0.005,
+   2927.8076028338396,
+   397.33082430682924
+  ],
+  "impulse": 0.9933272706179933,
+  "W_nc": 1.1597907498138205e-07,
+  "g_E": -1.5654850706928986e-11,
+  "mu_E": 0.9522763524683245,
+  "mu_bounds": {
+   "F_b >= 0": 0.0,
+   "F_b <= F_max": 0.000404647284144073,
+   "t_s >= t_a": 0.0,
+   "t_s + dt <= t_b": 0.0,
+   "dt >= 100 s": 0.0,
+   "dt <= 2000 s": 0.0
+  },
+  "stationarity_residual": 1.1192e-08,
+  "seconds": 403.462401066,
+  "cost_of_one_solve": {
+   "processes": 1,
+   "forward_seconds": 3.78237650799565,
+   "adjoint_seconds": 2.31705052399775,
+   "program_reported_seconds": 6.804,
+   "forward_blocks": 1199,
+   "forward_linear_solves": 5119,
+   "forward_factorisations": 13,
+   "adjoint_blocks": 1199,
+   "adjoint_linear_solves": 1199,
+   "run_total_seconds": 12.864594858023338,
+   "lines": [
+    72,
+    8788,
+    9987
+   ]
+  },
+  "on_U9600": {
+   "W_nc": -0.002969206166155622,
+   "I": 0.9933270608797159
+  },
+  "on_D16": {
+   "W_nc": -0.004203370700830997,
+   "I": 0.993327060767071
+  }
+ },
+ "derivatives_at_the_optima": {
+  "D dW_nc/dF_b": {
+   "T": 1559947.9079608214,
+   "A": 1559947.9079586333,
+   "C": 1559947.9081084142
+  },
+  "D dW_nc/dt_s": {
+   "T": -2.1207566684109023e-08,
+   "A": -2.1061440409196522e-08,
+   "C": -5.624800577565259e-08
+  },
+  "D dW_nc/ddt": {
+   "T": 19.621526550767353,
+   "A": 19.62152655100323,
+   "C": 19.621526393193577
+  },
+  "D dI/dF_b": {
+   "T": 198.6656333862296,
+   "A": 198.66563338622962,
+   "C": 198.66563338620801
+  },
+  "D dI/dt_s": {
+   "T": -3.831482563899594e-19,
+   "A": -5.648328688030373e-18,
+   "C": 0.0
+  },
+  "D dI/ddt": {
+   "T": 0.002500000000000003,
+   "A": 0.002499999999999995,
+   "C": 0.00250000000000139
+  },
+  "B dW_nc/dF_b": {
+   "T": 1559948.2658630211,
+   "A": 1559948.2658662787,
+   "C": 1559948.2658893303
+  },
+  "B dW_nc/dt_s": {
+   "T": 2.4265474457809354e-05,
+   "A": 2.431638253724436e-05,
+   "C": 2.282003928814457e-05
+  },
+  "B dW_nc/ddt": {
+   "T": 19.622389367700947,
+   "A": 19.622389386594925,
+   "C": 19.622388260822017
+  },
+  "B dI/dF_b": {
+   "T": 198.66545412359866,
+   "A": 198.66545412359866,
+   "C": 198.66545412356993
+  },
+  "B dI/dt_s": {
+   "T": 3.0968716462366847e-09,
+   "A": 3.096871662489175e-09,
+   "C": 3.0968716480117564e-09
+  },
+  "B dI/ddt": {
+   "T": 0.0024999963233028996,
+   "A": 0.002499996323302914,
+   "C": 0.00249999632330411
+  }
+ }
+}

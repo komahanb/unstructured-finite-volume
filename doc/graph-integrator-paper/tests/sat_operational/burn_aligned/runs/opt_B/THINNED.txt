@@ -1,0 +1,1 @@
+run.log.gz is thinned: the block, adjoint-block and Newton-step lines are removed; the full log is kept untracked in sat_operational_full_logs/burn_aligned_full/opt_B/run.log.gz

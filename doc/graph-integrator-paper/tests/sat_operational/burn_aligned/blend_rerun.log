@@ -1,0 +1,19 @@
+blend_rerun optimize done
+{
+ "processes": 1,
+ "forward_seconds": 3.5354394190362655,
+ "adjoint_seconds": 2.1525326199480332,
+ "program_reported_seconds": 6.356,
+ "forward_blocks": 1199,
+ "forward_linear_solves": 5119,
+ "forward_factorisations": 13,
+ "adjoint_blocks": 1199,
+ "adjoint_linear_solves": 1199,
+ "run_total_seconds": 11.996418766968418,
+ "lines": [
+  72,
+  8788,
+  9987
+ ]
+}
+blend_rerun optima done

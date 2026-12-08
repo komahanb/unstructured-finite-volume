@@ -55,7 +55,9 @@ program van_der_pol_schemes
        &                                       'frozen']
   integer , parameter :: counts(6) = [101, 101, 0, 11, 101, 0]
   real(dp) :: tangent(0:order), adjoint(order), up(0:order), down(0:order), unused(order), difference(order)
-  integer :: out, s, k, n
+  integer :: out, s, k, n, q
+  character(len=8), parameter :: primitives(9) = [character(len=8) :: 'dirk2', 'dirk3', 'dirk4', 'bdf2', 'bdf3', &
+       &                                            'bdf4', 'adams2', 'adams3', 'adams4']
   logical :: rates
   character(len=16) :: arg, only
 
@@ -71,6 +73,24 @@ program van_der_pol_schemes
   ! a second argument marches only the scheme it names
   only = ''
   if (command_argument_count() >= 2) call get_command_argument(2, only)
+  ! orders: each primitive family of orders two to four, started by
+  ! the DIRK of its order, on 51, 101, 201 and 401 instants
+  if (trim(arg) == 'orders') then
+     open(newunit=out, file='orders_derivatives.csv', status='replace')
+     write(out, '(a)') 'scheme,instants,k,adjoint,tangent'
+     do s = 1, size(primitives)
+        do k = 0, 3
+           call march(trim(primitives(s)), 51 * 2**k - 2**k + 1, nu_0, .false., tangent, adjoint, n)
+           write(out, '(a, ",", i0, ",0,", es24.16, ",", es24.16)') trim(primitives(s)), n, tangent(0), tangent(0)
+           do q = 1, order
+              write(out, '(a, ",", i0, ",", i0, 2(",", es24.16))') trim(primitives(s)), n, q, adjoint(q), tangent(q)
+           end do
+        end do
+        print '(a, a)', trim(primitives(s)), ' done'
+     end do
+     close(out)
+     stop
+  end if
   if (rates) then
      open(newunit=out, file='rates_derivatives.csv', status='replace')
   else
@@ -191,6 +211,23 @@ contains
           ! the next four, AM(2) in windows of ten instants to the end
           firsts   = [1, 4, (8 + 10 * k, k = 0, (m - 8) / 10)]
           families = [dirk(2), bdf(2), (adams(2), k = 3, size(firsts))]
+       case ('dirk2', 'dirk3', 'dirk4', 'bdf2', 'bdf3', 'bdf4', 'adams2', 'adams3', 'adams4')
+          ! the family named, the steps before which fewer instants
+          ! stand than it reads by the DIRK of its order
+          read(name(len_trim(name):), *) p
+          allocate(families(m))
+          families(1) = dirk(p)
+          do k = 2, m
+             select case (name(1:1))
+             case ('d')
+                families(k) = dirk(p)
+             case ('b')
+                families(k) = bdf(p)
+             case default
+                families(k) = adams(p)
+             end select
+             if (families(k) % history_depth(1) > k - 1) families(k) = dirk(p)
+          end do
        case ('blended')
           blended  = blend(of=[bdf(2), bdf(3)], cancelling=DISSIPATION)
           families = [(dirk(2), k = 1, 3), (blended, k = 4, m)]

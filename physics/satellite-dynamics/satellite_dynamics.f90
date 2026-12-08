@@ -485,6 +485,10 @@ program satellite_dynamics
   call setup % declare('design_tolerance', 'design', 1.0e-8_dp, 'the tolerance of the design''s conditions of &
        &Karush, Kuhn and Tucker, relative to their first values', low=0.0_dp, open_low=.true., &
        & applies='study=burn')
+  call setup % declare('norm_law', 'march', 'levels', [character(len=12) :: 'levels', 'acceleration'], &
+       & 'the law of each body''s norm, the Euler parameters'' eta^2 + eps.eps - 1 = 0. levels: D^2 c, c and Dc, &
+       &each with a multiplier, c and Dc kept at every moment, second order under DIRK(4). acceleration: D^2 c alone &
+       &with its multiplier, the law of index one, the family''s order, c drifting at it')
   call setup % declare('march_placement', 'march', 'uniform', [character(len=8) :: 'uniform', 'windows', 'burn'], &
        & 'the instants and the families of the burn''s study. uniform: the steps and the scheme stated. windows: &
        &the march of the table windows. burn: the march of the table burn_windows, whose ends may be the burn''s &
@@ -1439,7 +1443,7 @@ contains
     ! continued from the motion start
     ! one body: the planet's gravity reads the whole inertia, the wheels'
     ! axial moments with it, which the bus's own leaves to their momenta
-    flight = mechanism(t, planet=planet)
+    flight = mechanism(t, planet=planet, norm_law=setup % word('norm_law'))
     whole = vehicle % inertia()
     if (vehicle % bodies == ONE_BODY) then
        do k = 1, size(vehicle % wheels)
@@ -1789,8 +1793,10 @@ contains
     xi = whole_tier % projection(of=accelerations, over=placed_parts)
     by = [by, (restriction(of=c % acceleration(i), from=omega % descent(of=xi(i), from=material)), i = 1, 3), &
          & (restriction(of=c % acceleration(i), from=1.0_dp * b % acceleration(i)), i = 4, 7), &
-         & restriction(of=c % norm, from=1.0_dp * b % norm), restriction(of=c % norm_mu, from=1.0_dp * b % norm_mu), &
-         & restriction(of=c % norm_nu, from=1.0_dp * b % norm_nu)]
+         & restriction(of=c % norm, from=1.0_dp * b % norm)]
+    ! the norm's mu and nu, where the norm law declares them
+    if (allocated(b % norm_mu % component)) by = [by, restriction(of=c % norm_mu, from=1.0_dp * b % norm_mu), &
+         &                                         restriction(of=c % norm_nu, from=1.0_dp * b % norm_nu)]
     composed = continuous_residual(of=of, coarser=predictor, restrictions=by, prolongations=onto)
 
   end function composing_lumped_spacecraft

@@ -421,6 +421,12 @@ module multibody_dynamics
      real(dp) :: gravity(3) = [0.0_dp, 0.0_dp, -9.81_dp]
      ! a planet's gravity, in place of the uniform gravity where stated
      type(central_gravity), allocatable :: planet
+     ! the law of each body's norm: levels, its three levels D^2 c, c
+     ! and Dc each with a multiplier, which keeps c and Dc at every
+     ! moment and marches at the second order under DIRK(4); or
+     ! acceleration, D^2 c alone with its multiplier, the law of index
+     ! one, which keeps the family's order and lets c drift at it
+     character(len=12) :: norm_law = 'levels'
      type(continuous_field) :: energy, power
      ! along each direction: the bodies' momentum's rate less gravity,
      ! the forces of the joints of two bodies, summed, and of the
@@ -524,14 +530,20 @@ module multibody_dynamics
 
 contains
 
-  function create_mechanism(t, gravity, planet) result(this)
+  function create_mechanism(t, gravity, planet, norm_law) result(this)
 
     type(continuous_field), intent(in) :: t
     real(dp)              , intent(in), optional :: gravity(3)
     type(central_gravity) , intent(in), optional :: planet
+    character(len=*)      , intent(in), optional :: norm_law
     type(mechanism) :: this
 
     this % t = t
+    if (present(norm_law)) then
+       if (norm_law /= 'levels' .and. norm_law /= 'acceleration') &
+            & error stop 'multibody_dynamics: the law of a body''s norm is levels or acceleration'
+       this % norm_law = norm_law
+    end if
     if (present(gravity)) this % gravity = gravity
     if (present(planet))  this % planet  = planet
     ! the power and the forces, zero before a body or a joint adds to
@@ -624,6 +636,9 @@ contains
   !      w                dL/dq - D(dL/dv) + G^T lambda    motion
   !      lambda, mu, nu   D^2 c, c, Dc                     norm_levels
   !
+  ! Under the norm law acceleration, mu and nu are not declared and
+  ! lambda pairs with D^2 c alone, the law of index one.
+  !
   ! The weight W of its kinematic laws is its mass for the displacement
   ! and 4 J for the Euler parameters, J the mean of its principal
   ! moments, so that the multipliers of the rates pair with them as
@@ -676,8 +691,10 @@ contains
        b % acceleration(k) = this % time_unknown(omega, trim(names(k)) // '_acceleration')
     end do
     b % norm    = this % time_unknown(omega, name // '_norm')
-    b % norm_mu = this % time_unknown(omega, name // '_norm_mu')
-    b % norm_nu = this % time_unknown(omega, name // '_norm_nu')
+    if (this % norm_law == 'levels') then
+       b % norm_mu = this % time_unknown(omega, name // '_norm_mu')
+       b % norm_nu = this % time_unknown(omega, name // '_norm_nu')
+    end if
     coordinates = [b % u, b % eta, b % eps]
     this % coordinate   = [this % coordinate, coordinates]
     this % velocity     = [this % velocity, b % velocity]
@@ -718,14 +735,20 @@ contains
        rates(k)      = weight(k) * (b % velocity(k) % derivative([this % t]) - b % acceleration(k))
        motion(k)     = density % partial(coordinates(k)) - this % rate_of(density % partial(b % velocity(k)))
        if (.not. reads(k)) cycle
-       kinematics(k) = kinematics(k) + slope(k) * b % norm_mu
-       rates(k)      = rates(k) + slope(k) * b % norm_nu
+       if (this % norm_law == 'levels') then
+          kinematics(k) = kinematics(k) + slope(k) * b % norm_mu
+          rates(k)      = rates(k) + slope(k) * b % norm_nu
+       end if
        motion(k)     = motion(k) + b % norm * slope(k)
     end do
     law(1) = continuous_residual(omega, kinematics)
     law(2) = continuous_residual(omega, rates)
     law(3) = continuous_residual(omega, motion)
-    law(4) = continuous_residual(omega, [this % rate_of(rate), c, rate])
+    if (this % norm_law == 'levels') then
+       law(4) = continuous_residual(omega, [this % rate_of(rate), c, rate])
+    else
+       law(4) = continuous_residual(omega, [this % rate_of(rate)])
+    end if
     L % kinematics = law(1) % multiplier(multiplier_name(name, 'kinematics'))
     L % rates      = law(2) % multiplier(multiplier_name(name, 'rates'))
     L % motion     = law(3) % multiplier(multiplier_name(name, 'motion'))
@@ -748,7 +771,8 @@ contains
     this % stated_velocity = reshape([this % stated_velocity, start, w], [6, b % number])
     this % initial = [this % initial, (b % u(k), k = 1, 3), b % eta - 1.0_dp, (b % eps(k), k = 1, 3), &
          & (b % velocity(k) - start(k), k = 1, 3), b % velocity(4), &
-         & (b % velocity(4 + k) - w(k) / 2.0_dp, k = 1, 3), b % norm_mu, b % norm_nu]
+         & (b % velocity(4 + k) - w(k) / 2.0_dp, k = 1, 3)]
+    if (this % norm_law == 'levels') this % initial = [this % initial, b % norm_mu, b % norm_nu]
 
     ! the estimate: the initial motion continued, with its velocities
     ! and accelerations
@@ -756,7 +780,8 @@ contains
     zero    = continuous_field(omega, [0.0_dp])
     guessed = continued_motion(omega, this % t, centre, v, w)
     this % guess_row = [this % guess_row, size(this % guess) + 1]
-    this % guess = [this % guess, guessed, zero, zero, zero]
+    this % guess = [this % guess, guessed, zero]
+    if (this % norm_law == 'levels') this % guess = [this % guess, zero, zero]
     this % bodies = [this % bodies, b]
 
   end subroutine body

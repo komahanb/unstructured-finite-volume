@@ -1,0 +1,6 @@
+I_b v_p                          7799.7406 J
+impulse of the pulse (quadrature) 0.991186073 N s against I_b 0.991186073
+integral f |v|                   7798.4657 J   loss of the finite duration 1.2750 J
+integral f e_x.v                 7777.8979 J   loss of the misalignment    20.5677 J
+drag work with the burn          -7799.7235 J, without -7799.7406 J (record trapezoid)
+W_nc(T) of the flight (supplied) -21.755989 J; without the burn -7799.744322 J

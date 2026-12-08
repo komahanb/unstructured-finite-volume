@@ -1,0 +1,5 @@
+command: satellite_dynamics setup.txt
+overrides: study=flight burn=[[0,1500,600]] steps=1200
+commit: 725edd16e836c71e4a975eaf40bcea47c96a9d9e (working tree of satellite_dynamics.f90 modified: 1)
+machine: vaigai Linux 5.15.0-204-generic 4 cores
+date: 2026-12-08T00:13:45-05:00

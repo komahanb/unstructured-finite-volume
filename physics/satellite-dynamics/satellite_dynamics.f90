@@ -250,7 +250,7 @@ program satellite_dynamics
   use operation_field       , only : continuous_field, discrete_field, restriction, prolongation, sqrt, exp, sin, &
        &                             cos, heaviside, max, integral, operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
-  use operation_family      , only : chain
+  use operation_family      , only : chain, family, dirk
   use multibody_dynamics    , only : rigid_body, mechanism, central_gravity, revolute
   use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply, time_march, &
        & ONE_BODY, RIGID_PARTS
@@ -306,6 +306,11 @@ program satellite_dynamics
   real(dp) :: energy_multiplier = 0.0_dp, bound_multipliers(6) = 0.0_dp, work_expanded(4) = 0.0_dp
   real(dp) :: work_reversed(3) = 0.0_dp
   logical  :: burn_designed = .false., burn_studied = .false., design_converged = .false.
+  ! the march of the burn's study: the instants and the chain, uniform
+  ! or of the windows, and its stage solves
+  type(points) :: marched_instants
+  type(chain)  :: marched
+  integer      :: marched_solves = 0
   character(len=*), parameter :: burn_names(3) = [character(len=11) :: 'burn_thrust', 'burn_start', 'burn_length']
   character(len=*), parameter :: design_names(3) = [character(len=5) :: 'yaw', 'pitch', 'roll']
   character(len=*), parameter :: torque_names(3) = [character(len=13) :: 'trim_torque_x', 'trim_torque_y', &
@@ -469,6 +474,20 @@ program satellite_dynamics
   call setup % declare('design_tolerance', 'design', 1.0e-8_dp, 'the tolerance of the design''s conditions of &
        &Karush, Kuhn and Tucker, relative to their first values', low=0.0_dp, open_low=.true., &
        & applies='study=burn')
+  call setup % declare('march_placement', 'march', 'uniform', [character(len=8) :: 'uniform', 'windows'], &
+       & 'the instants and the families of the burn''s study. uniform: the steps and the scheme stated. windows: &
+       &the march of the table windows', applies='study=sensitivity|burn')
+  call setup % declare('windows', 'march', 'dirk 4 40 2395.6, dirk 4 5 3595.6, dirk 4 40 5997.788', 'the &
+       &windows of the march in turn, a row each: its time integrator, the order of accuracy of the integrator, &
+       &its time step, and the time at which it ends. The first starts at t = 0 and each other where the one &
+       &before it ends, and the last ends at the duration. Each window takes the step nearest its own that &
+       &divides it. By default DIRK(4) at 40 s on the coast and at 5 s over the 1200 s about the perigee, the &
+       &march the refinement of the burn''s optimum chose. A multistep family (bdf, or bdf_blend, the blend of BDF(p) and BDF(p + 1) cancelling the leading term of &
+       &their dissipation) carries its history across the ends of the windows, and steps by DIRK(4) until it &
+       &has it', columns=[character(len=8) :: 'scheme', 'order', 'step', 'end'], &
+       & choices=[character(len=20) :: 'dirk|bdf|bdf_blend', '', '', ''], low=[0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp], &
+       & high=[0.0_dp, 6.0_dp, huge(1.0_dp), huge(1.0_dp)], least=1, most=100, &
+       & whole=[.false., .true., .false., .false.], applies='march_placement=windows')
   call setup % receive('satellite_dynamics')
 
   ! the spacecraft: its panels and its bus from their control points,
@@ -692,11 +711,12 @@ program satellite_dynamics
           &     start_rates=resumed_rates, momenta_0=initial_momenta, supplying=supply, trims=torques, burns=burns)
      worked    = integral(supply_power, over=omega)
      impulse = integral(designed_burn(t, burns), over=omega)
+     call march_of_the_study(marched_instants, marched, marched_solves)
      if (setup % word('study') == 'sensitivity') then
         pins    = continuous_residual(omega % design(), [(fractions(k) - burn_begun(k), k = 1, 3)])
         kappa   = pins % multiplier('kappa')
         L       = worked + L + kappa * pins
-        omega_h = omega % discretize(time=points(n), design=expansion(order=1))
+        omega_h = omega % discretize(time=marched_instants, design=expansion(order=1))
      else
         burn_lengths  = reshape(setup % points('burn_lengths'), [2])
         impulse_scale = 0.5_dp * rows(1, 1) * rows(3, 1)
@@ -711,9 +731,9 @@ program satellite_dynamics
         mu_bounds = within % multiplier('mu_bounds')
         L         = integral(designed_burn(t, burns) / impulse_scale, over=omega) + L + mu_energy * shortfall &
              &      + mu_bounds * within
-        omega_h   = omega % discretize(time=points(n), design=expansion(order=0))
+        omega_h   = omega % discretize(time=marched_instants, design=expansion(order=0))
      end if
-     associate (L_h => L % discretize(omega_h, time=families % extension(n)))
+     associate (L_h => L % discretize(omega_h, time=marched))
        estimate = motion_estimate(omega, t)
        M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
             &                   design_iterations=setup % whole('design_iterations'), &
@@ -722,6 +742,7 @@ program satellite_dynamics
        call L_h % minimize(estimate, solution, continued=.true., by=M_h, converged=design_converged)
        call set_verbosity(0)
      end associate
+     print '(a, i0, a, i0, a)', 'march: ', solution % num_points(), ' instants, ', marched_solves, ' stage solves'
      f_h = worked % at(solution)
      work_found = f_h % value(1, 1)
      f_h = impulse % at(solution)
@@ -1120,6 +1141,61 @@ program satellite_dynamics
   end if
 
 contains
+
+  ! The march of the burn's study. uniform: the n instants and the
+  ! chain of the scheme stated. windows: the instants of the windows in
+  ! turn, each window's steps equal, and each step a block of its
+  ! window's family, a multistep family by DIRK(4) until its history
+  ! is in, carried across the windows' ends. The first instant, which
+  ! takes no step, is by DIRK(4). solves: the stages of the steps
+  subroutine march_of_the_study(instants, schemes, solves)
+
+    type(points), intent(out) :: instants
+    type(chain) , intent(out) :: schemes
+    integer     , intent(out) :: solves
+
+    character(len=:), allocatable :: names(:)
+    real(dp)    , allocatable :: positions(:), steps(:), ends(:)
+    integer     , allocatable :: orders(:)
+    type(family), allocatable :: blocks(:)
+    type(family) :: f
+    real(dp) :: from
+    integer  :: k, j, m
+
+    if (setup % word('march_placement') == 'uniform') then
+       instants = points(n)
+       schemes  = families % extension(n)
+       f = family(setup % word('scheme'), setup % whole('order'))
+       solves = (n - 1) * f % num_stages()
+       return
+    end if
+    names  = setup % words('windows', 'scheme')
+    orders = nint(setup % column('windows', 'order'))
+    steps  = setup % column('windows', 'step')
+    ends   = setup % column('windows', 'end')
+    ends(size(ends)) = duration
+    positions = [0.0_dp]
+    blocks    = [dirk(4)]
+    from      = 0.0_dp
+    solves    = 0
+    do k = 1, size(names)
+       if (ends(k) <= from) error stop 'satellite_dynamics: each window ends after the one before it, the last &
+            &at the duration'
+       m = max(1, nint((ends(k) - from) / steps(k)))
+       positions = [positions, (from + j * (ends(k) - from) / m, j = 1, m - 1), ends(k)]
+       do j = 1, m
+          f = family(trim(names(k)), orders(k))
+          if (f % history_depth(1) > size(blocks)) f = dirk(4)
+          blocks = [blocks, f]
+          solves = solves + f % num_stages()
+       end do
+       from = ends(k)
+    end do
+    instants = points(positions)
+    schemes  = chain(blocks, from=[(k, k = 1, size(positions))])
+
+  end subroutine march_of_the_study
+
 
 
   ! THE STATEMENT of the flight on a manifold: the spacecraft's bus a

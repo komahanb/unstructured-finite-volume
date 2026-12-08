@@ -1,0 +1,5 @@
+command: satellite_dynamics setup.txt
+overrides: study=burn burn=[[0.005,2797.3181377222,396.4744290809]] march_placement=windows windows=[["dirk",4,10,2395.6],["dirk",4,5,3595.6],["dirk",4,10,5997.788]]
+commit: 725edd16e836c71e4a975eaf40bcea47c96a9d9e (working tree of satellite_dynamics.f90 modified: 1)
+machine: vaigai Linux 5.15.0-204-generic 4 cores
+date: 2026-12-08T00:20:19-05:00

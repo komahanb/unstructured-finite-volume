@@ -159,15 +159,21 @@ order is a property of the march, and these causes are ruled out:
 - the integrator: on the forced oscillator, a law of degree two like the satellite's, DIRK(4) gives 4.00 on
   uniform instants and on windows whose steps change eightfold at their ends (`forced_oscillator/order.log`).
 
-**The term that limits the order is the condition on each body's Euler parameters, eta^2 + eps.eps - 1 = 0**
-(`normalized` in `multibody_dynamics.f90`). It is a condition of index three with a multiplier, present even for
-the single rigid body. Under Hairer and Wanner's SDIRK(4), whose stage order is 1, the order drops:
-- the pendulum in Cartesian coordinates, whose length is such a condition, gives orders 1.62, 1.36, 1.15 and 1.06
-  on the same DIRK(4) (`forced_oscillator/pendulum.log`);
-- on the satellite the norm is also kept by the exact kinematics, and the observed order is 2.
+**The term that limits the order is the way each body's Euler-parameter norm, eta^2 + eps.eps - 1 = 0, is stated**
+(`body` and `normalized` in `multibody_dynamics.f90`, and every joint's conditions in `joint`). The condition is
+stated at three levels: D^2 c, c and Dc. Each has its own multiplier (`norm`, `norm_mu`, `norm_nu`), and the
+reactions enter the motion, the rates and the kinematics. The single rigid body has this condition, so it is
+present without the wheels' joints. The pendulum in Cartesian coordinates, its length a condition, isolates
+the effect on the same DIRK(4) (`forced_oscillator/pendulum*.log`):
 
-The pendulum shows the mechanism. On the satellite itself it is the remaining explanation, not yet a proof by a
-march without the condition.
+| The pendulum's length stated as | Observed orders |
+|---|---|
+| c alone, with one multiplier (index three) | 1.62, 1.36, 1.15, 1.06 |
+| c, Dc and D^2 c, each with its own multiplier, as the mechanism states it | 2.49, 2.36, 2.23, 2.13 |
+| D^2 c alone, with one multiplier (index one) | 4.90, 4.97, 5.06, 5.21 |
+
+The three-level form converges at order 2, the order of the satellite's thrust and drag works. The index-one
+law alone converges at order 4 or better, and the three forms tend to the same limit.
 
 The forced oscillator's binary for `order.log` and `pendulum.log` is described in
 `forced_oscillator/binary_md5_order.txt`.

@@ -310,6 +310,9 @@ program satellite_dynamics
   ! the march of the burn's study: the instants and the chain, uniform
   ! or of the windows, and its stage solves
   type(points) :: marched_instants
+  ! where the instants follow the burn: the fixed ends of the windows
+  ! before and after it, between which its start and stop stay
+  real(dp) :: window_before = 0.0_dp, window_after = 0.0_dp
   type(chain)  :: marched
   integer      :: marched_solves = 0
   character(len=*), parameter :: burn_names(3) = [character(len=11) :: 'burn_thrust', 'burn_start', 'burn_length']
@@ -482,9 +485,23 @@ program satellite_dynamics
   call setup % declare('design_tolerance', 'design', 1.0e-8_dp, 'the tolerance of the design''s conditions of &
        &Karush, Kuhn and Tucker, relative to their first values', low=0.0_dp, open_low=.true., &
        & applies='study=burn')
-  call setup % declare('march_placement', 'march', 'uniform', [character(len=8) :: 'uniform', 'windows'], &
+  call setup % declare('march_placement', 'march', 'uniform', [character(len=8) :: 'uniform', 'windows', 'burn'], &
        & 'the instants and the families of the burn''s study. uniform: the steps and the scheme stated. windows: &
-       &the march of the table windows', applies='study=sensitivity|burn')
+       &the march of the table windows. burn: the march of the table burn_windows, whose ends may be the burn''s &
+       &start and stop, so that its instants follow the burn''s design', applies='study=sensitivity|burn')
+  call setup % declare('burn_windows', 'march', 'dirk 4 60 time 2395.6, dirk 4 80 start 0, dirk 4 79 stop 0, &
+       &dirk 4 80 time 3595.6, dirk 4 60 time 5997.788', 'the windows of the march in turn, a row each: its time &
+       &integrator, the order of accuracy of the integrator, its count of equal steps, and where it ends: at a &
+       &time (the end column, in s), at the burn''s start t_s, or at its stop t_s + dt. The first starts at &
+       &t = 0 and each other where the one before it ends, and the last ends at the duration. The counts stay &
+       &as stated whatever the design, so that every instant is affine in t_s and dt and moves with them, the &
+       &instants pinned there to their places, t_k - tau_k(t_s, dt) = 0. A design at which a window has no &
+       &positive length stops the program. A multistep family carries its history across the ends of the &
+       &windows, and steps by DIRK(4) until it has it', &
+       & columns=[character(len=8) :: 'scheme', 'order', 'count', 'end_at', 'end'], &
+       & choices=[character(len=20) :: 'dirk|bdf|bdf_blend', '', '', 'time|start|stop', ''], &
+       & low=[0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp], high=[0.0_dp, 6.0_dp, huge(1.0_dp), 0.0_dp, huge(1.0_dp)], &
+       & least=1, most=100, whole=[.false., .true., .true., .false., .false.], applies='march_placement=burn')
   call setup % declare('windows', 'march', 'dirk 4 40 2395.6, dirk 4 5 3595.6, dirk 4 40 5997.788', 'the &
        &windows of the march in turn, a row each: its time integrator, the order of accuracy of the integrator, &
        &its time step, and the time at which it ends. The first starts at t = 0 and each other where the one &
@@ -741,6 +758,16 @@ program satellite_dynamics
              &                          0.0_dp - fractions(2), fractions(2) + fractions(3) - 1.0_dp, &
              &                          burn_lengths(1) / duration - fractions(3), &
              &                          fractions(3) - burn_lengths(2) / duration], inequality=.true.)
+        ! where the instants follow the burn, its start and stop within
+        ! the windows' fixed ends, so that every step stays positive:
+        ! these bounds in place of t_s >= 0 and t_s + dt <= T, which they
+        ! imply and whose gradients are theirs
+        if (setup % word('march_placement') == 'burn') then
+           within = continuous_residual(omega % design(), [0.0_dp - fractions(1), fractions(1) - 1.0_dp, &
+                &   window_before / duration - fractions(2), fractions(2) + fractions(3) - window_after / duration, &
+                &   burn_lengths(1) / duration - fractions(3), fractions(3) - burn_lengths(2) / duration], &
+                &   inequality=.true.)
+        end if
         mu_energy = shortfall % multiplier('mu_energy')
         mu_bounds = within % multiplier('mu_bounds')
         L         = integral(designed_burn(t, burns) / impulse_scale, over=omega) + L + mu_energy * shortfall &
@@ -772,7 +799,16 @@ program satellite_dynamics
         if (setup % word('sensitivity_of') == 'impulse') f_h = impulse % at(solution)
         work_expanded = f_h % value(1, 1:4) / [1.0_dp, thrust_limit, duration, duration]
         f_h = solution % fields(['kappa'])
-        work_reversed = -f_h % value(1, 1:3) / [thrust_limit, duration, duration]
+        work_reversed = -f_h % value(1, 1:3)
+        ! where the instants follow the burn: less the pins' multipliers,
+        ! -dW_h/dt_k, times the instants' rates in the design
+        if (allocated(marched_instants % design_rate)) then
+           f_h = solution % fields(['pin of the instants'])
+           do k = 1, size(marched_instants % design_rate, 1)
+              work_reversed = work_reversed - f_h % value(k, 1) * marched_instants % design_rate(k, :)
+           end do
+        end if
+        work_reversed = work_reversed / [thrust_limit, duration, duration]
         print '(a, es24.16, a, es24.16, a)', 'sensitivity: the work of the load ', work_found, ' J, the impulse ', &
              & impulse_found, ' N s'
         if (setup % word('sensitivity_of') == 'impulse') then
@@ -791,6 +827,10 @@ program satellite_dynamics
         energy_multiplier = f_h % value(1, 1)
         f_h = solution % fields(['mu_bounds'])
         bound_multipliers = f_h % value(1, 1:6)
+        if (setup % word('march_placement') == 'burn') then
+           print '(a)', 'burn: the bounds of the start and the stop are those of the windows about the burn, &
+                &t_s >= t_a and t_s + dt <= t_b'
+        end if
         print '(a, 3es24.16)', 'burn: the thrust (N), the start and the length (s) found', burn_found
         print '(a, es24.16, a, es24.16, a)', 'burn: the impulse ', impulse_found, ' N s, the work of the load ', &
              & work_found, ' J'
@@ -1194,6 +1234,10 @@ contains
        solves = (n - 1) * f % num_stages()
        return
     end if
+    if (setup % word('march_placement') == 'burn') then
+       call march_following_the_burn(instants, schemes, solves)
+       return
+    end if
     names  = setup % words('windows', 'scheme')
     orders = nint(setup % column('windows', 'order'))
     steps  = setup % column('windows', 'step')
@@ -1220,6 +1264,92 @@ contains
     schemes  = chain(blocks, from=[(k, k = 1, size(positions))])
 
   end subroutine march_of_the_study
+
+  ! The march of the table burn_windows: each window of its count of
+  ! equal steps between its ends, a time or the burn's start t_s or
+  ! stop t_s + dt, so that instant j of m in the window [a, b] is
+  ! a + (b - a) j / m, affine in t_s and dt. Its rate in the design
+  ! coordinates, the thrust, the start and the length over their
+  ! scales, is that of a and b by the shares 1 - j/m and j/m, times the
+  ! duration. The admissible designs are those of every window of
+  ! positive length: t_a < t_s, dt > 0 and t_s + dt < t_b about the
+  ! burn's windows; the program states them and stops at a design
+  ! outside them (instants_at_design).
+  subroutine march_following_the_burn(instants, schemes, solves)
+
+    type(points), intent(out) :: instants
+    type(chain) , intent(out) :: schemes
+    integer     , intent(out) :: solves
+
+    character(len=:), allocatable :: names(:), ends_at(:)
+    real(dp)    , allocatable :: positions(:), ends(:), rate(:,:), burn(:,:), end_rate(:,:)
+    integer     , allocatable :: orders(:), counts(:)
+    type(family), allocatable :: blocks(:)
+    type(family) :: f
+    real(dp) :: from, from_rate(3), share, before, after
+    integer  :: k, j, m
+
+    names   = setup % words('burn_windows', 'scheme')
+    ends_at = setup % words('burn_windows', 'end_at')
+    orders  = nint(setup % column('burn_windows', 'order'))
+    counts  = nint(setup % column('burn_windows', 'count'))
+    ends    = setup % column('burn_windows', 'end')
+    burn    = setup % points('burn')
+    ends(size(ends)) = duration
+    if (trim(ends_at(size(ends))) /= 'time') error stop 'satellite_dynamics: the last window ends at the duration'
+    ! each end at the design stated, and its rate in the design
+    ! coordinates over their scales
+    allocate(end_rate(3, size(ends)), source=0.0_dp)
+    do k = 1, size(ends)
+       select case (trim(ends_at(k)))
+       case ('start')
+          ends(k) = burn(2, 1)
+          end_rate(2, k) = duration
+       case ('stop')
+          ends(k) = burn(2, 1) + burn(3, 1)
+          end_rate(2:3, k) = duration
+       end select
+    end do
+    positions = [0.0_dp]
+    allocate(rate(3, 1), source=0.0_dp)
+    blocks    = [dirk(4)]
+    from      = 0.0_dp
+    from_rate = 0.0_dp
+    solves    = 0
+    do k = 1, size(names)
+       if (ends(k) <= from) error stop 'satellite_dynamics: at the burn stated a window of burn_windows has no &
+            &positive length'
+       m = counts(k)
+       do j = 1, m
+          share     = real(j, dp) / real(m, dp)
+          positions = [positions, from + share * (ends(k) - from)]
+          rate      = reshape([rate, (1.0_dp - share) * from_rate + share * end_rate(:, k)], [3, size(rate, 2) + 1])
+          f = family(trim(names(k)), orders(k))
+          if (f % history_depth(1) > size(blocks)) f = dirk(4)
+          blocks = [blocks, f]
+          solves = solves + f % num_stages()
+       end do
+       from      = ends(k)
+       from_rate = end_rate(:, k)
+    end do
+    positions(size(positions)) = duration
+    rate(:, size(rate, 2)) = 0.0_dp
+    instants = points(positions, design_rate=transpose(rate))
+    schemes  = chain(blocks, from=[(k, k = 1, size(positions))])
+    ! the admissible designs: the fixed ends before and after the burn
+    before = 0.0_dp
+    after  = duration
+    do k = 1, size(ends)
+       if (trim(ends_at(k)) /= 'time') cycle
+       if (ends(k) < burn(2, 1)) before = max(before, ends(k))
+       if (ends(k) > burn(2, 1) + burn(3, 1)) after = min(after, ends(k))
+    end do
+    print '(a, f10.3, a, f10.3, a)', 'march: the instants follow the burn; admissible designs: ', before, &
+         & ' s < t_s, dt > 0 s, t_s + dt < ', after, ' s'
+    window_before = before
+    window_after  = after
+
+  end subroutine march_following_the_burn
 
 
 

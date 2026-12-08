@@ -286,6 +286,48 @@ norm2(gradient + matmul(transpose(a), mu))`). The iteration stops where it falls
 first iterate (line 5009), here 1e-8 times 15.15, 1.515e-7 (`r6/opt/run.log`), with the feasibility, sign and
 complementarity conditions also met.
 
+## Table 12: work, wall and processor times, and the energy's closure
+
+Runs: `t12/<march>`, each march of Table 12 at the baseline, one after another (`sat_runs.sh table12`, through
+`../sat_operational/run_timed.sh`, which records the processor time in `cpu.log`). Other sessions loaded the machine to
+a load average of 12 to 16 on its 4 cores throughout, so that the wall times are inflated and the processor time is
+the measure to quote. Both are of the whole run: reading the setup, the trim, the march, its expansions and the
+adjoint. `table12_times.csv` holds the table.
+
+| March | Instants | W_nc (J) | Error against U9600 (J) | Processor time (s) | Wall time, loaded (s) | E(T) - E(0) - W_nc (J) |
+|---|---|---|---|---|---|---|
+| Uniform DIRK(4), 600 steps | 601 | -21.756049 | 6.64e-2 | 31.7 | 54.8 | 1.66e-1 |
+| Uniform DIRK(4), 1200 steps | 1201 | -21.816578 | 5.84e-3 | 62.6 | 108.0 | 5.12e-3 |
+| Uniform DIRK(4), 2400 steps | 2401 | -21.822172 | 2.44e-4 | 124.9 | 228.8 | 2.84e-4 |
+| Uniform DIRK(4), 4800 steps | 4801 | -21.822379 | 3.73e-5 | 253.6 | 425.2 | 2.02e-4 |
+| Uniform DIRK(4), 9600 steps | 9601 | -21.822417 | reference | 518.3 | 605.7 | 7.42e-4 |
+| Variable-step DIRK(4), fixed instants | 361 | -21.829964 | -7.55e-3 | 19.3 | 20.0 | 117.9 |
+| DIRK(4), blended BDF(4) and BDF(5), fixed instants | 1201 | -21.829961 | -7.54e-3 | 19.1 | 20.1 | -7.96e-3 |
+| Burn-aligned DIRK(4) | 360 | -21.833526 | -1.11e-2 | 22.5 | 23.7 | 117.9 |
+| Burn-aligned blend | 1199 | -21.825007 | -2.59e-3 | 24.7 | 25.3 | -2.62e-2 |
+
+The processor time of the uniform marches is linear in the steps, 0.053 to 0.054 s a step. Every W_nc equals Table 12 at its
+printed digits, except that of the fixed-instant blend.
+
+**The fixed-instant blend does not reproduce.** Table 12 gives -21.625319 J, an error of 0.197 J, from
+`../sat_operational/followup2/runs/table12_B` on binary 7a1f7db4 (commit f460027). This build gives -21.829961 J, an
+error of -7.54e-3 J. The setups differ only by `sensitivity_of = work`. Each binary gives its own value on either setup,
+so that the binary decides (`r12_blend_binaries/new_on_theirs`, `old_on_mine`). Every pinned binary from 10:43 on gives
+-21.829961 J, and 7a1f7db4 of 07:16 gives -21.625319 J (`r12_blend_binaries/binaries.txt`). The one commit between
+them is 24ec0d9, "Instants that move or are pinned under laws and functionals that read the time", which changes how a
+law that reads the time is evaluated at the nodes of a step (`node_time_instant`, the time jet of `at_instant`). The
+mechanism within 24ec0d9 is not isolated here. Two consequences follow for the paper. The blend's row of Table 12 and
+the shift test's 0.197 J on fixed instants are of the build before 24ec0d9. On this build the fixed-instant blend's
+error, -7.54e-3 J, equals that of variable-step DIRK(4) on fixed instants within 3.4e-6 J, while the energy's closures
+of the two marches differ (-8.0e-3 J and 117.9 J), so that the sentence "the effect is largest on the multistep blend"
+does not hold on this build. The near equality of the two errors is itself unexplained and is worth a check.
+
+**The energy's closure converges to a floor.** On the uniform marches E(T) - E(0) - W_nc falls from 1.66e-1 J to
+5.1e-3 J and 2.8e-4 J as the steps double (ratios 32 and 18), and then stays between 2e-4 and 7e-4 J, 1e-14 to 4e-14
+of |E|, the floor that the Newton tolerance 1e-14 and the rounding of E (about 4e-6 J) leave over the march. A term
+missing from W_nc would hold the closure at its size as the steps shrink. Any such term is therefore below 2e-4 J. The
+torquers' work (-1.45e-6 J) is included and lies below that floor.
+
 ## Hardware of Table 12
 
 Intel Core i5-7500 at 3.4 GHz (3.8 GHz turbo), 4 cores, 1 thread each, 6 MiB L3, 31 GiB of memory, Linux 5.15,

@@ -469,6 +469,10 @@ program satellite_dynamics
        & applies='study=burn')
   call setup % declare('energy_gain', 'design', 0.0_dp, 'the least energy the flight gains, in J: the work of the &
        &load over it, the burn''s and the air''s; 0 recovers what the air removes', applies='study=burn')
+  call setup % declare('sensitivity_of', 'design', 'work', [character(len=8) :: 'work', 'impulse'], 'the &
+       &functional the study sensitivity differentiates along the burn: work, the work W_nc of the load over &
+       &the flight, or impulse, the impulse of the burn, the march''s quadrature of the thrust', &
+       & applies='study=sensitivity')
   call setup % declare('design_iterations', 'design', 100, 'the most iterates of the design', low=1, &
        & applies='study=burn')
   call setup % declare('design_tolerance', 'design', 1.0e-8_dp, 'the tolerance of the design''s conditions of &
@@ -715,7 +719,11 @@ program satellite_dynamics
      if (setup % word('study') == 'sensitivity') then
         pins    = continuous_residual(omega % design(), [(fractions(k) - burn_begun(k), k = 1, 3)])
         kappa   = pins % multiplier('kappa')
-        L       = worked + L + kappa * pins
+        if (setup % word('sensitivity_of') == 'impulse') then
+           L = impulse + L + kappa * pins
+        else
+           L = worked + L + kappa * pins
+        end if
         omega_h = omega % discretize(time=marched_instants, design=expansion(order=1))
      else
         burn_lengths  = reshape(setup % points('burn_lengths'), [2])
@@ -748,15 +756,22 @@ program satellite_dynamics
      f_h = impulse % at(solution)
      impulse_found = f_h % value(1, 1)
      if (setup % word('study') == 'sensitivity') then
-        ! along the burn's thrust in N, its start and its length in s
+        ! along the burn's thrust in N, its start and its length in s,
+        ! of the functional differentiated
         f_h = worked % at(solution)
+        if (setup % word('sensitivity_of') == 'impulse') f_h = impulse % at(solution)
         work_expanded = f_h % value(1, 1:4) / [1.0_dp, thrust_limit, duration, duration]
         f_h = solution % fields(['kappa'])
         work_reversed = -f_h % value(1, 1:3) / [thrust_limit, duration, duration]
         print '(a, es24.16, a, es24.16, a)', 'sensitivity: the work of the load ', work_found, ' J, the impulse ', &
              & impulse_found, ' N s'
-        print '(a)', 'sensitivity: the work''s derivatives along the thrust (J/N), the start and the length (J/s), &
-             &by the expansion, then by the reverse sweep'
+        if (setup % word('sensitivity_of') == 'impulse') then
+           print '(a)', 'sensitivity: the impulse''s derivatives along the thrust (N s/N), the start and the length &
+                &(N s/s), by the expansion, then by the reverse sweep'
+        else
+           print '(a)', 'sensitivity: the work''s derivatives along the thrust (J/N), the start and the length &
+                &(J/s), by the expansion, then by the reverse sweep'
+        end if
         print '(a, 3es24.16)', '   expansion ', work_expanded(2:4)
         print '(a, 3es24.16)', '   reverse   ', work_reversed
      else

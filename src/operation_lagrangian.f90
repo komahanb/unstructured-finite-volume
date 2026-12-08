@@ -427,6 +427,13 @@ module operation_lagrangian
      ! a step length h with h max(sigma, 0) within its interval of
      ! absolute stability, so that n_f >= max(sigma, 0) / s_f
      type(continuous_field), allocatable :: stiffness
+     ! the measure by which a family is chosen at a step: lagrangian, the
+     ! stationary value of the pool's Lagrangian per unit time,
+     ! w_f n_f + lambda a_f n_f^(-p_f), at the steps per unit time n_f
+     ! after the stability bound; or accuracy, (1 + 1/p_f) w_f n_f, which
+     ! equals it where the accuracy sets n_f and exceeds it by less than
+     ! the factor 1 + 1/p_f where the stability does
+     character(len=12) :: ranking = 'lagrangian'
   end type equidistribution
 
   !-------------------------------------------------------------------!
@@ -4090,8 +4097,8 @@ contains
 
     !-----------------------------------------------------------------!
     ! Returns the steps per unit time and the family chosen at each
-    ! step at lambda: the family of least (1 + 1/p_f) w_f n_f among
-    ! those the history rows admit
+    ! step at lambda: the family of least ranked value among those the
+    ! history rows admit
     !-----------------------------------------------------------------!
 
     subroutine density_at(lambda, rate, choice)
@@ -4112,7 +4119,7 @@ contains
             ! instant before the first from
             if (k - depth(g) < 1) cycle
             n_f  = steps_per_time(k, g, lambda)
-            work = (1.0_dp + 1.0_dp / pool(g) % accuracy()) * pool(g) % num_stages() * n_f
+            work = ranked_value(k, g, lambda, n_f)
             if (work < least) then
                least     = work
                rate(k)   = n_f
@@ -4122,6 +4129,40 @@ contains
       end do
 
     end subroutine density_at
+
+    !-----------------------------------------------------------------!
+    ! Returns the value by which family g is ranked at step k at the
+    ! steps per unit time n_f: under the ranking lagrangian the
+    ! stationary value of the pool's Lagrangian per unit time, its work
+    ! and lambda times its error, a the error density,
+    !
+    !      l_f = w_f n_f + lambda a n_f^(-p_f),
+    !
+    ! which where the accuracy sets n_f is (1 + 1/p_f) w_f n_f, the
+    ! value of the ranking accuracy at every n_f; a family of no error
+    ! density has n_f = 0 where the stability does not raise it, and its
+    ! value is its work
+    !-----------------------------------------------------------------!
+
+    real(dp) function ranked_value(k, g, lambda, n_f)
+
+      integer , intent(in) :: k, g
+      real(dp), intent(in) :: lambda, n_f
+
+      real(dp) :: p, a_f
+
+      p = real(pool(g) % accuracy(), dp)
+      if (placement % ranking /= 'lagrangian' .and. placement % ranking /= 'accuracy') &
+           & error stop 'operation_lagrangian: the ranking of a pool is lagrangian or accuracy'
+      if (placement % ranking == 'accuracy') then
+         ranked_value = (1.0_dp + 1.0_dp / p) * pool(g) % num_stages() * n_f
+         return
+      end if
+      ranked_value = pool(g) % num_stages() * n_f
+      a_f = density_mean(k, g)
+      if (a_f > 0.0_dp .and. n_f > 0.0_dp) ranked_value = ranked_value + lambda * a_f * n_f**(-p)
+
+    end function ranked_value
 
     !-----------------------------------------------------------------!
     ! Returns the steps per unit time of family g at step k,
@@ -4237,7 +4278,7 @@ contains
          if (j > 2) then
             if (h(j - 1) > pool(g) % step_ratio_bound() * h(j - 2)) cycle
          end if
-         work = (1.0_dp + 1.0_dp / pool(g) % accuracy()) * pool(g) % num_stages() * steps_per_time(cell, g, lambda)
+         work = ranked_value(cell, g, lambda, steps_per_time(cell, g, lambda))
          if (work < least) then
             least = work
             admitted_choice = g

@@ -51,12 +51,13 @@ program van_der_pol_schemes
   real(dp), parameter :: T_final = 2.0_dp, nu_0 = 1.0_dp, u_0 = 2.0_dp, u_t_0 = 0.0_dp
   integer , parameter :: order = 4
   real(dp), parameter :: eps(order) = [1.0e-5_dp, 1.0e-5_dp, 5.0e-4_dp, 5.0e-3_dp]
-  character(len=8), parameter :: names(5) = [character(len=8) :: 'chained', 'blended', 'windowed', 'adaptive', 'blocks']
-  integer , parameter :: counts(5) = [101, 101, 0, 11, 101]
+  character(len=8), parameter :: names(6) = [character(len=8) :: 'chained', 'blended', 'windowed', 'adaptive', 'blocks', &
+       &                                       'frozen']
+  integer , parameter :: counts(6) = [101, 101, 0, 11, 101, 0]
   real(dp) :: tangent(0:order), adjoint(order), up(0:order), down(0:order), unused(order), difference(order)
   integer :: out, s, k, n
   logical :: rates
-  character(len=16) :: arg
+  character(len=16) :: arg, only
 
   call set_verbosity(0)
   ! rates: the velocity v and the acceleration a stated as unknowns, tied
@@ -67,13 +68,17 @@ program van_der_pol_schemes
      call get_command_argument(1, arg)
      rates = trim(arg) == 'rates'
   end if
+  ! a second argument marches only the scheme it names
+  only = ''
+  if (command_argument_count() >= 2) call get_command_argument(2, only)
   if (rates) then
      open(newunit=out, file='rates_derivatives.csv', status='replace')
   else
      open(newunit=out, file='schemes_derivatives.csv', status='replace')
   end if
   write(out, '(a)') 'scheme,instants,k,adjoint,tangent,difference,adjoint_tangent,adjoint_difference'
-  do s = 1, 5
+  do s = 1, size(names)
+     if (len_trim(only) > 0 .and. trim(only) /= trim(names(s))) cycle
      call march(trim(names(s)), counts(s), nu_0, .true., tangent, adjoint, n)
      do k = 1, order
         call march(trim(names(s)), counts(s), nu_0 + eps(k), .false., up, unused, n)
@@ -119,7 +124,8 @@ contains
     integer     , allocatable :: firsts(:)
     real(dp)    , allocatable :: position(:)
     type(family) :: blended
-    integer :: k, m, unit
+    integer :: k, m, unit, p
+    character(len=16) :: kind
 
     manifold = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', nu_at))
     t        = manifold % coordinate('t')
@@ -155,6 +161,26 @@ contains
        m = size(position)
        families = [(dirk(4), k = 1, 21), (bdf(4), k = 22, 51), (adams(4), k = 52, m)]
        manifold_bar = manifold % discretize(time=points(position), design=expansion(order=order))
+    case ('frozen')
+       ! the instants and the family of each step that the adaptive
+       ! march placed at nu = 1, read from frozen.txt and held fixed,
+       ! the first family standing for the initial instant
+       open(newunit=unit, file='frozen.txt', status='old')
+       read(unit, *) m
+       allocate(position(m), families(m))
+       do k = 1, m
+          read(unit, *) position(k), kind, p
+          select case (trim(kind))
+          case ('dirk')
+             families(k) = dirk(p)
+          case ('bdf')
+             families(k) = bdf(p)
+          case default
+             families(k) = adams(p)
+          end select
+       end do
+       close(unit)
+       manifold_bar = manifold % discretize(time=points(position), design=expansion(order=order))
     case default
        m = n
        manifold_bar = manifold % discretize(time=points(m), design=expansion(order=order))
@@ -186,7 +212,10 @@ contains
     if (rates) rest = continuous_field(manifold, [u_0, u_t_0, 0.0_dp])
     estimate = rest % discretize(manifold_bar)
     M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+    ! the adaptive march at nu = 1 prints the instants and families it places
+    if (name == 'adaptive' .and. recorded) call set_verbosity(1)
     call L_bar % minimize(estimate, solution, by=M_bar)
+    call set_verbosity(0)
     instants = solution % num_points()
 
     J_bar        = J % at(solution)

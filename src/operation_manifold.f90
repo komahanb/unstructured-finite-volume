@@ -154,10 +154,10 @@ module operation_manifold
      integer               :: n = 0
      real(dp), allocatable :: position(:)
      ! where the points are functions of the design, affine in it:
-     ! design_rate(k, i) the derivative of point k in the design
-     ! coordinate i, the positions those at the design the manifold
-     ! states
-     real(dp), allocatable :: design_rate(:,:)
+     ! point k at the design s is design_offset(k) + sum over i of
+     ! design_rate(k, i) s_i at every design, the one the manifold
+     ! states included, design_offset the points at design zero
+     real(dp), allocatable :: design_rate(:,:), design_offset(:)
      ! the degree of the lattice values on the segments between the
      ! points, nodes(points(n), degree): one, the points themselves
      integer               :: degree = 1
@@ -304,10 +304,10 @@ module operation_manifold
      ! The points, the product of the instants and the cells
      type(product_graph)   :: graph
      ! Where the instants are functions of the design, affine in it:
-     ! instant(k) = instant_origin(k) + sum over i of
-     ! instant_design_rate(k, i) (s_i - design_origin(i)), s the
+     ! instant(k) = instant_design_offset(k) + sum over i of
+     ! instant_design_rate(k, i) s_i, s the
      ! design the expansion states (instants_at_design)
-     real(dp), allocatable :: instant_design_rate(:,:), instant_origin(:), design_origin(:)
+     real(dp), allocatable :: instant_design_rate(:,:), instant_design_offset(:)
      ! The points that discretize the region of an interval, where
      ! points discretize it, of the degree of their nodes
      type(points), allocatable :: spaced
@@ -429,10 +429,10 @@ contains
   ! ascend, stop the program
   !===================================================================!
 
-  function create_points_at(position, design_rate) result(this)
+  function create_points_at(position, design_rate, design_offset) result(this)
 
     real(dp), intent(in)           :: position(:)
-    real(dp), intent(in), optional :: design_rate(:,:)
+    real(dp), intent(in), optional :: design_rate(:,:), design_offset(:)
     type(points)                   :: this
 
     integer            :: k
@@ -451,11 +451,15 @@ contains
     end do
     this % n        = size(position)
     this % position = position
+    if (present(design_rate) .neqv. present(design_offset)) then
+       error stop 'operation_manifold: points that follow the design name their offset and their rate'
+    end if
     if (present(design_rate)) then
-       if (size(design_rate, 1) /= size(position)) then
-          error stop 'operation_manifold: points that follow the design name the rate of each point'
+       if (size(design_rate, 1) /= size(position) .or. size(design_offset) /= size(position)) then
+          error stop 'operation_manifold: points that follow the design name the offset and the rate of each point'
        end if
-       this % design_rate = design_rate
+       this % design_rate   = design_rate
+       this % design_offset = design_offset
     end if
 
   end function create_points_at
@@ -1642,9 +1646,17 @@ contains
           if (allocated(design % instants)) then
              error stop 'operation_manifold: instants that follow the design move along the expansion by their rate'
           end if
-          image % instant_design_rate = time % design_rate
-          image % instant_origin      = image % instant
-          image % design_origin       = image % expansion % at
+          ! the instants at the design stated by the same sum that places
+          ! them at every other design, so that a march begun at a design
+          ! and one moved to it place the same instants
+          if (time % design_offset(1) /= image % instant(1) .or. time % design_offset(time % n) /= image % instant(time % n)) then
+             error stop 'operation_manifold: the offset of the instants that follow the design keeps the ends of the &
+                  &interval'
+          end if
+          image % instant_design_rate   = time % design_rate
+          image % instant_design_offset = time % design_offset
+          image % instant = instants_at(image % instant_design_offset, image % instant_design_rate, &
+               & image % expansion % values())
           if (design % order > 0) image % expansion % instants = matmul(time % design_rate, image % expansion % along)
        end if
     end if
@@ -1896,32 +1908,44 @@ contains
 
   !===================================================================!
   ! Places the instants at the design the expansion states, where they
-  ! are functions of it; otherwise leaves them. A design at which a
-  ! step is not positive stops the program, naming the step.
-  !
-  !      t_k = t_k0 + sum over i of (dt_k/ds_i) (s_i - s_i0)
+  ! are functions of it (instants_at); otherwise leaves them
   !===================================================================!
 
   subroutine instants_at_design(this)
 
     class(discrete_manifold), intent(inout) :: this
 
-    real(dp), allocatable :: t(:)
-    integer               :: k
-    character(len=300)    :: message
-
     if (.not. allocated(this % instant_design_rate)) return
-    t = this % instant_origin + matmul(this % instant_design_rate, this % expansion % values() - this % design_origin)
+    call this % set_instants(instants_at(this % instant_design_offset, this % instant_design_rate, &
+         & this % expansion % values()))
+
+  end subroutine instants_at_design
+
+  !===================================================================!
+  ! Returns the instants at the design s from their offset and rate,
+  ! the ends fixed and every step positive, else the program stops
+  ! naming the step
+  !
+  !      t_k = offset_k + sum over i of rate(k, i) s_i
+  !===================================================================!
+
+  function instants_at(offset, rate, s) result(t)
+
+    real(dp), intent(in)  :: offset(:), rate(:,:), s(:)
+    real(dp), allocatable :: t(:)
+
+    integer            :: k
+    character(len=300) :: message
+
+    t = offset + matmul(rate, s)
     do k = 2, size(t)
        if (t(k) > t(k - 1)) cycle
        write(message, '(a, i0, a, es24.16, a, es24.16, a, *(es24.16))') 'operation_manifold: at the design the &
-            &instants follow, step ', k, ' is not positive: from ', t(k - 1), ' to ', t(k), '; the design ', &
-            & this % expansion % values()
+            &instants follow, step ', k, ' is not positive: from ', t(k - 1), ' to ', t(k), '; the design ', s
        error stop trim(message)
     end do
-    call this % set_instants(t)
 
-  end subroutine instants_at_design
+  end function instants_at
 
   !===================================================================!
   ! Forms the points, the product of the instants, a chain, and the

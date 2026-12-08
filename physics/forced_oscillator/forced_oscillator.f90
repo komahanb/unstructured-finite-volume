@@ -45,7 +45,7 @@ program forced_oscillator
   implicit none
 
   real(dp), parameter :: T_final = 6.0_dp, w_0 = 2.5_dp, pi = 3.141592653589793_dp
-  character(len=16)   :: mode
+  character(len=24)   :: mode
 
   call set_verbosity(0)
   mode = 'instants'
@@ -69,8 +69,12 @@ program forced_oscillator
      call order_of('forced', .true.)
   case ('pendulum')
      call pendulum_order()
+  case ('pendulum_levels')
+     call pendulum_levels_order(.true.)
+  case ('pendulum_index_one')
+     call pendulum_levels_order(.false.)
   case default
-     error stop 'forced_oscillator: the mode is partial, instants, adaptive, order or pendulum'
+     error stop 'forced_oscillator: the mode is partial, instants, adaptive, order, pendulum, pendulum_levels or pendulum_index_one'
   end select
 
 contains
@@ -424,6 +428,110 @@ contains
     end do
 
   end subroutine pendulum_order
+
+  !-------------------------------------------------------------------!
+  ! The same pendulum stated as the mechanism states a body's norm: in
+  ! the first order, positions q, velocities v and accelerations a, the
+  ! condition c = q.q - 1 at its three levels, D^2 c, c and Dc, each
+  ! with a multiplier of its own, lambda, mu and nu, whose reactions
+  ! G^T lambda, G^T mu, G^T nu with G = 2 q enter the motion, the
+  ! kinematics and the rates,
+  !
+  !      q' - v + G^T mu = 0,  v' - a + G^T nu = 0,  a + G^T lambda + g e_y = 0,
+  !      D^2 c = 2 (v.v + q.a) = 0,  c = 0,  Dc = 2 q.v = 0,
+  !
+  ! from rest at one radian with mu and nu zero; G = int y^2 dt. With
+  ! all_levels false, D^2 c alone with lambda, the law of index one
+  !-------------------------------------------------------------------!
+
+  subroutine pendulum_levels_order(all_levels)
+
+    logical, intent(in) :: all_levels
+
+    type(continuous_manifold)   :: manifold
+    type(continuous_lagrangian) :: L
+    type(continuous_field)      :: t, g, x, y, vx, vy, ax, ay, lambda, mu, nu, G_field, rest
+    type(continuous_field)      :: lambda_kinematics, lambda_rates, lambda_motion, lambda_levels, lambda_ic, lambda_s
+    type(continuous_residual)   :: kinematics, rates, motion, levels, r_ic, r_s
+    type(discrete_manifold)     :: manifold_bar
+    type(discrete_lagrangian)   :: L_bar
+    type(discrete_minimizer)    :: M_bar
+    type(discrete_field)        :: estimate, solution, G_bar
+    type(continuous_field)      :: c
+    character(len=24)           :: label
+    real(dp), allocatable       :: times(:)
+    real(dp) :: values(0:5)
+    integer  :: j, m, k
+
+    manifold = continuous_manifold(time=interval(0.0_dp, T_final), design=[parameter('g', 1.0_dp)])
+    t        = manifold % coordinate('t')
+    g        = manifold % coordinate('g')
+    x        = manifold % unknown('x', [t, g])
+    y        = manifold % unknown('y', [t, g])
+    vx       = manifold % unknown('vx', [t, g])
+    vy       = manifold % unknown('vy', [t, g])
+    ax       = manifold % unknown('ax', [t, g])
+    ay       = manifold % unknown('ay', [t, g])
+    lambda   = manifold % unknown('lambda', [t, g])
+    if (all_levels) then
+       mu    = manifold % unknown('mu', [t, g])
+       nu    = manifold % unknown('nu', [t, g])
+       label = 'pendulum, levels: '
+    else
+       mu    = 0.0_dp * x
+       nu    = 0.0_dp * x
+       label = 'pendulum, index one: '
+    end if
+    r_s      = continuous_residual(manifold % design(), [g - 1.0_dp])
+    lambda_s = r_s % multiplier('lambda_s')
+    kinematics = continuous_residual(manifold, [x % derivative([t]) - vx + 2.0_dp * x * mu, &
+         &                                      y % derivative([t]) - vy + 2.0_dp * y * mu])
+    rates      = continuous_residual(manifold, [vx % derivative([t]) - ax + 2.0_dp * x * nu, &
+         &                                      vy % derivative([t]) - ay + 2.0_dp * y * nu])
+    motion     = continuous_residual(manifold, [ax + 2.0_dp * x * lambda, ay + 2.0_dp * y * lambda + g])
+    c          = x * x + y * y - 1.0_dp
+    if (all_levels) then
+       levels  = continuous_residual(manifold, [2.0_dp * (vx * vx + vy * vy + x * ax + y * ay), c, &
+            &                                   2.0_dp * (x * vx + y * vy)])
+       r_ic    = continuous_residual(manifold % boundary(t, 0.0_dp), [x - sin(1.0_dp), y + cos(1.0_dp), vx, vy, mu, nu])
+    else
+       levels  = continuous_residual(manifold, [2.0_dp * (vx * vx + vy * vy + x * ax + y * ay)])
+       r_ic    = continuous_residual(manifold % boundary(t, 0.0_dp), [x - sin(1.0_dp), y + cos(1.0_dp), vx, vy])
+    end if
+    G_field           = integral(y * y, over=manifold % time())
+    lambda_kinematics = kinematics % multiplier('lambda_kinematics', [t, g])
+    lambda_rates      = rates % multiplier('lambda_rates', [t, g])
+    lambda_motion     = motion % multiplier('lambda_motion', [t, g])
+    lambda_levels     = levels % multiplier('lambda_levels', [t, g])
+    lambda_ic         = r_ic % multiplier('lambda_ic', [g])
+    L = G_field + lambda_kinematics * kinematics + lambda_rates * rates + lambda_motion * motion &
+         & + lambda_levels * levels + lambda_ic * r_ic + lambda_s * r_s
+    do j = 0, 5
+       m = 12 * 2**j
+       times = [(T_final * real(k, dp) / real(m, dp), k = 0, m)]
+       manifold_bar = manifold % discretize(time=points(times), design=expansion(order=0))
+       L_bar    = L % discretize(manifold_bar, time=families_of('dirk', size(times)))
+       if (all_levels) then
+          rest  = continuous_field(manifold, [sin(1.0_dp), -cos(1.0_dp), 0.0_dp, 0.0_dp, 0.0_dp, -1.0_dp, &
+               &                              0.5_dp * cos(1.0_dp), 0.0_dp, 0.0_dp])
+       else
+          rest  = continuous_field(manifold, [sin(1.0_dp), -cos(1.0_dp), 0.0_dp, 0.0_dp, 0.0_dp, -1.0_dp, &
+               &                              0.5_dp * cos(1.0_dp)])
+       end if
+       estimate = rest % discretize(manifold_bar)
+       M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-14_dp))
+       call L_bar % minimize(estimate, solution, by=M_bar)
+       G_bar     = G_field % at(solution)
+       values(j) = G_bar % value(1, 1)
+       if (j < 2) then
+          print '(a, i6, es24.16)', trim(label), size(times), values(j)
+       else
+          print '(a, i6, es24.16, es12.4, f8.3)', trim(label), size(times), values(j), values(j - 1) - values(j), &
+               & log(abs((values(j - 2) - values(j - 1)) / (values(j - 1) - values(j)))) / log(2.0_dp)
+       end if
+    end do
+
+  end subroutine pendulum_levels_order
 
   !-------------------------------------------------------------------!
   ! The exact objective, by the composite Gauss-Legendre rule of five

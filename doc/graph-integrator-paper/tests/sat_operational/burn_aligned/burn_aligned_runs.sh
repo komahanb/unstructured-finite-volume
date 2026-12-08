@@ -7,6 +7,7 @@
 #   optima      C.9 the derivatives at each optimum, C.10 the references at each optimum
 #   coast       C.8 the coast-only flight, no thrust, on the counts of D times 2^j
 #   coast_rigid C.8 the coast-only flight without the reaction wheels
+#   index_one   C.8 again, each body's norm by D^2 c alone (norm_law=acceleration), the burn and both coasts
 #   timing      D.11 the cost of one forward and one adjoint solve, one process at a time
 # The marches: D, DIRK(4) on the windows of burn_windows, whose middle three end at the burn's start and stop;
 # B, a DIRK(4) start, then the BDF(4)/BDF(5) blend, on windows of about 5 s throughout. The counts are those at
@@ -83,6 +84,16 @@ coast_rigid)
   z00=$(python3 -c "import json;z=json.loads('$z0')[0];print(json.dumps([[1e-15,z[1],z[2]]]))")
   for j in 0 1 2 3 4; do
     jobs+=("burn_aligned/runs/coast_rigid_j${j}_D|$z00|$(windows dirk 60 80 79 80 60 $((2**j)))|sensitivity|work|reaction_wheels=no")
+  done ;;
+index_one)
+  # C.8 with each body's norm by its law of index one, D^2 c alone (norm_law=acceleration), into runs_index_one/:
+  # the baseline burn on D times 2^j, the coast-only flight, and the coast-only flight without the reaction wheels
+  z00=$(python3 -c "import json;z=json.loads('$z0')[0];print(json.dumps([[1e-15,z[1],z[2]]]))")
+  for j in 0 1 2 3 4; do
+    w=$(windows dirk 60 80 79 80 60 $((2**j)))
+    jobs+=("burn_aligned/runs_index_one/converge_j${j}_D|$z0|$w|sensitivity|work|norm_law=acceleration")
+    jobs+=("burn_aligned/runs_index_one/coast_j${j}_D|$z00|$w|sensitivity|work|norm_law=acceleration")
+    jobs+=("burn_aligned/runs_index_one/coast_rigid_j${j}_D|$z00|$w|sensitivity|work|norm_law=acceleration reaction_wheels=no")
   done ;;
 timing)
   # D.11 the cost of one forward and one adjoint solve: the burn's study, one design iterate, one process at a

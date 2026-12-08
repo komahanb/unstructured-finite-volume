@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)
 MD5 = '95c290b99b4fe89c2e5c587b2e3b9714'          # satellite_dynamics_burn_aligned_24ec0d9
 MD5_FOLLOWUP2 = '7a1f7db4b1757b7c7b77420bc4dd6871'
+MD5_INDEX_ONE = 'a3383f54568eec90487269a73d5f19a8'  # satellite_dynamics_norm_law: library d46712f, efa9ea6
 FLOAT = r'[-+]?\d+\.\d+(?:[eE][-+]?\d+)?'
 T_ORBIT = 5997.788
 F_MAX = 0.005
@@ -125,11 +126,18 @@ write('c8_convergence.csv', ['j', 'count_factor', 'instants', 'stage_solves', 'W
 # 1.2e-6 N m), on D, on the coast-only flight (a thrust of 1e-15 N) and on the coast-only flight without the
 # reaction wheels, one rigid body
 rows = []
-for flight, prefix in [('D, the baseline burn', None), ('coast only', 'coast'), ('coast only, no reaction wheels', 'coast_rigid')]:
-    rs = runs if prefix is None else [f'runs/{prefix}_j{j}_D' for j in range(5)]
+flights = [('D, the baseline burn', None, 'converge'), ('coast only', 'coast', 'coast'),
+           ('coast only, no reaction wheels', 'coast_rigid', 'coast_rigid')]
+cases = [(law, flight, runs if prefix is None else [f'runs/{prefix}_j{j}_D' for j in range(5)], MD5)
+         for law in ['levels'] for flight, prefix, _ in flights]
+if os.path.isdir('runs_index_one'):
+    cases += [('acceleration', flight, [f'runs_index_one/{name}_j{j}_D' for j in range(5)], MD5_INDEX_ONE)
+              for flight, _, name in flights]
+for law, flight, rs, md5 in cases:
     terms = []
     for r in rs:
-        checked(r)
+        checked(r, md5)
+        assert setup(r).get('norm_law', 'levels') == law, r
         log = text(r)
         th, rest = [float(x) for x in re.search(r'march: the work of the thrust\s+(\S+) J, of the rest of the supply '
                                                 r'\(drag, torquers, motors\)\s+(\S+) J', log).groups()]
@@ -138,9 +146,9 @@ for flight, prefix in [('D, the baseline burn', None), ('coast only', 'coast'), 
         v = [t[k] for t in terms]
         d8 = [v[j] - v[j + 1] for j in range(4)]
         for j in range(5):
-            rows.append([flight, term, j, f'{v[j]:.12e}', f'{d8[j]:.4e}' if j < 4 else '',
+            rows.append([law, flight, term, j, f'{v[j]:.12e}', f'{d8[j]:.4e}' if j < 4 else '',
                          f'{math.log2(abs(d8[j - 1] / d8[j])):.3f}' if 1 <= j <= 3 else '', rs[j]])
-write('c8_convergence_by_term.csv', ['flight', 'term', 'j', 'value_J', 'W_j_minus_W_j+1_J',
+write('c8_convergence_by_term.csv', ['norm_law', 'flight', 'term', 'j', 'value_J', 'W_j_minus_W_j+1_J',
                                      'observed_order_log2(d_j-1/d_j)', 'run'], rows)
 
 

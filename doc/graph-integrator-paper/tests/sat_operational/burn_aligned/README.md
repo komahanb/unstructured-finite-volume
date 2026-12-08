@@ -177,3 +177,36 @@ law alone converges at order 4 or better, and the three forms tend to the same l
 
 The forced oscillator's binary for `order.log` and `pendulum.log` is described in
 `forced_oscillator/binary_md5_order.txt`.
+
+## C.8 with each body's norm by its law of index one
+
+Commit efa9ea6 adds `norm_law` to the mechanism. `levels` is the default and the law before: D^2 c, c and Dc,
+each with a multiplier. `acceleration` is D^2 c alone with its multiplier, the law of index one. The runs are
+in `runs_index_one/`, made by `burn_aligned_runs.sh index_one`, on binary
+`../sat_operational_full_logs/bin/satellite_dynamics_norm_law` (md5 a3383f54568eec90487269a73d5f19a8,
+library d46712f). Their rows in `c8_convergence_by_term.csv` have `norm_law = acceleration`.
+
+**The index-one law does not converge on the satellite.** As the counts double, the thrust work moves by
+1.2e-3, 4.2e-3, 3.0e-2 and 5.7e-2 J, away from the limit of the levels form. On the pendulum the same law
+reached order 4 or better.
+
+**The cause is drift-off.** Nothing restores c, so any error in the law D^2 c = 0 is integrated twice over
+the orbit. The program's record march (600 uniform steps) ends with |q|^2 = 0.99956 under `acceleration`,
+against 1.00000 under `levels`. The error that drives it is Newton's. On the rigid coast at j1 (the
+`tolerance_*` runs):
+
+| Newton's tolerance | Drag work, acceleration | Drag work, levels |
+|---|---|---|
+| 1e-12 | -7793.3316 J | -7796.12016 J |
+| 1e-13 | -7796.0106 J | |
+| 1e-14 | -7796.0862 J | -7796.11986 J |
+| 1e-15 | -7796.0851 J | |
+
+The tolerance is balanced over the whole block, so the orbital rows dominate it. The residual left in the
+attitude's D^2 c row is then large compared with the norm, and over thousands of steps its double integral
+outgrows the truncation error. The more steps, the larger it grows. In the levels form c is itself a row at
+every moment, so the same tolerance moves the work by only 3e-4 J. On the pendulum, with unit scales, at
+most 385 steps and t = 6, the floor never showed.
+
+So neither law gives the satellite order 4 under DIRK(4). The three levels hold c and lose order at the
+stages. D^2 c alone keeps the order of each step but loses c over the orbit.

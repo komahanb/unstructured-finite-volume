@@ -1,0 +1,6 @@
+command: satellite_dynamics setup.txt
+overrides: study=sensitivity burn=[[1e-15, 2797.3181377222, 396.4744290809]] march_placement=burn burn_windows=[["dirk", 4, 120, "time", 2395.6], ["dirk", 4, 160, "start", 0], ["dirk", 4, 158, "stop", 0], ["dirk", 4, 160, "time", 3595.6], ["dirk", 4, 120, "time", 5997.788]] sensitivity_of=work newton_tolerance=1e-14 norm_law=acceleration reaction_wheels=no
+commit: d4cca3cc75f0b490c28af28fa4ec9928556e1331 (working tree of satellite_dynamics.f90 modified: 1)
+binary: /home/komahan/git/unstructured-finite-volume/doc/graph-integrator-paper/tests/sat_operational_full_logs/bin/satellite_dynamics_norm_law md5 a3383f54568eec90487269a73d5f19a8 built 2026-12-08T14:52:34-05:00
+machine: vaigai Linux 5.15.0-204-generic 4 cores
+date: 2026-12-08T14:53:46-05:00

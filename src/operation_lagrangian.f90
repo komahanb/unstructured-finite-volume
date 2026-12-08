@@ -6921,7 +6921,7 @@ contains
        if (this % with_chain) then
           call this % block_extent(b, first, last, depth)
           met = .false.
-          if (.not. reversed .and. .not. this % continues_history(first, depth)) then
+          if (.not. reversed .and. .not. this % continues_history(this % schemes % scheme(b), first, depth)) then
              call this % completed_estimate(this % schemes % scheme(b), first, last, depth, state % rows_along, &
                   & origin, state % tuple(:, :, :, 0), state % stages(:, :, :, :, 0), completed, met)
           end if
@@ -6930,7 +6930,7 @@ contains
                & state % tuple(:, :, :, 0), state % stages(:, :, :, :, 0), reversed, blk, loads=state % loads(b), &
                & given_stages=state % stages_given)
           if (met) blk % q = completed
-          if (this % continues_history(first, depth) .and. .not. reversed) then
+          if (this % continues_history(this % schemes % scheme(b), first, depth) .and. .not. reversed) then
              stride    = this % rule % num_components()
              predicted = state % tuple(:, :, first + depth - 1, 0)
              oldest    = max(first, first + depth - 3, 2)
@@ -11788,16 +11788,17 @@ contains
     ! moment after the history starts from the tuple of the last
     ! instant of the history, extrapolated to the block's last instant
     ! by the start stated (extrapolated), through the instants of the
-    ! history after the first (continues_history)
+    ! history after the first, where the block's family wrote them
+    ! (continues_history)
     met = .false.
-    if (.not. this % continues_history(first, depth)) then
+    if (.not. this % continues_history(scheme, first, depth)) then
        call this % completed_estimate(scheme, first, last, depth, rows_along, lb, tuple(:, :, :, 0), &
             & stages(:, :, :, :, 0), completed, met, by=by)
     end if
     call this % block_rows(scheme, first, last, depth, rows_along, lb, tuple(:, :, :, 0), stages(:, :, :, :, 0), &
          & .false., blk, given_stages=given_stages)
     if (met) blk % q = completed
-    if (this % continues_history(first, depth)) then
+    if (this % continues_history(scheme, first, depth)) then
        associate (stride => this % rule % num_components())
          predicted = tuple(:, :, first + depth - 1, 0)
          oldest    = max(first, first + depth - 3, 2)
@@ -15203,16 +15204,34 @@ contains
   ! start took 56 Newton steps at a factor of 1/64, its first step of
   ! 3.3e3 against a residual of 20; from the estimate 5 full steps.
   !
-  !      history          start
-  !      none             the estimate
-  !      instant 1        the estimate
-  !      1 .. k, k > 1    instants 2 .. k, extrapolated
+  ! A history written by another family starts the block from the
+  ! estimate too. The multipliers that correct a mechanism's rates to
+  ! its conditions on velocities and accelerations take up the error
+  ! of the family in those rates, so that their values are its own:
+  ! the rotor's norm_nu of a body was 1078 at the last instant of
+  ! bdf(2) and -3718 at the next instant under dirk(2). Begun from the
+  ! copy of bdf(2), the first step of dirk(2) took 22 to 39 Newton
+  ! steps in the three maneuvers of the rotor and 168 in hover, its
+  ! first step 1.8e5 along that multiplier against a residual of zero
+  ! there; from the estimate 10 to 13, its functionals the same to ten
+  ! digits.
+  !
+  !      history                          start
+  !      none                             the estimate
+  !      instant 1                        the estimate
+  !      1 .. k, k > 1, another family    the estimate
+  !      1 .. k, k > 1, the same family   instants 2 .. k, extrapolated
   !===================================================================!
 
-  logical function continues_history(this, first, depth)
+  logical function continues_history(this, scheme, first, depth)
+
     class(discretization), intent(in) :: this
+    type(family)         , intent(in) :: scheme
     integer              , intent(in) :: first, depth
+
     continues_history = this % continued .and. depth > 0 .and. first + depth - 1 > 1
+    if (continues_history) continues_history = this % schemes % family_at(first + depth - 1) == scheme
+
   end function continues_history
 
   subroutine extrapolated(this, history, times, at, tuple)

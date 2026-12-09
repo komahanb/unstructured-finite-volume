@@ -26,11 +26,13 @@ with the counts (60, 80, 79, 80, 60) times 2^j, j = 0..4; `rotation_collect.py k
 
 ## Newton's tolerance
 
-The balanced stop |F| <= tol (|F_0| + || |J| |x| + |rhs| ||) sums the orbit's rows and the attitude's rows in one
-norm. The orbit's terms are of the order of m g |r|, the attitude's of J omega^2, many orders smaller, so at
-tol = 1e-14 the attitude's rows end unresolved, and the homogeneous march's works at j = 3 move with the tolerance:
+W_rest below is the log's work of the rest of the supply, the drag, the torquers and the motors together.
 
-| tol | drag work at j = 3 (J) | largest norm multiplier |
+The balanced stop |F| <= tol (|F_0| + || |J| |x| + |rhs| ||) measures every row against one scale, and the scale
+holds the orbit's terms, |x| about 6.7e6 m in the position. At tol = 1e-14 the attitude's rows end unresolved, and
+the homogeneous march's works at j = 3 move with the tolerance:
+
+| tol | W_rest at j = 3 (J) | largest norm multiplier |
 |---|---|---|
 | 1e-13 | -7795.905394 | 7.3e-6 |
 | 1e-14 | -7796.118668 | 7.3e-6 |
@@ -41,13 +43,14 @@ tol = 1e-14 the attitude's rows end unresolved, and the homogeneous march's work
 | 1e-22 | -7796.093360513 | |
 
 Below the rounding of the residual Newton ends at its floor (operation_newton's stop at rounding), the attitude's
-rows resolved to their own digits, at no added cost (329 s at j = 4 against 330 s under `levels`). This is where
-measuring the attitude's rows on the scale of the orbit's, a length through the radius of gyration, would let a
-balanced tolerance resolve both. The order does not need it.
+rows resolved to their own digits, at no added cost (329 s at j = 4 against 330 s under `levels`). A balanced stop
+that measures the attitude's rows on their own scale would make the tiny tolerance unnecessary. It is not tested
+here. The body's kinematic rows already carry the weight 4 tr(J) / 3, of the form m k^2, and that does not close a gap
+set by the orbit's 6.7e6 m.
 
 ## Gate 1: the coast without the wheels (one rigid body, no joint), tol = 1e-20
 
-Drag work, its change from the count before and the observed order:
+W_rest and the observed order:
 
 | j | levels (J) | order | homogeneous (J) | order | largest abs(abs(q)^2 - 1) |
 |---|---|---|---|---|---|
@@ -59,7 +62,10 @@ Drag work, its change from the count before and the observed order:
 
 The norm multiplier under `levels` is 4.06e-3 at every count. Under `homogeneous` it is 1e-14, at rounding.
 
-## Gate 2: the coast with the reaction wheels (four bodies, three revolute joints at their three levels), tol = 1e-20
+## Gate 2: the coast with the reaction wheels as the paper states them, tol = 1e-20
+
+`bodies = one`: one rigid body, each wheel's mass and moments among the spacecraft's and each wheel's angular
+momentum, known from its motor's pulse, a load on it. No joint enters the march.
 
 | observable | levels: orders | homogeneous: orders |
 |---|---|---|
@@ -67,7 +73,7 @@ The norm multiplier under `levels` is 4.06e-3 at every count. Under `homogeneous
 | the torquers' work, int M_C . omega dt | 2.00, 2.00, 2.00 | 4.22, 3.86, 4.12 |
 | E(T) | 5.01, 5.08, 6.03 | 5.00, 5.00, 4.88 |
 
-The wheels' joints, stated at three levels, do not cap the order of these works: the norm was the only law that did. The energy's
+The norm was the only law of this march that capped the order. The energy's
 closure E(T) - E(0) - W at j = 4 is -1.2e-5 J under `levels` and -6.9e-4 J under `homogeneous`. With each work's
 remaining error extrapolated, both limits lie between -6e-4 and -8e-4 J, 5e-14 of |E| = 1.7e10 J.
 
@@ -76,13 +82,39 @@ remaining error extrapolated, both limits lie between -6e-4 and -8e-4 J, 5e-14 o
 Equal. The rigid coast takes 22.3, 43.0, 84.0, 171.0 and 329.1 s under `homogeneous` against 23.0, 41.9, 82.6,
 160.8 and 329.9 s under `levels`, at j = 0..4.
 
-## The baseline burn with the wheels, tol = 1e-20
+## Gate 3: the coast with each wheel a rigid body on a revolute joint to the bus, tol = 1e-20
+
+`bodies = parts`: four bodies, three revolute joints, each joint's conditions at their three levels.
+
+| observable | levels: orders | homogeneous: orders |
+|---|---|---|
+| W_nc | 0.36, 1.54, 1.92 | 3.95, 4.23, 4.48 |
+| the torquers' work, int M_C . omega dt | 2.00, 2.00, 2.00 | 2.47, 2.11, 2.09 |
+| the bus's largest abs(abs(q)^2 - 1) | 1e-13 (kept by c) | 2.0e-6, 5.1e-7, 1.3e-7, 3.3e-8, 7.9e-9 |
+
+W_nc keeps order four. The torquers' work, which reads the wheels' reaction on the bus, falls to order two, and the
+bus's gauge drifts at order two: the joints' conditions at three levels reduce the order as the norm's did, and the
+homogeneous chart removes only the norm's. A wheel placed on the bus by its spin angle about its axis, with no joint
+conditions, would remove the joints'. The jointed march costs about nine times the march of `bodies = one` (2756 s
+against 356 s at j = 4).
+
+## The baseline burn with the wheels as the paper states them (bodies = one), tol = 1e-20
 
 | work | levels: j = 4 (J) | orders | homogeneous: j = 4 (J) | orders |
 |---|---|---|---|---|
 | W_nc | -21.823720394 | -0.12, 1.57, 1.91 | -21.823177939 | 3.92, 4.11, 3.97 |
 | the thrust's work | 7777.902222741 | 2.15, 2.04, 2.01 | 7777.902248489 | 4.01, 4.01, 4.00 |
-| the drag's work | -7799.725943135 | 0.40, 1.54, 1.91 | -7799.725426428 | 3.92, 4.11, 3.97 |
+| W_rest | -7799.725943135 | 0.40, 1.54, 1.91 | -7799.725426428 | 3.92, 4.11, 3.97 |
+
+The adjoint's derivatives of W_nc (the log's reverse sweep, `work_reverse`) at j = 4 and their orders:
+
+| derivative | levels: j = 4 | orders | homogeneous: j = 4 | orders |
+|---|---|---|---|---|
+| dW/dF (J/N) | 1555584.039201 | 2.15, 2.04, 2.01 | 1555584.044350 | 4.01, 3.98, 4.01 |
+| dW/dt_s (J/s) | 0.07492588616 | 3.16, 4.19, 8.46 | 0.07492583261 | 3.71, 3.85, 5.92 |
+| dW/dL (J/s) | 19.64829847567 | 3.17, 4.06, 5.61 | 19.64829850446 | 3.71, 3.85, 5.92 |
+
+The two laws agree at j = 4 to 3e-9 (dW/dF), 7e-7 (dW/dt_s) and 1.5e-9 (dW/dL) relative.
 
 The error of W_nc against the homogeneous march's Richardson limit, -21.823180 J:
 

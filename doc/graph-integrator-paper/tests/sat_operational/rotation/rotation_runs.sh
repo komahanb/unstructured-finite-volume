@@ -8,6 +8,8 @@
 #           (default 1e-14)
 #   burn    the baseline burn with the wheels, j = 0..4, levels and homogeneous, at TOL (default 1e-14)
 #   tol     the rigid coast at j = 3 under homogeneous at Newton's tolerances 1e-13 and 1e-15
+#   parts   the coast with each wheel a rigid body on a revolute joint to the bus (bodies=parts), j = 0..4, levels
+#           and homogeneous, at TOL (default 1e-20)
 #   tight   gate1 at Newton's tolerance TOL (default 1e-20, below the rounding of the residual, so that Newton ends
 #           at its rounding floor and the attitude's rows are resolved to their own digits), and j = 3 at 1e-22
 set -u
@@ -47,6 +49,11 @@ tol)
   for tol in 1e-13 1e-15; do
     jobs+=("rotation/runs/rigid_homogeneous_j3_tol$tol|$z00|$(windows 8)|newton_tolerance=$tol norm_law=homogeneous reaction_wheels=no")
   done ;;
+parts)
+  T=${TOL:-1e-20}
+  for law in levels homogeneous; do for j in 0 1 2 3 4; do
+    jobs+=("rotation/runs/parts_${law}_j${j}_tol$T|$z00|$(windows $((2**j)))|newton_tolerance=$T norm_law=$law bodies=parts")
+  done; done ;;
 tight)
   T=${TOL:-1e-20}
   for law in levels homogeneous; do for j in 0 1 2 3 4; do

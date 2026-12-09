@@ -1,7 +1,7 @@
 """The observed order of the spacecraft's march under each law of a body's norm (rotation_runs.sh).
 
 rotation_collect.py SERIES...: for each series, a prefix of runs/<prefix>_j<j>[_tol<T>] for j = 0..4, prints and
-writes orders_<series>.csv: each count's drag work (the rest of the supply), W_nc and the thrust work, the change
+writes orders_<series>.csv: each count's work of the rest of the supply (drag, torquers, motors), W_nc and the thrust work, the change
 from the count before, the observed order log2(|d_(j-1)| / |d_j|), the largest |q|^2 - 1 of the bus and the largest
 reaction of its norm, and the run's time. A series is named as law[:tol], e.g. homogeneous:1e-20.
 """
@@ -45,7 +45,7 @@ for series in sys.argv[1:]:
     name = f'orders_{kind}_{law}' + (f'_tol{tol}' if tol else '') + '.csv'
     with open(name, 'w', newline='') as f:
         w = csv.writer(f)
-        w.writerow(['j', 'drag_work_J', 'W_nc_J', 'thrust_work_J', 'change_from_j_minus_1_J', 'observed_order',
+        w.writerow(['j', 'rest_of_supply_work_J', 'W_nc_J', 'thrust_work_J', 'change_from_j_minus_1_J', 'observed_order',
                     'largest_q2_minus_1', 'largest_norm_reaction', 'seconds', 'run'])
         w.writerows(rows)
     print('==', name)

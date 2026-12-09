@@ -60,6 +60,7 @@ module operation_family
   public :: slope_at_zero, integral_over_step
   public :: adams, bdf, dirk, chain, refinement
   public :: blend, DISSIPATION, DISPERSION
+  public :: FAMILY_NAMES
   public :: START_BY_DIRK, START_BY_LOWER_ORDERS
   public :: enrichment
 
@@ -89,6 +90,11 @@ module operation_family
 
   integer, parameter :: DISSIPATION = 1
   integer, parameter :: DISPERSION  = 2
+
+  ! The names a family is known by, as the choices of a setup read
+  ! them: a program offers every family the library states, and the
+  ! family of a name refuses only an order it has no rows for
+  character(len=*), parameter :: FAMILY_NAMES = 'dirk|bdf|bdf_blend|adams'
 
   ! The family named by its scheme, dirk, bdf, bdf_blend or adams, of
   ! an order
@@ -220,7 +226,12 @@ contains
   end function create
 
   !===================================================================!
-  ! Creates the Adams-Moulton family of an order
+  ! Creates the Adams-Moulton family of an order. Above order two its
+  ! sigma has a root outside the unit circle, of modulus 1.72 at order
+  ! three and 2.37 at order four, so that a component an algebraic law
+  ! fixes through the weighted derivatives (a multiplier in a
+  ! differential row, a joint, a norm) grows by that factor a step,
+  ! whereas a law stated in an algebraic row alone keeps the order
   !===================================================================!
 
   function adams_family(order) result(this)
@@ -1420,7 +1431,7 @@ contains
     case ('adams')
        this = adams(order)
     case default
-       error stop 'operation_family: a scheme is named dirk, bdf, bdf_blend or adams; scheme = ' // trim(scheme)
+       error stop 'operation_family: a scheme is named ' // FAMILY_NAMES // '; scheme = ' // trim(scheme)
     end select
 
   end function family_of_scheme

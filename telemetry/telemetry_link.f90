@@ -224,7 +224,8 @@ contains
   end subroutine declare_integer
 
   !===================================================================!
-  ! Declares an entry of words, one of choices
+  ! Declares an entry of words, one of choices, each given alone or
+  ! several joined by |, as the columns of a table give them
   !===================================================================!
 
   subroutine declare_choice(this, name, group, default, choices, meaning, applies)
@@ -235,12 +236,13 @@ contains
     character(len=*), intent(in), optional :: applies
 
     type(entry) :: e
-    integer     :: k
+    integer     :: k, n
 
     e = declared(name, group, meaning, KIND_CHOICE, applies)
-    allocate(e % choices(size(choices)))
+    allocate(e % choices(0))
     do k = 1, size(choices)
-       e % choices(k) = trim(adjustl(choices(k)))
+       e % choices = [character(len=32) :: e % choices, &
+            & (trim(adjustl(alternative(trim(choices(k)), n))), n = 1, num_alternatives(trim(choices(k))))]
     end do
     if (.not. any(e % choices == trim(default))) then
        error stop 'telemetry_link: the default of ' // name // ' is not one of its choices'

@@ -1,0 +1,540 @@
+tiers,scheme,instants,error_position,error_velocity,error_tension,abs_c_at_T,abs_Dc_at_T,largest_mu,largest_nu,failure
+2,dirk2,31,1.668171e-04,4.140762e-04,4.578365e-04,7.149e-05,1.446e-04,0.000e+00,0.000e+00,
+2,dirk2,61,4.021001e-05,1.027730e-04,1.122954e-04,1.858e-05,3.600e-05,0.000e+00,0.000e+00,
+2,dirk2,121,9.866247e-06,2.559995e-05,2.780219e-05,4.734e-06,8.984e-06,0.000e+00,0.000e+00,
+2,dirk2,241,2.443307e-06,6.388316e-06,6.916510e-06,1.194e-06,2.244e-06,0.000e+00,0.000e+00,
+2,dirk2,481,6.079213e-07,1.595619e-06,1.724868e-06,3.000e-07,5.609e-07,0.000e+00,0.000e+00,
+2,dirk2,961,1.516172e-07,3.987221e-07,4.306841e-07,7.517e-08,1.402e-07,0.000e+00,0.000e+00,
+2,dirk2,1921,3.785893e-08,9.965769e-08,1.076044e-07,1.881e-08,3.505e-08,0.000e+00,0.000e+00,
+2,dirk3,31,9.478723e-05,8.006817e-05,6.449774e-05,6.129e-05,8.740e-06,0.000e+00,0.000e+00,
+2,dirk3,61,1.213315e-05,9.566306e-06,8.062897e-06,8.566e-06,4.365e-07,0.000e+00,0.000e+00,
+2,dirk3,121,1.531394e-06,1.165818e-06,1.006244e-06,1.125e-06,1.348e-08,0.000e+00,0.000e+00,
+2,dirk3,241,1.922505e-07,1.437808e-07,1.256296e-07,1.438e-07,8.843e-10,0.000e+00,0.000e+00,
+2,dirk3,481,2.407997e-08,1.784864e-08,1.569274e-08,1.818e-08,2.711e-10,0.000e+00,0.000e+00,
+2,dirk3,961,3.012943e-09,2.223260e-09,1.960859e-09,2.285e-09,4.392e-11,0.000e+00,0.000e+00,
+2,dirk3,1921,3.767984e-10,2.774224e-10,2.450591e-10,2.864e-10,6.114e-12,0.000e+00,0.000e+00,
+2,dirk4,31,1.855332e-07,4.574795e-07,5.568821e-07,1.539e-08,1.469e-08,0.000e+00,0.000e+00,
+2,dirk4,61,9.717354e-09,2.862161e-08,3.404558e-08,2.994e-09,9.488e-10,0.000e+00,0.000e+00,
+2,dirk4,121,6.145986e-10,1.790210e-09,2.103750e-09,2.522e-10,6.150e-11,0.000e+00,0.000e+00,
+2,dirk4,241,3.864464e-11,1.119398e-10,1.307219e-10,1.782e-11,3.934e-12,0.000e+00,0.000e+00,
+2,dirk4,481,2.422396e-12,6.997153e-12,8.146372e-12,1.176e-12,2.494e-13,0.000e+00,0.000e+00,
+2,dirk4,961,1.485478e-13,4.413969e-13,5.050405e-13,7.605e-14,1.846e-14,0.000e+00,0.000e+00,
+2,dirk4,1921,1.421085e-14,2.395306e-14,3.386180e-14,9.992e-15,1.443e-15,0.000e+00,0.000e+00,
+2,trbdf2,31,2.169580e-04,5.678964e-04,5.426539e-04,1.317e-04,2.869e-04,0.000e+00,0.000e+00,
+2,trbdf2,61,5.145599e-05,1.434946e-04,1.345528e-04,2.930e-05,7.173e-05,0.000e+00,0.000e+00,
+2,trbdf2,121,1.251909e-05,3.606642e-05,3.350538e-05,6.875e-06,1.794e-05,0.000e+00,0.000e+00,
+2,trbdf2,241,3.086867e-06,9.040881e-06,8.360132e-06,1.663e-06,4.485e-06,0.000e+00,0.000e+00,
+2,trbdf2,481,7.663671e-07,2.263266e-06,2.088031e-06,4.088e-07,1.121e-06,0.000e+00,0.000e+00,
+2,trbdf2,961,1.909239e-07,5.661980e-07,5.217592e-07,1.013e-07,2.804e-07,0.000e+00,0.000e+00,
+2,trbdf2,1921,4.764754e-08,1.415972e-07,1.304088e-07,2.522e-08,7.009e-08,0.000e+00,0.000e+00,
+2,esdirk3,31,1.405944e-04,8.321490e-05,8.193888e-05,1.460e-04,8.252e-06,0.000e+00,0.000e+00,
+2,esdirk3,61,1.733586e-05,1.118133e-05,9.767846e-06,1.772e-05,6.073e-07,0.000e+00,0.000e+00,
+2,esdirk3,121,2.150730e-06,1.445949e-06,1.191497e-06,2.179e-06,4.896e-08,0.000e+00,0.000e+00,
+2,esdirk3,241,2.677859e-07,1.837435e-07,1.471001e-07,2.701e-07,4.426e-09,0.000e+00,0.000e+00,
+2,esdirk3,481,3.340609e-08,2.315481e-08,1.827289e-08,3.361e-08,4.472e-10,0.000e+00,0.000e+00,
+2,esdirk3,961,4.171527e-09,2.906013e-09,2.276952e-09,4.191e-09,4.927e-11,0.000e+00,0.000e+00,
+2,esdirk3,1921,5.211755e-10,3.639789e-10,2.841715e-10,5.233e-10,5.743e-12,0.000e+00,0.000e+00,
+2,esdirk4,31,1.415023e-07,2.051256e-07,4.510962e-08,1.754e-07,1.798e-07,0.000e+00,0.000e+00,
+2,esdirk4,61,1.180451e-08,1.371807e-08,2.177035e-09,1.265e-08,1.172e-08,0.000e+00,0.000e+00,
+2,esdirk4,121,8.196948e-10,8.806551e-10,1.135718e-10,8.345e-10,7.416e-10,0.000e+00,0.000e+00,
+2,esdirk4,241,5.362055e-11,5.569370e-11,6.359802e-12,5.340e-11,4.655e-11,0.000e+00,0.000e+00,
+2,esdirk4,481,3.427925e-12,3.501782e-12,3.704814e-13,3.375e-12,2.914e-12,0.000e+00,0.000e+00,
+2,esdirk4,961,2.146061e-13,2.194633e-13,2.309264e-14,2.112e-13,1.827e-13,0.000e+00,0.000e+00,
+2,esdirk4,1921,9.992007e-15,1.365574e-14,5.218048e-15,1.354e-14,1.191e-14,0.000e+00,0.000e+00,
+2,bdf2,31,2.680275e-03,5.447747e-03,5.410829e-03,8.899e-04,3.271e-03,0.000e+00,0.000e+00,
+2,bdf2,61,5.375249e-04,1.290994e-03,1.235041e-03,2.111e-04,7.107e-04,0.000e+00,0.000e+00,
+2,bdf2,121,1.172777e-04,3.114966e-04,2.922905e-04,5.237e-05,1.630e-04,0.000e+00,0.000e+00,
+2,bdf2,241,2.719327e-05,7.633738e-05,7.094133e-05,1.314e-05,3.887e-05,0.000e+00,0.000e+00,
+2,bdf2,481,6.534645e-06,1.888477e-05,1.746573e-05,3.296e-06,9.482e-06,0.000e+00,0.000e+00,
+2,bdf2,961,1.600874e-06,4.695799e-06,4.332576e-06,8.259e-07,2.341e-06,0.000e+00,0.000e+00,
+2,bdf2,1921,3.961322e-07,1.170748e-06,1.078904e-06,2.067e-07,5.815e-07,0.000e+00,0.000e+00,
+2,bdf3,31,2.883761e-03,1.609305e-03,1.512498e-04,3.151e-03,1.674e-04,0.000e+00,0.000e+00,
+2,bdf3,61,3.577033e-04,1.935837e-04,2.399952e-05,3.934e-04,1.558e-05,0.000e+00,0.000e+00,
+2,bdf3,121,4.438960e-05,2.366905e-05,3.254716e-06,4.895e-05,1.645e-06,0.000e+00,0.000e+00,
+2,bdf3,241,5.523370e-06,2.923265e-06,4.216276e-07,6.098e-06,1.874e-07,0.000e+00,0.000e+00,
+2,bdf3,481,6.886790e-07,3.631215e-07,5.360153e-08,7.608e-07,2.231e-08,0.000e+00,0.000e+00,
+2,bdf3,961,8.597114e-08,4.524487e-08,6.755626e-09,9.500e-08,2.720e-09,0.000e+00,0.000e+00,
+2,bdf3,1921,1.073920e-08,5.646509e-09,8.479291e-10,1.187e-08,3.358e-10,0.000e+00,0.000e+00,
+2,bdf4,31,8.424618e-05,1.143324e-04,1.106207e-04,2.108e-05,1.057e-04,0.000e+00,0.000e+00,
+2,bdf4,61,2.812119e-06,4.515080e-06,3.414485e-06,1.022e-06,4.711e-06,0.000e+00,0.000e+00,
+2,bdf4,121,1.041944e-07,1.935154e-07,9.976638e-08,5.982e-08,2.384e-07,0.000e+00,0.000e+00,
+2,bdf4,241,4.385359e-09,1.094097e-08,2.663550e-09,3.710e-09,1.321e-08,0.000e+00,0.000e+00,
+2,bdf4,481,2.095583e-10,6.644450e-10,5.490641e-11,2.327e-10,7.740e-10,0.000e+00,0.000e+00,
+2,bdf4,961,1.119849e-11,4.104803e-11,1.365574e-14,1.468e-11,4.677e-11,0.000e+00,0.000e+00,
+2,bdf4,1921,7.496226e-13,2.652545e-12,7.105427e-14,1.041e-12,2.877e-12,0.000e+00,0.000e+00,
+2,bdf5,31,5.932429e-05,4.708502e-05,3.669238e-06,7.165e-05,8.886e-06,0.000e+00,0.000e+00,
+2,bdf5,61,1.598381e-06,1.310366e-06,2.035547e-07,2.013e-06,2.817e-07,0.000e+00,0.000e+00,
+2,bdf5,121,4.765154e-08,3.762909e-08,6.884487e-09,6.005e-08,7.735e-09,0.000e+00,0.000e+00,
+2,bdf5,241,1.468970e-09,1.120473e-09,2.161665e-10,1.840e-09,2.189e-10,0.000e+00,0.000e+00,
+2,bdf5,481,4.571132e-11,3.412201e-11,6.715073e-12,5.697e-11,6.446e-12,0.000e+00,0.000e+00,
+2,bdf5,961,1.438405e-12,1.042444e-12,2.253753e-13,1.792e-12,1.863e-13,0.000e+00,0.000e+00,
+2,bdf5,1921,5.995204e-14,8.262835e-14,1.221245e-14,5.557e-14,1.393e-14,0.000e+00,0.000e+00,
+2,bdf6,31,6.361437e-06,3.640382e-06,5.982194e-06,8.222e-06,2.412e-06,0.000e+00,0.000e+00,
+2,bdf6,61,6.796658e-08,5.869009e-08,3.523168e-08,6.752e-08,5.920e-08,0.000e+00,0.000e+00,
+2,bdf6,121,6.828291e-10,8.235437e-10,2.228956e-10,5.633e-10,9.181e-10,0.000e+00,0.000e+00,
+2,bdf6,241,1.017064e-11,1.268577e-11,1.515010e-12,7.141e-12,1.446e-11,0.000e+00,0.000e+00,
+2,bdf6,481,1.731948e-13,3.408107e-13,8.593126e-14,1.910e-14,2.489e-13,0.000e+00,0.000e+00,
+2,bdf6,961,2.079448e-13,1.947609e-13,7.749357e-14,2.142e-13,2.942e-15,0.000e+00,0.000e+00,
+2,bdf6,1921,1.134648e-13,4.518608e-14,7.838175e-14,3.375e-14,9.714e-15,0.000e+00,0.000e+00,
+1,dirk2,31,5.011924e-04,1.159538e-03,1.949968e-02,3.240e-05,0.000e+00,0.000e+00,0.000e+00,
+1,dirk2,61,1.194434e-04,2.951109e-04,9.077181e-03,7.251e-06,0.000e+00,0.000e+00,0.000e+00,
+1,dirk2,121,2.912505e-05,7.439054e-05,4.362983e-03,1.709e-06,0.000e+00,0.000e+00,0.000e+00,
+1,dirk2,241,7.189175e-06,1.867171e-05,2.136816e-03,4.145e-07,0.000e+00,0.000e+00,0.000e+00,
+1,dirk2,481,1.785780e-06,4.677029e-06,1.057152e-03,1.020e-07,0.000e+00,0.000e+00,0.000e+00,
+1,dirk2,961,4.450057e-07,1.170385e-06,5.257516e-04,2.531e-08,2.776e-17,0.000e+00,0.000e+00,
+1,dirk2,1921,1.110715e-07,2.927366e-07,2.621684e-04,6.303e-09,0.000e+00,0.000e+00,0.000e+00,
+1,dirk3,31,2.379905e-04,3.692950e-04,1.171670e-02,6.152e-05,0.000e+00,0.000e+00,0.000e+00,
+1,dirk3,61,5.008136e-05,9.920153e-05,5.419905e-03,7.758e-06,2.776e-17,0.000e+00,0.000e+00,
+1,dirk3,121,1.172326e-05,2.619256e-05,2.591254e-03,9.716e-07,0.000e+00,0.000e+00,0.000e+00,
+1,dirk3,241,2.831979e-06,6.724410e-06,1.264899e-03,1.215e-07,0.000e+00,0.000e+00,0.000e+00,
+1,dirk3,481,6.956887e-07,1.703266e-06,6.246414e-04,1.519e-08,0.000e+00,0.000e+00,0.000e+00,
+1,dirk3,961,1.723869e-07,4.285947e-07,3.103531e-04,1.898e-09,0.000e+00,0.000e+00,0.000e+00,
+1,dirk3,1921,4.290500e-08,1.074964e-07,1.546828e-04,2.373e-10,0.000e+00,0.000e+00,0.000e+00,
+1,dirk4,31,1.131822e-04,1.627273e-04,2.331828e-02,5.707e-08,2.776e-17,0.000e+00,0.000e+00,
+1,dirk4,61,2.330974e-05,4.275558e-05,1.078634e-02,2.160e-09,0.000e+00,0.000e+00,0.000e+00,
+1,dirk4,121,5.195985e-06,1.110422e-05,5.164895e-03,9.053e-11,2.776e-17,0.000e+00,0.000e+00,
+1,dirk4,241,1.219601e-06,2.827315e-06,2.524158e-03,4.260e-12,0.000e+00,0.000e+00,0.000e+00,
+1,dirk4,481,2.949486e-07,7.131928e-07,1.247357e-03,2.236e-13,2.776e-17,0.000e+00,0.000e+00,
+1,dirk4,961,7.249152e-08,1.790909e-07,6.199792e-04,1.421e-14,2.776e-17,0.000e+00,0.000e+00,
+1,dirk4,1921,1.796708e-08,4.487163e-08,3.090625e-04,2.109e-15,0.000e+00,0.000e+00,0.000e+00,
+1,trbdf2,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,trbdf2,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,trbdf2,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,trbdf2,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,trbdf2,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,trbdf2,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,trbdf2,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk3,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk3,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk3,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk3,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk3,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk3,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk3,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk4,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk4,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk4,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk4,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk4,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk4,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,esdirk4,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+1,bdf2,31,4.440254e-03,7.159216e-03,6.277310e-03,1.200e-03,2.776e-17,0.000e+00,0.000e+00,
+1,bdf2,61,9.297265e-04,1.983115e-03,1.345141e-03,2.030e-04,2.776e-17,0.000e+00,0.000e+00,
+1,bdf2,121,2.174982e-04,5.248486e-04,3.089261e-04,3.852e-05,2.776e-17,0.000e+00,0.000e+00,
+1,bdf2,241,5.237697e-05,1.346441e-04,7.389464e-05,8.117e-06,2.776e-17,0.000e+00,0.000e+00,
+1,bdf2,481,1.283830e-05,3.407641e-05,1.806304e-05,1.842e-06,2.776e-17,0.000e+00,0.000e+00,
+1,bdf2,961,3.177253e-06,8.570153e-06,4.464882e-06,4.372e-07,2.776e-17,0.000e+00,0.000e+00,
+1,bdf2,1921,7.902544e-07,2.148865e-06,1.109890e-06,1.064e-07,0.000e+00,0.000e+00,0.000e+00,
+1,bdf3,31,1.658667e-03,1.813986e-03,1.713498e-03,8.624e-04,0.000e+00,0.000e+00,0.000e+00,
+1,bdf3,61,2.146072e-04,2.075267e-04,2.221135e-04,1.018e-04,0.000e+00,0.000e+00,0.000e+00,
+1,bdf3,121,2.710333e-05,2.457901e-05,2.828501e-05,1.230e-05,0.000e+00,0.000e+00,0.000e+00,
+1,bdf3,241,3.399895e-06,2.982072e-06,3.568091e-06,1.510e-06,0.000e+00,0.000e+00,0.000e+00,
+1,bdf3,481,4.255656e-07,3.669472e-07,4.480295e-07,1.870e-07,0.000e+00,0.000e+00,0.000e+00,
+1,bdf3,961,5.322654e-08,4.549986e-08,5.612838e-08,2.326e-08,6.384e-16,0.000e+00,0.000e+00,
+1,bdf3,1921,6.655177e-09,5.664367e-09,7.024158e-09,2.900e-09,2.776e-17,0.000e+00,0.000e+00,
+1,bdf4,31,1.740105e-04,1.742981e-04,1.173296e-04,3.869e-05,2.776e-17,0.000e+00,0.000e+00,
+1,bdf4,61,7.635983e-06,1.081279e-05,5.250458e-06,1.444e-06,2.776e-17,0.000e+00,0.000e+00,
+1,bdf4,121,3.709857e-07,6.683281e-07,2.563663e-07,5.992e-08,2.776e-17,0.000e+00,0.000e+00,
+1,bdf4,241,1.983554e-08,4.308397e-08,1.362746e-08,2.807e-09,5.551e-17,0.000e+00,0.000e+00,
+1,bdf4,481,1.134939e-09,2.729061e-09,7.740990e-10,1.463e-10,0.000e+00,0.000e+00,0.000e+00,
+1,bdf4,961,6.761891e-11,1.715540e-10,4.589695e-11,8.330e-12,2.776e-17,0.000e+00,0.000e+00,
+1,bdf4,1921,4.047429e-12,1.066425e-11,2.791101e-12,6.166e-13,2.776e-17,0.000e+00,0.000e+00,
+1,bdf5,31,4.024997e-05,7.643874e-05,1.083553e-05,2.052e-05,2.776e-17,0.000e+00,0.000e+00,
+1,bdf5,61,1.413619e-06,2.104928e-06,3.709207e-07,5.624e-07,0.000e+00,0.000e+00,0.000e+00,
+1,bdf5,121,4.557236e-08,6.016776e-08,8.092068e-09,1.624e-08,0.000e+00,0.000e+00,0.000e+00,
+1,bdf5,241,1.436751e-09,1.783984e-09,1.722725e-10,4.858e-10,2.776e-17,0.000e+00,0.000e+00,
+1,bdf5,481,4.501810e-11,5.418693e-11,3.943623e-12,1.483e-11,2.776e-17,0.000e+00,0.000e+00,
+1,bdf5,961,1.417755e-12,1.661532e-12,2.025047e-13,4.674e-13,0.000e+00,0.000e+00,0.000e+00,
+1,bdf5,1921,5.795364e-14,6.861178e-14,8.437695e-15,2.165e-14,0.000e+00,0.000e+00,0.000e+00,
+1,bdf6,31,6.497162e-07,4.393286e-06,2.453126e-05,6.054e-07,0.000e+00,0.000e+00,0.000e+00,
+1,bdf6,61,2.045302e-07,3.302765e-07,6.254120e-07,2.964e-09,0.000e+00,0.000e+00,0.000e+00,
+1,bdf6,121,7.345214e-09,1.409264e-08,1.963916e-08,1.051e-10,0.000e+00,0.000e+00,0.000e+00,
+1,bdf6,241,2.285133e-10,5.006238e-10,6.292540e-10,1.997e-12,2.776e-17,0.000e+00,0.000e+00,
+1,bdf6,481,6.882606e-12,1.645167e-11,2.011458e-11,2.538e-13,0.000e+00,0.000e+00,0.000e+00,
+1,bdf6,961,3.542722e-13,3.556877e-13,5.807577e-13,2.022e-13,2.776e-17,0.000e+00,0.000e+00,
+1,bdf6,1921,8.548717e-14,2.289835e-14,8.659740e-15,1.321e-14,0.000e+00,0.000e+00,0.000e+00,
+0,dirk2,31,3.981950e-02,2.208430e-02,5.864002e-01,0.000e+00,4.234e-03,0.000e+00,0.000e+00,
+0,dirk2,61,2.098442e-02,1.191519e-02,4.640113e-01,0.000e+00,1.805e-03,0.000e+00,0.000e+00,
+0,dirk2,121,1.077589e-02,6.182807e-03,4.056405e-01,0.000e+00,8.256e-04,0.000e+00,0.000e+00,
+0,dirk2,241,5.460936e-03,3.148704e-03,3.772583e-01,0.000e+00,3.937e-04,0.000e+00,0.000e+00,
+0,dirk2,481,2.748988e-03,1.588810e-03,3.632816e-01,0.000e+00,1.921e-04,0.000e+00,0.000e+00,
+0,dirk2,961,1.379159e-03,7.980368e-04,3.563487e-01,1.110e-16,9.487e-05,0.000e+00,0.000e+00,
+0,dirk2,1921,6.907500e-04,3.999286e-04,3.528963e-01,0.000e+00,4.714e-05,0.000e+00,0.000e+00,
+0,dirk3,31,3.083537e-02,1.704062e-02,2.888584e-01,0.000e+00,2.592e-03,0.000e+00,0.000e+00,
+0,dirk3,61,1.599362e-02,9.126310e-03,2.287584e-01,0.000e+00,1.085e-03,0.000e+00,0.000e+00,
+0,dirk3,121,8.147547e-03,4.719679e-03,2.000750e-01,0.000e+00,4.916e-04,0.000e+00,0.000e+00,
+0,dirk3,241,4.112350e-03,2.399685e-03,1.861132e-01,0.000e+00,2.333e-04,0.000e+00,0.000e+00,
+0,dirk3,481,2.065934e-03,1.209898e-03,1.792323e-01,0.000e+00,1.136e-04,0.000e+00,0.000e+00,
+0,dirk3,961,1.035421e-03,6.074754e-04,1.758174e-01,0.000e+00,5.601e-05,0.000e+00,0.000e+00,
+0,dirk3,1921,5.183261e-04,3.043708e-04,1.741165e-01,5.551e-17,2.781e-05,0.000e+00,0.000e+00,
+0,dirk4,31,1.883720e-02,7.245610e-03,1.747291e-01,0.000e+00,5.515e-03,0.000e+00,0.000e+00,
+0,dirk4,61,8.955245e-03,3.929048e-03,2.388644e-01,0.000e+00,2.235e-03,0.000e+00,0.000e+00,
+0,dirk4,121,4.384042e-03,2.053742e-03,2.617668e-01,0.000e+00,9.971e-04,0.000e+00,0.000e+00,
+0,dirk4,241,2.171413e-03,1.050415e-03,2.707142e-01,0.000e+00,4.697e-04,0.000e+00,0.000e+00,
+0,dirk4,481,1.080901e-03,5.312246e-04,2.745405e-01,1.110e-16,2.278e-04,0.000e+00,0.000e+00,
+0,dirk4,961,5.392924e-04,2.671316e-04,2.762894e-01,0.000e+00,1.121e-04,0.000e+00,0.000e+00,
+0,dirk4,1921,2.693620e-04,1.339474e-04,2.771226e-01,0.000e+00,5.564e-05,0.000e+00,0.000e+00,
+0,trbdf2,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,trbdf2,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,trbdf2,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,trbdf2,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,trbdf2,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,trbdf2,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,trbdf2,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk3,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk3,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk3,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk3,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk3,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk3,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk3,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk4,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk4,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk4,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk4,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk4,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk4,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,esdirk4,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+0,bdf2,31,8.124840e-03,1.339213e-02,7.858792e-03,0.000e+00,2.828e-03,0.000e+00,0.000e+00,
+0,bdf2,61,1.748425e-03,3.690397e-03,1.533430e-03,1.110e-16,6.509e-04,0.000e+00,0.000e+00,
+0,bdf2,121,3.962407e-04,9.585490e-04,3.346620e-04,0.000e+00,1.551e-04,0.000e+00,0.000e+00,
+0,bdf2,241,9.375292e-05,2.436670e-04,7.794470e-05,5.551e-17,3.786e-05,0.000e+00,0.000e+00,
+0,bdf2,481,2.276733e-05,6.139133e-05,1.879493e-05,0.000e+00,9.354e-06,0.000e+00,0.000e+00,
+0,bdf2,961,5.607657e-06,1.540535e-05,4.613812e-06,1.110e-16,2.325e-06,0.000e+00,0.000e+00,
+0,bdf2,1921,1.391377e-06,3.858413e-06,1.143066e-06,0.000e+00,5.795e-07,0.000e+00,0.000e+00,
+0,bdf3,31,2.489793e-03,2.177871e-03,2.821689e-03,0.000e+00,3.527e-04,0.000e+00,0.000e+00,
+0,bdf3,61,3.353947e-04,2.419407e-04,3.567897e-04,1.110e-16,5.048e-05,0.000e+00,0.000e+00,
+0,bdf3,121,4.315997e-05,2.816994e-05,4.509352e-05,0.000e+00,6.643e-06,0.000e+00,0.000e+00,
+0,bdf3,241,5.463477e-06,3.384906e-06,5.671431e-06,0.000e+00,8.495e-07,0.000e+00,0.000e+00,
+0,bdf3,481,6.869248e-07,4.143589e-07,7.111939e-07,0.000e+00,1.073e-07,0.000e+00,0.000e+00,
+0,bdf3,961,8.610559e-08,5.124028e-08,8.882790e-08,0.000e+00,1.349e-08,0.000e+00,0.000e+00,
+0,bdf3,1921,1.077804e-08,6.370097e-09,1.139145e-08,0.000e+00,1.690e-09,0.000e+00,0.000e+00,
+0,bdf4,31,3.761892e-04,3.452137e-04,1.934469e-04,5.551e-17,8.435e-05,0.000e+00,0.000e+00,
+0,bdf4,61,1.646002e-05,2.419930e-05,9.267915e-06,0.000e+00,4.050e-06,0.000e+00,0.000e+00,
+0,bdf4,121,8.030986e-07,1.558686e-06,4.807562e-07,1.110e-16,2.178e-07,0.000e+00,0.000e+00,
+0,bdf4,241,4.314713e-08,9.828027e-08,2.670613e-08,0.000e+00,1.257e-08,0.000e+00,0.000e+00,
+0,bdf4,481,2.477348e-09,6.160239e-09,1.572124e-09,1.110e-16,7.538e-10,0.000e+00,0.000e+00,
+0,bdf4,961,1.481303e-10,3.851728e-10,2.319711e-10,0.000e+00,4.581e-11,0.000e+00,0.000e+00,
+0,bdf4,1921,9.153123e-12,2.407424e-11,2.397950e-09,0.000e+00,2.883e-12,0.000e+00,0.000e+00,
+0,bdf5,31,3.501125e-05,1.835728e-04,1.993331e-04,0.000e+00,2.090e-05,0.000e+00,0.000e+00,
+0,bdf5,61,6.525878e-08,6.215255e-06,6.268656e-06,0.000e+00,6.017e-07,0.000e+00,0.000e+00,
+0,bdf5,121,1.931506e-08,1.987580e-07,1.856613e-07,0.000e+00,1.728e-08,0.000e+00,0.000e+00,
+0,bdf5,241,8.605141e-10,6.256056e-09,5.620323e-09,0.000e+00,5.138e-10,0.000e+00,0.000e+00,
+0,bdf5,481,3.081713e-11,1.959724e-10,2.961205e-10,0.000e+00,1.570e-11,0.000e+00,0.000e+00,
+0,bdf5,961,1.001532e-12,5.992290e-12,5.872766e-10,1.110e-16,7.701e-13,0.000e+00,0.000e+00,
+0,bdf5,1921,1.457723e-13,2.176037e-13,3.174286e-09,0.000e+00,1.570e-13,0.000e+00,0.000e+00,
+0,bdf6,31,2.049157e-04,2.022482e-04,4.417367e-04,0.000e+00,1.123e-05,0.000e+00,0.000e+00,
+0,bdf6,61,5.414812e-06,7.718578e-06,1.193120e-05,5.551e-17,2.394e-08,0.000e+00,0.000e+00,
+0,bdf6,121,1.455146e-07,2.696518e-07,3.621232e-07,0.000e+00,6.482e-10,0.000e+00,0.000e+00,
+0,bdf6,241,4.120731e-09,8.953556e-09,1.111899e-08,0.000e+00,1.074e-11,0.000e+00,0.000e+00,
+0,bdf6,481,1.218692e-10,2.875198e-10,4.545964e-10,0.000e+00,1.373e-13,0.000e+00,0.000e+00,
+0,bdf6,961,4.168998e-12,8.824080e-12,6.520442e-09,0.000e+00,4.341e-13,0.000e+00,0.000e+00,
+0,bdf6,1921,1.697531e-13,1.141781e-12,3.414156e-09,0.000e+00,8.919e-13,0.000e+00,0.000e+00,
+01,dirk2,31,8.067182e-04,1.858997e-03,1.876460e-02,0.000e+00,0.000e+00,3.248e-02,0.000e+00,
+01,dirk2,61,1.934633e-04,4.712595e-04,8.887829e-03,0.000e+00,0.000e+00,1.624e-02,0.000e+00,
+01,dirk2,121,4.734169e-05,1.185346e-04,4.314886e-03,0.000e+00,2.776e-17,8.126e-03,0.000e+00,
+01,dirk2,241,1.170787e-05,2.971782e-05,2.124694e-03,0.000e+00,2.776e-17,4.063e-03,0.000e+00,
+01,dirk2,481,2.911061e-06,7.439612e-06,1.054109e-03,0.000e+00,0.000e+00,2.032e-03,0.000e+00,
+01,dirk2,961,7.257796e-07,1.861150e-06,5.249892e-04,0.000e+00,2.776e-17,1.016e-03,0.000e+00,
+01,dirk2,1921,1.811969e-07,4.654421e-07,2.619776e-04,0.000e+00,2.776e-17,5.079e-04,0.000e+00,
+01,dirk3,31,5.459700e-04,1.054114e-03,1.099227e-02,0.000e+00,0.000e+00,1.911e-02,0.000e+00,
+01,dirk3,61,1.229696e-04,2.724593e-04,5.232981e-03,1.110e-16,2.776e-17,9.572e-03,0.000e+00,
+01,dirk3,121,2.904024e-05,6.920359e-05,2.543813e-03,0.000e+00,0.000e+00,4.791e-03,0.000e+00,
+01,dirk3,241,7.047075e-06,1.743524e-05,1.252952e-03,0.000e+00,2.776e-17,2.396e-03,0.000e+00,
+01,dirk3,481,1.735148e-06,4.375491e-06,6.216436e-04,5.551e-17,0.000e+00,1.198e-03,0.000e+00,
+01,dirk3,961,4.304603e-07,1.095951e-06,3.096024e-04,0.000e+00,0.000e+00,5.990e-04,0.000e+00,
+01,dirk3,1921,1.071993e-07,2.742471e-07,1.544949e-04,5.551e-17,0.000e+00,2.995e-04,0.000e+00,
+01,dirk4,31,2.187454e-04,4.439006e-04,2.303499e-02,0.000e+00,0.000e+00,3.824e-02,0.000e+00,
+01,dirk4,61,5.020188e-05,1.141692e-04,1.071316e-02,0.000e+00,2.776e-17,1.915e-02,0.000e+00,
+01,dirk4,121,1.197840e-05,2.892793e-05,5.146426e-03,0.000e+00,2.776e-17,9.577e-03,0.000e+00,
+01,dirk4,241,2.922413e-06,7.279264e-06,2.519526e-03,1.110e-16,2.776e-17,4.789e-03,0.000e+00,
+01,dirk4,481,7.215392e-07,1.825666e-06,1.246197e-03,5.551e-17,2.776e-17,2.394e-03,0.000e+00,
+01,dirk4,961,1.792493e-07,4.571441e-07,6.196892e-04,0.000e+00,2.776e-17,1.197e-03,0.000e+00,
+01,dirk4,1921,4.467022e-08,1.143767e-07,3.089900e-04,0.000e+00,2.776e-17,5.986e-04,0.000e+00,
+01,trbdf2,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,trbdf2,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,trbdf2,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,trbdf2,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,trbdf2,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,trbdf2,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,trbdf2,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk3,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk3,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk3,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk3,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk3,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk3,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk3,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk4,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk4,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk4,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk4,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk4,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk4,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,esdirk4,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+01,bdf2,31,6.544805e-03,1.033155e-02,9.900692e-03,1.110e-16,0.000e+00,4.358e-03,0.000e+00,
+01,bdf2,61,1.434424e-03,2.830906e-03,2.256427e-03,5.551e-17,0.000e+00,1.094e-03,0.000e+00,
+01,bdf2,121,3.294193e-04,7.384679e-04,5.366592e-04,0.000e+00,0.000e+00,2.727e-04,0.000e+00,
+01,bdf2,241,7.855491e-05,1.880882e-04,1.307915e-04,0.000e+00,0.000e+00,6.798e-05,0.000e+00,
+01,bdf2,481,1.915757e-05,4.743200e-05,3.228190e-05,0.000e+00,0.000e+00,1.696e-05,0.000e+00,
+01,bdf2,961,4.728967e-06,1.190773e-05,8.018899e-06,0.000e+00,0.000e+00,4.237e-06,0.000e+00,
+01,bdf2,1921,1.174674e-06,2.983056e-06,1.998306e-06,5.551e-17,0.000e+00,1.059e-06,0.000e+00,
+01,bdf3,31,1.780142e-03,1.782529e-03,1.599779e-03,0.000e+00,2.776e-17,1.108e-03,0.000e+00,
+01,bdf3,61,2.418535e-04,2.015743e-04,2.163950e-04,0.000e+00,2.776e-17,1.409e-04,0.000e+00,
+01,bdf3,121,3.121369e-05,2.371138e-05,2.811011e-05,0.000e+00,0.000e+00,1.765e-05,0.000e+00,
+01,bdf3,241,3.956144e-06,2.865796e-06,3.579840e-06,0.000e+00,0.000e+00,2.208e-06,0.000e+00,
+01,bdf3,481,4.976962e-07,3.519174e-07,4.515896e-07,0.000e+00,0.000e+00,2.760e-07,0.000e+00,
+01,bdf3,961,6.240351e-08,4.358993e-08,5.670449e-08,2.220e-16,1.332e-15,3.451e-08,0.000e+00,
+01,bdf3,1921,7.812241e-09,5.423611e-09,7.104159e-09,1.110e-16,2.776e-17,4.314e-09,0.000e+00,
+01,bdf4,31,2.658067e-04,2.773470e-04,2.402148e-04,0.000e+00,2.776e-17,1.440e-03,0.000e+00,
+01,bdf4,61,1.209066e-05,1.729534e-05,1.320542e-05,0.000e+00,2.776e-17,1.813e-04,0.000e+00,
+01,bdf4,121,6.055260e-07,1.105147e-06,7.538096e-07,0.000e+00,2.776e-17,2.270e-05,0.000e+00,
+01,bdf4,241,3.307431e-08,7.063065e-08,4.459571e-08,0.000e+00,2.776e-17,2.839e-06,0.000e+00,
+01,bdf4,481,1.917339e-09,4.457001e-09,2.703785e-09,1.110e-16,0.000e+00,3.549e-07,0.000e+00,
+01,bdf4,961,1.152172e-10,2.797655e-10,1.671094e-10,0.000e+00,2.776e-17,4.436e-08,0.000e+00,
+01,bdf4,1921,7.097323e-12,1.750658e-11,1.039313e-11,0.000e+00,0.000e+00,5.534e-09,0.000e+00,
+01,bdf5,31,4.473361e-05,8.386789e-05,1.796593e-05,0.000e+00,2.776e-17,2.994e-03,0.000e+00,
+01,bdf5,61,1.771258e-06,2.271905e-06,4.110978e-07,5.551e-17,1.110e-16,3.798e-04,0.000e+00,
+01,bdf5,121,5.949455e-08,6.407578e-08,6.623146e-09,0.000e+00,0.000e+00,4.764e-05,0.000e+00,
+01,bdf5,241,1.908330e-09,1.884054e-09,8.616474e-11,1.110e-16,0.000e+00,5.961e-06,0.000e+00,
+01,bdf5,481,6.028811e-11,5.695938e-11,6.817880e-13,0.000e+00,5.551e-17,7.452e-07,0.000e+00,
+01,bdf5,961,1.887490e-12,1.770417e-12,4.520828e-13,0.000e+00,2.776e-17,9.316e-08,0.000e+00,
+01,bdf5,1921,1.140199e-13,5.903611e-14,1.246780e-13,0.000e+00,0.000e+00,1.166e-08,0.000e+00,
+01,bdf6,31,5.571795e-06,4.726772e-06,1.850081e-05,0.000e+00,2.776e-17,5.069e-03,0.000e+00,
+01,bdf6,61,1.215582e-07,3.249933e-07,5.220573e-07,0.000e+00,0.000e+00,6.499e-04,0.000e+00,
+01,bdf6,121,6.178218e-09,1.391608e-08,1.802154e-08,0.000e+00,0.000e+00,8.174e-05,0.000e+00,
+01,bdf6,241,2.113612e-10,4.971124e-10,6.042167e-10,1.110e-16,0.000e+00,1.023e-05,0.000e+00,
+01,bdf6,481,6.831535e-12,1.641004e-11,1.961553e-11,0.000e+00,0.000e+00,1.280e-06,0.000e+00,
+01,bdf6,961,4.507505e-13,5.702105e-13,8.837375e-13,2.220e-16,1.027e-15,1.600e-07,0.000e+00,
+01,bdf6,1921,1.231237e-13,1.919020e-13,1.332268e-14,0.000e+00,2.776e-17,2.000e-08,0.000e+00,
+02,dirk2,31,3.842116e-04,1.858568e-03,1.657964e-03,0.000e+00,2.893e-04,3.233e-02,0.000e+00,
+02,dirk2,61,8.824517e-05,4.703359e-04,4.084173e-04,0.000e+00,7.282e-05,1.620e-02,0.000e+00,
+02,dirk2,121,2.110360e-05,1.182195e-04,1.013824e-04,0.000e+00,1.824e-05,8.114e-03,0.000e+00,
+02,dirk2,241,5.157516e-06,2.962962e-05,2.525799e-05,5.551e-17,4.563e-06,4.060e-03,0.000e+00,
+02,dirk2,481,1.274669e-06,7.416461e-06,6.303725e-06,0.000e+00,1.141e-06,2.031e-03,0.000e+00,
+02,dirk2,961,3.168342e-07,1.855229e-06,1.574596e-06,0.000e+00,2.853e-07,1.016e-03,0.000e+00,
+02,dirk2,1921,7.897977e-08,4.639454e-07,3.934827e-07,0.000e+00,7.132e-08,5.078e-04,0.000e+00,
+02,dirk3,31,1.880746e-04,1.856613e-03,6.980773e-04,0.000e+00,1.005e-03,1.849e-02,0.000e+00,
+02,dirk3,61,6.024603e-05,4.741919e-04,1.650244e-04,0.000e+00,2.532e-04,9.438e-03,0.000e+00,
+02,dirk3,121,1.663434e-05,1.196295e-04,4.013586e-05,1.110e-16,6.342e-05,4.758e-03,0.000e+00,
+02,dirk3,241,4.349576e-06,3.003158e-05,9.898807e-06,5.551e-17,1.586e-05,2.388e-03,0.000e+00,
+02,dirk3,481,1.110900e-06,7.522734e-06,2.458132e-06,0.000e+00,3.965e-06,1.196e-03,0.000e+00,
+02,dirk3,961,2.806399e-07,1.882495e-06,6.124827e-07,0.000e+00,9.912e-07,5.985e-04,0.000e+00,
+02,dirk3,1921,7.052285e-08,4.708476e-07,1.528657e-07,0.000e+00,2.478e-07,2.994e-04,0.000e+00,
+02,dirk4,31,8.212793e-05,7.782841e-04,2.859776e-04,0.000e+00,4.233e-04,3.797e-02,0.000e+00,
+02,dirk4,61,2.533901e-05,1.979482e-04,6.850144e-05,0.000e+00,1.058e-04,1.909e-02,0.000e+00,
+02,dirk4,121,6.947238e-06,4.989288e-05,1.671917e-05,0.000e+00,2.645e-05,9.563e-03,0.000e+00,
+02,dirk4,241,1.814055e-06,1.252285e-05,4.126991e-06,0.000e+00,6.613e-06,4.785e-03,0.000e+00,
+02,dirk4,481,4.632110e-07,3.136843e-06,1.025021e-06,1.110e-16,1.653e-06,2.393e-03,0.000e+00,
+02,dirk4,961,1.170174e-07,7.849727e-07,2.554063e-07,0.000e+00,4.133e-07,1.197e-03,0.000e+00,
+02,dirk4,1921,2.940636e-08,1.963381e-07,6.374498e-08,0.000e+00,1.033e-07,5.985e-04,0.000e+00,
+02,trbdf2,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,trbdf2,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,trbdf2,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,trbdf2,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,trbdf2,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,trbdf2,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,trbdf2,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk3,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk3,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk3,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk3,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk3,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk3,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk3,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk4,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk4,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk4,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk4,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk4,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk4,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,esdirk4,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+02,bdf2,31,5.601580e-03,1.111126e-02,1.251987e-02,0.000e+00,3.263e-03,8.541e-03,0.000e+00,
+02,bdf2,61,1.204264e-03,2.763983e-03,3.046408e-03,0.000e+00,7.105e-04,2.174e-03,0.000e+00,
+02,bdf2,121,2.732696e-04,6.853053e-04,7.467662e-04,0.000e+00,1.630e-04,5.439e-04,0.000e+00,
+02,bdf2,241,6.470042e-05,1.704023e-04,1.846371e-04,0.000e+00,3.887e-05,1.358e-04,0.000e+00,
+02,bdf2,481,1.571627e-05,4.247306e-05,4.589280e-05,0.000e+00,9.482e-06,3.391e-05,0.000e+00,
+02,bdf2,961,3.871364e-06,1.060162e-05,1.143938e-05,0.000e+00,2.341e-06,8.471e-06,0.000e+00,
+02,bdf2,1921,9.606085e-07,2.648281e-06,2.855589e-06,0.000e+00,5.815e-07,2.117e-06,0.000e+00,
+02,bdf3,31,4.013088e-04,6.776432e-04,9.435802e-05,0.000e+00,1.666e-04,2.734e-03,0.000e+00,
+02,bdf3,61,6.247500e-05,7.181694e-05,1.385314e-05,1.110e-16,1.557e-05,3.478e-04,0.000e+00,
+02,bdf3,121,8.475221e-06,8.067548e-06,3.275288e-06,0.000e+00,1.644e-06,4.359e-05,0.000e+00,
+02,bdf3,241,1.097948e-06,9.483437e-07,5.043785e-07,0.000e+00,1.874e-07,5.453e-06,0.000e+00,
+02,bdf3,481,1.395542e-07,1.146804e-07,6.893569e-08,0.000e+00,2.231e-08,6.817e-07,0.000e+00,
+02,bdf3,961,1.758556e-08,1.409025e-08,8.983471e-09,0.000e+00,2.720e-09,8.522e-08,0.000e+00,
+02,bdf3,1921,2.206993e-09,1.745910e-09,1.145843e-09,1.110e-16,3.358e-10,1.065e-08,0.000e+00,
+02,bdf4,31,2.096417e-04,2.950474e-04,3.577622e-04,5.551e-17,1.055e-04,1.440e-03,0.000e+00,
+02,bdf4,61,9.254736e-06,1.659758e-05,1.932431e-05,0.000e+00,4.710e-06,1.813e-04,0.000e+00,
+02,bdf4,121,4.530954e-07,9.668539e-07,1.093961e-06,5.551e-17,2.383e-07,2.270e-05,0.000e+00,
+02,bdf4,241,2.436697e-08,5.805295e-08,6.456702e-08,0.000e+00,1.321e-08,2.839e-06,0.000e+00,
+02,bdf4,481,1.399281e-09,3.551636e-09,3.913081e-09,0.000e+00,7.740e-10,3.549e-07,0.000e+00,
+02,bdf4,961,8.366796e-11,2.195540e-10,2.407550e-10,0.000e+00,4.678e-11,4.436e-08,0.000e+00,
+02,bdf4,1921,5.142553e-12,1.365302e-11,1.496392e-11,5.551e-17,2.866e-12,5.535e-09,0.000e+00,
+02,bdf5,31,1.794182e-05,5.071518e-05,1.176385e-05,0.000e+00,9.461e-06,2.993e-03,0.000e+00,
+02,bdf5,61,7.884457e-07,1.273968e-06,1.130767e-07,0.000e+00,2.864e-07,3.798e-04,0.000e+00,
+02,bdf5,121,2.667682e-08,3.344445e-08,9.946790e-09,0.000e+00,7.772e-09,4.764e-05,0.000e+00,
+02,bdf5,241,8.520895e-10,9.364311e-10,4.000690e-10,0.000e+00,2.192e-10,5.961e-06,0.000e+00,
+02,bdf5,481,2.682199e-11,2.750752e-11,1.381428e-11,0.000e+00,6.446e-12,7.452e-07,0.000e+00,
+02,bdf5,961,8.105738e-13,8.381629e-13,4.123368e-13,0.000e+00,1.945e-13,9.316e-08,0.000e+00,
+02,bdf5,1921,4.940492e-14,1.523781e-14,5.095924e-14,0.000e+00,8.604e-16,1.165e-08,0.000e+00,
+02,bdf6,31,1.253558e-05,8.949878e-06,1.844168e-05,0.000e+00,7.502e-07,5.068e-03,0.000e+00,
+02,bdf6,61,1.427120e-07,1.269944e-07,2.360617e-07,0.000e+00,4.552e-08,6.499e-04,0.000e+00,
+02,bdf6,121,1.811645e-09,2.066253e-09,3.225173e-09,0.000e+00,8.100e-10,8.174e-05,0.000e+00,
+02,bdf6,241,2.435740e-11,3.417280e-11,4.680500e-11,0.000e+00,1.362e-11,1.023e-05,0.000e+00,
+02,bdf6,481,2.570166e-13,7.178425e-13,7.062129e-13,1.110e-16,2.482e-13,1.280e-06,0.000e+00,
+02,bdf6,961,2.771117e-13,9.259260e-14,2.802203e-13,1.110e-16,1.199e-14,1.600e-07,0.000e+00,
+02,bdf6,1921,1.443290e-13,1.720291e-13,4.451994e-14,0.000e+00,4.358e-15,1.999e-08,0.000e+00,
+12,dirk2,31,5.011924e-04,1.159538e-03,1.456200e-03,3.240e-05,2.776e-17,0.000e+00,3.077e-02,
+12,dirk2,61,1.194434e-04,2.951109e-04,3.592951e-04,7.251e-06,0.000e+00,0.000e+00,1.534e-02,
+12,dirk2,121,2.912505e-05,7.439054e-05,8.923406e-05,1.709e-06,0.000e+00,0.000e+00,7.663e-03,
+12,dirk2,241,7.189175e-06,1.867171e-05,2.223532e-05,4.145e-07,0.000e+00,0.000e+00,3.831e-03,
+12,dirk2,481,1.785780e-06,4.677029e-06,5.549720e-06,1.020e-07,2.776e-17,0.000e+00,1.915e-03,
+12,dirk2,961,4.450057e-07,1.170385e-06,1.386294e-06,2.531e-08,0.000e+00,0.000e+00,9.576e-04,
+12,dirk2,1921,1.110715e-07,2.927366e-07,3.464317e-07,6.303e-09,0.000e+00,0.000e+00,4.788e-04,
+12,dirk3,31,2.379905e-04,3.692950e-04,6.013861e-04,6.152e-05,2.776e-17,0.000e+00,1.814e-02,
+12,dirk3,61,5.008136e-05,9.920153e-05,1.397212e-04,7.758e-06,0.000e+00,0.000e+00,9.044e-03,
+12,dirk3,121,1.172326e-05,2.619256e-05,3.363047e-05,9.716e-07,0.000e+00,0.000e+00,4.519e-03,
+12,dirk3,241,2.831979e-06,6.724410e-06,8.247351e-06,1.215e-07,0.000e+00,0.000e+00,2.259e-03,
+12,dirk3,481,6.956887e-07,1.703266e-06,2.041956e-06,1.519e-08,0.000e+00,0.000e+00,1.129e-03,
+12,dirk3,961,1.723869e-07,4.285947e-07,5.080138e-07,1.898e-09,0.000e+00,0.000e+00,5.647e-04,
+12,dirk3,1921,4.290500e-08,1.074964e-07,1.266947e-07,2.373e-10,2.776e-17,0.000e+00,2.824e-04,
+12,dirk4,31,1.131822e-04,1.627273e-04,2.427902e-04,5.707e-08,2.776e-17,0.000e+00,3.613e-02,
+12,dirk4,61,2.330974e-05,4.275558e-05,5.742897e-05,2.160e-09,0.000e+00,0.000e+00,1.806e-02,
+12,dirk4,121,5.195985e-06,1.110422e-05,1.393037e-05,9.053e-11,2.776e-17,0.000e+00,9.029e-03,
+12,dirk4,241,1.219601e-06,2.827315e-06,3.428129e-06,4.264e-12,0.000e+00,0.000e+00,4.514e-03,
+12,dirk4,481,2.949486e-07,7.131928e-07,8.501565e-07,2.240e-13,0.000e+00,0.000e+00,2.257e-03,
+12,dirk4,961,7.249153e-08,1.790909e-07,2.116755e-07,1.255e-14,0.000e+00,0.000e+00,1.129e-03,
+12,dirk4,1921,1.796708e-08,4.487163e-08,5.281065e-08,1.776e-15,2.776e-17,0.000e+00,5.643e-04,
+12,trbdf2,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,trbdf2,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,trbdf2,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,trbdf2,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,trbdf2,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,trbdf2,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,trbdf2,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk3,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk3,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk3,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk3,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk3,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk3,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk3,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk4,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk4,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk4,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk4,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk4,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk4,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,esdirk4,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+12,bdf2,31,4.440254e-03,7.159216e-03,1.153691e-02,1.200e-03,2.776e-17,0.000e+00,8.920e-03,
+12,bdf2,61,9.297265e-04,1.983115e-03,2.788874e-03,2.030e-04,2.776e-17,0.000e+00,2.279e-03,
+12,bdf2,121,2.174982e-04,5.248486e-04,6.815815e-04,3.852e-05,0.000e+00,0.000e+00,5.735e-04,
+12,bdf2,241,5.237697e-05,1.346441e-04,1.682855e-04,8.117e-06,2.776e-17,0.000e+00,1.436e-04,
+12,bdf2,481,1.283830e-05,3.407641e-05,4.180073e-05,1.842e-06,0.000e+00,0.000e+00,3.591e-05,
+12,bdf2,961,3.177253e-06,8.570153e-06,1.041601e-05,4.372e-07,0.000e+00,0.000e+00,8.978e-06,
+12,bdf2,1921,7.902544e-07,2.148865e-06,2.599714e-06,1.064e-07,2.776e-17,0.000e+00,2.245e-06,
+12,bdf3,31,1.658667e-03,1.813986e-03,8.836265e-04,8.624e-04,0.000e+00,0.000e+00,7.097e-03,
+12,bdf3,61,2.146072e-04,2.075267e-04,1.393089e-04,1.018e-04,2.776e-17,0.000e+00,1.782e-03,
+12,bdf3,121,2.710333e-05,2.457901e-05,1.906683e-05,1.230e-05,2.776e-17,0.000e+00,4.461e-04,
+12,bdf3,241,3.399895e-06,2.982072e-06,2.482642e-06,1.510e-06,2.776e-17,0.000e+00,1.115e-04,
+12,bdf3,481,4.255656e-07,3.669472e-07,3.164122e-07,1.870e-07,0.000e+00,0.000e+00,2.789e-05,
+12,bdf3,961,5.322653e-08,4.549986e-08,3.992778e-08,2.326e-08,0.000e+00,0.000e+00,6.972e-06,
+12,bdf3,1921,6.655169e-09,5.664364e-09,5.014396e-09,2.900e-09,2.776e-17,0.000e+00,1.743e-06,
+12,bdf4,31,1.740105e-04,1.742981e-04,3.426294e-04,3.869e-05,2.776e-17,0.000e+00,1.280e-02,
+12,bdf4,61,7.635983e-06,1.081279e-05,1.790268e-05,1.444e-06,2.776e-17,0.000e+00,3.245e-03,
+12,bdf4,121,3.709857e-07,6.683281e-07,9.906353e-07,5.992e-08,0.000e+00,0.000e+00,8.141e-04,
+12,bdf4,241,1.983554e-08,4.308397e-08,5.766906e-08,2.807e-09,2.776e-17,0.000e+00,2.037e-04,
+12,bdf4,481,1.134945e-09,2.729065e-09,3.468458e-09,1.463e-10,2.776e-17,0.000e+00,5.094e-05,
+12,bdf4,961,6.762946e-11,1.715516e-10,2.125262e-10,8.326e-12,1.221e-15,0.000e+00,1.273e-05,
+12,bdf4,1921,4.054868e-12,1.066003e-11,1.318712e-11,6.234e-13,0.000e+00,0.000e+00,3.184e-06,
+12,bdf5,31,4.024997e-05,7.643874e-05,1.537694e-06,2.052e-05,2.776e-17,0.000e+00,1.822e-02,
+12,bdf5,61,1.413619e-06,2.104928e-06,4.483975e-07,5.624e-07,2.776e-17,0.000e+00,4.690e-03,
+12,bdf5,121,4.557236e-08,6.016777e-08,2.100971e-08,1.624e-08,0.000e+00,0.000e+00,1.181e-03,
+12,bdf5,241,1.436753e-09,1.783985e-09,7.576434e-10,4.858e-10,2.776e-17,0.000e+00,2.958e-04,
+12,bdf5,481,4.501632e-11,5.417491e-11,2.519562e-11,1.482e-11,0.000e+00,0.000e+00,7.398e-05,
+12,bdf5,961,1.429301e-12,1.680656e-12,8.237855e-13,4.769e-13,6.661e-16,0.000e+00,1.850e-05,
+12,bdf5,1921,7.738254e-14,9.586776e-14,3.219647e-14,4.219e-14,0.000e+00,0.000e+00,4.624e-06,
+12,bdf6,31,6.497162e-07,4.393286e-06,3.034127e-06,6.054e-07,0.000e+00,0.000e+00,2.320e-02,
+12,bdf6,61,2.045302e-07,3.302766e-07,4.760249e-07,2.964e-09,0.000e+00,0.000e+00,6.110e-03,
+12,bdf6,121,7.345202e-09,1.409264e-08,1.869256e-08,1.051e-10,0.000e+00,0.000e+00,1.546e-03,
+12,bdf6,241,2.284996e-10,5.006311e-10,6.242696e-10,1.987e-12,2.776e-17,0.000e+00,3.878e-04,
+12,bdf6,481,6.913914e-12,1.645176e-11,2.008194e-11,2.419e-13,0.000e+00,0.000e+00,9.701e-05,
+12,bdf6,961,3.574918e-13,3.576306e-13,7.011058e-13,1.912e-13,0.000e+00,0.000e+00,2.426e-05,
+12,bdf6,1921,1.225686e-13,3.846923e-14,9.681145e-14,2.442e-14,0.000e+00,0.000e+00,6.065e-06,
+012,dirk2,31,8.067182e-04,1.858997e-03,2.266986e-03,0.000e+00,0.000e+00,3.248e-02,3.124e-02,
+012,dirk2,61,1.934633e-04,4.712595e-04,5.605837e-04,0.000e+00,2.776e-17,1.624e-02,1.547e-02,
+012,dirk2,121,4.734169e-05,1.185346e-04,1.393970e-04,1.110e-16,0.000e+00,8.126e-03,7.698e-03,
+012,dirk2,241,1.170787e-05,2.971782e-05,3.475744e-05,1.110e-16,0.000e+00,4.063e-03,3.840e-03,
+012,dirk2,481,2.911061e-06,7.439612e-06,8.678009e-06,0.000e+00,2.776e-17,2.032e-03,1.918e-03,
+012,dirk2,961,7.257796e-07,1.861150e-06,2.168092e-06,0.000e+00,0.000e+00,1.016e-03,9.582e-04,
+012,dirk2,1921,1.811969e-07,4.654421e-07,5.418472e-07,1.110e-16,0.000e+00,5.079e-04,4.790e-04,
+012,dirk3,31,5.459700e-04,1.054114e-03,1.385573e-03,5.551e-17,0.000e+00,1.911e-02,1.873e-02,
+012,dirk3,61,1.229696e-04,2.724593e-04,3.367753e-04,1.110e-16,2.776e-17,9.572e-03,9.196e-03,
+012,dirk3,121,2.904024e-05,6.920359e-05,8.298715e-05,1.110e-16,0.000e+00,4.791e-03,4.560e-03,
+012,dirk3,241,7.047075e-06,1.743524e-05,2.059631e-05,0.000e+00,0.000e+00,2.396e-03,2.270e-03,
+012,dirk3,481,1.735148e-06,4.375491e-06,5.130310e-06,0.000e+00,0.000e+00,1.198e-03,1.132e-03,
+012,dirk3,961,4.304603e-07,1.095951e-06,1.280235e-06,0.000e+00,0.000e+00,5.990e-04,5.654e-04,
+012,dirk3,1921,1.071993e-07,2.742471e-07,3.197661e-07,0.000e+00,0.000e+00,2.995e-04,2.825e-04,
+012,dirk4,31,2.187454e-04,4.439006e-04,5.691366e-04,0.000e+00,0.000e+00,3.824e-02,3.724e-02,
+012,dirk4,61,5.020188e-05,1.141692e-04,1.394996e-04,1.110e-16,0.000e+00,1.915e-02,1.832e-02,
+012,dirk4,121,1.197840e-05,2.892793e-05,3.449881e-05,0.000e+00,0.000e+00,9.577e-03,9.097e-03,
+012,dirk4,241,2.922413e-06,7.279264e-06,8.575928e-06,5.551e-17,0.000e+00,4.789e-03,4.531e-03,
+012,dirk4,481,7.215392e-07,1.825666e-06,2.137775e-06,0.000e+00,2.776e-17,2.394e-03,2.261e-03,
+012,dirk4,961,1.792493e-07,4.571441e-07,5.336609e-07,0.000e+00,0.000e+00,1.197e-03,1.130e-03,
+012,dirk4,1921,4.467021e-08,1.143767e-07,1.333169e-07,0.000e+00,0.000e+00,5.986e-04,5.646e-04,
+012,trbdf2,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,trbdf2,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,trbdf2,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,trbdf2,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,trbdf2,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,trbdf2,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,trbdf2,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk3,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk3,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk3,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk3,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk3,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk3,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk3,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk4,31,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk4,61,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk4,121,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk4,241,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk4,481,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk4,961,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,esdirk4,1921,,,,,,,,"ERROR STOP dense_direct: factorisation found a singular pivot, and singular_reported is false so the failure is not retu"
+012,bdf2,31,6.544805e-03,1.033155e-02,1.507691e-02,0.000e+00,0.000e+00,4.358e-03,8.742e-03,
+012,bdf2,61,1.434424e-03,2.830906e-03,3.695819e-03,1.110e-16,0.000e+00,1.094e-03,2.267e-03,
+012,bdf2,121,3.294193e-04,7.384679e-04,9.090750e-04,0.000e+00,2.776e-17,2.727e-04,5.728e-04,
+012,bdf2,241,7.855491e-05,1.880882e-04,2.251684e-04,0.000e+00,0.000e+00,6.798e-05,1.435e-04,
+012,bdf2,481,1.915757e-05,4.743200e-05,5.601874e-05,0.000e+00,0.000e+00,1.696e-05,3.591e-05,
+012,bdf2,961,4.728967e-06,1.190773e-05,1.396998e-05,0.000e+00,2.776e-17,4.237e-06,8.978e-06,
+012,bdf2,1921,1.174674e-06,2.983056e-06,3.488127e-06,5.551e-17,0.000e+00,1.059e-06,2.245e-06,
+012,bdf3,31,1.780142e-03,1.782529e-03,7.670635e-04,0.000e+00,0.000e+00,1.108e-03,7.096e-03,
+012,bdf3,61,2.418535e-04,2.015743e-04,1.335658e-04,5.551e-17,2.776e-17,1.409e-04,1.782e-03,
+012,bdf3,121,3.121369e-05,2.371138e-05,1.889168e-05,0.000e+00,0.000e+00,1.765e-05,4.461e-04,
+012,bdf3,241,3.956144e-06,2.865796e-06,2.494388e-06,0.000e+00,0.000e+00,2.208e-06,1.115e-04,
+012,bdf3,481,4.976962e-07,3.519174e-07,3.199723e-07,0.000e+00,0.000e+00,2.760e-07,2.789e-05,
+012,bdf3,961,6.240350e-08,4.358992e-08,4.050314e-08,1.110e-16,6.939e-16,3.451e-08,6.972e-06,
+012,bdf3,1921,7.812246e-09,5.423613e-09,5.094474e-09,0.000e+00,0.000e+00,4.314e-09,1.743e-06,
+012,bdf4,31,2.658067e-04,2.773470e-04,4.656176e-04,1.110e-16,0.000e+00,1.440e-03,1.280e-02,
+012,bdf4,61,1.209066e-05,1.729534e-05,2.585753e-05,0.000e+00,2.776e-17,1.813e-04,3.245e-03,
+012,bdf4,121,6.055260e-07,1.105147e-06,1.488078e-06,0.000e+00,5.551e-17,2.270e-05,8.141e-04,
+012,bdf4,241,3.307432e-08,7.063065e-08,8.863731e-08,0.000e+00,2.776e-17,2.839e-06,2.037e-04,
+012,bdf4,481,1.917345e-09,4.457000e-09,5.398136e-09,0.000e+00,0.000e+00,3.549e-07,5.094e-05,
+012,bdf4,961,1.152186e-10,2.797607e-10,3.329386e-10,2.220e-16,1.332e-15,4.436e-08,1.273e-05,
+012,bdf4,1921,7.099654e-12,1.750189e-11,2.070388e-11,0.000e+00,0.000e+00,5.534e-09,3.184e-06,
+012,bdf5,31,4.473361e-05,8.386789e-05,8.667306e-06,0.000e+00,0.000e+00,2.994e-03,1.819e-02,
+012,bdf5,61,1.771258e-06,2.271905e-06,4.082031e-07,1.110e-16,0.000e+00,3.798e-04,4.690e-03,
+012,bdf5,121,5.949456e-08,6.407579e-08,2.247862e-08,0.000e+00,0.000e+00,4.764e-05,1.181e-03,
+012,bdf5,241,1.908338e-09,1.884058e-09,8.437231e-10,1.110e-16,0.000e+00,5.961e-06,2.958e-04,
+012,bdf5,481,6.028189e-11,5.694928e-11,2.849065e-11,0.000e+00,0.000e+00,7.452e-07,7.398e-05,
+012,bdf5,961,1.890044e-12,1.769834e-12,9.032775e-13,0.000e+00,6.661e-16,9.316e-08,1.850e-05,
+012,bdf5,1921,1.217915e-13,5.903611e-14,9.758860e-14,0.000e+00,2.776e-17,1.165e-08,4.624e-06,
+012,bdf6,31,5.571795e-06,4.726772e-06,3.018191e-06,1.110e-16,0.000e+00,5.069e-03,2.313e-02,
+012,bdf6,61,1.215582e-07,3.249933e-07,3.726381e-07,0.000e+00,2.776e-17,6.499e-04,6.108e-03,
+012,bdf6,121,6.178224e-09,1.391607e-08,1.707497e-08,0.000e+00,2.776e-17,8.174e-05,1.546e-03,
+012,bdf6,241,2.113484e-10,4.971120e-10,5.992045e-10,1.110e-16,2.776e-17,1.023e-05,3.878e-04,
+012,bdf6,481,6.812106e-12,1.642450e-11,1.960132e-11,1.110e-16,0.000e+00,1.280e-06,9.701e-05,
+012,bdf6,961,4.395373e-13,5.763723e-13,8.885115e-13,2.220e-16,1.360e-15,1.600e-07,2.426e-05,
+012,bdf6,1921,1.345590e-13,2.166045e-13,5.551115e-16,0.000e+00,0.000e+00,1.998e-08,6.065e-06,

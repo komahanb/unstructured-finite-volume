@@ -129,6 +129,7 @@ module operation_family
      procedure :: num_blocks
      procedure :: extension => chain_extension
      procedure :: family_at => chain_family_at
+     procedure :: caution   => chain_caution
      procedure, private :: chain_equal
      generic :: operator(==) => chain_equal
 
@@ -190,6 +191,7 @@ module operation_family
      procedure :: block_connectivity => family_block_connectivity
      procedure :: stage_connectivity => family_stage_connectivity
      procedure :: edge_coefficient   => family_edge_coefficient
+     procedure :: caution            => family_caution
      procedure, private :: family_equal
      generic :: operator(==) => family_equal
 
@@ -1590,6 +1592,62 @@ contains
     chain_equal = all(a % from == b % from) .and. all([(a % scheme(k) == b % scheme(k), k = 1, size(a % from))])
 
   end function chain_equal
+
+  !===================================================================!
+  ! Returns what a march by the family should know of it, '' for
+  ! nothing: Adams-Moulton above order two, whose sigma has a root
+  ! outside the unit circle, of modulus 1.72, 2.37, 2.98 and 3.56 at
+  ! orders three to six (the largest root of the polynomial of its
+  ! derivative weights). It is a property of the family, stated, and
+  ! no refusal: whether a law meets that root is the law's.
+  !===================================================================!
+
+  function family_caution(this) result(text)
+
+    class(family), intent(in)     :: this
+    character(len=:), allocatable :: text
+
+    real(dp), parameter :: root(3:6) = [1.72_dp, 2.37_dp, 2.98_dp, 3.56_dp]
+    character(len=64)   :: modulus, order
+
+    text = ''
+    if (this % geometry /= FAMILY_ADAMS .or. this % order < 3) return
+    if (this % order <= 6) then
+       write(modulus, '(a,f4.2)') 'a root of modulus ', root(this % order)
+    else
+       modulus = 'a root outside the unit circle'
+    end if
+    write(order, '(i0)') this % order
+    text = 'adams-moulton of order ' // trim(order) // ': its sigma has ' // &
+         & trim(modulus) // ', so that a component an algebraic law fixes through the weighted derivatives &
+         &(a multiplier in a differential row, a joint, the norm of a rotation) grows by that factor a step &
+         &and its block turns singular. A law stated in an algebraic row alone keeps the order'
+
+  end function family_caution
+
+  !===================================================================!
+  ! Returns the cautions of the chain's families, each once and a
+  ! line each, '' for none
+  !===================================================================!
+
+  function chain_caution(this) result(text)
+
+    class(chain), intent(in)      :: this
+    character(len=:), allocatable :: text
+
+    character(len=:), allocatable :: one
+    integer                       :: k
+
+    text = ''
+    do k = 1, size(this % scheme)
+       one = this % scheme(k) % caution()
+       if (len(one) == 0) cycle
+       if (index(text, one) > 0) cycle
+       if (len(text) > 0) text = text // new_line('a')
+       text = text // one
+    end do
+
+  end function chain_caution
 
   !===================================================================!
   ! Returns the family of the block that marches into instant k: the

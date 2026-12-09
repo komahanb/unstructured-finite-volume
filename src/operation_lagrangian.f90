@@ -56,6 +56,7 @@
 
 module operation_lagrangian
 
+  use iso_fortran_env                   , only : output_unit
   use util_precision                    , only : dp
   use operation_action                  , only : operation, contract, variation
   use operation_action                  , only : binding, bound_real_vector, bound_on
@@ -1525,6 +1526,7 @@ contains
     character(len=250)                  :: message
     type(chain)           , allocatable :: time
     integer               , allocatable :: of_term(:)
+    character(len=:)      , allocatable :: caution
 
     ! the identity onto a member every image names alike, made by every
     ! image at this one point
@@ -1856,6 +1858,12 @@ contains
     if (allocated(time)) then
        image % schemes    = time
        image % with_chain = .true.
+       ! what the march should know of its families, stated once here
+       caution = time % caution()
+       if (len(caution) > 0) then
+          print '(a)', caution
+          flush(output_unit)
+       end if
        if (time % from(size(time % from)) > points % num_instants()) then
           error stop 'operation_lagrangian: a block of the chain begins after the last instant'
        end if

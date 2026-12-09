@@ -368,7 +368,12 @@ contains
   !         the power 4: -6 and +6, w = 1/2, 1/2; loses O((wh)^6),
   !         A-stable, of order two
   !      blend(of=[bdf(4), bdf(5)], cancelling=DISSIPATION)
-  !         the power 6: w = 1/3, 2/3; gains O((wh)^8), A(61 degrees)
+  !         the power 6: w = 1/3, 2/3; gains O((wh)^8), A(61 degrees),
+  !         less than bdf(4) alone, which gains O((wh)^6)
+  !      blend(of=[bdf(3), bdf(4)], cancelling=DISSIPATION) and
+  !      blend(of=[bdf(5), bdf(6)], cancelling=DISSIPATION)
+  !         the powers 4 and 6, at which the family above states no
+  !         term: w = 0, 1, refused, being bdf(4) or bdf(6) alone
   !      blend(of=[bdf(2), bdf(3)], cancelling=DISPERSION)
   !         the power 3, which bdf(3) does not state: w = 0, 1, refused,
   !         being bdf(3) alone, a raise of order
@@ -377,6 +382,16 @@ contains
   ! a count of errors other than the families less one, a power above
   ! 2p, weights that no solution fixes, or a weight of zero, which
   ! leaves the other families alone.
+  !
+  ! The modulus of the growth factor less one on y' = i w y, a step's
+  ! gain of energy where positive, at wh = 0.1 and 0.3, by the roots of
+  ! each family's polynomial: bdf(3) +2.5e-5, +1.8e-3; bdf(4) +3.3e-7,
+  ! +2.3e-4; the blend of bdf(4) and bdf(5) +2.1e-9, +1.3e-5; bdf(2),
+  ! the blend of bdf(2) and bdf(3), bdf(5) and bdf(6) lose. A gain that
+  ! falls with the step at the family's order is its truncation error,
+  ! measured by a march's power and stated by no caution, whereas the
+  ! root of Adams-Moulton's sigma outside the unit circle is fixed
+  ! whatever the step (family_caution).
   !===================================================================!
 
   function family_blended_cancelling(of, cancelling) result(this)

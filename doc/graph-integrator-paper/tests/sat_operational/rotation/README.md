@@ -128,3 +128,42 @@ The error of W_nc against the homogeneous march's Richardson limit, -21.823180 J
 
 At the counts of D the homogeneous march is the less accurate one, by its larger leading constant. From j = 1 on it
 is the more accurate, and at j = 2 it reaches the error of `levels` at j = 4 with a quarter of the steps.
+
+## The baseline burn under BDF(k), tol = 1e-20 (stages bdf3, bdf4)
+
+The same windows and counts, each window by BDF(k), whose first steps the chain takes by DIRK(4) until it has the
+instants the family reads. Under `levels` the norm stays an algebraic condition, |q|^2 - 1 held to rounding, and
+under `homogeneous` |q| is a gauge that drifts at the order of the march.
+
+| march, law | W_nc at j = 4 (J) | orders | error at j = 0..4 against -21.823180 J | \|q\|^2 - 1 at j = 4 | seconds at j = 4 |
+|---|---|---|---|---|---|
+| BDF(3), levels | -21.787144068 | 2.92, 2.97, 2.98 | 1.3e2, 1.8e1, 2.3, 2.9e-1, 3.6e-2 | 1.2e-15 | 137 |
+| BDF(3), homogeneous | -21.787184174 | 2.92, 2.97, 2.98 | 1.4e2, 1.8e1, 2.3, 2.9e-1, 3.6e-2 | 1.3e-8 | 129 |
+| BDF(4), levels | -21.823072554 | 4.00, 4.01, 4.02 | 4.1, 2.6e-1, 1.6e-2, 1.0e-3, 1.1e-4 | 1.3e-15 | 153 |
+| BDF(4), homogeneous | -21.823116256 | 3.99, 4.00, 4.00 | 4.1, 2.6e-1, 1.6e-2, 1.0e-3, 6.4e-5 | 2.7e-11 | 136 |
+
+A multistep family states every law at the ends of its steps, where its values carry its order, so that BDF(k)
+keeps order k with the norm in algebraic form, whereas DIRK(4), whose stages carry stage order one, falls to two
+under `levels`. A BDF step costs about 40 per cent of a DIRK(4) step. The Richardson limit of BDF(4) under `levels`
+is -21.823134 J, 4.6e-5 J from that of the homogeneous marches, a difference not traced.
+
+## Every family the library states, j = 1, tol = 1e-20 (stage families)
+
+The program offers every family the library names (`FAMILY_NAMES`), the library alone refusing an order it has no
+rows for. Binary: `ufvm-time-partial/physics/satellite-dynamics/satellite_dynamics`, built from the source of the
+commit that removed the program's own lists. Its BDF(4) run at j = 0 under `levels` gives W_nc = -17.72021877252437
+J, the digits of `bdf4_burn_levels_j0`.
+
+| family | levels: W_nc (J) | homogeneous: W_nc (J) |
+|---|---|---|
+| Adams-Moulton 2 | -77.334652603 | -77.294561524 |
+| Adams-Moulton 3 | singular pivot in the first block | -18.784837104 |
+| Adams-Moulton 4 | singular pivot in the first block | -21.788953540 |
+| bdf_blend 2 | -132.036467230 | -131.953803463 |
+| bdf_blend 4 | -21.740236912 | -21.736929806 |
+| BDF(4), for comparison | -21.566497428 | -21.563974306 |
+| DIRK(4), for comparison | -21.851463961 | -21.814204153 |
+
+The sigma of Adams-Moulton has a root of modulus 1.72 at order three and 2.37 at order four, so that a component
+fixed through the weighted derivatives grows by that factor a step. Under `levels` the norm's multipliers are such
+components and the first block is singular, whereas the homogeneous chart has no such law and both orders march.

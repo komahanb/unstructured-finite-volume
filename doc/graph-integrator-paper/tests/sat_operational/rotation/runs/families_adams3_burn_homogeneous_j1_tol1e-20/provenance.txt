@@ -1,0 +1,6 @@
+command: satellite_dynamics setup.txt
+overrides: study=sensitivity burn=[[0.005,2797.3181377222,396.4744290809]] march_placement=burn burn_windows=[["adams", 3, 120, "time", 2395.6], ["adams", 3, 160, "start", 0], ["adams", 3, 158, "stop", 0], ["adams", 3, 160, "time", 3595.6], ["adams", 3, 120, "time", 5997.788]] sensitivity_of=work newton_tolerance=1e-20 norm_law=homogeneous
+commit: c2ebef7443d32139d88f0f84eee80abda2269ab6 (working tree of satellite_dynamics.f90 modified: 1)
+binary: /home/komahan/git/ufvm-time-partial/physics/satellite-dynamics/satellite_dynamics md5 1fd5cb86081daa2ddce5ea1956a56468 built 2026-12-09T15:08:36-05:00
+machine: vaigai Linux 5.15.0-204-generic 4 cores
+date: 2026-12-09T15:12:57-05:00

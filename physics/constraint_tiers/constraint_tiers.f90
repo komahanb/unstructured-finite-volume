@@ -26,7 +26,8 @@
 ! TIERS: the digits of the tiers stated, 2, 1, 0, 01, 12, 02 or 012.
 ! SCHEME: dirk2, dirk3, dirk4 (the library's, stage order one),
 ! trbdf2, esdirk3, esdirk4 (stiffly accurate, an explicit first stage,
-! stage order two; tableaux.py), or bdf1 .. bdf6. N: the instants on
+! stage order two; tableaux.py), bdf1 .. bdf6, or adams2 .. adams4
+! (Adams-Moulton). N: the instants on
 ! [0, T]. The program prints x, y, vx, vy, lam at T, c and Dc at T, and
 ! the largest |mu| and |nu| over the instants. M, if given and not 0:
 ! the march starts on a step h / M and grows by 1.15 to h = T / (N - 1).
@@ -42,7 +43,7 @@ program constraint_tiers
   use operation_field       , only : continuous_field, discrete_field, operator(+), operator(-), operator(*)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
        &                             operator(*)
-  use operation_family      , only : family, dirk, bdf, chain, dirk_family
+  use operation_family      , only : family, dirk, bdf, adams, chain, dirk_family
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
@@ -105,8 +106,10 @@ contains
        f = dirk_family(a, a(6, :))
     case ('bdf1', 'bdf2', 'bdf3', 'bdf4', 'bdf5', 'bdf6')
        f = bdf(ichar(scheme(4:4)) - ichar('0'))
+    case ('adams2', 'adams3', 'adams4')
+       f = adams(ichar(scheme(6:6)) - ichar('0'))
     case default
-       error stop 'constraint_tiers: the scheme is dirk2..4, trbdf2, esdirk3, esdirk4 or bdf1..6'
+       error stop 'constraint_tiers: the scheme is dirk2..4, trbdf2, esdirk3, esdirk4, bdf1..6 or adams2..4'
     end select
   end function family_named
 

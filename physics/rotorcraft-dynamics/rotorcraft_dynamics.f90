@@ -750,7 +750,7 @@ program rotorcraft_dynamics
        &                           discrete_lagrangian, operator(+), operator(*), minimize_together, &
        &                           joined_lagrangian, joined_residual, START_HISTORY, START_TAYLOR, &
        &                           START_TAYLOR_TOP, START_COPY
-  use operation_family  , only : family, dirk, bdf, adams, chain
+  use operation_family  , only : family, dirk, chain, FAMILY_NAMES
   use operation_elasticity  , only : elastic_body, elastic_beam, elastic_plate, elastic_solid, beam_section, &
        &                             BODY_BEAM, BODY_PLATE, BODY_SOLID
   use shelf                 , only : body_mesh
@@ -1082,12 +1082,13 @@ program rotorcraft_dynamics
   call setup % declare('gravity', 'scenarios', 9.81_dp, 'the acceleration of gravity along -z, in m/s^2: &
        &9.81 on the earth; 0 for the turning blades alone, as the benchmarks state them', low=0.0_dp)
   call setup % declare('intervals', 'march', 'bdf 2 1 360', 'the intervals of the march in turn, a row each: &
-       &its scheme, the backward differences, Adams-Moulton, or a diagonally implicit Runge-Kutta tableau, stiffly &
-       &accurate; the order of the scheme, bdf and adams of 1 to 6, dirk of 2 to 4; the revolutions of the hub, &
+       &its scheme, the backward differences, their blend that cancels the leading term of the dissipation, &
+       &Adams-Moulton, or a diagonally implicit Runge-Kutta tableau, stiffly accurate; the order of the scheme, &
+       &bdf, bdf_blend and adams of 1 to 6, dirk of 2 to 4; the revolutions of the hub, &
        &a fraction where it holds a whole number of steps, such as 0.3333333333333333 at 360; and the steps a &
        &revolution. Each follows the one before it, and the revolutions of them all are a whole number', &
        & columns=[character(len=12) :: 'scheme', 'order', 'revolutions', 'steps'], &
-       & choices=[character(len=16) :: 'bdf|adams|dirk', '', '', ''], &
+       & choices=[character(len=32) :: FAMILY_NAMES, '', '', ''], &
        & low=[0.0_dp, 1.0_dp, 0.0_dp, 1.0_dp], high=[0.0_dp, 6.0_dp, huge(1.0_dp), huge(1.0_dp)], &
        & least=1, most=100, whole=[.false., .true., .false., .true.])
   call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'the &
@@ -1591,10 +1592,6 @@ program rotorcraft_dynamics
        &revolutions times its steps a revolution, one at least'
   if (abs(sum(turns) - real(nint(sum(turns)), dp)) > 1.0e-9_dp .or. nint(sum(turns)) < 1) &
        & error stop 'rotorcraft_dynamics: the intervals of the march cover a whole number of revolutions'
-  if (any(schemes(1:num_intervals) == 'dirk' .and. orders(1:num_intervals) < 2)) error stop &
-       & 'rotorcraft_dynamics: a DIRK of the march is tabulated at orders 2, 3 and 4'
-  if (any(schemes(1:num_intervals) == 'dirk' .and. orders(1:num_intervals) > 4)) error stop &
-       & 'rotorcraft_dynamics: a DIRK of the march is tabulated at orders 2, 3 and 4'
   revolutions = nint(sum(turns(1:num_intervals)))
   start       = setup % word('start')
   if (setup % whole('newton_order') > 1 .and. setup % word('newton_chord') == 'yes') error stop &
@@ -4988,21 +4985,6 @@ contains
     position(num_instants) = revolutions * 2.0_dp * pi / speed
   end function instant_positions
 
-  ! the family of a scheme of an order
-  function scheme_family(scheme, order) result(f)
-    character(len=*), intent(in) :: scheme
-    integer         , intent(in) :: order
-    type(family) :: f
-    select case (trim(scheme))
-    case ('bdf')
-       f = bdf(order)
-    case ('adams')
-       f = adams(order)
-    case default
-       f = dirk(order)
-    end select
-  end function scheme_family
-
   ! the family of the step to instant i, of interval of its scheme and
   ! order: near t = 0, where the i - 1 instants before it are fewer
   ! than the scheme reads, at the order those instants admit
@@ -5011,7 +4993,7 @@ contains
     integer, intent(in) :: i, of
     type(family) :: f
     integer :: p
-    f = scheme_family(schemes(of), orders(of))
+    f = family(schemes(of), orders(of))
     if (f % history_depth(1) <= i - 1) return
     if (trim(start) == 'dirk') then
        f = dirk(min(4, max(2, orders(of))))
@@ -5020,7 +5002,7 @@ contains
     p = orders(of)
     do while (p > 1)
        p = p - 1
-       f = scheme_family(schemes(of), p)
+       f = family(schemes(of), p)
        if (f % history_depth(1) <= i - 1) return
     end do
   end function step_family
@@ -5056,7 +5038,7 @@ contains
        ! its first instant not yet solved
        i = 2
        do while (i <= num_instants)
-          f = scheme_family(schemes(of(i)), orders(of(i)))
+          f = family(schemes(of(i)), orders(of(i)))
           if (f % history_depth(1) <= i - 1) exit
           families = [families, step_family(i, of(i))]
           first    = [first, i]
@@ -5071,7 +5053,7 @@ contains
              b = n + (r - 1) * steps(k)
              m = b + steps(k)
              if (m >= i) then
-                families = [families, scheme_family(schemes(k), orders(k))]
+                families = [families, family(schemes(k), orders(k))]
                 first    = [first, max(i, b + 1)]
              end if
           end do

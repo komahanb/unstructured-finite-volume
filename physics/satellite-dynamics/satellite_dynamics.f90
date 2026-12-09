@@ -250,7 +250,7 @@ program satellite_dynamics
   use operation_field       , only : continuous_field, discrete_field, restriction, prolongation, sqrt, exp, sin, &
        &                             cos, heaviside, max, integral, operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
-  use operation_family      , only : chain, family, dirk
+  use operation_family      , only : chain, family, dirk, FAMILY_NAMES
   use multibody_dynamics    , only : rigid_body, mechanism, central_gravity, revolute
   use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply, time_march, &
        & ONE_BODY, RIGID_PARTS
@@ -512,7 +512,7 @@ program satellite_dynamics
        &positive length stops the program. A multistep family carries its history across the ends of the &
        &windows, and steps by DIRK(4) until it has it', &
        & columns=[character(len=8) :: 'scheme', 'order', 'count', 'end_at', 'end'], &
-       & choices=[character(len=20) :: 'dirk|bdf|bdf_blend', '', '', 'time|start|stop', ''], &
+       & choices=[character(len=32) :: FAMILY_NAMES, '', '', 'time|start|stop', ''], &
        & low=[0.0_dp, 1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp], high=[0.0_dp, 6.0_dp, huge(1.0_dp), 0.0_dp, huge(1.0_dp)], &
        & least=1, most=100, whole=[.false., .true., .true., .false., .false.], applies='march_placement=burn')
   call setup % declare('windows', 'march', 'dirk 4 40 2395.6, dirk 4 5 3595.6, dirk 4 40 5997.788', 'the &
@@ -523,7 +523,7 @@ program satellite_dynamics
        &march the refinement of the burn''s optimum chose. A multistep family (bdf, or bdf_blend, the blend of BDF(p) and BDF(p + 1) cancelling the leading term of &
        &their dissipation) carries its history across the ends of the windows, and steps by DIRK(4) until it &
        &has it', columns=[character(len=8) :: 'scheme', 'order', 'step', 'end'], &
-       & choices=[character(len=20) :: 'dirk|bdf|bdf_blend', '', '', ''], low=[0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp], &
+       & choices=[character(len=32) :: FAMILY_NAMES, '', '', ''], low=[0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp], &
        & high=[0.0_dp, 6.0_dp, huge(1.0_dp), huge(1.0_dp)], least=1, most=100, &
        & whole=[.false., .true., .false., .false.], applies='march_placement=windows')
   call setup % receive('satellite_dynamics')

@@ -146,7 +146,7 @@ program van_der_pol_studies
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
        &                             operator(*)
-  use operation_family      , only : family, dirk, bdf, adams, chain
+  use operation_family      , only : family, dirk, chain, FAMILY_NAMES
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
@@ -203,10 +203,11 @@ program van_der_pol_studies
   call setup % declare('final_time', 'problem', 1.0_dp, 'the end time $T$ of the simulation, and of the integral &
        &that defines $F$. In the windows study the last window''s end sets it instead', low=0.0_dp, open_low=.true., &
        & applies='study=verification|primal_order|derivative_order|optimization')
-  call setup % declare('scheme', 'scheme', 'dirk', [character(len=8) :: 'dirk', 'bdf', 'adams'], 'the time &
+  call setup % declare('scheme', 'scheme', 'dirk', [FAMILY_NAMES], 'the time &
        &integrator. dirk: a diagonally implicit Runge-Kutta method, one step at a time with several stages (order &
        &4 is the five-stage SDIRK-4 of Hairer and Wanner). bdf: backward differentiation, which reuses the last &
-       &$p$ time points. adams: Adams-Moulton, which also reuses earlier points', &
+       &$p$ time points. bdf_blend: bdf of the order and of the order above it, blended to cancel the leading term of &
+       &their dissipation. adams: Adams-Moulton, which also reuses earlier points', &
        & applies='study=verification|primal_order|derivative_order|optimization')
   call setup % declare('order', 'scheme', 4, 'the order of accuracy $p$ of the integrator: halving the step &
        &divides its error by about $2^p$. dirk offers 2, 3 and 4', low=1, high=6, &
@@ -231,7 +232,7 @@ program van_der_pol_studies
        &ends. The first starts at $t = 0$ and each other where the one before it ends. By default Section V.A''s, &
        &SDIRK-4 at 0.025 to 0.5, at 0.02 to 1 and at 0.0125 to 1.5', &
        & columns=[character(len=8) :: 'scheme', 'order', 'step', 'end'], &
-       & choices=[character(len=16) :: 'dirk|bdf|adams', '', '', ''], &
+       & choices=[character(len=32) :: FAMILY_NAMES, '', '', ''], &
        & low=[0.0_dp, 1.0_dp, 0.0_dp, 0.0_dp], high=[0.0_dp, 6.0_dp, huge(1.0_dp), huge(1.0_dp)], &
        & least=1, most=100, whole=[.false., .true., .false., .false.], applies='study=windows')
   call setup % declare('start', 'march', 'dirk', [character(len=12) :: 'dirk', 'lower_orders'], 'how bdf and &
@@ -326,7 +327,6 @@ program van_der_pol_studies
      ends        = [setup % number('final_time')]
      steps       = [setup % number('step')]
   end if
-  call check_orders()
 
   if (this_image() == 1) then
      call set_verbosity(0)
@@ -370,15 +370,6 @@ contains
     end do
   end subroutine read_windows
 
-  ! Refuse a DIRK of an order the library has no tableau of
-  subroutine check_orders()
-    integer :: k
-    do k = 1, num_windows
-       if (trim(schemes(k)) /= 'dirk') cycle
-       if (orders(k) < 2 .or. orders(k) > 4) error stop 'van_der_pol_studies: a DIRK is of order 2, 3 or 4, &
-            &each stiffly accurate'
-    end do
-  end subroutine check_orders
 
   ! The steps of window k, refused where its step does not divide its
   ! span
@@ -411,21 +402,6 @@ contains
     end do
   end function instant_positions
 
-  ! The family of a scheme of an order
-  function scheme_family(scheme, order) result(f)
-    character(len=*), intent(in) :: scheme
-    integer         , intent(in) :: order
-    type(family) :: f
-    select case (trim(scheme))
-    case ('bdf')
-       f = bdf(order)
-    case ('adams')
-       f = adams(order)
-    case default
-       f = dirk(order)
-    end select
-  end function scheme_family
-
   ! The family of the step to instant i, of window of: near t = 0,
   ! where the i - 1 instants before it are fewer than the family reads,
   ! at the order those instants admit (lower_orders) or a DIRK of its
@@ -437,7 +413,7 @@ contains
     ! the instants the step may read: all before it, or its window's
     before = i - 1
     if (trim(history) == 'within') before = i - first
-    f = scheme_family(schemes(of), orders(of))
+    f = family(schemes(of), orders(of))
     if (f % history_depth(1) <= before) return
     if (trim(start) == 'dirk') then
        f = dirk(min(4, max(2, orders(of))))
@@ -446,7 +422,7 @@ contains
     p = orders(of)
     do while (p > 1)
        p = p - 1
-       f = scheme_family(schemes(of), p)
+       f = family(schemes(of), p)
        if (f % history_depth(1) <= before) return
     end do
   end function step_family

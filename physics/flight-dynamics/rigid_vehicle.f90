@@ -138,7 +138,7 @@ module rigid_vehicle
   use operation_lagrangian       , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
   use operation_spline           , only : knot_vector, spline_patch
   use operation_reference_element, only : quadrature_rule, CELL_SEGMENT, CELL_QUADRANGLE
-  use operation_family           , only : family, chain, START_BY_DIRK, START_BY_LOWER_ORDERS
+  use operation_family           , only : family, chain, START_BY_DIRK, START_BY_LOWER_ORDERS, FAMILY_NAMES
   use telemetry_link             , only : command
 
   implicit none
@@ -1056,7 +1056,7 @@ contains
     class(time_march), intent(in)    :: this
     class(command)   , intent(inout) :: setup
 
-    call setup % declare('scheme', 'march', 'dirk', [character(len=9) :: 'dirk', 'bdf', 'bdf_blend', 'adams'], &
+    call setup % declare('scheme', 'march', 'dirk', [FAMILY_NAMES], &
          &'the family of each step: dirk, a diagonally implicit Runge-Kutta tableau; bdf, the backward &
          &differences; bdf_blend, bdf of the order and of the order above it blended by the weights that cancel &
          &the leading term of their dissipation, near lossless on an oscillation; adams, Adams-Moulton. A multistep family is &
@@ -1067,17 +1067,17 @@ contains
          &lower_orders, by its own lower orders, each the highest the instants admit', &
          &applies='scheme=bdf|bdf_blend|adams')
     call setup % declare('order', 'march', 4, 'the order of accuracy of the scheme: 2 to 4 for dirk, 1 to 6 for &
-         &bdf, 2 for bdf_blend, 1 or 2 for adams', low=1, high=6)
+         &bdf, bdf_blend and adams. Adams above order 2 amplifies the components the joints and the norm fix, and &
+         &bdf_blend at order 4 gains energy on an oscillation, which the scheme''s power reports', low=1, high=6)
 
   end subroutine march_declare
 
   !===================================================================!
   ! THE MARCH'S CHAIN from the entries received: dirk(2) on the first
   ! instant, the start, then the family, stated for its first instants
-  ! and extended to any count. Adams above order 2 is refused: its
-  ! sigma has a root of modulus 1.72 at order 3 and 2.37 at order 4, so
-  ! the rounding of the algebraic laws grows that much a step. The
-  ! blend of bdf is offered at order 2 alone: at order 4 it gains energy
+  ! and extended to any count. The family is the one the entries name,
+  ! of the order they name: what it does to these laws is its own
+  ! property, stated beside it in the library and measured by the march
   !===================================================================!
 
   function march_families(this, setup) result(march)
@@ -1085,14 +1085,6 @@ contains
     class(command)   , intent(in) :: setup
     type(chain)                   :: march
 
-    if (trim(setup % word('scheme')) == 'adams' .and. setup % whole('order') > 2) error stop 'rigid_vehicle: &
-         &adams above order 2 is unstable on the algebraic laws (the joints, the norm, the load): its sigma has a &
-         &root of modulus 1.72 at order 3 and 2.37 at order 4, so their rounding grows that much a step; its &
-         &scheme''s power jumps and a block turns singular after some tens of steps. Choose adams 1 or 2, bdf or dirk'
-    if (trim(setup % word('scheme')) == 'bdf_blend' .and. setup % whole('order') /= 2) error stop 'rigid_vehicle: &
-         &bdf_blend is offered at order 2: at order 4 the blend of bdf(4) and bdf(5) gains energy on an oscillation, &
-         &O((wh)^8) a step, and is only A(61 degrees)-stable, so that it is not near lossless. Choose bdf_blend 2, &
-         &bdf or dirk'
     march = chain(of=family(setup % word('scheme'), setup % whole('order')), &
          &        start=merge(START_BY_DIRK, START_BY_LOWER_ORDERS, trim(setup % word('start')) == 'dirk'))
 

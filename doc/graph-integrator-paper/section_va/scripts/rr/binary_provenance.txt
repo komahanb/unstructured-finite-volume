@@ -1,0 +1,1 @@
+binary: physics/rotorcraft-dynamics/rotorcraft_dynamics built 2026-12-08 07:55 from commit 2e642cb sources against lib/ of 159d7b1 (statically linked); sha256 ed1fb5ed7515494b

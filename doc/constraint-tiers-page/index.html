@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Order of Stacked Tiers</title>
+<meta name="claude:search" content="An illustrated explanation of why a condition stated at several derivative tiers at once lowers the order of accuracy of a Runge-Kutta march but not of a multistep march. Interactive ladder of tiers and multipliers, measured convergence curves of a pendulum, a grid of observed orders and diagrams of one implicit step. Reads like a short numerical-analysis paper on index reduction and stage order.">
+<link rel="stylesheet" href="katex.min.css">
+<style>
+/* VOICE work: a short paper in numerical analysis, calm and exact
+   IDEA a ladder of derivative degrees, on which each law sits at the rung it reads and its multiplier at the rung it acts
+   PICTURE the live ladder beside the convergence curves it selects
+   COLOUR white ground, ink #10131a, prussian #0b4f8a for one-step schemes and gap one, carmine #c1121f for gap two, slate for gap zero, ochre #b5651d for multistep
+   TYPE Literata for text and titles, KaTeX for every formula
+   LAYOUT title and thesis across the top, ladder and curves side by side beneath; one reading column after, each figure full width */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e6e8ee);--mute:light-dark(#5b6170,#9aa1b2);--rule:light-dark(#d9dce3,#2a2f3a);--panel:light-dark(#f4f6f9,#161a22);--one:light-dark(#0b4f8a,#6fb1ef);--two:light-dark(#c1121f,#ff7a83);--zero:light-dark(#5b6170,#a4abbb);--multi:light-dark(#b5651d,#f0a35e)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Literata,Georgia,serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+h1{font-size:clamp(32px,4.6vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;font-weight:700}
+h2{font-size:24px;line-height:1.2;margin:42px 0 10px;text-wrap:balance}
+p,li,figcaption{text-align:justify;hyphens:auto}
+.lede{font-size:18.5px}
+nav.scroll{display:flex;gap:18px;overflow-x:auto;border-bottom:1px solid var(--rule);padding:10px 0;font-size:15px;white-space:nowrap}
+nav a{color:var(--mute);text-decoration:none;flex:none}
+nav a:hover{color:var(--ink)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;background:var(--bg);z-index:2}}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:28px;margin-top:22px}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:14px}
+.fig{position:relative;min-height:340px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.tall{min-height:400px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font:15px/1.3 system-ui,sans-serif;margin-bottom:10px}
+.ctl label{display:flex;gap:7px;align-items:center;min-height:44px;cursor:pointer}
+.ctl input[type=checkbox],.ctl input[type=radio]{width:20px;height:20px;accent-color:var(--one)}
+.read{font:15px/1.5 system-ui,sans-serif;color:var(--ink);margin-top:8px}
+.read b{font-weight:650}
+svg text{font:13px system-ui,sans-serif;fill:currentColor;paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.plain svg text{stroke:var(--bg)}
+figure{margin:22px 0}
+figcaption{font-size:15px;color:var(--mute);margin-top:8px}
+.eqn{display:flex;align-items:center;gap:12px;margin:14px 0;overflow-x:auto}
+.eqn .eq{flex:1}
+.eqn .no{color:var(--mute);font-size:15px}
+.m .katex{font-size:1.05em}
+.mw{white-space:nowrap}
+table{border-collapse:collapse;font:14px/1.3 system-ui,sans-serif;width:100%}
+th,td{padding:7px 6px;border-bottom:1px solid var(--rule);text-align:center;white-space:nowrap}
+th{font-weight:600;color:var(--mute)}
+td:first-child,th:first-child{text-align:left}
+td.c{font-variant-numeric:tabular-nums;font-weight:600}
+.scroll{overflow-x:auto}
+.key{display:flex;flex-wrap:wrap;gap:6px 16px;font:14px system-ui,sans-serif;color:var(--mute);margin-top:6px}
+.key i{display:inline-block;width:22px;height:3px;vertical-align:middle;margin-right:6px}
+ol li{margin-bottom:6px}
+@media(max-width:600px){body{font-size:16px}table{font-size:13px}th,td{padding:6px 3px}}
+</style>
+</head>
+<body>
+<div class="band"><div class="wrap">
+<h1>The Order of Stacked Tiers</h1>
+<p class="lede">When a condition is stated at several of its derivative tiers at once, each lower tier receives a multiplier that acts one derivative above the quantity which the tier reads, so that the stacked system has index two. A Runge–Kutta march then converges at its stage order plus one, which is two for every diagonally implicit scheme in the library, whatever its classical order, whereas a multistep march, which states every law only at the ends of its steps, keeps its classical order on every set of tiers. The loss is therefore set by two numbers, namely the gap between the degree at which a multiplier acts and the degree at which its law reads, and the stage order of the scheme, rather than by the classical order (Figure 1).</p>
+<nav class="scroll"><a href="#ladder">The ladder</a><a href="#stage">The stage</a><a href="#grid">The measured orders</a><a href="#sixth">A sixth-order scheme</a><a href="#where">Where a tier is stated</a><a href="#open">Open questions</a></nav>
+
+<section id="ladder" class="hero">
+<div class="panel">
+<div class="ctl"><span>Tiers stated</span>
+<label><input type="checkbox" id="t0">c</label>
+<label><input type="checkbox" id="t1" checked>Dc</label>
+<label><input type="checkbox" id="t2" checked>D²c</label></div>
+<div class="fig tall"><svg id="lad" role="img" aria-label="The ladder of derivative degrees, with each tier at the degree it reads and an arrow to the row in which its multiplier acts"></svg></div>
+<div class="read" id="ladread"></div>
+</div>
+<div class="panel">
+<div class="ctl"><span>Error of</span>
+<label><input type="radio" name="q" id="qpos" checked>the position</label>
+<label><input type="radio" name="q" id="qten">the tension λ</label></div>
+<div class="fig tall"><svg id="conv" role="img" aria-label="The error at the final time against the step for the selected tiers, under DIRK and BDF schemes"></svg></div>
+<div class="key"><span><i style="background:var(--one)"></i>DIRK(2, 3, 4), stage order one</span><span><i style="background:var(--multi)"></i>BDF(2 to 6), multistep</span></div>
+</div>
+</section>
+<p style="margin-top:12px;font-size:15px;color:var(--mute)" class="cap"><b>Figure 1.</b> On the left, each tier stands at the derivative of the position which it reads, and its arrow ends at the row in which its multiplier acts, so that the drop of the arrow is the gap. On the right are the measured errors at the final time for the tiers chosen. With D²c and Dc stated together, every DIRK scheme converges at order 2.0, while BDF(k) converges at order k.</p>
+
+<h2>Each multiplier acts some derivatives above what its tier reads</h2>
+<p>The test problem is the pendulum of unit length and unit mass, written in Cartesian coordinates <span class="m" data-tex="q=(x,y)">q</span> and in first-order form, in which the velocity <span class="m" data-tex="v">v</span> and the acceleration <span class="m" data-tex="a">a</span> are unknowns of their own:</p>
+<div class="eqn"><div class="eq" data-tex="q' - v + G^{\mathsf T}\mu = 0,\qquad v' - a + G^{\mathsf T}\nu = 0,\qquad a + g\,e_y + G^{\mathsf T}\lambda = 0,"></div><span class="no">(1)</span></div>
+<p>where <span class="m" data-tex="G = q^{\mathsf T}">G</span> is the gradient of the condition <span class="m" data-tex="c = \tfrac12(|q|^2 - 1)">c</span>. The condition can be stated at three tiers, <span class="m" data-tex="c = 0">c = 0</span>, which reads the position, <span class="m" data-tex="Dc = G\,v = 0">Dc = Gv = 0</span>, which reads the velocity, and <span class="m" data-tex="D^2c = |v|^2 + q\cdot a = 0">D²c = 0</span>, which reads the acceleration. The highest tier that is stated pairs with the tension <span class="m" data-tex="\lambda">λ</span> in the equation of motion. Each lower tier that is stated with it pairs with a multiplier of its own, namely <span class="m" data-tex="\mu">μ</span> in the kinematic equation for tier zero and <span class="m" data-tex="\nu">ν</span> in the equation of the rates for tier one, so that every multiplier is zero for the exact solution and absorbs only the discrepancy of the discrete one. A tier that is stated alone pairs with <span class="m" data-tex="\lambda">λ</span>, which is the classical form.</p>
+<p>The gap of a tier is the derivative degree of the row in which its multiplier acts, less the degree of the quantity which the tier reads, both counted in derivatives of the position:</p>
+<div class="eqn"><div class="eq" data-tex="g = d_{\text{row}} - d_{\text{tier}},\qquad \text{index} = 1 + \max g."></div><span class="no">(2)</span></div>
+<p>Since the stacked form places <span class="m" data-tex="\mu">μ</span> in the equation for <span class="m" data-tex="q'">q′</span> and <span class="m" data-tex="\nu">ν</span> in the equation for <span class="m" data-tex="v'">v′</span>, every lower tier of a stack has the gap one, whereas tier zero stated alone, whose multiplier acts in the equation of motion two derivatives above the position, has the gap two. As Figure 1 shows when the tiers are switched, the gap alone predicts which curves bend and by how much.</p>
+
+<h2 id="stage">A stage is less accurate than the end of its step</h2>
+<p>A diagonally implicit Runge–Kutta step computes intermediate values, the stages, at fractions <span class="m" data-tex="c_i">c_i</span> of the step, and only the value at the end of the step carries the classical order <span class="m" data-tex="p">p</span>. The stage values are accurate only to the stage order <span class="m" data-tex="q_s">q_s</span>, which is one for every scheme whose first stage is implicit:</p>
+<div class="eqn"><div class="eq" data-tex="Q_i - q(t_n + c_i h) = O\!\left(h^{\,q_s+1}\right),\qquad q_{n+1} - q(t_{n+1}) = O\!\left(h^{\,p+1}\right)\ \text{locally}."></div><span class="no">(3)</span></div>
+<figure class="plain">
+<svg viewBox="0 0 900 330" role="img" aria-label="One implicit step: the stage values lie off the exact solution by order h squared, the end value by order h to the fifth, and a law stated at a stage passes the stage error to its multiplier divided by h to the power of the gap" style="width:100%;height:auto;color:var(--ink)">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<line x1="70" y1="250" x2="830" y2="250" stroke="currentColor" stroke-width="1"/>
+<line x1="90" y1="244" x2="90" y2="256" stroke="currentColor"/><line x1="790" y1="244" x2="790" y2="256" stroke="currentColor"/>
+<text x="90" y="276" text-anchor="middle">tₙ</text><text x="790" y="276" text-anchor="middle">tₙ₊₁</text>
+<path d="M90 190 C 300 90, 560 70, 790 130" fill="none" stroke="var(--zero)" stroke-width="2"/>
+<text x="806" y="128">exact solution</text>
+<g fill="var(--one)">
+<circle cx="265" cy="160" r="6"/><circle cx="615" cy="128" r="6"/><circle cx="475" cy="150" r="6"/><circle cx="440" cy="132" r="6"/>
+</g>
+<g stroke="var(--one)" stroke-dasharray="3 3"><line x1="265" y1="160" x2="265" y2="129"/><line x1="615" y1="128" x2="615" y2="94"/><line x1="475" y1="150" x2="475" y2="100"/><line x1="440" y1="132" x2="440" y2="102"/></g>
+<circle cx="790" cy="131" r="6" fill="var(--multi)"/>
+<text x="265" y="190" text-anchor="middle" style="fill:var(--one)">stage</text>
+<text x="475" y="178" text-anchor="middle" style="fill:var(--one)">stages: off by h<tspan dy="-6" font-size="10">2</tspan></text>
+<text x="790" y="162" text-anchor="middle" style="fill:var(--multi)">end: off by h<tspan dy="-6" font-size="10">5</tspan></text>
+<rect x="150" y="18" width="250" height="40" rx="4" fill="none" stroke="var(--one)"/>
+<text x="275" y="43" text-anchor="middle">c = 0 stated at the stage</text>
+<line x1="265" y1="58" x2="265" y2="118" stroke="var(--one)" marker-end="url(#ar)" style="color:var(--one)"/>
+<rect x="455" y="18" width="330" height="40" rx="4" fill="none" stroke="var(--two)"/>
+<text x="620" y="43" text-anchor="middle">the multiplier takes the miss ÷ h<tspan dy="-6" font-size="10">g</tspan></text>
+<line x1="400" y1="38" x2="453" y2="38" stroke="var(--two)" marker-end="url(#ar)" style="color:var(--two)"/>
+<text x="90" y="310">one step of the five-stage DIRK(4), classical order 4, stage order 1 (the misses are drawn larger than true scale)</text>
+</svg>
+<figcaption><b>Figure 2.</b> A law stated at a stage forces the stage value, which misses the solution by <span class="m" data-tex="h^{\,q_s+1}">h²</span>, onto the law, and the multiplier, which acts <span class="m" data-tex="g">g</span> derivatives above, absorbs that miss divided by <span class="m" data-tex="h^g">h^g</span>. Only the end of the step carries the classical order, which is <span class="m" data-tex="h^5">h⁵</span> locally for DIRK(4).</figcaption>
+</figure>
+<p>Consequently the multiplier of a tier with the gap <span class="m" data-tex="g">g</span> carries an error of order <span class="m" data-tex="q_s + 1 - g">q_s + 1 − g</span>, and the state, which is the multiplier integrated <span class="m" data-tex="g">g</span> times back through the rows, converges at</p>
+<div class="eqn"><div class="eq" data-tex="\text{order of the state} = \begin{cases} p, & g = 0,\\ \min(p,\; q_s + 1), & g = 1,\\ \min(p,\; q_s), & g = 2, \end{cases}\qquad \text{order of the multiplier} = q_s + 1 - g,"></div><span class="no">(4)</span></div>
+<p>which is the known result for stiffly accurate Runge–Kutta schemes on systems of index one, two and three [1]. With <span class="m" data-tex="q_s = 1">q_s = 1</span> the state converges at two and the multiplier at one when the gap is one, and the state at one and the multiplier not at all when the gap is two. This is why the loss runs from four to two and not from four to one: the stacked form gives every lower tier the gap one, and order one belongs to the gap two of tier zero stated alone. The stacked multipliers <span class="m" data-tex="\mu">μ</span> and <span class="m" data-tex="\nu">ν</span> confirm the multiplier's order directly, since under DIRK(4) their largest values halve with every halving of the step, from 3.8 × 10⁻² at <span class="m" data-tex="h = 0.1">h = 0.1</span> to 6.0 × 10⁻⁴ at <span class="m" data-tex="h/64">h/64</span>.</p>
+
+<h2 id="grid">Every stack converges at two under DIRK and at k under BDF(k)</h2>
+<div class="ctl"><span>Order of</span>
+<label><input type="radio" name="g" id="gpos" checked>the position</label>
+<label><input type="radio" name="g" id="gten">the tension λ</label></div>
+<div class="scroll"><table id="orders"></table></div>
+<p class="cap" style="font-size:15px;color:var(--mute)"><b>Figure 3.</b> The observed orders, each the median of the last three halvings of the step above the floor of the reference (about 10⁻¹³ for the position and 5 × 10⁻¹⁰ for the tension), with the cells shaded by order. Every stack converges at 2.0 under the three DIRK schemes, and at k under BDF(k). BDF(5) and BDF(6) scatter by about half an order because they reach the floor within two halvings.</p>
+<p>A multistep scheme has no stages. It states every law at the end of each step, where its values carry its own order, so that a law of lower degree never meets a value of lower accuracy, and BDF(k) keeps order k on every set of tiers, including tier zero stated alone, whose index is three. The DIRK schemes, on the other hand, fall to the order of equation (4) on every set except D²c alone, which determines exactly what it reads and therefore keeps the classical order. A tier stated alone thus holds the order only when its gap is zero, and Dc alone or c alone loses order just as a stack does.</p>
+
+<h2 id="sixth">A sixth-order scheme keeps its stage order plus one</h2>
+<figure class="plain"><div class="fig" style="min-height:360px"><svg id="six" role="img" aria-label="Classical order against the order on a stack: the DIRK schemes stay at two, BDF lies on the diagonal, and predictions for sixth-order schemes"></svg></div>
+<figcaption><b>Figure 4.</b> The classical order against the order on a stacked set of tiers. The three DIRK schemes stay at two, and BDF lies on the diagonal up to BDF(6), which converges at 6.5 on the full stack once its start is refined. The hollow marks are predictions of equation (4) for schemes the library does not offer: a sixth-order DIRK of stage order one falls to 2, the three-stage Gauss scheme, of stage order three, to 4, and the three-stage Radau IIA scheme stays at 5.</figcaption></figure>
+<p>A sixth-order scheme therefore becomes neither second nor fourth order as such, but keeps the smaller of its classical order and its stage order plus one. Since a diagonally implicit scheme with an implicit first stage has stage order one, any such scheme falls to two on a stack, however high its classical order. A collocation scheme with stage order three would keep four, and a multistep scheme keeps its full order. The first runs of BDF(6) on uniform steps showed order five, which came from its first steps, taken by DIRK(4) with a local error of order five that BDF(6) never damps. With the first step reduced to <span class="m" data-tex="h/16">h/16</span> and grown by a factor of 1.15 to <span class="m" data-tex="h">h</span>, BDF(6) converges at 6.6, 6.5, 6.3 and 6.1 on the full stack.</p>
+
+<h2 id="where">Initial data are a lower tier stated at one instant</h2>
+<figure class="plain">
+<svg viewBox="0 0 900 250" role="img" aria-label="Three placements of the lower tiers: at the first instant only, at the end of every step, and at every stage, with the order and the behaviour of the condition for each" style="width:100%;height:auto;color:var(--ink)">
+<g id="tl">
+<line x1="40" y1="0" x2="560" y2="0" stroke="currentColor"/>
+<g stroke="currentColor"><line x1="40" y1="-7" x2="40" y2="7"/><line x1="170" y1="-7" x2="170" y2="7"/><line x1="300" y1="-7" x2="300" y2="7"/><line x1="430" y1="-7" x2="430" y2="7"/><line x1="560" y1="-7" x2="560" y2="7"/></g>
+<g fill="var(--zero)"><circle cx="72" cy="0" r="2.5"/><circle cx="137" cy="0" r="2.5"/><circle cx="111" cy="0" r="2.5"/><circle cx="105" cy="0" r="2.5"/><circle cx="202" cy="0" r="2.5"/><circle cx="267" cy="0" r="2.5"/><circle cx="241" cy="0" r="2.5"/><circle cx="235" cy="0" r="2.5"/><circle cx="332" cy="0" r="2.5"/><circle cx="397" cy="0" r="2.5"/><circle cx="371" cy="0" r="2.5"/><circle cx="365" cy="0" r="2.5"/><circle cx="462" cy="0" r="2.5"/><circle cx="527" cy="0" r="2.5"/><circle cx="501" cy="0" r="2.5"/><circle cx="495" cy="0" r="2.5"/></g>
+</g>
+<g transform="translate(0,50)"><use href="#tl"/><path d="M40 -12l7 12l-7 12l-7-12z" fill="var(--zero)"/><text x="40" y="-20">the first instant only</text><text x="590" y="5">order p, c drifts at order p</text></g>
+<g transform="translate(0,130)"><use href="#tl"/><g fill="var(--multi)"><path d="M40 -12l7 12l-7 12l-7-12z"/><path d="M170 -12l7 12l-7 12l-7-12z"/><path d="M300 -12l7 12l-7 12l-7-12z"/><path d="M430 -12l7 12l-7 12l-7-12z"/><path d="M560 -12l7 12l-7 12l-7-12z"/></g><text x="40" y="-20">the end of every step</text><text x="590" y="5">order p, c exact at the instants</text></g>
+<g transform="translate(0,210)"><use href="#tl"/><g fill="var(--one)"><path d="M40 -12l7 12l-7 12l-7-12z"/><path d="M170 -12l7 12l-7 12l-7-12z"/><path d="M300 -12l7 12l-7 12l-7-12z"/><path d="M430 -12l7 12l-7 12l-7-12z"/><path d="M560 -12l7 12l-7 12l-7-12z"/></g><g fill="var(--one)"><circle cx="72" cy="0" r="5"/><circle cx="137" cy="0" r="5"/><circle cx="111" cy="0" r="5"/><circle cx="105" cy="0" r="5"/><circle cx="202" cy="0" r="5"/><circle cx="267" cy="0" r="5"/><circle cx="241" cy="0" r="5"/><circle cx="235" cy="0" r="5"/><circle cx="332" cy="0" r="5"/><circle cx="397" cy="0" r="5"/><circle cx="371" cy="0" r="5"/><circle cx="365" cy="0" r="5"/><circle cx="462" cy="0" r="5"/><circle cx="527" cy="0" r="5"/><circle cx="501" cy="0" r="5"/><circle cx="495" cy="0" r="5"/></g><text x="40" y="-20">every stage</text><text x="590" y="5">order min(p, q<tspan dy="4" font-size="10">s</tspan><tspan dy="-4"> + 1), c exact everywhere</tspan></text></g>
+</svg>
+<figcaption><b>Figure 5.</b> The marks show where the lower tiers are stated, the ticks the ends of the steps and the dots the stages. Stated at the first instant only, as initial data, the lower tiers add no error, the march keeps order <span class="m" data-tex="p">p</span>, and <span class="m" data-tex="c">c</span> drifts at that order: under DIRK(4) with D²c alone, <span class="m" data-tex="|c(T)|">|c(T)|</span> falls from 1.5 × 10⁻⁸ to 7.6 × 10⁻¹⁴ over five halvings of the step.</figcaption>
+</figure>
+<p>The initial conditions are themselves the lower tiers stated at a single instant, at which the state is exact and from which, therefore, no error enters. Where the lower tiers are stated is accordingly a choice that is open to the designer of the method, and each placement has its price. Stated at the first instant only, they cost nothing in order, but the condition drifts at the order of the scheme. Stated at the end of every step, where the values carry the classical order, they cost nothing in order and hold the condition exactly at the instants, which is what a projection onto the condition at each step's end achieves, and such a projection measured order four on the same pendulum in October. Stated at every stage, they hold the condition everywhere, but they meet the stage values and lower the order to that of equation (4). A fourth placement removes the lower tier altogether, namely a chart in which the quantity that would drift reaches no law, as the homogeneous chart of the Euler parameters does for the spacecraft, whose march then converges at four.</p>
+
+<h2 id="open">Open questions</h2>
+<ol>
+<li>Three stiffly accurate tableaux of stage order two, whose first stage is explicit, march D²c alone at their classical orders 2, 3 and 4. However, with any lower tier the Newton matrix is singular, because at the explicit first stage the state is fixed by the start of the step, and a law that reads only the state has nothing to determine there. Since an implicit first stage caps the stage order at one, the prediction of equation (4) for stage order two, which is order three on a stack, remains untested.</li>
+<li>The Gauss and Radau IIA schemes, whose predictions appear in Figure 4, are fully implicit, and the library accepts only lower-triangular tableaux, so that those predictions also remain untested.</li>
+<li>The tension of tier zero stated alone reaches a floor near 2 × 10⁻¹⁰ under BDF(4) to BDF(6), where rounding divided by <span class="m" data-tex="h^2">h²</span> overtakes the truncation error, as the gap two of equation (2) implies.</li>
+</ol>
+<p style="font-size:15px;color:var(--mute)">[1] E. Hairer and G. Wanner, <i>Solving Ordinary Differential Equations II: Stiff and Differential-Algebraic Problems</i>, second edition, Springer, 1996, Chapter VII. The pendulum was released at rest from 1 rad with g = 1 and marched to T = 3 on 31 to 1921 instants, with Newton's tolerance below rounding, and the errors are measured against the solution in the angle computed to 2.3 × 10⁻¹⁴.</p>
+</div></div>
+<script src="katex.min.js"></script>
+<script>
+{
+const D={"runs":{"2":{"dirk2":[[31,0.0001668171,0.0004578365],[61,4.021001e-05,0.0001122954],[121,9.866247e-06,2.780219e-05],[241,2.443307e-06,6.91651e-06],[481,6.079213e-07,1.724868e-06],[961,1.516172e-07,4.306841e-07],[1921,3.785893e-08,1.076044e-07]],"dirk3":[[31,9.478723e-05,6.449774e-05],[61,1.213315e-05,8.062897e-06],[121,1.531394e-06,1.006244e-06],[241,1.922505e-07,1.256296e-07],[481,2.407997e-08,1.569274e-08],[961,3.012943e-09,1.960859e-09],[1921,3.767984e-10,2.450591e-10]],"dirk4":[[31,1.855332e-07,5.568821e-07],[61,9.717354e-09,3.404558e-08],[121,6.145986e-10,2.10375e-09],[241,3.864464e-11,1.307219e-10],[481,2.422396e-12,8.146372e-12],[961,1.485478e-13,5.050405e-13],[1921,1.421085e-14,3.38618e-14]],"bdf2":[[31,0.002680275,0.005410829],[61,0.0005375249,0.001235041],[121,0.0001172777,0.0002922905],[241,2.719327e-05,7.094133e-05],[481,6.534645e-06,1.746573e-05],[961,1.600874e-06,4.332576e-06],[1921,3.961322e-07,1.078904e-06]],"bdf3":[[31,0.002883761,0.0001512498],[61,0.0003577033,2.399952e-05],[121,4.43896e-05,3.254716e-06],[241,5.52337e-06,4.216276e-07],[481,6.88679e-07,5.360153e-08],[961,8.597114e-08,6.755626e-09],[1921,1.07392e-08,8.479291e-10]],"bdf4":[[31,8.424618e-05,0.0001106207],[61,2.812119e-06,3.414485e-06],[121,1.041944e-07,9.976638e-08],[241,4.385359e-09,2.66355e-09],[481,2.095583e-10,5.490641e-11],[961,1.119849e-11,1.365574e-14],[1921,7.496226e-13,7.105427e-14]],"bdf5":[[31,5.932429e-05,3.669238e-06],[61,1.598381e-06,2.035547e-07],[121,4.765154e-08,6.884487e-09],[241,1.46897e-09,2.161665e-10],[481,4.571132e-11,6.715073e-12],[961,1.438405e-12,2.253753e-13],[1921,5.995204e-14,1.221245e-14]],"bdf6":[[31,6.3334577987683716e-06,8.257803093103533e-06],[61,1.076086283413602e-07,4.034697265176135e-08],[121,9.95726168184774e-10,1.9785184601772698e-10],[241,6.7559291494490026e-12,8.746336987996983e-13],[481,7.238654120556021e-14,7.771561172376096e-16],[961,3.304023721284466e-13,1.2823075934420558e-13]]},"1":{"dirk2":[[31,0.0005011924,0.01949968],[61,0.0001194434,0.009077181],[121,2.912505e-05,0.004362983],[241,7.189175e-06,0.002136816],[481,1.78578e-06,0.001057152],[961,4.450057e-07,0.0005257516],[1921,1.110715e-07,0.0002621684]],"dirk3":[[31,0.0002379905,0.0117167],[61,5.008136e-05,0.005419905],[121,1.172326e-05,0.002591254],[241,2.831979e-06,0.001264899],[481,6.956887e-07,0.0006246414],[961,1.723869e-07,0.0003103531],[1921,4.2905e-08,0.0001546828]],"dirk4":[[31,0.0001131822,0.02331828],[61,2.330974e-05,0.01078634],[121,5.195985e-06,0.005164895],[241,1.219601e-06,0.002524158],[481,2.949486e-07,0.001247357],[961,7.249152e-08,0.0006199792],[1921,1.796708e-08,0.0003090625]],"bdf2":[[31,0.004440254,0.00627731],[61,0.0009297265,0.001345141],[121,0.0002174982,0.0003089261],[241,5.237697e-05,7.389464e-05],[481,1.28383e-05,1.806304e-05],[961,3.177253e-06,4.464882e-06],[1921,7.902544e-07,1.10989e-06]],"bdf3":[[31,0.001658667,0.001713498],[61,0.0002146072,0.0002221135],[121,2.710333e-05,2.828501e-05],[241,3.399895e-06,3.568091e-06],[481,4.255656e-07,4.480295e-07],[961,5.322654e-08,5.612838e-08],[1921,6.655177e-09,7.024158e-09]],"bdf4":[[31,0.0001740105,0.0001173296],[61,7.635983e-06,5.250458e-06],[121,3.709857e-07,2.563663e-07],[241,1.983554e-08,1.362746e-08],[481,1.134939e-09,7.74099e-10],[961,6.761891e-11,4.589695e-11],[1921,4.047429e-12,2.791101e-12]],"bdf5":[[31,4.024997e-05,1.083553e-05],[61,1.413619e-06,3.709207e-07],[121,4.557236e-08,8.092068e-09],[241,1.436751e-09,1.722725e-10],[481,4.50181e-11,3.943623e-12],[961,1.417755e-12,2.025047e-13],[1921,5.795364e-14,8.437695e-15]]},"0":{"dirk2":[[31,0.0398195,0.5864002],[61,0.02098442,0.4640113],[121,0.01077589,0.4056405],[241,0.005460936,0.3772583],[481,0.002748988,0.3632816],[961,0.001379159,0.3563487],[1921,0.00069075,0.3528963]],"dirk3":[[31,0.03083537,0.2888584],[61,0.01599362,0.2287584],[121,0.008147547,0.200075],[241,0.00411235,0.1861132],[481,0.002065934,0.1792323],[961,0.001035421,0.1758174],[1921,0.0005183261,0.1741165]],"dirk4":[[31,0.0188372,0.1747291],[61,0.008955245,0.2388644],[121,0.004384042,0.2617668],[241,0.002171413,0.2707142],[481,0.001080901,0.2745405],[961,0.0005392924,0.2762894],[1921,0.000269362,0.2771226]],"bdf2":[[31,0.00812484,0.007858792],[61,0.001748425,0.00153343],[121,0.0003962407,0.000334662],[241,9.375292e-05,7.79447e-05],[481,2.276733e-05,1.879493e-05],[961,5.607657e-06,4.613812e-06],[1921,1.391377e-06,1.143066e-06]],"bdf3":[[31,0.002489793,0.002821689],[61,0.0003353947,0.0003567897],[121,4.315997e-05,4.509352e-05],[241,5.463477e-06,5.671431e-06],[481,6.869248e-07,7.111939e-07],[961,8.610559e-08,8.88279e-08],[1921,1.077804e-08,1.139145e-08]],"bdf4":[[31,0.0003761892,0.0001934469],[61,1.646002e-05,9.267915e-06],[121,8.030986e-07,4.807562e-07],[241,4.314713e-08,2.670613e-08],[481,2.477348e-09,1.572124e-09],[961,1.481303e-10,2.319711e-10],[1921,9.153123e-12,2.39795e-09]],"bdf5":[[31,3.501125e-05,0.0001993331],[61,6.525878e-08,6.268656e-06],[121,1.931506e-08,1.856613e-07],[241,8.605141e-10,5.620323e-09],[481,3.081713e-11,2.961205e-10],[961,1.001532e-12,5.872766e-10],[1921,1.457723e-13,3.174286e-09]],"bdf6":[[31,2.1578304774783064e-05,5.659544939029537e-06],[61,2.3084018185848265e-07,1.4298576078708436e-07],[121,2.691112332975365e-09,4.157590161035785e-09],[241,3.5832226075172e-11,2.4367030615479734e-10],[481,5.971889649458717e-13,3.6505620748528145e-10],[961,4.878319970202938e-13,5.607821762509957e-09]]},"01":{"dirk2":[[31,0.0008067182,0.0187646],[61,0.0001934633,0.008887829],[121,4.734169e-05,0.004314886],[241,1.170787e-05,0.002124694],[481,2.911061e-06,0.001054109],[961,7.257796e-07,0.0005249892],[1921,1.811969e-07,0.0002619776]],"dirk3":[[31,0.00054597,0.01099227],[61,0.0001229696,0.005232981],[121,2.904024e-05,0.002543813],[241,7.047075e-06,0.001252952],[481,1.735148e-06,0.0006216436],[961,4.304603e-07,0.0003096024],[1921,1.071993e-07,0.0001544949]],"dirk4":[[31,0.0002187454,0.02303499],[61,5.020188e-05,0.01071316],[121,1.19784e-05,0.005146426],[241,2.922413e-06,0.002519526],[481,7.215392e-07,0.001246197],[961,1.792493e-07,0.0006196892],[1921,4.467022e-08,0.00030899]],"bdf2":[[31,0.006544805,0.009900692],[61,0.001434424,0.002256427],[121,0.0003294193,0.0005366592],[241,7.855491e-05,0.0001307915],[481,1.915757e-05,3.22819e-05],[961,4.728967e-06,8.018899e-06],[1921,1.174674e-06,1.998306e-06]],"bdf3":[[31,0.001780142,0.001599779],[61,0.0002418535,0.000216395],[121,3.121369e-05,2.811011e-05],[241,3.956144e-06,3.57984e-06],[481,4.976962e-07,4.515896e-07],[961,6.240351e-08,5.670449e-08],[1921,7.812241e-09,7.104159e-09]],"bdf4":[[31,0.0002658067,0.0002402148],[61,1.209066e-05,1.320542e-05],[121,6.05526e-07,7.538096e-07],[241,3.307431e-08,4.459571e-08],[481,1.917339e-09,2.703785e-09],[961,1.152172e-10,1.671094e-10],[1921,7.097323e-12,1.039313e-11]],"bdf5":[[31,4.473361e-05,1.796593e-05],[61,1.771258e-06,4.110978e-07],[121,5.949455e-08,6.623146e-09],[241,1.90833e-09,8.616474e-11],[481,6.028811e-11,6.81788e-13],[961,1.88749e-12,4.520828e-13],[1921,1.140199e-13,1.24678e-13]]},"02":{"dirk2":[[31,0.0003842116,0.001657964],[61,8.824517e-05,0.0004084173],[121,2.11036e-05,0.0001013824],[241,5.157516e-06,2.525799e-05],[481,1.274669e-06,6.303725e-06],[961,3.168342e-07,1.574596e-06],[1921,7.897977e-08,3.934827e-07]],"dirk3":[[31,0.0001880746,0.0006980773],[61,6.024603e-05,0.0001650244],[121,1.663434e-05,4.013586e-05],[241,4.349576e-06,9.898807e-06],[481,1.1109e-06,2.458132e-06],[961,2.806399e-07,6.124827e-07],[1921,7.052285e-08,1.528657e-07]],"dirk4":[[31,8.212793e-05,0.0002859776],[61,2.533901e-05,6.850144e-05],[121,6.947238e-06,1.671917e-05],[241,1.814055e-06,4.126991e-06],[481,4.63211e-07,1.025021e-06],[961,1.170174e-07,2.554063e-07],[1921,2.940636e-08,6.374498e-08]],"bdf2":[[31,0.00560158,0.01251987],[61,0.001204264,0.003046408],[121,0.0002732696,0.0007467662],[241,6.470042e-05,0.0001846371],[481,1.571627e-05,4.58928e-05],[961,3.871364e-06,1.143938e-05],[1921,9.606085e-07,2.855589e-06]],"bdf3":[[31,0.0004013088,9.435802e-05],[61,6.2475e-05,1.385314e-05],[121,8.475221e-06,3.275288e-06],[241,1.097948e-06,5.043785e-07],[481,1.395542e-07,6.893569e-08],[961,1.758556e-08,8.983471e-09],[1921,2.206993e-09,1.145843e-09]],"bdf4":[[31,0.0002096417,0.0003577622],[61,9.254736e-06,1.932431e-05],[121,4.530954e-07,1.093961e-06],[241,2.436697e-08,6.456702e-08],[481,1.399281e-09,3.913081e-09],[961,8.366796e-11,2.40755e-10],[1921,5.142553e-12,1.496392e-11]],"bdf5":[[31,1.794182e-05,1.176385e-05],[61,7.884457e-07,1.130767e-07],[121,2.667682e-08,9.94679e-09],[241,8.520895e-10,4.00069e-10],[481,2.682199e-11,1.381428e-11],[961,8.105738e-13,4.123368e-13],[1921,4.940492e-14,5.095924e-14]]},"12":{"dirk2":[[31,0.0005011924,0.0014562],[61,0.0001194434,0.0003592951],[121,2.912505e-05,8.923406e-05],[241,7.189175e-06,2.223532e-05],[481,1.78578e-06,5.54972e-06],[961,4.450057e-07,1.386294e-06],[1921,1.110715e-07,3.464317e-07]],"dirk3":[[31,0.0002379905,0.0006013861],[61,5.008136e-05,0.0001397212],[121,1.172326e-05,3.363047e-05],[241,2.831979e-06,8.247351e-06],[481,6.956887e-07,2.041956e-06],[961,1.723869e-07,5.080138e-07],[1921,4.2905e-08,1.266947e-07]],"dirk4":[[31,0.0001131822,0.0002427902],[61,2.330974e-05,5.742897e-05],[121,5.195985e-06,1.393037e-05],[241,1.219601e-06,3.428129e-06],[481,2.949486e-07,8.501565e-07],[961,7.249153e-08,2.116755e-07],[1921,1.796708e-08,5.281065e-08]],"bdf2":[[31,0.004440254,0.01153691],[61,0.0009297265,0.002788874],[121,0.0002174982,0.0006815815],[241,5.237697e-05,0.0001682855],[481,1.28383e-05,4.180073e-05],[961,3.177253e-06,1.041601e-05],[1921,7.902544e-07,2.599714e-06]],"bdf3":[[31,0.001658667,0.0008836265],[61,0.0002146072,0.0001393089],[121,2.710333e-05,1.906683e-05],[241,3.399895e-06,2.482642e-06],[481,4.255656e-07,3.164122e-07],[961,5.322653e-08,3.992778e-08],[1921,6.655169e-09,5.014396e-09]],"bdf4":[[31,0.0001740105,0.0003426294],[61,7.635983e-06,1.790268e-05],[121,3.709857e-07,9.906353e-07],[241,1.983554e-08,5.766906e-08],[481,1.134945e-09,3.468458e-09],[961,6.762946e-11,2.125262e-10],[1921,4.054868e-12,1.318712e-11]],"bdf5":[[31,4.024997e-05,1.537694e-06],[61,1.413619e-06,4.483975e-07],[121,4.557236e-08,2.100971e-08],[241,1.436753e-09,7.576434e-10],[481,4.501632e-11,2.519562e-11],[961,1.429301e-12,8.237855e-13],[1921,7.738254e-14,3.219647e-14]]},"012":{"dirk2":[[31,0.0008067182,0.002266986],[61,0.0001934633,0.0005605837],[121,4.734169e-05,0.000139397],[241,1.170787e-05,3.475744e-05],[481,2.911061e-06,8.678009e-06],[961,7.257796e-07,2.168092e-06],[1921,1.811969e-07,5.418472e-07]],"dirk3":[[31,0.00054597,0.001385573],[61,0.0001229696,0.0003367753],[121,2.904024e-05,8.298715e-05],[241,7.047075e-06,2.059631e-05],[481,1.735148e-06,5.13031e-06],[961,4.304603e-07,1.280235e-06],[1921,1.071993e-07,3.197661e-07]],"dirk4":[[31,0.0002187454,0.0005691366],[61,5.020188e-05,0.0001394996],[121,1.19784e-05,3.449881e-05],[241,2.922413e-06,8.575928e-06],[481,7.215392e-07,2.137775e-06],[961,1.792493e-07,5.336609e-07],[1921,4.467021e-08,1.333169e-07]],"bdf2":[[31,0.006544805,0.01507691],[61,0.001434424,0.003695819],[121,0.0003294193,0.000909075],[241,7.855491e-05,0.0002251684],[481,1.915757e-05,5.601874e-05],[961,4.728967e-06,1.396998e-05],[1921,1.174674e-06,3.488127e-06]],"bdf3":[[31,0.001780142,0.0007670635],[61,0.0002418535,0.0001335658],[121,3.121369e-05,1.889168e-05],[241,3.956144e-06,2.494388e-06],[481,4.976962e-07,3.199723e-07],[961,6.24035e-08,4.050314e-08],[1921,7.812246e-09,5.094474e-09]],"bdf4":[[31,0.0002658067,0.0004656176],[61,1.209066e-05,2.585753e-05],[121,6.05526e-07,1.488078e-06],[241,3.307432e-08,8.863731e-08],[481,1.917345e-09,5.398136e-09],[961,1.152186e-10,3.329386e-10],[1921,7.099654e-12,2.070388e-11]],"bdf5":[[31,4.473361e-05,8.667306e-06],[61,1.771258e-06,4.082031e-07],[121,5.949456e-08,2.247862e-08],[241,1.908338e-09,8.437231e-10],[481,6.028189e-11,2.849065e-11],[961,1.890044e-12,9.032775e-13],[1921,1.217915e-13,9.75886e-14]],"bdf6":[[31,1.663370287008359e-05,2.5724554209238804e-05],[61,1.7152063191971934e-07,3.261999821368988e-07],[121,1.9184003274830275e-09,4.321217939029509e-09],[241,2.386379982510789e-11,6.094347249074872e-11],[481,3.524958103184872e-13,9.349188090368443e-13],[961,2.5723867480564877e-13,2.1538326677728037e-13]]}},"grid":{"2":{"dirk2":[2.0,2.0],"dirk3":[3.0,3.0],"dirk4":[3.99,4.02],"trbdf2":[2.01,2.0],"esdirk3":[3.0,3.0],"esdirk4":[3.93,4.26],"bdf2":[2.03,2.01],"bdf3":[3.0,2.99],"bdf4":[4.39,5.1],"bdf5":[5.02,4.53],"bdf6":[6.76,7.68]},"1":{"dirk2":[2.0,1.01],"dirk3":[2.01,1.01],"dirk4":[2.02,1.01],"bdf2":[2.01,2.02],"bdf3":[3.0,3.0],"bdf4":[4.07,4.23],"bdf5":[4.99,5.19]},"0":{"dirk2":[1.0,0.03],"dirk3":[1.0,0.03],"dirk4":[1.0,-0.01],"bdf2":[2.02,2.03],"bdf3":[3.0,3.0],"bdf4":[4.06,4.17],"bdf5":[4.49,5.05],"bdf6":[6.42,5.21]},"01":{"dirk2":[2.0,1.01],"dirk3":[2.01,1.01],"dirk4":[2.01,1.01],"bdf2":[2.02,2.01],"bdf3":[3.0,2.99],"bdf4":[4.06,4.08],"bdf5":[4.96,5.7]},"02":{"dirk2":[2.01,2.0],"dirk3":[1.98,2.0],"dirk4":[1.98,2.0],"bdf2":[2.02,2.0],"bdf3":[2.99,2.94],"bdf4":[4.06,4.08],"bdf5":[4.97,5.1]},"12":{"dirk2":[2.0,2.0],"dirk3":[2.01,2.01],"dirk4":[2.02,2.01],"bdf2":[2.01,2.0],"bdf3":[3.0,2.99],"bdf4":[4.07,4.1],"bdf5":[4.99,4.42]},"012":{"dirk2":[2.0,2.0],"dirk3":[2.01,2.0],"dirk4":[2.01,2.0],"bdf2":[2.02,2.0],"bdf3":[3.0,2.98],"bdf4":[4.06,4.07],"bdf5":[4.96,4.41],"bdf6":[6.48,6.27]}},"mu":[0.03824,0.01915,0.009577,0.004789,0.002394,0.001197,0.0005986],"mu_bdf4":[0.00144,0.0001813,2.27e-05,2.839e-06,3.549e-07,4.436e-08,5.534e-09],"drift4":[1.539e-08,2.994e-09,2.522e-10,1.782e-11,1.176e-12,7.605e-14,9.992e-15]};
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const $=id=>document.getElementById(id);
+const ORDERS={dirk2:2,dirk3:3,dirk4:4,bdf2:2,bdf3:3,bdf4:4,bdf5:5,bdf6:6};
+const NAME={dirk2:'DIRK(2)',dirk3:'DIRK(3)',dirk4:'DIRK(4)',bdf2:'BDF(2)',bdf3:'BDF(3)',bdf4:'BDF(4)',bdf5:'BDF(5)',bdf6:'BDF(6)'};
+const SCHEMES=Object.keys(NAME);
+const tiers=()=>['0','1','2'].filter(k=>$('t'+k).checked).join('');
+/* the gaps: the highest tier pairs with lambda in the motion (degree 2), tier 0 below it with mu in the kinematics (1), tier 1 below it with nu in the rates (2) */
+const pairing=t=>{const top=Math.max(...t.split('').map(Number));return t.split('').map(Number).map(k=>{const row=k===top?2:k===0?1:2;const mult=k===top?'λ':k===0?'μ':'ν';const rowname=k===top?'motion':k===0?'kinematics':'rates';return{k,row,mult,rowname,g:row-k}})};
+const lad=$('lad');
+const drawLad=()=>{
+  const t=tiers(),W=lad.clientWidth,H=lad.clientHeight,P=pairing(t||'2');
+  const one=css('--one'),two=css('--two'),zero=css('--zero'),rule=css('--rule'),mute=css('--mute'),ink=css('--ink'),panel=css('--panel');
+  const top=58,bot=H-34,Y=d=>top+(bot-top)*d/2,xl=48;
+  /* the rows by column, left to right: motion, rates, kinematics, so that no route crosses a box */
+  const col={motion:W*0.50,rates:W*0.69,kinematics:W*0.88},bw=Math.min(84,W*0.19-6),bh=28;
+  const rowdeg={motion:2,rates:2,kinematics:1},short=W<460?{motion:'motion',rates:'rates',kinematics:'kinem.'}:{motion:'motion',rates:'rates',kinematics:'kinematics'};
+  const deg=['q','q′ = v','q″ = a'];
+  let s=`<defs>${[zero,one,two].map((c,i)=>`<marker id="g${i}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join('')}</defs>`;
+  for(let d=0;d<3;d++){s+=`<line x1="8" x2="${W-8}" y1="${Y(d)}" y2="${Y(d)}" stroke="${rule}"/><text x="10" y="${Y(d)-bh/2-6}" style="fill:${mute}">${deg[d]}</text>`}
+  s+=`<text x="${xl-20}" y="18" style="fill:${mute}">the tier reads</text><text x="${W-10}" y="18" text-anchor="end" style="fill:${mute}">its multiplier acts in</text>`;
+  if(t)P.forEach(p=>{const x2=col[p.rowname],y1=Y(p.k),c=p.g===0?zero:p.g===1?one:two;
+    if(p.g===0){s+=`<path d="M${xl+28} ${y1} H${x2-bw/2-2}" fill="none" stroke="${c}" stroke-width="2.5" marker-end="url(#g0)"/><text x="${(xl+x2-bw/2)/2+14}" y="${y1-8}" text-anchor="middle" style="fill:${c}">${p.mult}, gap 0</text>`}
+    else{const y2=Y(rowdeg[p.rowname])-bh/2-2;s+=`<path d="M${xl+28} ${y1} H${x2} V${y2}" fill="none" stroke="${c}" stroke-width="2.5" marker-end="url(#g${p.g})"/><text x="${x2-6}" y="${y1-8}" text-anchor="end" style="fill:${c}">${p.mult}, gap ${p.g}</text>`}});
+  Object.keys(col).forEach(n=>{const used=t&&P.some(p=>p.rowname===n),y=Y(rowdeg[n]);s+=`<rect x="${col[n]-bw/2}" y="${y-bh/2}" width="${bw}" height="${bh}" rx="4" fill="${panel}" stroke="${used?ink:rule}"/><text x="${col[n]}" y="${y+5}" text-anchor="middle" style="fill:${used?ink:mute}">${short[n]}</text>`});
+  const tierName=['c','Dc','D²c'];
+  [0,1,2].forEach(k=>{const on=t.includes(String(k));s+=`<rect x="${xl-28}" y="${Y(k)-bh/2}" width="56" height="${bh}" rx="14" fill="${on?ink:panel}" stroke="${on?ink:rule}"/><text x="${xl}" y="${Y(k)+5}" text-anchor="middle" style="fill:${on?css('--bg'):mute};stroke:none">${tierName[k]}</text>`});
+  lad.innerHTML=s;
+  const g=t?Math.max(...P.map(p=>p.g)):0,idx=1+g,pred=p=>g===0?p:g===1?Math.min(p,2):Math.min(p,1);
+  const m=D.grid[t]||{};
+  $('ladread').innerHTML=t?`Largest gap <b>${g}</b>, index <b>${idx}</b>. Predicted by equation (4) for DIRK(2, 3, 4): <b>${[2,3,4].map(pred).join(', ')}</b>, for BDF(k): <b>k</b>. Measured: DIRK(4) <b>${m.dirk4?m.dirk4[0].toFixed(1):'·'}</b>, BDF(4) <b>${m.bdf4?m.bdf4[0].toFixed(1):'·'}</b>.`:'Choose at least one tier.';
+};
+const conv=$('conv');
+const drawConv=()=>{
+  const t=tiers(),W=conv.clientWidth,H=conv.clientHeight,k=$('qten').checked?2:1,R=D.runs[t];
+  const m={l:52,r:W<520?60:92,t:14,b:38},one=css('--one'),multi=css('--multi'),mute=css('--mute'),rule=css('--rule');
+  if(!R){conv.innerHTML='';return}
+  const xs=[Math.log10(3/1920),Math.log10(0.1)],ys=[-14,-1];
+  const X=v=>m.l+(v-xs[0])/(xs[1]-xs[0])*(W-m.l-m.r),Y=v=>m.t+(ys[1]-v)/(ys[1]-ys[0])*(H-m.t-m.b);
+  let s='';
+  for(let e=-14;e<=-1;e++){if(e%2&&W<520)continue;s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(e)}" y2="${Y(e)}" stroke="${rule}"/><text x="${m.l-6}" y="${Y(e)+4}" text-anchor="end" style="fill:${mute}">10<tspan dy="-6" font-size="10">${e}</tspan></text>`}
+  [0.1,0.01,0.002].forEach(h=>{s+=`<text x="${X(Math.log10(h))}" y="${H-m.b+18}" text-anchor="middle" style="fill:${mute}">${h}</text>`});
+  s+=`<text x="${(m.l+W-m.r)/2}" y="${H-4}" text-anchor="middle" style="fill:${mute}">step h</text>`;
+  const labels=[];
+  SCHEMES.forEach((sc,i)=>{const rows=R[sc];if(!rows)return;const c=sc.startsWith('dirk')?one:multi,o=ORDERS[sc];
+    const pts=rows.filter(r=>r[k]>0).map(r=>[X(Math.log10(3/(r[0]-1))),Y(Math.max(-14,Math.log10(r[k])))]);
+    const w=sc.startsWith('dirk')?2.2:1.6,da=sc.startsWith('bdf')?'5 3':'';
+    s+=`<polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="${c}" stroke-width="${w}" stroke-dasharray="${da}" opacity="${0.45+0.11*o}"/>`;
+    pts.forEach(p=>{s+=`<circle cx="${p[0]}" cy="${p[1]}" r="2.6" fill="${c}"/>`});
+    const ord=(D.grid[t][sc]||[])[k-1];labels.push({y:pts[pts.length-1][1],x:pts[pts.length-1][0],txt:`${NAME[sc]}${W<520?'':' '+(ord==null?'':ord.toFixed(1))}`,c})});
+  labels.sort((a,b)=>a.y-b.y);let last=-99;labels.forEach(l=>{const y=Math.max(l.y,last+14);last=y;s+=`<text x="${W-m.r+6}" y="${y+4}" style="fill:${l.c}">${l.txt}</text>`});
+  s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(-13)}" y2="${Y(-13)}" stroke="${mute}" stroke-dasharray="2 4"/><text x="${m.l+6}" y="${Y(-13)-6}" style="fill:${mute}">floor of the reference</text>`;
+  conv.innerHTML=s;
+};
+const drawGrid=()=>{
+  const k=$('gten').checked?1:0,T=['2','1','0','01','02','12','012'],lab={'2':'D²c','1':'Dc','0':'c','01':'c, Dc','02':'c, D²c','12':'Dc, D²c','012':'c, Dc, D²c'};
+  const shade=o=>o==null?'transparent':`color-mix(in srgb, ${css('--one')} ${Math.max(6,Math.min(70,o*11))}%, transparent)`;
+  $('orders').innerHTML=`<tr><th>tiers stated</th><th>gap</th>${SCHEMES.map(s=>`<th>${NAME[s]}</th>`).join('')}</tr>`+T.map(t=>{const g=Math.max(...pairing(t).map(p=>p.g));
+    return `<tr><td>${lab[t]}</td><td>${g}</td>${SCHEMES.map(s=>{const v=(D.grid[t][s]||[])[k];return `<td class="c" style="background:${shade(v)}">${v==null?'·':v.toFixed(1)}</td>`}).join('')}</tr>`}).join('');
+};
+const six=$('six');
+const drawSix=()=>{
+  const W=six.clientWidth,H=six.clientHeight,m={l:56,r:24,t:16,b:44},one=css('--one'),multi=css('--multi'),mute=css('--mute'),rule=css('--rule'),two=css('--two');
+  const X=v=>m.l+(v-1)/(6.4-1)*(W-m.l-m.r),Y=v=>m.t+(6.4-v)/(6.4-1)*(H-m.t-m.b);
+  let s='';
+  for(let i=1;i<=6;i++){s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(i)}" y2="${Y(i)}" stroke="${rule}"/><text x="${m.l-8}" y="${Y(i)+4}" text-anchor="end" style="fill:${mute}">${i}</text><text x="${X(i)}" y="${H-m.b+18}" text-anchor="middle" style="fill:${mute}">${i}</text>`}
+  s+=`<text x="${(m.l+W-m.r)/2}" y="${H-6}" text-anchor="middle" style="fill:${mute}">classical order p</text><text x="14" y="${(m.t+H-m.b)/2}" transform="rotate(-90 14 ${(m.t+H-m.b)/2})" text-anchor="middle" style="fill:${mute}">order on a stack</text>`;
+  s+=`<line x1="${X(1)}" y1="${Y(1)}" x2="${X(6.3)}" y2="${Y(6.3)}" stroke="${mute}" stroke-dasharray="4 4"/><text x="${X(1.7)}" y="${Y(1.25)}" style="fill:${mute}">no loss</text>`;
+  s+=`<line x1="${X(1)}" y1="${Y(2)}" x2="${X(6.3)}" y2="${Y(2)}" stroke="${one}" stroke-dasharray="4 4"/><text x="${X(4.6)}" y="${Y(2)+18}" style="fill:${one}">q<tspan dy="4" font-size="10">s</tspan><tspan dy="-4"> + 1 = 2</tspan></text>`;
+  const st=D.grid['012'];
+  [['dirk2',2],['dirk3',3],['dirk4',4]].forEach(([n,p])=>{s+=`<circle cx="${X(p)}" cy="${Y(st[n][0])}" r="6" fill="${one}"/>`});
+  [['bdf2',2],['bdf3',3],['bdf4',4],['bdf5',5],['bdf6',6]].forEach(([n,p])=>{s+=`<rect x="${X(p)-5}" y="${Y(Math.min(6.3,st[n][0]))-5}" width="10" height="10" fill="${multi}"/>`});
+  const pred=[[6,2,'DIRK of order 6',one,-10],[6,4,'Gauss, 3 stages',two,-10],[5,5,'Radau IIA, 3 stages',two,-10]];
+  pred.forEach(([p,o,n,c,dx])=>{s+=`<circle cx="${X(p)}" cy="${Y(o)}" r="7" fill="none" stroke="${c}" stroke-width="2"/><text x="${X(p)+dx}" y="${Y(o)-12}" text-anchor="end" style="fill:${c}">${W<520?'':n}</text>`});
+  s+=`<text x="${X(4)+10}" y="${Y(2)-10}" style="fill:${one}">DIRK(2, 3, 4)</text><text x="${X(3.8)}" y="${Y(4.5)}" text-anchor="end" style="fill:${multi}">BDF(2 to 6)</text>`;
+  six.innerHTML=s;
+};
+const all=()=>{drawLad();drawConv()};
+['t0','t1','t2','qpos','qten'].forEach(id=>$(id).addEventListener('change',all));
+['gpos','gten'].forEach(id=>$(id).addEventListener('change',drawGrid));
+const roL=new ResizeObserver(drawLad);roL.observe(lad);
+const roC=new ResizeObserver(drawConv);roC.observe(conv);
+const roS=new ResizeObserver(drawSix);roS.observe(six);
+drawGrid();
+const tex=()=>{
+  if(!window.katex)return;
+  document.querySelectorAll('[data-tex]').forEach(el=>{
+    const display=el.classList.contains('eq');
+    try{katex.render(el.dataset.tex,el,{displayMode:display,throwOnError:false});el.classList.add('tex');}catch(e){}
+    if(!display){const nx=el.nextSibling;if(nx&&nx.nodeType===3&&/^[,.;:)]/.test(nx.textContent)){const w=document.createElement('span');w.className='mw';el.parentNode.insertBefore(w,el);w.appendChild(el);w.appendChild(document.createTextNode(nx.textContent[0]));nx.textContent=nx.textContent.slice(1);}}
+  });
+};
+tex();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{all();drawGrid();drawSix()});
+new MutationObserver(()=>{all();drawGrid();drawSix()}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+}
+</script>
+</body>
+</html>

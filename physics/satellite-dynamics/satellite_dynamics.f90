@@ -492,10 +492,12 @@ program satellite_dynamics
   call setup % declare('design_tolerance', 'design', 1.0e-8_dp, 'the tolerance of the design''s conditions of &
        &Karush, Kuhn and Tucker, relative to their first values', low=0.0_dp, open_low=.true., &
        & applies='study=burn')
-  call setup % declare('norm_law', 'march', 'levels', [character(len=12) :: 'levels', 'acceleration'], &
+  call setup % declare('norm_law', 'march', 'levels', [character(len=12) :: 'levels', 'acceleration', 'homogeneous'], &
        & 'the law of each body''s norm, the Euler parameters'' eta^2 + eps.eps - 1 = 0. levels: D^2 c, c and Dc, &
        &each with a multiplier, c and Dc kept at every moment, second order under DIRK(4). acceleration: D^2 c alone &
-       &with its multiplier, the law of index one, the family''s order, c drifting at it')
+       &with its multiplier, the law of index one, the family''s order, c drifting at it. homogeneous: the rotation &
+       &and the angular velocity those of q / |q|, of degree zero in q, so that |q| is a gauge that D^2 c alone fixes, &
+       &its reaction zero, and the drift of c reaches no law')
   call setup % declare('march_placement', 'march', 'uniform', [character(len=8) :: 'uniform', 'windows', 'burn'], &
        & 'the instants and the families of the burn''s study. uniform: the steps and the scheme stated. windows: &
        &the march of the table windows. burn: the march of the table burn_windows, whose ends may be the burn''s &
@@ -1266,6 +1268,19 @@ contains
     g_h = quantity % at(solution)
     torquer_work = g_h % value(1, 1)
     print '(a, es24.16, a)', 'march: the torquers'' work, int M_C . omega dt ', torquer_work, ' J'
+    ! the bus's norm: its largest departure from one over the instants,
+    ! and the largest magnitude of the reaction of its law D^2 c
+    quantity = b % norm_squared()
+    g_h = quantity % at(solution)
+    n   = g_h % num_points()
+    allocate(es(n))
+    call g_h % values(es)
+    print '(a, es12.4, a, es12.4)', 'march: the bus''s |q|^2 - 1, largest ', maxval(abs(es - 1.0_dp)), &
+         & ', at the last instant ', es(n) - 1.0_dp
+    g_h = b % norm % at(solution)
+    call g_h % values(es)
+    print '(a, es12.4)', 'march: the reaction of the bus''s norm, largest magnitude ', maxval(abs(es))
+    deallocate(es)
     g_h = flight % energy % at(solution)
     n   = g_h % num_points()
     allocate(es(n))

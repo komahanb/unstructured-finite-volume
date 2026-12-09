@@ -298,8 +298,12 @@ module multibody_dynamics
      ! the inertia of the spread of its mass in a planet's gravity
      real(dp) :: spread(3,3)  = 0.0_dp
      type(continuous_field) :: u(3), eta, eps(3), velocity(7), acceleration(7), norm, norm_mu, norm_nu
+     ! homogeneous: its rotation and angular velocity of degree zero in
+     ! the Euler parameters, those of q / |q|, so that |q| is a gauge
+     logical :: homogeneous = .false.
    contains
      procedure :: position
+     procedure :: norm_squared
      procedure :: moved
      procedure :: direction
      procedure :: angular_velocity
@@ -540,8 +544,8 @@ contains
 
     this % t = t
     if (present(norm_law)) then
-       if (norm_law /= 'levels' .and. norm_law /= 'acceleration') &
-            & error stop 'multibody_dynamics: the law of a body''s norm is levels or acceleration'
+       if (norm_law /= 'levels' .and. norm_law /= 'acceleration' .and. norm_law /= 'homogeneous') &
+            & error stop 'multibody_dynamics: the law of a body''s norm is levels, acceleration or homogeneous'
        this % norm_law = norm_law
     end if
     if (present(gravity)) this % gravity = gravity
@@ -671,6 +675,7 @@ contains
     if (present(angular_velocity)) w = angular_velocity
     b % name    = name
     b % number  = size(this % bodies) + 1
+    b % homogeneous = this % norm_law == 'homogeneous'
     b % centre  = centre
     b % mass    = mass
     b % inertia = inertia
@@ -2049,7 +2054,12 @@ contains
     do i = 1, 3
        this % power    = this % power + force(i) * b % velocity(i) + moment(i) * w(i)
        this % frame(i) = this % frame(i) + force(i)
-       this % frame_moment(i) = this % frame_moment(i) + moment(i) + 2.0_dp * (b % eta * s(i) + r(i)) + force_moment(i)
+       if (b % homogeneous) then
+          this % frame_moment(i) = this % frame_moment(i) + moment(i) + 2.0_dp * (b % eta * s(i) + r(i)) &
+               &                 / b % norm_squared() + force_moment(i)
+       else
+          this % frame_moment(i) = this % frame_moment(i) + moment(i) + 2.0_dp * (b % eta * s(i) + r(i)) + force_moment(i)
+       end if
     end do
 
   end function virtual_work
@@ -2939,7 +2949,7 @@ contains
     type(placement)                                 :: p
 
     type(interval)         :: box(3)
-    type(continuous_field) :: centre(3), density
+    type(continuous_field) :: centre(3), density, n
     real(dp)               :: side
     integer                :: k
 
@@ -2956,7 +2966,13 @@ contains
        density = continuous_field(on, [b % mass / side**3])
        p = placement(on, box, centre, density=density, at=b % centre, in=b % u)
     end if
-    p = p % rotate(by=[b % eta, b % eps])
+    if (b % homogeneous) then
+       ! the unit Euler parameters q / |q|, the rotation the chart reads
+       n = sqrt(b % norm_squared())
+       p = p % rotate(by=[b % eta / n, b % eps(1) / n, b % eps(2) / n, b % eps(3) / n])
+    else
+       p = p % rotate(by=[b % eta, b % eps])
+    end if
     p = p % rated(by=b % velocity, then=b % acceleration)
 
   end function placed
@@ -2999,7 +3015,11 @@ contains
     s = cross(b % eps, d)
     r = cross(b % eps, s)
     do k = 1, 3
-       p(k) = d(k) + 2.0_dp * (b % eta * s(k) + r(k)) + b % u(k) + b % centre(k)
+       if (b % homogeneous) then
+          p(k) = d(k) + 2.0_dp * (b % eta * s(k) + r(k)) / b % norm_squared() + b % u(k) + b % centre(k)
+       else
+          p(k) = d(k) + 2.0_dp * (b % eta * s(k) + r(k)) + b % u(k) + b % centre(k)
+       end if
     end do
   end function moved
 
@@ -3013,9 +3033,17 @@ contains
     r = cross(b % eps, s)
     do k = 1, 3
        d(k) = 2.0_dp * (b % eta * s(k) + r(k))
+       if (b % homogeneous) d(k) = d(k) / b % norm_squared()
        if (e(k) /= 0.0_dp) d(k) = d(k) + e(k)
     end do
   end function direction
+
+  ! eta^2 + eps . eps, one on the bodies whose norm is a law
+  function norm_squared(b) result(n)
+    class(rigid_body), intent(in) :: b
+    type(continuous_field) :: n
+    n = b % eta * b % eta + b % eps(1) * b % eps(1) + b % eps(2) * b % eps(2) + b % eps(3) * b % eps(3)
+  end function norm_squared
 
   ! in the velocities of the Euler parameters
   function angular_velocity(b) result(w)
@@ -3027,6 +3055,7 @@ contains
     c = cross(b % eps, rate)
     do k = 1, 3
        w(k) = 2.0_dp * (b % eta * rate(k) - b % velocity(4) * b % eps(k) - c(k))
+       if (b % homogeneous) w(k) = w(k) / b % norm_squared()
     end do
   end function angular_velocity
 
@@ -3039,12 +3068,21 @@ contains
   function angular_acceleration(b) result(a)
     class(rigid_body), intent(in) :: b
     type(continuous_field) :: a(3)
-    type(continuous_field) :: rate(3), c(3)
+    type(continuous_field) :: rate(3), c(3), w(3), n, growth
     integer :: k
     rate = b % acceleration(5:7)
     c = cross(b % eps, rate)
     do k = 1, 3
        a(k) = 2.0_dp * (b % eta * rate(k) - b % acceleration(4) * b % eps(k) - c(k))
+    end do
+    if (.not. b % homogeneous) return
+    ! of omega = W / n, n = |q|^2: W_t / n - omega n_t / n, n_t = 2 q . q_t
+    n      = b % norm_squared()
+    growth = 2.0_dp * (b % eta * b % velocity(4) + b % eps(1) * b % velocity(5) + b % eps(2) * b % velocity(6) &
+         &           + b % eps(3) * b % velocity(7))
+    w      = b % angular_velocity()
+    do k = 1, 3
+       a(k) = (a(k) - w(k) * growth) / n
     end do
   end function angular_acceleration
 

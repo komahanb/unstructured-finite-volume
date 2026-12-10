@@ -190,7 +190,7 @@ contains
     real(dp), allocatable               :: partial(:), g(:), gd(:), gx(:), x(:)
     logical , allocatable               :: is_fixed(:)
     real(dp)                            :: value, product
-    integer                             :: deg, npts, j, p, c, k, l, row
+    integer                             :: deg, npts, j, p, l, row
 
     allocate(total(num_instants), source=0.0_dp)
     associate (rows => blk % rows)
@@ -211,15 +211,11 @@ contains
                     & g_position=gx)
                product = mu(row, 0) * gx(1)
             else
-               do c = 0, deg - 1
-                  q(c) = symmetric_terms(jets(rows % at(p) + c + 1, 0), jets(rows % at(p) + c + 1, 1:o), o + 1)
-               end do
+               call tuple_jets(jets(rows % at(p) + 1:rows % at(p) + deg, 0:o), o, q)
                time = moving_time(rows % point_positions(1, p), rates(p), o, o + 1)
                call time % set_coefficient(2**o, 1.0_dp)
                r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p), time_jet=time)
-               do k = 0, o
-                  partial(k) = coefficient(r, 2**k - 1 + 2**o)
-               end do
+               call partial_jet(r, o, partial)
                product = product_derivative(mu(row, 0:o), partial)
             end if
             do l = 1, 2
@@ -229,9 +225,7 @@ contains
             end do
          end do
       end do
-      if (divided) then
-         call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
-      end if
+      call summed_over_images(rows, divided, total)
     end associate
 
   end function time_products
@@ -299,9 +293,7 @@ contains
           source(row) = -mixed_partial(r)
        end do
     end do
-    if (divided) then
-       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
-    end if
+    call summed_over_images(rows, divided, source)
     b = b + source
 
   end subroutine design_source
@@ -347,7 +339,6 @@ contains
     type(expression)                    :: g
     type(derivative_terms), allocatable :: q(:), nu(:)
     type(derivative_terms)              :: r
-    integer                             :: k
 
     g  = equation % graph(1)
     nu = design_terms(values, seed, o, o + 1)
@@ -355,9 +346,8 @@ contains
     allocate(q(0:g % num_components() - 1), source=derivative_terms(0.0_dp, o + 1))
     r = g % at_instant(q, nu, position)
     allocate(slope(0:o))
-    do k = 0, o
-       slope(k) = -coefficient(r, 2**k - 1 + 2**o)
-    end do
+    call partial_jet(r, o, slope)
+    slope = -slope
 
   end function stated_partial_jet
 
@@ -395,7 +385,7 @@ contains
     logical, allocatable                :: is_fixed(:)
     integer, allocatable                :: reads(:)
     logical                             :: admitted
-    integer                             :: deg, npts, j, p, c, k, row, m
+    integer                             :: deg, npts, j, p, c, row, m
 
     if (allocated(rows % projected)) then
        call projected_adjoint_source(rows, jets, mu, o, values, seed, owner, divided, rhs)
@@ -430,9 +420,7 @@ contains
           end do
        end do laws
        if (admitted) then
-          if (divided) then
-             call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
-          end if
+          call summed_over_images(rows, divided, source)
           rhs = rhs + source
           return
        end if
@@ -448,9 +436,7 @@ contains
           if (owner(p) /= this_image()) cycle
           row = rows % at(p) + rows % primary(j) + 1
           if (is_fixed(row)) cycle
-          do c = 0, deg - 1
-             q(c) = symmetric_terms(jets(rows % at(p) + c + 1, 0), jets(rows % at(p) + c + 1, 1:o), o + 1)
-          end do
+          call tuple_jets(jets(rows % at(p) + 1:rows % at(p) + deg, 0:o), o, q)
           do m = 1, size(reads)
              c = reads(m)
              call q(c) % set_coefficient(2**o, 1.0_dp)
@@ -461,17 +447,13 @@ contains
                 r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
              end if
              call q(c) % set_coefficient(2**o, 0.0_dp)
-             do k = 0, o
-                partial(k) = coefficient(r, 2**k - 1 + 2**o)
-             end do
+             call partial_jet(r, o, partial)
              source(rows % at(p) + c + 1) = source(rows % at(p) + c + 1) &
                   & - product_derivative([mu(row, 0:o - 1), 0.0_dp], partial)
           end do
        end do
     end do
-    if (divided) then
-       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
-    end if
+    call summed_over_images(rows, divided, source)
     rhs = rhs + source
 
   end subroutine adjoint_source
@@ -507,7 +489,7 @@ contains
     logical, allocatable                :: is_fixed(:)
     real(dp)                            :: value
     logical                             :: admitted
-    integer                             :: deg, npts, j, p, c, k, i, row
+    integer                             :: deg, npts, j, p, i, row
 
     if (allocated(rows % projected)) then
        total = projected_design_products(rows, jets, mu, o, values, seed, owner, divided)
@@ -529,9 +511,7 @@ contains
              total = total + mu(row, 0) * gd
           end do
        end do
-       if (divided) then
-          call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
-       end if
+       call summed_over_images(rows, divided, total)
        return
     end if
     ! at order one, the partial in every coordinate and its derivative
@@ -557,9 +537,7 @@ contains
           end do
        end do laws
        if (admitted) then
-          if (divided) then
-             call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
-          end if
+          call summed_over_images(rows, divided, total)
           return
        end if
        total = 0.0_dp
@@ -573,25 +551,19 @@ contains
              if (owner(p) /= this_image()) cycle
              row = rows % at(p) + rows % primary(j) + 1
              if (is_fixed(row)) cycle
-             do c = 0, deg - 1
-                q(c) = symmetric_terms(jets(rows % at(p) + c + 1, 0), jets(rows % at(p) + c + 1, 1:o), o + 1)
-             end do
+             call tuple_jets(jets(rows % at(p) + 1:rows % at(p) + deg, 0:o), o, q)
              if (size(rates) > 0) then
                 r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p), &
                      & time_jet=moving_time(rows % point_positions(1, p), rates(p), o, o + 1))
              else
                 r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
              end if
-             do k = 0, o
-                partial(k) = coefficient(r, 2**k - 1 + 2**o)
-             end do
+             call partial_jet(r, o, partial)
              total(i) = total(i) + product_derivative(mu(row, 0:o), partial)
           end do
        end do
     end do
-    if (divided) then
-       call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
-    end if
+    call summed_over_images(rows, divided, total)
 
   end function design_products
 
@@ -689,9 +661,7 @@ contains
          end if
       end if
     end associate
-    if (divided) then
-       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
-    end if
+    call summed_over_images(rows, divided, source)
     b = b + source
 
   end subroutine projected_design_source
@@ -758,18 +728,13 @@ contains
                      lambda = lambda + tau * mu(row, 0:o - 1)
                   end do
                end do
-               do c = 0, width - 1
-                  q(c) = symmetric_terms(formed((s - 1) * width + c + 1, 0), &
-                       & [(formed((s - 1) * width + c + 1, k), k = 1, o)], o + 1)
-               end do
+               call tuple_jets(formed((s - 1) * width + 1:s * width, 0:o), o, q)
                do m = 1, size(reads)
                   c = reads(m)
                   call q(c) % set_coefficient(2**o, 1.0_dp)
                   r = rows % rules(j) % at_instant(q, design, rows % site_positions(:, s))
                   call q(c) % set_coefficient(2**o, 0.0_dp)
-                  do k = 0, o
-                     partial(k) = coefficient(r, 2**k - 1 + 2**o)
-                  end do
+                  call partial_jet(r, o, partial)
                   value = -product_derivative([lambda, 0.0_dp], partial)
                   dd = pr % formed(0, c + 1)
                   do i2 = 1, size(pr % element_point, 1)
@@ -786,9 +751,7 @@ contains
          end do
       end do
     end associate
-    if (divided) then
-       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
-    end if
+    call summed_over_images(rows, divided, source)
     rhs = rhs + source
 
   end subroutine projected_adjoint_source
@@ -819,7 +782,7 @@ contains
     logical , allocatable               :: is_fixed(:)
     real(dp), allocatable               :: formed(:,:), lambda(:), partial(:), g(:), gd(:), gx(:), formed_rate(:,:)
     real(dp), allocatable               :: lambda_rate(:)
-    integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, i, p, row, l, first, along
+    integer                             :: width, nq, j, f, d, n, e, qp, s, k, i, p, row, l, first, along
     real(dp)                            :: value, tau
     logical                             :: moving
 
@@ -899,14 +862,9 @@ contains
                      total = total + lambda(0) * gd
                      cycle
                   end if
-                  do c = 0, width - 1
-                     q(c) = symmetric_terms(formed((s - 1) * width + c + 1, 0), &
-                          & [(formed((s - 1) * width + c + 1, k), k = 1, o)], o + 1)
-                  end do
+                  call tuple_jets(formed((s - 1) * width + 1:s * width, 0:o), o, q)
                   r = rows % rules(j) % at_instant(q, design, rows % site_positions(:, s))
-                  do k = 0, o
-                     partial(k) = coefficient(r, 2**k - 1 + 2**o)
-                  end do
+                  call partial_jet(r, o, partial)
                   total(l) = total(l) + product_derivative(lambda, partial)
                end do
             end do
@@ -935,9 +893,7 @@ contains
          end do
       end if
     end associate
-    if (divided) then
-       call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
-    end if
+    call summed_over_images(rows, divided, total)
 
   end function projected_design_products
 
@@ -1007,5 +963,64 @@ contains
     end do
 
   end function design_terms
+
+  !===================================================================!
+  ! Returns into q the jets of a point's or a site's tuple, complete to
+  ! order o over o + 1 directions: component c the quantity whose k-th
+  ! derivative along the first o directions, symmetric over them, is
+  ! columns(c, k), the last direction left for a seed.
+  !===================================================================!
+
+  pure subroutine tuple_jets(columns, o, q)
+
+    real(dp)              , intent(in)    :: columns(0:,0:)
+    integer               , intent(in)    :: o
+    type(derivative_terms), intent(inout) :: q(0:)
+
+    integer :: c
+
+    do c = 0, size(columns, 1) - 1
+       q(c) = symmetric_terms(columns(c, 0), columns(c, 1:o), o + 1)
+    end do
+
+  end subroutine tuple_jets
+
+  !===================================================================!
+  ! Returns into partial the derivatives along the expansion, to order
+  ! o, of the partial of an evaluation in the quantity seeded on the
+  ! last of its o + 1 directions: the k-th is its coefficient on the
+  ! first k directions with the last.
+  !
+  !      partial(k) = coefficient(r, 2^k - 1 + 2^o)
+  !===================================================================!
+
+  pure subroutine partial_jet(r, o, partial)
+
+    type(derivative_terms), intent(in)  :: r
+    integer               , intent(in)  :: o
+    real(dp)              , intent(out) :: partial(0:)
+
+    integer :: k
+
+    do k = 0, o
+       partial(k) = coefficient(r, 2**k - 1 + 2**o)
+    end do
+
+  end subroutine partial_jet
+
+  !===================================================================!
+  ! Sums x over the images where the points of the rows are divided
+  ! among them (divided); otherwise each image's x is its own
+  !===================================================================!
+
+  subroutine summed_over_images(rows, divided, x)
+
+    type(residual_operator), intent(in)    :: rows
+    logical                , intent(in)    :: divided
+    real(dp)               , intent(inout) :: x(:)
+
+    if (divided) call rows % over_images % co_sum([x], into=x, proportions=[1.0_dp])
+
+  end subroutine summed_over_images
 
 end module operation_expansion_source

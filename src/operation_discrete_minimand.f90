@@ -2907,6 +2907,29 @@ contains
 
   end subroutine solution_columns
 
+  !===================================================================!
+  ! Places the multipliers of a march after the unknowns of its
+  ! solution, a column each, under the name its term declared. The
+  ! reverse sweep forms the multiplier of each discrete row. Each is
+  ! returned here over the measure of its law's manifold at the row
+  ! (row_measure), so that the column is the field of the pairing.
+  !
+  !      the multiplier of               at                 over
+  !      an equation                     every point        the measure of
+  !                                                         the instant and
+  !                                                         of the cell
+  !      a condition on the time         every cell of      the measure of
+  !        factor or on a face of        the instant        the instant
+  !        the region
+  !      a condition on a face of time   the cells of the   the measure of
+  !                                      face's instant     the cell
+  !      a pin of the design             every point        one
+  !      a representation law            every point        its represented
+  !                                                         measure
+  !      the pin of the instants         every cell of      one
+  !                                      each instant
+  !===================================================================!
+
   subroutine multipliers_assembled(this, nrow, adjoint, reaction, gauge, design_multiplier, names, jet, value, slot)
 
     class(discrete_minimand)  , intent(in)    :: this
@@ -5896,31 +5919,6 @@ contains
     if (.not. met) error stop 'operation_lagrangian: minimize did not converge'
 
   end subroutine solved
-
-  !===================================================================!
-  ! Requires one process per image: a build of one image
-  ! (-fcoarray=single) started by an MPI launcher with several
-  ! processes is invalid, every process solving the whole problem and
-  ! printing as image 1. The launcher's process count is read from the
-  ! environment (OpenMPI, MPICH).
-  !===================================================================!
-
-  subroutine require_images()
-
-    character(len=32) :: value
-    integer           :: status, ranks
-
-    if (num_images() > 1) return
-    ranks = 1
-    call get_environment_variable('OMPI_COMM_WORLD_SIZE', value, status=status)
-    if (status /= 0) call get_environment_variable('PMI_SIZE', value, status=status)
-    if (status == 0) read(value, *, iostat=status) ranks
-    if (ranks > 1) then
-       error stop 'operation_lagrangian: this program was built for one image, but the launcher &
-            &started several processes; run it on one process, or build it with COARRAY=lib'
-    end if
-
-  end subroutine require_images
 
   !===================================================================!
   ! Returns whether the march is of one manifold of time alone, whose

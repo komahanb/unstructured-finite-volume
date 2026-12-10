@@ -235,6 +235,9 @@ module operation_minimization
      ! The observer of a block's iterates that follows the rates of the
      ! monitors over the block
      procedure(block_monitored)   , deferred :: monitoring
+     ! Composes a coarser tier, with the maps between its fields and
+     ! this minimand's
+     procedure :: composes
   end type minimand
 
   abstract interface
@@ -891,6 +894,37 @@ contains
     if (present(state)) call move_alloc(march, state)
 
   end subroutine minimization_minimize
+
+  !===================================================================!
+  ! Composes a coarser tier into a minimand: the coarser minimand, the
+  ! restrictions of the coarser's fields this one does not name, and
+  ! the prolongations of this one's fields the coarser does not name,
+  ! none where absent. A coarser tier composed before is replaced.
+  !===================================================================!
+
+  subroutine composes(this, coarser, restrictions, prolongations)
+
+    class(minimand)   , intent(inout)        :: this
+    class(minimand)   , intent(in)           :: coarser
+    type(restriction) , intent(in), optional :: restrictions(:)
+    type(prolongation), intent(in), optional :: prolongations(:)
+
+    if (allocated(this % coarser)) deallocate(this % coarser)
+    allocate(this % coarser, source=coarser)
+
+    if (present(restrictions)) then
+       this % restrictions = restrictions
+    else
+       allocate(this % restrictions(0))
+    end if
+
+    if (present(prolongations)) then
+       this % prolongations = prolongations
+    else
+       allocate(this % prolongations(0))
+    end if
+
+  end subroutine composes
 
   !===================================================================!
   ! Returns the tiers that predict a march of the data, the coarser the

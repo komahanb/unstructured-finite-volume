@@ -661,18 +661,7 @@ contains
     class default
        error stop 'operation_lagrangian: a discrete residual composes its coarser tier as a discrete residual'
     end select
-    if (allocated(image % coarser)) deallocate(image % coarser)
-    allocate(image % coarser, source=coarser)
-    if (present(restrictions)) then
-       image % restrictions = restrictions
-    else
-       allocate(image % restrictions(0))
-    end if
-    if (present(prolongations)) then
-       image % prolongations = prolongations
-    else
-       allocate(image % prolongations(0))
-    end if
+    call image % composes(coarser, restrictions, prolongations)
 
   end function residual_composing
 
@@ -696,18 +685,7 @@ contains
     class default
        error stop 'operation_lagrangian: a discrete Lagrangian composes its coarser tier as a discrete Lagrangian'
     end select
-    if (allocated(image % coarser)) deallocate(image % coarser)
-    allocate(image % coarser, source=coarser)
-    if (present(restrictions)) then
-       image % restrictions = restrictions
-    else
-       allocate(image % restrictions(0))
-    end if
-    if (present(prolongations)) then
-       image % prolongations = prolongations
-    else
-       allocate(image % prolongations(0))
-    end if
+    call image % composes(coarser, restrictions, prolongations)
 
   end function lagrangian_composing
 

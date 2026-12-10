@@ -108,6 +108,8 @@ operation_expansion_source.o \
 operation_temporal_minimization.o \
 operation_minimization.o \
 operation_pairing.o \
+operation_family_pool.o \
+operation_discretization.o \
 operation_lagrangian.o \
 view_residual.o \
 view_paraview_writer.o

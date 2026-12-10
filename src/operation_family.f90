@@ -130,6 +130,8 @@ module operation_family
      procedure :: extension => chain_extension
      procedure :: family_at => chain_family_at
      procedure :: caution   => chain_caution
+     procedure :: work        => chain_work
+     procedure :: family_runs => chain_runs
      procedure, private :: chain_equal
      generic :: operator(==) => chain_equal
 
@@ -1679,6 +1681,55 @@ contains
     scheme = this % scheme(count(this % from <= k))
 
   end function chain_family_at
+
+  !===================================================================!
+  ! Returns the solves of the steps of a chain of one block per
+  ! instant: the stages of each step's family
+  !===================================================================!
+
+  integer function chain_work(this) result(work)
+
+    class(chain), intent(in) :: this
+
+    integer :: k
+
+    work = 0
+    do k = 2, this % num_blocks()
+       work = work + this % scheme(k) % num_stages()
+    end do
+
+  end function chain_work
+
+  !===================================================================!
+  ! Returns the families of the steps of a chain of one block per
+  ! instant, each run of one family by its name, its order and the
+  ! steps it takes: ' name(p) xm' for each run, the order by its digit,
+  ! nine at most
+  !===================================================================!
+
+  function chain_runs(this) result(line)
+
+    class(chain), intent(in)      :: this
+    character(len=:), allocatable :: line
+
+    character(len=16) :: steps
+    character(len=1)  :: order
+    integer           :: k, first
+
+    line  = ''
+    first = 2
+    do k = 2, this % num_blocks()
+       if (k < this % num_blocks()) then
+          if (trim(this % scheme(k + 1) % name()) == trim(this % scheme(first) % name()) .and. &
+               & this % scheme(k + 1) % accuracy() == this % scheme(first) % accuracy()) cycle
+       end if
+       write(steps, '(i0)') k - first + 1
+       write(order, '(i1)') min(this % scheme(first) % accuracy(), 9)
+       line  = line // ' ' // trim(this % scheme(first) % name()) // '(' // order // ') x' // trim(steps)
+       first = k + 1
+    end do
+
+  end function chain_runs
 
   !===================================================================!
   ! Returns the common refinement of chains over the same instants:

@@ -748,8 +748,8 @@ program rotorcraft_dynamics
        &                         operator(+), operator(-), operator(*), operator(/), exp, sqrt, sin, cos, max
   use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
        &                           discrete_lagrangian, operator(+), operator(*), minimize_together, &
-       &                           joined_lagrangian, joined_residual, START_HISTORY, START_TAYLOR, &
-       &                           START_TAYLOR_TOP, START_COPY
+       &                           joined_lagrangian, joined_residual
+  use operation_discretization, only : START_HISTORY, START_TAYLOR, START_TAYLOR_TOP, START_COPY
   use operation_family  , only : family, dirk, chain, FAMILY_NAMES
   use operation_elasticity  , only : elastic_body, elastic_beam, elastic_plate, elastic_solid, beam_section, &
        &                             BODY_BEAM, BODY_PLATE, BODY_SOLID

@@ -65,7 +65,7 @@ ol li{margin-bottom:6px}
 <div class="band"><div class="wrap">
 <h1>The Order of Stacked Tiers</h1>
 <p class="lede">When a condition is stated at several of its derivative tiers at once, each lower tier receives a multiplier that acts one derivative above the quantity which the tier reads, so that the stacked system has index two. A Runge–Kutta march then converges at its stage order plus one, which is two for every diagonally implicit scheme in the library, whatever its classical order, whereas a multistep march, which states every law only at the ends of its steps, keeps its classical order on every set of tiers. The loss is therefore set by two numbers, namely the gap between the degree at which a multiplier acts and the degree at which its law reads, and the stage order of the scheme, rather than by the classical order (Figure 1).</p>
-<nav class="scroll"><a href="#ladder">The ladder</a><a href="#stage">The stage</a><a href="#grid">The measured orders</a><a href="#sixth">A sixth-order scheme</a><a href="#where">Where a tier is stated</a><a href="#open">Open questions</a></nav>
+<nav class="scroll"><a href="#ladder">The ladder</a><a href="#stage">The stage</a><a href="#grid">The measured orders</a><a href="#sixth">A sixth-order scheme</a><a href="#where">Where a tier is stated</a><a href="#spacecraft">The spacecraft</a><a href="#open">Open questions</a></nav>
 
 <section id="ladder" class="hero">
 <div class="panel">
@@ -154,7 +154,60 @@ ol li{margin-bottom:6px}
 </svg>
 <figcaption><b>Figure 5.</b> The marks show where the lower tiers are stated, the ticks the ends of the steps and the dots the stages. Stated at the first instant only, as initial data, the lower tiers add no error, the march keeps order <span class="m" data-tex="p">p</span>, and <span class="m" data-tex="c">c</span> drifts at that order: under DIRK(4) with D²c alone, <span class="m" data-tex="|c(T)|">|c(T)|</span> falls from 1.5 × 10⁻⁸ to 7.6 × 10⁻¹⁴ over five halvings of the step.</figcaption>
 </figure>
-<p>The initial conditions are themselves the lower tiers stated at a single instant, at which the state is exact and from which, therefore, no error enters. Where the lower tiers are stated is accordingly a choice that is open to the designer of the method, and each placement has its price. Stated at the first instant only, they cost nothing in order, but the condition drifts at the order of the scheme. Stated at the end of every step, where the values carry the classical order, they cost nothing in order and hold the condition exactly at the instants, which is what a projection onto the condition at each step's end achieves, and such a projection measured order four on the same pendulum in October. Stated at every stage, they hold the condition everywhere, but they meet the stage values and lower the order to that of equation (4). A fourth placement removes the lower tier altogether, namely a chart in which the quantity that would drift reaches no law, as the homogeneous chart of the Euler parameters does for the spacecraft, whose march then converges at four.</p>
+<p>The initial conditions are themselves the lower tiers stated at a single instant, at which the state is exact and from which, therefore, no error enters. Where the lower tiers are stated is accordingly a choice that is open to the designer of the method, and each placement has its price. Stated at the first instant only, they cost nothing in order, but the condition drifts at the order of the scheme. Stated at the end of every step, where the values carry the classical order, they cost nothing in order and hold the condition exactly at the instants, which is what a projection onto the condition at each step's end achieves, and such a projection measured order four on the same pendulum in October. Stated at every stage, they hold the condition everywhere, but they meet the stage values and lower the order to that of equation (4). A fourth placement removes the lower tier altogether, namely a chart in which the quantity that would drift reaches no law, as the homogeneous chart of the Euler parameters does for the spacecraft, whose march then converges at four (Figure 6).</p>
+
+<h2 id="spacecraft">The spacecraft's attitude follows the same pattern</h2>
+<p>The spacecraft of an orbit-maintenance burn carries its attitude as four Euler parameters <span class="m" data-tex="q">q</span>, whose norm the <i>levels</i> chart states as an algebraic condition at its tiers, each lower tier with a multiplier that acts one derivative above it, so that the march meets exactly the stacked conditions of the pendulum. The <i>homogeneous</i> chart, on the other hand, reads the rotation from <span class="m" data-tex="q/|q|">q/|q|</span>, so that the norm reaches no law and only its second derivative, whose multiplier vanishes, fixes the gauge. Figure 6 shows the error of the non-conservative work <span class="m" data-tex="W_{nc}">W_nc</span> of the burn over four halvings of the step, and the orders it implies are those of equation (4): DIRK(4) converges at about two under the levels chart and at four under the homogeneous one, whereas BDF(3) and BDF(4), which state the norm only at the ends of their steps, converge at three and four with <span class="m" data-tex="|q|^2-1">|q|² − 1</span> held near 10⁻¹⁵.</p>
+<figure class="plain">
+<svg viewBox="0 0 900 400" role="img" aria-label="The error of the non-conservative work of the burn against the count of steps, for DIRK(4) under the levels and homogeneous charts and for BDF(3) and BDF(4) under levels" style="width:100%;height:auto;color:var(--ink)">
+<line x1="78" x2="650" y1="333.4" y2="333.4" stroke="var(--rule)"/><text x="70" y="337.4" text-anchor="end" style="fill:var(--mute)">10<tspan dy="-6" font-size="10">-6</tspan></text>
+<line x1="78" x2="650" y1="296.3" y2="296.3" stroke="var(--rule)"/><text x="70" y="300.3" text-anchor="end" style="fill:var(--mute)">10<tspan dy="-6" font-size="10">-5</tspan></text>
+<line x1="78" x2="650" y1="259.2" y2="259.2" stroke="var(--rule)"/><text x="70" y="263.2" text-anchor="end" style="fill:var(--mute)">10<tspan dy="-6" font-size="10">-4</tspan></text>
+<line x1="78" x2="650" y1="222.1" y2="222.1" stroke="var(--rule)"/><text x="70" y="226.1" text-anchor="end" style="fill:var(--mute)">10<tspan dy="-6" font-size="10">-3</tspan></text>
+<line x1="78" x2="650" y1="185.0" y2="185.0" stroke="var(--rule)"/><text x="70" y="189.0" text-anchor="end" style="fill:var(--mute)">10<tspan dy="-6" font-size="10">-2</tspan></text>
+<line x1="78" x2="650" y1="147.9" y2="147.9" stroke="var(--rule)"/><text x="70" y="151.9" text-anchor="end" style="fill:var(--mute)">10<tspan dy="-6" font-size="10">-1</tspan></text>
+<line x1="78" x2="650" y1="110.8" y2="110.8" stroke="var(--rule)"/><text x="70" y="114.8" text-anchor="end" style="fill:var(--mute)">10<tspan dy="-6" font-size="10">0</tspan></text>
+<line x1="78" x2="650" y1="73.7" y2="73.7" stroke="var(--rule)"/><text x="70" y="77.7" text-anchor="end" style="fill:var(--mute)">10<tspan dy="-6" font-size="10">1</tspan></text>
+<line x1="78" x2="650" y1="36.6" y2="36.6" stroke="var(--rule)"/><text x="70" y="40.6" text-anchor="end" style="fill:var(--mute)">10<tspan dy="-6" font-size="10">2</tspan></text>
+<text x="110.6" y="372" text-anchor="middle" style="fill:var(--mute)">359</text>
+<text x="236.5" y="372" text-anchor="middle" style="fill:var(--mute)">718</text>
+<text x="362.3" y="372" text-anchor="middle" style="fill:var(--mute)">1436</text>
+<text x="488.2" y="372" text-anchor="middle" style="fill:var(--mute)">2872</text>
+<text x="614.1" y="372" text-anchor="middle" style="fill:var(--mute)">5744</text>
+<text x="364" y="392" text-anchor="middle" style="fill:var(--mute)">steps of the march</text>
+<text x="16" y="185" transform="rotate(-90 16 185)" text-anchor="middle" style="fill:var(--mute)">error of W<tspan dy="4" font-size="10">nc</tspan><tspan dy="-4"> (J)</tspan></text>
+<polyline points="110.6,184.5 236.5,168.2 362.3,187.0 488.2,208.8 614.1,232.0" fill="none" stroke="var(--one)" stroke-width="2.2" stroke-dasharray="6 4"/>
+<circle cx="110.6" cy="184.5" r="3.2" fill="var(--one)"/>
+<circle cx="236.5" cy="168.2" r="3.2" fill="var(--one)"/>
+<circle cx="362.3" cy="187.0" r="3.2" fill="var(--one)"/>
+<circle cx="488.2" cy="208.8" r="3.2" fill="var(--one)"/>
+<circle cx="614.1" cy="232.0" r="3.2" fill="var(--one)"/>
+<polyline points="110.6,142.8 236.5,186.7 362.3,232.5 488.2,276.9 614.1,321.8" fill="none" stroke="var(--one)" stroke-width="2.2" stroke-dasharray=""/>
+<circle cx="110.6" cy="142.8" r="3.2" fill="var(--one)"/>
+<circle cx="236.5" cy="186.7" r="3.2" fill="var(--one)"/>
+<circle cx="362.3" cy="232.5" r="3.2" fill="var(--one)"/>
+<circle cx="488.2" cy="276.9" r="3.2" fill="var(--one)"/>
+<circle cx="614.1" cy="321.8" r="3.2" fill="var(--one)"/>
+<polyline points="110.6,31.7 236.5,64.4 362.3,97.6 488.2,130.9 614.1,164.3" fill="none" stroke="var(--multi)" stroke-width="2.2" stroke-dasharray="6 4"/>
+<circle cx="110.6" cy="31.7" r="3.2" fill="var(--multi)"/>
+<circle cx="236.5" cy="64.4" r="3.2" fill="var(--multi)"/>
+<circle cx="362.3" cy="97.6" r="3.2" fill="var(--multi)"/>
+<circle cx="488.2" cy="130.9" r="3.2" fill="var(--multi)"/>
+<circle cx="614.1" cy="164.3" r="3.2" fill="var(--multi)"/>
+<polyline points="110.6,88.0 236.5,132.7 362.3,177.5 488.2,221.7 614.1,258.1" fill="none" stroke="var(--multi)" stroke-width="2.2" stroke-dasharray=""/>
+<circle cx="110.6" cy="88.0" r="3.2" fill="var(--multi)"/>
+<circle cx="236.5" cy="132.7" r="3.2" fill="var(--multi)"/>
+<circle cx="362.3" cy="177.5" r="3.2" fill="var(--multi)"/>
+<circle cx="488.2" cy="221.7" r="3.2" fill="var(--multi)"/>
+<circle cx="614.1" cy="258.1" r="3.2" fill="var(--multi)"/>
+<text x="660" y="168.3" style="fill:var(--multi)">BDF(3), levels, order 3.0</text>
+<text x="660" y="236.0" style="fill:var(--one)">DIRK(4), levels, order 1.9</text>
+<text x="660" y="262.1" style="fill:var(--multi)">BDF(4), levels, order 4.0</text>
+<text x="660" y="325.8" style="fill:var(--one)">DIRK(4), homogeneous, order 4.0</text>
+</svg>
+<figcaption><b>Figure 6.</b> The error of <span class="m" data-tex="W_{nc}">W_nc</span> against the Richardson limit of the homogeneous DIRK(4) march, −21.823180 J, on burn-aligned windows of 359 to 5744 steps with Newton's tolerance below rounding. The orders over the last three halvings are −0.1, 1.6 and 1.9 for DIRK(4) under levels, 3.9, 4.1 and 4.0 under homogeneous, 2.9, 3.0 and 3.0 for BDF(3) and 4.0, 4.0 and 4.0 for BDF(4), both under levels. The last point of BDF(4) contains the 4.6 × 10⁻⁵ J by which its own limit differs from the reference, a difference not yet traced.</figcaption>
+</figure>
+<p>Adams–Moulton, which also states its laws at the ends of its steps, escapes the stages in the same way, but above order two the polynomial of its derivative weights has a root outside the unit circle, of modulus 1.72 at order three and 2.37 at order four, so that the norm's multipliers, which the levels chart fixes through those weights, grow by that factor every step and the first block of the burn turns singular, while under the homogeneous chart, which has no such multiplier, the same families march to the end. A BDF step costs about two fifths of a DIRK(4) step, so that at equal cost BDF(4) under the levels chart and DIRK(4) under the homogeneous one reach errors within a small factor of each other, the first holding the norm exactly and the second letting it drift at the fourth order.</p>
 
 <h2 id="open">Open questions</h2>
 <ol>

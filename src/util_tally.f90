@@ -60,6 +60,7 @@ module util_tally
 
   public :: tally
   public :: tally_num_events, tally_event_name, tally_event_of
+  public :: resident_kilobytes
 
   ! The levels an amount can be recorded under are the caller's,
   ! declared outermost first at open; the kinds of amount are named
@@ -422,5 +423,30 @@ contains
     s = real(ticks, dp) / real(rate, dp)
 
   end function clock
+
+  !===================================================================!
+  ! Returns the resident memory of the process in kilobytes, from the
+  ! kernel's status of the process; zero where that is not readable
+  !===================================================================!
+
+  integer function resident_kilobytes()
+
+    character(len=128) :: line
+    integer            :: unit, status
+
+    resident_kilobytes = 0
+    open(newunit=unit, file='/proc/self/status', status='old', action='read', iostat=status)
+    if (status /= 0) return
+    do
+       read(unit, '(a)', iostat=status) line
+       if (status /= 0) exit
+       if (line(1:6) == 'VmRSS:') then
+          read(line(7:), *, iostat=status) resident_kilobytes
+          exit
+       end if
+    end do
+    close(unit)
+
+  end function resident_kilobytes
 
 end module util_tally

@@ -50,6 +50,19 @@
 !                                   J_b x    = rhs(d, m)  every column
 !      reverse, block by block      J_b^T x  = rhs(o, d)  every order
 !
+! The schedule of the reverse sweep. The reverse sweep reads the state
+! at every block. Where the forward sweep stores it at some boundaries
+! only, the schedule states which it stores, and the reverse sweep's
+! actions in order: restore, advance, store, reverse
+! (reversal_schedule).
+!
+! The step of a free design. An iteration on a free design reads, of
+! this module, the step of a quadratic model under the design's laws
+! (quadratic_step), the update of the model's hessian and its shift
+! (bfgs_update, positive_definite, shifted), the penalty of the merit
+! (merit_penalty) and the test that refuses a step (refusal), by the
+! rules stated below.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -79,6 +92,8 @@ module operation_minimization
 
   public :: minimand, march_state, block_facts, discrete_minimizer
   public :: default_minimizer, minimizer_of, system_solution, rows_evaluated
+  public :: quadratic_step, positive_definite, bfgs_update, shifted, linear_solution, merit_penalty, refusal
+  public :: reversal_schedule
 
   !-------------------------------------------------------------------!
   ! The rules of the iteration on a free design, each a choice of the
@@ -105,6 +120,9 @@ module operation_minimization
   integer, parameter, public :: PENALTY_AVERAGED = 1, PENALTY_RISING = 2
   integer, parameter, public :: REFUSAL_BY_RADIUS = 1, REFUSAL_BY_SHIFT = 2
   integer, parameter, public :: BFGS_START_STEP = 1, BFGS_START_GRADIENT = 2
+
+  ! The actions of a scheduled reverse sweep (reversal_schedule)
+  integer, parameter, public :: ACTION_RESTORE = 1, ACTION_ADVANCE = 2, ACTION_STORE = 3, ACTION_REVERSE = 4
 
   !-------------------------------------------------------------------!
   ! Type that models the state of a march: the data the blocks read and
@@ -1945,5 +1963,524 @@ contains
     end if
 
   end subroutine require_images
+
+  !===================================================================!
+  ! Returns whether a step is refused, by the step control of an
+  ! iteration on a design, the design's own (design_iteration) and the
+  ! rounds of a pool's (pool_iteration): a step whose merit falls by
+  ! less than a tenth of the fall its model predicted is refused, a
+  ! fall predicted below the rounding of the merit, of size scale, not
+  ! tested
+  !===================================================================!
+
+  pure logical function refusal(fall, predicted, scale)
+
+    real(dp), intent(in) :: fall, predicted, scale
+
+    refusal = fall < 0.1_dp * predicted .and. predicted > 1.0e-12_dp * max(1.0_dp, scale)
+
+  end function refusal
+
+  !===================================================================!
+  ! Returns each penalty of the merit, at least twice its multiplier and
+  ! its last value, or by the rule PENALTY_AVERAGED the mean of its last
+  ! value and twice the multiplier (Powell's), at least twice it: a
+  ! penalty that follows a falling multiplier down, and settles where
+  ! the multipliers settle
+  !
+  !      rising     p' = max(p, 2 mu)
+  !      averaged   p' = max(2 mu, (p + 2 mu) / 2)
+  !===================================================================!
+
+  elemental real(dp) function merit_penalty(penalty, multiplier, rule)
+
+    real(dp), intent(in)           :: penalty, multiplier
+    integer , intent(in), optional :: rule
+
+    merit_penalty = max(penalty, 2.0_dp * multiplier)
+    if (present(rule)) then
+       if (rule == PENALTY_AVERAGED) merit_penalty = max(2.0_dp * multiplier, (penalty + 2.0_dp * multiplier) / 2.0_dp)
+    end if
+
+  end function merit_penalty
+
+  !===================================================================!
+  ! Returns the step of the design under its laws: the minimizer of
+  ! g . d + d . H d / 2 over the steps with c + A d <= 0, and c + A d = 0
+  ! where equal, H positive definite, and the multiplier of each law,
+  ! an inequality's nonnegative and zero where it is not active, an
+  ! equality's of either sign; solvable false where no step meets the
+  ! laws. The equalities are active from the start and never leave.
+  !
+  ! By the dual method of Goldfarb and Idnani: from the minimizer
+  ! without inequalities, d = -H^-1 g, the most violated inequality p
+  ! joins the active set by raising its multiplier t from zero, the
+  ! active ones remaining equalities (the step moves by -t z and their
+  ! multipliers by -t r, H z + N r = a_p and N^T z = 0, N the active
+  ! normals) until p is met; where an active multiplier vanishes first,
+  ! that inequality leaves and p goes on joining.
+  !
+  !      d = -H^(-1) g, none active
+  !      repeat   p = the most violated inequality
+  !               raise its multiplier t:  d -> d - t z,  u -> u - t r
+  !                 an active multiplier vanishes first   it leaves
+  !                 p is met                              p joins
+  !      until every inequality is met
+  !
+  ! The active normals stay independent: a_p depends on them where its
+  ! part normal to them, a_p less its projection on their span, is
+  ! below 1e-6 of |a_p|, a test of the normals alone, and only the
+  ! multipliers then move; and no step exists where p is not
+  ! met and no active multiplier vanishes, (1, -r) on p and the active
+  ! set then the weights of the inequalities whose normals cancel and
+  ! whose constants sum to more than zero. At every move the step and
+  ! the multipliers are those of one solve of the active set's
+  ! equalities, not the sum of the moves.
+  !
+  ! Of 2000 random problems: summed, and the dependence at 1e-12, an
+  ! inequality nearly dependent raised the multipliers to 1e15 and the
+  ! active values away from zero; at 1e-8, two nearly dependent in turn
+  ! made five normals active in four dimensions; at 1e-6 every step
+  ! meets its conditions to 1.3e-11, and each of the 230 without one
+  ! has the weights to 1.4e-5. That test of dependence was a_p . z = z . H
+  ! z against 1e-6 of a_p . H^-1 a_p, of H's metric: on a hessian of
+  ! condition 2e8, the partition's incidence, an independent normal
+  ! fell below it, and the partial steps that follow it cycled for the
+  ! 2991 iterations; of 2000 random problems of dimension 2 to 6 and
+  ! condition up to 1e9, half with a repeated and a nearly dependent
+  ! normal, it refused 94 that are feasible, and the test of the
+  ! normals alone none, settling 1654, each as the linear programme
+  ! finds. The active inequalities are met by the
+  ! solve, to its rounding: on the partition's incidence, a hessian of
+  ! condition 9e8 met an active one to 1.2e-12 of terms of 1.7e-12, and
+  ! the settled step is tested by the inactive ones alone. Where the
+  ! primal active set it replaces
+  ! settled, 1738 of them, the step and the multipliers are its own to
+  ! every digit; it took dependent normals in, and the rotor's three
+  ! scenarios at 2 cm, its eight upper bounds active and three smooth
+  ! maxima violated, made its system singular.
+  !===================================================================!
+
+  subroutine quadratic_step(hessian, gradient, c, a, step, mu, solvable, equal)
+
+    real(dp)             , intent(in)  :: hessian(:,:), gradient(:), c(:), a(:,:)
+    real(dp), allocatable, intent(out) :: step(:), mu(:)
+    logical              , intent(out) :: solvable
+    logical              , intent(in)  :: equal(:)
+
+    real(dp), allocatable :: u(:), r(:), z(:)
+    integer , allocatable :: set(:)
+    logical               :: active(size(c))
+    real(dp)              :: tolerance, t1, t2, joining, met
+    integer               :: j, p, leaving, iteration
+
+    tolerance = 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
+    allocate(mu(size(c)), source=0.0_dp)
+    active   = equal
+    solvable = .true.
+    do iteration = 1, 10 * (size(c) + size(gradient) + 1)
+       set = pack([(j, j = 1, size(c))], active)
+       call active_solution(set, 0, 0.0_dp, step, u)
+       if (all(active)) exit
+       p = maxloc(c + matmul(a, step), dim=1, mask=.not. active)
+       if (c(p) + dot_product(a(p, :), step) <= tolerance) exit
+       ! p joins: its multiplier raised from zero until it is met
+       joining = 0.0_dp
+       do
+          call active_solution(set, p, joining, step, u, z, r)
+          met = c(p) + dot_product(a(p, :), step)
+          ! the largest rise before an active multiplier vanishes, and the
+          ! rise that meets p, none where a_p depends on the active normals
+          t1      = huge(1.0_dp)
+          leaving = 0
+          do j = 1, size(set)
+             if (r(j) > 0.0_dp .and. .not. equal(set(j))) then
+                if (u(j) / r(j) < t1) then
+                   t1      = u(j) / r(j)
+                   leaving = j
+                end if
+             end if
+          end do
+          t2 = huge(1.0_dp)
+          if (norm2(normal_part(set, p)) > 1.0e-6_dp * norm2(a(p, :))) t2 = met / dot_product(a(p, :), z)
+          if (leaving == 0 .and. t2 == huge(1.0_dp)) then
+             solvable = .false.
+             return
+          end if
+          joining = joining + min(t1, t2)
+          if (t2 <= t1) then
+             active(p) = .true.
+             exit
+          end if
+          active(set(leaving)) = .false.
+          set = pack([(j, j = 1, size(c))], active)
+       end do
+    end do
+    ! the inactive inequalities met to the tolerance they are chosen
+    ! against; the active ones are met by the solve, to its rounding,
+    ! which on a hessian of large condition exceeds that tolerance
+    if (size(c) > 0) then
+       if (maxval(c + matmul(a, step), mask=.not. active) > tolerance) then
+          error stop 'operation_minimization: the dual method on the inequalities of the design does not settle'
+       end if
+    end if
+    mu(set) = merge(u, max(u, 0.0_dp), equal(set))
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Returns the part of a_p normal to the active normals, a_p less its
+    ! projection on their span, by one solve of
+    !
+    !      [ I    N ] [ v ]   [ a_p ]
+    !      [ N^T  0 ] [ y ] = [ 0   ]
+    !-----------------------------------------------------------------!
+
+    function normal_part(set, p) result(v)
+
+      integer, intent(in)   :: set(:), p
+      real(dp), allocatable :: v(:)
+
+      real(dp), allocatable :: system(:,:), x(:)
+      integer               :: n, i
+
+      n = size(gradient)
+      allocate(system(n + size(set), n + size(set)), source=0.0_dp)
+      do i = 1, n
+         system(i, i) = 1.0_dp
+      end do
+      system(1:n, n + 1:) = transpose(a(set, :))
+      system(n + 1:, 1:n) = a(set, :)
+      x = linear_solution(system, [a(p, :), (0.0_dp, i = 1, size(set))])
+      v = x(1:n)
+
+    end function normal_part
+
+    !-----------------------------------------------------------------!
+    ! Returns the step and the multipliers of the active set with the
+    ! multiplier joining of p, by one solve of their equalities; and,
+    ! given z and r, the directions they move along as p joins
+    !
+    !      [ H    N ] [ d ]   [ -g - joining a_p ]
+    !      [ N^T  0 ] [ u ] = [ -c_N             ]
+    !
+    !      [ H    N ] [ z ]   [ a_p ]
+    !      [ N^T  0 ] [ r ] = [ 0   ]
+    !-----------------------------------------------------------------!
+
+    subroutine active_solution(set, p, joining, step, u, z, r)
+
+      integer              , intent(in)            :: set(:), p
+      real(dp)             , intent(in)            :: joining
+      real(dp), allocatable, intent(out)           :: step(:), u(:)
+      real(dp), allocatable, intent(out), optional :: z(:), r(:)
+
+      real(dp), allocatable :: system(:,:), x(:), right(:)
+      integer               :: n, i
+
+      n = size(gradient)
+      allocate(system(n + size(set), n + size(set)), source=0.0_dp)
+      system(1:n, 1:n)    = hessian
+      system(1:n, n + 1:) = transpose(a(set, :))
+      system(n + 1:, 1:n) = a(set, :)
+      right = -gradient
+      if (p > 0) right = right - joining * a(p, :)
+      x    = linear_solution(system, [right, -c(set)])
+      step = x(1:n)
+      u    = x(n + 1:)
+      if (present(z)) then
+         x = linear_solution(system, [a(p, :), (0.0_dp, i = 1, size(set))])
+         z = x(1:n)
+         r = x(n + 1:)
+      end if
+
+    end subroutine active_solution
+
+  end subroutine quadratic_step
+
+  !===================================================================!
+  ! Returns whether h + shift I is positive definite, the symmetric
+  ! part of h read: its factor by Cholesky exists
+  !===================================================================!
+
+  pure logical function positive_definite(h, shift)
+
+    real(dp), intent(in) :: h(:,:), shift
+
+    real(dp) :: l(size(h, 1), size(h, 1)), s
+    integer  :: i, j
+
+    l = 0.0_dp
+    positive_definite = .false.
+    do j = 1, size(h, 1)
+       s = h(j, j) + shift - sum(l(j, 1:j - 1)**2)
+       if (.not. s > 0.0_dp) return
+       l(j, j) = sqrt(s)
+       do i = j + 1, size(h, 1)
+          l(i, j) = ((h(i, j) + h(j, i)) / 2.0_dp - sum(l(i, 1:j - 1) * l(j, 1:j - 1))) / l(j, j)
+       end do
+    end do
+    positive_definite = .true.
+
+  end function positive_definite
+
+  !===================================================================!
+  ! Updates b by the damped BFGS update of the step s and the change y
+  ! of the gradient, Powell's: where s.y < s.b s / 5, y is replaced by
+  ! theta y + (1 - theta) b s, theta = 0.8 s.b s / (s.b s - s.y), so
+  ! that b stays positive definite. A zero b is first the identity
+  ! times s.y / s.s, the curvature along the step, or by the rule
+  ! BFGS_START_GRADIENT y.y / s.y, the largest curvature the step reads,
+  ! and is left zero where s.y is not positive.
+  !
+  !      b' = b - (b s)(b s)^T / (s . b s) + r r^T / (s . r),
+  !      r  = theta y + (1 - theta) b s
+  !===================================================================!
+
+  pure subroutine bfgs_update(b, s, y, start)
+
+    real(dp), intent(inout) :: b(:,:)
+    real(dp), intent(in)    :: s(:), y(:)
+    integer , intent(in)    :: start
+
+    real(dp) :: bs(size(s)), r(size(s)), sbs, sy, theta
+    integer  :: i
+
+    sy = dot_product(s, y)
+    if (all(b == 0.0_dp)) then
+       if (.not. sy > 0.0_dp) return
+       do i = 1, size(s)
+          b(i, i) = merge(sy / dot_product(s, s), dot_product(y, y) / sy, start == BFGS_START_STEP)
+       end do
+    end if
+    bs  = matmul(b, s)
+    sbs = dot_product(s, bs)
+    if (.not. sbs > 0.0_dp) return
+    theta = 1.0_dp
+    if (sy < 0.2_dp * sbs) theta = 0.8_dp * sbs / (sbs - sy)
+    r = theta * y + (1.0_dp - theta) * bs
+    b = b - spread(bs, 2, size(s)) * spread(bs, 1, size(s)) / sbs &
+         & + spread(r, 2, size(s)) * spread(r, 1, size(s)) / dot_product(s, r)
+
+  end subroutine bfgs_update
+
+  !===================================================================!
+  ! Returns h + shift I
+  !===================================================================!
+
+  pure function shifted(h, shift) result(s)
+
+    real(dp), intent(in) :: h(:,:), shift
+    real(dp)             :: s(size(h, 1), size(h, 2))
+
+    integer :: i
+
+    s = h
+    if (shift == 0.0_dp) return
+    do i = 1, size(h, 1)
+       s(i, i) = s(i, i) + shift
+    end do
+
+  end function shifted
+
+  !===================================================================!
+  ! Returns the solution x of A x = b by elimination with partial
+  ! pivoting. A singular A stops the program.
+  !===================================================================!
+
+  function linear_solution(A, b) result(x)
+
+    real(dp), intent(in) :: A(:,:), b(:)
+    real(dp)             :: x(size(b))
+
+    real(dp) :: M(size(b), size(b) + 1), row(size(b) + 1)
+    integer  :: n, k, i, p
+
+    n = size(b)
+    M(:, 1:n)   = A
+    M(:, n + 1) = b
+    do k = 1, n
+       p = k - 1 + maxloc(abs(M(k:n, k)), 1)
+       if (M(p, k) == 0.0_dp) error stop 'operation_minimization: the hessian of the free design is singular'
+       if (p /= k) then
+          row     = M(k, :)
+          M(k, :) = M(p, :)
+          M(p, :) = row
+       end if
+       do i = k + 1, n
+          M(i, k:) = M(i, k:) - M(i, k) / M(k, k) * M(k, k:)
+       end do
+    end do
+    do k = n, 1, -1
+       x(k) = (M(k, n + 1) - dot_product(M(k, k + 1:n), x(k + 1:n))) / M(k, k)
+    end do
+
+  end function linear_solution
+
+  !===================================================================!
+  ! Returns the schedule of a reverse sweep over nb blocks. taken(m) is
+  ! the place of the snapshot the forward sweep stores at the boundary
+  ! m, zero where it stores none; action(:, i) is the i-th action of
+  ! the reverse sweep, (kind, a, b, place):
+  !
+  !      ACTION_RESTORE   the snapshot of the boundary a restored from
+  !                       the place (place zero the beginning, which
+  !                       stores nothing)
+  !      ACTION_ADVANCE   the blocks a..b-1 solved again
+  !      ACTION_STORE     the snapshot of the boundary a stored at the
+  !                       place
+  !      ACTION_REVERSE   the blocks a..b reversed
+  !
+  ! With segment = k: a snapshot at the first block of every segment
+  ! of k blocks, each segment restored and reversed whole.
+  !
+  !      segment 3, nb 7   taken: boundary 4 at place 1, 7 at place 2
+  !                        restore 7 from 2, reverse 7..7
+  !                        restore 4 from 1, reverse 4..6
+  !                        restore 1 from 0, reverse 1..3
+  !
+  ! With shots = s: the binomial schedule. cost(s, n), the least
+  ! number of block solves that reverse n blocks from a stored state
+  ! with s free places, one block being reversed by one solve, is
+  !
+  !      cost(s, 1) = 1,     cost(0, n) = n (n + 1) / 2,
+  !      cost(s, n) = min over l of l + cost(s - 1, n - l) + cost(s, l),
+  !
+  ! l blocks solved to the place of a snapshot, the blocks after it
+  ! reversed with one place fewer, the blocks before it with all; the
+  ! least l that attains the minimum does not decrease with n and grows
+  ! by one at most, so that the table is formed from two candidates per
+  ! entry. cost(s, n) = t n - C(s + t + 1, t - 1) + n for the least t
+  ! with C(s + 1 + t, t) >= n, Griewank's count. The forward sweep is
+  ! the first descent: it solves every block once and stores the
+  ! snapshots of that descent. again counts the blocks the reverse
+  ! sweep solves.
+  !===================================================================!
+
+  subroutine reversal_schedule(nb, segment, shots, taken, action, again, optimum)
+
+    integer             , intent(in)  :: nb, segment, shots
+    integer, allocatable, intent(out) :: taken(:), action(:,:)
+    integer             , intent(out) :: again
+    integer(8)          , intent(out) :: optimum
+
+    integer(8), allocatable :: cost(:,:)
+    integer   , allocatable :: split(:,:), grown(:,:)
+    integer(8)              :: candidate
+    integer                 :: count, s, n, l, sg, nseg, b1, b2, i
+
+    allocate(taken(nb + 1), source=0)
+    allocate(action(4, 64), source=0)
+    count   = 0
+    optimum = 0
+
+    if (segment > 0) then
+       nseg = (nb + segment - 1) / segment
+       do sg = 2, nseg
+          taken((sg - 1) * segment + 1) = sg - 1
+       end do
+       do sg = nseg, 1, -1
+          b1 = (sg - 1) * segment + 1
+          b2 = min(nb, sg * segment)
+          call emitted(ACTION_RESTORE, b1, 0, sg - 1)
+          call emitted(ACTION_REVERSE, b1, b2, 0)
+       end do
+    else
+       allocate(cost(0:shots, nb), split(0:shots, nb))
+       split = 0
+       do n = 1, nb
+          cost(0, n) = int(n, 8) * int(n + 1, 8) / 2
+       end do
+       do s = 1, shots
+          cost(s, 1) = 1
+          do n = 2, nb
+             cost(s, n) = huge(cost)
+             do l = max(1, split(s, n - 1)), min(n - 1, split(s, n - 1) + 1)
+                candidate = int(l, 8) + cost(s - 1, n - l) + cost(s, l)
+                if (candidate < cost(s, n)) then
+                   cost(s, n)  = candidate
+                   split(s, n) = l
+                end if
+             end do
+          end do
+       end do
+       optimum = cost(shots, nb)
+       call reversal(1, nb + 1, shots, 0, .true.)
+    end if
+
+    grown  = action(:, 1:count)
+    call move_alloc(grown, action)
+    again = 0
+    do i = 1, count
+       if (action(1, i) == ACTION_ADVANCE) again = again + action(3, i) - action(2, i)
+       if (action(1, i) == ACTION_REVERSE) again = again + action(3, i) - action(2, i) + 1
+    end do
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Appends an action, the capacity doubled when it is exhausted
+    !-----------------------------------------------------------------!
+
+    subroutine emitted(kind, a, b, place)
+
+      integer, intent(in) :: kind, a, b, place
+
+      if (count == size(action, 2)) then
+         allocate(grown(4, 2 * count), source=0)
+         grown(:, 1:count) = action
+         call move_alloc(grown, action)
+      end if
+      count = count + 1
+      action(:, count) = [kind, a, b, place]
+
+    end subroutine emitted
+
+    !-----------------------------------------------------------------!
+    ! Emits the reversal of the blocks a..b-1 from the state of the
+    ! boundary a, stored at place_a, with s free places; in the first
+    ! descent the solves and the snapshots are the forward sweep's
+    !
+    !      a ............ m ............ b
+    !      reversed       snapshot m,    reversed first, with s - 1
+    !      second, with s at place_m     places
+    !-----------------------------------------------------------------!
+
+    recursive subroutine reversal(a, b, s, place_a, first_descent)
+
+      integer, intent(in) :: a, b, s, place_a
+      logical, intent(in) :: first_descent
+
+      integer :: n, m, j, place_m
+
+      n = b - a
+      if (n == 1) then
+         call emitted(ACTION_RESTORE, a, 0, place_a)
+         call emitted(ACTION_REVERSE, a, a, 0)
+         return
+      end if
+      if (s == 0) then
+         do j = b - 1, a, -1
+            call emitted(ACTION_RESTORE, a, 0, place_a)
+            if (j > a) call emitted(ACTION_ADVANCE, a, j, 0)
+            call emitted(ACTION_REVERSE, j, j, 0)
+         end do
+         return
+      end if
+      m       = a + split(s, n)
+      place_m = shots - s + 1
+      if (first_descent) then
+         taken(m) = place_m
+      else
+         call emitted(ACTION_RESTORE, a, 0, place_a)
+         call emitted(ACTION_ADVANCE, a, m, 0)
+         call emitted(ACTION_STORE, m, 0, place_m)
+      end if
+      call reversal(m, b, s - 1, place_m, first_descent)
+      call reversal(a, m, s, place_a, .false.)
+
+    end subroutine reversal
+
+  end subroutine reversal_schedule
 
 end module operation_minimization

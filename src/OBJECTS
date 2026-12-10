@@ -104,6 +104,7 @@ operation_manifold.o \
 operation_placement.o \
 operation_elasticity.o \
 operation_residual_operator.o \
+operation_expansion_source.o \
 operation_temporal_minimization.o \
 operation_minimization.o \
 operation_pairing.o \

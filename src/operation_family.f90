@@ -192,6 +192,7 @@ module operation_family
      procedure :: stage_connectivity => family_stage_connectivity
      procedure :: edge_coefficient   => family_edge_coefficient
      procedure :: caution            => family_caution
+     procedure :: marches_by_stages  => family_marches_by_stages
      procedure, private :: family_equal
      generic :: operator(==) => family_equal
 
@@ -1857,5 +1858,28 @@ contains
     end function satisfied
 
   end function tableau_order
+
+  !===================================================================!
+  ! Returns whether a family marches by stages: it does when no
+  ! derived row of its own determines a component below the top
+  ! degree, so that the tableau's stages determine the step
+  !===================================================================!
+
+  logical function family_marches_by_stages(this, nd) result(marches_by_stages)
+
+    class(family), intent(in) :: this
+    integer      , intent(in) :: nd
+
+    integer, allocatable :: offset(:), degrees(:)
+    integer              :: d
+
+    marches_by_stages = .true.
+    do d = 0, nd - 1
+       if (d == this % primary_degree(nd - 1)) cycle
+       call this % row_pattern(d, nd - 1, offset, degrees)
+       if (size(offset) > 0) marches_by_stages = .false.
+    end do
+
+  end function family_marches_by_stages
 
 end module operation_family

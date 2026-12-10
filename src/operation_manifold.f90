@@ -278,6 +278,7 @@ module operation_manifold
      procedure :: is_time_factor
      procedure :: is_space_factor
      procedure :: is_design_factor
+     procedure :: across_face
 
      procedure, private, non_overridable :: default_arguments
      procedure, private, non_overridable :: part_of
@@ -330,6 +331,7 @@ module operation_manifold
      procedure :: cell_ends => discrete_cell_ends
      procedure :: set_instants
      procedure :: instants_at_design
+     procedure :: step_seeds
      procedure, private :: points_formed
 
   end type discrete_manifold
@@ -2033,5 +2035,45 @@ contains
     if (allocated(this % volume)) discrete_measure = discrete_measure * this % volume(c)
 
   end function discrete_measure
+
+  !===================================================================!
+  ! Returns whether the unknown f of a manifold is a pullback of a field
+  ! of space, across a face
+  !===================================================================!
+
+  pure logical function across_face(this, f)
+
+    class(continuous_manifold), intent(in) :: this
+    integer                   , intent(in) :: f
+
+    across_face = .false.
+    if (allocated(this % across_axis)) across_face = this % across_axis(f) > 0
+
+  end function across_face
+
+  !===================================================================!
+  ! Returns the derivative of every step along the expansion d: the
+  ! difference of the derivatives of the instants it joins, zero at
+  ! the first instant, which no step ends at
+  !
+  !      motion(k) = t_k' - t_(k-1)',   motion(1) = 0
+  !===================================================================!
+
+  pure function step_seeds(this, d) result(motion)
+
+    class(discrete_manifold), intent(in) :: this
+    integer                 , intent(in) :: d
+    real(dp), allocatable                :: motion(:)
+
+    real(dp), allocatable :: v(:)
+    integer               :: k
+
+    v = this % expansion % instant_seed(d, this % num_instants())
+    allocate(motion(size(v)), source=0.0_dp)
+    do k = 2, size(v)
+       motion(k) = v(k) - v(k - 1)
+    end do
+
+  end function step_seeds
 
 end module operation_manifold

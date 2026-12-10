@@ -69,23 +69,26 @@ module operation_lagrangian
   use operation_expression              , only : expression, euler_lagrange, multiplier, constant, jet_form, represented_component
   use operation_expression              , only : flux_form, coefficient_form, on_domain, paired
   use operation_expression              , only : operator(+), operator(-), operator(*), unknown, partial_derivative
-  use operation_expression              , only : expression_vertex, VERTEX_LEAF, VERTEX_CONSTANT, ARGUMENT_STATE
+  use operation_expression              , only : expression_vertex, VERTEX_LEAF
   use operation_expression              , only : FIRST_COORDINATE
   use operation_expression              , only : ARGUMENT_COORDINATE
-  use operation_expression              , only : ALONG_SEVERAL, orders_of
+  use operation_expression              , only : ALONG_SEVERAL
   use operation_expression              , only : ARGUMENT_DESIGN, total_derivative, partial_in_design, coordinate
   use operation_domain                  , only : continuous_domain, discrete_domain
   use util_derivative_terms             , only : max_subset_width, derivative_terms, mixed_partial, coefficient, symmetric_terms
+  use util_derivative_terms             , only : product_derivative
   use util_derivative_terms             , only : value
   use util_derivative_terms             , only : operator(*)
   use token_identity                    , only : token
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR
-  use operation_field                   , only : SPACE_FACE, DESIGN_FACTOR, restriction, prolongation, monitor
+  use operation_field                   , only : restriction, prolongation, monitor
   use operation_field                   , only : tuple_evaluation
   use operation_field                   , only : operator(+), union_shares, union_at, points_matched, discrete_support
   use view_expression                   , only : expression_view
   use operation_manifold                , only : continuous_manifold, discrete_manifold, points
   use operation_pairing                 , only : residual_term, integrated_pairing
+  use operation_pairing                 , only : stated_term, stated_laws, stated_pairs, united_terms
+  use operation_pairing                 , only : read_unknowns, declared_unknowns
   use operation_expansion               , only : expansion
   use operation_family                  , only : family, chain, enrichment, refinement
   use operation_weight                  , only : scheme_weight
@@ -94,14 +97,21 @@ module operation_lagrangian
   use view_read_write                   , only : bipartite_digraph, FIRST_PART, SECOND_PART
   use view_directed_product            , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use operation_scheme_stencil          , only : derived_constraints
-  use operation_derivative_approximation, only : derivative_approximation, element_quadrature, tested_at
+  use operation_derivative_approximation, only : derivative_approximation, element_quadrature
   use operation_exchange                , only : exchange, state_summed_rows
   use util_verbosity                    , only : verbosity, set_verbosity
   use transform_partitioner             , only : breadth_first_partitioner, linear_partitioner
   use operation_minimizer               , only : minimizer, coarse_space, iterate_observer
   use operation_minimization            , only : minimand, march_state, block_facts, discrete_minimizer, minimizer_of
   use operation_minimization            , only : system_solution, rows_evaluated
-  use operation_minimization            , only : PENALTY_AVERAGED, REFUSAL_BY_SHIFT, BFGS_START_STEP
+  use operation_expansion_source        , only : time_source, point_time_rates, time_products
+  use operation_expansion_source        , only : design_source, adjoint_source, design_products
+  use operation_expansion_source        , only : stated_derivative, stated_partial_jet, design_condition
+  use operation_minimization            , only : REFUSAL_BY_SHIFT
+  use operation_minimization            , only : quadratic_step, positive_definite, bfgs_update, shifted, linear_solution
+  use operation_minimization            , only : merit_penalty, refusal
+  use operation_minimization            , only : reversal_schedule, ACTION_RESTORE, ACTION_ADVANCE, ACTION_STORE, ACTION_REVERSE
+  use util_tally                        , only : resident_kilobytes
   use operation_residual_operator       , only : residual_operator, projection, stationarities, chain_block, lower_bounds
   use operation_residual_operator       , only : shared_execution
   use operation_execution               , only : execution_plan
@@ -146,35 +156,6 @@ module operation_lagrangian
   !-------------------------------------------------------------------!
 
   integer, parameter, public :: START_HISTORY = 1, START_TAYLOR = 2, START_TAYLOR_TOP = 3, START_COPY = 4
-
-  !-------------------------------------------------------------------!
-  ! Type that models a condition as the discretization reads it: the
-  ! equations of a law on a manifold, each a scalar field, its
-  ! multiplier and whether it is paired, a law of a Lagrangian, and
-  ! whether it is an inequality, each equation on the design factor at
-  ! most zero, its multiplier nonnegative and zero where the equation
-  ! is below zero. Formed from the laws of a residual, unpaired, or
-  ! from the pairings of a Lagrangian. A law of the physics is
-  ! discretized along time by its own chain.
-  !-------------------------------------------------------------------!
-
-  type :: stated_term
-
-     type(continuous_manifold)              :: manifold
-     type(continuous_field)   , allocatable :: equation(:)
-     type(continuous_field)                 :: multiplier
-     logical                                :: paired = .false.
-     logical                                :: inequality = .false.
-     type(chain)              , allocatable :: time
-
-   contains
-
-     procedure :: constrains_design
-
-  end type stated_term
-
-  ! The actions of a scheduled reverse sweep
-  integer, parameter :: ACTION_RESTORE = 1, ACTION_ADVANCE = 2, ACTION_STORE = 3, ACTION_REVERSE = 4
 
   ! The kinds of a moment of a block, by which the placement of a
   ! condition chooses its row (placed_order): a moment of the history,
@@ -702,7 +683,6 @@ module operation_lagrangian
      procedure, private :: projected_nodes
      procedure, private :: site_jet
      procedure, private :: site_gradient
-     procedure, private :: coefficient_derivative
      procedure, private :: fixed_coefficient
      procedure, private :: condition_rows
      procedure, private :: natural_condition
@@ -1068,340 +1048,6 @@ contains
   end function paired_term
 
   !===================================================================!
-  ! Returns the laws of a residual as the discretization reads them,
-  ! unpaired, each discretized along time by the chain given
-  !===================================================================!
-
-  function stated_laws(term, time) result(stated)
-
-    type(residual_term), intent(in)           :: term(:)
-    type(chain)        , intent(in), optional :: time
-    type(stated_term)                         :: stated(size(term))
-
-    integer :: k
-
-    do k = 1, size(term)
-       stated(k) % manifold   = term(k) % manifold
-       stated(k) % equation   = term(k) % equation
-       stated(k) % inequality = term(k) % inequality
-       if (present(time)) stated(k) % time = time
-    end do
-
-  end function stated_laws
-
-  !===================================================================!
-  ! Marks the unknowns a field reads, numbered as its manifold declares
-  ! them: reads(f) where the f-th is read and f is within reads, and
-  ! highest raised to the highest read, within reads or past it. Its
-  ! components are read, and of an integral or a smooth maximum the
-  ! integrand.
-  !===================================================================!
-
-  subroutine mark_reads(field, reads, highest)
-
-    type(continuous_field), intent(in)    :: field
-    logical               , intent(inout) :: reads(:)
-    integer               , intent(inout) :: highest
-
-    integer :: c
-
-    do c = 1, size(field % component)
-       call marked(field % component(c))
-    end do
-    if (allocated(field % integrand)) then
-       do c = 1, size(field % integrand)
-          call marked(field % integrand(c))
-       end do
-    end if
-
-  contains
-
-    subroutine marked(form)
-
-      type(expression), intent(in) :: form
-
-      integer :: f
-
-      do f = 1, form % num_fields()
-         if (form % highest_order_read(f) < 0) cycle
-         highest = max(highest, f)
-         if (f <= size(reads)) reads(f) = .true.
-      end do
-
-    end subroutine marked
-
-  end subroutine mark_reads
-
-  !===================================================================!
-  ! Marks the unknowns the laws read, and the objective where present,
-  ! among those the manifold of the physics, term physics, declares:
-  ! reads(f) where the f-th is read, nf the highest read, within reads
-  ! or past it. A pullback is read whether or not a law reads it: its
-  ! value is that of the unknown it pulls back, and its row is the
-  ! row of that unknown, to which the law paired with the pullback
-  ! here adds, a zero where the physics of this manifold adds none.
-  !===================================================================!
-
-  subroutine read_unknowns(term, physics, reads, nf, objective)
-
-    type(stated_term)     , intent(in)              :: term(:)
-    integer               , intent(in)              :: physics
-    logical, allocatable  , intent(out)             :: reads(:)
-    integer               , intent(out)             :: nf
-    type(continuous_field), intent(in)   , optional :: objective
-
-    integer :: k, i, f
-
-    allocate(reads(term(physics) % manifold % num_unknowns), source=.false.)
-    nf = 0
-    do k = 1, size(term)
-       do i = 1, size(term(k) % equation)
-          call mark_reads(term(k) % equation(i), reads, nf)
-       end do
-    end do
-    if (present(objective)) call mark_reads(objective, reads, nf)
-    associate (m => term(physics) % manifold)
-      if (allocated(m % pulled_back)) then
-         do f = 1, min(size(reads), size(m % pulled_back))
-            if (.not. m % pulled_back(f)) cycle
-            reads(f) = .true.
-            nf       = max(nf, f)
-         end do
-      end if
-    end associate
-
-  end subroutine read_unknowns
-
-  !===================================================================!
-  ! Returns whether a term is a representation law: on the whole
-  ! manifold, every equation of the form D^b u - u_(b)
-  !===================================================================!
-
-  logical function represents(t)
-
-    type(stated_term), intent(in) :: t
-
-    integer :: i
-
-    represents = .false.
-    if (t % manifold % part /= WHOLE) return
-    represents = all([(represented_component(t % equation(i) % graph(1)) /= 0, i = 1, size(t % equation))])
-
-  end function represents
-
-  !===================================================================!
-  ! Returns the terms with the terms of the physics united into one.
-  ! The terms of the physics are those on the whole manifold that are
-  ! not representation laws. The united term takes the place of the
-  ! first of them, at index physics, or physics is 0 where none is
-  ! stated. Its equations are those of each term in the order stated,
-  ! and the i-th equation is the row of the i-th unknown. names(i) is
-  ! the multiplier the i-th equation is paired with, blank where
-  ! unpaired, and of_term(i) the term it is stated in. Its manifold is
-  ! the latest copy among the terms', the one that declares the most
-  ! unknowns. Every other term keeps its order.
-  !
-  ! Two terms paired with one multiplier, of one declaration, are the
-  ! pairing of the sum of their equations: the equations of the later
-  ! term are added to those of the earlier, in its place, so that a
-  ! Lagrangian of several pairings on one multiplier has the rows of
-  ! the multiplier's law once. An equation of a later term that is the
-  ! constant zero adds nothing, lambda r + lambda 0 = lambda r.
-  !
-  !      L = lambda r_1 + lambda r_2  =  lambda (r_1 + r_2)
-  !
-  ! Invalid input: terms of the physics on two manifolds; two terms on
-  ! one multiplier of different counts of equations, or discretized
-  ! along time by different chains.
-  !
-  !      L = lambda_1 r_1 + lambda_2 r_2 + lambda_c r_c + mu r_ic
-  !      united    r_1  r_2  r_c     names  lambda_1  lambda_2  lambda_c
-  !      then      r_ic, a condition
-  !===================================================================!
-
-  subroutine united_terms(stated, term, physics, names, of_term)
-
-    type(stated_term), intent(in)                         :: stated(:)
-    type(stated_term), intent(out), allocatable           :: term(:)
-    integer          , intent(out)                        :: physics
-    character(len=32), intent(out), allocatable           :: names(:)
-    integer          , intent(out), allocatable, optional :: of_term(:)
-
-    type(continuous_field), allocatable :: equation(:)
-    logical               , allocatable :: of_physics(:)
-    integer               , allocatable :: first(:), offset(:)
-    type(stated_term)                   :: united
-    integer                             :: k, i, j, m, n, latest
-
-    allocate(of_physics(size(stated)), first(size(stated)), offset(size(stated)))
-    do k = 1, size(stated)
-       of_physics(k) = stated(k) % manifold % part == WHOLE .and. .not. represents(stated(k))
-    end do
-    physics = 0
-    allocate(names(0))
-    if (present(of_term)) allocate(of_term(0))
-    if (.not. any(of_physics)) then
-       term = stated
-       return
-    end if
-    physics = findloc(of_physics, .true., dim=1)
-    latest  = physics
-    n = 0
-    do k = 1, size(stated)
-       if (.not. of_physics(k)) cycle
-       if (.not. stated(k) % manifold % identity % matches(stated(physics) % manifold % identity)) then
-          error stop 'operation_lagrangian: the terms of the physics lie on one manifold'
-       end if
-       if (stated(k) % manifold % num_unknowns > stated(latest) % manifold % num_unknowns) latest = k
-       ! the first term paired with the multiplier of this one, whose
-       ! place its equations take
-       first(k) = k
-       do m = 1, k - 1
-          if (.not. of_physics(m)) cycle
-          if (.not. (stated(m) % paired .and. stated(k) % paired)) cycle
-          if (.not. stated(m) % multiplier % declaration % matches(stated(k) % multiplier % declaration)) cycle
-          if (size(stated(m) % equation) /= size(stated(k) % equation)) then
-             error stop 'operation_lagrangian: the terms paired with one multiplier state one equation for each of &
-                  &its components'
-          end if
-          if (allocated(stated(m) % time) .neqv. allocated(stated(k) % time)) then
-             error stop 'operation_lagrangian: the terms paired with one multiplier are discretized along time by &
-                  &one chain'
-          end if
-          if (allocated(stated(m) % time)) then
-             if (.not. (stated(m) % time == stated(k) % time)) then
-                error stop 'operation_lagrangian: the terms paired with one multiplier are discretized along time by &
-                     &one chain'
-             end if
-          end if
-          first(k) = m
-          exit
-       end do
-       if (first(k) /= k) cycle
-       offset(k) = n
-       n = n + size(stated(k) % equation)
-    end do
-    deallocate(names)
-    allocate(equation(n), names(n))
-    do k = 1, size(stated)
-       if (.not. of_physics(k)) cycle
-       do i = 1, size(stated(k) % equation)
-          j = offset(first(k)) + i
-          if (first(k) /= k) then
-             if (.not. constant_zero(stated(k) % equation(i))) equation(j) = equation(j) + stated(k) % equation(i)
-             cycle
-          end if
-          equation(j) = stated(k) % equation(i)
-          names(j)    = ''
-          if (stated(k) % paired) names(j) = stated(k) % multiplier % name
-          if (present(of_term)) of_term = [of_term, k]
-       end do
-    end do
-    united            = stated(physics)
-    united % manifold = stated(latest) % manifold
-    united % equation = equation
-    united % paired   = all(pack(stated % paired, of_physics))
-    allocate(term(size(stated) - count(of_physics) + 1))
-    i = 0
-    do k = 1, size(stated)
-       if (of_physics(k) .and. k /= physics) cycle
-       i = i + 1
-       if (k == physics) then
-          term(i) = united
-       else
-          term(i) = stated(k)
-       end if
-    end do
-
-  end subroutine united_terms
-
-  !===================================================================!
-  ! Returns whether an equation is the constant zero: one component,
-  ! one vertex, a constant of value zero, and no integral
-  !===================================================================!
-
-  logical function constant_zero(equation)
-
-    type(continuous_field), intent(in) :: equation
-
-    type(expression_vertex), allocatable :: vertices(:)
-
-    constant_zero = .false.
-    if (allocated(equation % integrand) .or. equation % is_integral()) return
-    if (size(equation % component) /= 1) return
-    vertices = equation % component(1) % vertices()
-    if (size(vertices) /= 1) return
-    constant_zero = vertices(1) % kind == VERTEX_CONSTANT .and. vertices(1) % coefficient == 0.0_dp
-
-  end function constant_zero
-
-  !===================================================================!
-  ! Returns the unknowns the manifold of the physics declares, each
-  ! name once, in the order declared: read, those the laws read, the
-  ! state minimizing returns; not read, those no law reads, an unknown
-  ! of another residual or of the Lagrangian alone, or a state whose
-  ! law is missing. The physics is the terms on the whole manifold
-  ! that are not representation laws, united into one (united_terms);
-  ! without one, none.
-  !
-  !      declared   u  theta  lambda      laws read  u  theta
-  !      read       u  theta              not read   lambda
-  !===================================================================!
-
-  function declared_unknowns(stated, read, objective) result(names)
-
-    type(stated_term)     , intent(in)           :: stated(:)
-    logical               , intent(in)           :: read
-    type(continuous_field), intent(in), optional :: objective
-    character(len=32)     , allocatable          :: names(:)
-
-    type(stated_term)     , allocatable :: term(:)
-    character(len=32)     , allocatable :: paired_with(:)
-    logical               , allocatable :: reads(:)
-    integer                             :: physics, nf, f
-
-    allocate(names(0))
-    call united_terms(stated, term, physics, paired_with)
-    if (physics == 0) return
-    call read_unknowns(term, physics, reads, nf, objective)
-    associate (declared => term(physics) % manifold % unknown_name)
-      do f = 1, size(reads)
-         if (reads(f) .neqv. read) cycle
-         if (any(names == declared(f))) cycle
-         names = [names, declared(f)]
-      end do
-    end associate
-
-  end function declared_unknowns
-
-  !===================================================================!
-  ! Returns the pairings of a Lagrangian as the discretization reads
-  ! them: each law with its multiplier, paired, each discretized along
-  ! time by the chain given
-  !===================================================================!
-
-  function stated_pairs(pair, time) result(stated)
-
-    type(integrated_pairing), intent(in)           :: pair(:)
-    type(chain)             , intent(in), optional :: time
-    type(stated_term)                              :: stated(size(pair))
-
-    integer :: k
-
-    do k = 1, size(pair)
-       associate (p => pair(k) % integrand)
-         stated(k) % manifold   = p % law % manifold
-         stated(k) % equation   = p % law % equation
-         stated(k) % inequality = p % law % inequality
-         stated(k) % multiplier = p % multiplier
-         stated(k) % paired     = .true.
-       end associate
-       if (present(time)) stated(k) % time = time
-    end do
-
-  end function stated_pairs
-
-  !===================================================================!
   ! Returns the count of the equations of the representation laws
   ! paired with a multiplier
   !===================================================================!
@@ -1556,7 +1202,7 @@ contains
     do k = 1, size(term)
        associate (t => term(k))
          if (t % manifold % part == WHOLE) then
-            representation(k) = represents(t)
+            representation(k) = t % represents()
             if (representation(k)) then
                do i = 1, size(t % equation)
                   defined = reshape([defined, represented_component(t % equation(i) % graph(1))], &
@@ -1626,7 +1272,7 @@ contains
       highest = 0
       do i = 1, nf
          read_by = spread(.false., 1, nf)
-         call mark_reads(t % equation(i), read_by, highest)
+         call t % equation(i) % mark_reads(read_by, highest)
          tails = [tails, pack([(f, f = 1, nf)], read_by)]
          heads = [heads, spread(i, 1, count(read_by))]
       end do
@@ -2096,7 +1742,7 @@ contains
     do p = 1, size(parts)
        allocate(taken(0))
        do k = 1, size(this % term)
-          call term_restricted(this % term(k), parts(p), p == 1, t, on_part)
+          call this % term(k) % restricted(parts(p), p == 1, t, on_part)
           if (on_part) taken = [taken, t]
        end do
        pieces(p) % term = taken
@@ -2136,7 +1782,7 @@ contains
     do p = 1, size(parts)
        allocate(taken(0))
        do k = 1, size(this % pair)
-          call term_restricted(this % pair(k) % integrand % law, parts(p), p == 1, t, on_part)
+          call this % pair(k) % integrand % law % restricted(parts(p), p == 1, t, on_part)
           if (.not. on_part) cycle
           lambda      = this % pair(k) % integrand % multiplier
           lambda % on = t % manifold % identity
@@ -2148,100 +1794,6 @@ contains
     end do
 
   end function lagrangian_partition
-
-  !===================================================================!
-  ! Returns the restriction of a term to a part of a partition of its
-  ! manifold, and whether the part states it: a law on the whole
-  ! manifold is a law on the part; a condition on a face of time, or on
-  ! a face of the region along another coordinate than the cuts', is on
-  ! that face of the part, and one on a face along the cuts' coordinate
-  ! on that face of the part whose end it is; a law on the region's
-  ! factor is on the part's region; a condition on the time factor, or
-  ! an inequality on the design, is the first part's, stated once; and a
-  ! pin of the design is every part's, as each body of a join pins the
-  ! design it reads, so that each part's multiplier balances its own
-  ! part of the design's stationarity and the whole's multiplier is the
-  ! sum of the parts', kappa = sum over p of kappa_p. The part declares
-  ! the unknowns of the manifold in its order, so that each equation
-  ! reads them on the part as it read them on the whole, the equation
-  ! itself unchanged but for its support.
-  ! Invalid input: a part not cut from the term's manifold; an equation
-  ! that integrates over a factor, whose sum over the parts is not
-  ! stated; a condition where faces of the region meet.
-  !===================================================================!
-
-  subroutine term_restricted(term, part, first, t, on_part)
-
-    type(residual_term)      , intent(in)  :: term
-    type(continuous_manifold), intent(in)  :: part
-    logical                  , intent(in)  :: first
-    type(residual_term)      , intent(out) :: t
-    logical                  , intent(out) :: on_part
-
-    character(len=1), parameter :: names(4) = ['t', 'x', 'y', 'z']
-    type(continuous_field) :: x
-    type(token)            :: uncut
-    real(dp)               :: tolerance
-    integer                :: i, axis
-
-    associate (m => term % manifold)
-      uncut = m % identity
-      if (m % part /= WHOLE) uncut = m % parent
-      if (.not. part % cut_from % matches(uncut)) then
-         error stop 'operation_lagrangian: a partition cuts the manifold of each of its terms'
-      end if
-      t       = term
-      on_part = .true.
-      select case (m % part)
-      case (WHOLE)
-         t % manifold = part
-      case (TIME_FACE)
-         t % manifold = part % boundary(part % coordinate('t'), m % face_value)
-      case (SPACE_FACE)
-         if (allocated(m % meets_axis)) then
-            if (size(m % meets_axis) > 0) then
-               error stop 'operation_lagrangian: a partition cuts no condition where faces of the region meet'
-            end if
-         end if
-         axis = m % face_axis + merge(0, 1, m % with_time)
-         x    = part % coordinate('x')
-         if (m % face_axis == x % coordinate) then
-            associate (e => part % geometry % extent)
-              tolerance = 4.0_dp * epsilon(1.0_dp) * max(abs(e % a), abs(e % b))
-              on_part   = abs(m % face_value - e % a) <= tolerance .or. abs(m % face_value - e % b) <= tolerance
-            end associate
-         end if
-         if (on_part) t % manifold = part % boundary(part % coordinate(names(axis)), m % face_value)
-      case (TIME_FACTOR)
-         on_part = first
-         if (on_part) t % manifold = part % time()
-      case (SPACE_FACTOR)
-         t % manifold = part % space()
-      case (DESIGN_FACTOR)
-         on_part = first .or. .not. (term % inequality .or. term % equation(1) % is_integral())
-         if (on_part) t % manifold = part % design()
-      case default
-         error stop 'operation_lagrangian: a partition restricts laws on a manifold, its faces and its factors'
-      end select
-      if (.not. on_part) return
-      ! each equation read on the part: a field of the whole on the part,
-      ! a field of the face on the part's face
-      do i = 1, size(t % equation)
-         if (t % equation(i) % is_integral() .or. allocated(t % equation(i) % integrand)) then
-            error stop 'operation_lagrangian: a partition of an equation that integrates over a factor, the sum of &
-                 &its parts, is not stated'
-         end if
-         if (t % equation(i) % on % matches(uncut)) then
-            t % equation(i) % on = part % identity
-         else if (t % equation(i) % on % matches(m % identity)) then
-            t % equation(i) % on = t % manifold % identity
-         else
-            error stop 'operation_lagrangian: a partition restricts equations on the manifold of their term'
-         end if
-      end do
-    end associate
-
-  end subroutine term_restricted
 
   !===================================================================!
   ! Returns the restriction of an objective to a part of a partition of
@@ -3463,7 +3015,7 @@ contains
     iterate = this
     pool = placement % pool
     nf   = iterate % manifold % num_unknowns
-    top  = top_degree(iterate % rule, nf)
+    top  = iterate % rule % top_degree(nf)
     allocate(names(nf))
     names = iterate % manifold % unknown_name(1:nf)
     allocate(depth(size(pool)))
@@ -4483,7 +4035,7 @@ contains
     type is (discrete_manifold)
        pinned % points = on
     end select
-    if (.not. along_each_coordinate(pinned % points % expansion)) then
+    if (.not. pinned % points % expansion % along_each_coordinate()) then
        error stop 'operation_lagrangian: the error of the design found is read along each design coordinate'
     end if
     ! the derivatives of order one, read whatever the order of the
@@ -4685,68 +4237,6 @@ contains
   end subroutine minimize_together
 
   !===================================================================!
-  ! Returns whether a step is refused, by the step control of an
-  ! iteration on a design, the design's own (design_iteration) and the
-  ! rounds of a pool's (pool_iteration): a step whose merit falls by
-  ! less than a tenth of the fall its model predicted is refused, a
-  ! fall predicted below the rounding of the merit, of size scale, not
-  ! tested
-  !===================================================================!
-
-  pure logical function refusal(fall, predicted, scale)
-
-    real(dp), intent(in) :: fall, predicted, scale
-
-    refusal = fall < 0.1_dp * predicted .and. predicted > 1.0e-12_dp * max(1.0_dp, scale)
-
-  end function refusal
-
-  !===================================================================!
-  ! Returns whether a condition constrains the design iteration: an
-  ! inequality, or an equality on the design factor whose equations are
-  ! functionals of the state, whose multiplier the iteration finds as
-  ! it finds an inequality's, of either sign. An equality on the design
-  ! that reads no state is a pin.
-  !===================================================================!
-
-  pure logical function constrains_design(this)
-
-    class(stated_term), intent(in) :: this
-
-    integer :: i
-
-    constrains_design = this % inequality
-    if (constrains_design .or. .not. allocated(this % equation)) return
-    if (size(this % equation) == 0) return
-    constrains_design = this % manifold % is_design_factor() .and. &
-         & any([(this % equation(i) % is_integral(), i = 1, size(this % equation))])
-
-  end function constrains_design
-
-  !===================================================================!
-  ! Returns each penalty of the merit, at least twice its multiplier and
-  ! its last value, or by the rule PENALTY_AVERAGED the mean of its last
-  ! value and twice the multiplier (Powell's), at least twice it: a
-  ! penalty that follows a falling multiplier down, and settles where
-  ! the multipliers settle
-  !
-  !      rising     p' = max(p, 2 mu)
-  !      averaged   p' = max(2 mu, (p + 2 mu) / 2)
-  !===================================================================!
-
-  elemental real(dp) function merit_penalty(penalty, multiplier, rule)
-
-    real(dp), intent(in)           :: penalty, multiplier
-    integer , intent(in), optional :: rule
-
-    merit_penalty = max(penalty, 2.0_dp * multiplier)
-    if (present(rule)) then
-       if (rule == PENALTY_AVERAGED) merit_penalty = max(2.0_dp * multiplier, (penalty + 2.0_dp * multiplier) / 2.0_dp)
-    end if
-
-  end function merit_penalty
-
-  !===================================================================!
   ! Iterates on the free design of one residual or of several on one
   ! design, as minimize states it: the gradient and the hessian the
   ! sums of every member's, the inequalities those of all, the merit
@@ -4900,7 +4390,7 @@ contains
     quasi = all([(members(i) % one % points % expansion % order == 0, i = 1, size(members))])
     do i = 1, size(members)
        if (.not. quasi .and. (members(i) % one % points % expansion % order < 1 .or. &
-            & .not. along_each_coordinate(members(i) % one % points % expansion))) then
+            & .not. members(i) % one % points % expansion % along_each_coordinate())) then
           error stop 'operation_lagrangian: a free design is found by Newton''s iteration, whose hessian is the &
                &expansion of order one along each design coordinate, or, of order zero, its BFGS update'
        end if
@@ -5528,285 +5018,6 @@ contains
   end subroutine place_design_multipliers
 
   !===================================================================!
-  ! Returns the step of the design under its laws: the minimizer of
-  ! g . d + d . H d / 2 over the steps with c + A d <= 0, and c + A d = 0
-  ! where equal, H positive definite, and the multiplier of each law,
-  ! an inequality's nonnegative and zero where it is not active, an
-  ! equality's of either sign; solvable false where no step meets the
-  ! laws. The equalities are active from the start and never leave.
-  !
-  ! By the dual method of Goldfarb and Idnani: from the minimizer
-  ! without inequalities, d = -H^-1 g, the most violated inequality p
-  ! joins the active set by raising its multiplier t from zero, the
-  ! active ones remaining equalities (the step moves by -t z and their
-  ! multipliers by -t r, H z + N r = a_p and N^T z = 0, N the active
-  ! normals) until p is met; where an active multiplier vanishes first,
-  ! that inequality leaves and p goes on joining.
-  !
-  !      d = -H^(-1) g, none active
-  !      repeat   p = the most violated inequality
-  !               raise its multiplier t:  d -> d - t z,  u -> u - t r
-  !                 an active multiplier vanishes first   it leaves
-  !                 p is met                              p joins
-  !      until every inequality is met
-  !
-  ! The active normals stay independent: a_p depends on them where its
-  ! part normal to them, a_p less its projection on their span, is
-  ! below 1e-6 of |a_p|, a test of the normals alone, and only the
-  ! multipliers then move; and no step exists where p is not
-  ! met and no active multiplier vanishes, (1, -r) on p and the active
-  ! set then the weights of the inequalities whose normals cancel and
-  ! whose constants sum to more than zero. At every move the step and
-  ! the multipliers are those of one solve of the active set's
-  ! equalities, not the sum of the moves.
-  !
-  ! Of 2000 random problems: summed, and the dependence at 1e-12, an
-  ! inequality nearly dependent raised the multipliers to 1e15 and the
-  ! active values away from zero; at 1e-8, two nearly dependent in turn
-  ! made five normals active in four dimensions; at 1e-6 every step
-  ! meets its conditions to 1.3e-11, and each of the 230 without one
-  ! has the weights to 1.4e-5. That test of dependence was a_p . z = z . H
-  ! z against 1e-6 of a_p . H^-1 a_p, of H's metric: on a hessian of
-  ! condition 2e8, the partition's incidence, an independent normal
-  ! fell below it, and the partial steps that follow it cycled for the
-  ! 2991 iterations; of 2000 random problems of dimension 2 to 6 and
-  ! condition up to 1e9, half with a repeated and a nearly dependent
-  ! normal, it refused 94 that are feasible, and the test of the
-  ! normals alone none, settling 1654, each as the linear programme
-  ! finds. The active inequalities are met by the
-  ! solve, to its rounding: on the partition's incidence, a hessian of
-  ! condition 9e8 met an active one to 1.2e-12 of terms of 1.7e-12, and
-  ! the settled step is tested by the inactive ones alone. Where the
-  ! primal active set it replaces
-  ! settled, 1738 of them, the step and the multipliers are its own to
-  ! every digit; it took dependent normals in, and the rotor's three
-  ! scenarios at 2 cm, its eight upper bounds active and three smooth
-  ! maxima violated, made its system singular.
-  !===================================================================!
-
-  subroutine quadratic_step(hessian, gradient, c, a, step, mu, solvable, equal)
-
-    real(dp)             , intent(in)  :: hessian(:,:), gradient(:), c(:), a(:,:)
-    real(dp), allocatable, intent(out) :: step(:), mu(:)
-    logical              , intent(out) :: solvable
-    logical              , intent(in)  :: equal(:)
-
-    real(dp), allocatable :: u(:), r(:), z(:)
-    integer , allocatable :: set(:)
-    logical               :: active(size(c))
-    real(dp)              :: tolerance, t1, t2, joining, met
-    integer               :: j, p, leaving, iteration
-
-    tolerance = 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
-    allocate(mu(size(c)), source=0.0_dp)
-    active   = equal
-    solvable = .true.
-    do iteration = 1, 10 * (size(c) + size(gradient) + 1)
-       set = pack([(j, j = 1, size(c))], active)
-       call active_solution(set, 0, 0.0_dp, step, u)
-       if (all(active)) exit
-       p = maxloc(c + matmul(a, step), dim=1, mask=.not. active)
-       if (c(p) + dot_product(a(p, :), step) <= tolerance) exit
-       ! p joins: its multiplier raised from zero until it is met
-       joining = 0.0_dp
-       do
-          call active_solution(set, p, joining, step, u, z, r)
-          met = c(p) + dot_product(a(p, :), step)
-          ! the largest rise before an active multiplier vanishes, and the
-          ! rise that meets p, none where a_p depends on the active normals
-          t1      = huge(1.0_dp)
-          leaving = 0
-          do j = 1, size(set)
-             if (r(j) > 0.0_dp .and. .not. equal(set(j))) then
-                if (u(j) / r(j) < t1) then
-                   t1      = u(j) / r(j)
-                   leaving = j
-                end if
-             end if
-          end do
-          t2 = huge(1.0_dp)
-          if (norm2(normal_part(set, p)) > 1.0e-6_dp * norm2(a(p, :))) t2 = met / dot_product(a(p, :), z)
-          if (leaving == 0 .and. t2 == huge(1.0_dp)) then
-             solvable = .false.
-             return
-          end if
-          joining = joining + min(t1, t2)
-          if (t2 <= t1) then
-             active(p) = .true.
-             exit
-          end if
-          active(set(leaving)) = .false.
-          set = pack([(j, j = 1, size(c))], active)
-       end do
-    end do
-    ! the inactive inequalities met to the tolerance they are chosen
-    ! against; the active ones are met by the solve, to its rounding,
-    ! which on a hessian of large condition exceeds that tolerance
-    if (size(c) > 0) then
-       if (maxval(c + matmul(a, step), mask=.not. active) > tolerance) then
-          error stop 'operation_lagrangian: the dual method on the inequalities of the design does not settle'
-       end if
-    end if
-    mu(set) = merge(u, max(u, 0.0_dp), equal(set))
-
-  contains
-
-    !-----------------------------------------------------------------!
-    ! Returns the part of a_p normal to the active normals, a_p less its
-    ! projection on their span, by one solve of
-    !
-    !      [ I    N ] [ v ]   [ a_p ]
-    !      [ N^T  0 ] [ y ] = [ 0   ]
-    !-----------------------------------------------------------------!
-
-    function normal_part(set, p) result(v)
-
-      integer, intent(in)   :: set(:), p
-      real(dp), allocatable :: v(:)
-
-      real(dp), allocatable :: system(:,:), x(:)
-      integer               :: n, i
-
-      n = size(gradient)
-      allocate(system(n + size(set), n + size(set)), source=0.0_dp)
-      do i = 1, n
-         system(i, i) = 1.0_dp
-      end do
-      system(1:n, n + 1:) = transpose(a(set, :))
-      system(n + 1:, 1:n) = a(set, :)
-      x = linear_solution(system, [a(p, :), (0.0_dp, i = 1, size(set))])
-      v = x(1:n)
-
-    end function normal_part
-
-    !-----------------------------------------------------------------!
-    ! Returns the step and the multipliers of the active set with the
-    ! multiplier joining of p, by one solve of their equalities; and,
-    ! given z and r, the directions they move along as p joins
-    !
-    !      [ H    N ] [ d ]   [ -g - joining a_p ]
-    !      [ N^T  0 ] [ u ] = [ -c_N             ]
-    !
-    !      [ H    N ] [ z ]   [ a_p ]
-    !      [ N^T  0 ] [ r ] = [ 0   ]
-    !-----------------------------------------------------------------!
-
-    subroutine active_solution(set, p, joining, step, u, z, r)
-
-      integer              , intent(in)            :: set(:), p
-      real(dp)             , intent(in)            :: joining
-      real(dp), allocatable, intent(out)           :: step(:), u(:)
-      real(dp), allocatable, intent(out), optional :: z(:), r(:)
-
-      real(dp), allocatable :: system(:,:), x(:), right(:)
-      integer               :: n, i
-
-      n = size(gradient)
-      allocate(system(n + size(set), n + size(set)), source=0.0_dp)
-      system(1:n, 1:n)    = hessian
-      system(1:n, n + 1:) = transpose(a(set, :))
-      system(n + 1:, 1:n) = a(set, :)
-      right = -gradient
-      if (p > 0) right = right - joining * a(p, :)
-      x    = linear_solution(system, [right, -c(set)])
-      step = x(1:n)
-      u    = x(n + 1:)
-      if (present(z)) then
-         x = linear_solution(system, [a(p, :), (0.0_dp, i = 1, size(set))])
-         z = x(1:n)
-         r = x(n + 1:)
-      end if
-
-    end subroutine active_solution
-
-  end subroutine quadratic_step
-
-  !===================================================================!
-  ! Returns whether h + shift I is positive definite, the symmetric
-  ! part of h read: its factor by Cholesky exists
-  !===================================================================!
-
-  pure logical function positive_definite(h, shift)
-
-    real(dp), intent(in) :: h(:,:), shift
-
-    real(dp) :: l(size(h, 1), size(h, 1)), s
-    integer  :: i, j
-
-    l = 0.0_dp
-    positive_definite = .false.
-    do j = 1, size(h, 1)
-       s = h(j, j) + shift - sum(l(j, 1:j - 1)**2)
-       if (.not. s > 0.0_dp) return
-       l(j, j) = sqrt(s)
-       do i = j + 1, size(h, 1)
-          l(i, j) = ((h(i, j) + h(j, i)) / 2.0_dp - sum(l(i, 1:j - 1) * l(j, 1:j - 1))) / l(j, j)
-       end do
-    end do
-    positive_definite = .true.
-
-  end function positive_definite
-
-  !===================================================================!
-  ! Updates b by the damped BFGS update of the step s and the change y
-  ! of the gradient, Powell's: where s.y < s.b s / 5, y is replaced by
-  ! theta y + (1 - theta) b s, theta = 0.8 s.b s / (s.b s - s.y), so
-  ! that b stays positive definite. A zero b is first the identity
-  ! times s.y / s.s, the curvature along the step, or by the rule
-  ! BFGS_START_GRADIENT y.y / s.y, the largest curvature the step reads,
-  ! and is left zero where s.y is not positive.
-  !
-  !      b' = b - (b s)(b s)^T / (s . b s) + r r^T / (s . r),
-  !      r  = theta y + (1 - theta) b s
-  !===================================================================!
-
-  pure subroutine bfgs_update(b, s, y, start)
-
-    real(dp), intent(inout) :: b(:,:)
-    real(dp), intent(in)    :: s(:), y(:)
-    integer , intent(in)    :: start
-
-    real(dp) :: bs(size(s)), r(size(s)), sbs, sy, theta
-    integer  :: i
-
-    sy = dot_product(s, y)
-    if (all(b == 0.0_dp)) then
-       if (.not. sy > 0.0_dp) return
-       do i = 1, size(s)
-          b(i, i) = merge(sy / dot_product(s, s), dot_product(y, y) / sy, start == BFGS_START_STEP)
-       end do
-    end if
-    bs  = matmul(b, s)
-    sbs = dot_product(s, bs)
-    if (.not. sbs > 0.0_dp) return
-    theta = 1.0_dp
-    if (sy < 0.2_dp * sbs) theta = 0.8_dp * sbs / (sbs - sy)
-    r = theta * y + (1.0_dp - theta) * bs
-    b = b - spread(bs, 2, size(s)) * spread(bs, 1, size(s)) / sbs &
-         & + spread(r, 2, size(s)) * spread(r, 1, size(s)) / dot_product(s, r)
-
-  end subroutine bfgs_update
-
-  !===================================================================!
-  ! Returns h + shift I
-  !===================================================================!
-
-  pure function shifted(h, shift) result(s)
-
-    real(dp), intent(in) :: h(:,:), shift
-    real(dp)             :: s(size(h, 1), size(h, 2))
-
-    integer :: i
-
-    s = h
-    if (shift == 0.0_dp) return
-    do i = 1, size(h, 1)
-       s(i, i) = s(i, i) + shift
-    end do
-
-  end function shifted
-
-  !===================================================================!
   ! Returns whether the design is free: a design with a coordinate no
   ! pin fixes
   !===================================================================!
@@ -5847,61 +5058,6 @@ contains
     end do
 
   end function pinned_coordinates
-
-  !===================================================================!
-  ! Returns whether the expansions are along the design coordinates,
-  ! one each in their order: along(:, e) the unit vector e_e
-  !===================================================================!
-
-  logical function along_each_coordinate(expanded)
-
-    type(expansion), intent(in) :: expanded
-
-    integer :: e, i
-
-    along_each_coordinate = expanded % num_expansions() == expanded % num_designs()
-    if (.not. along_each_coordinate) return
-    do e = 1, expanded % num_expansions()
-       do i = 1, expanded % num_designs()
-          if (expanded % along(i, e) /= merge(1.0_dp, 0.0_dp, i == e)) along_each_coordinate = .false.
-       end do
-    end do
-
-  end function along_each_coordinate
-
-  !===================================================================!
-  ! Returns the solution x of A x = b by elimination with partial
-  ! pivoting. A singular A stops the program.
-  !===================================================================!
-
-  function linear_solution(A, b) result(x)
-
-    real(dp), intent(in) :: A(:,:), b(:)
-    real(dp)             :: x(size(b))
-
-    real(dp) :: M(size(b), size(b) + 1), row(size(b) + 1)
-    integer  :: n, k, i, p
-
-    n = size(b)
-    M(:, 1:n)   = A
-    M(:, n + 1) = b
-    do k = 1, n
-       p = k - 1 + maxloc(abs(M(k:n, k)), 1)
-       if (M(p, k) == 0.0_dp) error stop 'operation_lagrangian: the hessian of the free design is singular'
-       if (p /= k) then
-          row     = M(k, :)
-          M(k, :) = M(p, :)
-          M(p, :) = row
-       end if
-       do i = k + 1, n
-          M(i, k:) = M(i, k:) - M(i, k) / M(k, k) * M(k, k:)
-       end do
-    end do
-    do k = n, 1, -1
-       x(k) = (M(k, n + 1) - dot_product(M(k, k + 1:n), x(k + 1:n))) / M(k, k)
-    end do
-
-  end function linear_solution
 
   !===================================================================!
   ! Returns the multipliers of the design's pins, -dJ/ds in every
@@ -6940,7 +6096,7 @@ contains
        if (size(estimates(1) % node_value, 1) > ninst * ncells) then
           nn = ninst * ncells
           do b = 1, this % schemes % num_blocks()
-             if (.not. marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, nf) + 1)) cycle
+             if (.not. this % schemes % scheme(b) % marches_by_stages(this % rule % top_degree(nf) + 1)) cycle
              call this % block_quadrature(b, step_end, weighed, stage_of, measure, rate)
              do l = 1, size(measure)
                 h = this % points % step(step_end(l))
@@ -8170,7 +7326,7 @@ contains
           if (.not. allocated(parts(p) % manifold % pulled_back)) cycle
           do f = 1, parts(p) % manifold % num_unknowns
              if (.not. parts(p) % manifold % pulled_back(f)) cycle
-             if (across_face(parts(p) % manifold, f)) then
+             if (parts(p) % manifold % across_face(f)) then
                 call this % neighbour_of(p, f, q, g)
                 call parts(p) % points_shared(f, parts(q), here, there)
                 do m = 1, size(blocks(p) % rows % at) / blocks(p) % num_cells
@@ -9378,7 +8534,7 @@ contains
           smax = max(smax, this % schemes % scheme(b) % num_stages())
           if (b < b1 .or. b > b2) cycle
           call this % block_extent(b, first, last, depth)
-          if (marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, nf) + 1)) then
+          if (this % schemes % scheme(b) % marches_by_stages(this % rule % top_degree(nf) + 1)) then
              nnodes = nnodes + (last - first - max(1, depth) + 1) * this % schemes % scheme(b) % num_stages() * ncells
           end if
        end do
@@ -9410,7 +8566,7 @@ contains
     if (moving .or. pinned) then
        allocate(motion(ninst, max(1, this % points % expansion % num_expansions())))
        do d = 1, size(motion, 2)
-          motion(:, d) = step_seeds(this % points, d)
+          motion(:, d) = this % points % step_seeds(d)
        end do
        ! the time of each node as its instants' shares, for the
        ! functionals that read the time
@@ -9457,7 +8613,7 @@ contains
     do b = b1, b2
        call this % block_extent(b, first, last, depth)
        n      = last - first + 1
-       staged = marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, nf) + 1)
+       staged = this % schemes % scheme(b) % marches_by_stages(this % rule % top_degree(nf) + 1)
        if (moving) then
           call this % block_quadrature(b, step_end, weighed, stage_of, measure, rate, motion)
        else
@@ -9696,7 +8852,7 @@ contains
     if (allocated(this % points % expansion % instants) .and. this % points % expansion % order > 0) then
        allocate(motion(ninst, this % points % expansion % num_expansions()))
        do d = 1, size(motion, 2)
-          motion(:, d) = step_seeds(this % points, d)
+          motion(:, d) = this % points % step_seeds(d)
        end do
     end if
 
@@ -9745,7 +8901,7 @@ contains
     ncol  = this % points % expansion % num_columns()
     order = this % points % expansion % order
     associate (scheme => this % schemes % scheme(b), expanded => this % points % expansion)
-      if (marches_by_stages(scheme, top_degree(this % rule, this % manifold % num_unknowns) + 1)) then
+      if (scheme % marches_by_stages(this % rule % top_degree(this % manifold % num_unknowns) + 1)) then
 
          ! the stages of the step into first + k, linear in the step
          s        = scheme % num_stages()
@@ -10001,7 +9157,7 @@ contains
     type(family) :: scheme
 
     nb    = this % schemes % num_blocks()
-    nd    = top_degree(this % rule, this % manifold % num_unknowns)
+    nd    = this % rule % top_degree(this % manifold % num_unknowns)
     first = this % schemes % from(b)
     last  = this % points % num_instants()
     if (b < nb) last = this % schemes % from(b + 1) - 1
@@ -10013,7 +9169,7 @@ contains
           scheme = this % unknown_schemes(f) % family_at(first)
           depth  = max(depth, scheme % history_depth(nd))
           ! an unknown traced at the stages of the block reads the instants of its order
-          if (marches_by_stages(this % schemes % scheme(b), nd + 1) .and. .not. marches_by_stages(scheme, nd + 1)) &
+          if (this % schemes % scheme(b) % marches_by_stages(nd + 1) .and. .not. scheme % marches_by_stages(nd + 1)) &
                & depth = max(depth, scheme % accuracy())
        end do
     end if
@@ -10388,197 +9544,6 @@ contains
   end subroutine scheduled_sweeps
 
   !===================================================================!
-  ! Returns the schedule of a reverse sweep over nb blocks. taken(m) is
-  ! the place of the snapshot the forward sweep stores at the boundary
-  ! m, zero where it stores none; action(:, i) is the i-th action of
-  ! the reverse sweep, (kind, a, b, place):
-  !
-  !      ACTION_RESTORE   the snapshot of the boundary a restored from
-  !                       the place (place zero the beginning, which
-  !                       stores nothing)
-  !      ACTION_ADVANCE   the blocks a..b-1 solved again
-  !      ACTION_STORE     the snapshot of the boundary a stored at the
-  !                       place
-  !      ACTION_REVERSE   the blocks a..b reversed
-  !
-  ! With segment = k: a snapshot at the first block of every segment
-  ! of k blocks, each segment restored and reversed whole.
-  !
-  !      segment 3, nb 7   taken: boundary 4 at place 1, 7 at place 2
-  !                        restore 7 from 2, reverse 7..7
-  !                        restore 4 from 1, reverse 4..6
-  !                        restore 1 from 0, reverse 1..3
-  !
-  ! With shots = s: the binomial schedule. cost(s, n), the least
-  ! number of block solves that reverse n blocks from a stored state
-  ! with s free places, one block being reversed by one solve, is
-  !
-  !      cost(s, 1) = 1,     cost(0, n) = n (n + 1) / 2,
-  !      cost(s, n) = min over l of l + cost(s - 1, n - l) + cost(s, l),
-  !
-  ! l blocks solved to the place of a snapshot, the blocks after it
-  ! reversed with one place fewer, the blocks before it with all; the
-  ! least l that attains the minimum does not decrease with n and grows
-  ! by one at most, so that the table is formed from two candidates per
-  ! entry. cost(s, n) = t n - C(s + t + 1, t - 1) + n for the least t
-  ! with C(s + 1 + t, t) >= n, Griewank's count. The forward sweep is
-  ! the first descent: it solves every block once and stores the
-  ! snapshots of that descent. again counts the blocks the reverse
-  ! sweep solves.
-  !===================================================================!
-
-  subroutine reversal_schedule(nb, segment, shots, taken, action, again, optimum)
-
-    integer             , intent(in)  :: nb, segment, shots
-    integer, allocatable, intent(out) :: taken(:), action(:,:)
-    integer             , intent(out) :: again
-    integer(8)          , intent(out) :: optimum
-
-    integer(8), allocatable :: cost(:,:)
-    integer   , allocatable :: split(:,:), grown(:,:)
-    integer(8)              :: candidate
-    integer                 :: count, s, n, l, sg, nseg, b1, b2, i
-
-    allocate(taken(nb + 1), source=0)
-    allocate(action(4, 64), source=0)
-    count   = 0
-    optimum = 0
-
-    if (segment > 0) then
-       nseg = (nb + segment - 1) / segment
-       do sg = 2, nseg
-          taken((sg - 1) * segment + 1) = sg - 1
-       end do
-       do sg = nseg, 1, -1
-          b1 = (sg - 1) * segment + 1
-          b2 = min(nb, sg * segment)
-          call emitted(ACTION_RESTORE, b1, 0, sg - 1)
-          call emitted(ACTION_REVERSE, b1, b2, 0)
-       end do
-    else
-       allocate(cost(0:shots, nb), split(0:shots, nb))
-       split = 0
-       do n = 1, nb
-          cost(0, n) = int(n, 8) * int(n + 1, 8) / 2
-       end do
-       do s = 1, shots
-          cost(s, 1) = 1
-          do n = 2, nb
-             cost(s, n) = huge(cost)
-             do l = max(1, split(s, n - 1)), min(n - 1, split(s, n - 1) + 1)
-                candidate = int(l, 8) + cost(s - 1, n - l) + cost(s, l)
-                if (candidate < cost(s, n)) then
-                   cost(s, n)  = candidate
-                   split(s, n) = l
-                end if
-             end do
-          end do
-       end do
-       optimum = cost(shots, nb)
-       call reversal(1, nb + 1, shots, 0, .true.)
-    end if
-
-    grown  = action(:, 1:count)
-    call move_alloc(grown, action)
-    again = 0
-    do i = 1, count
-       if (action(1, i) == ACTION_ADVANCE) again = again + action(3, i) - action(2, i)
-       if (action(1, i) == ACTION_REVERSE) again = again + action(3, i) - action(2, i) + 1
-    end do
-
-  contains
-
-    !-----------------------------------------------------------------!
-    ! Appends an action, the capacity doubled when it is exhausted
-    !-----------------------------------------------------------------!
-
-    subroutine emitted(kind, a, b, place)
-
-      integer, intent(in) :: kind, a, b, place
-
-      if (count == size(action, 2)) then
-         allocate(grown(4, 2 * count), source=0)
-         grown(:, 1:count) = action
-         call move_alloc(grown, action)
-      end if
-      count = count + 1
-      action(:, count) = [kind, a, b, place]
-
-    end subroutine emitted
-
-    !-----------------------------------------------------------------!
-    ! Emits the reversal of the blocks a..b-1 from the state of the
-    ! boundary a, stored at place_a, with s free places; in the first
-    ! descent the solves and the snapshots are the forward sweep's
-    !
-    !      a ............ m ............ b
-    !      reversed       snapshot m,    reversed first, with s - 1
-    !      second, with s at place_m     places
-    !-----------------------------------------------------------------!
-
-    recursive subroutine reversal(a, b, s, place_a, first_descent)
-
-      integer, intent(in) :: a, b, s, place_a
-      logical, intent(in) :: first_descent
-
-      integer :: n, m, j, place_m
-
-      n = b - a
-      if (n == 1) then
-         call emitted(ACTION_RESTORE, a, 0, place_a)
-         call emitted(ACTION_REVERSE, a, a, 0)
-         return
-      end if
-      if (s == 0) then
-         do j = b - 1, a, -1
-            call emitted(ACTION_RESTORE, a, 0, place_a)
-            if (j > a) call emitted(ACTION_ADVANCE, a, j, 0)
-            call emitted(ACTION_REVERSE, j, j, 0)
-         end do
-         return
-      end if
-      m       = a + split(s, n)
-      place_m = shots - s + 1
-      if (first_descent) then
-         taken(m) = place_m
-      else
-         call emitted(ACTION_RESTORE, a, 0, place_a)
-         call emitted(ACTION_ADVANCE, a, m, 0)
-         call emitted(ACTION_STORE, m, 0, place_m)
-      end if
-      call reversal(m, b, s - 1, place_m, first_descent)
-      call reversal(a, m, s, place_a, .false.)
-
-    end subroutine reversal
-
-  end subroutine reversal_schedule
-
-  !===================================================================!
-  ! Returns the resident memory of the process in kilobytes, from the
-  ! kernel's status of the process; zero where that is not readable
-  !===================================================================!
-
-  integer function resident_kilobytes()
-
-    character(len=128) :: line
-    integer            :: unit, status
-
-    resident_kilobytes = 0
-    open(newunit=unit, file='/proc/self/status', status='old', action='read', iostat=status)
-    if (status /= 0) return
-    do
-       read(unit, '(a)', iostat=status) line
-       if (status /= 0) exit
-       if (line(1:6) == 'VmRSS:') then
-          read(line(7:), *, iostat=status) resident_kilobytes
-          exit
-       end if
-    end do
-    close(unit)
-
-  end function resident_kilobytes
-
-  !===================================================================!
   ! Returns the differential of the Lagrangian's functionals on a
   ! solution: the objective's, zero without one, and each functional of
   ! the state an inequality states times its multiplier; the gradient
@@ -10797,25 +9762,6 @@ contains
   end subroutine columns_above_summed
 
   !===================================================================!
-  ! Returns the highest degree along the first coordinate of the
-  ! first nf fields of a rule
-  !===================================================================!
-
-  pure integer function top_degree(rule, nf)
-
-    type(expression), intent(in) :: rule
-    integer         , intent(in) :: nf
-
-    integer :: f
-
-    top_degree = 0
-    do f = 1, nf
-       top_degree = max(top_degree, rule % degree_of_field(f))
-    end do
-
-  end function top_degree
-
-  !===================================================================!
   ! Returns the scale of a tolerance on an integral over time, the sum
   ! over the steps of the magnitude of each step's quadrature, the
   ! nodes of a step those within it: a tableau whose weights change
@@ -10845,29 +9791,6 @@ contains
     scale = sum(abs(term))
 
   end function stepwise_scale
-
-  !===================================================================!
-  ! Returns whether a family marches by stages: it does when no
-  ! derived row of its own determines a component below the top
-  ! degree, so that the tableau's stages determine the step
-  !===================================================================!
-
-  logical function marches_by_stages(scheme, nd)
-
-    type(family), intent(in) :: scheme
-    integer     , intent(in) :: nd
-
-    integer, allocatable :: offset(:), degrees(:)
-    integer              :: d
-
-    marches_by_stages = .true.
-    do d = 0, nd - 1
-       if (d == scheme % primary_degree(nd - 1)) cycle
-       call scheme % row_pattern(d, nd - 1, offset, degrees)
-       if (size(offset) > 0) marches_by_stages = .false.
-    end do
-
-  end function marches_by_stages
 
   !===================================================================!
   ! Returns the position of every point of a block, moment outer and
@@ -11030,8 +9953,8 @@ contains
     nf     = this % manifold % num_unknowns
     ncells = this % points % num_cells()
     n      = last - first + 1
-    nd     = top_degree(this % rule, nf) + 1
-    staged = marches_by_stages(scheme, nd)
+    nd     = this % rule % top_degree(nf) + 1
+    staged = scheme % marches_by_stages(nd)
     s      = 0
     if (staged) s = scheme % num_stages()
     own    = max(1, depth)
@@ -11414,7 +10337,7 @@ contains
              taken(gauge_rows) = .true.
              taken(face_rows)  = .true.
              do f = 1, min(nf, size(this % manifold % pulled_back))
-                if (.not. this % manifold % pulled_back(f) .or. across_face(this % manifold, f)) cycle
+                if (.not. this % manifold % pulled_back(f) .or. this % manifold % across_face(f)) cycle
                 do k = depth + 1, n
                    do i = 0, max(s, 1) - 1
                       if (i == 0) then
@@ -11481,7 +10404,7 @@ contains
           end do
        end do
        projected % elements = this % elements
-       if (factor > 0) call with_first_point(projected % elements)
+       if (factor > 0) call projected % elements % with_first_point()
        projected % tested   = this % tested
        allocate(projected % coefficient_row(0:this % elements % num_coefficients() - 1, nf))
        do f = 1, nf
@@ -11672,7 +10595,7 @@ contains
       allocate(tails(0), heads(0), tail_degrees(0), head_degrees(0), edge_kind(0), edge_w(0))
       do q = 1, size(kinds)
          kind = kinds(q)
-         if (marches_by_stages(kind, nd)) then
+         if (kind % marches_by_stages(nd)) then
             connectivity = kind % stage_connectivity(nd)
             ns = n - own
          else
@@ -11685,7 +10608,7 @@ contains
          if (pinned) allocate(edge_i(ne * ns, n + 1, 0:this % points % expansion % order, &
               & max(1, this % points % expansion % num_expansions())))
          do kk = own, own + ns - 1
-            if (ns == 1 .and. .not. marches_by_stages(kind, nd)) then
+            if (ns == 1 .and. .not. kind % marches_by_stages(nd)) then
                steps = [(this % points % step(first + k - 1), k = 1, n)]
                call weights_of(scheme_weight(kind), connectivity, steps, w)
                if (moving) call weight_table(steps, [(first + k - 1, k = 1, n)], table)
@@ -11786,7 +10709,7 @@ contains
       allocate(table(connectivity % num_edges(), order, this % points % expansion % num_expansions()))
       allocate(seeds(size(steps), 2**order - 1))
       do d = 1, this % points % expansion % num_expansions()
-         motion = step_seeds(this % points, d)
+         motion = this % points % step_seeds(d)
          seeds  = 0.0_dp
          do mask = 1, 2**order - 1
             if (popcnt(mask) /= 1) cycle
@@ -11830,7 +10753,7 @@ contains
            & max(1, this % points % expansion % num_expansions())), source=0.0_dp)
       allocate(seeds(size(steps), 2**(order + 1) - 1))
       do d = 1, size(itable, 4)
-         motion = step_seeds(this % points, d)
+         motion = this % points % step_seeds(d)
          do a = 1, n + 1
             instant = first - 2 + a
             if (instant < 1) cycle
@@ -11857,31 +10780,6 @@ contains
     end subroutine instant_table
 
   end subroutine block_rows
-
-  !===================================================================!
-  ! Returns the derivative of every step along the expansion d: the
-  ! difference of the derivatives of the instants it joins, zero at
-  ! the first instant, which no step ends at
-  !
-  !      motion(k) = t_k' - t_(k-1)',   motion(1) = 0
-  !===================================================================!
-
-  pure function step_seeds(points, d) result(motion)
-
-    type(discrete_manifold), intent(in) :: points
-    integer                , intent(in) :: d
-    real(dp), allocatable               :: motion(:)
-
-    real(dp), allocatable :: v(:)
-    integer               :: k
-
-    v = points % expansion % instant_seed(d, points % num_instants())
-    allocate(motion(size(v)), source=0.0_dp)
-    do k = 2, size(v)
-       motion(k) = v(k) - v(k - 1)
-    end do
-
-  end function step_seeds
 
   !===================================================================!
   ! Sets the rows' inputs at the block's q, by which their jacobian is
@@ -12218,7 +11116,7 @@ contains
        call this % block_extent(b, first, last, depth)
        associate (scheme => this % schemes % scheme(b))
          s = 0
-         if (marches_by_stages(scheme, top_degree(this % rule, this % manifold % num_unknowns) + 1)) then
+         if (scheme % marches_by_stages(this % rule % top_degree(this % manifold % num_unknowns) + 1)) then
             s = scheme % num_stages()
          end if
          if (m == 0) then
@@ -12362,317 +11260,6 @@ contains
     sync all
 
   end subroutine wavefront_adjoint
-
-  !===================================================================!
-  ! Adds the source of the rows along time where the instants move:
-  ! each row q(row) - w q(column) of a block's family, its weight w a
-  ! function of the steps. Its m-th derivative along the expansion d
-  ! with the m-th derivative of the state left out is minus the sum
-  ! over j = 1..m of binomial(m, j) times the j-th derivative of w
-  ! times the (m - j)-th of q(column); negated, it is added to the
-  ! forward source at the row.
-  !
-  !      C(m, 1) w' q^(m-1) + C(m, 2) w'' q^(m-2) + ...
-  !        + C(m, m) w^(m) q
-  !
-  ! Transposed, the same sum of the multiplier at the row is added to
-  ! the adjoint source at the column. The product rule on symmetric
-  ! subsets forms the sum, the weight's value standing at zero, since
-  ! it multiplies the derivative left out.
-  !===================================================================!
-
-  subroutine time_source(blk, d, m, jets, b, transposed)
-
-    type(chain_block), intent(in)    :: blk
-    integer          , intent(in)    :: d, m
-    real(dp)         , intent(in)    :: jets(:,0:)
-    real(dp)         , intent(inout) :: b(:)
-    logical          , intent(in)    :: transposed
-
-    integer :: e, read_at, row
-
-    if (.not. allocated(blk % weight_derivative)) return
-    do e = 1, size(blk % time_row)
-       read_at = blk % time_column(e)
-       row     = blk % time_row(e)
-       if (transposed) then
-          read_at = blk % time_row(e)
-          row     = blk % time_column(e)
-       end if
-       b(row) = b(row) + product_derivative([0.0_dp, blk % weight_derivative(e, 1:m, d)], [jets(read_at, 0:m - 1), 0.0_dp])
-    end do
-
-  end subroutine time_source
-
-  !===================================================================!
-  ! Returns the o-th derivative of a product by Leibniz's rule on the
-  ! jets, from its factors' derivatives of the orders 0 to o
-  !===================================================================!
-
-  pure real(dp) function product_derivative(a, b)
-
-    real(dp), intent(in) :: a(0:), b(0:)
-
-    product_derivative = mixed_partial(symmetric_terms(a(0), a(1:), ubound(a, 1)) * symmetric_terms(b(0), b(1:), ubound(a, 1)))
-
-  end function product_derivative
-
-  !===================================================================!
-  ! Returns the derivative along the expansion d of the time of every
-  ! point of a block, where its laws read the time: the sum of the
-  ! derivatives of the point's instants weighed by their shares. The
-  ! time of a point is affine in its instants, and so its derivatives
-  ! of the second order and above are zero. Empty where the block's
-  ! points keep their times, or along no expansion.
-  !
-  !      t_p' = (1 - c_i) t_(k-1)' + c_i t_k'
-  !===================================================================!
-
-  pure function point_time_rates(blk, points, d) result(rates)
-
-    type(chain_block)      , intent(in) :: blk
-    type(discrete_manifold), intent(in) :: points
-    integer                , intent(in) :: d
-    real(dp), allocatable               :: rates(:)
-
-    real(dp), allocatable :: v(:)
-    integer               :: p, l
-
-    if (.not. allocated(blk % point_time_instant)) then
-       allocate(rates(0))
-       return
-    end if
-    allocate(rates(size(blk % point_time_instant, 2)), source=0.0_dp)
-    if (d < 1 .or. .not. allocated(points % expansion % instants)) return
-    v = points % expansion % instant_seed(d, points % num_instants())
-    do p = 1, size(rates)
-       do l = 1, 2
-          if (blk % point_time_instant(l, p) < 1) cycle
-          rates(p) = rates(p) + blk % point_time_share(l, p) * v(blk % point_time_instant(l, p))
-       end do
-    end do
-
-  end function point_time_rates
-
-  !===================================================================!
-  ! Returns the time of a point as a quantity over width directions
-  ! whose first derivative on each of the first order is its rate and
-  ! whose higher derivatives are zero, the time affine in the instants
-  !===================================================================!
-
-  pure function moving_time(time, rate, order, width) result(jet)
-
-    real(dp), intent(in)   :: time, rate
-    integer , intent(in)   :: order, width
-    type(derivative_terms) :: jet
-
-    real(dp) :: unit(order)
-
-    unit = 0.0_dp
-    if (order > 0) unit(1) = rate
-    jet = symmetric_terms(time, unit, width)
-
-  end function moving_time
-
-  !===================================================================!
-  ! Returns the o-th derivative along the expansion d of the sum over
-  ! the equation rows not fixed of the multiplier times the rule's
-  ! partial in the time, each into the instants the point's time is
-  ! a share of: at order zero by the reverse pass of every rule; above,
-  ! from one evaluation on the jets over o + 1 directions, the last
-  ! seeded on the time, the time itself moving with the instants along
-  ! the first o (rates).
-  !
-  !      total(a) = d^o sum_p ( mu_p dR_p/dt ) dt_p/dt_a,
-  !      dt_p/dt_(k-1) = 1 - c_i,  dt_p/dt_k = c_i
-  !===================================================================!
-
-  function time_products(blk, jets, mu, o, values, seed, rates, num_instants, divided) result(total)
-
-    type(chain_block)      , intent(in) :: blk
-    real(dp)               , intent(in) :: jets(:,0:), mu(:,0:)
-    integer                , intent(in) :: o
-    real(dp)               , intent(in) :: values(:), seed(:)
-    real(dp)               , intent(in) :: rates(:)
-    integer                , intent(in) :: num_instants
-    logical                , intent(in) :: divided
-    real(dp), allocatable               :: total(:)
-
-    type(derivative_terms), allocatable :: q(:), design(:)
-    type(derivative_terms)              :: r, time
-    real(dp), allocatable               :: partial(:), g(:), gd(:), gx(:), x(:)
-    logical , allocatable               :: is_fixed(:)
-    real(dp)                            :: value, product
-    integer                             :: deg, npts, j, p, c, k, l, row
-
-    allocate(total(num_instants), source=0.0_dp)
-    associate (rows => blk % rows)
-      is_fixed = rows % fixed_indicator()
-      deg      = rows % stride()
-      npts     = size(rows % at)
-      allocate(partial(0:o), q(0:deg - 1), g(0:deg - 1), gd(size(values)), x(0:deg - 1), &
-           & gx(size(rows % point_positions, 1)))
-      design = design_terms(values, seed, o, o + 1)
-      do j = 1, rows % laws
-         do p = 1, npts
-            if (blk % owner(p) /= this_image()) cycle
-            row = rows % at(p) + rows % primary(j) + 1
-            if (is_fixed(row)) cycle
-            if (o == 0) then
-               x = jets(rows % at(p) + 1:rows % at(p) + deg, 0)
-               call rows % rules(j) % gradient_at(x, values, value, g, rows % point_positions(:, p), g_design=gd, &
-                    & g_position=gx)
-               product = mu(row, 0) * gx(1)
-            else
-               do c = 0, deg - 1
-                  q(c) = symmetric_terms(jets(rows % at(p) + c + 1, 0), jets(rows % at(p) + c + 1, 1:o), o + 1)
-               end do
-               time = moving_time(rows % point_positions(1, p), rates(p), o, o + 1)
-               call time % set_coefficient(2**o, 1.0_dp)
-               r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p), time_jet=time)
-               do k = 0, o
-                  partial(k) = coefficient(r, 2**k - 1 + 2**o)
-               end do
-               product = product_derivative(mu(row, 0:o), partial)
-            end if
-            do l = 1, 2
-               if (blk % point_time_instant(l, p) < 1) cycle
-               total(blk % point_time_instant(l, p)) = total(blk % point_time_instant(l, p)) &
-                    & + blk % point_time_share(l, p) * product
-            end do
-         end do
-      end do
-      if (divided) then
-         call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
-      end if
-    end associate
-
-  end function time_products
-
-  !===================================================================!
-  ! Adds the m-th derivative along the design coordinate d of every
-  ! equation row at the points not fixed, with the m-th derivative of
-  ! the state left out, negated: each component of a point's tuple
-  ! enters as the quantity whose k-th derivative is the k-th jet
-  ! coefficient for k below m and zero at m, the coordinate d as the
-  ! quantity with derivative one; the coefficient of the full subset of
-  ! m directions is the m-th derivative by the product rule on subsets.
-  ! Each image forms the rows of the points it owns, summed over the
-  ! images where the points are divided among them (divided).
-  !
-  !      q(c) = [ q_c, q_c', ..., q_c^(m-1), 0 ]  along d
-  !===================================================================!
-
-  subroutine design_source(rows, jets, m, values, seed, owner, divided, b, rates)
-
-    type(residual_operator), intent(in)    :: rows
-    real(dp)               , intent(in)    :: jets(:,0:)
-    integer                , intent(in)    :: m
-    real(dp)               , intent(in)    :: values(:), seed(:)
-    integer                , intent(in)    :: owner(:)
-    logical                , intent(in)    :: divided
-    real(dp)               , intent(inout) :: b(:)
-    ! the derivative of each point's time along the expansion, where
-    ! the laws read the time and the instants move; empty, none moves
-    real(dp)               , intent(in)    :: rates(:)
-
-    type(derivative_terms), allocatable :: q(:), design(:)
-    type(derivative_terms)              :: r
-    logical , allocatable               :: is_fixed(:)
-    real(dp), allocatable               :: source(:)
-    integer                             :: deg, npts, j, p, c, k, row
-
-    if (allocated(rows % projected)) then
-       call projected_design_source(rows, jets, m, values, seed, owner, divided, b)
-       return
-    end if
-    is_fixed = rows % fixed_indicator()
-    deg      = rows % stride()
-    npts     = size(rows % at)
-    design   = design_terms(values, seed, m, m)
-    allocate(q(0:deg - 1))
-    allocate(source(size(b)), source=0.0_dp)
-    do j = 1, rows % laws
-       do p = 1, npts
-          if (owner(p) /= this_image()) cycle
-          row = rows % at(p) + rows % primary(j) + 1
-          if (is_fixed(row)) cycle
-          do c = 0, deg - 1
-             q(c) = derivative_terms(jets(rows % at(p) + c + 1, 0), m)
-             do k = 1, m - 1
-                call q(c) % set_symmetric(k, jets(rows % at(p) + c + 1, k))
-             end do
-          end do
-          if (size(rates) > 0) then
-             r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p), &
-                  & time_jet=moving_time(rows % point_positions(1, p), rates(p), m, m))
-          else
-             r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
-          end if
-          source(row) = -mixed_partial(r)
-       end do
-    end do
-    if (divided) then
-       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
-    end if
-    b = b + source
-
-  end subroutine design_source
-
-  !===================================================================!
-  ! Returns the m-th derivative along the design coordinate d of the
-  ! value a face condition states: the condition g(u) = u - h(x, nu)
-  ! evaluated on a state without derivatives, so that the m-th
-  ! coefficient is -h^(m), negated
-  !===================================================================!
-
-  real(dp) function stated_derivative(equation, m, values, seed, position)
-
-    type(continuous_field), intent(in) :: equation
-    integer               , intent(in) :: m
-    real(dp)              , intent(in) :: values(:), seed(:)
-    real(dp)              , intent(in) :: position(:)
-
-    type(expression)                    :: g
-    type(derivative_terms), allocatable :: q(:)
-
-    g = equation % graph(1)
-    allocate(q(0:g % num_components() - 1), source=derivative_terms(0.0_dp, m))
-    stated_derivative = -mixed_partial(g % at_instant(q, design_terms(values, seed, m, m), position))
-
-  end function stated_derivative
-
-  !===================================================================!
-  ! Returns the derivatives along the design coordinate d, to order o,
-  ! of the partial derivative in the coordinate i of the value a face
-  ! condition states: slope(k) = d^k/dnu_d^k (dh/dnu_i), from one
-  ! evaluation over o + 1 directions, the last seeded on i
-  !===================================================================!
-
-  function stated_partial_jet(equation, i, seed, o, values, position) result(slope)
-
-    type(continuous_field), intent(in) :: equation
-    integer               , intent(in) :: i, o
-    real(dp)              , intent(in) :: seed(:), values(:)
-    real(dp)              , intent(in) :: position(:)
-    real(dp), allocatable              :: slope(:)
-
-    type(expression)                    :: g
-    type(derivative_terms), allocatable :: q(:), nu(:)
-    type(derivative_terms)              :: r
-    integer                             :: k
-
-    g  = equation % graph(1)
-    nu = design_terms(values, seed, o, o + 1)
-    call nu(i) % set_coefficient(2**o, 1.0_dp)
-    allocate(q(0:g % num_components() - 1), source=derivative_terms(0.0_dp, o + 1))
-    r = g % at_instant(q, nu, position)
-    allocate(slope(0:o))
-    do k = 0, o
-       slope(k) = -coefficient(r, 2**k - 1 + 2**o)
-    end do
-
-  end function stated_partial_jet
 
   !===================================================================!
   ! Solves one block's adjoint, at order zero and then order by order
@@ -13009,6 +11596,8 @@ contains
     integer               :: node, el_cell, qp, i0, k0, row_field, row_order, kd, l, coefficient
     integer , allocatable :: row_node(:)
     logical , allocatable :: is_fixed(:), traced(:)
+    ! the family of an unknown's own chain at the block's last instant
+    type(family)          :: own
 
     stride = this % rule % num_components()
     nf     = this % manifold % num_unknowns
@@ -13021,8 +11610,12 @@ contains
     values = this % points % expansion % values()
     ! an unknown traced at the stages takes the multiplier of its own row, at the instant
     allocate(traced(nf), source=.false.)
-    if (allocated(this % unknown_schemes) .and. s > 0) traced = [(.not. marches_by_stages( &
-         & this % unknown_schemes(f) % family_at(last), top_degree(this % rule, nf) + 1), f = 1, nf)]
+    if (allocated(this % unknown_schemes) .and. s > 0) then
+       do f = 1, nf
+          own       = this % unknown_schemes(f) % family_at(last)
+          traced(f) = .not. own % marches_by_stages(this % rule % top_degree(nf) + 1)
+       end do
+    end if
     ! the row of each equation within a point's tuple: projected, the
     ! row of its value's coefficient
     allocate(equation_row(nf))
@@ -13324,624 +11917,6 @@ contains
   end subroutine multipliers_of_order
 
   !===================================================================!
-  ! Adds the source of the adjoint expansion at order o along the
-  ! design coordinate d: for every equation row not fixed and every
-  ! component of its point, the o-th derivative along d of the
-  ! multiplier times the partial of the equation in the component, the
-  ! multiplier's o-th derivative left out, subtracted from rhs at the
-  ! component. The partial's derivatives along d come from one
-  ! evaluation of the equation on the jets over o + 1 directions, the
-  ! last seeded on the component: its coefficients on the first k
-  ! directions with the last are the k-th derivatives of the partial.
-  !
-  !      rhs(comp) -= d^o ( mu(row) dR_row/dq_comp ),
-  !                   the o-th derivative of mu left out
-  !===================================================================!
-
-  subroutine adjoint_source(rows, jets, mu, o, values, seed, owner, divided, rhs, rates)
-
-    type(residual_operator), intent(in)    :: rows
-    real(dp)               , intent(in)    :: jets(:,0:), mu(:,0:)
-    integer                , intent(in)    :: o
-    real(dp)               , intent(in)    :: values(:), seed(:)
-    integer                , intent(in)    :: owner(:)
-    logical                , intent(in)    :: divided
-    real(dp)               , intent(inout) :: rhs(:)
-    ! the derivative of each point's time along the expansion, as in
-    ! design_source; empty, none moves
-    real(dp)               , intent(in)    :: rates(:)
-
-    type(derivative_terms), allocatable :: q(:), design(:)
-    type(derivative_terms)              :: r, time
-    real(dp), allocatable               :: partial(:), source(:), x(:), dx(:), g(:), gt(:), gd(:), gdt(:)
-    logical, allocatable                :: is_fixed(:)
-    integer, allocatable                :: reads(:)
-    logical                             :: admitted
-    integer                             :: deg, npts, j, p, c, k, row, m
-
-    if (allocated(rows % projected)) then
-       call projected_adjoint_source(rows, jets, mu, o, values, seed, owner, divided, rhs)
-       return
-    end if
-    is_fixed = rows % fixed_indicator()
-    deg      = rows % stride()
-    npts     = size(rows % at)
-    allocate(partial(0:o), source=0.0_dp)
-    allocate(source(size(rhs)), source=0.0_dp)
-    ! at order one, the derivative along d of the partial in every
-    ! component from one pass at each row (tangent_gradient_at), no
-    ! point moving along the expansion, where
-    ! every rule admits it:
-    !
-    !      source(comp) -= mu(row) (dR_row/dq_comp)'
-    if (o == 1 .and. size(rates) == 0) then
-       allocate(x(0:deg - 1), dx(0:deg - 1), g(0:deg - 1), gt(0:deg - 1), gd(size(values)), gdt(size(values)))
-       admitted = .true.
-       laws: do j = 1, rows % laws
-          do p = 1, npts
-             if (owner(p) /= this_image()) cycle
-             row = rows % at(p) + rows % primary(j) + 1
-             if (is_fixed(row)) cycle
-             x  = jets(rows % at(p) + 1:rows % at(p) + deg, 0)
-             dx = jets(rows % at(p) + 1:rows % at(p) + deg, 1)
-             call rows % rules(j) % tangent_gradient_at(x, dx, values, seed, g, gd, gt, gdt, &
-                  & rows % point_positions(:, p), admitted)
-             if (.not. admitted) exit laws
-             source(rows % at(p) + 1:rows % at(p) + deg) = source(rows % at(p) + 1:rows % at(p) + deg) &
-                  & - mu(row, 0) * gt
-          end do
-       end do laws
-       if (admitted) then
-          if (divided) then
-             call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
-          end if
-          rhs = rhs + source
-          return
-       end if
-       source = 0.0_dp
-    end if
-    design = design_terms(values, seed, o, o + 1)
-    allocate(q(0:deg - 1))
-    do j = 1, rows % laws
-       ! the components the rule reads: its partial in any other is
-       ! zero
-       call rows % rules(j) % read_components(reads)
-       do p = 1, npts
-          if (owner(p) /= this_image()) cycle
-          row = rows % at(p) + rows % primary(j) + 1
-          if (is_fixed(row)) cycle
-          do c = 0, deg - 1
-             q(c) = symmetric_terms(jets(rows % at(p) + c + 1, 0), jets(rows % at(p) + c + 1, 1:o), o + 1)
-          end do
-          do m = 1, size(reads)
-             c = reads(m)
-             call q(c) % set_coefficient(2**o, 1.0_dp)
-             if (size(rates) > 0) then
-                time = moving_time(rows % point_positions(1, p), rates(p), o, o + 1)
-                r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p), time_jet=time)
-             else
-                r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
-             end if
-             call q(c) % set_coefficient(2**o, 0.0_dp)
-             do k = 0, o
-                partial(k) = coefficient(r, 2**k - 1 + 2**o)
-             end do
-             source(rows % at(p) + c + 1) = source(rows % at(p) + c + 1) &
-                  & - product_derivative([mu(row, 0:o - 1), 0.0_dp], partial)
-          end do
-       end do
-    end do
-    if (divided) then
-       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
-    end if
-    rhs = rhs + source
-
-  end subroutine adjoint_source
-
-  !===================================================================!
-  ! Returns the o-th derivative along the design coordinate d of the
-  ! sum over the equation rows not fixed of the multiplier times the
-  ! partial of the equation in the design coordinate i, every jet
-  ! complete to order o: at order zero by the reverse pass of every
-  ! rule, all coordinates at once; above, the partial's derivatives
-  ! from one evaluation on the jets over o + 1 directions, the last
-  ! seeded on the coordinate i.
-  !
-  !      total(i) = d^o ( mu_1 dR_1/dnu_i + mu_2 dR_2/dnu_i + ... )
-  !===================================================================!
-
-  function design_products(rows, jets, mu, o, values, seed, owner, divided, rates) result(total)
-
-    type(residual_operator), intent(in) :: rows
-    real(dp)               , intent(in) :: jets(:,0:), mu(:,0:)
-    integer                , intent(in) :: o
-    real(dp)               , intent(in) :: values(:), seed(:)
-    integer                , intent(in) :: owner(:)
-    logical                , intent(in) :: divided
-    ! the derivative of each point's time along the expansion, as in
-    ! design_source; empty, none moves
-    real(dp)               , intent(in) :: rates(:)
-    real(dp), allocatable               :: total(:)
-
-    type(derivative_terms), allocatable :: q(:), design(:)
-    type(derivative_terms)              :: r
-    real(dp), allocatable               :: partial(:), g(:), gd(:), x(:), dx(:), gt(:), gdt(:)
-    logical, allocatable                :: is_fixed(:)
-    real(dp)                            :: value
-    logical                             :: admitted
-    integer                             :: deg, npts, j, p, c, k, i, row
-
-    if (allocated(rows % projected)) then
-       total = projected_design_products(rows, jets, mu, o, values, seed, owner, divided)
-       return
-    end if
-    is_fixed = rows % fixed_indicator()
-    deg      = rows % stride()
-    npts     = size(rows % at)
-    allocate(total(size(values)), source=0.0_dp)
-    if (o == 0) then
-       allocate(g(0:deg - 1), gd(size(values)), x(0:deg - 1))
-       do j = 1, rows % laws
-          do p = 1, npts
-             if (owner(p) /= this_image()) cycle
-             row = rows % at(p) + rows % primary(j) + 1
-             if (is_fixed(row)) cycle
-             x = jets(rows % at(p) + 1:rows % at(p) + deg, 0)
-             call rows % rules(j) % gradient_at(x, values, value, g, rows % point_positions(:, p), g_design=gd)
-             total = total + mu(row, 0) * gd
-          end do
-       end do
-       if (divided) then
-          call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
-       end if
-       return
-    end if
-    ! at order one, the partial in every coordinate and its derivative
-    ! along d from one pass at each row (tangent_gradient_at), no point
-    ! moving along the expansion, where
-    ! every rule admits it:
-    !
-    !      total(i) = mu'(row) dR/dnu_i + mu(row) (dR/dnu_i)'
-    if (o == 1 .and. size(rates) == 0) then
-       allocate(g(0:deg - 1), gd(size(values)), x(0:deg - 1), dx(0:deg - 1), gt(0:deg - 1), gdt(size(values)))
-       admitted = .true.
-       laws: do j = 1, rows % laws
-          do p = 1, npts
-             if (owner(p) /= this_image()) cycle
-             row = rows % at(p) + rows % primary(j) + 1
-             if (is_fixed(row)) cycle
-             x  = jets(rows % at(p) + 1:rows % at(p) + deg, 0)
-             dx = jets(rows % at(p) + 1:rows % at(p) + deg, 1)
-             call rows % rules(j) % tangent_gradient_at(x, dx, values, seed, g, gd, gt, gdt, &
-                  & rows % point_positions(:, p), admitted)
-             if (.not. admitted) exit laws
-             total = total + mu(row, 1) * gd + mu(row, 0) * gdt
-          end do
-       end do laws
-       if (admitted) then
-          if (divided) then
-             call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
-          end if
-          return
-       end if
-       total = 0.0_dp
-    end if
-    allocate(partial(0:o), q(0:deg - 1))
-    do i = 1, size(values)
-       design = design_terms(values, seed, o, o + 1)
-       call design(i) % set_coefficient(2**o, 1.0_dp)
-       do j = 1, rows % laws
-          do p = 1, npts
-             if (owner(p) /= this_image()) cycle
-             row = rows % at(p) + rows % primary(j) + 1
-             if (is_fixed(row)) cycle
-             do c = 0, deg - 1
-                q(c) = symmetric_terms(jets(rows % at(p) + c + 1, 0), jets(rows % at(p) + c + 1, 1:o), o + 1)
-             end do
-             if (size(rates) > 0) then
-                r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p), &
-                     & time_jet=moving_time(rows % point_positions(1, p), rates(p), o, o + 1))
-             else
-                r = rows % rules(j) % at_instant(q, design, rows % point_positions(:, p))
-             end if
-             do k = 0, o
-                partial(k) = coefficient(r, 2**k - 1 + 2**o)
-             end do
-             total(i) = total(i) + product_derivative(mu(row, 0:o), partial)
-          end do
-       end do
-    end do
-    if (divided) then
-       call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
-    end if
-
-  end function design_products
-
-  !===================================================================!
-  ! Adds the source of the expansion projected on the cells: as
-  ! design_source, with the point replaced by the site. This and the
-  ! two after it are the projected sources and products: the tuple's
-  ! jets along the design at a site formed by the basis from the nodes'
-  ! columns; the m-th derivative of the rule's value tested into the
-  ! rows of the instance's nodes; the multiplier at a site, of the
-  ! rule's equation, the sum of the rows' multipliers times the weight
-  ! and the test function; and the partial in a component of the site's
-  ! tuple returned to the nodes' components by the basis that formed
-  ! it. An instance belongs to the image of its first node, and where
-  ! the points are divided among the images (divided) the sums are
-  ! taken over them once.
-  !
-  !      nodes' columns --basis--> jets at a site --rule--> tested into
-  !                                                         the rows
-  !===================================================================!
-
-  subroutine projected_design_source(rows, jets, m, values, seed, owner, divided, b)
-
-    type(residual_operator), intent(in)    :: rows
-    real(dp)               , intent(in)    :: jets(:,0:)
-    integer                , intent(in)    :: m
-    real(dp)               , intent(in)    :: values(:), seed(:)
-    integer                , intent(in)    :: owner(:)
-    logical                , intent(in)    :: divided
-    real(dp)               , intent(inout) :: b(:)
-
-    type(derivative_terms), allocatable :: q(:), design(:)
-    type(derivative_terms)              :: r
-    logical , allocatable               :: is_fixed(:)
-    real(dp), allocatable               :: source(:), formed(:,:)
-    integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, i, p, row, o
-    real(dp)                            :: value
-
-    is_fixed = rows % fixed_indicator()
-    width    = size(rows % projected % formed, 2)
-    design   = design_terms(values, seed, m, m)
-    allocate(q(0:width - 1))
-    allocate(source(size(b)), source=0.0_dp)
-    allocate(formed(width * rows % sites % num_vertices(), 0:m - 1))
-    do o = 0, m - 1
-       formed(:, o) = rows % formed_at_sites(jets(:, o))
-    end do
-    associate (pr => rows % projected, el => rows % projected % elements)
-      nq = el % num_quadrature_points()
-      do j = 1, rows % laws
-         f = pr % tested(1, j)
-         d = pr % tested(2, j)
-         do n = 1, size(pr % element_cell)
-            if (owner(abs(pr % element_point(1, n))) /= this_image()) cycle
-            e = pr % element_cell(n)
-            do qp = 1, nq
-               s = rows % sites % vertex_of(n, qp)
-               if (.not. tested_at(el, d, qp, e)) cycle
-               do c = 0, width - 1
-                  q(c) = derivative_terms(formed((s - 1) * width + c + 1, 0), m)
-                  do k = 1, m - 1
-                     call q(c) % set_symmetric(k, formed((s - 1) * width + c + 1, k))
-                  end do
-               end do
-               r     = rows % rules(j) % at_instant(q, design, rows % site_positions(:, s))
-               value = -mixed_partial(r)
-               do i = 1, size(pr % element_point, 1)
-                  p = pr % element_point(i, n)
-                  if (p < 1) cycle
-                  do k = 0, el % num_coefficients() - 1
-                     row = rows % at(p) + pr % coefficient_row(k, f) + 1
-                     if (is_fixed(row)) cycle
-                     source(row) = source(row) + value * el % test(d, k, i, qp, e)
-                  end do
-               end do
-            end do
-         end do
-      end do
-      ! the natural loads along the design's direction: their rate at
-      ! the first order, none above where the data are affine in it
-      if (allocated(pr % load_rate)) then
-         if (m > 1 .and. .not. pr % load_affine .and. any(pr % load_rate /= 0.0_dp)) then
-            error stop 'operation_lagrangian: the design rate of a natural condition''s data not affine in the &
-                 &design is stated to first order, as a fixed value''s'
-         end if
-         if (m == 1) then
-            do n = 1, size(pr % load_point)
-               p = pr % load_point(n)
-               if (p < 1) cycle
-               if (owner(p) /= this_image()) cycle
-               row = rows % at(p) + pr % load_row(n) + 1
-               if (is_fixed(row)) cycle
-               source(row) = source(row) - dot_product(pr % load_rate(:, n), seed)
-            end do
-         end if
-      end if
-    end associate
-    if (divided) then
-       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
-    end if
-    b = b + source
-
-  end subroutine projected_design_source
-
-  !===================================================================!
-  ! Adds the source of the adjoint expansion projected on the cells: as
-  ! adjoint_source, with the point replaced by the site, the multiplier
-  ! at a site the sum of the rows' multipliers times the weight and the
-  ! test function, and the partial returned to the nodes' components by
-  ! the basis
-  !===================================================================!
-
-  subroutine projected_adjoint_source(rows, jets, mu, o, values, seed, owner, divided, rhs)
-
-    type(residual_operator), intent(in)    :: rows
-    real(dp)               , intent(in)    :: jets(:,0:), mu(:,0:)
-    integer                , intent(in)    :: o
-    real(dp)               , intent(in)    :: values(:), seed(:)
-    integer                , intent(in)    :: owner(:)
-    logical                , intent(in)    :: divided
-    real(dp)               , intent(inout) :: rhs(:)
-
-    type(derivative_terms), allocatable :: q(:), design(:)
-    type(derivative_terms)              :: r
-    logical , allocatable               :: is_fixed(:)
-    real(dp), allocatable               :: source(:), formed(:,:), lambda(:), partial(:)
-    integer , allocatable               :: reads(:)
-    integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, i, p, row, i2, p2, k2, offset, dd, m
-    real(dp)                            :: value, tau
-
-    is_fixed = rows % fixed_indicator()
-    width    = size(rows % projected % formed, 2)
-    design   = design_terms(values, seed, o, o + 1)
-    allocate(q(0:width - 1), lambda(0:o - 1), partial(0:o))
-    allocate(source(size(rhs)), source=0.0_dp)
-    allocate(formed(width * rows % sites % num_vertices(), 0:o))
-    do k = 0, o
-       formed(:, k) = rows % formed_at_sites(jets(:, k))
-    end do
-    associate (pr => rows % projected, el => rows % projected % elements)
-      nq = el % num_quadrature_points()
-      do j = 1, rows % laws
-         f = pr % tested(1, j)
-         d = pr % tested(2, j)
-         ! the components the rule reads: its partial in any other is
-         ! zero
-         call rows % rules(j) % read_components(reads)
-         do n = 1, size(pr % element_cell)
-            if (owner(abs(pr % element_point(1, n))) /= this_image()) cycle
-            e = pr % element_cell(n)
-            do qp = 1, nq
-               s = rows % sites % vertex_of(n, qp)
-               if (.not. tested_at(el, d, qp, e)) cycle
-               ! the multiplier of the rule at the site, to the order
-               ! below o, the o-th left out
-               lambda = 0.0_dp
-               do i = 1, size(pr % element_point, 1)
-                  p = pr % element_point(i, n)
-                  if (p < 1) cycle
-                  do k = 0, el % num_coefficients() - 1
-                     row = rows % at(p) + pr % coefficient_row(k, f) + 1
-                     if (is_fixed(row)) cycle
-                     tau    = el % test(d, k, i, qp, e)
-                     lambda = lambda + tau * mu(row, 0:o - 1)
-                  end do
-               end do
-               do c = 0, width - 1
-                  q(c) = symmetric_terms(formed((s - 1) * width + c + 1, 0), &
-                       & [(formed((s - 1) * width + c + 1, k), k = 1, o)], o + 1)
-               end do
-               do m = 1, size(reads)
-                  c = reads(m)
-                  call q(c) % set_coefficient(2**o, 1.0_dp)
-                  r = rows % rules(j) % at_instant(q, design, rows % site_positions(:, s))
-                  call q(c) % set_coefficient(2**o, 0.0_dp)
-                  do k = 0, o
-                     partial(k) = coefficient(r, 2**k - 1 + 2**o)
-                  end do
-                  value = -product_derivative([lambda, 0.0_dp], partial)
-                  dd = pr % formed(0, c + 1)
-                  do i2 = 1, size(pr % element_point, 1)
-                     p2 = abs(pr % element_point(i2, n))
-                     do k2 = 0, el % num_coefficients() - 1
-                        offset = pr % formed(k2 + 1, c + 1)
-                        if (offset < 0) cycle
-                        source(rows % at(p2) + offset + 1) = source(rows % at(p2) + offset + 1) &
-                             & + el % basis(dd, k2, i2, qp, e) * value
-                     end do
-                  end do
-               end do
-            end do
-         end do
-      end do
-    end associate
-    if (divided) then
-       call rows % over_images % co_sum([source], into=source, proportions=[1.0_dp])
-    end if
-    rhs = rhs + source
-
-  end subroutine projected_adjoint_source
-
-  !===================================================================!
-  ! Returns the design products projected on the cells: as
-  ! design_products, with the point replaced by the site. Where the
-  ! points of the elements move with the design, at order zero, the
-  ! rate of each tested rule in the design coordinate l adds the rate
-  ! of the test functions, the rate of the tuple the basis forms, and
-  ! the rule's partial in the position times the motion v of the site:
-  !
-  !      dR/ds_l = sum of dtau/ds_l r + tau (g . dq/ds_l + dr/dx . v_l)
-  !===================================================================!
-
-  function projected_design_products(rows, jets, mu, o, values, seed, owner, divided) result(total)
-
-    type(residual_operator), intent(in) :: rows
-    real(dp)               , intent(in) :: jets(:,0:), mu(:,0:)
-    integer                , intent(in) :: o
-    real(dp)               , intent(in) :: values(:), seed(:)
-    integer                , intent(in) :: owner(:)
-    logical                , intent(in) :: divided
-    real(dp), allocatable               :: total(:)
-
-    type(derivative_terms), allocatable :: q(:), design(:)
-    type(derivative_terms)              :: r
-    logical , allocatable               :: is_fixed(:)
-    real(dp), allocatable               :: formed(:,:), lambda(:), partial(:), g(:), gd(:), gx(:), formed_rate(:,:)
-    real(dp), allocatable               :: lambda_rate(:)
-    integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, i, p, row, l, first, along
-    real(dp)                            :: value, tau
-    logical                             :: moving
-
-    is_fixed = rows % fixed_indicator()
-    width    = size(rows % projected % formed, 2)
-    allocate(total(size(values)), source=0.0_dp)
-    allocate(q(0:width - 1), lambda(0:o), partial(0:o), g(0:width - 1), gd(size(values)))
-    allocate(formed(width * rows % sites % num_vertices(), 0:o))
-    do k = 0, o
-       formed(:, k) = rows % formed_at_sites(jets(:, k))
-    end do
-    ! the tuples' rates in each design coordinate, where the points move
-    moving = rows % projected % elements % moves() .and. o == 0
-    if (moving) then
-       allocate(formed_rate(width * rows % sites % num_vertices(), size(values)))
-       do l = 1, size(values)
-          formed_rate(:, l) = rows % formed_at_sites(jets(:, 0), along=l)
-       end do
-       allocate(gx(size(rows % site_positions, 1)), lambda_rate(size(values)))
-       first = size(rows % site_positions, 1) - rows % projected % elements % dimension + 1
-    end if
-    associate (pr => rows % projected, el => rows % projected % elements)
-      nq = el % num_quadrature_points()
-      do l = 1, merge(1, size(values), o == 0)
-         if (o > 0) then
-            design = design_terms(values, seed, o, o + 1)
-            call design(l) % set_coefficient(2**o, 1.0_dp)
-         end if
-         do j = 1, rows % laws
-            f = pr % tested(1, j)
-            d = pr % tested(2, j)
-            do n = 1, size(pr % element_cell)
-               if (owner(abs(pr % element_point(1, n))) /= this_image()) cycle
-               e = pr % element_cell(n)
-               do qp = 1, nq
-                  s = rows % sites % vertex_of(n, qp)
-                  if (.not. tested_at(el, d, qp, e)) cycle
-                  lambda = 0.0_dp
-                  do i = 1, size(pr % element_point, 1)
-                     p = pr % element_point(i, n)
-                     if (p < 1) cycle
-                     do k = 0, el % num_coefficients() - 1
-                        row = rows % at(p) + pr % coefficient_row(k, f) + 1
-                        if (is_fixed(row)) cycle
-                        tau    = el % test(d, k, i, qp, e)
-                        lambda = lambda + tau * mu(row, 0:o)
-                     end do
-                  end do
-                  if (moving) then
-                     call rows % rules(j) % gradient_at(formed((s - 1) * width + 1:s * width, 0), &
-                          & values, value, g, rows % site_positions(:, s), g_design=gd, g_position=gx)
-                     total = total + lambda(0) * gd
-                     ! the rate of the multiplier at the site, by the rates
-                     ! of the test functions
-                     lambda_rate = 0.0_dp
-                     do i = 1, size(pr % element_point, 1)
-                        p = pr % element_point(i, n)
-                        if (p < 1) cycle
-                        do k = 0, el % num_coefficients() - 1
-                           row = rows % at(p) + pr % coefficient_row(k, f) + 1
-                           if (is_fixed(row)) cycle
-                           do along = 1, size(values)
-                              lambda_rate(along) = lambda_rate(along) + el % test_rate(d, k, i, qp, e, along) * mu(row, 0)
-                           end do
-                        end do
-                     end do
-                     do along = 1, size(values)
-                        total(along) = total(along) + lambda_rate(along) * value + lambda(0) &
-                             & * (dot_product(g, formed_rate((s - 1) * width + 1:s * width, along)) &
-                             &    + dot_product(gx(first:), el % position_rate(:, qp, e, along)))
-                     end do
-                     cycle
-                  end if
-                  if (o == 0) then
-                     call rows % rules(j) % gradient_at(formed((s - 1) * width + 1:s * width, 0), &
-                          & values, value, g, rows % site_positions(:, s), g_design=gd)
-                     total = total + lambda(0) * gd
-                     cycle
-                  end if
-                  do c = 0, width - 1
-                     q(c) = symmetric_terms(formed((s - 1) * width + c + 1, 0), &
-                          & [(formed((s - 1) * width + c + 1, k), k = 1, o)], o + 1)
-                  end do
-                  r = rows % rules(j) % at_instant(q, design, rows % site_positions(:, s))
-                  do k = 0, o
-                     partial(k) = coefficient(r, 2**k - 1 + 2**o)
-                  end do
-                  total(l) = total(l) + product_derivative(lambda, partial)
-               end do
-            end do
-         end do
-      end do
-      ! the natural loads, of the design rates of their data: affine in
-      ! the design, a load's rate is the same along it at every order
-      if (allocated(pr % load_rate)) then
-         if (o > 0 .and. .not. pr % load_affine .and. any(pr % load_rate /= 0.0_dp)) then
-            error stop 'operation_lagrangian: the design rate of a natural condition''s data not affine in the &
-                 &design is stated to first order, as a fixed value''s'
-         end if
-         do n = 1, size(pr % load_point)
-            p = pr % load_point(n)
-            if (p < 1) cycle
-            if (owner(p) /= this_image()) cycle
-            row = rows % at(p) + pr % load_row(n) + 1
-            if (is_fixed(row)) cycle
-            if (o == 0) then
-               total = total + mu(row, 0) * pr % load_rate(:, n)
-            else
-               do l = 1, size(values)
-                  total(l) = total(l) + product_derivative(mu(row, 0:o), [pr % load_rate(l, n), spread(0.0_dp, 1, o)])
-               end do
-            end if
-         end do
-      end if
-    end associate
-    if (divided) then
-       call rows % over_images % co_sum([total], into=total, proportions=[1.0_dp])
-    end if
-
-  end function projected_design_products
-
-  !===================================================================!
-  ! Returns the condition on the design factor at the design values:
-  ! given = -g(nu_0) and slope(i) = dg/dnu_i, so that nu_k - nu_k0 = 0
-  ! gives zero and the k-th unit vector. Each slope by a jet of one
-  ! direction, seeded on nu_i: a jet of every coordinate's direction
-  ! stores the mixed derivatives of every subset of them, 2^48 terms
-  ! for the 48 strips of the rotor.
-  !===================================================================!
-
-  subroutine design_condition(equation, values, given, slope)
-
-    type(continuous_field), intent(in)  :: equation
-    real(dp)              , intent(in)  :: values(:)
-    real(dp)              , intent(out) :: given
-    real(dp), allocatable , intent(out) :: slope(:)
-
-    type(expression)                    :: g
-    type(derivative_terms), allocatable :: q(:), nu(:)
-    type(derivative_terms)              :: r
-    integer                             :: i, j, nd
-
-    g  = equation % graph(1)
-    nd = size(values)
-    allocate(nu(nd), slope(nd))
-    allocate(q(0:g % num_components() - 1), source=derivative_terms(0.0_dp, 1))
-    given = 0.0_dp
-    do i = 1, max(nd, 1)
-       do j = 1, nd
-          nu(j) = derivative_terms(values(j), 1)
-       end do
-       if (nd > 0) call nu(i) % set_direction(1, 1.0_dp)
-       r     = g % at_instant(q, nu)
-       given = -coefficient(r, 0)
-       if (nd > 0) slope(i) = coefficient(r, 1)
-    end do
-
-  end subroutine design_condition
-
-  !===================================================================!
   ! Returns the point manifold as a block: one moment, one cell, no
   ! rows along any coordinate; the equations alone
   !===================================================================!
@@ -14039,35 +12014,6 @@ contains
     end do
 
   end function design_at_points
-
-  !===================================================================!
-  ! Returns the jets of the design vector over a width of directions:
-  ! each coordinate the quantity whose derivative on the first
-  ! direction (symmetric over the expansion's) is its entry of the
-  ! seed, the seed being the unit vector of a coordinate or a direction
-  ! in the design
-  !===================================================================!
-
-  function design_terms(values, seed, order, width) result(nu)
-
-    real(dp), intent(in) :: values(:), seed(:)
-    integer , intent(in) :: order, width
-    type(derivative_terms), allocatable :: nu(:)
-
-    real(dp), allocatable :: unit(:)
-    integer               :: i
-
-    if (size(seed) /= size(values)) then
-       error stop 'operation_lagrangian: a seed of the expansion has one entry per design coordinate'
-    end if
-    allocate(unit(order), source=0.0_dp)
-    if (order > 0) unit(1) = 1.0_dp
-    allocate(nu(size(values)))
-    do i = 1, size(values)
-       nu(i) = symmetric_terms(values(i), seed(i) * unit, width)
-    end do
-
-  end function design_terms
 
   !===================================================================!
   ! Requires one process per image: a build of one image
@@ -14491,28 +12437,10 @@ contains
     nf = image % manifold % num_unknowns
     allocate(image % data_rows(size(forms)))
     do j = 1, size(forms)
-       image % data_rows(j) = .not. reads_top_degree(forms(j), image % rule, nf)
+       image % data_rows(j) = .not. forms(j) % reads_top_degree(image % rule, nf)
     end do
 
   end subroutine data_form
-
-  !===================================================================!
-  ! Returns whether a law reads a component of top degree along time of
-  ! one of the nf fields: the field's degree in the rule
-  !===================================================================!
-
-  pure logical function reads_top_degree(x, rule, nf)
-
-    type(expression), intent(in) :: x, rule
-    integer         , intent(in) :: nf
-    integer                      :: f
-
-    reads_top_degree = .false.
-    do f = 1, nf
-       if (x % highest_order_read(f) == rule % degree_of_field(f)) reads_top_degree = .true.
-    end do
-
-  end function reads_top_degree
 
   !===================================================================!
   ! Returns the component of a node's tuple storing the coefficient k
@@ -14895,7 +12823,7 @@ contains
     do b = 1, nb
        smax = max(smax, this % schemes % scheme(b) % num_stages())
        call this % block_extent(b, first, last, depth)
-       if (marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, this % manifold % num_unknowns) + 1)) &
+       if (this % schemes % scheme(b) % marches_by_stages(this % rule % top_degree(this % manifold % num_unknowns) + 1)) &
             & nnodes = nnodes + (last - first - max(1, depth) + 1) * this % schemes % scheme(b) % num_stages() * nsites
     end do
     allocate(stage_node(lbound(stages, 4):ubound(stages, 4), smax, nsites), source=0)
@@ -14952,7 +12880,7 @@ contains
     ! apart from nn, which a multistep block points at an existing node
     added = nodes % num_vertices()
     do b = 1, nb
-       staged = marches_by_stages(this % schemes % scheme(b), top_degree(this % rule, this % manifold % num_unknowns) + 1)
+       staged = this % schemes % scheme(b) % marches_by_stages(this % rule % top_degree(this % manifold % num_unknowns) + 1)
        call this % block_quadrature(b, step_end, weighed, stage_of, measure, rate)
        associate (scheme => this % schemes % scheme(b))
          do l = 1, size(measure)
@@ -15346,20 +13274,6 @@ contains
   end subroutine projected_datum
 
   !===================================================================!
-  ! Returns the derivative of the basis a coefficient names: the one
-  ! of the same multi-index, the value for the coefficient zero
-  !===================================================================!
-
-  pure integer function coefficient_derivative(this, k) result(d)
-
-    class(discretization)     , intent(in) :: this
-    integer                   , intent(in) :: k
-
-    d = this % elements % derivative_index(this % elements % alpha(:, k + 1))
-
-  end function coefficient_derivative
-
-  !===================================================================!
   ! Returns the points on a face of the region: those whose coordinate
   ! along the face's axis is the face's value, to the rounding of the
   ! generated positions, and on an intersection of faces those on each.
@@ -15477,21 +13391,6 @@ contains
     if (present(met)) met = .true.
 
   end subroutine points_shared
-
-  !===================================================================!
-  ! Returns whether the unknown f of a manifold is a pullback of a field
-  ! of space, across a face
-  !===================================================================!
-
-  pure logical function across_face(m, f)
-
-    type(continuous_manifold), intent(in) :: m
-    integer                  , intent(in) :: f
-
-    across_face = .false.
-    if (allocated(m % across_axis)) across_face = m % across_axis(f) > 0
-
-  end function across_face
 
   !===================================================================!
   ! Sets the estimate's derivatives along time at its instants, those
@@ -15728,7 +13627,7 @@ contains
     allocate(taken(maxval(at) + this % rule % num_components()), source=.false.)
     taken(fixed_rows) = .true.
     taken(rows)       = .true.
-    allocate(r(2 * nm * ncells * nk * (top_degree(this % rule, this % manifold % num_unknowns) + 1) &
+    allocate(r(2 * nm * ncells * nk * (this % rule % top_degree(this % manifold % num_unknowns) + 1) &
          & * count(this % manifold % of_time_alone(1:this % manifold % num_unknowns))))
     allocate(c(size(r)), w(size(r)), added(size(r)))
     e = 0
@@ -15788,46 +13687,6 @@ contains
     end subroutine add
 
   end subroutine time_alone_rows_of
-
-  !===================================================================!
-  ! Sets the first point of a moment as a node of every element: no
-  ! basis function, so that the tuple at a quadrature point is formed
-  ! as before, and, at the derivative index past the basis's last, a
-  ! test function that is the weight of each quadrature point. The
-  ! equation of an unknown of time alone, tested so, is its integral
-  ! over the cells, stated at the first point of the moment. At the
-  ! index after it, a test function that is one at the first quadrature
-  ! point of the first cell and zero elsewhere: an equation tested so
-  ! is stated by its value there.
-  !===================================================================!
-
-  pure subroutine with_first_point(el)
-
-    type(element_quadrature), intent(inout) :: el
-
-    real(dp), allocatable :: basis(:,:,:,:,:), test(:,:,:,:,:)
-    integer , allocatable :: node(:,:)
-    integer               :: d, nn
-
-    d  = ubound(el % test, 1) + 1
-    nn = el % num_nodes()
-    allocate(basis(0:d + 1, 0:ubound(el % basis, 2), nn + 1, size(el % basis, 4), size(el % basis, 5)), &
-         & source=0.0_dp)
-    allocate(test(0:d + 1, 0:ubound(el % basis, 2), nn + 1, size(el % basis, 4), size(el % basis, 5)), &
-         & source=0.0_dp)
-    basis(0:d - 1, :, 1:nn, :, :) = el % basis
-    test(0:d - 1, :, 1:nn, :, :)  = el % test
-    test(d, 0, nn + 1, :, :)      = el % weight
-    test(d + 1, 0, nn + 1, 1, 1)  = 1.0_dp
-    allocate(node(nn + 1, size(el % node, 2)))
-    node(1:nn, :)   = el % node
-    node(nn + 1, :) = 1
-    call move_alloc(basis, el % basis)
-    call move_alloc(test, el % test)
-    call move_alloc(node, el % node)
-    el % weighted_row = d
-
-  end subroutine with_first_point
 
   !===================================================================!
   ! Returns the fixed rows of a block: every component at the history
@@ -16497,7 +14356,7 @@ contains
           ! d_a^(alpha_a - 1 - k) d^alpha' G_g
           along_normal = this % reads_normal(j, i)
           position     = site_position(positions(:, graph % vertex_of(1, on_face(1))), 1)
-          call affine_part(condition, values, position, slopes, given, leaves)
+          call condition % affine_part(values, position, slopes, given, leaves)
           a     = meet(1)
           found = .false.
           if (along_normal) then
@@ -16522,7 +14381,7 @@ contains
                    end do
                 end do
                 if (.not. summed) cycle
-                call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
+                call stated_flux % affine_part(values, position, flux_slopes, flux_given, flux_leaves)
                 if (proportional(leaves, slopes, flux_leaves, flux_slopes, alpha)) then
                    found = .true.
                    allocate(order(1), source=0)
@@ -16561,7 +14420,7 @@ contains
                       end if
                    end do
                    if (summed) then
-                      call affine_part(stated_flux, values, position, flux_slopes, flux_given, flux_leaves)
+                      call stated_flux % affine_part(values, position, flux_slopes, flux_given, flux_leaves)
                       if (proportional(leaves, slopes, flux_leaves, flux_slopes, alpha)) then
                          found = .true.
                          exit
@@ -16600,8 +14459,8 @@ contains
                 ! the places of the condition's leaves among its rate's,
                 ! and of the force's among its rate's, fixed by the
                 ! expressions alone
-                call affine_leaves(condition_rate(q), rate_leaves)
-                call affine_leaves(force_rate(q), force_leaves)
+                call condition_rate(q) % affine_leaves(rate_leaves)
+                call force_rate(q) % affine_leaves(force_leaves)
                 rate_at(:, q)  = places_of(rate_leaves, leaves)
                 force_at(:, q) = places_of(force_leaves, flux_leaves)
              end do
@@ -16615,8 +14474,8 @@ contains
              do s = 1, faces % num_cells()
                 ! the moment's time, the site's place
                 position = site_position(positions(:, graph % vertex_of(m, 1)), s)
-                call affine_slopes(condition, values, position, slopes, given)
-                call affine_slopes(stated_flux, values, position, flux_slopes, flux_given)
+                call condition % affine_slopes(values, position, slopes, given)
+                call stated_flux % affine_slopes(values, position, flux_slopes, flux_given)
                 data = given / alpha - flux_given
                 ! the data's design rate: D = given / alpha - F_given,
                 ! alpha the ratio of the two's slopes in a component
@@ -16624,8 +14483,8 @@ contains
                 if (designed) then
                    call reference_slopes(leaves, slopes, flux_leaves, flux_slopes, reference, flux_reference)
                    do q = 1, size(values)
-                      call affine_slopes(condition_rate(q), values, position, rate_slopes, rate_given)
-                      call affine_slopes(force_rate(q), values, position, force_slopes, force_given)
+                      call condition_rate(q) % affine_slopes(values, position, rate_slopes, rate_given)
+                      call force_rate(q) % affine_slopes(values, position, force_slopes, force_given)
                       alpha_rate = (slope_at(rate_slopes, rate_at(reference, q)) &
                            & - alpha * slope_at(force_slopes, force_at(flux_reference, q))) &
                            & / flux_slopes(flux_reference)
@@ -17183,7 +15042,7 @@ contains
     ninst  = plus % points % num_instants()
     npts   = plus % points % num_points()
     ncol   = plus % points % expansion % num_columns()
-    nd     = top_degree(plus % rule, nf) + 1
+    nd     = plus % rule % top_degree(nf) + 1
     nb     = plus % schemes % num_blocks()
     width  = stride * ncells
 
@@ -17212,7 +15071,7 @@ contains
     allocate(stages(stride, ncells, top, ninst, 0:ncol - 1), source=0.0_dp)
     tuple = coarse
     do b = 1, nb
-       if (.not. marches_by_stages(plus % schemes % scheme(b), nd)) cycle
+       if (.not. plus % schemes % scheme(b) % marches_by_stages(nd)) cycle
        call plus % block_extent(b, first, last, depth)
        call plus % solve_block(plus % schemes % scheme(b), first, last, depth, rows_along, origin, tuple, stages, &
             & expand=expanding, by=by)
@@ -17788,7 +15647,7 @@ contains
 
     integer :: k
 
-    call affine_part(equation % graph(1), values, position, slopes, given, leaves)
+    call equation % component(1) % affine_part(values, position, slopes, given, leaves)
     if (size(slopes) < 1) then
        error stop 'operation_lagrangian: a condition on a face reads a component of the unknowns'
     end if
@@ -17812,94 +15671,6 @@ contains
     end do
 
   end subroutine condition_relation
-
-  !===================================================================!
-  ! Returns an expression as an affine function of the components of
-  ! the unknowns it reads at one point, at zero state, given = -x
-  ! there:
-  !
-  !      slopes(1) q_1 + slopes(2) q_2 + ...  - given
-  !
-  ! leaves(:, k) the field, the coordinate and the order of the
-  ! component k, and its order along the first coordinate too for a
-  ! derivative along space; for a derivative along several coordinates
-  ! after the first (ALONG_SEVERAL) its total order and then its orders
-  ! along them, leaves(5:, k); in the order of the expression's own
-  ! tuple
-  !===================================================================!
-
-  subroutine affine_part(g, values, position, slopes, given, leaves)
-
-    type(expression)          , intent(in)  :: g
-    real(dp)                  , intent(in)  :: values(:), position(:)
-    real(dp), allocatable     , intent(out) :: slopes(:)
-    real(dp)                  , intent(out) :: given
-    integer , allocatable     , intent(out) :: leaves(:,:)
-
-    call affine_slopes(g, values, position, slopes, given)
-    call affine_leaves(g, leaves)
-
-  end subroutine affine_part
-
-  !===================================================================!
-  ! Returns the slopes and the given value of an expression's affine
-  ! part at one point, in the order of its leaves (affine_part): the
-  ! part that changes from point to point
-  !===================================================================!
-
-  subroutine affine_slopes(g, values, position, slopes, given)
-
-    type(expression)          , intent(in)  :: g
-    real(dp)                  , intent(in)  :: values(:), position(:)
-    real(dp), allocatable     , intent(out) :: slopes(:)
-    real(dp)                  , intent(out) :: given
-
-    integer , allocatable :: reads(:)
-    real(dp), allocatable :: q(:), grad(:)
-    real(dp)              :: value
-
-    call g % read_components(reads)
-    allocate(q(0:g % num_components() - 1), grad(0:g % num_components() - 1), source=0.0_dp)
-    call g % gradient_at(q, values, value, grad, position)
-    given  = -value
-    slopes = grad(reads)
-
-  end subroutine affine_slopes
-
-  !===================================================================!
-  ! Returns the leaves of an expression's affine part (affine_part):
-  ! the part the expression alone fixes, the same at every point
-  !===================================================================!
-
-  subroutine affine_leaves(g, leaves)
-
-    type(expression)          , intent(in)  :: g
-    integer , allocatable     , intent(out) :: leaves(:,:)
-
-    type(expression_vertex), allocatable :: v(:)
-    integer , allocatable                :: reads(:)
-    integer                              :: k, i, along
-
-    call g % read_components(reads)
-    v = g % vertices()
-    allocate(leaves(4 + max(g % num_coordinates() - FIRST_COORDINATE, 0), size(reads)), source=0)
-    do k = 1, size(reads)
-       do i = 1, size(v)
-          if (v(i) % kind /= VERTEX_LEAF .or. v(i) % position /= ARGUMENT_STATE) cycle
-          if (v(i) % along == ALONG_SEVERAL) then
-             if (g % indexed_at(orders_of(v(i), g % num_coordinates()), v(i) % field) /= reads(k)) cycle
-             leaves(1:4, k) = [v(i) % field, ALONG_SEVERAL, v(i) % order, v(i) % mixed_order]
-             leaves(5:4 + size(v(i) % cross), k) = v(i) % cross
-             exit
-          end if
-          along = merge(FIRST_COORDINATE, v(i) % along, v(i) % order == 0)
-          if (g % component_at(along, v(i) % order, v(i) % field, v(i) % mixed_order) /= reads(k)) cycle
-          leaves(1:4, k) = [v(i) % field, along, v(i) % order, v(i) % mixed_order]
-          exit
-       end do
-    end do
-
-  end subroutine affine_leaves
 
   !===================================================================!
   ! Returns the field that a condition on a face of the region

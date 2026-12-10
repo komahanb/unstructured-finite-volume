@@ -38,6 +38,7 @@ module operation_field
   use operation_expression , only : partial_in_design, partial_in_coordinate, total_derivative, stationarity
   use operation_expression , only : boundary_terms
   use operation_expression , only : FIRST_COORDINATE
+  use operation_expression , only : expression_vertex, VERTEX_CONSTANT
   use operation_expression , only : operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_expression , only : sin, cos, exp, log, sqrt, heaviside, max
   use view_expression      , only : expression_view
@@ -286,6 +287,8 @@ module operation_field
      procedure :: is_unknown
      procedure :: is_coordinate
      procedure :: is_integral
+     procedure :: constant_zero
+     procedure :: mark_reads
 
      procedure, private, non_overridable :: field_on_points
      procedure, private, non_overridable :: maximum_over
@@ -2803,6 +2806,69 @@ contains
     is_integral = this % integrated_over % declared()
 
   end function is_integral
+
+  !===================================================================!
+  ! Returns whether an equation is the constant zero: one component,
+  ! one vertex, a constant of value zero, and no integral
+  !===================================================================!
+
+  logical function constant_zero(this)
+
+    class(continuous_field), intent(in) :: this
+
+    type(expression_vertex), allocatable :: vertices(:)
+
+    constant_zero = .false.
+    if (allocated(this % integrand) .or. this % is_integral()) return
+    if (size(this % component) /= 1) return
+    vertices = this % component(1) % vertices()
+    if (size(vertices) /= 1) return
+    constant_zero = vertices(1) % kind == VERTEX_CONSTANT .and. vertices(1) % coefficient == 0.0_dp
+
+  end function constant_zero
+
+  !===================================================================!
+  ! Marks the unknowns a field reads, numbered as its manifold declares
+  ! them: reads(f) where the f-th is read and f is within reads, and
+  ! highest raised to the highest read, within reads or past it. Its
+  ! components are read, and of an integral or a smooth maximum the
+  ! integrand.
+  !===================================================================!
+
+  subroutine mark_reads(this, reads, highest)
+
+    class(continuous_field), intent(in)    :: this
+    logical                , intent(inout) :: reads(:)
+    integer                , intent(inout) :: highest
+
+    integer :: c
+
+    do c = 1, size(this % component)
+       call marked(this % component(c))
+    end do
+    if (allocated(this % integrand)) then
+       do c = 1, size(this % integrand)
+          call marked(this % integrand(c))
+       end do
+    end if
+
+  contains
+
+    subroutine marked(form)
+
+      type(expression), intent(in) :: form
+
+      integer :: f
+
+      do f = 1, form % num_fields()
+         if (form % highest_order_read(f) < 0) cycle
+         highest = max(highest, f)
+         if (f <= size(reads)) reads(f) = .true.
+      end do
+
+    end subroutine marked
+
+  end subroutine mark_reads
 
   !===================================================================!
   ! Returns the derivative along a multi-index of coordinate

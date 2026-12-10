@@ -108,6 +108,7 @@ module operation_expansion
      procedure :: seed
      procedure :: instant_seed
      procedure :: values
+     procedure :: along_each_coordinate
 
      ! The columns
      procedure :: num_columns
@@ -314,5 +315,26 @@ contains
     column = 0
     if (o > 0) column = (e - 1) * this % order + o
   end function column
+
+  !===================================================================!
+  ! Returns whether the expansions are along the design coordinates,
+  ! one each in their order: along(:, e) the unit vector e_e
+  !===================================================================!
+
+  logical function along_each_coordinate(this)
+
+    class(expansion), intent(in) :: this
+
+    integer :: e, i
+
+    along_each_coordinate = this % num_expansions() == this % num_designs()
+    if (.not. along_each_coordinate) return
+    do e = 1, this % num_expansions()
+       do i = 1, this % num_designs()
+          if (this % along(i, e) /= merge(1.0_dp, 0.0_dp, i == e)) along_each_coordinate = .false.
+       end do
+    end do
+
+  end function along_each_coordinate
 
 end module operation_expansion

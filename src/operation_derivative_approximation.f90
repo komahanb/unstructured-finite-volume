@@ -171,6 +171,7 @@ module operation_derivative_approximation
      procedure :: num_quadrature_points => element_num_quadrature_points
      procedure :: num_coefficients      => element_num_coefficients
      procedure :: num_derivatives       => element_num_derivatives
+     procedure :: with_first_point
 
   end type element_quadrature
 
@@ -857,5 +858,45 @@ contains
     end do
 
   end subroutine tested
+
+  !===================================================================!
+  ! Sets the first point of a moment as a node of every element: no
+  ! basis function, so that the tuple at a quadrature point is formed
+  ! as before, and, at the derivative index past the basis's last, a
+  ! test function that is the weight of each quadrature point. The
+  ! equation of an unknown of time alone, tested so, is its integral
+  ! over the cells, stated at the first point of the moment. At the
+  ! index after it, a test function that is one at the first quadrature
+  ! point of the first cell and zero elsewhere: an equation tested so
+  ! is stated by its value there.
+  !===================================================================!
+
+  pure subroutine with_first_point(this)
+
+    class(element_quadrature), intent(inout) :: this
+
+    real(dp), allocatable :: basis(:,:,:,:,:), test(:,:,:,:,:)
+    integer , allocatable :: node(:,:)
+    integer               :: d, nn
+
+    d  = ubound(this % test, 1) + 1
+    nn = this % num_nodes()
+    allocate(basis(0:d + 1, 0:ubound(this % basis, 2), nn + 1, size(this % basis, 4), size(this % basis, 5)), &
+         & source=0.0_dp)
+    allocate(test(0:d + 1, 0:ubound(this % basis, 2), nn + 1, size(this % basis, 4), size(this % basis, 5)), &
+         & source=0.0_dp)
+    basis(0:d - 1, :, 1:nn, :, :) = this % basis
+    test(0:d - 1, :, 1:nn, :, :)  = this % test
+    test(d, 0, nn + 1, :, :)      = this % weight
+    test(d + 1, 0, nn + 1, 1, 1)  = 1.0_dp
+    allocate(node(nn + 1, size(this % node, 2)))
+    node(1:nn, :)   = this % node
+    node(nn + 1, :) = 1
+    call move_alloc(basis, this % basis)
+    call move_alloc(test, this % test)
+    call move_alloc(node, this % node)
+    this % weighted_row = d
+
+  end subroutine with_first_point
 
 end module operation_derivative_approximation

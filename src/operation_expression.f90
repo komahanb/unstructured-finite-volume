@@ -336,6 +336,14 @@ module operation_expression
      procedure :: offset_of_field
      procedure :: mixed_degree
 
+     ! The degree along the first coordinate, and the affine part at a
+     ! point of an expression affine in the components it reads
+     procedure :: top_degree
+     procedure :: reads_top_degree
+     procedure :: affine_part
+     procedure :: affine_slopes
+     procedure :: affine_leaves
+
      ! The layout of the tuple, the evaluation over derivative terms,
      ! and the domain
      procedure, private :: leaf_at
@@ -4473,5 +4481,130 @@ contains
     call this % evaluate(input_graph, q, nu, output, positions)
 
   end subroutine expression_partial_action
+
+  !===================================================================!
+  ! Returns the highest degree along the first coordinate of the
+  ! first nf fields of a rule
+  !===================================================================!
+
+  pure integer function top_degree(this, nf)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: nf
+
+    integer :: f
+
+    top_degree = 0
+    do f = 1, nf
+       top_degree = max(top_degree, this % degree_of_field(f))
+    end do
+
+  end function top_degree
+
+  !===================================================================!
+  ! Returns whether a law reads a component of top degree along time of
+  ! one of the nf fields: the field's degree in the rule
+  !===================================================================!
+
+  pure logical function reads_top_degree(this, rule, nf)
+
+    class(expression), intent(in) :: this, rule
+    integer          , intent(in) :: nf
+    integer                       :: f
+
+    reads_top_degree = .false.
+    do f = 1, nf
+       if (this % highest_order_read(f) == rule % degree_of_field(f)) reads_top_degree = .true.
+    end do
+
+  end function reads_top_degree
+
+  !===================================================================!
+  ! Returns an expression as an affine function of the components of
+  ! the unknowns it reads at one point, at zero state, given = -x
+  ! there:
+  !
+  !      slopes(1) q_1 + slopes(2) q_2 + ...  - given
+  !
+  ! leaves(:, k) the field, the coordinate and the order of the
+  ! component k, and its order along the first coordinate too for a
+  ! derivative along space; for a derivative along several coordinates
+  ! after the first (ALONG_SEVERAL) its total order and then its orders
+  ! along them, leaves(5:, k); in the order of the expression's own
+  ! tuple
+  !===================================================================!
+
+  subroutine affine_part(this, values, position, slopes, given, leaves)
+
+    class(expression)         , intent(in)  :: this
+    real(dp)                  , intent(in)  :: values(:), position(:)
+    real(dp), allocatable     , intent(out) :: slopes(:)
+    real(dp)                  , intent(out) :: given
+    integer , allocatable     , intent(out) :: leaves(:,:)
+
+    call this % affine_slopes(values, position, slopes, given)
+    call this % affine_leaves(leaves)
+
+  end subroutine affine_part
+
+  !===================================================================!
+  ! Returns the slopes and the given value of an expression's affine
+  ! part at one point, in the order of its leaves (affine_part): the
+  ! part that changes from point to point
+  !===================================================================!
+
+  subroutine affine_slopes(this, values, position, slopes, given)
+
+    class(expression)         , intent(in)  :: this
+    real(dp)                  , intent(in)  :: values(:), position(:)
+    real(dp), allocatable     , intent(out) :: slopes(:)
+    real(dp)                  , intent(out) :: given
+
+    integer , allocatable :: reads(:)
+    real(dp), allocatable :: q(:), grad(:)
+    real(dp)              :: value
+
+    call this % read_components(reads)
+    allocate(q(0:this % num_components() - 1), grad(0:this % num_components() - 1), source=0.0_dp)
+    call this % gradient_at(q, values, value, grad, position)
+    given  = -value
+    slopes = grad(reads)
+
+  end subroutine affine_slopes
+
+  !===================================================================!
+  ! Returns the leaves of an expression's affine part (affine_part):
+  ! the part the expression alone fixes, the same at every point
+  !===================================================================!
+
+  subroutine affine_leaves(this, leaves)
+
+    class(expression)         , intent(in)  :: this
+    integer , allocatable     , intent(out) :: leaves(:,:)
+
+    type(expression_vertex), allocatable :: v(:)
+    integer , allocatable                :: reads(:)
+    integer                              :: k, i, along
+
+    call this % read_components(reads)
+    v = this % vertices()
+    allocate(leaves(4 + max(this % num_coordinates() - FIRST_COORDINATE, 0), size(reads)), source=0)
+    do k = 1, size(reads)
+       do i = 1, size(v)
+          if (v(i) % kind /= VERTEX_LEAF .or. v(i) % position /= ARGUMENT_STATE) cycle
+          if (v(i) % along == ALONG_SEVERAL) then
+             if (this % indexed_at(orders_of(v(i), this % num_coordinates()), v(i) % field) /= reads(k)) cycle
+             leaves(1:4, k) = [v(i) % field, ALONG_SEVERAL, v(i) % order, v(i) % mixed_order]
+             leaves(5:4 + size(v(i) % cross), k) = v(i) % cross
+             exit
+          end if
+          along = merge(FIRST_COORDINATE, v(i) % along, v(i) % order == 0)
+          if (this % component_at(along, v(i) % order, v(i) % field, v(i) % mixed_order) /= reads(k)) cycle
+          leaves(1:4, k) = [v(i) % field, along, v(i) % order, v(i) % mixed_order]
+          exit
+       end do
+    end do
+
+  end subroutine affine_leaves
 
 end module operation_expression

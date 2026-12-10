@@ -113,7 +113,7 @@ module util_derivative_terms
 
   public :: derivative_terms, value, mixed_partial, coefficient, max_subset_width, symmetric_terms
   public :: extend_directions, partial
-  public :: integer_power, composed, leibniz_parts, inner_product
+  public :: integer_power, composed, leibniz_parts, product_derivative, inner_product
   public :: extended_terms, product_terms, quotient_terms, integer_power_terms, function_terms
   public :: derivative_table
 
@@ -672,6 +672,19 @@ contains
     end do
 
   end function leibniz_parts
+
+  !===================================================================!
+  ! Returns the o-th derivative of a product by Leibniz's rule on the
+  ! jets, from its factors' derivatives of the orders 0 to o
+  !===================================================================!
+
+  pure real(dp) function product_derivative(a, b)
+
+    real(dp), intent(in) :: a(0:), b(0:)
+
+    product_derivative = mixed_partial(symmetric_terms(a(0), a(1:), ubound(a, 1)) * symmetric_terms(b(0), b(1:), ubound(a, 1)))
+
+  end function product_derivative
 
   !===================================================================!
   ! Returns the inner product sum_i a(i) b(i), the entries an active

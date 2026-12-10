@@ -39,12 +39,13 @@
 ! the sources of every order of the expansion and, for a Lagrangian,
 ! of the adjoint, the data of its minimization, a minimand
 ! (operation_minimization). The two are one discretization
-! (operation_discretization); neither is the other. The discrete
-! residual is solved at the design its pins fix. The discrete
-! Lagrangian is minimized over the design its pins leave free, over
-! the instants its placement moves and over the families of its pool:
-! the iterations on them are stated here, and read the discretization
-! through its public bindings.
+! (operation_discretization), on one manifold or joined of parts
+! (operation_join), with one march (operation_discrete_minimand);
+! neither is the other. The discrete residual is solved at the design
+! its pins fix. The discrete Lagrangian is minimized over the design
+! its pins leave free, over the instants its placement moves and over
+! the families of its pool: the iterations on them are stated here,
+! and read the discrete minimand through its public bindings.
 !
 !      continuous_residual R            continuous_lagrangian L
 !            |  discretize                    |  discretize
@@ -83,7 +84,8 @@ module operation_lagrangian
   use operation_expansion               , only : expansion
   use operation_family                  , only : family, chain, refinement
   use operation_family_pool             , only : family_pool, curvature_expansion
-  use operation_discretization          , only : discretization, discretized
+  use operation_discretization          , only : discretized
+  use operation_discrete_minimand       , only : discrete_minimand
   use operation_derivative_approximation, only : derivative_approximation
   use util_verbosity                    , only : verbosity, set_verbosity
   use operation_minimization            , only : minimand, discrete_minimizer
@@ -261,10 +263,10 @@ module operation_lagrangian
   !-------------------------------------------------------------------!
   ! Type that models the discrete residual: a residual discretized,
   ! whose minimization returns its unknowns and their jets, solved at
-  ! the design its pins fix, as the discretization is minimized
+  ! the design its pins fix, as the discrete minimand is minimized
   !-------------------------------------------------------------------!
 
-  type, extends(discretization) :: discrete_residual
+  type, extends(discrete_minimand) :: discrete_residual
   end type discrete_residual
 
   ! The discrete residual of a finer tier, composing its coarser tier
@@ -287,7 +289,7 @@ module operation_lagrangian
   ! estimates the error of the objective
   !-------------------------------------------------------------------!
 
-  type, extends(discretization) :: discrete_lagrangian
+  type, extends(discrete_minimand) :: discrete_lagrangian
      ! the terms as stated, each with its chain: the sum of two
      ! discrete Lagrangians is the image of all their terms
      type(stated_term)     , allocatable :: stated(:)
@@ -318,8 +320,8 @@ module operation_lagrangian
   !-------------------------------------------------------------------!
 
   type :: design_member
-     class(discretization), pointer :: one     => null()
-     integer                        :: iterate = 0
+     class(discrete_minimand), pointer :: one     => null()
+     integer                           :: iterate = 0
   end type design_member
 
 contains
@@ -1054,8 +1056,8 @@ contains
 
   recursive subroutine part_added(join, term)
 
-    class(discretization)     , intent(inout) :: join
-    class(discretization)     , intent(in)    :: term
+    class(discrete_minimand)  , intent(inout) :: join
+    class(discrete_minimand)  , intent(in)    :: term
 
     class(minimand), allocatable :: previous(:)
     type(discrete_lagrangian)    :: one
@@ -1072,7 +1074,7 @@ contains
     end if
     ! the term's discretization, and its terms as stated where it is a
     ! discrete Lagrangian
-    one % discretization = term
+    one % discrete_minimand = term
     select type (term)
     class is (discrete_lagrangian)
        if (allocated(term % stated)) one % stated = term % stated
@@ -1312,8 +1314,8 @@ contains
     type(discrete_minimizer)  , intent(in) , optional :: by
     logical                   , intent(out), optional :: converged
 
-    type(discretization) :: iterate(1)
-    type(discrete_field) :: estimates(1), solutions(1)
+    type(discrete_minimand) :: iterate(1)
+    type(discrete_field)    :: estimates(1), solutions(1)
 
     if (present(converged)) converged = .true.
     if (allocated(this % placement)) then
@@ -1329,7 +1331,7 @@ contains
             &dJ/ds = 0, which requires an objective or a law on the design, and the equations paired with &
             &their multiplier'
     end if
-    iterate(1) = this % discretization
+    iterate(1) = this % discrete_minimand
     ! the estimate in an array of its own: a constructor passed straight
     ! as an argument is a temporary the compiler in use mishandles
     estimates(1) = estimate
@@ -1356,8 +1358,8 @@ contains
     type(discrete_minimizer)  , intent(in) , optional :: by
     logical                   , intent(out), optional :: converged
 
-    type(discretization) :: iterates(1)
-    integer              :: p
+    type(discrete_minimand) :: iterates(1)
+    integer                 :: p
 
     select type (parts => this % parts)
     type is (discrete_lagrangian)
@@ -1368,13 +1370,13 @@ contains
        end do
     end select
     if (.not. this % seeks_design()) then
-       call this % discretization % minimize_on_parts(estimates, solutions, by, converged)
+       call this % discrete_minimand % minimize_on_parts(estimates, solutions, by, converged)
        return
     end if
 
     ! a design coordinate that a pin of no part fixes, or a law on the
     ! design: the iteration on the design, each part a member of it
-    iterates(1) = this % discretization
+    iterates(1) = this % discrete_minimand
     call design_iteration(iterates, estimates, solutions, by=by, converged=converged)
 
   end subroutine lagrangian_minimize_on_parts
@@ -1432,7 +1434,7 @@ contains
     integer                   , intent(in), optional :: checkpoint, snapshots
 
     type(discrete_lagrangian)      :: iterate
-    type(discretization)           :: plus
+    type(discrete_minimand)        :: plus
     type(discrete_field)           :: start, trial, enriched, at_points, settled, objective_field
     type(equidistribution)         :: placement
     real(dp), allocatable          :: eta(:), goal(:), accepted_goal(:), position(:), total(:), total_plus(:)
@@ -1480,7 +1482,7 @@ contains
        eta    = iterate % time_disagreement(trial, by=by)
        signed = sum(eta)
        ! the enrichment solved on the same instants, at the design found
-       plus = iterate % discretization
+       plus = iterate % discrete_minimand
        select type (on => trial % on)
        type is (discrete_manifold)
           plus % points = on
@@ -1715,7 +1717,7 @@ contains
        real(dp)                 :: tolerance = 0.0_dp
     end type design_record
 
-    type(discretization)             :: iterate, base_residual
+    type(discrete_minimand)          :: iterate, base_residual
     type(discrete_field)             :: start, base_solution, objective_field, accepted_solution
     type(design_record), allocatable :: designs(:)
     type(family_pool)                :: measured
@@ -1748,7 +1750,7 @@ contains
        error stop 'operation_lagrangian: a pool of families reads the multipliers of the pins of the instants; the &
             &equations are paired with their multiplier'
     end if
-    iterate = this % discretization
+    iterate = this % discrete_minimand
     nf   = iterate % manifold % num_unknowns
     top  = iterate % rule % top_degree(nf)
     allocate(names(nf))
@@ -2136,10 +2138,10 @@ contains
     logical                  , intent(in) , optional :: continued
     integer                  , intent(in) , optional :: start, start_of_space
 
-    type(discretization)     , allocatable :: iterates(:)
+    type(discrete_minimand)  , allocatable :: iterates(:)
     integer                                :: k
 
-    iterates = lagrangians % discretization
+    iterates = lagrangians % discrete_minimand
     do k = 1, size(iterates)
        call iterates(k) % validate()
        call iterates(k) % continues(continued, start, start_of_space)
@@ -2209,7 +2211,7 @@ contains
     type(discrete_minimizer) , intent(in) , optional :: by
     logical                  , intent(out), optional :: converged
 
-    type(discretization)     , intent(inout), target :: iterates(:)
+    type(discrete_minimand)  , intent(inout), target :: iterates(:)
     type(discrete_field)     , intent(in)            :: estimates(:)
     type(discrete_field)     , intent(out)           :: solutions(:)
     integer                  , intent(in) , optional :: checkpoint, snapshots
@@ -2263,7 +2265,7 @@ contains
        ! each member's pointer assigned alone: a member formed by its
        ! constructor in an array constructor stops the compiler in use
        select type (parts => iterates(k) % parts)
-       class is (discretization)
+       class is (discrete_minimand)
           do p = 1, size(parts)
              members(entered(k) + p - 1) % one => parts(p)
           end do

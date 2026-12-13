@@ -4,13 +4,8 @@ https://claude.ai/artifact/99dX2kT9zd9m7ZxVzYp4Kn: its page, the paper's outline
 the records their numbers come from. Made on 28 and 29 November 2026 in a worktree (ufv-applications) and moved here
 on 30 November 2026.
 
-- paper/outline.v1.html: the manuscript in outline.
-- page/: index.v15.html, equal to the live page on 30 November 2026; section10.html (the two applications: the van
-  der Pol control and the rotor blade under the loads of the air) and section11.html (the spacecraft's burn), the
-  sources of its last two sections; fill.json, assemble.py and assemble11.py (python3 -I assemble.py <dir with
-  gp/...>; written for the scratchpad layout), finish_005.py (the 0.005 kg/W run against the stress-blind reference
-  at the program's thickness) and final_fill.py. index.v15.html is the source of record: the scratchpad's gp/, which
-  assemble.py read, is not stored, and the earlier versions are in the artifact's history.
+- paper/ and page/: the manuscript in outline, and the review page with the scripts that assemble it. Neither is in
+  the repository, and .gitignore names both directories.
 - figs/: vdp_svg.py (Figure 1, from two van_der_pol_studies.jsonl of tests/vdp), planform_svg.py and
   planform_specs.json (Figure 2), burn_svg.py and burn.svg (the burn, from tests/sat). figs/rotor and figs/sat: the
   extraction scripts, the post-processed records (rotor_post.json, section.json, weight.json, weight_runs.json,

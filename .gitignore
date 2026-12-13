@@ -116,3 +116,7 @@ physics/rotorcraft-dynamics/beam_ledger
 physics/rotorcraft-dynamics/*.pvd
 gmon.out
 test/graph-scheme/box_*.geo
+
+# The paper's outline and review page stay out of the repository
+doc/graph-integrator-paper/paper/
+doc/graph-integrator-paper/page/

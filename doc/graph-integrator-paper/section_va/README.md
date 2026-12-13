@@ -6,42 +6,9 @@ The source is that of the live version 1796762398-1e01 (the paper session's comm
 the paper", with its later wording ported from the rendered page), revised by the reruns RR1 to RR4 below. The
 revision is not yet on the page.
 
-To merge it into a page built from other sources:
-
-- va_section.src.html: the section, from `<h3>A. Flexible Rotor Blades in Swashplate Maneuvers</h3>` to just before
-  `<h3>B. Orbit-Maintenance Burn of a Spacecraft</h3>`, with the mathematics as `$...$` and `$$...$$`.
-- va_section.html: the same rendered by scripts/render_math.cjs (KaTeX 0.16, output 'html'):
-  `NODE_PATH=<katex>/node_modules node scripts/render_math.cjs va_section.src.html va_section.html`.
-- figures/: figR2.svg (Fig. 18, the setup, which does not depend on the design), rotor_fan_designs.png (Fig. 19),
-  rotor_fields.png (Fig. 20) and rotor_contours.png (Fig. 21), served at figures/ beside index.html. The section
-  reads them with the cache keys ?v=4, ?v=5, ?v=4 and ?v=5.
-
-Outside the section, the page must keep:
-
-1. Table 3, the row of the rotor (table3_rotor_row.html).
-2. Ref. [44], Boopathy and Kennedy, AIAA Journal 2019 (ref42.html, numbered [42] when it was written; the section
-   cites it as [44]).
-3. Ref. [45], new with this revision, appended after [44] (ref45.html): Carpenter, P. J., "Lift and Profile-Drag
-   Characteristics of an NACA 0012 Airfoil Section as Derived from Measured Helicopter-Rotor Hovering Performance,"
-   NACA TN 4357, September 1958. Its Eq. (1) is c_d,0 = 0.0087 - 0.0216 alpha + 0.400 alpha^2 (alpha in radians),
-   "a good approximation of the low Mach number section drag up to angles of attack from 8 to 10 degrees", which it
-   calls the conventional drag polar of Bailey, NACA Rep. 716, 1941 (checked on the scanned page,
-   https://ntrs.nasa.gov/citations/19930085275). The program's drag_polar default is 0.0081, -0.0216, 0.4: its d_0
-   differs from Carpenter's, and the repository does not record where 0.0081 came from. The section says so.
-4. Section VI.A holds Eqs. (24) to (31), Figs. 18 to 21 and Tables 10 and 11.
-5. Two passages outside the section quote the optimum of version 1e01 and change with RR1:
-   - Abstract: "The blades of the rotor are lightened by 60.4% within the bounds on the stress aggregate and on the
-     thrust in three maneuvers, with the stress exceeding its allowable value by up to 5.1% at one point of the
-     root, and ..." becomes "The blades of the rotor are lightened by 58.1% within the bounds on the stress
-     aggregate and on the thrust in three maneuvers, with the stress within its allowable value at every point,
-     and ...".
-   - VII. Conclusions, Structural sizing: "The optimization converges in fourteen iterations and reduces the mass of
-     the blades by 60.4%. The design meets the bound on the stress aggregate, whereas the stress exceeds its
-     allowable value by up to 5.1% at one point of the root, since the aggregate lies below the largest failure
-     index." becomes "The optimization converges in eighteen iterations and reduces the mass of the blades by 58.1%.
-     Since the aggregate lies below the largest failure index, its bound is lowered by a margin of 0.12, so that the
-     stress stays within its allowable value at every point, at 0.85 kg more mass than with the bound at one." The
-     sentence on the multipliers that follows still holds.
+The text of the section (va_section.src.html and va_section.html) and the notes for merging it into the page
+(va_merge_notes.md) are not in the repository, and .gitignore names them. In the repository are figures/, its Figs. 18
+to 21, with the table row and the references that accompany it (table3_rotor_row.html, ref42.html, ref45.html).
 
 ## The reruns RR1 to RR4 (8 December 2026)
 

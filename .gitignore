@@ -117,6 +117,9 @@ physics/rotorcraft-dynamics/*.pvd
 gmon.out
 test/graph-scheme/box_*.geo
 
-# The paper's outline and review page stay out of the repository
+# The text of the paper stays out of the repository
 doc/graph-integrator-paper/paper/
 doc/graph-integrator-paper/page/
+doc/graph-integrator-paper/section_va/va_section.html
+doc/graph-integrator-paper/section_va/va_section.src.html
+doc/graph-integrator-paper/section_va/va_merge_notes.md
